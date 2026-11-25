@@ -91,7 +91,7 @@ export { type TreeMap, treeMapInsert };
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
   committedOrdinal, type FreshIssue, freshIssue,
-  type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, sameUnitKey, scopeEncloses, scopeHead, scopeParent, type UnitKey,
+  type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, type UnitKey,
   unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey,
 } from "./state/key.js";
