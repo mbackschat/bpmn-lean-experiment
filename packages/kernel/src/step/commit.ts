@@ -11,17 +11,17 @@
 import { assertNever, BranchSchedule, type ElementId, utf8ByteSize } from "../il/types.js";
 import {
   committed, type Continuation, ContinuationTag, compareUnitKey, emptyDraft, type OccurrenceId, orderedAny,
-  orderedEntries, orderedGet, orderedInsert, type OrderedMap, type Outcome, sameUnitKey, seedUnit, semanticFailure,
-  failed, FailureTag, issuerText, type Issued, type IssueTable, SemanticCause, type BroadcastIntent, type Cause,
+  orderedEntries, orderedInsert, type OrderedMap, type Outcome, sameIssuerFields, sameUnitKey, seedUnit, semanticFailure,
+  failed, FailureTag, type Issued, type IssueTable, SemanticCause, type BroadcastIntent, type Cause,
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type TreeMap, type UnitKey, compareIssue, compareOccurrenceId,
-  compareScopeSlot, type FreshIssue, freshIssue, type Issue, compareIssuePlace, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
-  occurrenceFresh, positionOutsideIssueTable, scopeFresh, activationCount, instanceText, renameInstanceName,
-  ActivationRole, IterationTag, lookupRun, compareScopeOccurrenceId,
+  compareScopeSlot, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
+  occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
+  ActivationRole, IterationTag, lookupRun, compareScopeOccurrenceId, breadthUnitKey,
 } from "../state.js";
 import { instanceCallDepth } from "../state/call-depth.js";
 import { treeMapGetD, treeMapInsert } from "../state/map.js";
 import { renameId, type Rename, renameScope, renameState } from "../state/rename.js";
-import { issuerOrder, runPosition, type RunLog } from "./order.js";
+import { orderKey, runPosition, type RunLog } from "./order.js";
 
 /** The draft as the transition of the unit `unit`, the draft and the write log emptied. */
 export function journalDraft(unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): State {
@@ -69,13 +69,27 @@ function continuationRekey(
 type Assigned = readonly [ordinal: number, position: number | null];
 
 /**
+ * Lean's `TreeMap Issue Nat` of `assign` and `positionsOf`, which the commit only inserts each fresh issue into once and
+ * looks issues up in: held as each issuer's text's issues by index, so neither compares issues. Two fresh issues are one
+ * key exactly when their indexes and issuers' texts are equal (`compareIssue`), and the map is never read in key order.
+ * As an ordered map its issue comparisons were most of a long closure's commit (`automatic-loop-tail-at-closure-bound`,
+ * 2026-11-25).
+ */
+type Assignments = Map<string, Assigned[]>;
+
+/** The entry `assign` gave the fresh issue `issue`, `undefined` for a committed issue or one it did not assign. */
+function assignedTo(assigned: Assignments, issue: Issue): Assigned | undefined {
+  const fresh = freshIssue(issue);
+  return fresh === null ? undefined : assigned.get(fresh.issuer)?.[fresh.index];
+}
+
+/**
  * Lean's `renameBy` over `assign`'s ordinals or `positionsOf`'s positions, as `pick` reads them: an assigned fresh
  * issue's committed number, every other issue itself. One map holds both, so the commit inserts each issue once.
  */
-function renameBy(assigned: OrderedMap<Issue, Assigned>, pick: (entry: Assigned) => number | null): Rename {
+function renameBy(assigned: Assignments, pick: (entry: Assigned) => number | null): Rename {
   return (issue) => {
-    if (freshIssue(issue) === null) return issue;
-    const entry = orderedGet(assigned, issue, compareIssue);
+    const entry = assignedTo(assigned, issue);
     return entry === undefined ? issue : pick(entry) ?? issue;
   };
 }
@@ -100,6 +114,28 @@ function slotBase(state: State, claim: ClaimSlot): number {
   return assertNever(claim);
 }
 
+/** Lean's `issueRank` of a fresh issue of `unit`: under `declarationDepthFirst` its unit's run position, above every committed issue's 0; under `orderInvariant` 0, since that order reads no log. */
+function issueRank(schedule: BranchSchedule, log: RunLog, unit: UnitKey): number {
+  switch (schedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return orderKey(log, unit, 0)[0] + 1;
+    case BranchSchedule.OrderInvariant:
+      return 0;
+  }
+  return assertNever(schedule);
+}
+
+/** Lean's `tieOrder`: `issuerOrder` between two units of one `issueRank`, the unit keys under `declarationDepthFirst`, the breadth order under `orderInvariant`. */
+function tieOrder(schedule: BranchSchedule): (a: UnitKey, b: UnitKey) => number {
+  switch (schedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return compareUnitKey;
+    case BranchSchedule.OrderInvariant:
+      return breadthUnitKey;
+  }
+  return assertNever(schedule);
+}
+
 /**
  * Lean's `issueOrder`: the closure's issues in the closure's position order under `schedule` (`issuerOrder`, DC13), by
  * their units, then by their index in the unit, from the issue table's key order by a stable sort. So the commit numbers
@@ -107,17 +143,54 @@ function slotBase(state: State, claim: ClaimSlot): number {
  * function of the end state (KD1).
  */
 function issueOrder(schedule: BranchSchedule, log: RunLog, state: State): (readonly [Issue, ClaimSlot])[] {
-  const units = issuerOrder(schedule, log);
+  const tie = tieOrder(schedule);
+  // The order is read once per unit, never per issue: the distinct units sort by run position (`issueRank`), then by
+  // `tieOrder`, which compares only units of one rank, and each unit's issues follow at its place in the table's order,
+  // which runs them by index, as Lean's stable sort keeps them. Searching the table or the run log, or comparing unit
+  // keys, at every comparison of the issues made this sort most of a long closure's commit
+  // (`automatic-loop-tail-at-closure-bound`, 2026-11-24 and 2026-11-25, as Lean's `issueOrder` records). Units that tie
+  // in both share a place. A committed issue ranks 0 and comes first, by its number (`Issue.notAfter`); the table holds none.
   const entries = orderedEntries(state.issued);
-  // Each entry holds its issue's unit, read here by the key itself: searching the table at every comparison
-  // (`issueNotAfter`) made this sort most of a long closure's commit (`automatic-loop-tail-at-closure-bound`, 2026-11-24).
-  const unitOf = new Map<Issue, UnitKey>(entries.map(([issue, { unit }]) => [issue, unit]));
-  const unit = (issue: FreshIssue): UnitKey => unitOf.get(issue) ?? positionOutsideIssueTable();
-  return entries.map(([issue, { slot }]) => [issue, slot] as const)
-    .sort(([a], [b]) => compareIssuePlace(units, unit, a, b));
+  const ranks = new Map<UnitKey, number>();
+  for (const [issue, { unit }] of entries) {
+    if (freshIssue(issue) !== null && !ranks.has(unit)) ranks.set(unit, issueRank(schedule, log, unit));
+  }
+  const units = [...ranks].sort(([a, aRank], [b, bRank]) => aRank - bRank || tie(a, b));
+  const places = new Map<UnitKey, number>();
+  units.forEach(([unit, rank], at) => {
+    const previous = units[at - 1];
+    const tied = previous !== undefined && previous[1] === rank && tie(previous[0], unit) === 0;
+    places.set(unit, tied ? places.get(previous[0])! : at);
+  });
+  const committedClaims: (readonly [Issue, ClaimSlot])[] = [];
+  const placed: (readonly [Issue, ClaimSlot])[][] = units.map(() => []);
+  for (const [issue, { slot, unit }] of entries) {
+    if (freshIssue(issue) === null) committedClaims.push([issue, slot]);
+    else placed[places.get(unit)!]!.push([issue, slot]);
+  }
+  return [...committedClaims.sort(([a], [b]) => (a as number) - (b as number)), ...placed.flat()];
 }
 
 const positionSlot: ClaimSlot = { tag: ClaimSlotTag.Position };
+
+/**
+ * The entry of `assign`'s counters (Lean's `TreeMap ClaimSlot Nat`, kept as its entries in key order) under `slot`, added
+ * at its place with the value `base` gives when there is none. The counters live only while `assign` runs, so it updates
+ * the entry in place: copying the counters at every insert and searching them twice per issue compared slots for most of
+ * a long closure's numbering (`automatic-loop-tail-at-closure-bound`, 2026-11-25).
+ */
+function counterEntry(next: [ClaimSlot, number][], slot: ClaimSlot, base: () => number): [ClaimSlot, number] {
+  let [low, high] = [0, next.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (compareClaimSlot(next[middle]![0], slot) < 0) low = middle + 1;
+    else high = middle;
+  }
+  if (low < next.length && compareClaimSlot(next[low]![0], slot) === 0) return next[low]!;
+  const entry: [ClaimSlot, number] = [slot, base()];
+  next.splice(low, 0, entry);
+  return entry;
+}
 
 /** Lean's `instanceItem?`: the body and the active slot's index of the instance an activation numbers, else null. */
 function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonly [OccurrenceId, number] | null {
@@ -182,18 +255,29 @@ function instancePlaces(state: State, activations: readonly (readonly [Issue, Ac
  */
 function assign(
   schedule: BranchSchedule, start: State, log: RunLog, state: State,
-): readonly [OrderedMap<Issue, Assigned>, TreeMap<ClaimSlot, number>] {
-  let assigned: OrderedMap<Issue, Assigned> = null;
-  let next: TreeMap<ClaimSlot, number> = [];
+): readonly [Assignments, TreeMap<ClaimSlot, number>] {
+  const assigned: Assignments = new Map();
+  const next: [ClaimSlot, number][] = [];
+  let [lastIssuer, lastRow]: [string | null, Assigned[]] = [null, []];
   const take = (issue: Issue, slot: ClaimSlot): void => {
-    const taken = treeMapGetD(next, slot, compareClaimSlot, slotBase(start, slot));
-    next = treeMapInsert(next, slot, taken + 1, compareClaimSlot);
+    const counter = counterEntry(next, slot, () => slotBase(start, slot));
+    const taken = counter[1];
+    counter[1] = taken + 1;
     let position: number | null = null;
     if (slot.tag === ClaimSlotTag.Occurrence) {
-      position = treeMapGetD(next, positionSlot, compareClaimSlot, slotBase(start, positionSlot));
-      next = treeMapInsert(next, positionSlot, position + 1, compareClaimSlot);
+      const positions = counterEntry(next, positionSlot, () => start.nextOrder);
+      position = positions[1];
+      positions[1] = position + 1;
     }
-    assigned = orderedInsert(assigned, issue, [taken, position] as const, compareIssue);
+    const fresh = freshIssue(issue);
+    if (fresh === null) return;
+    // Issue order runs one unit's issues together, so the row of the last issuer serves most of them.
+    if (fresh.issuer !== lastIssuer) {
+      lastIssuer = fresh.issuer;
+      lastRow = assigned.get(lastIssuer) ?? [];
+      assigned.set(lastIssuer, lastRow);
+    }
+    lastRow[fresh.index] = [taken, position] as const;
   };
   const activations: (readonly [Issue, ActivationSlot])[] = [];
   for (const [issue, slot] of issueOrder(schedule, log, state)) {
@@ -201,9 +285,10 @@ function assign(
     else take(issue, slot);
   }
   const places = activationPlaces(schedule, state, activations);
-  const ordered = activations.map((activation, index) => [activation, places[index]!] as const);
-  ordered.sort(([[, a], aPlace], [[, b], bPlace]) =>
-    instanceCallDepth(a.processInstance) - instanceCallDepth(b.processInstance) || aPlace - bPlace);
+  // Each name's call depth is read once, not in every comparison: spelling it out at every comparison was a long
+  // closure's largest sort (`automatic-loop-tail-at-closure-bound`, 2026-11-25).
+  const ordered = activations.map((activation, index) => [activation, instanceCallDepth(activation[1].processInstance), places[index]!] as const);
+  ordered.sort(([, aDepth, aPlace], [, bDepth, bPlace]) => aDepth - bDepth || aPlace - bPlace);
   for (const [[issue, slot]] of ordered) {
     const resolve = renameBy(assigned, ([ordinal]) => ordinal);
     take(issue, { tag: ClaimSlotTag.Activation, slot: { ...slot, processInstance: renameInstanceName(slot.processInstance, resolve) } });
@@ -262,7 +347,7 @@ function advanceCounters(rename: Rename, next: TreeMap<ClaimSlot, number>, renam
 /** Lean's `sameIssuerName`: whether two fresh issues share their index and their units agree on depth, fingerprint and root. */
 function sameIssuerName(left: readonly [Issue, Issued], right: readonly [Issue, Issued]): boolean {
   const [a, b] = [freshIssue(left[0]), freshIssue(right[0])];
-  return a !== null && b !== null && a.index === b.index && issuerText(left[1].unit, 0) === issuerText(right[1].unit, 0);
+  return a !== null && b !== null && a.index === b.index && sameIssuerFields(left[1].unit, right[1].unit);
 }
 
 /**

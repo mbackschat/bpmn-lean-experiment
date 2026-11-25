@@ -407,6 +407,11 @@ function compareIssuer(left: IssuerText, right: IssuerText): number {
   return compareUnitRoot(rootOfText(a[3]), rootOfText(b[3])) || a[2] - b[2];
 }
 
+/** Whether two units agree on the fields an issuer's text names them by before its run ordinal (`IssuerText`): depth, fingerprint and root. */
+export function sameIssuerFields(left: UnitKey, right: UnitKey): boolean {
+  return left.depth === right.depth && left.fingerprint === right.fingerprint && compareUnitRoot(left.root, right.root) === 0;
+}
+
 /** Lean's `DecidableEq UnitKey`: depth and fingerprint reject at once, then the root, then the path, a shared one at once. */
 export function sameUnitKey(left: UnitKey, right: UnitKey): boolean {
   return left === right || compareUnitKey(left, right) === 0;
