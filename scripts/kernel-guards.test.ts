@@ -533,6 +533,28 @@ test("guard 17 spells a called instance's identifier only at commit, in publicat
     "packages/kernel/src/feature/work.ts": `import { instanceText } from "../state.js";\nexport function id(name) { return instanceText(name); }\n`,
   }, /instanceText called outside its writer \(a called instance's identifier is spelled only at commit/u));
 
+test("guard 17 gives each summarized field one writer owner, the State layer with step (DC29)", () => {
+  const park = "export function park(state, waiting) { return { ...state, slots: { ...state.slots, parked: [waiting] } }; }\n";
+  assert.deepEqual(effectWriterFindings(fixture({
+    "packages/kernel/src/state/summarized.ts": park,
+    "packages/kernel/src/feature/multi-instance.ts": "export function enter(state, run) { return { ...state, slots: { ...state.slots, multiInstances: [run] } }; }\n",
+  })), []);
+  seeded(effectWriterFindings, { "packages/kernel/src/feature/flow.ts": park },
+    /feature\/flow\.ts:1: spread update writes FeatureSlots\.parked, a summarized field, outside its owner/u);
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/work.ts": "export function rekind(state, openItems) { return { ...state, openItems }; }\n",
+  }, /spread update writes State\.openItems, a summarized field/u);
+  // Replacing a record that holds summarized fields, other than by a spread of it, writes every one below it.
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/compensation.ts": "export function store(state, compensation) { return { ...state, slots: { ...state.slots, compensation } }; }\n",
+  }, /spread update writes Compensations\.runs, a summarized field/u);
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/scopes.ts": "export function reset(state, slots) { return { ...state, slots }; }\n",
+  }, /spread update writes FeatureSlots\.parked, FeatureSlots\.held, Compensations\.runs, a summarized field/u);
+  seeded(effectWriterFindings, { "packages/kernel/src/state.ts": "export function emit(state) { return state; }\n" },
+    /no State or step module writes a summarized field, so the summarized-field rule read nothing/u);
+});
+
 // The Lean twin admits a writer's sub-modules by name prefix (`allowedFor` in scripts/kernel-effects.lean), so a State
 // sub-module such as `state/removal.ts` is State here too, while a feature stays outside.
 test("guard 17 reads a State sub-module as State, as the Lean rule does", () => {

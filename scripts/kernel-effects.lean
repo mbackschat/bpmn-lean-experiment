@@ -10,6 +10,11 @@ passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes rath
   stacked only by `Feature.MultiInstance`; variables are written only by `Feature.Data`; occurrences and activations are created and removed only by `Step` and `State`; the completion pipeline's hooks are
   called only by `Step`; a called instance's identifier is spelled only by the commit, publication and the readers of
   committed names (KD5). A rule that sees no permitted caller fails, so a renamed primitive cannot read as clean.
+- One writer owner per summarized field (DC29, K0.12's coherence-laws group): a content field an index summarizes is
+  written only by the State layer and `Step`, whose owner primitives keep the index (`Kernel.State.Summarized` for the
+  ones features change), so a feature inherits each index's coherence and adds no coherence proof. A structure update of
+  `State`, `FeatureSlots` or `Compensations` writes a field it does not re-project; replacing a field that holds one of
+  those structures by anything but an update of it writes every field below.
 - Field liveness (19): every field of a structure in `Kernel.IL.Types` is read by a non-codec declaration or refused by
   `Kernel.Admission`, which reads it. A matcher over a structure counts as reading all of its fields, because the
   binder cap of guard 9 keeps such patterns exhaustive.
@@ -77,11 +82,24 @@ def pipelineHooks : List Name :=
    `Kernel.Hooks.completeScope,
    `Kernel.Hooks.completeCall, `Kernel.Hooks.completeBody, `Kernel.Hooks.cancelled, `Kernel.Hooks.written]
 
-/-- The `State` fields whose writes are ruled, and the modules that may write them through a structure update. -/
+/-- The structures whose fields a structure update is read for, `State` first: a written field is named by its
+structure, as `Kernel.FeatureSlots.parked`. -/
+def ruledStructures : List Name := [`Kernel.State, `Kernel.FeatureSlots, `Kernel.Compensations]
+
+/-- The content fields a DC21 or DC29 index summarizes ([the field table](../Kernel/Laws/State/Fields.lean)):
+`busyCount` and `idleRanked` the tokens, open items, occurrences, scope occurrences, parked arrivals and held
+occurrences, `tokenQueue` the queued tokens, `parkedOrder` the parked arrivals, and the running-context index and the
+per-run bound the compensation runs. Each has one writer owner, the State layer with `Step`. -/
+def summarizedFields : List Name :=
+  [`Kernel.State.queuedTokens, `Kernel.State.batchTokens, `Kernel.State.openItems, `Kernel.State.occurrenceMap,
+   `Kernel.State.scopeMap, `Kernel.FeatureSlots.parked, `Kernel.FeatureSlots.heldMap, `Kernel.Compensations.runMap]
+
+/-- The ruled fields, and the modules that may write them through a structure update. -/
 def fieldWriters : List (Name × List Name) :=
   let lifecycle := [`Kernel.State, `Kernel.Step]
-  [(`batchTokens, lifecycle), (`occurrenceMap, lifecycle), (`activations, lifecycle), (`variables, [`Kernel.State]),
-   (`writes, lifecycle), (`draft, [`Kernel.State, `Kernel.Step, `Kernel.Hooks])]
+  summarizedFields.map (·, lifecycle) ++
+  [(`Kernel.State.activations, lifecycle), (`Kernel.State.variables, [`Kernel.State]), (`Kernel.State.writes, lifecycle),
+   (`Kernel.State.draft, [`Kernel.State, `Kernel.Step, `Kernel.Hooks])]
 
 /-- Maximum match sites per guarded type across the kernel, codecs excluded (guard 18). Values measured 2026-11-08 on
 the mid-rewrite tree; the owner sets them once the W0.1 shape lands, and only by owner decision after. -/
@@ -104,10 +122,30 @@ structure Uses where
   projections : Std.HashSet (Name × Nat) := {}
   writtenFields : NameSet := {}
 
-/-- What a value references: constants, `.proj` projections, and the `State` fields a `State.mk` application replaces.
-A structure update elaborates to `State.mk` with every kept field re-projected from the source, so a field whose
-argument is not a projection of its own index is a written field. -/
-partial def collect (stateFields : Array Name) (root : Expr) : Uses := Id.run do
+/-- A ruled structure, its fields and, per field, the ruled structure the field holds, if any. -/
+structure Ruled where
+  name : Name
+  fields : Array Name
+  holds : Array (Option Name)
+
+/-- Every field below a field holding the ruled structure `held`, at any depth. -/
+partial def fieldsBelow (ruled : Array Ruled) (held : Name) : List Name :=
+  match ruled.find? (·.name == held) with
+  | none => []
+  | some structure_ => (structure_.fields.zip structure_.holds).toList.flatMap fun (field, inner) =>
+    (held ++ field) :: (inner.map (fieldsBelow ruled ·)).getD []
+
+/-- Whether `value`, past its `let`s and metadata, applies the constructor of `name`. -/
+partial def buildsStructure (name : Name) : Expr → Bool
+  | .letE _ _ _ body _ | .mdata _ body => buildsStructure name body
+  | value => value.getAppFn.isConstOf (name ++ `mk)
+
+/-- What a value references: constants, `.proj` projections, and the ruled fields a constructor application of a ruled
+structure replaces. A structure update elaborates to the constructor with every kept field re-projected from the
+source, so a field whose argument is not a projection of its own index is a written field; a field holding a ruled
+structure is updated field by field when its argument builds that structure, and replaced whole, with every field
+below it, otherwise. -/
+partial def collect (ruled : Array Ruled) (root : Expr) : Uses := Id.run do
   let mut uses : Uses := {}
   let mut visited : Std.HashSet Expr := {}
   let mut stack := [root]
@@ -124,14 +162,19 @@ partial def collect (stateFields : Array Name) (root : Expr) : Uses := Id.run do
     | .app .. =>
       let function := expr.getAppFn
       let arguments := expr.getAppArgs
-      if function.isConstOf `Kernel.State.mk && arguments.size == stateFields.size then
-        for h : index in [0:arguments.size] do
-          let argument := arguments[index]
-          let field := stateFields[index]!
-          let keeps := match argument with
-            | .proj _ source _ => source == index
-            | _ => argument.getAppFn.isConstOf (`Kernel.State ++ field)
-          unless keeps do uses := { uses with writtenFields := uses.writtenFields.insert field }
+      for structure_ in ruled do
+        if function.isConstOf (structure_.name ++ `mk) && arguments.size == structure_.fields.size then
+          for h : index in [0:arguments.size] do
+            let argument := arguments[index]
+            let field := structure_.fields[index]!
+            let keeps := match argument with
+              | .proj _ source _ => source == index
+              | _ => argument.getAppFn.isConstOf (structure_.name ++ field)
+            unless keeps do
+              uses := { uses with writtenFields := uses.writtenFields.insert (structure_.name ++ field) }
+              if let some held := structure_.holds[index]!.filter (!buildsStructure · argument) then
+                for below in fieldsBelow ruled held do
+                  uses := { uses with writtenFields := uses.writtenFields.insert below }
       stack := function :: arguments.toList ++ stack
     | .lam _ type body _ | .forallE _ type body _ => stack := type :: body :: stack
     | .letE _ type value body _ => stack := type :: value :: body :: stack
@@ -302,7 +345,12 @@ structure Report where
 def scan (config : Config) : MetaM Report := do
   let env ← getEnv
   let declarations := kernelDeclarations env config
-  let stateFields := if isStructure env `Kernel.State then getStructureFields env `Kernel.State else #[]
+  let ruled := ruledStructures.toArray.filterMap fun name =>
+    if isStructure env name then
+      let fields := getStructureFields env name
+      some { name, fields, holds := fields.map fun field =>
+        ((env.find? (name ++ field)).bind (·.type.getForallBody.getAppFn.constName?)).filter ruledStructures.contains }
+    else none
   let mut findings : Array String := #[]
   let mut sawCaller : NameSet := {}
   let mut sawHookCaller : NameSet := {}
@@ -319,7 +367,7 @@ def scan (config : Config) : MetaM Report := do
   for (declaration, module, info) in declarations do
     if (Match.Extension.getMatcherInfo? env declaration).isSome then continue
     let some value := info.value? (allowOpaque := true) | continue
-    let uses := collect stateFields value
+    let uses := collect ruled value
     usesOf := usesOf.insert declaration uses.constants
     if uses.constants.contains spineNode then
       if declaration == spineBuilder then sawSpineBuilder := true
@@ -355,7 +403,10 @@ def scan (config : Config) : MetaM Report := do
     for field in uses.writtenFields do
       if let some (_, writers) := fieldWriters.find? (·.1 == field) then
         if writers.any (·.isPrefixOf module) then sawFieldWriter := sawFieldWriter.insert field
-        else findings := findings.push s!"G17 {module} {declaration}: writes State.{field} through a structure update"
+        else if summarizedFields.contains field then
+          findings := findings.push
+            s!"G17 {module} {declaration}: writes {field}, a summarized field, outside its owner, the State layer and Step"
+        else findings := findings.push s!"G17 {module} {declaration}: writes {field} through a structure update"
     let reader := !(`Kernel.IL.Codec).isPrefixOf module && !isGenerated env declaration &&
       (info matches .defnInfo _ || info matches .opaqueInfo _) && !(← isInstance declaration)
     for used in uses.constants do
@@ -389,7 +440,7 @@ def scan (config : Config) : MetaM Report := do
       findings := findings.push s!"G17: {hook} is not called from Kernel.Step, so its rule read nothing"
   for (field, _) in fieldWriters do
     unless sawFieldWriter.contains field do
-      findings := findings.push s!"G17: State.{field} has no permitted writer, so its rule read nothing"
+      findings := findings.push s!"G17: {field} has no permitted writer, so its rule read nothing"
   unless sawSpineBuilder do
     findings := findings.push s!"KD7: {spineBuilder} builds no {spineNode}, so its rule read nothing"
   unless sawLogReader do
@@ -494,12 +545,24 @@ structure KeyMap (α β : Type) where
   entries : List (α × β)
 def KeyMap.toList {α β : Type} (map : KeyMap α β) : List (α × β) := map.entries
 def KeyMap.size {α β : Type} (map : KeyMap α β) : Nat := map.entries.length
+structure Compensations where
+  retained : List Nat := []
+  runMap : List Nat := []
+structure FeatureSlots where
+  parked : List Nat := []
+  heldMap : List Nat := []
+  instances : List Nat := []
+  compensation : Compensations := {}
 structure State where
   batchTokens : List Nat := []
+  queuedTokens : List Nat := []
   occurrenceMap : List Nat := []
+  scopeMap : List Nat := []
+  openItems : List Nat := []
   activations : List Nat := []
   variables : List Nat := []
   writes : List Nat := []
+  slots : FeatureSlots := {}
 structure Hooks where
   outflow : State → State := id
   completed : State → State := id
@@ -523,6 +586,14 @@ def reserve (state : State) : State := beginOccurrence state
 def removeOccurrence (state : State) : State := { state with occurrenceMap := [] }
 def cancelOccurrence (state : State) : State := removeOccurrence state
 def activate (state : State) : State := { state with activations := 1 :: state.activations }
+def queueBatch (state : State) : State := { state with queuedTokens := state.batchTokens, batchTokens := [] }
+def enterScope (state : State) : State := { state with scopeMap := 1 :: state.scopeMap }
+def putItem (state : State) : State := { state with openItems := 1 :: state.openItems }
+def park (state : State) : State := { state with slots := { state.slots with parked := 1 :: state.slots.parked } }
+def putHeld (state : State) : State := { state with slots := { state.slots with heldMap := 1 :: state.slots.heldMap } }
+def storeRun (state : State) : State :=
+  { state with slots := { state.slots with
+      compensation := { state.slots.compensation with runMap := 1 :: state.slots.compensation.runMap } } }
 end State
 namespace Step
 def complete (hooks : Hooks) (state : State) : State :=
@@ -547,12 +618,15 @@ def otherKeyOrder (map : KeyMap Nat Nat) : List Nat := map.toList.map (·.2)
 end Step
 namespace Feature.Flow
 def good (state : State) : State := state.emit
+def seededPark (state : State) : State := { state with slots := { state.slots with parked := [] } }
 end Feature.Flow
 namespace Feature.Data
 def good (state : State) : State := state.setVariable
 end Feature.Data
 namespace Feature.MultiInstance
 def good (state : State) : State := state.deferBegins
+def goodSlots (state : State) : State :=
+  { state with slots := { state.slots with instances := 1 :: state.slots.instances } }
 end Feature.MultiInstance
 namespace InstanceName
 def textWith (number : Nat) : Nat := number
@@ -565,6 +639,8 @@ def seededSpell (number : Nat) : Nat := InstanceName.textWith number
 def seededEmit (state : State) : State := state.emit
 def seededDefer (state : State) : State := state.deferBegins
 def seededWrite (state : State) : State := { state with batchTokens := [] }
+def seededItems (state : State) : State := { state with openItems := [] }
+def seededSlots (state : State) (slots : FeatureSlots) : State := { state with slots }
 def seededHook (hooks : Hooks) (state : State) : State := hooks.outflow state
 end Feature.Work
 inductive Element where
@@ -646,7 +722,10 @@ def fixtureModuleOf (declaration : Name) : Option Name :=
 def expectedInFixture : List String := [
   "calls Kernel.State.emit (flow tokens are emitted only by Flow)",
   "calls Kernel.State.deferBegins (deferred begins are stacked only by MultiInstance)",
-  "writes State.batchTokens through a structure update",
+  "Kernel.Feature.Work.seededWrite: writes Kernel.State.batchTokens, a summarized field, outside its owner",
+  "Kernel.Feature.Work.seededItems: writes Kernel.State.openItems, a summarized field, outside its owner",
+  "Kernel.Feature.Flow.seededPark: writes Kernel.FeatureSlots.parked, a summarized field, outside its owner",
+  "Kernel.Feature.Work.seededSlots: writes Kernel.Compensations.runMap, a summarized field, outside its owner",
   "calls pipeline hook Kernel.Hooks.outflow outside Step",
   "calls Kernel.InstanceName.textWith (a called instance's identifier is spelled only at commit",
   "Kernel.Used.unread: read by no non-codec declaration",
@@ -691,9 +770,10 @@ def selfTest : IO UInt32 := do
       IO.eprintln s!"self-test: the seeded violation was not reported: {expected}"
       failed := true
   for clean in ["Kernel.Spine.same", "Kernel.instBEqKeyed", "Kernel.Spine.push", "Kernel.Step.orderKey",
-      "Kernel.Step.RunLog.record", "Kernel.Step.byRun", "Kernel.Step.keyFree", "Kernel.Step.otherKeyOrder"] do
+      "Kernel.Step.RunLog.record", "Kernel.Step.byRun", "Kernel.Step.keyFree", "Kernel.Step.otherKeyOrder",
+      "Kernel.Feature.MultiInstance.goodSlots"] do
     if (joined.splitOn (clean ++ ":")).length > 1 then
-      IO.eprintln s!"self-test: {clean}, which keeps the spine rules, was reported"
+      IO.eprintln s!"self-test: {clean}, which keeps the spine, run-log and writer rules, was reported"
       failed := true
   -- A law builds states and reads fields without being an executable effect or reader (`lawWrite`, `lawRead`).
   if (joined.splitOn "Kernel.Laws").length > 1 then

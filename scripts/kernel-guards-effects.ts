@@ -4,8 +4,9 @@
  * Also the hook-defaults guard of KD7 (docs/REWRITE-2-PROPOSAL.md), in both languages.
  *
  * Dispatch guards see matches and miss effects: nine completers passed guards 1 and 2. So this scan reads who calls the
- * effect primitives, and which state fields a spread update writes. Liveness is by field name, which is coarser than the
- * Lean scan's per-structure reading, because a TypeScript property name is shared across interfaces.
+ * effect primitives, and which state fields a spread update writes, the summarized fields of DC29 (one writer owner
+ * each) included. Liveness is by field name, which is coarser than the Lean scan's per-structure reading, because a
+ * TypeScript property name is shared across interfaces.
  */
 import {
   closeOf,
@@ -48,13 +49,69 @@ const pipelineHooks = new Set(["leave", "writeOutputs", "completed", "outflow", 
   "completeScope", "completeCall", "completeBody", "cancelled", "written"]);
 
 const stateFieldWriters: Readonly<Record<string, readonly string[]>> = {
-  batchTokens: ["state", "step"],
-  occurrences: ["state", "step"],
   activations: ["state", "step"],
   variables: ["state"],
   writes: ["state", "step"],
   draft: ["state", "step", "hooks"],
 };
+
+/**
+ * The records a spread update is read for the summarized fields (DC29), by the spread source's last name (`...state`,
+ * `...state.slots`, `...current.slots.compensation`): the content fields a DC21 or DC29 index summarizes, as
+ * `summarizedFields` in scripts/kernel-effects.lean names them, and the fields holding the next record down, which an
+ * update replaces field by field only by a spread of that record. Each summarized field has one writer owner, the State
+ * layer with `step`, whose primitives keep its index (`state/summarized.ts` for the ones features change).
+ */
+type SummarizedRecord = Readonly<{ label: string; fields: readonly string[]; holds: Readonly<Record<string, string>> }>;
+const summarizedRecords: Readonly<Record<string, SummarizedRecord>> = {
+  state: { label: "State", fields: ["queuedTokens", "batchTokens", "openItems", "occurrences", "scopes"], holds: { slots: "slots" } },
+  slots: { label: "FeatureSlots", fields: ["parked", "held"], holds: { compensation: "compensation" } },
+  compensation: { label: "Compensations", fields: ["runs"], holds: {} },
+};
+const summarizedOwners = ["state", "step"];
+
+/** The summarized fields at and below a field holding the record `held`. */
+function summarizedBelow(held: string): string[] {
+  const record = summarizedRecords[held];
+  if (record === undefined) return [];
+  return [...record.fields.map((field) => `${record.label}.${field}`), ...Object.values(record.holds).flatMap(summarizedBelow)];
+}
+
+/** A field an object literal sets: its name, line, whether it is shorthand, and whether its value spreads a record. */
+type SetField = Readonly<{ name: string; line: number; shorthand: boolean; spreads: boolean }>;
+
+/**
+ * The spread at `start` (a `...` token) of a plain source path (`state`, `state.slots`) and the fields its object
+ * literal sets beside it, up to the closing brace; `null` for a spread of any other expression, such as a call.
+ */
+function spreadUpdate(tokens: readonly Token[], start: number): Readonly<{ source: string; fields: SetField[] }> | null {
+  let next = start + 1;
+  let source = "";
+  while (tokens[next]?.kind === TokenKind.Word) {
+    source = tokens[next]?.text ?? "";
+    if (tokens[next + 1]?.text === "." && tokens[next + 2]?.kind === TokenKind.Word) next += 2;
+    else break;
+  }
+  next += 1;
+  if (source === "" || (tokens[next]?.text !== "," && tokens[next]?.text !== "}")) return null;
+  const fields: SetField[] = [];
+  let depth = 0;
+  for (let k = next; k < tokens.length; k += 1) {
+    const text = tokens[k]?.text ?? "";
+    if (tokens[k]?.kind === TokenKind.Punct && (text === "{" || text === "(" || text === "[")) depth += 1;
+    if (tokens[k]?.kind === TokenKind.Punct && (text === "}" || text === ")" || text === "]")) {
+      if (depth === 0) break;
+      depth -= 1;
+    }
+    if (depth !== 0 || tokens[k]?.kind !== TokenKind.Word) continue;
+    const after = tokens[k + 1]?.text;
+    const shorthand = (tokens[k - 1]?.text === "," || tokens[k - 1]?.text === "{") && (after === "," || after === "}");
+    if (after === ":" || shorthand) {
+      fields.push({ name: text, line: tokens[k]?.line ?? 0, shorthand, spreads: !shorthand && tokens[k + 2]?.text === "{" && tokens[k + 3]?.text === "..." });
+    }
+  }
+  return { source, fields };
+}
 
 function moduleOf(source: Source): string {
   return source.file.slice(kernelPrefix.length).replace(/\.ts$/u, "");
@@ -71,6 +128,7 @@ export function effectWriterFindings(tree: KernelTree): string[] {
   const findings: string[] = [];
   const declared = new Set<string>();
   const called = new Set<string>();
+  let ownerWritesSummarized = false;
   for (const source of tree.typeScript) {
     const module = moduleOf(source);
     const { tokens } = source;
@@ -90,18 +148,24 @@ export function effectWriterFindings(tree: KernelTree): string[] {
         module !== "step" && !isJustified(source, token.line, 17)) {
         findings.push(finding(17, source, token.line, `pipeline hook ${tokens[i + 2]?.text} called outside Step's one pipeline`));
       }
-      if (token.text === "..." && tokens[i + 1]?.text === "state") {
-        let depth = 0;
-        for (let k = i + 2; k < tokens.length; k += 1) {
-          const text = tokens[k]?.text ?? "";
-          if (tokens[k]?.kind === TokenKind.Punct && (text === "{" || text === "(" || text === "[")) depth += 1;
-          if (tokens[k]?.kind === TokenKind.Punct && (text === "}" || text === ")" || text === "]")) {
-            if (depth === 0) break;
-            depth -= 1;
+      const update = token.text === "..." ? spreadUpdate(tokens, i) : null;
+      if (update !== null) {
+        const record = summarizedRecords[update.source];
+        const owner = summarizedOwners.some((writer) => within(module, writer));
+        for (const field of update.fields) {
+          const allowed = update.source === "state" && tokens[i + 1]?.text === "state" ? stateFieldWriters[field.name] : undefined;
+          if (allowed !== undefined && !field.shorthand && !allowed.some((writer) => within(module, writer)) && !isJustified(source, field.line, 17)) {
+            findings.push(finding(17, source, field.line, `spread update writes State.${field.name} outside ${allowed.join(" and ")}`));
           }
-          const allowed = stateFieldWriters[text];
-          if (depth === 0 && allowed !== undefined && tokens[k + 1]?.text === ":" && !allowed.some((writer) => within(module, writer)) && !isJustified(source, tokens[k]?.line ?? 0, 17)) {
-            findings.push(finding(17, source, tokens[k]?.line ?? 0, `spread update writes State.${text} outside ${allowed.join(" and ")}`));
+          if (record === undefined) continue;
+          const held = record.holds[field.name];
+          const written = record.fields.includes(field.name) ? [`${record.label}.${field.name}`]
+            : held !== undefined && !field.spreads ? summarizedBelow(held) : [];
+          if (written.length === 0) continue;
+          if (owner) ownerWritesSummarized = true;
+          else if (!isJustified(source, field.line, 17)) {
+            findings.push(finding(17, source, field.line,
+              `spread update writes ${written.join(", ")}, a summarized field, outside its owner, state and step`));
           }
         }
       }
@@ -111,6 +175,7 @@ export function effectWriterFindings(tree: KernelTree): string[] {
     if (declared.has(rule.name) && !called.has(rule.name)) findings.push(`G17: ${rule.name} is declared but no allowed writer calls it, so the rule read nothing`);
   }
   if (declared.size === 0 || !callRules.some((rule) => declared.has(rule.name))) findings.push(emptyInputFinding(17, "effect primitives in state.ts"));
+  if (!ownerWritesSummarized) findings.push("G17: no State or step module writes a summarized field, so the summarized-field rule read nothing");
   return findings;
 }
 
