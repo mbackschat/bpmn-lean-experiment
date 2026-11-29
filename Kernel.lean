@@ -175,6 +175,7 @@ public import Kernel.Proofs.Compensation.Formed
 public import Kernel.Proofs.Compensation.Hooks
 public import Kernel.Proofs.Compensation.Lane
 public import Kernel.Proofs.Compensation.Raise
+public import Kernel.Proofs.Compensation.Readiness
 public import Kernel.Proofs.Compensation.Registered
 public import Kernel.Proofs.Compensation.Relation
 public import Kernel.Proofs.Compensation.Triggers

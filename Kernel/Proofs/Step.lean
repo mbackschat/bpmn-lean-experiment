@@ -7,7 +7,6 @@ public import Kernel.Laws.Starts
 public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Data
 public import Kernel.Laws.Work
-public import Kernel.Laws.Compensation
 public import Kernel.Laws.Propagation
 public import Kernel.Proofs.State
 public import Kernel.Proofs.Step.Queue

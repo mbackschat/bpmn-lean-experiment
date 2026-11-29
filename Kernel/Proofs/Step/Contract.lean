@@ -9,6 +9,7 @@ public import Kernel.Laws.Subscriptions
 public import Kernel.Laws.Data
 public import Kernel.Laws.Work
 public import Kernel.Laws.Compensation
+public import Kernel.Proofs.Compensation.Readiness
 public import Kernel.Laws.Propagation
 public import Kernel.Proofs.MultiInstance.Hooks
 
@@ -263,7 +264,7 @@ theorem handlerCompleted_keeps {inv : State → Prop} {settled : State → Occur
     {ctx : Ctx} {occurrence : Occurrence} {state after : State} (holds : inv state)
     (stands : occurrence.scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.handlerCompleted ctx occurrence state = .ok after) : inv after :=
-  (Laws.Compensation.handlerCompleted_keep ops ctx holds stands ran).1
+  (Proofs.Compensation.handlerCompleted_keep ops ctx holds stands ran).1
 
 /-- `Hooks.compensationReady` keeps `inv` for a run whose scope occurrence stands: it begins a join or ends the run. -/
 theorem ready_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
@@ -271,7 +272,7 @@ theorem ready_keeps {inv : State → Prop} {settled : State → OccurrenceId →
     {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {state after : State}
     (holds : inv state) (stands : scope ∈ state.scopes.map (·.id))
     (ran : Feature.Compensation.ready ctx scope trigger ordinal state = .ok after) : inv after :=
-  (Laws.Compensation.ready_keep ops ctx holds stands ran).1
+  (Proofs.Compensation.ready_keep ops ctx holds stands ran).1
 
 /-- Dropping the runs inside a scope occurrence changes only the compensation slot, keeping only runs it had: the
 membership `Laws.Compensation.CompensationOps.store` is handed, read as an invariant of its own. -/
