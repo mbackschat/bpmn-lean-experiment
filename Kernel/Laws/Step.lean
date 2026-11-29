@@ -427,8 +427,8 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   · exact .inr ⟨_, _, _, queued⟩
 
 /-- A micro-step whose batch's group roots are not fresh, two sharing a key or one already queued
-(`groupsFresh_repeat`), fails as an invariant failure instead of committing a batch with a signal overwritten. That no
-reachable micro-step queues such a batch is unproved. -/
+(`groupsFresh_repeat`), fails as an invariant failure instead of committing a batch with a signal overwritten. The law
+that no reachable micro-step queues such a batch is issue #196's L2. -/
 theorem conclude_collision {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
     {owner : ScopeOccurrenceId} {state notified written : State} {groups : List (Option UnitKey)}
     (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)

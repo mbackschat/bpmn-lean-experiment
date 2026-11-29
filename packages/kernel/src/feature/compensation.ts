@@ -277,6 +277,11 @@ function newlyReady(ctx: Ctx, run: CompensationRun): readonly number[] {
   return assertNever(ctx.program.options.branchSchedule);
 }
 
+/** Lean's `marked`: `run` with the joins that may now start marked readied (`newlyReady`). */
+function marked(ctx: Ctx, run: CompensationRun): CompensationRun {
+  return { ...run, readied: [...run.readied, ...newlyReady(ctx, run)] };
+}
+
 /** Lean's `joinReady`: the readiness signal of the join of completion number `completion` in `run` (`newlyReady`). */
 function joinReady(run: CompensationRun, completion: number): Signal {
   return { tag: SignalTag.CompensationReady, scope: run.scope, trigger: run.trigger, ordinal: run.joins.indexOf(completion) };
@@ -380,8 +385,9 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, st
   const matches = isRun(scope, trigger);
   const found = compensation.runs.find(matches);
   if (found === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
-  const marked = newlyReady(ctx, found);
-  const run: CompensationRun = { ...found, readied: [...found.readied, ...marked] };
+  const run = marked(ctx, found);
+  // Lean's `newlyReady ctx found`, which `marked` appended.
+  const newly = run.readied.slice(found.readied.length);
   const remaining = [...run.pending, ...run.running.map(([, record]) => record)];
   const isReady = (record: Compensable): boolean =>
     !run.readied.includes(record.completion) && !remaining.some((other) => precedes(ctx, record, other));
@@ -408,7 +414,7 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, st
   // A group's nested run joined the runs while its handlers began.
   const updated: CompensationRun = { ...run, pending: waiting, running: [...run.running, ...started] };
   const stored = store(current, { ...current.slots.compensation, runs: putRun(current.slots.compensation.runs, updated) });
-  return committed(marked.reduce((queued, completion) => signal(queued, joinReady(run, completion)), stored));
+  return committed(newly.reduce((queued, completion) => signal(queued, joinReady(run, completion)), stored));
 }
 
 /**

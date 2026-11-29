@@ -450,7 +450,8 @@ theorem ready_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurrence
       · cases ran
 
 /-- A readied join that a pending or running handler of its run still blocks fails its readiness work as an invariant
-failure, never begun out of the order `HandlersInOrder` states. That no reachable state holds one is unproved. -/
+failure, never begun out of the order `HandlersInOrder` states. The law that no reachable state holds one is issue
+#196's L1. -/
 theorem ready_blocked {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat} {state : State}
     {owner : CompensationRun} {completion : Nat} {record : Compensable}
     (found : state.slots.compensation.runs.find? (Feature.Compensation.isRun scope trigger) = some owner)

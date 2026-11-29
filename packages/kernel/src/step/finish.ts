@@ -87,7 +87,7 @@ export function groupKey(ctx: Ctx, state: State, work: SignalRun): Result<UnitKe
  * already, so `queueBatch` overwrites no queued signal. A body finishes once per closure, since finishing it twice needs
  * instances completing together under a completion condition, which admission refuses
  * (`multiInstance.concurrentInstances`, `admission-refusals-multi-instance.test.ts`); a run readies each join once and ends
- * once. That no batch breaks it is unproved, so a break is an invariant failure, never an overwrite.
+ * once. A break is an invariant failure, never an overwrite; the law that no batch breaks it is issue #196's L2.
  */
 export function groupsFresh(state: State, groups: readonly (UnitKey | null)[]): boolean {
   return groups.every((key, index) => key === null ||
