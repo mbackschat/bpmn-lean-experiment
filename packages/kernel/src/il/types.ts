@@ -708,8 +708,28 @@ export function valueSourceLiteral(source: ValueSource): string | null {
   return assertNever(source);
 }
 
+/**
+ * Each program's elements by identifier, the first element of each identifier as `find` takes it, built once per program
+ * object: a program is immutable, and a search of its elements at every lookup was a long closure's most frequent query
+ * (`automatic-loop-tail-at-closure-bound`, 2026-11-29). An index of a program nothing holds goes with it.
+ */
+const elementIndexes = new WeakMap<Program, ReadonlyMap<ElementId, Element>>();
+
+function elementIndex(program: Program): ReadonlyMap<ElementId, Element> {
+  const held = elementIndexes.get(program);
+  if (held !== undefined) return held;
+  const index = new Map<ElementId, Element>();
+  for (const element of program.elements) {
+    const { id } = elementHeader(element);
+    if (!index.has(id)) index.set(id, element);
+  }
+  elementIndexes.set(program, index);
+  return index;
+}
+
+/** Lean's `Program.element?`: the first element whose identifier is `id`. */
 export function programElement(program: Program, id: ElementId): Element | null {
-  return program.elements.find((element) => elementHeader(element).id === id) ?? null;
+  return elementIndex(program).get(id) ?? null;
 }
 
 export function programFlow(program: Program, id: FlowId): Flow | null {
