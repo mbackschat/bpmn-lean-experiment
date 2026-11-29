@@ -276,13 +276,16 @@ function publicKey(program: Program, key: OccurrenceKey): OccurrenceKey {
   return { ...key, element: programPublicId(program, key.element) };
 }
 
-function publicTransition(program: Program, transition: Transition): Transition {
+/** `transition` as published, with the facts `publicJournal` kept of it. */
+function publicTransition(
+  program: Program, transition: Transition, started: Transition["started"], ended: Transition["ended"], ready: Transition["ready"],
+): Transition {
   return {
     ...transition,
     element: transition.element === null ? null : programPublicId(program, transition.element),
-    started: transition.started.map((fact) => ({ ...fact, occurrence: publicKey(program, fact.occurrence) })),
-    ended: transition.ended.map(([key, terminal]) => [publicKey(program, key), terminal] as const),
-    ready: transition.ready.map((key) => publicKey(program, key)),
+    started: started.map((fact) => ({ ...fact, occurrence: publicKey(program, fact.occurrence) })),
+    ended: ended.map(([key, terminal]) => [publicKey(program, key), terminal] as const),
+    ready: ready.map((key) => publicKey(program, key)),
   };
 }
 
@@ -324,14 +327,16 @@ function openWait(program: Program, state: State, item: OpenItem): OpenWait {
  * the observation contract's Link exception), and no transition acting on such an element once nothing is left in it.
  */
 function publicJournal(program: Program, journal: readonly Transition[]): Transition[] {
-  return journal.flatMap((transition) => {
+  const published: Transition[] = [];
+  for (const transition of journal) {
     const started = transition.started.filter((fact) => programPublishesOccurrences(program, fact.occurrence.element));
     const ended = transition.ended.filter(([key]) => programPublishesOccurrences(program, key.element));
     const ready = transition.ready.filter((key) => programPublishesOccurrences(program, key.element));
     const kept = transition.element === null || programPublishesOccurrences(program, transition.element) ||
       started.length > 0 || ended.length > 0 || ready.length > 0;
-    return kept ? [publicTransition(program, { ...transition, started, ended, ready })] : [];
-  });
+    if (kept) published.push(publicTransition(program, transition, started, ended, ready));
+  }
+  return published;
 }
 
 export function hostView(program: Program, state: State): View {

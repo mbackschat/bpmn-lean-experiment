@@ -10,9 +10,9 @@
  */
 import { assertNever, BranchSchedule, type ElementId, utf8ByteSize } from "../il/types.js";
 import {
-  committed, type Continuation, ContinuationTag, compareUnitKey, emptyDraft, type OccurrenceId, orderedAny,
+  committed, type Continuation, ContinuationTag, compareUnitKey, emptyDraft, type OccurrenceId,
   orderedEntries, orderedInsert, type OrderedMap, type Outcome, sameIssuerFields, sameUnitKey, seedUnit, semanticFailure,
-  failed, FailureTag, type Issued, type IssueTable, SemanticCause, type BroadcastIntent, type Cause,
+  failed, FailureTag, type Issued, SemanticCause, type BroadcastIntent, type Cause,
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type TreeMap, type UnitKey, compareIssue, compareOccurrenceId,
   compareScopeSlot, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
@@ -142,34 +142,40 @@ function tieOrder(schedule: BranchSchedule): (a: UnitKey, b: UnitKey) => number 
  * positions in the order the closure's bodies compared them, and under `orderInvariant` every slot's numbering is a
  * function of the end state (KD1).
  */
-function issueOrder(schedule: BranchSchedule, log: RunLog, state: State): (readonly [Issue, ClaimSlot])[] {
+function issueOrder(schedule: BranchSchedule, log: RunLog, entries: readonly (readonly [Issue, Issued])[]): (readonly [Issue, ClaimSlot])[] {
   const tie = tieOrder(schedule);
   // The order is read once per unit, never per issue: the distinct units sort by run position (`issueRank`), then by
   // `tieOrder`, which compares only units of one rank, and each unit's issues follow at its place in the table's order,
   // which runs them by index, as Lean's stable sort keeps them. Searching the table or the run log, or comparing unit
   // keys, at every comparison of the issues made this sort most of a long closure's commit
   // (`automatic-loop-tail-at-closure-bound`, 2026-11-24 and 2026-11-25, as Lean's `issueOrder` records). Units that tie
-  // in both share a place. A committed issue ranks 0 and comes first, by its number (`Issue.notAfter`); the table holds none.
-  const entries = orderedEntries(state.issued);
-  const ranks = new Map<UnitKey, number>();
-  for (const [issue, { unit }] of entries) {
-    if (freshIssue(issue) !== null && !ranks.has(unit)) ranks.set(unit, issueRank(schedule, log, unit));
-  }
-  const units = [...ranks].sort(([a, aRank], [b, bRank]) => aRank - bRank || tie(a, b));
-  const places = new Map<UnitKey, number>();
-  units.forEach(([unit, rank], at) => {
-    const previous = units[at - 1];
-    const tied = previous !== undefined && previous[1] === rank && tie(previous[0], unit) === 0;
-    places.set(unit, tied ? places.get(previous[0])! : at);
-  });
+  // in both share a place, their issues in the table's order. A committed issue ranks 0 and comes first, by its number
+  // (`Issue.notAfter`); the table holds none. Each unit's issues gather in one pass with one lookup per issue.
+  const units = new Map<UnitKey, UnitIssues>();
   const committedClaims: (readonly [Issue, ClaimSlot])[] = [];
-  const placed: (readonly [Issue, ClaimSlot])[][] = units.map(() => []);
-  for (const [issue, { slot, unit }] of entries) {
-    if (freshIssue(issue) === null) committedClaims.push([issue, slot]);
-    else placed[places.get(unit)!]!.push([issue, slot]);
+  entries.forEach(([issue, { slot, unit }], at) => {
+    if (freshIssue(issue) === null) {
+      committedClaims.push([issue, slot]);
+      return;
+    }
+    const held = units.get(unit);
+    if (held !== undefined) held.claims.push([issue, slot, at]);
+    else units.set(unit, { unit, rank: issueRank(schedule, log, unit), claims: [[issue, slot, at]] });
+  });
+  const ordered = [...units.values()].sort((a, b) => a.rank - b.rank || tie(a.unit, b.unit));
+  const claims: (readonly [Issue, ClaimSlot])[] = committedClaims.sort(([a], [b]) => (a as number) - (b as number));
+  for (let at = 0; at < ordered.length;) {
+    let end = at + 1;
+    while (end < ordered.length && ordered[end]!.rank === ordered[at]!.rank && tie(ordered[at]!.unit, ordered[end]!.unit) === 0) end += 1;
+    const place = end === at + 1 ? ordered[at]!.claims : ordered.slice(at, end).flatMap((held) => held.claims).sort((a, b) => a[2] - b[2]);
+    for (const [issue, slot] of place) claims.push([issue, slot]);
+    at = end;
   }
-  return [...committedClaims.sort(([a], [b]) => (a as number) - (b as number)), ...placed.flat()];
+  return claims;
 }
+
+/** One unit's issues for `issueOrder`: its rank and its claims with their places in the table's order. */
+type UnitIssues = { readonly unit: UnitKey; readonly rank: number; readonly claims: (readonly [Issue, ClaimSlot, number])[] };
 
 const positionSlot: ClaimSlot = { tag: ClaimSlotTag.Position };
 
@@ -254,18 +260,20 @@ function instancePlaces(state: State, activations: readonly (readonly [Issue, Ac
  * leave, so one walk of the identities gives both.
  */
 function assign(
-  schedule: BranchSchedule, start: State, log: RunLog, state: State,
+  schedule: BranchSchedule, start: State, log: RunLog, state: State, entries: readonly (readonly [Issue, Issued])[],
 ): readonly [Assignments, TreeMap<ClaimSlot, number>] {
   const assigned: Assignments = new Map();
   const next: [ClaimSlot, number][] = [];
   let [lastIssuer, lastRow]: [string | null, Assigned[]] = [null, []];
+  // The position counter's entry, found once: `counterEntry` updates an entry in place and never replaces it.
+  let positions: [ClaimSlot, number] | null = null;
   const take = (issue: Issue, slot: ClaimSlot): void => {
     const counter = counterEntry(next, slot, () => slotBase(start, slot));
     const taken = counter[1];
     counter[1] = taken + 1;
     let position: number | null = null;
     if (slot.tag === ClaimSlotTag.Occurrence) {
-      const positions = counterEntry(next, positionSlot, () => start.nextOrder);
+      positions ??= counterEntry(next, positionSlot, () => start.nextOrder);
       position = positions[1];
       positions[1] = position + 1;
     }
@@ -274,13 +282,14 @@ function assign(
     // Issue order runs one unit's issues together, so the row of the last issuer serves most of them.
     if (fresh.issuer !== lastIssuer) {
       lastIssuer = fresh.issuer;
-      lastRow = assigned.get(lastIssuer) ?? [];
-      assigned.set(lastIssuer, lastRow);
+      const held = assigned.get(lastIssuer);
+      if (held !== undefined) lastRow = held;
+      else assigned.set(lastIssuer, lastRow = []);
     }
     lastRow[fresh.index] = [taken, position] as const;
   };
   const activations: (readonly [Issue, ActivationSlot])[] = [];
-  for (const [issue, slot] of issueOrder(schedule, log, state)) {
+  for (const [issue, slot] of issueOrder(schedule, log, entries)) {
     if (slot.tag === ClaimSlotTag.Activation) activations.push([issue, slot.slot]);
     else take(issue, slot);
   }
@@ -289,8 +298,8 @@ function assign(
   // closure's largest sort (`automatic-loop-tail-at-closure-bound`, 2026-11-25).
   const ordered = activations.map((activation, index) => [activation, instanceCallDepth(activation[1].processInstance), places[index]!] as const);
   ordered.sort(([, aDepth, aPlace], [, bDepth, bPlace]) => aDepth - bDepth || aPlace - bPlace);
+  const resolve = renameBy(assigned, ([ordinal]) => ordinal);
   for (const [[issue, slot]] of ordered) {
-    const resolve = renameBy(assigned, ([ordinal]) => ordinal);
     take(issue, { tag: ClaimSlotTag.Activation, slot: { ...slot, processInstance: renameInstanceName(slot.processInstance, resolve) } });
   }
   return [assigned, next];
@@ -357,10 +366,10 @@ function sameIssuerName(left: readonly [Issue, Issued], right: readonly [Issue, 
  * such a pair. One pass in the table's order, which runs the fresh issues by index, then by depth, fingerprint and root, so such
  * a pair has a neighbouring pair of the same kind, and the table's keys are distinct, so the neighbours' units differ.
  */
-function issuerCollision(issued: IssueTable): boolean {
+function issuerCollision(entries: readonly (readonly [Issue, Issued])[]): boolean {
   let previous: readonly [Issue, Issued] | null = null;
   let collides = false;
-  for (const entry of orderedEntries(issued)) {
+  for (const entry of entries) {
     collides ||= previous !== null && sameIssuerName(previous, entry);
     previous = entry;
   }
@@ -377,12 +386,12 @@ function issuerCollision(issued: IssueTable): boolean {
  */
 export function compact(schedule: BranchSchedule, start: State, log: RunLog, state: State): Outcome {
   if (state.issued === null) return committed(state);
-  if (orderedAny(state.issued, (_, { unit }) => sameUnitKey(unit, seedUnit))) {
-    return semanticFailure(SemanticCause.Invariant, "issue-outside-unit");
-  }
+  // The table's entries in key order, listed once for every reader below.
+  const entries = orderedEntries(state.issued);
+  if (entries.some(([, { unit }]) => sameUnitKey(unit, seedUnit))) return semanticFailure(SemanticCause.Invariant, "issue-outside-unit");
   // dynamic-only: a 64-bit fingerprint collision between two units of one closure, which no model property predicts
-  if (issuerCollision(state.issued)) return failed(FailureTag.Unsupported, "unit-fingerprint-collision");
-  const [assigned, next] = assign(schedule, start, log, state);
+  if (issuerCollision(entries)) return failed(FailureTag.Unsupported, "unit-fingerprint-collision");
+  const [assigned, next] = assign(schedule, start, log, state, entries);
   // The activations as well as the ordinals (KD5, owner decision 2026-11-25): numbered in issue order on their resolved
   // name's counter, so under `orderInvariant` same-element activations of one closure take the schedule-free order, and
   // the names of the instances its Calls entered resolve with them (`renameInstanceName`).

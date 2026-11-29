@@ -12,7 +12,10 @@ import type { InstanceName } from "../state.js";
  * shortens, so plain recursion reads the same.
  */
 export function spelledDepth(id: string): number {
-  return spelledDepthOf([...id]);
+  // An identifier that does not open with the five ASCII characters `call:` spells none, which is read here before the
+  // identifier is split into its characters: the commit reads the depth of every activation's name, most of which are
+  // the process instance's own (`automatic-loop-tail-at-closure-bound`, 2026-11-29).
+  return id.startsWith("call:") ? spelledDepthOf([...id]) : 0;
 }
 
 function spelledDepthOf(chars: readonly string[]): number {

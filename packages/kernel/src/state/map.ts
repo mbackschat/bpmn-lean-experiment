@@ -86,19 +86,26 @@ function orderedNode<K, V>(key: K, value: V, left: OrderedMap<K, V>, right: Orde
   return { key, value, left, right, height: Math.max(heightOf(left), heightOf(right)) + 1, size: orderedSize(left) + orderedSize(right) + 1 };
 }
 
-/** `orderedNode`, rotated back into balance after one insert or erase below it. */
+/**
+ * `orderedNode`, rotated back into balance after one insert or erase below it. The children's heights are read once: a
+ * closure inserts into several maps at every micro-step, and this runs at every level of every insert.
+ */
 function balanced<K, V>(key: K, value: V, left: OrderedMap<K, V>, right: OrderedMap<K, V>): OrderedNode<K, V> {
-  if (heightOf(left) > heightOf(right) + 1 && left !== null) {
+  const leftHeight = heightOf(left);
+  const rightHeight = heightOf(right);
+  if (leftHeight > rightHeight + 1 && left !== null) {
     const inner = heightOf(left.right) > heightOf(left.left) && left.right !== null
       ? orderedNode(left.right.key, left.right.value, orderedNode(left.key, left.value, left.left, left.right.left), left.right.right) : left;
     return orderedNode(inner.key, inner.value, inner.left, orderedNode(key, value, inner.right, right));
   }
-  if (heightOf(right) > heightOf(left) + 1 && right !== null) {
+  if (rightHeight > leftHeight + 1 && right !== null) {
     const inner = heightOf(right.left) > heightOf(right.right) && right.left !== null
       ? orderedNode(right.left.key, right.left.value, right.left.left, orderedNode(right.key, right.value, right.left.right, right.right)) : right;
     return orderedNode(inner.key, inner.value, orderedNode(key, value, left, inner.left), inner.right);
   }
-  return orderedNode(key, value, left, right);
+  return {
+    key, value, left, right, height: Math.max(leftHeight, rightHeight) + 1, size: orderedSize(left) + orderedSize(right) + 1,
+  };
 }
 
 /** Lean's `TreeMap.insert`: `map` with `value` under `key`, replacing the value there. */
