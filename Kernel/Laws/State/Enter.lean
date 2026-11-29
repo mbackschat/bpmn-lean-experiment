@@ -613,63 +613,38 @@ theorem signal_settled_begin {s : State} {request : BeginRequest} (formed : Well
     · exact old
     · exact absurd (List.mem_singleton.mp new).symm (notRaise raised origin)
 
+/-- `State.deferBegins` queues its begin tokens, last request first, after the queued ones. -/
+theorem allQueuedTokens_deferBegins (s : State) (requests : List BeginRequest) :
+    allQueuedTokens (s.deferBegins requests) = allQueuedTokens s ++ (requests.map Token.begin).reverse := by
+  rw [deferBegins_eq]; exact allQueuedTokens_append s _
+
 /-- Deferring bare begins, each in a scope occurrence that stands, keeps a state well-formed. -/
 theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requests : List BeginRequest}
     (bare : ∀ request ∈ requests, names request = [] ∧ request.scope ∈ scopeIds s) :
     WellFormed program (s.deferBegins requests) := by
-  rw [deferBegins_eq]
   have fresh : ∀ request, Token.begin request ∈ (requests.map Token.begin).reverse → request ∈ requests :=
     fun request member => by simpa using member
   have housed : ∀ token ∈ (requests.map Token.begin).reverse, token.busyScope ∈ scopeIds s := fun token member => by
     obtain ⟨request, inside, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp member)
     rw [busyScope_begin]
     exact (bare request inside).2
-  generalize (requests.map Token.begin).reverse = added at fresh housed
-  have queued : ∀ request, Queued { s with batchTokens := s.batchTokens ++ added } request →
-      Queued s request ∨ request ∈ requests := fun request named => by
+  have tokens := allQueuedTokens_deferBegins s requests
+  have queued : ∀ request, Queued (s.deferBegins requests) request → Queued s request ∨ request ∈ requests :=
+      fun request named => by
     rcases named with signal | token
-    · exact .inl (.inl signal)
-    · rcases List.mem_append.mp (allQueuedTokens_append s _ ▸ token) with old | new
+    · exact .inl (.inl (by rw [deferBegins_eq] at signal; exact signal))
+    · rcases List.mem_append.mp (tokens ▸ token) with old | new
       · exact .inl (.inr old)
       · exact .inr (fresh request new)
   have nameless : ∀ request ∈ requests, ∀ id, id ∉ names request := fun request inside id named => by
     rw [(bare request inside).1] at named
     simp at named
-  have keys : key { s with batchTokens := s.batchTokens ++ added } = key s :=
-    funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
-  have claimed : ReservationsClaimed { s with batchTokens := s.batchTokens ++ added } := ⟨(fun item member attached reserved other inside same => formed.claimed.attached item
-      (items_same member rfl) attached reserved other (items_same inside rfl) same),
-    fun request named => by
-      rcases queued request named with old | new
-      · exact (formed.claimed.named request old).imp id fun beginnable id inside =>
-          (beginnable id inside).congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl
-      · rw [(bare request new).1]
-        exact ⟨List.nodup_nil, fun _ inside => by simp at inside⟩,
-    formed.claimed.signalsApart,
-    fun first second pair id inside => by
-      by_cases late : second ∈ requests
-      · exact nameless second late id
-      · have early : first ∉ requests := fun named => nameless first named id inside
-        exact formed.claimed.tokensApart first second (pair_of_append_absent (allQueuedTokens_append s _ ▸ pair) (fun member => early (fresh _ member))
-          fun member => late (fresh _ member)) id inside,
-    fun first second signal token id inside => by
-      rcases List.mem_append.mp (allQueuedTokens_append s _ ▸ token) with old | new
-      · exact formed.claimed.queuesApart first second signal old id inside
-      · exact nameless second (fresh second new) id,
-    fun request id leave writes rule named inside => by
-      rcases queued request named with old | new
-      · exact formed.claimed.uncompleted request id leave writes rule old inside
-      · exact absurd inside (nameless request new id),
-    fun request named => by
-      rcases queued request named with old | new
-      · exact formed.claimed.scopesIssued request old
-      · obtain ⟨entry, member, same⟩ := List.mem_map.mp (bare request new).2
-        exact same ▸ formed.issued.scopes entry member,
-    fun request named id inside => by
-      rcases queued request named with old | new
-      · exact formed.claimed.innerPlaced request old id inside
-      · exact absurd (List.mem_append_right _ inside) (nameless request new id)⟩
-  exact {
+  have keys : key (s.deferBegins requests) = key s := funext fun _ =>
+    key_congr (instanceOf_congr (s := s) (t := s.deferBegins requests) (by rw [deferBegins_eq]) (by rw [deferBegins_eq]) _)
+  rw [deferBegins_eq] at tokens queued keys ⊢
+  generalize (requests.map Token.begin).reverse = added at fresh housed tokens queued keys ⊢
+  refine {
+  claimed := ?claimed
   issued := ⟨formed.issued.occurrences, (fun item member => formed.issued.items item (items_same member rfl)), formed.issued.scopes,
     formed.issued.positions, formed.issued.occurrencePositions,
     formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩
@@ -679,15 +654,14 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
   owned := ⟨formed.owned.occurrenceScopes, (fun item member => formed.owned.itemScopes item (items_same member rfl)), (fun item member => formed.owned.itemOccurrences item (items_same member rfl)),
     (fun item member => formed.owned.attachments item (items_same member rfl)), formed.owned.scopeOwners, formed.owned.variableScopes, fun token member =>
-      (List.mem_append.mp (allQueuedTokens_append s _ ▸ member)).elim (formed.owned.tokenScopes token) (housed token)⟩
+      (List.mem_append.mp (tokens ▸ member)).elim (formed.owned.tokenScopes token) (housed token)⟩
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
-    Within.congr (s := s) (t := { s with batchTokens := s.batchTokens ++ added }) rfl (formed.rooted.2.2 scope member)⟩
+    Within.congr (s := s) (by rfl) (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
   queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes⟩
   counted := formed.counted
   occurrencesCounted := by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted
   ownedBelow := formed.ownedBelow
-  claimed := claimed
   settled := formed.settled.bare rfl rfl rfl (.refl _) (.refl _) rfl (fun request named =>
     (queued request named).imp id fun new => (bare request new).1) (fun _ _ _ _ _ member => member)
     fun _ _ member => member
@@ -700,3 +674,36 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   itemRoles := (fun item member => formed.itemRoles item (items_same member rfl))
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl }
+  case claimed =>
+    exact ⟨(fun item member attached reserved other inside same => formed.claimed.attached item
+        (items_same member rfl) attached reserved other (items_same inside rfl) same),
+      fun request named => by
+        rcases queued request named with old | new
+        · exact (formed.claimed.named request old).imp id fun beginnable id inside =>
+            (beginnable id inside).congr (.refl _) rfl (Laws.State.items_congr rfl) rfl fun _ => by apply instanceOf_congr <;> rfl
+        · rw [(bare request new).1]
+          exact ⟨List.nodup_nil, fun _ inside => by simp at inside⟩,
+      formed.claimed.signalsApart,
+      fun first second pair id inside => by
+        by_cases late : second ∈ requests
+        · exact nameless second late id
+        · have early : first ∉ requests := fun named => nameless first named id inside
+          exact formed.claimed.tokensApart first second (pair_of_append_absent (tokens ▸ pair) (fun member => early (fresh _ member))
+            fun member => late (fresh _ member)) id inside,
+      fun first second signal token id inside => by
+        rcases List.mem_append.mp (tokens ▸ token) with old | new
+        · exact formed.claimed.queuesApart first second signal old id inside
+        · exact nameless second (fresh second new) id,
+      fun request id leave writes rule named inside => by
+        rcases queued request named with old | new
+        · exact formed.claimed.uncompleted request id leave writes rule old inside
+        · exact absurd inside (nameless request new id),
+      fun request named => by
+        rcases queued request named with old | new
+        · exact formed.claimed.scopesIssued request old
+        · obtain ⟨entry, member, same⟩ := List.mem_map.mp (bare request new).2
+          exact same ▸ formed.issued.scopes entry member,
+      fun request named id inside => by
+        rcases queued request named with old | new
+        · exact formed.claimed.innerPlaced request old id inside
+        · exact absurd (List.mem_append_right _ inside) (nameless request new id)⟩

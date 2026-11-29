@@ -233,7 +233,7 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
         · exact old
         · cases called⟩
   openItem _ kind _ formed member begun unstarted role :=
-    ⟨Laws.State.openItem_wellFormed formed kind member begun unstarted role, by rw [Laws.State.openItem_eq]⟩
+    ⟨Laws.State.openItem_wellFormed formed kind member begun unstarted role, by rw [Laws.State.openItem_eq, Laws.State.putItem_eq]⟩
   arm _ _ element formed member begun _ := queueArm_wellFormed formed member begun element
   enterCalled _ _ variables definition formed member begun _ _ _ := by
     refine ⟨Laws.State.enterCalled_wellFormed formed program member begun variables definition, ?_, ?_⟩ <;>
@@ -255,6 +255,7 @@ theorem flowOps : Laws.Flow.FlowOps program (Laws.State.WellFormed program) wher
 theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws.State.Settled where
   park state waiting formed waits := by
     obtain ⟨occurrence, member, named, begun⟩ := waits
+    rw [Laws.State.park_eq]
     refine Laws.State.slots_wellFormed formed ⟨fun found inside => ?_, formed.settled.bodies, formed.settled.resumed,
       formed.settled.queued, formed.settled.placed, formed.settled.runsPlaced, formed.settled.grouped,
       formed.settled.raised⟩
@@ -262,12 +263,13 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
     · exact formed.settled.parked found old
     · rw [List.mem_singleton.mp new, ← named]
       exact Laws.State.begun_settled formed member begun.1
-  unpark _ _ formed := Laws.State.slots_wellFormed formed ⟨fun found inside =>
+  unpark _ _ formed := by rw [Laws.State.unpark_eq]; exact Laws.State.slots_wellFormed formed ⟨fun found inside =>
     formed.settled.parked found (List.mem_filter.mp inside).1, formed.settled.bodies, formed.settled.resumed,
     formed.settled.queued, formed.settled.placed, formed.settled.runsPlaced, formed.settled.grouped, formed.settled.raised⟩
   parked _ waiting formed member := formed.settled.parked waiting member
   begun _ _ formed member begun := Laws.State.begun_settled formed member begun
-  reparked _ _ _ settled := settled
+  reparked _ _ _ settled := by rw [Laws.State.park_eq]; exact settled
+  unparked _ _ _ settled := by rw [Laws.State.unpark_eq]; exact settled
   complete _ _ leave writes rule formed settled _ := settled_wellFormed formed settled leave writes rule
   completed _ _ _ _ _ _ settled := settled.signal fun _ same => by simp at same
   armGateway state occurrence _ _ formed member begun _ :=
@@ -428,7 +430,7 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
       waits
   subscribed state kind element scope host passive _ := by
     have reserves := Laws.State.reserve_reserves state element scope
-    rw [Laws.State.openSubscription_eq]
+    rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
     exact ⟨reserves.scopes, fun occurrence member => reserves.mem_of member, by rw [Laws.State.reserve_slots]⟩
   closeComplete _ _ leave writes formed member _ :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired formed member
@@ -605,7 +607,7 @@ theorem registered_countersEntered : MultiInstance.CountersEntered Registry.hook
       (Laws.MultiInstance.itemName_ne apart.1 apart.2.1 apart.2.2) ran with ⟨held, same⟩ | counted
     · subst same
       exact MultiInstance.nothingCounted fun other inside scope active =>
-        (multiInstanceOps.placed _ other formed (by rwa [Laws.Hooks.hold_eq] at inside) scope active).1
+        (multiInstanceOps.placed _ other formed (by rwa [Laws.Hooks.hold_eq, Laws.State.putHeld_eq] at inside) scope active).1
     · exact counted
   · rw [Laws.Registry.hooks_instanceCompleted] at ran
     exact MultiInstance.instanceCompleted_counted multiInstanceOps formed stands cib

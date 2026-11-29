@@ -510,7 +510,7 @@ theorem NumberedBy.signalOther {below : Issue → Issue → Prop} {program : Pro
 /-- Holding an occurrence keeps `Numbered`. -/
 theorem NumberedBy.hold {below : Issue → Issue → Prop} {program : Program} {s : State} (kept : Occurrence) (held : NumberedBy below program s) :
     NumberedBy below program (s.hold kept) := by
-  rw [Laws.Hooks.hold_eq]
+  rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
   exact held.shrink (.same rfl (fun _ inside => inside) rfl (.of_kept (.of_eq rfl rfl rfl rfl)) fun _ pending =>
     .inl pending)
 

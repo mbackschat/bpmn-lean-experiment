@@ -199,7 +199,7 @@ theorem unstarted_alongside (b : State) (program : Program) : Alongside program 
   complete s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.move (.same rfl rfl rfl (.refl _) rfl)
-  park _ _ _ _ kept := kept.move (.same rfl rfl rfl (.refl _) rfl)
+  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.move (.same rfl rfl rfl (.refl _) rfl)
   arm s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.move (.same rfl rfl rfl (.refl _) rfl)
@@ -255,7 +255,7 @@ theorem snapshots_frameAlongside (b : State) (program : Program) : StoresAlongsi
   complete s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.same rfl
-  park _ _ _ _ kept := kept.same rfl
+  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same rfl
   arm s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.same rfl

@@ -302,7 +302,7 @@ theorem runsFramed_frameAlongside (program : Program) : StoresAlongside program 
   complete s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.carry (.equal rfl rfl rfl rfl)
-  park _ _ _ _ kept := kept.carry (.equal rfl rfl rfl rfl)
+  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.carry (.equal rfl rfl rfl rfl)
   arm s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.carry (.equal rfl rfl rfl rfl)

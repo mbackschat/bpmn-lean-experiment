@@ -24,18 +24,11 @@ def enterStep (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (elem
     (parent : ScopeOccurrenceId) (state : State) : Outcome :=
   microStep hooks ctx unit cause none parent (fun t => .ok (t.enterScope element parent [] none).1) state
 
-/-- The state `enterStep` leaves: the scope occurrence, its variable set and its two issues under `unit`, the
-transition journalled, the issuer reset. -/
+/-- The state `enterStep` leaves: the scope occurrence `State.enterScope` enters under `unit`'s issuer, the transition
+journalled (`journalDraft`), the empty batch queued (`State.queueBatch`), the issuer reset. -/
 def entered (unit : UnitKey) (cause : Cause) (element : ElementId) (parent : ScopeOccurrenceId) (s : State) : State :=
-  { s with
-    issued := (s.issued.insert (.fresh unit 0) (.scope { parent, element })).insert (.fresh unit 1) .position
-    scopeMap := s.scopeMap.insert (parent.child element (.fresh unit 0))
-      { id := parent.child element (.fresh unit 0), element := some element, position := .fresh unit 1, occurrence := none }
-    variables := s.variables.insert (parent.child element (.fresh unit 0)) (Variables.ofBindings [])
-    transitions := s.transitions.insert unit
-      { cause, element := none, owner := parent, started := s.draft.started, ended := s.draft.ended,
-        ready := s.draft.ready }
-    draft := {}, writes := [], issuing := .ofRoot .seed, issueNext := 0 }
+  { (journalDraft unit cause none parent ({ s with issuing := unit, issueNext := 0 }.enterScope element parent [] none).1).queueBatch
+      unit with issuing := .ofRoot .seed, issueNext := 0 }
 
 /-- An entering micro-step of a unit that has not run, from a state with no running batch and nothing cancelled,
 under hooks whose write notification changes nothing, commits `entered`. -/
@@ -47,17 +40,20 @@ theorem enterStep_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.wr
   obtain ⟨signals, tokens, intents⟩ := unbatched
   refine microStep_of fresh unseeded rfl (absorb_quiet (by rw [enterScope_eq]; simp [signals]))
     ((conclude_quiet quiet (by rw [enterScope_eq]; exact clean) (by rw [enterScope_eq]; simp [signals])).trans ?_)
-  rw [enterScope_eq, queueBatch_eq]
-  simp [entered, signals, tokens, intents]
+  simp [entered, journalDraft_eq, enterScope_eq, queueBatch_eq, signals, tokens, intents]
 
 theorem entered_unbatched (unit : UnitKey) (cause : Cause) (element : ElementId) (parent : ScopeOccurrenceId) {s : State}
-    (unbatched : Unbatched s) : Unbatched (entered unit cause element parent s) :=
-  unbatched
+    (_unbatched : Unbatched s) : Unbatched (entered unit cause element parent s) :=
+  queueBatch_unbatched _ unit
+
+theorem entered_cancelled (unit : UnitKey) (cause : Cause) (element : ElementId) (parent : ScopeOccurrenceId) (s : State) :
+    (entered unit cause element parent s).draft.cancelled = [] := by
+  simp only [entered, queueBatch_eq, journalDraft_eq]
 
 theorem entered_contains {unit other : UnitKey} (cause : Cause) (element : ElementId) (parent : ScopeOccurrenceId)
     {s : State} (apart : unit ≠ other) :
     (entered unit cause element parent s).transitions.contains other = s.transitions.contains other := by
-  simp only [entered]
+  simp only [entered, queueBatch_eq, journalDraft_eq, enterScope_eq]
   rw [Std.ExtTreeMap.contains_insert]
   cases same : compare unit other
   · simp
@@ -77,17 +73,19 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
   rw [enterStep_ok quiet cause element parent unbatched cancelled newU seedU,
     enterStep_ok quiet cause' element' parent' unbatched cancelled newV seedV]
   simp only [Except.bind]
-  rw [enterStep_ok quiet cause' element' parent' (entered_unbatched u cause element parent unbatched) rfl
+  rw [enterStep_ok quiet cause' element' parent' (entered_unbatched u cause element parent unbatched) (entered_cancelled ..)
       ((entered_contains cause element parent distinct).trans newV) seedV,
-    enterStep_ok quiet cause element parent (entered_unbatched v cause' element' parent' unbatched) rfl
+    enterStep_ok quiet cause element parent (entered_unbatched v cause' element' parent' unbatched) (entered_cancelled ..)
       ((entered_contains cause' element' parent' (Ne.symm distinct)).trans newU) seedU]
   have issues : ∀ i j, Issue.fresh u i ≠ Issue.fresh v j := fun _ _ same => distinct (Issue.fresh.inj same).1
   have keys : parent.child element (.fresh u 0) ≠ parent'.child element' (.fresh v 0) := fun same => by
     have segments := ScopeOccurrenceId.child_eq_iff.mp same
     rw [← ScopeOccurrenceId.child_eq_iff.mp (rfl : parent'.child element' (.fresh v 0) = _)] at segments
     exact issues 0 0 (ScopeSegment.mk.inj (List.cons.inj segments).1).2
+  obtain ⟨signals, tokens, intents⟩ := unbatched
   congr 1
-  apply State.ext <;> simp only [entered, clean]
+  apply State.ext <;> simp only [entered, journalDraft_eq, enterScope_eq, queueBatch_eq, clean, signals, tokens, intents,
+    List.zipIdx_nil, List.foldl_nil, List.isEmpty_nil, if_true]
   all_goals first
     | exact Keyed.insert_pairs_comm _ _ _ _ _ (issues 0 0) (issues 0 1) (issues 1 0) (issues 1 1)
     | exact Keyed.insert_comm_ne _ _ _ keys

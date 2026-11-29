@@ -109,11 +109,13 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
     Laws.Flow.JoinOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
   park s waiting holds waits :=
     ⟨ops.park s waiting holds.1 waits, side.park s waiting holds.1 waits holds.2⟩
-  unpark s keep holds :=
-    ⟨ops.unpark s keep holds.1, side.frame s _ (.same (parked := fun _ kept => (List.mem_filter.mp kept).1)) holds.2⟩
+  unpark s consumed holds :=
+    ⟨ops.unpark s consumed holds.1, side.frame s _ (by
+      rw [Laws.State.unpark_eq]; exact .same (parked := fun _ kept => (List.mem_filter.mp kept).1)) holds.2⟩
   parked s waiting holds member := ops.parked s waiting holds.1 member
   begun s occurrence holds member begun := ops.begun s occurrence holds.1 member begun
   reparked := ops.reparked
+  unparked := ops.unparked
   complete s id leave writes rule holds settled offered :=
     ⟨ops.complete s id leave writes rule holds.1 settled (offered.mono fun _ held => held.1),
       side.complete s id leave writes rule (.inl offered) holds.2⟩
@@ -356,7 +358,7 @@ private theorem reopened_occurrences {program : Program} {s : State} (formed : W
     (inside : o ∈ ((s.closeItem item.id).openSubscription kind element scope host passive).1.occurrences)
     (same : o.id = item.id.occurrence) : o ∈ s.occurrences := by
   have reserves := Laws.State.reserve_reserves (s.closeItem item.id) element scope
-  rw [Laws.State.openSubscription_eq] at inside
+  rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq] at inside
   rcases reserves.mem_occurrences inside with old | fresh
   · rwa [Laws.State.closeItem_eq] at old
   · obtain ⟨waiting, present, identity, -⟩ := formed.owned.itemOccurrences item member
@@ -374,9 +376,10 @@ private theorem reopened_occurrences {program : Program} {s : State} (formed : W
 private theorem withdrawOccurrence_kept (s : State) (id : OccurrenceId) :
     (∀ o ∈ (s.withdrawOccurrence id).occurrences, o ∈ s.occurrences) ∧ (s.withdrawOccurrence id).scopes = s.scopes ∧
       (s.withdrawOccurrence id).slots = s.slots := by
-  obtain ⟨items, frame⟩ := Laws.State.withdrawAll_frame
+  have kept := Laws.State.withdrawAll_kept
     (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)) ((s.closeOwnItems id).disarm id)
-  rw [Laws.State.withdrawOccurrence_eq, frame, Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]
+  rw [Laws.State.withdrawOccurrence_eq, kept.occurrences, kept.scopes, kept.slots, Laws.State.disarm_eq,
+    Laws.State.closeOwnItems_eq]
   exact ⟨fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1, rfl, rfl⟩
 
 /-- Closing an item keeps every occurrence. -/
@@ -455,8 +458,8 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.reopenComplete s item detail leave writes holds.1 member reservable named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member
         (fun o inside same => reopened_occurrences holds.1 member (holds.1.owned.itemScopes item member) inside same)
-        (by rw [Laws.State.openSubscription_eq, (Laws.State.reserve_reserves _ _ _).scopes, Laws.State.closeItem_eq])
-        (by rw [Laws.State.openSubscription_eq, Laws.State.reserve_slots, Laws.State.closeItem_eq]) named)
+        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, (Laws.State.reserve_reserves _ _ _).scopes, Laws.State.closeItem_eq])
+        (by rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq, Laws.State.reserve_slots, Laws.State.closeItem_eq]) named)
       (side.openSubscription occurs (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id) _ _ _ _ _
         (item_stands holds.1 member) reservable (item_anchored holds.1 member closed_occurrences (.inl rfl)))⟩
   occur s item element leave writes holds member bounded named listed :=
@@ -637,7 +640,7 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
   complete s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  park _ _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
+  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   arm s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)

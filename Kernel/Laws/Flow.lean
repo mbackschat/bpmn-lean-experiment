@@ -311,15 +311,16 @@ structure JoinOps (program : Program) (inv : State → Prop) (settled : State �
   /-- A begun occurrence that stands parked at a join in its own scope occurrence, on the flow it arrived by. -/
   park : ∀ state waiting, inv state → (∃ occurrence ∈ state.occurrences, occurrence.id = waiting.occurrence ∧
     occurrence.begun = true ∧ occurrence.scope = waiting.scope ∧ occurrence.incoming = some waiting.flow) →
-      inv { state with slots := { state.slots with parked := state.slots.parked ++ [waiting] } }
+      inv (state.park waiting)
   /-- Some join waits taken off. -/
-  unpark : ∀ state (keep : Parked → Bool), inv state →
-    inv { state with slots := { state.slots with parked := state.slots.parked.filter keep } }
+  unpark : ∀ state (consumed : List Parked), inv state → inv (state.unpark consumed)
   parked : ∀ state waiting, inv state → waiting ∈ state.slots.parked → settled state waiting.occurrence
   begun : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
     settled state occurrence.id
-  /-- Changing the join waits keeps what has settled. -/
-  reparked : ∀ state parked id, settled state id → settled { state with slots := { state.slots with parked } } id
+  /-- Parking an arrival keeps what has settled. -/
+  reparked : ∀ state waiting id, settled state id → settled (state.park waiting) id
+  /-- Taking join waits off keeps what has settled. -/
+  unparked : ∀ state consumed id, settled state id → settled (state.unpark consumed) id
   complete : ∀ state id leave writes rule, inv state → settled state id → LeaveOffered inv program state id leave →
     inv (state.signal (.complete id leave writes rule))
   /-- Queuing a completion keeps what has settled. -/
@@ -414,7 +415,6 @@ theorem join_keeps {program : Program} {inv : State → Prop} {settled : State �
     (ran : Feature.Flow.join ctx occurrence incoming state ready flows = .ok after) :
     inv after := by
   unfold Feature.Flow.join at ran
-  simp only [Laws.State.park_eq, Laws.State.unpark_eq] at ran
   have own := ops.begun _ _ holds member begun
   cases arrived : occurrence.incoming with
   | none => simp [arrived] at ran
@@ -433,15 +433,15 @@ theorem join_keeps {program : Program} {inv : State → Prop} {settled : State �
   rw [ite_eq_right short] at ran
   -- The parked state: the occurrence was parked already, or is parked now.
   generalize parkedState : (if state.slots.parked.any (·.occurrence == occurrence.id) = true then state
-    else { state with slots := { state.slots with
-      parked := state.slots.parked ++ [{ occurrence := occurrence.id, flow, scope := occurrence.scope }] } }) = parked at ran
+    else state.park { occurrence := occurrence.id, flow, scope := occurrence.scope }) = parked at ran
   have parkedHolds : inv parked ∧ settled parked occurrence.id ∧ parked.occurrences = state.occurrences ∧
       ∀ waiting ∈ state.slots.parked, waiting ∈ parked.slots.parked := by
     rw [← parkedState]
     split
     · exact ⟨holds, own, rfl, fun _ waiting => waiting⟩
-    · exact ⟨ops.park _ _ holds ⟨occurrence, member, rfl, begun, rfl, arrived⟩, ops.reparked _ _ _ own, rfl,
-        fun _ waiting => List.mem_append_left _ waiting⟩
+    · refine ⟨ops.park _ _ holds ⟨occurrence, member, rfl, begun, rfl, arrived⟩, ops.reparked _ _ _ own,
+        by rw [Laws.State.park_eq], fun _ waiting => ?_⟩
+      rw [Laws.State.park_eq]; exact List.mem_append_left _ waiting
   obtain ⟨parkedInv, parkedOwn, parkedOccurrences, parkedWaits⟩ := parkedHolds
   have present : occurrence ∈ parked.occurrences := parkedOccurrences ▸ member
   split at ran
@@ -453,20 +453,21 @@ theorem join_keeps {program : Program} {inv : State → Prop} {settled : State �
     rw [← consumedList] at inside
     obtain ⟨parkedHere, inScope⟩ := consumed_scope inside
     exact ⟨ops.parked _ _ parkedInv parkedHere, parkedHere, inScope⟩
-  have unparkedHolds := ops.unpark parked (!consumed.contains ·) parkedInv
-  have carry : ∀ id, settled parked id → settled ({ parked with slots := { parked.slots with parked := parked.slots.parked.filter (!consumed.contains ·) } }) id :=
-    fun id kept => ops.reparked _ _ _ kept
+  have unparkedHolds := ops.unpark parked consumed parkedInv
+  have carry : ∀ id, settled parked id → settled (parked.unpark consumed) id :=
+    fun id kept => ops.unparked _ _ _ kept
   split at ran
   · cases ran
   rename_i selected chosen
   cases ran
   generalize firingIs : Feature.Flow.continuing ctx occurrence.id consumed = firing
   obtain ⟨kept, carried⟩ := completeAll_keeps ops ((consumed.map (·.occurrence)).filter (· != firing))
-    ({ parked with slots := { parked.slots with parked := parked.slots.parked.filter (!consumed.contains ·) } }) unparkedHolds fun id inside => by
+    (parked.unpark consumed) unparkedHolds fun id inside => by
       obtain ⟨waiting, held, rfl⟩ := List.mem_map.mp (List.mem_filter.mp inside).1
       exact carry _ (taken waiting held).1
   have offered : ∀ flow ∈ selected, Offered program parked occurrence.scope flow :=
     fun flow inside => gateway_offered gateway present parkedWaits (listed _ _ chosen flow inside)
+  simp only [Laws.State.unpark_eq] at carry kept carried ⊢
   rw [completeAll_eq] at kept carried ⊢
   rcases continuing_cases ctx occurrence.id consumed with own | ⟨waiting, consumedHere, named⟩
   · rw [own] at firingIs

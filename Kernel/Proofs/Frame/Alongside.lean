@@ -253,8 +253,7 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
   /-- A begun occurrence parked at a join in its scope occurrence, on the flow it arrived by. -/
   park : ∀ s waiting, WellFormed program s → (∃ occurrence ∈ s.occurrences,
     occurrence.id = waiting.occurrence ∧ occurrence.begun = true ∧ occurrence.scope = waiting.scope ∧
-      occurrence.incoming = some waiting.flow) → rel s →
-    rel { s with slots := { s.slots with parked := s.slots.parked ++ [waiting] } }
+      occurrence.incoming = some waiting.flow) → rel s → rel (s.park waiting)
   /-- The arming of an occurrence's boundaries, of its element in its scope occurrence. -/
   arm : ∀ s host element scope, WellFormed program s → (∃ occurrence ∈ s.occurrences,
     occurrence.id = host ∧ occurrence.element = element ∧ occurrence.scope = scope) → rel s →
@@ -417,15 +416,24 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
   rw [Laws.State.removeOccurrence_eq, commutes]
   exact without _ _ none kept
 
+/-- Withdrawing the items inside a scope occurrence moves nothing `rel` reads. -/
+theorem FrameAlongside.withdrawInside {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
+    (kept : rel s) (scope : ScopeOccurrenceId) : rel (s.withdrawInside scope) := by
+  rw [Laws.State.withdrawInside_eq]
+  exact side.frame s _ .same kept
+
+/-- Withdrawing the items inside scope occurrences, one after another, moves nothing `rel` reads. -/
+theorem FrameAlongside.withdrawAll {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) :
+    ∀ (scopes : List ScopeOccurrence) (t : State), rel t → rel (scopes.foldl (fun t entry => t.withdrawInside entry.id) t)
+  | [], _, kept => kept
+  | entry :: rest, _, kept => side.withdrawAll rest _ (side.withdrawInside kept entry.id)
+
 /-- Withdrawing an occurrence's items closes its own, disarms it and withdraws the items inside the scope occurrences
 it owns, which only the disarming may move anything `rel` reads of. -/
 theorem FrameAlongside.withdrawOccurrence {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
     (formed : WellFormed program s) (kept : rel s) (id : OccurrenceId) : rel (s.withdrawOccurrence id) := by
-  obtain ⟨items, frame⟩ := Laws.State.withdrawAll_frame
-    (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)) ((s.closeOwnItems id).disarm id)
-  rw [Laws.State.withdrawOccurrence_eq, frame]
-  refine side.frame ((s.closeOwnItems id).disarm id) _ .same
-    (side.disarm _ id (Laws.State.closeOwnItems_wellFormed formed id) ?_)
+  rw [Laws.State.withdrawOccurrence_eq]
+  refine side.withdrawAll _ _ (side.disarm _ id (Laws.State.closeOwnItems_wellFormed formed id) ?_)
   rw [Laws.State.closeOwnItems_eq]
   exact side.frame s _ .same kept
 
@@ -492,17 +500,15 @@ variable {rel : State → Prop}
 /-- Holding an occurrence moves nothing `rel` reads. -/
 theorem FrameAlongside.hold {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s) (held : Occurrence) :
     rel (s.hold held) := by
-  rw [Laws.Hooks.hold_eq]
+  rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
   exact side.frame s _ .same kept
 
 /-- An open item is an issue and an added item. -/
 theorem FrameAlongside.openItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
     (fresh : Laws.State.IssuerFresh s) (kind : OpenKind) (occurrence : Occurrence) : rel (s.openItem kind occurrence) := by
   refine side.frame s _ ?_ kept
-  rw [Laws.State.openItem_eq]
-  exact .same (table := (Laws.State.TableGrows.insert fresh.next
-    (t := { s with issued := s.issued.insert (.fresh s.issuing s.issueNext) .position }) rfl).trans
-    (.insert (fresh.next_succ .position) rfl))
+  rw [Laws.State.openItem_eq, Laws.State.putItem_eq]
+  exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl)
 
 /-- A subscription is a reservation of a reservable element, an issue and an added item. -/
 theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongside program rel)
@@ -513,25 +519,15 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
     rel (s.openSubscription kind element scope host passive).1 := by
   refine side.frame (s.reserve element scope).1 _ ?_
     (occurs.reserve s element scope formed stands reservable anchored kept)
-  rw [Laws.State.openSubscription_eq]
+  rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope |>.issuer formed.issuer
-  exact .same (table := (Laws.State.TableGrows.insert fresh.next
-    (t := { (s.reserve element scope).1 with
-      issued := (s.reserve element scope).1.issued.insert
-        (.fresh (s.reserve element scope).1.issuing (s.reserve element scope).1.issueNext) .position }) rfl).trans
-    (.insert (fresh.next_succ .position) rfl))
+  exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl)
 
 /-- Closing an item moves nothing `rel` reads. -/
 theorem FrameAlongside.closeItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
     (id : ItemKey) :
     rel (s.closeItem id) := by
   rw [Laws.State.closeItem_eq]
-  exact side.frame s _ .same kept
-
-/-- Withdrawing the items inside a scope occurrence moves nothing `rel` reads. -/
-theorem FrameAlongside.withdrawInside {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
-    (scope : ScopeOccurrenceId) : rel (s.withdrawInside scope) := by
-  rw [Laws.State.withdrawInside_eq]
   exact side.frame s _ .same kept
 
 end Items

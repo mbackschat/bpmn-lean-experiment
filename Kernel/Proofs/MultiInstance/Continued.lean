@@ -72,14 +72,15 @@ theorem Continued.signal (kept : Continued s) (signal : Signal)
   exact kept.signals [signal] fun _ new => (List.not_mem_nil (quiet ▸ Laws.Step.mem_beginsOf.mpr new)).elim
 
 /-- Queuing tokens none of which begins an instance keeps `Continued`. -/
-theorem Continued.tokens (kept : Continued s) (more : List Token)
-    (other : ∀ request, Token.begin request ∈ more → ∀ body, request.continuation ≠ .multiInstance body) :
-    Continued { s with batchTokens := s.batchTokens ++ more } := by
+theorem Continued.emit (kept : Continued s) (flows : List FlowId) (scope : ScopeOccurrenceId) :
+    Continued (s.emit flows scope) := by
+  have tokens := Laws.State.allQueuedTokens_emit s flows scope
+  rw [Laws.State.emit_eq] at tokens ⊢
   refine kept.move (fun _ issued => issued) (fun o inside _ _ => ⟨o, inside, rfl⟩) fun request inside body on => ?_
-  rcases inside with signals | tokens
+  rcases inside with signals | queued
   · exact .inl signals
-  · rw [Laws.State.allQueuedTokens_append] at tokens
-    exact (List.mem_append.mp tokens).elim .inr fun new => absurd on (other request new body)
+  · rw [tokens] at queued
+    exact (List.mem_append.mp queued).elim .inr fun new => by simp at new
 
 /-- A begin queued in a state that `Unmoved` leads to was queued before. -/
 theorem unmoved_queued (moved : Unmoved s t) {request : BeginRequest} (inside : Queued t request) : Queued s request := by
@@ -165,11 +166,9 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
   frame _ _ moved kept := kept.move (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals
       moved.occurrenceOrdinals moved.table) (fun o inside _ _ => ⟨o, moved.occurrences ▸ inside, rfl⟩)
     fun _ inside _ _ => unmoved_queued moved inside
-  emit s _ _ _ _ _ kept := by
-    rw [Laws.State.emit_eq]
-    exact kept.tokens _ fun _ new => by simp at new
+  emit _ _ flows _ _ _ kept := kept.emit flows _
   complete _ _ _ _ _ _ kept := kept.signal _
-  park _ _ _ _ kept := kept.same (fun _ issued => issued) rfl rfl rfl
+  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same (fun _ issued => issued) rfl rfl rfl
   arm _ _ _ _ _ _ kept := kept.signal _
   armGateway _ _ _ _ _ _ _ kept := kept.signal _
   raise _ _ _ _ _ _ kept := kept.signal _
@@ -233,7 +232,7 @@ theorem grown_alongside (s0 : State) (program : Program) : Alongside program (Oc
   complete s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
-  park _ _ _ _ kept := kept
+  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept
   arm s _ _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept

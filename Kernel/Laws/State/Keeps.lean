@@ -516,17 +516,18 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     (working : ¬ AwaitsTrigger item.kind → ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence →
       occurrence.begun = true)
     (roled : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.role = .element) :
-    WellFormed program { s with openItems := s.openItems.insert item.id item } := by
-  have members : ∀ found ∈ itemList ({ s with openItems := s.openItems.insert item.id item } : State).openItems,
-      found ∈ itemList s.openItems ∨ found = item := fun found inside =>
-    ((mem_itemList_insert_fresh formed.distinct.items fun old member => fresh old (member)).mp
+    WellFormed program (s.putItem item) := by
+  have members : ∀ found ∈ itemList (s.putItem item).openItems,
+      found ∈ itemList s.openItems ∨ found = item := fun found inside => by
+    rw [putItem_eq] at inside
+    exact ((mem_itemList_insert_fresh formed.distinct.items fun old member => fresh old (member)).mp
       (inside)).imp_left id
-  have instances : ∀ x, State.instanceOf { s with openItems := s.openItems.insert item.id item } x = s.instanceOf x :=
-    instanceOf_congr rfl rfl
-  have keys : key { s with openItems := s.openItems.insert item.id item } = key s := funext fun _ => key_congr (instances _)
+  have instances : ∀ x, State.instanceOf (s.putItem item) x = s.instanceOf x :=
+    instanceOf_congr (by rw [putItem_eq]) (by rw [putItem_eq])
+  have keys : key (s.putItem item) = key s := funext fun _ => key_congr (instances _)
   -- An item sharing what another waits for, either attached, makes that occurrence begun, so no reservation.
-  have shared : ∀ first ∈ itemList ({ s with openItems := s.openItems.insert item.id item } : State).openItems,
-      ∀ second ∈ itemList ({ s with openItems := s.openItems.insert item.id item } : State).openItems, first ≠ second →
+  have shared : ∀ first ∈ itemList (s.putItem item).openItems,
+      ∀ second ∈ itemList (s.putItem item).openItems, first ≠ second →
       first.id.occurrence = second.id.occurrence → ∀ occurrence ∈ s.occurrences, occurrence.id = first.id.occurrence →
         occurrence.begun = false → first.attachedTo.isSome = true → False := by
     intro first firstIn second secondIn differ same occurrence present named unbegun attached
@@ -536,6 +537,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     · simp [apart first firstOld same occurrence present (named.trans same)] at unbegun
     · simp [apart second secondOld same.symm occurrence present named] at unbegun
     · exact differ rfl
+  rw [putItem_eq] at members instances keys shared ⊢
   refine ⟨?issued, ?distinct, formed.startedOnce, ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩,
     by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations, ?owned, ?rooted,
     formed.failure,
@@ -603,7 +605,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
       · exact hangs
   case rooted =>
     exact ⟨formed.rooted.1, formed.rooted.2.1, fun scope inside =>
-      Within.congr (s := s) (t := { s with openItems := s.openItems.insert item.id item }) rfl (formed.rooted.2.2 scope inside)⟩
+      Within.congr (s := s) (by rfl) (formed.rooted.2.2 scope inside)⟩
   case claimed =>
     refine ⟨fun found inside attached reserved other held same => ?_, fun request queued => ?_,
       formed.claimed.signalsApart, formed.claimed.tokensApart, formed.claimed.queuesApart, formed.claimed.uncompleted,
@@ -769,18 +771,24 @@ theorem pair_of_append_absent {α : Type} {a b : α} {l m : List α} (pair : [a,
     · exact absurd inM first
     · exact absurd ((List.mem_singleton.mp later) ▸ inM) second
 
+/-- `State.emit` queues its flow tokens after the queued ones. -/
+theorem allQueuedTokens_emit (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) :
+    allQueuedTokens (s.emit flows scope) = allQueuedTokens s ++ flows.map (Token.flow · scope) := by
+  rw [emit_eq]; exact allQueuedTokens_append s _
+
 /-- `State.emit` queues flow tokens in a scope occurrence that stands: no begin, so the claims stay as they were. -/
 theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : List FlowId) {scope : ScopeOccurrenceId}
     (stands : scope ∈ scopeIds s) : WellFormed program (s.emit flows scope) := by
-  rw [emit_eq]
   have flowsOnly : ∀ request, Token.begin request ∉ flows.map (Token.flow · scope) := by simp
-  have old : ∀ request, Token.begin request ∈ allQueuedTokens { s with batchTokens := s.batchTokens ++ flows.map (Token.flow · scope) } →
+  have tokens := allQueuedTokens_emit s flows scope
+  have old : ∀ request, Token.begin request ∈ allQueuedTokens (s.emit flows scope) →
       Token.begin request ∈ allQueuedTokens s := fun request queued =>
-    (List.mem_append.mp (allQueuedTokens_append s _ ▸ queued)).resolve_right (flowsOnly request)
-  have queuedOld : ∀ request, Queued { s with batchTokens := s.batchTokens ++ flows.map (Token.flow · scope) } request →
-      Queued s request := fun request queued => queued.elim .inl fun queued => .inr (old request queued)
-  have keys : key { s with batchTokens := s.batchTokens ++ flows.map (Token.flow · scope) } = key s :=
-    funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
+    (List.mem_append.mp (tokens ▸ queued)).resolve_right (flowsOnly request)
+  have queuedOld : ∀ request, Queued (s.emit flows scope) request → Queued s request := fun request queued =>
+    queued.elim (fun signal => .inl (by rw [emit_eq] at signal; exact signal)) fun queued => .inr (old request queued)
+  have keys : key (s.emit flows scope) = key s :=
+    funext fun _ => key_congr (instanceOf_congr (s := s) (t := s.emit flows scope) (by rw [emit_eq]) (by rw [emit_eq]) _)
+  rw [emit_eq] at tokens old queuedOld keys ⊢
   refine ⟨⟨formed.issued.occurrences, (fun item member => formed.issued.items item (items_same member rfl)), formed.issued.scopes,
     formed.issued.positions, formed.issued.occurrencePositions,
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩,
@@ -790,7 +798,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
     ⟨formed.owned.occurrenceScopes, (fun item member => formed.owned.itemScopes item (items_same member rfl)), (fun item member => formed.owned.itemOccurrences item (items_same member rfl)), (fun item member => formed.owned.attachments item (items_same member rfl)),
       formed.owned.scopeOwners, formed.owned.variableScopes, fun token member => ?_⟩,
     ⟨formed.rooted.1, formed.rooted.2.1, fun x member => Within.congr (s := s)
-      (t := { s with batchTokens := s.batchTokens ++ flows.map (Token.flow · scope) }) rfl (formed.rooted.2.2 x member)⟩,
+      (by rfl) (formed.rooted.2.2 x member)⟩,
     formed.failure,
     ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes⟩, formed.counted,
     by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted, formed.ownedBelow,
@@ -808,11 +816,11 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩), (fun item member => formed.worked item (items_same member rfl)),
     formed.roles, formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, (fun item member => formed.itemRoles item (items_same member rfl)),
     formed.issuer.same rfl rfl rfl rfl⟩
-  · rcases List.mem_append.mp (allQueuedTokens_append s _ ▸ member) with old | new
+  · rcases List.mem_append.mp (tokens ▸ member) with old | new
     · exact formed.owned.tokenScopes token old
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp new
       rw [busyScope_flow]
       exact stands
-  · exact pair_of_append_absent (allQueuedTokens_append s _ ▸ pair) (flowsOnly first) (flowsOnly second)
+  · exact pair_of_append_absent (tokens ▸ pair) (flowsOnly first) (flowsOnly second)
 
 end Kernel.Laws.State

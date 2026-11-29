@@ -110,6 +110,7 @@ theorem arriveMultiInstance_framed {ctx : Ctx} {header : Header} {envelope : Env
     RunsFramed ctx.program after := by
   rcases Laws.MultiInstance.arriveMultiInstance_spec ran with ⟨held, rfl⟩ | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
   · have same := Laws.Hooks.hold_eq state held
+    rw [Laws.State.putHeld_eq] at same
     exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]) (by rw [same]))
   · have same := Laws.State.signal_eq state (.complete occurrence.id .outgoing writes .outward)
     exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]) (by rw [same]))
@@ -346,7 +347,8 @@ theorem numbering_frameAlongside {below : Issue → Issue → Prop} (program : P
     ⟨(runsFramed_frameAlongside program).complete s id leave writes rule (source.mono fun _ held => held.1) kept.1,
       fun apart => (kept.2 apart).signalOther Laws.Step.complete_apart⟩
   park s waiting formed waits kept := ⟨(runsFramed_frameAlongside program).park s waiting formed waits kept.1,
-    fun apart => (kept.2 apart).unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending => .inl pending⟩
+    fun apart => by
+      rw [Laws.State.park_eq]; exact (kept.2 apart).unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending => .inl pending⟩
   arm s host element scope formed hosted kept :=
     ⟨(runsFramed_frameAlongside program).arm s host element scope formed hosted kept.1,
       fun apart => (kept.2 apart).signalOther Laws.Step.arm_apart⟩

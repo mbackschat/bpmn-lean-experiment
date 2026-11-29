@@ -399,31 +399,68 @@ private theorem withdrawAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : S
     exact ⟨scopes.trans (by simp [withdrawInside_eq, State.scopes]), position.trans (by simp [withdrawInside_eq]),
       ordinals.trans (by simp [withdrawInside_eq]), table.trans (by simp [withdrawInside_eq])⟩
 
-/-- What withdrawing items keeps of `before` in `after`: the scope occurrences, the instance, the counters, the issue
-table, the transitions and the draft. -/
+/-- What withdrawing items keeps of `before` in `after`: every open item of `after` was one of `before`, and the scope
+occurrences, the occurrences, the instance, the counters, the issue table, the queues, the slots, the transitions and
+the draft stay. -/
 structure ItemsWithdrawn (before after : State) : Prop where
+  items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems
   scopes : after.scopes = before.scopes
+  occurrenceMap : after.occurrenceMap = before.occurrenceMap
   instanceId : after.instanceId = before.instanceId
   activations : after.activations = before.activations
   scopeOrdinals : after.scopeOrdinals = before.scopeOrdinals
   occurrenceOrdinals : after.occurrenceOrdinals = before.occurrenceOrdinals
   issued : after.issued = before.issued
+  batchSignals : after.batchSignals = before.batchSignals
+  queuedSignals : after.queuedSignals = before.queuedSignals
+  batchTokens : after.batchTokens = before.batchTokens
+  queuedTokens : after.queuedTokens = before.queuedTokens
+  slots : after.slots = before.slots
   transitions : after.transitions = before.transitions
   draft : after.draft = before.draft
 
 theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (second : ItemsWithdrawn b c) :
-    ItemsWithdrawn a c :=
-  ⟨second.scopes.trans first.scopes, second.instanceId.trans first.instanceId, second.activations.trans first.activations,
-    second.scopeOrdinals.trans first.scopeOrdinals, second.occurrenceOrdinals.trans first.occurrenceOrdinals,
-    second.issued.trans first.issued, second.transitions.trans first.transitions, second.draft.trans first.draft⟩
+    ItemsWithdrawn a c where
+  items item inside := first.items item (second.items item inside)
+  scopes := second.scopes.trans first.scopes
+  occurrenceMap := second.occurrenceMap.trans first.occurrenceMap
+  instanceId := second.instanceId.trans first.instanceId
+  activations := second.activations.trans first.activations
+  scopeOrdinals := second.scopeOrdinals.trans first.scopeOrdinals
+  occurrenceOrdinals := second.occurrenceOrdinals.trans first.occurrenceOrdinals
+  issued := second.issued.trans first.issued
+  batchSignals := second.batchSignals.trans first.batchSignals
+  queuedSignals := second.queuedSignals.trans first.queuedSignals
+  batchTokens := second.batchTokens.trans first.batchTokens
+  queuedTokens := second.queuedTokens.trans first.queuedTokens
+  slots := second.slots.trans first.slots
+  transitions := second.transitions.trans first.transitions
+  draft := second.draft.trans first.draft
+
+theorem ItemsWithdrawn.refl (t : State) : ItemsWithdrawn t t :=
+  ⟨fun _ inside => inside, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem ItemsWithdrawn.occurrences {before after : State} (kept : ItemsWithdrawn before after) :
+    after.occurrences = before.occurrences :=
+  occurrences_congr kept.occurrenceMap
+
+theorem ItemsWithdrawn.allSignals {before after : State} (kept : ItemsWithdrawn before after) :
+    allSignals after = allSignals before := by
+  rw [Kernel.Laws.State.allSignals, Kernel.Laws.State.allSignals, kept.batchSignals, kept.queuedSignals]
+
+theorem ItemsWithdrawn.allQueuedTokens {before after : State} (kept : ItemsWithdrawn before after) :
+    allQueuedTokens after = allQueuedTokens before := by
+  rw [Kernel.Laws.State.allQueuedTokens, Kernel.Laws.State.allQueuedTokens, kept.batchTokens, kept.queuedTokens]
 
 theorem withdrawInside_withdrawn (t : State) (scope : ScopeOccurrenceId) : ItemsWithdrawn t (t.withdrawInside scope) := by
-  rw [withdrawInside_eq]; exact ⟨by simp [State.scopes], rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  rw [withdrawInside_eq]
+  exact ⟨fun _ inside => (mem_itemList_filter_val.mp inside).1, by simp [State.scopes], rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Withdrawing the items inside scope occurrences keeps what `ItemsWithdrawn` names. -/
 theorem withdrawAll_kept : ∀ (scopes : List ScopeOccurrence) (t : State),
     ItemsWithdrawn t (scopes.foldl (fun t entry => t.withdrawInside entry.id) t)
-  | [], _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | [], t => .refl t
   | entry :: rest, t => (withdrawInside_withdrawn t entry.id).trans (withdrawAll_kept rest (t.withdrawInside entry.id))
 
 /-- The removal operations drop scope occurrences, take no position and keep every scope occurrence key issued. -/

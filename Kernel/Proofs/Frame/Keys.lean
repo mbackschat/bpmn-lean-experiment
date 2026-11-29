@@ -58,7 +58,7 @@ theorem keyed_frame : FrameAlongside program Keyed where
   frame _ _ moved held := held.same moved.occurrences
   emit _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
-  park _ _ _ _ held := held
+  park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held
   arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held

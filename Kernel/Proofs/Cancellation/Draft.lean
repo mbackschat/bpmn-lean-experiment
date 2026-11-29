@@ -33,15 +33,17 @@ private theorem withdrawInside_journal (s : State) (scope : ScopeOccurrenceId) :
   rw [Laws.State.withdrawInside_eq]
 
 private theorem withdrawOccurrence_journal (s : State) (id : OccurrenceId) : journalOf (s.withdrawOccurrence id) = journalOf s := by
-  obtain ⟨items, frame⟩ := Laws.State.withdrawAll_frame
+  have kept := Laws.State.withdrawAll_kept
     (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)) ((s.closeOwnItems id).disarm id)
-  rw [Laws.State.withdrawOccurrence_eq, frame, Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]
+  rw [Laws.State.withdrawOccurrence_eq]
+  exact Prod.ext (kept.draft.trans (by rw [Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]))
+    (kept.transitions.trans (by rw [Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]))
 
 /-- Opening a subscription keeps the draft: its reservation journals nothing (`Laws.State.Reserves`). -/
 private theorem openSubscription_journal (s : State) (kind : OpenKind)
     (element : ElementId) (scope : ScopeOccurrenceId) (host : Option OccurrenceId) (passive : Bool) :
     journalOf (s.openSubscription kind element scope host passive).1 = journalOf s := by
-  rw [Laws.State.openSubscription_eq]
+  rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
   exact Prod.ext (Laws.State.reserve_reserves s element scope).draft
     (Laws.State.reserve_reserves s element scope).transitions
 
@@ -54,14 +56,14 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   awaits := Laws.State.triggers_await
   disarm s host same := by rw [disarm_journal]; exact same
   openItem s kind occurrence same _ _ _ _ := by
-    rw [Laws.State.openItem_eq]
+    rw [Laws.State.openItem_eq, Laws.State.putItem_eq]
     exact same
   openSubscription s kind element scope host passive same _ _ _ _ _ := by
     rw [openSubscription_journal]
     exact same
   subscribed s kind element scope host passive _ := by
     have reserves := Laws.State.reserve_reserves s element scope
-    rw [Laws.State.openSubscription_eq]
+    rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
     exact ⟨reserves.scopes, fun o inside => reserves.mem_of inside,
       by rw [Laws.State.reserve_slots]⟩
   closeComplete s _ _ _ same _ _ := by rw [signal_journal, closeItem_journal]; exact same

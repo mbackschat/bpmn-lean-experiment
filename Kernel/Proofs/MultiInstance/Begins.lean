@@ -487,7 +487,7 @@ theorem beginsKept_alongside (program : Program) (T : TreeMap UnitKey Transition
     rw [Laws.State.emit_eq]
     exact held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
   complete _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
-  park _ _ _ _ held := held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
+  park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
   arm _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
   armGateway _ _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
   raise _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil

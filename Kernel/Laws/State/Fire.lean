@@ -133,25 +133,20 @@ theorem Fired.shrink {s t : State} {item : OpenItem} (fired : Fired program s it
     (fun _ queued => by simpa [Queued, signals, tokens] using queued) (fun _ _ _ queued => signals ▸ queued)
     (.same slots) (fun _ _ _ _ _ _ queued => signals ▸ queued) fun _ _ queued => signals ▸ queued
 
-/-- Withdrawing the items inside scope occurrences changes only the open items. -/
-theorem withdrawAll_frame : ∀ (scopes : List ScopeOccurrence) (t : State),
-    ∃ items, scopes.foldl (fun state entry => state.withdrawInside entry.id) t = { t with openItems := items }
-  | [], t => ⟨t.openItems, rfl⟩
-  | first :: rest, t => by
-    obtain ⟨items, same⟩ := withdrawAll_frame rest (t.withdrawInside first.id)
-    refine ⟨items, ?_⟩
-    rw [List.foldl_cons, same, withdrawInside_eq]
-
 /-- Withdrawing an occurrence's items keeps a state well-formed and what a fired item leaves. -/
 theorem withdrawOccurrence_fired {s : State} (formed : WellFormed program s) {item : OpenItem} (fired : Fired program s item)
     (id : OccurrenceId) : WellFormed program (s.withdrawOccurrence id) ∧ Fired program (s.withdrawOccurrence id) item := by
   obtain ⟨withdrawn, fewer, same⟩ := withdrawAll _ _ (disarm_wellFormed (closeOwnItems_wellFormed formed id) id)
-  obtain ⟨items, frame⟩ := withdrawAll_frame (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id))
+  have kept := withdrawAll_kept (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id))
     ((s.closeOwnItems id).disarm id)
-  rw [← withdrawOccurrence_eq] at withdrawn fewer same frame
-  refine ⟨withdrawn, fired.shrink ?_ ?_ ?_ ?_ (by rw [frame, disarm_eq, closeOwnItems_eq]; exact .refl _) ?_
-    (fun other inside => ?_) fun found inside => ?_⟩
-  all_goals try (rw [frame, disarm_eq, closeOwnItems_eq] <;> rfl)
+  rw [← withdrawOccurrence_eq] at withdrawn fewer same kept
+  have scopes : (s.withdrawOccurrence id).scopes = s.scopes := by
+    rw [kept.scopes, disarm_eq, closeOwnItems_eq]; try rfl
+  refine ⟨withdrawn, fired.shrink scopes (by rw [kept.instanceId, disarm_eq, closeOwnItems_eq]; try rfl)
+    (by rw [kept.allSignals, disarm_eq, closeOwnItems_eq]; try rfl) (by rw [kept.allQueuedTokens, disarm_eq, closeOwnItems_eq]; try rfl)
+    (.of_same (congrArg (List.map ScopeOccurrence.id) scopes) (by rw [kept.scopeOrdinals, disarm_eq, closeOwnItems_eq]; try rfl)
+      (by rw [kept.occurrenceOrdinals, disarm_eq, closeOwnItems_eq]; try rfl) (.of_eq (by rw [kept.issued, disarm_eq, closeOwnItems_eq]; try rfl)))
+    (by rw [kept.slots, disarm_eq, closeOwnItems_eq]; try rfl) (fun other inside => ?_) fun found inside => ?_⟩
   · have := fewer.items inside
     rw [disarm_eq, closeOwnItems_eq] at this
     exact (mem_itemList_filter_val.mp (mem_itemList_filter_val.mp (this)).1).1
@@ -214,18 +209,13 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
       Fired program (s.openSubscription kind element scope host passive).1 item := by
   refine ⟨openSubscription_wellFormed formed kind element stands hangs passive waits, ?_⟩
   have reserves := reserve_reserves s element scope
-  rw [openSubscription_eq]
+  rw [openSubscription_eq, putItem_eq]
   generalize s.reserve element scope = pair at reserves
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves ⊢
   have fresh : ¬ OccurrenceIssued s reservation.id := reserves.fresh formed.issuer (reserves.placed ▸ stands)
-  have item : OccurrenceGrows t { t with issueNext := t.issueNext + 2
-                                         issued := (t.issued.insert (.fresh t.issuing t.issueNext) .position).insert
-                                           (.fresh t.issuing (t.issueNext + 1)) (.item reservation.id) } :=
-    .of_same rfl rfl rfl ((TableGrows.insert (reserves.issuer formed.issuer).next
-      (t := { t with issued := t.issued.insert (.fresh t.issuing t.issueNext) .position }) rfl).trans
-      (.insert ((reserves.issuer formed.issuer).next_succ .position) rfl))
-  refine fired.transport ((reserves.occurrenceGrows formed.issuer).trans item) reserves.scopes
+  refine fired.transport ((reserves.occurrenceGrows formed.issuer).trans
+      (.of_same rfl rfl rfl (TableGrows.insert_insert (reserves.issuer formed.issuer) rfl))) reserves.scopes
     (fun x => by rw [← reserves.instances x]; apply instanceOf_congr <;> rfl) (fun found inside => ?_)
     (fun other inside => ?_) (fun _ queued => queued.shrink (fun _ member => reserves.signals ▸ member) (fun _ member => reserves.tokens ▸ member))
     (fun _ _ _ queued => reserves.signals ▸ queued) (.same reserves.slots)

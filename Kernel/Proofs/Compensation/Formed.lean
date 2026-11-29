@@ -366,7 +366,7 @@ theorem formed_frameAlongside (precedes : Compensable → Compensable → Prop) 
     rw [Laws.State.emit_eq]
     exact kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
   complete _ _ _ _ _ _ kept := kept.signal _
-  park _ _ _ _ kept := kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
+  park _ _ _ _ kept := by rw [Laws.State.park_eq]; exact kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
   arm _ _ _ _ _ _ kept := kept.signal _
   armGateway _ _ _ _ _ _ _ kept := kept.signal _
   raise _ _ _ _ cancel _ kept := kept.signal _ (by rw [Laws.Step.triggersOf_raise, cancel]; rfl)

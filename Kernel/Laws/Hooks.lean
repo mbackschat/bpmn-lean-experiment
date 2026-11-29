@@ -25,12 +25,12 @@ theorem evalContext_eq (state : State) (program : Program) (scope : ScopeOccurre
       { variables := state.visible program scope, nowMs := state.logicalTimeMs, bounds := program.options.bounds } := by
   simp only [State.evalContext]
 
-/-- A held occurrence joins `FeatureSlots.held` and the micro-step's Ready list under its key; nothing else changes. -/
+/-- A held occurrence joins `FeatureSlots.held` (`State.putHeld`) and the micro-step's Ready list under its key; nothing
+else changes. -/
 theorem hold_eq (state : State) (occurrence : Occurrence) :
-    state.hold occurrence = { ({ state with slots := { state.slots with
-        heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope } } : State) with
-      draft := { state.draft with ready := state.draft.ready ++ [state.keyOf occurrence] } } := by
-  simp only [State.hold, Laws.State.putHeld_eq]
+    state.hold occurrence =
+      { state.putHeld occurrence with draft := { state.draft with ready := state.draft.ready ++ [state.keyOf occurrence] } } := by
+  simp only [State.hold]
 
 /-- PD2's Ready list grows in lockstep with `FeatureSlots.held`: holding an occurrence puts its held entry under its
 key and appends, to the micro-step's Ready list, its key, and nothing else, so the Ready list a micro-step journals
@@ -39,7 +39,7 @@ micro-step holds. -/
 theorem hold_ready (state : State) (occurrence : Occurrence) :
     (state.hold occurrence).slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope ∧
       (state.hold occurrence).draft.ready = state.draft.ready ++ [state.keyOf occurrence] := by
-  rw [hold_eq]
+  rw [hold_eq, Laws.State.putHeld_eq]
   exact ⟨rfl, rfl⟩
 
 /-- The item an input addresses is one of the state's open items, and its element, its occurrence's activation and

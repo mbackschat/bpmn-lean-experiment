@@ -70,11 +70,12 @@ theorem PlacedLane.emitted (refs : ReferencesPlaced program) (formed : WellForme
     {occurrence : Occurrence} {flows : List FlowId} (stands : ∃ entry ∈ s.scopes, entry.id = occurrence.scope)
     (leaves : Laws.Flow.LeavesFrom (fun held => WellFormed program held ∧ Placing program held) program s occurrence
       (.flows flows)) : PlacedLane program (s.emit flows occurrence.scope) := by
-  rw [Laws.State.emit_eq]
+  have tokens := Laws.State.allQueuedTokens_emit s flows occurrence.scope
+  rw [Laws.State.emit_eq] at tokens ⊢
   refine lane.within formed rfl rfl rfl (.refl _) (fun _ member => .inl member) listKept
     (fun x inside => listExtended (list := Laws.State.allQueuedTokens s)
       (fun token member => ⟨fun flow scope same target ends => ?_, fun _ same => ?_⟩) x
-      (by rwa [Laws.State.allQueuedTokens_append] at inside)) listKept listKept listKept listKept
+      (by rwa [tokens] at inside)) listKept listKept listKept listKept
   · obtain ⟨named, inside, rfl⟩ := List.mem_map.mp member
     obtain ⟨rfl, rfl⟩ := Token.flow.inj same
     exact (leavesFrom_placed refs formed stands leaves _ inside target ends).same rfl fun _ inside => inside
@@ -85,7 +86,8 @@ theorem PlacedLane.emitted (refs : ReferencesPlaced program) (formed : WellForme
 theorem PlacedLane.parkedAt (formed : WellFormed program s) (lane : PlacedLane program s) {waiting : Parked}
     (found : ∃ occurrence ∈ s.occurrences, occurrence.id = waiting.occurrence ∧ occurrence.begun = true ∧
       occurrence.scope = waiting.scope ∧ occurrence.incoming = some waiting.flow) :
-    PlacedLane program { s with slots := { s.slots with parked := s.slots.parked ++ [waiting] } } := by
+    PlacedLane program (s.park waiting) := by
+  rw [Laws.State.park_eq]
   obtain ⟨occurrence, member, rest⟩ := found
   obtain ⟨named, -, lies, arrived⟩ := rest
   refine lane.within formed rfl rfl rfl (.refl _) (fun _ member => .inl member) listKept listKept listKept listKept
@@ -267,11 +269,12 @@ theorem PlacedLane.deferred (refs : ReferencesPlaced program) (formed : WellForm
     (anchored : ∀ request ∈ requests,
       Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ Placing program t) program s request) :
     PlacedLane program (s.deferBegins requests) := by
-  rw [Laws.State.deferBegins_eq]
+  have tokens := Laws.State.allQueuedTokens_deferBegins s requests
+  rw [Laws.State.deferBegins_eq] at tokens ⊢
   refine lane.within formed rfl rfl rfl (.refl _) (fun _ member => .inl member) listKept
     (fun x inside => listExtended (list := Laws.State.allQueuedTokens s)
       (fun token member => ⟨fun _ _ same => ?_, fun request same stands => ?_⟩) x
-      (by rwa [Laws.State.allQueuedTokens_append] at inside)) listKept listKept listKept listKept
+      (by rwa [tokens] at inside)) listKept listKept listKept listKept
   · obtain ⟨_, _, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp member)
     exact Token.noConfusion same
   · obtain ⟨other, inside, rfl⟩ := List.mem_map.mp (List.mem_reverse.mp member)

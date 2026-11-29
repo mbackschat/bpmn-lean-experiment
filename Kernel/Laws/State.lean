@@ -195,41 +195,38 @@ theorem issuePosition_eq (state : State) : state.issuePosition =
       .fresh state.issuing state.issueNext) := by
   simp only [State.issuePosition, State.issue]
 
-/-- An item takes its position, the running unit's next issue, then its key, the issue after it (DC13, DC12). -/
+/-- An item takes its position, the running unit's next issue, then its key, the issue after it (DC13, DC12), and is
+put under its key (`State.putItem`). -/
 theorem openItem_eq (state : State) (kind : OpenKind) (occurrence : Occurrence) : state.openItem kind occurrence =
-    { state with
+    State.putItem { state with
         issueNext := state.issueNext + 2
         issued := (state.issued.insert (.fresh state.issuing state.issueNext) .position).insert
-          (.fresh state.issuing (state.issueNext + 1)) (.item occurrence.id)
-        openItems := state.openItems.insert ⟨occurrence.id, .wait, .fresh state.issuing (state.issueNext + 1)⟩
-          { id := ⟨occurrence.id, .wait, .fresh state.issuing (state.issueNext + 1)⟩,
-            position := .fresh state.issuing state.issueNext, kind, element := occurrence.element,
-            scope := occurrence.scope } } := by
-  simp only [State.openItem, State.openItemKey, State.issuePosition, State.issueItem, State.issue, State.putItem]
+          (.fresh state.issuing (state.issueNext + 1)) (.item occurrence.id) }
+      { id := ⟨occurrence.id, .wait, .fresh state.issuing (state.issueNext + 1)⟩,
+        position := .fresh state.issuing state.issueNext, kind, element := occurrence.element, scope := occurrence.scope } := by
+  simp only [State.openItem, State.openItemKey, State.issuePosition, State.issueItem, State.issue]
 
 /-- `State.openItemKey`'s state is `State.openItem`'s. -/
 theorem openItemKey_fst (state : State) (kind : OpenKind) (occurrence : Occurrence) :
     (state.openItemKey kind occurrence).1 = state.openItem kind occurrence := by
   simp only [State.openItem]
 
-/-- A subscription reserves its occurrence, then issues its item's position and then its key. -/
+/-- A subscription reserves its occurrence, then issues its item's position and then its key, and puts the item under it
+(`State.putItem`). -/
 theorem openSubscription_eq (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
     (host : Option OccurrenceId) (passive : Bool) :
     (state.openSubscription kind element scope host passive).1 =
-      { (state.reserve element scope).1 with
+      State.putItem { (state.reserve element scope).1 with
           issueNext := (state.reserve element scope).1.issueNext + 2
           issued := ((state.reserve element scope).1.issued.insert
             (.fresh (state.reserve element scope).1.issuing (state.reserve element scope).1.issueNext) .position).insert
             (.fresh (state.reserve element scope).1.issuing ((state.reserve element scope).1.issueNext + 1))
-            (.item (state.reserve element scope).2.id)
-          openItems := (state.reserve element scope).1.openItems.insert
-            ⟨(state.reserve element scope).2.id, .subscription,
-              .fresh (state.reserve element scope).1.issuing ((state.reserve element scope).1.issueNext + 1)⟩
-            { id := ⟨(state.reserve element scope).2.id, .subscription,
-                .fresh (state.reserve element scope).1.issuing ((state.reserve element scope).1.issueNext + 1)⟩,
-              position := .fresh (state.reserve element scope).1.issuing (state.reserve element scope).1.issueNext, kind,
-              element, scope, attachedTo := host, passive } } := by
-  simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue, State.putItem]
+            (.item (state.reserve element scope).2.id) }
+        { id := ⟨(state.reserve element scope).2.id, .subscription,
+            .fresh (state.reserve element scope).1.issuing ((state.reserve element scope).1.issueNext + 1)⟩,
+          position := .fresh (state.reserve element scope).1.issuing (state.reserve element scope).1.issueNext, kind,
+          element, scope, attachedTo := host, passive } := by
+  simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue]
 
 /-- A scope occurrence is entered below its parent as the running unit's next issue, which the issue table records
 under its slot, then takes the unit's following issue as its order position (DC25), with its locals as one variable set. -/
@@ -312,6 +309,10 @@ theorem deferBegins_eq (state : State) (requests : List BeginRequest) :
 theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) :
     state.emit flows scope = { state with batchTokens := state.batchTokens ++ flows.map (Token.flow · scope) } := by
   simp only [State.emit]
+
+theorem putItem_eq (state : State) (item : OpenItem) :
+    state.putItem item = { state with openItems := state.openItems.insert item.id item } := by
+  simp only [State.putItem]
 
 theorem closeItem_eq (state : State) (id : ItemKey) :
     state.closeItem id = { state with openItems := state.openItems.erase id } := by simp only [State.closeItem]

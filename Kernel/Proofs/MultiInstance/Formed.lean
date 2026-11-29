@@ -402,7 +402,7 @@ theorem arriveMultiInstance_snapshots (mi : ∀ program, Laws.MultiInstance.Mult
     exact unstarted.unstarted earlier inside occurrence member same.symm
       (named ▸ List.mem_map_of_mem (List.mem_of_getLast? last))
   rcases Laws.MultiInstance.arriveMultiInstance_spec ran with ⟨held, rfl⟩ | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
-  · rw [Laws.Hooks.hold_eq]
+  · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
     exact kept.same rfl
   · rw [Laws.State.signal_eq]
     exact kept.same rfl
@@ -537,7 +537,7 @@ theorem arriveMultiInstance_continued
     (ran : Feature.MultiInstance.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
     Continued after := by
   rcases Laws.MultiInstance.arriveMultiInstance_spec ran with ⟨held, rfl⟩ | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
-  · rw [Laws.Hooks.hold_eq]
+  · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
     exact kept.same (fun _ issued => issued) rfl rfl rfl
   · exact kept.signal _
   obtain ⟨strings, count, items, ⟨_, rfl⟩⟩ := entered

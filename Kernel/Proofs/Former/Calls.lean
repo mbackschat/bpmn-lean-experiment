@@ -432,7 +432,7 @@ theorem callInstallsSnapshot {hooks : Hooks} {workHooks : Feature.Work.WorkHooks
   intro ctx header payload work occurrence state after root formed member called ran inside isCalled _ fresh
   rw [arrive] at ran
   rcases Laws.Work.arriveActivity_call called ran with ⟨held, rfl⟩ | ⟨inputs, entered, installed, invoked⟩
-  · rw [Laws.Hooks.hold_eq] at inside
+  · rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq] at inside
     exact absurd inside fresh
   obtain ⟨definition, start, rfl, rest⟩ := invoked
   obtain ⟨evaluated, armed, armedIs, rfl⟩ := rest
@@ -665,22 +665,11 @@ theorem CallsFormed.enterCalled (formed : WellFormed under s) (holds : CallsForm
     (unowned : ∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id)
     (variables : List (String × Value)) (definition : DefinitionRef) :
     CallsFormed program (s.enterCalled program call variables definition).1 := by
-  rw [Laws.State.enterCalled_eq _ _ _ _ _]
-  have stays := fun {x} => instanceOf_grown (t := { s with
-      issueNext := s.issueNext + 1 + 1
-      issued := (s.issued.insert (.fresh s.issuing s.issueNext) (.scope { parent := call.scope, element := call.element })).insert
-        (.fresh s.issuing (s.issueNext + 1)) .position
-      scopeMap := s.scopeMap.insert (call.scope.child call.element (.fresh s.issuing s.issueNext))
-        { id := call.scope.child call.element (.fresh s.issuing s.issueNext)
-          element := some call.element, position := .fresh s.issuing (s.issueNext + 1)
-          occurrence := some call.id
-          calledInstance := some ((s.instanceOf call.scope).calledBy (program.publicId call.element) call.activation) }
-      variables := s.variables.insert (call.scope.child call.element (.fresh s.issuing s.issueNext)) (Variables.ofBindings variables)
-      slots := { s.slots with
-        instances := s.slots.instances ++
-          [{ root := call.scope.child call.element (.fresh s.issuing s.issueNext),
-             definition := some definition }] } })
-    (x := x) (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) formed rfl (Laws.State.scopes_fresh formed) rfl rfl
+  have stays : ∀ {x}, x ∈ scopeIds s → (s.enterCalled program call variables definition).1.instanceOf x = s.instanceOf x :=
+    fun present => instanceOf_grown (t := (s.enterCalled program call variables definition).1)
+      (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) formed
+      (by rw [Laws.State.enterCalled_eq]) (Laws.State.scopes_fresh formed) rfl (by rw [Laws.State.enterCalled_eq]) present
+  rw [Laws.State.enterCalled_eq _ _ _ _ _] at stays ⊢
   have only : ∀ other ∈ s.occurrences, other.id = call.id → other = call := fun other inside same =>
     Laws.State.nodup_map_eq formed.distinct.occurrences inside member same
   refine ⟨fun root inside called => ?_, fun root inside called other present owned => ?_,
@@ -720,7 +709,7 @@ theorem callsFormed_alongside (program : Program) : Alongside program (CallsForm
   emit _ _ _ _ _ _ held := held.same (by rw [Laws.State.emit_eq])
     (by rw [Laws.State.emit_eq]; exact fun _ member => member) (by rw [Laws.State.emit_eq])
   complete _ id leave writes rule _ held := held.signal (.complete id leave writes rule)
-  park _ _ _ _ held := held.same rfl (fun _ member => member) rfl
+  park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held.same rfl (fun _ member => member) rfl
   arm _ host element scope _ _ held := held.signal (.arm host element scope)
   armGateway _ occurrence header _ _ _ _ held := held.signal (.armGateway occurrence.id header.id occurrence.scope)
   raise _ raised origin _ _ _ held := held.signal (.raise raised origin)
