@@ -337,8 +337,8 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
       have member : Token.flow flow request.scope ∈ (Laws.State.allQueuedTokens queue) :=
         Laws.State.mem_allQueuedTokens_of found
       have placed := (held.2 refs).tokens flow request.scope request.element member ends
-      have scopes : s.scopes = queue.scopes := by rw [same]
-      have instances : s.slots.instances = queue.slots.instances := by rw [same]
+      have scopes : s.scopes = queue.scopes := by rw [same, Laws.State.takeToken_eq]
+      have instances : s.slots.instances = queue.slots.instances := by rw [same, Laws.State.takeToken_eq]
       refine ⟨placed.same scopes fun _ inside => instances ▸ inside, unreserved, fun _ _ named ends' => ?_⟩
       rw [arrived] at named
       cases named
@@ -355,7 +355,8 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
       rcases dequeued.queued with ⟨_, found, same⟩ | ⟨_, found, same⟩
       · subst same
         exact ⟨.inl (Laws.State.mem_allSignals_of found), rfl, rfl, rfl⟩
-      · subst same
+      · rw [Laws.State.takeToken_eq] at same
+        subst same
         exact ⟨.inr (Laws.State.mem_allQueuedTokens_of found), rfl, rfl, rfl⟩
     obtain ⟨queued, scopes, instances, occurrences⟩ := taken
     exact ((held.2 refs).begins request queued (scopeIds_congr scopes ▸ stands)).same scopes instances occurrences
@@ -526,8 +527,11 @@ theorem placedStepAlongside (program : Program) : StepAlongside program (Placing
     fun _ member => .inl (Laws.State.allSignals_batch fewer _ member)
   unqueue _ _ _ held refs := (held refs).queue rfl rfl rfl (.refl _) (fun _ member => member) rfl rfl
     fun _ member => .inl (Laws.State.allSignals_unqueue _ member)
-  untoken _ _ formed held refs := (held refs).within formed rfl rfl rfl (.refl _) (fun _ member => .inl member)
-    listKept (fun _ member => .inl (Laws.State.allQueuedTokens_untoken _ member)) listKept listKept listKept listKept
+  untoken s unit formed held refs := by
+    have untoken := Laws.State.allQueuedTokens_untoken (s := s) (unit := unit)
+    rw [Laws.State.takeToken_eq] at untoken ⊢
+    exact (held refs).within formed rfl rfl rfl (.refl _) (fun _ member => .inl member)
+      listKept (fun _ member => .inl (untoken _ member)) listKept listKept listKept listKept
   begin _ _ _ _ formed stands admitted _ origin held refs := (held refs).begun refs formed stands admitted origin
   cancel le _ _ formed held := (placedAlongside program).toFrameAlongside.cancelOccurrence le
     (fun _ id _ kept refs => (kept refs).withoutRecord id)

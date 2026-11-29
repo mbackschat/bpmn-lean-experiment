@@ -693,7 +693,7 @@ theorem endsKept_closureAlongside (b : State) (program : Program) :
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   dequeue _ _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   unqueue _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  untoken _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
+  untoken _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   begin _ _ role sourceType formed stands admitted _ _ kept :=
     kept.step formed (Laws.Step.beginOccurrence_frame formed stands admitted role sourceType)
   cancel le _ id formed kept := kept.step formed (Laws.Step.cancelOccurrence_frame formed id)

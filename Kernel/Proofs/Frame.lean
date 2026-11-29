@@ -164,7 +164,7 @@ theorem countersFrom_closure : ClosureAlongside program (Laws.State.CountersFrom
   { countersFrom_frame start program with
     dequeue := fun _ _ _ _ held => held.same rfl rfl rfl
     unqueue := fun _ _ _ held => held.same rfl rfl rfl
-    untoken := fun _ _ _ held => held.same rfl rfl rfl
+    untoken := fun s unit _ held => by rw [Laws.State.takeToken_eq]; exact held.same rfl rfl rfl
     begin := fun s request role sourceType formed _ _ _ _ held => by
       have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
       rcases begins.itemMap.2 with same | ⟨_, _, _, erased⟩
@@ -270,7 +270,7 @@ theorem issuerOf_body : BodyAlongside program (IssuerOf b) :=
   { issuerOf_frame b program with
     dequeue := fun _ _ _ _ held => held
     unqueue := fun _ _ _ held => held
-    untoken := fun _ _ _ held => held
+    untoken := fun s unit _ held => by rw [Laws.State.takeToken_eq]; exact held
     begin := fun s request role sourceType _ _ _ _ _ held =>
       have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
       held.kept ⟨begins.transitions, begins.issuing⟩

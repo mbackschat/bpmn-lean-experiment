@@ -424,24 +424,27 @@ section Removal
 variable {program : Program} {s u : State}
 
 private theorem withoutRecord_instanceOf (u : State) (id : OccurrenceId) (x : ScopeOccurrenceId) :
-    (Laws.State.withoutRecord u id).instanceOf x = u.instanceOf x :=
-  Laws.State.instanceOf_congr (s := u) (t := Laws.State.withoutRecord u id) rfl rfl x
+    (State.withoutRecord u id).instanceOf x = u.instanceOf x :=
+  Laws.State.instanceOf_congr (s := u) (t := State.withoutRecord u id) (Laws.State.withoutRecord_scopes u id)
+    (Laws.State.withoutRecord_instanceId u id) x
 
 private theorem draft_key (r : State) (draft : Draft) (o : Occurrence) : key { r with draft } o = key r o :=
   Laws.State.key_congr (Laws.State.instanceOf_congr (s := r) (t := { r with draft }) rfl rfl _)
 
 /-- Removing a record without journalling it spares it. -/
-theorem withoutRecord_frame (u : State) (id : OccurrenceId) : EndsStep u (Laws.State.withoutRecord u id) (some id) where
+theorem withoutRecord_frame (u : State) (id : OccurrenceId) : EndsStep u (State.withoutRecord u id) (some id) := by
+  rw [Laws.State.withoutRecord_eq]
+  exact {
   instanceId := rfl
   issued := .refl _
   grow := countsGrow_same rfl
   table := .refl _
-  held o' inside := .inl ⟨o', (Laws.State.mem_occurrenceList_filter_val.mp inside).1, rfl,
-    Laws.State.key_congr (withoutRecord_instanceOf u id _), fun _ => rfl⟩
-  ends := ⟨[], by simp [endKeys, Laws.State.withoutRecord], .nil, by simp, fun o member _ absent other =>
+  held := fun o' inside => .inl ⟨o', (Laws.State.mem_occurrenceList_filter_val.mp inside).1, rfl,
+    Laws.State.key_congr (by rw [← Laws.State.withoutRecord_eq]; exact withoutRecord_instanceOf u id _), fun _ => rfl⟩
+  ends := ⟨[], by simp [endKeys], .nil, by simp, fun o member _ absent other =>
     absurd (List.mem_map.mpr ⟨o, Laws.State.mem_occurrenceList_filter_val.mpr
       ⟨member, by simpa using fun same => other (by rw [same])⟩, rfl⟩)
-      absent⟩
+      absent⟩ }
 
 /-- Leaving the scope occurrences of `owned`. -/
 private abbrev leaveAll (le : Issue → Issue → Bool) (owned : List ScopeOccurrence) (t : State) : State :=
@@ -452,7 +455,7 @@ keeps the record and its scope occurrence with its process instance, and commute
 private theorem leaveOwned_frame {record : Occurrence} :
     ∀ (owned : List ScopeOccurrence) (t : State), WellFormed program t → record ∈ t.occurrences → owned.Nodup →
       (∀ entry ∈ owned, entry ∈ t.scopes ∧ entry.parent = some record.scope) →
-      leaveAll le owned (Laws.State.withoutRecord t record.id) = Laws.State.withoutRecord (leaveAll le owned t) record.id ∧
+      leaveAll le owned (State.withoutRecord t record.id) = State.withoutRecord (leaveAll le owned t) record.id ∧
       EndsStep t (leaveAll le owned t) none ∧ (∀ o ∈ (leaveAll le owned t).occurrences, o ∈ t.occurrences) ∧
       record ∈ (leaveAll le owned t).occurrences ∧ (leaveAll le owned t).scopes ⊆ t.scopes ∧
       record.scope ∈ scopeIds (leaveAll le owned t) ∧
@@ -508,16 +511,18 @@ theorem removeOccurrence_frame (formed : WellFormed program s) {record : Occurre
   obtain ⟨stands, instances⟩ := rest
   simp only [leaveAll] at commutes frame within recorded stands instances
   rw [Laws.State.removeOccurrence_eq, commutes]
-  refine ⟨frame.trans formed within (withoutRecord_frame _ _) fun _ same => ?_, fun named => ?_, stands,
-    fun x inside => (withoutRecord_instanceOf _ record.id x).trans (instances x inside)⟩
+  refine ⟨frame.trans formed within (withoutRecord_frame _ _) fun _ same => ?_, fun named => ?_,
+    by simpa only [Laws.State.scopeIds, Laws.State.withoutRecord_scopes] using stands,
+    fun x inside => (withoutRecord_instanceOf _ record.id x).trans
+      (instances x (by simpa only [Laws.State.scopeIds, Laws.State.withoutRecord_scopes] using inside))⟩
   · obtain rfl := Option.some.inj same
     exact List.mem_map.mpr ⟨record, recorded, rfl⟩
   · obtain ⟨o, inside, same⟩ := List.mem_map.mp named
-    simp [Laws.State.withoutRecord, Laws.State.occurrences_eq, Laws.State.mem_occurrenceList_filter_val, same] at inside
+    simp [Laws.State.withoutRecord_eq, Laws.State.occurrences_eq, Laws.State.mem_occurrenceList_filter_val, same] at inside
 
 /-- Removing the record `id` of a well-formed state that holds none removes nothing. -/
 private theorem removeOccurrence_absent (formed : WellFormed program s) {id : OccurrenceId} (absent : id ∉ occurrenceIds s) :
-    s.removeOccurrence le id = Laws.State.withoutRecord s id := by
+    s.removeOccurrence le id = State.withoutRecord s id := by
   have unowned : s.scopes.filter (·.occurrence == some id) = [] := List.filter_eq_nil_iff.mpr fun entry inside owns => by
     obtain ⟨owner, held, named, _⟩ := formed.owned.scopeOwners entry inside id (by simpa using owns)
     exact absent (List.mem_map.mpr ⟨owner, held, named⟩)
@@ -566,18 +571,6 @@ theorem EndsStep.close {r : State} {occurrence : Occurrence}
       exact List.mem_append_right _ (by simp [flag])
     · exact List.mem_append_left _ (complete o member flag absent fun named => same (Option.some.inj named).symm)
 
-/-- Withdrawing the items inside scope occurrences changes only the open items, which it narrows. -/
-private theorem withdrawn_shape : ∀ (scopes : List ScopeOccurrence) (t : State), ∃ items : OpenItems,
-    Laws.State.ItemsSub items t.openItems ∧ scopes.foldl (fun state entry => state.withdrawInside entry.id) t = { t with openItems := items }
-  | [], t => ⟨t.openItems, Laws.State.ItemsSub.refl _, rfl⟩
-  | entry :: rest, t => by
-    obtain ⟨items, fewer, same⟩ := withdrawn_shape rest (t.withdrawInside entry.id)
-    refine ⟨items, Laws.State.ItemsSub.trans ?_ fewer, ?_⟩
-    · rw [Laws.State.withdrawInside_eq]
-      exact Laws.State.ItemsSub.filter _ _
-    · simp only [List.foldl_cons]
-      rw [same, Laws.State.withdrawInside_eq]
-
 /-- Cancelling an occurrence of a well-formed state journals each begun occurrence it removes, itself included, once. -/
 theorem cancelOccurrence_frame (formed : WellFormed program s) (id : OccurrenceId) :
     EndsStep s (s.cancelOccurrence le id) none := by
@@ -590,27 +583,25 @@ theorem cancelOccurrence_frame (formed : WellFormed program s) (id : OccurrenceI
     have ended := Laws.State.cancelOccurrence_ended (le := le) found
     obtain ⟨endedR, cancelled, shape⟩ := Laws.State.cancelOccurrence_some found
     have disarmed := Laws.State.disarm_wellFormed (Laws.State.closeOwnItems_wellFormed formed occurrence.id) occurrence.id
-    obtain ⟨items, fewer, withdrawn⟩ := withdrawn_shape
+    obtain ⟨uFormed, _, occurrences⟩ := Laws.State.withdrawAll
+      (((s.closeOwnItems occurrence.id).disarm occurrence.id).scopes.filter (·.occurrence == some occurrence.id)) _ disarmed
+    have kept := Laws.State.withdrawAll_kept
       (((s.closeOwnItems occurrence.id).disarm occurrence.id).scopes.filter (·.occurrence == some occurrence.id))
       ((s.closeOwnItems occurrence.id).disarm occurrence.id)
-    rw [← Laws.State.withdrawOccurrence_eq] at withdrawn
-    have uFormed : WellFormed program (s.withdrawOccurrence occurrence.id) := by
-      rw [withdrawn]
-      exact disarmed.narrow {
-          scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
-          instances := Laws.State.instanceOf_congr rfl rfl, recorded := id, items := ⟨fewer, fun _ => Nat.le_refl _⟩,
-          tokens := .refl _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl,
-          issueNext := rfl } rfl disarmed.startedOnce
+    rw [← Laws.State.withdrawOccurrence_eq] at uFormed occurrences kept
+    rw [Laws.State.disarm_eq, Laws.State.closeOwnItems_eq] at occurrences kept
     have within : ∀ o ∈ (s.withdrawOccurrence occurrence.id).occurrences, o ∈ s.occurrences := fun o inside => by
-      rw [withdrawn, Laws.State.disarm_eq, Laws.State.closeOwnItems_eq] at inside
+      rw [occurrences] at inside
       exact (Laws.State.mem_occurrenceList_filter_val.mp inside).1
     have stays : occurrence.begun = true → occurrence ∈ (s.withdrawOccurrence occurrence.id).occurrences := fun flag => by
-      rw [withdrawn, Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]
+      rw [occurrences]
       exact Laws.State.mem_occurrenceList_filter_val.mpr ⟨member, by simp [flag]⟩
-    have pruned : EndsStep s (s.withdrawOccurrence occurrence.id) none := by
-      rw [withdrawn, Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]
-      exact .prune ⟨rfl, rfl⟩ (.refl _) rfl (.of_eq rfl) rfl (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1)
-        fun _ inside flag => Laws.State.mem_occurrenceList_filter_val.mpr ⟨inside, by simp [flag]⟩
+    have pruned : EndsStep s (s.withdrawOccurrence occurrence.id) none :=
+      .prune ⟨kept.scopes, kept.instanceId⟩
+        (.of_same (by simp only [Laws.State.standingKeys, kept.scopes]) kept.scopeOrdinals kept.occurrenceOrdinals
+          (.of_eq kept.issued))
+        kept.activations (.of_eq kept.issued) (by simp only [endKeys, kept.transitions, kept.draft]) within
+        fun o inside flag => by rw [occurrences]; exact Laws.State.mem_occurrenceList_filter_val.mpr ⟨inside, by simp [flag]⟩
     have only : ∀ o ∈ (s.withdrawOccurrence occurrence.id).occurrences, o.id = occurrence.id → o = occurrence :=
       fun o inside same => Laws.State.nodup_map_eq formed.distinct.occurrences (within o inside) member same
     have removal : EndsStep (s.withdrawOccurrence occurrence.id)
@@ -628,6 +619,7 @@ theorem cancelOccurrence_frame (formed : WellFormed program s) (id : OccurrenceI
         refine ⟨withoutRecord_frame _ _, fun named => held ?_, fun flag => absurd (List.mem_map.mpr ⟨_, stays flag, rfl⟩)
           held⟩
         obtain ⟨o, inside, same⟩ := List.mem_map.mp named
+        rw [Laws.State.withoutRecord_eq] at inside
         exact List.mem_map.mpr ⟨o, (Laws.State.mem_occurrenceList_filter_val.mp inside).1, same⟩
     obtain ⟨frame, gone, begun⟩ := removal
     rw [shape] at ended ⊢

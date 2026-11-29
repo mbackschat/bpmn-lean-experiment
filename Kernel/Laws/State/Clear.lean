@@ -363,10 +363,6 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case raises =>
     exact formed.raises.transport (fun _ _ queued => prunes.signals ▸ queued) grows prunes.occurrenceGrows fun _ member _ => kept member
 
-/-- `s` without the occurrence record `id`: what `State.removeOccurrence` removes first. -/
-def withoutRecord (s : State) (id : OccurrenceId) : State :=
-  { s with occurrenceMap := s.occurrenceMap.filter fun _ occurrence => occurrence.id != id, itemOrdinals := s.itemOrdinals.erase id }
-
 /-! ## Leaving a scope occurrence -/
 
 /-- What `before.leaveScope le scope` leaves of `before`, read through the scope tree: what does not lie within

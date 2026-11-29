@@ -100,7 +100,10 @@ theorem stateFacts : Laws.Step.StateFacts where
       by rw [Laws.State.reserve_slots]⟩
   removeOccurrence state le id := by
     rw [Laws.State.removeOccurrence_eq]
-    obtain ⟨scopes, instances⟩ := leaveAll_kept (le := le) _ (Laws.State.withoutRecord state id)
+    obtain ⟨scopes, instances⟩ := leaveAll_kept (le := le) _ (State.withoutRecord state id)
+    rw [Laws.State.withoutRecord_scopes] at scopes
+    have held : (State.withoutRecord state id).slots.instances = state.slots.instances := by rw [Laws.State.withoutRecord_eq]
+    rw [held] at instances
     exact ⟨scopes, instances⟩
   setVariable := Laws.State.setVariable_frame
   removeVariable := Laws.State.removeVariable_frame

@@ -78,12 +78,16 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
           retained := cleared.slots.compensation.retained.filter (·.scope != scope) }
         instances := cleared.slots.instances.filter (·.root != scope) } }
 
+/-- Remove the occurrence record `id` and its item counter, what `removeOccurrence` removes first. -/
+def withoutRecord (state : State) (id : OccurrenceId) : State :=
+  { state with
+    occurrenceMap := state.occurrenceMap.filter fun _ occurrence => occurrence.id != id
+    itemOrdinals := state.itemOrdinals.erase id }
+
 /-- Remove the occurrence record `id` and the scope occurrences it owns, if any, in the order of their positions under
 `le`. The record goes first, so that leaving a scope does not cancel the occurrence that owns it. -/
 def removeOccurrence (state : State) (le : Issue → Issue → Bool) (id : OccurrenceId) : State :=
-  let removed := { state with
-    occurrenceMap := state.occurrenceMap.filter fun _ occurrence => occurrence.id != id
-    itemOrdinals := state.itemOrdinals.erase id }
+  let removed := state.withoutRecord id
   ((removed.scopes.filter (·.occurrence == some id)).mergeSort fun a b => le a.position b.position).foldl
     (fun state scope => state.leaveScope le scope.id) removed
 

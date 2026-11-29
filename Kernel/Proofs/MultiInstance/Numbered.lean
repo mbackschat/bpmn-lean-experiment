@@ -470,10 +470,11 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
   obtain ⟨unit, found⟩ : ∃ unit, (queue.queuedSignals[unit]? = some (.begin request) ∧
       s = { queue with queuedSignals := queue.queuedSignals.erase unit }) ∨
       (queue.queuedTokens[unit]? = some (.begin request) ∧
-        s = { queue with queuedTokens := queue.queuedTokens.erase unit }) := by
+        s = (queue.takeToken unit)) := by
     rcases dequeued.queued with ⟨unit, found, same⟩ | ⟨unit, found, same⟩
     · exact ⟨unit, .inl ⟨found, same⟩⟩
     · exact ⟨unit, .inr ⟨found, same⟩⟩
+  rw [Laws.State.takeToken_eq] at found
   have kept : s.occurrences = queue.occurrences ∧ s.scopes = queue.scopes ∧ s.slots = queue.slots := by
     rcases found with ⟨_, same⟩ | ⟨_, same⟩ <;> subst same <;> exact ⟨rfl, rfl, rfl⟩
   have fewer : BeginsFewer queue s := by
@@ -526,6 +527,7 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
         · exact Laws.Step.latest_mem last
       have last := chosen.resolve_left fun ⟨schedule, _⟩ =>
         absurd (Laws.State.mem_allQueuedTokens_of here) (held.2.deferred schedule request)
+      rw [Laws.State.takeToken_eq] at same
       subst same
       rcases inQueue with signal | token
       · rcases List.mem_append.mp signal with keyed | batch

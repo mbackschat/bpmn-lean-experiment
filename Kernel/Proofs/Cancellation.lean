@@ -386,7 +386,7 @@ theorem scopesKept_stepAlongside {programBefore : Program} (before : State) (for
     orderJournal_scopesKept formedBefore committed formed counted batches kept made
   dequeue _ _ _ _ kept := kept
   unqueue _ _ _ kept := kept
-  untoken _ _ _ kept := kept
+  untoken _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept
   begin s request role sourceType formed _ _ _ _ kept :=
     have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
     kept.same begins.scopes begins.scopeOrdinals (begins.table formed.issuer)

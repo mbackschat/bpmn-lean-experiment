@@ -530,6 +530,7 @@ theorem closureStep_fresh {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state aft
   | signal _ _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
   | token _ _ _ ran =>
     have fresh := moveToken_fresh ran
+    rw [Laws.State.takeToken_eq] at fresh
     exact fresh
   | idle _ _ _ _ _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
   | reoffer _ _ _ _ _ _ ran => exact ⟨(microStep_ok ran).1, (microStep_ok ran).2.1⟩
@@ -555,10 +556,11 @@ theorem closureStep_concludes {side : Program → State → Prop} (contract : Ho
     exact ⟨mid, _, _, _, kept, concluded⟩
   | token _ quiet next ran =>
     have taken : TokenTaken ctx.program { state with issuing := unit, issueNext := 0 } _
-        { { state with queuedTokens := state.queuedTokens.erase unit } with issuing := unit, issueNext := 0 } :=
-      ⟨quiet, unit, log, (nextToken_mem next).2, rfl⟩
+        { (state.takeToken unit) with issuing := unit, issueNext := 0 } :=
+      ⟨quiet, unit, log, (nextToken_mem next).2, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq]⟩
     exact moveToken_concludes (ctx := unitCtx ctx log) contract phases pipeline sideContract sidePhases sidePipeline facts
-      (phases.untoken _ _ _ holds) (sidePhases.untoken _ _ _ sideHolds)
+      (Laws.State.takeToken_issuing state unit unit 0 ▸ phases.untoken _ _ _ holds)
+      (Laws.State.takeToken_issuing state unit unit 0 ▸ sidePhases.untoken _ _ _ sideHolds)
       (fun request same => phases.admittedToken _ _ _ _ holds (same ▸ taken)) _ holds sideHolds taken ran
   | idle _ _ _ idle _ ran =>
     have member := idleScope_mem idle

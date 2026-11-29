@@ -153,12 +153,15 @@ theorem sibling_outside {s : State} (formed : WellFormed program s) {first secon
 /-- Removing a record on which no item waits or hangs and which owns no scope occurrence keeps a state well-formed. -/
 theorem withoutRecord_wellFormed {s : State} (formed : WellFormed program s) {id : OccurrenceId}
     (free : ∀ item ∈ itemList s.openItems, item.id.occurrence ≠ id ∧ item.attachedTo ≠ some id)
-    (unowned : ∀ entry ∈ s.scopes, entry.occurrence ≠ some id) : WellFormed program (withoutRecord s id) := by
-  have kept : ∀ occurrence ∈ s.occurrences, occurrence.id ≠ id → occurrence ∈ (withoutRecord s id).occurrences :=
-    fun occurrence member other => mem_occurrenceList_filter_val.mpr ⟨member, by simpa using other⟩
-  have ordinals : ∀ occurrence ∈ (withoutRecord s id).occurrences,
-      (withoutRecord s id).itemOrdinals.getD occurrence.id 0 = s.itemOrdinals.getD occurrence.id 0 :=
-    fun occurrence member => getD_erase_ne (by simpa using (mem_occurrenceList_filter_val.mp member).2)
+    (unowned : ∀ entry ∈ s.scopes, entry.occurrence ≠ some id) : WellFormed program (State.withoutRecord s id) := by
+  have kept : ∀ occurrence ∈ s.occurrences, occurrence.id ≠ id → occurrence ∈ (State.withoutRecord s id).occurrences :=
+    fun occurrence member other => by
+      rw [withoutRecord_eq]; exact mem_occurrenceList_filter_val.mpr ⟨member, by simpa using other⟩
+  have ordinals : ∀ occurrence ∈ (State.withoutRecord s id).occurrences,
+      (State.withoutRecord s id).itemOrdinals.getD occurrence.id 0 = s.itemOrdinals.getD occurrence.id 0 :=
+    fun occurrence member => by
+      rw [withoutRecord_eq] at member ⊢; exact getD_erase_ne (by simpa using (mem_occurrenceList_filter_val.mp member).2)
+  rw [withoutRecord_eq] at kept ordinals ⊢
   refine Prunes.wellFormed formed {
       scopeMap := rfl, scopeOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       occurrencesSub := OccurrencesSub.filter _ _, occurrences := occurrenceList_filter_val_sublist _ _, items := ItemsSub.refl _, ordinals := ordinals, tokens := rfl, signals := rfl, variables := rfl,
@@ -179,8 +182,8 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
       (∀ occurrence ∈ t.occurrences, occurrence.id = id → occurrence = record) → owned.Nodup →
       (∀ entry ∈ owned, entry ∈ t.scopes ∧ entry.parent = some record.scope) →
       (∀ entry ∈ t.scopes, entry.occurrence = some id → entry ∈ owned) →
-      owned.foldl (fun state entry => state.leaveScope le entry.id) (withoutRecord t id) =
-        withoutRecord (owned.foldl (fun state entry => state.leaveScope le entry.id) t) id ∧
+      owned.foldl (fun state entry => state.leaveScope le entry.id) (State.withoutRecord t id) =
+        State.withoutRecord (owned.foldl (fun state entry => state.leaveScope le entry.id) t) id ∧
       WellFormed program (owned.foldl (fun state entry => state.leaveScope le entry.id) t) ∧
       record.scope ∈ scopeIds (owned.foldl (fun state entry => state.leaveScope le entry.id) t) ∧
       ItemsSub (owned.foldl (fun state entry => state.leaveScope le entry.id) t).openItems t.openItems ∧
@@ -245,7 +248,8 @@ theorem removeOccurrence_wellFormed {s : State} (formed : WellFormed program s) 
     (fun entry inside owns => List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨inside, by simpa using owns⟩))
   obtain ⟨fewer, none⟩ := rest
   rw [removeOccurrence_eq, commutes]
-  exact ⟨withoutRecord_wellFormed kept (fun item inside => free item (fewer.items inside)) none, stands⟩
+  exact ⟨withoutRecord_wellFormed kept (fun item inside => free item (fewer.items inside)) none,
+    by rw [withoutRecord_eq]; exact stands⟩
 
 /-! ## Cancelling an occurrence -/
 
@@ -376,8 +380,13 @@ private theorem removeOccurrence_shrinks (s : State) (id : OccurrenceId) :
     (s.removeOccurrence le id).scopes.Sublist s.scopes ∧ (s.removeOccurrence le id).nextCompletion = s.nextCompletion ∧
       ScopeGrows s (s.removeOccurrence le id) := by
   rw [removeOccurrence_eq]
-  obtain ⟨fewer, same, grows⟩ := leaveAll_shrinks _ (withoutRecord s id)
-  exact ⟨fewer, same, (ScopeGrows.of_same (t := withoutRecord s id) rfl rfl (.refl _)).trans grows⟩
+  obtain ⟨fewer, same, grows⟩ := leaveAll_shrinks (le := le)
+    ((s.scopes.filter (·.occurrence == some id)).mergeSort fun a b => le a.position b.position) (State.withoutRecord s id)
+  have scopes : (State.withoutRecord s id).scopes = s.scopes := by rw [withoutRecord_eq]
+  have completion : (State.withoutRecord s id).nextCompletion = s.nextCompletion := by rw [withoutRecord_eq]
+  rw [scopes] at fewer
+  exact ⟨fewer, same.trans completion, (ScopeGrows.of_same (t := State.withoutRecord s id)
+    (by rw [withoutRecord_eq]) (by rw [withoutRecord_eq]) (by rw [withoutRecord_eq]; exact .refl _)).trans grows⟩
 
 private theorem withdrawAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : State),
     (scopes.foldl (fun t entry => t.withdrawInside entry.id) t).scopes = t.scopes ∧
@@ -389,6 +398,33 @@ private theorem withdrawAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : S
     obtain ⟨scopes, position, ordinals, table⟩ := withdrawAll_shrinks rest (t.withdrawInside entry.id)
     exact ⟨scopes.trans (by simp [withdrawInside_eq, State.scopes]), position.trans (by simp [withdrawInside_eq]),
       ordinals.trans (by simp [withdrawInside_eq]), table.trans (by simp [withdrawInside_eq])⟩
+
+/-- What withdrawing items keeps of `before` in `after`: the scope occurrences, the instance, the counters, the issue
+table, the transitions and the draft. -/
+structure ItemsWithdrawn (before after : State) : Prop where
+  scopes : after.scopes = before.scopes
+  instanceId : after.instanceId = before.instanceId
+  activations : after.activations = before.activations
+  scopeOrdinals : after.scopeOrdinals = before.scopeOrdinals
+  occurrenceOrdinals : after.occurrenceOrdinals = before.occurrenceOrdinals
+  issued : after.issued = before.issued
+  transitions : after.transitions = before.transitions
+  draft : after.draft = before.draft
+
+theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (second : ItemsWithdrawn b c) :
+    ItemsWithdrawn a c :=
+  ⟨second.scopes.trans first.scopes, second.instanceId.trans first.instanceId, second.activations.trans first.activations,
+    second.scopeOrdinals.trans first.scopeOrdinals, second.occurrenceOrdinals.trans first.occurrenceOrdinals,
+    second.issued.trans first.issued, second.transitions.trans first.transitions, second.draft.trans first.draft⟩
+
+theorem withdrawInside_withdrawn (t : State) (scope : ScopeOccurrenceId) : ItemsWithdrawn t (t.withdrawInside scope) := by
+  rw [withdrawInside_eq]; exact ⟨by simp [State.scopes], rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Withdrawing the items inside scope occurrences keeps what `ItemsWithdrawn` names. -/
+theorem withdrawAll_kept : ∀ (scopes : List ScopeOccurrence) (t : State),
+    ItemsWithdrawn t (scopes.foldl (fun t entry => t.withdrawInside entry.id) t)
+  | [], _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | entry :: rest, t => (withdrawInside_withdrawn t entry.id).trans (withdrawAll_kept rest (t.withdrawInside entry.id))
 
 /-- The removal operations drop scope occurrences, take no position and keep every scope occurrence key issued. -/
 theorem removal_shrinks (s : State) :

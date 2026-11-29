@@ -126,6 +126,23 @@ theorem startReserved_wellFormed {state : State} (formed : WellFormed program st
   · rw [startReserved_begun state sourceType begun]
     exact formed
 
+/-- Closing the items that wait for an occurrence commutes with starting a reservation, which reads no item. -/
+theorem StartsReserved.closeOwnItems {before after : State} {occurrence : Occurrence} {sourceType : String}
+    (starts_ : StartsReserved before after occurrence sourceType) (id : OccurrenceId) :
+    StartsReserved (before.closeOwnItems id) (after.closeOwnItems id) occurrence sourceType := by
+  have instances : ∀ x, (after.closeOwnItems id).instanceOf x = (before.closeOwnItems id).instanceOf x := fun x => by
+    rw [instanceOf_congr (closeOwnItems_facts after id).1 (by rw [closeOwnItems_eq]),
+      instanceOf_congr (closeOwnItems_facts before id).1 (by rw [closeOwnItems_eq]), starts_.instances x]
+  have keyed : key (after.closeOwnItems id) occurrence = key after occurrence :=
+    key_congr (instanceOf_congr (closeOwnItems_facts after id).1 (by rw [closeOwnItems_eq]) _)
+  have started : (after.closeOwnItems id).draft.started = (before.closeOwnItems id).draft.started ++
+      [{ occurrence := key (after.closeOwnItems id) occurrence, owner := occurrence.scope, sourceType }] := by
+    rw [keyed, closeOwnItems_eq, closeOwnItems_eq]; exact starts_.started
+  rw [closeOwnItems_eq, closeOwnItems_eq] at instances started ⊢
+  exact { starts_ with
+    instances, started, itemMap := ⟨(by rw [starts_.itemMap.1]), starts_.itemMap.2⟩
+    queues := ⟨starts_.queues.signals, starts_.queues.tokens, starts_.queues.queuedSignals, starts_.queues.queuedTokens⟩ }
+
 /-- Starting an occurrence that no queued begin names, then closing the items that wait for it, as the completion
 pipeline does: the closing leaves no item on what began, so the start begins nothing an item holds. -/
 theorem startReserved_closeOwnItems_wellFormed {state : State} (formed : WellFormed program state)
@@ -133,34 +150,12 @@ theorem startReserved_closeOwnItems_wellFormed {state : State} (formed : WellFor
     (unnamed : ∀ request, Queued state request → occurrence.id ∉ names request) :
     WellFormed program ((state.startReserved occurrence sourceType).1.closeOwnItems occurrence.id) := by
   have closed := closeOwnItems_wellFormed formed occurrence.id
-  rw [closeOwnItems_eq] at closed ⊢
+  obtain ⟨_, occurrences, _, waitless⟩ := closeOwnItems_facts state occurrence.id
   cases begun : occurrence.begun
-  · have starts_ := startReserved_starts state sourceType begun
-    generalize (state.startReserved occurrence sourceType).1 = started at starts_ ⊢
-    have instances : ∀ x, State.instanceOf { started with
-        openItems := started.openItems.filter fun _ item => item.id.occurrence != occurrence.id } x =
-        State.instanceOf { state with openItems := state.openItems.filter fun _ item => item.id.occurrence != occurrence.id } x := by
-      intro x
-      have after : State.instanceOf { started with openItems := started.openItems.filter fun _ item => item.id.occurrence != occurrence.id } x =
-          started.instanceOf x := by apply instanceOf_congr <;> rfl
-      have before : State.instanceOf { state with openItems := state.openItems.filter fun _ item => item.id.occurrence != occurrence.id } x =
-          state.instanceOf x := by apply instanceOf_congr <;> rfl
-      rw [after, before, starts_.instances x]
-    refine StartsReserved.wellFormed (sourceType := sourceType) closed {
-        occurrenceMap := starts_.occurrenceMap, started := ?_, scopeMap := starts_.scopeMap,
-        scopeOrdinals := starts_.scopeOrdinals, instances := instances,
-        instanceId := starts_.instanceId, activations := starts_.activations,
-        occurrenceOrdinals := starts_.occurrenceOrdinals,
-        itemMap := ⟨by simp [starts_.itemMap.1], starts_.itemMap.2⟩, tokens := starts_.tokens,
-        signals := starts_.signals, queues := ⟨starts_.queues.signals, starts_.queues.tokens, starts_.queues.queuedSignals,
-          starts_.queues.queuedTokens⟩, variables := starts_.variables, journal := starts_.journal, transitions := starts_.transitions, ended := starts_.ended,
-        status := starts_.status, failure := starts_.failure, slots := starts_.slots, issued := starts_.issued,
-        issuing := starts_.issuing, issueNext := starts_.issueNext } member begun (fun request queued => unnamed request queued)
-      fun item inside => by simpa using (mem_itemList_filter_val.mp (inside)).2
-    have filtered : State.instanceOf { state with openItems := state.openItems.filter fun _ item => item.id.occurrence != occurrence.id }
-        occurrence.scope = state.instanceOf occurrence.scope := by apply instanceOf_congr <;> rfl
-    rw [starts_.started]
-    simp only [key, instances, filtered, starts_.instances]
+  · refine ((startReserved_starts state sourceType begun).closeOwnItems occurrence.id).wellFormed closed
+      (occurrences ▸ member) begun (fun request queued => unnamed request ?_) waitless
+    rw [closeOwnItems_eq] at queued
+    exact queued
   · rw [startReserved_begun state sourceType begun]
     exact closed
 
@@ -193,22 +188,22 @@ theorem admitted_signal {state : State} (formed : WellFormed program state) {req
 theorem admitted_token {state : State} (formed : WellFormed program state) {request : BeginRequest} {unit : UnitKey}
     (found : state.queuedTokens[unit]? = some (.begin request)) :
     (names request).Nodup ∧ (∀ id ∈ names request,
-      Beginnable { state with queuedTokens := state.queuedTokens.erase unit } request.scope id ∧
-        Unclaimed { state with queuedTokens := state.queuedTokens.erase unit } id) ∧
-      InnerPlaced { state with queuedTokens := state.queuedTokens.erase unit } request := by
+      Beginnable (state.takeToken unit) request.scope id ∧
+        Unclaimed (state.takeToken unit) id) ∧
+      InnerPlaced (state.takeToken unit) request := by
   have member : Token.begin request ∈ allQueuedTokens state := mem_allQueuedTokens_of found
   have queued : Queued state request := .inr member
-  have taken : (allQueuedTokens state).Perm
-      (.begin request :: allQueuedTokens { state with queuedTokens := state.queuedTokens.erase unit }) :=
-    (values_erase_perm found).append_right _
+  have taken : (allQueuedTokens state).Perm (.begin request :: allQueuedTokens (state.takeToken unit)) := by
+    rw [takeToken_eq]; exact (values_erase_perm found).append_right _
+  rw [takeToken_eq] at taken ⊢
   obtain ⟨nodup, beginnable⟩ := formed.claimed.named request queued
   refine ⟨nodup, fun id named => ⟨(beginnable id named).congr (.refl _) rfl (Laws.State.items_congr rfl) rfl (instanceOf_congr rfl rfl), ?_, ?_,
     fun completes => formed.settled.free queued named
-      (SlotCompletes.shrink (before := state) (after := { state with queuedTokens := state.queuedTokens.erase unit }) rfl
+      (SlotCompletes.shrink (before := state) (after := _) rfl
         (fun _ member => member) completes)⟩,
     formed.claimed.innerPlaced request queued⟩
   · intro other (claimed : Signal.begin other ∈ allSignals state ∨
-      Token.begin other ∈ allQueuedTokens { state with queuedTokens := state.queuedTokens.erase unit }) inOther
+      Token.begin other ∈ allQueuedTokens _) inOther
     rcases claimed with signal | token
     · exact formed.claimed.queuesApart other request signal member id inOther named
     · exact apart_fewer (.of_perm taken.symm) formed.claimed.tokensApart request other

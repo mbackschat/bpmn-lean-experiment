@@ -542,8 +542,9 @@ theorem CallsFormed.signal (kept : CallsFormed program s) (signal : Signal) : Ca
 
 /-- Dropping an occurrence record keeps the lane invariant. -/
 theorem CallsFormed.withoutRecord (kept : CallsFormed program s) (id : OccurrenceId) :
-    CallsFormed program (Laws.State.withoutRecord s id) :=
-  kept.same rfl (fun _ member => (Laws.State.mem_occurrenceList_filter_val.mp member).1) rfl
+    CallsFormed program (State.withoutRecord s id) := by
+  rw [Laws.State.withoutRecord_eq]
+  exact kept.same rfl (fun _ member => (Laws.State.mem_occurrenceList_filter_val.mp member).1) rfl
 
 /-- A change that removes what lies within the scope occurrence it leaves keeps the lane invariant: an owner that stays
 lies outside it, and so does its scope occurrence, which keeps its process instance. -/
@@ -769,7 +770,7 @@ theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (C
     exact held.same rfl (fun _ member => member) rfl
   dequeue _ _ _ _ held := held.same rfl (fun _ member => member) rfl
   unqueue _ _ _ held := held.same rfl (fun _ member => member) rfl
-  untoken _ _ _ held := held.same rfl (fun _ member => member) rfl
+  untoken _ _ _ held := by rw [Laws.State.takeToken_eq]; exact held.same rfl (fun _ member => member) rfl
   begin _ request role sourceType formed stands admitted _ _ held :=
     held.begun formed request role sourceType stands.mem admitted.2.1
   cancel le _ _ formed held := (callsFormed_alongside program).toFrameAlongside.cancelOccurrence le

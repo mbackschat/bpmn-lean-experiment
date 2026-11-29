@@ -94,9 +94,9 @@ theorem keyed_occurs : OccursAlongside program Keyed where
 
 /-- Dropping an occurrence's record keeps the occurrences keyed. -/
 theorem keyed_withoutRecord (t : State) (id : OccurrenceId) (held : Keyed t) :
-    Keyed (Laws.State.withoutRecord t id) :=
+    Keyed (State.withoutRecord t id) :=
   held.sublist (by
-    simp only [Laws.State.withoutRecord, Laws.State.occurrences_eq]; exact Laws.State.occurrenceList_filter_val_sublist _ _)
+    simp only [Laws.State.withoutRecord_eq, Laws.State.occurrences_eq]; exact Laws.State.occurrenceList_filter_val_sublist _ _)
 
 /-- Cancelling an occurrence withdraws its items, drops its record and journals its end. -/
 theorem keyed_cancel {s : State} (formed : WellFormed program s) (held : Keyed s) (id : OccurrenceId) :
@@ -110,7 +110,7 @@ theorem keyed_closure : ClosureAlongside program Keyed :=
   { keyed_frame program with
     dequeue := fun _ _ _ _ held => held
     unqueue := fun _ _ _ held => held
-    untoken := fun _ _ _ held => held
+    untoken := fun s unit _ held => by rw [Laws.State.takeToken_eq]; exact held
     begin := fun _ request role sourceType _ _ _ _ _ held => keyed_begin held request role sourceType
     cancel := fun le _ id formed held => keyed_cancel program formed held id
     journal := fun _ _ _ _ held _ _ _ => held

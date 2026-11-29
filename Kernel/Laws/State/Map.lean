@@ -335,14 +335,6 @@ theorem mem_allQueuedTokens_of {s : State} {unit : UnitKey} {token : Token} (fou
     token ∈ allQueuedTokens s :=
   List.mem_append_left _ (mem_values.mpr ⟨unit, found⟩)
 
-/-- Taking a token off the queue keeps only queued tokens. -/
-theorem allQueuedTokens_untoken {s : State} {unit : UnitKey} :
-    ∀ token ∈ allQueuedTokens { s with queuedTokens := s.queuedTokens.erase unit }, token ∈ allQueuedTokens s := by
-  intro token inside
-  rcases List.mem_append.mp inside with keyed | batch
-  · exact List.mem_append_left _ (mem_values_erase keyed)
-  · exact List.mem_append_right _ batch
-
 /-- Taking a signal off the queue keeps only queued signals. -/
 theorem allSignals_unqueue {s : State} {unit : UnitKey} :
     ∀ signal ∈ allSignals { s with queuedSignals := s.queuedSignals.erase unit }, signal ∈ allSignals s := by

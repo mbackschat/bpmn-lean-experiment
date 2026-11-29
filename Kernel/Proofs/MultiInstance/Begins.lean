@@ -224,8 +224,9 @@ theorem BeginsKept.runs {program : Program} {s : State} (runs : MultiInstanceMap
 
 /-- Dropping an occurrence's record keeps `BeginsKept`. -/
 theorem BeginsKept.withoutRecord {program : Program} {s : State} (id : OccurrenceId) (held : BeginsKept program T log unit s) :
-    BeginsKept program T log unit (Laws.State.withoutRecord s id) :=
-  held.frame (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1) (fun _ named => named) rfl rfl rfl
+    BeginsKept program T log unit (State.withoutRecord s id) := by
+  rw [Laws.State.withoutRecord_eq]
+  exact held.frame (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1) (fun _ named => named) rfl rfl rfl
 
 /-- Replacing the draft by one with the same start facts keeps `BeginsKept`. -/
 theorem BeginsKept.draft {program : Program} {s : State} (draft : Draft) (started : draft.started = s.draft.started)
@@ -334,8 +335,9 @@ theorem BeginsKept.unqueue {program : Program} {s : State} (key : UnitKey) (held
 
 /-- Taking the closure's next token off the queue keeps `BeginsKept`. -/
 theorem BeginsKept.untoken {program : Program} {s : State} (key : UnitKey) (held : BeginsKept program T log unit s) :
-    BeginsKept program T log unit { s with queuedTokens := s.queuedTokens.erase key } :=
-  held.frame (t := { s with queuedTokens := s.queuedTokens.erase key }) (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
+    BeginsKept program T log unit (s.takeToken key) := by
+  rw [Laws.State.takeToken_eq]
+  exact held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
 
 /-- Beginning an admitted request keeps `BeginsKept`: a reservation it begins is of an element that does not loop, and
 a fresh occurrence's activation is the running unit's next issue, after every issue a start fact of the input carries,

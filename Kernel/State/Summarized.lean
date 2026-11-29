@@ -8,7 +8,7 @@ The content fields a DC21 or DC29 index summarizes (open items, the parked arriv
 compensation runs, beside the tokens, occurrences and scope occurrences the State layer alone writes) are written only
 by the State layer, so each index is kept by its owner primitives and a feature inherits its coherence through them,
 adding no coherence proof of its own (K0.12's coherence-laws group). These are the primitives a feature or `Kernel.Hooks`
-calls; each changes its field as the feature's own update did. The compensation records are written here too, since
+calls, and the closure's token take `Step.settle` calls; each changes its field as the feature's own update did. The compensation records are written here too, since
 they share the runs' slot. Part of the State layer, above `Kernel.State`; `Kernel.Hooks` re-exports it.
 `scripts/kernel-effects.lean` fails a write of a summarized field outside the State layer and `Kernel.Step`.
 -/
@@ -18,6 +18,10 @@ public section
 namespace Kernel
 
 namespace State
+
+/-- Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. -/
+def takeToken (state : State) (unit : UnitKey) : State :=
+  { state with queuedTokens := state.queuedTokens.erase unit }
 
 /-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. -/
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=

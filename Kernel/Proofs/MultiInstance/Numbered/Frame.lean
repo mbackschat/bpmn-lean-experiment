@@ -91,8 +91,9 @@ theorem NumberedBy.disarm {below : Issue → Issue → Prop} {program : Program}
 
 /-- Dropping an occurrence's record keeps `Numbered`. -/
 theorem NumberedBy.withoutRecord {below : Issue → Issue → Prop} {program : Program} {s : State} (id : OccurrenceId) (held : NumberedBy below program s) :
-    NumberedBy below program (Laws.State.withoutRecord s id) :=
-  held.shrink ⟨.refl _, fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1, fun _ inside => .inl inside,
+    NumberedBy below program (State.withoutRecord s id) := by
+  rw [Laws.State.withoutRecord_eq]
+  exact held.shrink ⟨.refl _, fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1, fun _ inside => .inl inside,
     fun _ _ outside => absurd ‹_› outside, .of_kept (.of_eq rfl rfl rfl rfl), fun _ pending => .inl pending⟩
 
 /-- A variable write keeps `Numbered`. -/
@@ -278,10 +279,12 @@ theorem NumberedBy.unqueue {below : Issue → Issue → Prop} {program : Program
 
 /-- Taking the closure's next token off the queue keeps `Numbered`. -/
 theorem NumberedBy.untoken {below : Issue → Issue → Prop} {program : Program} {s : State} (unit : UnitKey) (held : NumberedBy below program s) :
-    NumberedBy below program { s with queuedTokens := s.queuedTokens.erase unit } :=
-  have kept : Laws.State.QueuesKept s { s with queuedTokens := s.queuedTokens.erase unit } :=
-    ⟨.refl _, .refl _, fun _ _ found => found, fun _ _ found => (Laws.State.getElem?_of_erase found).1⟩
-  held.shrink ⟨.refl _, fun _ inside => inside, fun _ inside => .inl inside, fun _ _ outside => absurd ‹_› outside,
+    NumberedBy below program (s.takeToken unit) := by
+  have kept : Laws.State.QueuesKept s (s.takeToken unit) := by
+    rw [Laws.State.takeToken_eq]
+    exact ⟨.refl _, .refl _, fun _ _ found => found, fun _ _ found => (Laws.State.getElem?_of_erase found).1⟩
+  rw [Laws.State.takeToken_eq] at kept ⊢
+  exact held.shrink ⟨.refl _, fun _ inside => inside, fun _ inside => .inl inside, fun _ _ outside => absurd ‹_› outside,
     .of_kept kept, fun _ pending => .inl (pending_of_sublist kept.signal_mem (fun _ member => member) pending)⟩
 
 /-- The keyed entry of a batch moved under `unit` is the batch's entry at its index, or was keyed before. -/

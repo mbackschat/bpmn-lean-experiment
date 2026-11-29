@@ -40,7 +40,7 @@ inductive ClosureStep (hooks : Hooks) (ctx : Ctx) : RunLog → UnitKey → State
         { state with queuedSignals := state.queuedSignals.erase unit } = .ok after → ClosureStep hooks ctx log unit state after
   | token {log : RunLog} {unit : UnitKey} {state after : State} {token : Token} :
       state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = some (unit, token) →
-      moveToken hooks (unitCtx ctx log) unit token { state with queuedTokens := state.queuedTokens.erase unit } = .ok after →
+      moveToken hooks (unitCtx ctx log) unit token (state.takeToken unit) = .ok after →
       ClosureStep hooks ctx log unit state after
   | idle {log : RunLog} {state after : State} {scope : ScopeOccurrence} {unit : UnitKey} :
       state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = none →

@@ -4,8 +4,8 @@
  * The content fields a DC21 or DC29 index summarizes (open items, the parked arrivals, the held occurrences and the
  * compensation runs, beside the tokens, occurrences and scope occurrences the State layer alone writes) are written only
  * by the State layer, so each index is kept by its owner primitives and a feature inherits its coherence through them
- * (K0.12's coherence-laws group). These are the primitives a feature or `hooks.ts` calls; each changes its field as the
- * feature's own update did. The compensation records are written here too, since they share the runs' slot. Part of the
+ * (K0.12's coherence-laws group). These are the primitives a feature or `hooks.ts` calls, and the closure's token take
+ * `step.ts` calls; each changes its field as the feature's own update did. The compensation records are written here too, since they share the runs' slot. Part of the
  * State layer, above `state.ts`. `scripts/kernel-guards-effects.ts` fails a write of a summarized field outside the State
  * layer and `step`.
  */
@@ -24,7 +24,15 @@ import {
   type Parked,
   type ScopeOccurrenceId,
   type State,
+  type UnitKey,
+  compareUnitKey,
+  orderedErase,
 } from "../state.js";
+
+/** Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. */
+export function takeToken(state: State, unit: UnitKey): State {
+  return { ...state, queuedTokens: orderedErase(state.queuedTokens, unit, compareUnitKey) };
+}
 
 /** Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. */
 export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {

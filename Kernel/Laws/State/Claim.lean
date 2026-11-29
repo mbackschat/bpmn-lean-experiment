@@ -285,18 +285,26 @@ theorem enterScope_inner {s : State} (formed : WellFormed program s) (element : 
   have formedAfter := enterScope_wellFormed formed element present locals
     fun id named => ⟨occurrence, member, Option.some.inj named, begun, rfl⟩
   have issued := enterScope_occurrenceGrows formed.historic formed.issuer element present locals (some occurrence.id)
-  rw [enterScope_eq] at formedAfter issued ⊢
-  dsimp only at formedAfter issued ⊢
-  generalize keyIs : occurrence.scope.child element (.fresh s.issuing s.issueNext) = key at formedAfter issued ⊢
+  have keyed : (s.enterScope element occurrence.scope locals (some occurrence.id)).2 =
+      occurrence.scope.child element (.fresh s.issuing s.issueNext) := by rw [enterScope_eq]
+  have scopeMapEq : (s.enterScope element occurrence.scope locals (some occurrence.id)).1.scopeMap =
+      s.scopeMap.insert (occurrence.scope.child element (.fresh s.issuing s.issueNext))
+        (ScopeOccurrence.mk (occurrence.scope.child element (.fresh s.issuing s.issueNext)) (some element)
+          (.fresh s.issuing (s.issueNext + 1)) (some occurrence.id) none) := by rw [enterScope_eq]
+  have named : (s.enterScope element occurrence.scope locals (some occurrence.id)).1.instanceId = s.instanceId := by
+    rw [enterScope_eq]
+  have occurrences : (s.enterScope element occurrence.scope locals (some occurrence.id)).1.occurrences = s.occurrences := by
+    rw [enterScope_eq]
+  have items : itemList (s.enterScope element occurrence.scope locals (some occurrence.id)).1.openItems =
+      itemList s.openItems := by rw [enterScope_eq]
+  have unclaimed : ∀ id, Unclaimed s id → Unclaimed (s.enterScope element occurrence.scope locals (some occurrence.id)).1 id := by
+    rw [enterScope_eq]; exact fun _ => id
+  rw [keyed]
+  generalize keyIs : occurrence.scope.child element (.fresh s.issuing s.issueNext) = key at scopeMapEq ⊢
   generalize entryIs : ScopeOccurrence.mk key (some element) (.fresh s.issuing (s.issueNext + 1)) (some occurrence.id) none
-    = entry at formedAfter issued ⊢
-  generalize afterIs : ({ s with
-      issueNext := s.issueNext + 1 + 1
-      issued := (s.issued.insert (.fresh s.issuing s.issueNext) (.scope { parent := occurrence.scope, element })).insert
-        (.fresh s.issuing (s.issueNext + 1)) .position
-      scopeMap := s.scopeMap.insert key entry
-      variables := s.variables.insert key (Variables.ofBindings locals) } : State) = t at formedAfter issued ⊢
-  have scopeMapEq : t.scopeMap = s.scopeMap.insert key entry := by rw [← afterIs]
+    = entry at scopeMapEq
+  generalize afterIs : (s.enterScope element occurrence.scope locals (some occurrence.id)).1 = t
+    at formedAfter issued scopeMapEq named occurrences items unclaimed ⊢
   have entryId : entry.id = key := by rw [← entryIs]
   have grown : ∀ found ∈ s.scopes, found ∈ t.scopes := fun found inside => by
     rw [scopes_eq t, scopeMapEq]
@@ -306,14 +314,12 @@ theorem enterScope_inner {s : State} (formed : WellFormed program s) (element : 
     rw [scopes_eq t, scopeMapEq]; exact mem_scopeList.mpr ⟨key, Std.ExtTreeMap.getElem?_insert_self⟩
   have kept : ∀ x ∈ scopeIds s, t.instanceOf x = s.instanceOf x := fun x stands =>
     instanceOf_kept formed formedAfter.distinct.scopes
-      (fun found inside orphan => (formedAfter.rooted.2.1 found inside).mp orphan) (by rw [← afterIs]) stands
+      (fun found inside orphan => (formedAfter.rooted.2.1 found inside).mp orphan) named stands
       fun found inside _ => grown found inside
   have presentAfter : occurrence.scope ∈ scopeIds t := by
     obtain ⟨found, inside, named⟩ := List.mem_map.mp present
     exact List.mem_map.mpr ⟨found, grown found inside, named⟩
   have child := instanceOf_child formedAfter entryMember (by rw [← entryIs]) (by rw [← entryIs, ← keyIs]; exact Kernel.Laws.State.ScopeOccurrenceId.parent?_child _ _ _) presentAfter
-  have occurrences : t.occurrences = s.occurrences := by rw [← afterIs]
-  have items : itemList t.openItems = itemList s.openItems := by rw [← afterIs]
   refine ⟨formedAfter, occurrences, List.mem_map.mpr ⟨_, entryMember, entryId⟩, fun id innerId => ?_⟩
   obtain ⟨⟨below, facts⟩, unnamed, uncompleted, unslotted⟩ := claimable id innerId
   refine ⟨⟨issued _ below, fun found inside same => ?_⟩, ?_⟩
@@ -321,7 +327,6 @@ theorem enterScope_inner {s : State} (formed : WellFormed program s) (element : 
     refine ⟨unbegun, items ▸ free, fun _ => ?_⟩
     rw [← entryId, child, kept _ present, kept _ (formed.owned.occurrenceScopes found (occurrences ▸ inside))]
     exact instance_ present
-  · subst afterIs
-    exact ⟨unnamed, uncompleted, unslotted⟩
+  · exact unclaimed id ⟨unnamed, uncompleted, unslotted⟩
 
 end Kernel.Laws.State

@@ -275,7 +275,7 @@ theorem compact_counted (ran : compact schedule start log s = .ok t) (keyed : Ac
       (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)).activations slot
     have keep : (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s)
         (commitRekey schedule start log s) s).activationCount slot = s.activationCount slot := by
-      simp only [renameState_eq, State.activationCount]
+      simp only [renameState_activations, State.activationCount]
     rw [keep] at up
     exact up
   have liveRenamed : instanceLive (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s)

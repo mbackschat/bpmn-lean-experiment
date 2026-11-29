@@ -296,7 +296,7 @@ def TokenTaken (program : Program) (queue : State) (token : Token) (popped : Sta
   firstBreadth queue.queuedSignals = none ∧ ∃ unit log,
     ((program.options.branchSchedule = .orderInvariant ∧ earliest log queue.queuedTokens = some (unit, token)) ∨
       latest log queue.queuedTokens = some (unit, token)) ∧
-    popped = { queue with queuedTokens := queue.queuedTokens.erase unit }
+    popped = (queue.takeToken unit)
 
 /-- The closure took the queued begin `request` off `queue`, leaving `popped`: the head `begin` signal, or the deferred
 begin it took off the work stack (`TokenTaken`). -/
@@ -308,7 +308,7 @@ def Dequeued (program : Program) (queue : State) (request : BeginRequest) (poppe
 /-- A token the closure took was queued under the unit it erased. -/
 theorem TokenTaken.found {program : Program} {queue : State} {token : Token} {popped : State}
     (taken : TokenTaken program queue token popped) :
-    ∃ unit, queue.queuedTokens[unit]? = some token ∧ popped = { queue with queuedTokens := queue.queuedTokens.erase unit } := by
+    ∃ unit, queue.queuedTokens[unit]? = some token ∧ popped = (queue.takeToken unit) := by
   obtain ⟨-, unit, _, rest₁⟩ := taken
   obtain ⟨chosen, same⟩ := rest₁
   rcases chosen with ⟨-, first⟩ | last
@@ -321,7 +321,7 @@ theorem Dequeued.queued {program : Program} {queue : State} {request : BeginRequ
     (∃ unit, queue.queuedSignals[unit]? = some (.begin request) ∧
       popped = { queue with queuedSignals := queue.queuedSignals.erase unit }) ∨
     ∃ unit, queue.queuedTokens[unit]? = some (.begin request) ∧
-      popped = { queue with queuedTokens := queue.queuedTokens.erase unit } := by
+      popped = (queue.takeToken unit) := by
   rcases dequeued with ⟨unit, first, same⟩ | taken
   · exact .inl ⟨unit, firstBreadth_mem first, same⟩
   · exact .inr taken.found
@@ -531,7 +531,7 @@ structure BodyPhases (inv : Program → State → Prop) : Prop where
     inv program { state with queuedSignals := state.queuedSignals.erase unit }
   /-- The closure's next token leaves the queue. -/
   untoken : ∀ program state unit, inv program state →
-    inv program { state with queuedTokens := state.queuedTokens.erase unit }
+    inv program (state.takeToken unit)
   /-- A variable command queues its write or its removal. -/
   queueWrite : ∀ program state scope writes rule, inv program state →
     inv program (state.signal (.write scope writes rule))

@@ -306,18 +306,29 @@ theorem leaveScope_issued (s : State) (scope : ScopeOccurrenceId) : (s.leaveScop
   rw [(leaveScope_eq s scope).1]
   exact clearInside_issued (le := le) s scope []
 
+theorem withoutRecord_eq (s : State) (id : OccurrenceId) : s.withoutRecord id =
+    { s with occurrenceMap := s.occurrenceMap.filter fun _ occurrence => occurrence.id != id, itemOrdinals := s.itemOrdinals.erase id } := by
+  simp only [State.withoutRecord]
+
+/-- Removing a record keeps the scope occurrences and the instance identifier. -/
+@[simp] theorem withoutRecord_scopes (s : State) (id : OccurrenceId) : (s.withoutRecord id).scopes = s.scopes := by
+  rw [withoutRecord_eq]
+
+@[simp] theorem withoutRecord_instanceId (s : State) (id : OccurrenceId) : (s.withoutRecord id).instanceId = s.instanceId := by
+  rw [withoutRecord_eq]
+
 /-- `State.removeOccurrence` leaves the scope occurrences the occurrence owns after removing its record. -/
 theorem removeOccurrence_eq (s : State) (id : OccurrenceId) :
     s.removeOccurrence le id =
       ((s.scopes.filter (·.occurrence == some id)).mergeSort fun a b => le a.position b.position).foldl
-        (fun t entry => t.leaveScope le entry.id) (withoutRecord s id) := by
-  simp [State.removeOccurrence, withoutRecord, State.scopes]
+        (fun t entry => t.leaveScope le entry.id) (State.withoutRecord s id) := by
+  simp [State.removeOccurrence, withoutRecord_eq, State.scopes]
 
 /-- Leaving a scope occurrence that holds no record `id` commutes with removing the record. -/
 theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeOccurrenceId)
     (apart : ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.scope ∉ s.subtree le scope) :
-    (withoutRecord s id).leaveScope le scope = withoutRecord (s.leaveScope le scope) id := by
-  have tree : (withoutRecord s id).subtree le scope = s.subtree le scope := subtree_congr (s := s) (t := withoutRecord s id) rfl le scope
+    (State.withoutRecord s id).leaveScope le scope = State.withoutRecord (s.leaveScope le scope) id := by
+  have tree : (State.withoutRecord s id).subtree le scope = s.subtree le scope := subtree_congr (s := s) (t := State.withoutRecord s id) rfl le scope
   have same : ∀ current ∈ (s.subtree le scope).reverse,
       ((s.occurrences.filter (·.id != id)).filter fun occurrence =>
         occurrence.scope == current && !([] : List OccurrenceId).contains occurrence.id) =
@@ -338,11 +349,11 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
     fun current inside => by rw [same current inside]
   have removed := congrArg List.flatten (List.map_congr_left sorted)
   simp only [← List.flatMap_def] at removed
-  have keyOf : (withoutRecord s id).keyOf = s.keyOf := funext fun occurrence => by
+  have keyOf : (State.withoutRecord s id).keyOf = s.keyOf := funext fun occurrence => by
     rw [keyOf_eq, keyOf_eq]
-    exact key_congr (instanceOf_congr (s := s) (t := withoutRecord s id) rfl rfl _)
+    exact key_congr (instanceOf_congr (s := s) (t := State.withoutRecord s id) rfl rfl _)
   simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, keyOf]
-  simp only [withoutRecord, occurrences_eq, occurrenceList_filter_val]
+  simp only [withoutRecord_eq, occurrences_eq, occurrenceList_filter_val]
   simp only [occurrences_eq] at removed
   rw [removed]
   simp only [Bool.and_comm, filter_erase_comm, Keyed.filter_filter_val]

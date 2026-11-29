@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.State.Initial
 public import Kernel.Laws.State.Committed
 public import Kernel.Laws.State.Issuer
+public import Kernel.Laws.State.Summarized
 
 /-! # Laws of the kernel state: what the operations keep
 
@@ -91,10 +92,19 @@ theorem unqueue_wellFormed {s : State} (formed : WellFormed program s) (unit : U
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := values_erase_fewer.append_right _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce
 
+/-- Taking a token off the queue keeps only queued tokens. -/
+theorem allQueuedTokens_untoken {s : State} {unit : UnitKey} :
+    ∀ token ∈ allQueuedTokens (s.takeToken unit), token ∈ allQueuedTokens s := by
+  intro token inside
+  rw [takeToken_eq] at inside
+  rcases List.mem_append.mp inside with keyed | batch
+  · exact List.mem_append_left _ (mem_values_erase keyed)
+  · exact List.mem_append_right _ batch
+
 /-- The closure takes its next token off the queue. -/
 theorem untoken_wellFormed {s : State} (formed : WellFormed program s) (unit : UnitKey) :
-    WellFormed program { s with queuedTokens := s.queuedTokens.erase unit } :=
-  formed.narrow {
+    WellFormed program (s.takeToken unit) :=
+  takeToken_eq s unit ▸ formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _,
       tokens := values_erase_fewer.append_right _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl

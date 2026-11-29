@@ -349,7 +349,7 @@ no scope occurrence keeps: `State.removeOccurrence` drops the record and then le
 which ends where leaving them first, each owned and from a well-formed state, and dropping the record last ends, since
 the record lies outside each of them (`Laws.State.leaveScope_withoutRecord`); with no record, nothing owns one. -/
 theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : State → Prop} {program : Program} (side : FrameAlongside program rel)
-    (without : ∀ t id, (∀ entry ∈ t.scopes, entry.occurrence ≠ some id) → rel t → rel (Laws.State.withoutRecord t id))
+    (without : ∀ t id, (∀ entry ∈ t.scopes, entry.occurrence ≠ some id) → rel t → rel (State.withoutRecord t id))
     {s : State} {id : OccurrenceId} (formed : WellFormed program s) (kept : rel s) :
     rel (s.removeOccurrence le id) := by
   by_cases absent : id ∉ occurrenceIds s
@@ -363,8 +363,8 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
   have leaves : ∀ (owned : List ScopeOccurrence) (t : State), WellFormed program t → record ∈ t.occurrences →
       owned.Nodup → (∀ entry ∈ owned, entry ∈ t.scopes ∧ entry.parent = some record.scope ∧
         entry.occurrence = some record.id) → (∀ entry ∈ t.scopes, entry.occurrence = some record.id → entry ∈ owned) →
-      rel t → owned.foldl (fun state entry => state.leaveScope le entry.id) (Laws.State.withoutRecord t record.id) =
-        Laws.State.withoutRecord (owned.foldl (fun state entry => state.leaveScope le entry.id) t) record.id ∧
+      rel t → owned.foldl (fun state entry => state.leaveScope le entry.id) (State.withoutRecord t record.id) =
+        State.withoutRecord (owned.foldl (fun state entry => state.leaveScope le entry.id) t) record.id ∧
         rel (owned.foldl (fun state entry => state.leaveScope le entry.id) t) ∧
         ∀ entry ∈ (owned.foldl (fun state entry => state.leaveScope le entry.id) t).scopes,
           entry.occurrence ≠ some record.id := by
@@ -433,7 +433,7 @@ theorem FrameAlongside.withdrawOccurrence {rel : State → Prop} {program : Prog
 it (`FrameAlongside.removeOccurrence`, given what dropping a record that owns no scope occurrence keeps) and journals
 its end and cancellation, which `ends` keeps. -/
 theorem FrameAlongside.cancelOccurrence (le : Issue → Issue → Bool) {rel : State → Prop} {program : Program} (side : FrameAlongside program rel)
-    (without : ∀ t id, (∀ entry ∈ t.scopes, entry.occurrence ≠ some id) → rel t → rel (Laws.State.withoutRecord t id))
+    (without : ∀ t id, (∀ entry ∈ t.scopes, entry.occurrence ≠ some id) → rel t → rel (State.withoutRecord t id))
     (ends : ∀ t ended cancelled, rel t → rel { t with draft := { t.draft with ended, cancelled } })
     {s : State} {id : OccurrenceId} (formed : WellFormed program s) (kept : rel s) :
     rel (s.cancelOccurrence le id) := by
@@ -459,7 +459,7 @@ structure BodyAlongside (program : Program) (rel : State → Prop) : Prop extend
   /-- The closure's next signal leaves the queue. -/
   unqueue : ∀ s unit, WellFormed program s → rel s → rel { s with queuedSignals := s.queuedSignals.erase unit }
   /-- The closure's next token leaves the queue. -/
-  untoken : ∀ s unit, WellFormed program s → rel s → rel { s with queuedTokens := s.queuedTokens.erase unit }
+  untoken : ∀ s unit, WellFormed program s → rel s → rel (s.takeToken unit)
   /-- A begin of the request's role, fresh or taken off a queue that kept `rel` (`Laws.Step.BeginOrigin`). -/
   begin : ∀ s request role sourceType, WellFormed program s → Laws.Step.ScopeStands s request.scope →
     Laws.Step.Admitted s request → role = Step.roleOf program request →

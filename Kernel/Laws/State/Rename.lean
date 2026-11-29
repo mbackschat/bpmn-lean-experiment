@@ -225,6 +225,10 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     (renameState r p c s).itemOrdinals = s.itemOrdinals := by
   unfold renameState; rfl
 
+@[simp] theorem renameState_activations (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
+    (renameState r p c s).activations = s.activations := by
+  unfold renameState; rfl
+
 /-- The renaming keeps every field but the identities it renames. -/
 theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : renameState r p c s = { s with
     scopeMap := (renameState r p c s).scopeMap, occurrenceMap := (renameState r p c s).occurrenceMap

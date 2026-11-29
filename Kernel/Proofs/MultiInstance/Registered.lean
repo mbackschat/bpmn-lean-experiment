@@ -428,7 +428,7 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
 /-- Dropping a record that owns no scope occurrence keeps the numbering beside the slot invariant. -/
 theorem numbering_withoutRecord {below : Issue → Issue → Prop} {program : Program} (t : State) (id : OccurrenceId)
     (unowned : ∀ entry ∈ t.scopes, entry.occurrence ≠ some id) (kept : Numbering below program t) :
-    Numbering below program (Laws.State.withoutRecord t id) :=
+    Numbering below program (State.withoutRecord t id) :=
   ⟨withoutRecord_carries unowned kept.1, fun apart => (kept.2 apart).withoutRecord id⟩
 
 /-- A queued begin that begins no instance names no reservation of a body's element in one of its instances' scope
@@ -441,8 +441,8 @@ theorem reservedApart_of_dequeued {below : Issue → Issue → Prop} {program : 
     · exact .inl (List.mem_append_left _ (Laws.State.mem_values.mpr ⟨unit, found⟩))
     · exact .inr (List.mem_append_left _ (Laws.State.mem_values.mpr ⟨unit, found⟩))
   intro reserved inside named run member active element role
-  rcases dequeued.queued with ⟨_, _, popped⟩ | ⟨_, _, popped⟩ <;> subst popped <;>
-    exact held.2.reserved request queuedHere run member active _ named reserved inside rfl element role
+  rcases dequeued.queued with ⟨_, _, popped⟩ | ⟨_, _, popped⟩ <;> try rw [Laws.State.takeToken_eq] at popped
+  all_goals subst popped; exact held.2.reserved request queuedHere run member active _ named reserved inside rfl element role
 
 /-- `Step`'s begin keeps the numbering: a fresh begin continues by its flows and names no reservation, a queued one
 begins an instance or not as it continues, and its role is the step's program's (`roleOf`). -/
@@ -489,7 +489,7 @@ theorem framedNumbered_occursAlongside {below : Issue → Issue → Prop} (progr
 /-- Dropping a record that owns no scope occurrence keeps the numbering and the continuations. -/
 theorem framedNumbered_withoutRecord {below : Issue → Issue → Prop} {program : Program} (t : State) (id : OccurrenceId)
     (unowned : ∀ entry ∈ t.scopes, entry.occurrence ≠ some id) (kept : FramedNumbered below program t) :
-    FramedNumbered below program (Laws.State.withoutRecord t id) :=
+    FramedNumbered below program (State.withoutRecord t id) :=
   ⟨numbering_withoutRecord t id unowned kept.1, kept.2.withoutRecord id⟩
 
 /-- A change that moves nothing the numbering and the continuations read keeps them. -/

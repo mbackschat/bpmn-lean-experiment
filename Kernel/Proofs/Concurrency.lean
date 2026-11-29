@@ -64,7 +64,7 @@ def fire (hooks : Hooks) (ctx : Ctx) (unit : ClosureUnit) (state : State) : Opti
       (Step.microStep hooks ctx key (.signal (Step.signalName next)) none State.root (Step.dispatchSignal hooks ctx next)
         { state with queuedSignals := state.queuedSignals.erase key }).map (key, ·)
   | .token key => state.queuedTokens[key]?.map fun token =>
-      (Step.moveToken hooks ctx key token { state with queuedTokens := state.queuedTokens.erase key }).map (key, ·)
+      (Step.moveToken hooks ctx key token (state.takeToken key)).map (key, ·)
   | .idle id => (state.scopes.find? (·.id == id)).bind fun scope =>
       if quiet && id != State.root && !state.busyScopes.contains id && !Step.activityLocal ctx state scope &&
           !Step.signalsHold hooks ctx state id then

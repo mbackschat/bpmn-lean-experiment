@@ -352,7 +352,7 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Ex
         match nextToken hooks ctx log state with
         | some (unit, token) => do
           settle hooks ctx fuel work (log.record unit)
-            (← moveToken hooks body unit token { state with queuedTokens := state.queuedTokens.erase unit })
+            (← moveToken hooks body unit token (state.takeToken unit))
         | none =>
           match idleScope? hooks (unitCtx ctx log) state with
           | some scope =>

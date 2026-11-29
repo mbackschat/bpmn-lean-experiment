@@ -95,16 +95,21 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
   };
 }
 
+/** Lean's `State.withoutRecord`: the occurrence record `id` and its item counter removed, what `removeOccurrence` removes first. */
+export function withoutRecord(state: State, id: OccurrenceId): State {
+  return {
+    ...state,
+    occurrences: state.occurrences.filter((occurrence) => occurrence.id !== id),
+    itemOrdinals: state.itemOrdinals.filter(([occurrence]) => occurrence !== id),
+  };
+}
+
 /**
  * Remove the occurrence record `id` and the scope occurrences it owns, if any, in the order of their positions under
  * `le`. The record goes first, so that leaving a scope does not cancel the occurrence that owns it.
  */
 export function removeOccurrence(state: State, le: PositionLe, id: OccurrenceId): State {
-  const removed: State = {
-    ...state,
-    occurrences: state.occurrences.filter((occurrence) => occurrence.id !== id),
-    itemOrdinals: state.itemOrdinals.filter(([occurrence]) => occurrence !== id),
-  };
+  const removed = withoutRecord(state, id);
   return removed.scopes.filter((scope) => scope.occurrence === id)
     .sort((left, right) => le(left.position, right.position) ? (le(right.position, left.position) ? 0 : -1) : 1)
     .reduce((current, scope) => leaveScope(current, le, scope.id), removed);

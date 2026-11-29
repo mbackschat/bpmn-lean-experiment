@@ -106,9 +106,10 @@ theorem Continued.reserve {program : Program} (formed : WellFormed program s) (k
     exact (Laws.Step.flow_ne_multiInstance body on).elim
 
 /-- Dropping a record keeps `Continued`. -/
-theorem Continued.withoutRecord (kept : Continued t) (id : OccurrenceId) : Continued (Laws.State.withoutRecord t id) :=
-  kept.shrink (Laws.Step.withoutRecord_frame t id).issued
-    (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1)
+theorem Continued.withoutRecord (kept : Continued t) (id : OccurrenceId) : Continued (State.withoutRecord t id) := by
+  have issued := (Laws.Step.withoutRecord_frame t id).issued
+  rw [Laws.State.withoutRecord_eq] at issued ⊢
+  exact kept.shrink issued (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1)
     (fun _ held => held) fun _ held => held
 
 /-- A begin taken off a queue that kept `Continued` continues into an issued body, if into one. -/
@@ -119,8 +120,8 @@ theorem dequeued_issued {program : Program} {queue : State} {request : BeginRequ
     rcases dequeued.queued with ⟨unit, found, _⟩ | ⟨unit, found, _⟩
     · exact .inl (List.mem_append_left _ (Laws.State.mem_values.mpr ⟨unit, found⟩))
     · exact .inr (List.mem_append_left _ (Laws.State.mem_values.mpr ⟨unit, found⟩))
-  rcases dequeued.queued with ⟨_, _, popped⟩ | ⟨_, _, popped⟩ <;> subst popped <;>
-    exact held.queued request queuedHere body on
+  rcases dequeued.queued with ⟨_, _, popped⟩ | ⟨_, _, popped⟩ <;> try rw [Laws.State.takeToken_eq] at popped
+  all_goals subst popped; exact held.queued request queuedHere body on
 
 theorem signal_occurrences (s : State) (signal : Signal) : (s.signal signal).occurrences = s.occurrences := by
   rw [Laws.State.signal_eq]
@@ -299,8 +300,10 @@ theorem continued_stepAlongside (program : Program) : StepAlongside program Cont
       List.mem_append_right _ (fewer.subset batch)) fun _ held => held
   unqueue s unit _ kept := kept.shrink (fun _ issued => issued) (fun _ inside => inside)
     (fun _ held => (Laws.State.values_erase_fewer.append_right _).subset held) fun _ held => held
-  untoken s unit _ kept := kept.shrink (fun _ issued => issued) (fun _ inside => inside) (fun _ held => held)
-    fun _ held => (Laws.State.values_erase_fewer.append_right _).subset held
+  untoken s unit _ kept := by
+    rw [Laws.State.takeToken_eq]
+    exact kept.shrink (fun _ issued => issued) (fun _ inside => inside) (fun _ held => held)
+      fun _ held => (Laws.State.values_erase_fewer.append_right _).subset held
   begin s request role sourceType formed stands admitted _ origin kept := by
     have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
     have issued := (Laws.Step.beginOccurrence_frame formed stands admitted role sourceType).issued

@@ -16,6 +16,15 @@ namespace Kernel.Laws.State
 
 open Kernel
 
+theorem takeToken_eq (state : State) (unit : UnitKey) :
+    state.takeToken unit = { state with queuedTokens := state.queuedTokens.erase unit } := by
+  simp only [State.takeToken]
+
+/-- Taking a token off the queue commutes with setting the issuer. -/
+theorem takeToken_issuing (state : State) (unit issuing : UnitKey) (next : Nat) :
+    { state.takeToken unit with issuing, issueNext := next } = { state with issuing, issueNext := next }.takeToken unit := by
+  simp only [State.takeToken]
+
 theorem rekindItem_eq (state : State) (id : ItemKey) (kind : OpenKind) :
     state.rekindItem id kind =
       { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item } := by

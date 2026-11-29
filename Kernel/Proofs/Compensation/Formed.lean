@@ -398,9 +398,10 @@ theorem formed_frameAlongside (precedes : Compensable → Compensable → Prop) 
 
 /-- Dropping an occurrence record keeps `Formed`: it reads no occurrence but the unbegun ones it keeps apart. -/
 theorem Formed.withoutRecord {precedes : Compensable → Compensable → Prop} {s : State} (formed : Formed precedes s)
-    (id : OccurrenceId) : Formed precedes (Laws.State.withoutRecord s id) :=
-  formed.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _) fun _ inside => by
-    simp only [Laws.State.withoutRecord, Laws.State.occurrences_eq, Laws.State.mem_occurrenceList_filter_val] at inside
+    (id : OccurrenceId) : Formed precedes (State.withoutRecord s id) := by
+  rw [Laws.State.withoutRecord_eq]
+  exact formed.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _) fun _ inside => by
+    simp only [Laws.State.occurrences_eq, Laws.State.mem_occurrenceList_filter_val] at inside
     exact inside.1
 
 /-- `Step`'s own phases keep `Formed`: journalling, taking signals and tokens off, beginning, cancelling and ordering
@@ -421,7 +422,7 @@ theorem formed_stepAlongside (precedes : Compensable → Compensable → Prop) (
   runOrder _ _ _ formed held counted batches _ _ made := orderJournal_formed formed counted batches blind held made
   dequeue _ _ _ fewer kept := kept.same rfl rfl (Nat.le_refl _) rfl rfl ((Laws.State.Fewer.of_sublist fewer).append_left _)
   unqueue _ _ _ kept := kept.same rfl rfl (Nat.le_refl _) rfl rfl (Laws.State.values_erase_fewer.append_right _)
-  untoken _ _ _ kept := kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
+  untoken _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
   begin s request role sourceType well _ _ _ _ kept := by
     have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
     have counters : ∀ key, Counted s key → Counted (s.beginOccurrence request role sourceType).1 key := by

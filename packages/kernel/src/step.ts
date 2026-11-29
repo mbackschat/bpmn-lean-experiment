@@ -40,7 +40,8 @@ import {
   orderedSize, scopeEncloses, issuerFor, type UnitKey, unitRoot, UnitRootTag,
 } from "./state.js";
 import {
-  ScopeRole, admitThen, cancelOccurrence, chooseStart, clearInside, ctxPositionLe, itemOf, removeOccurrence, type Ctx, type Hooks, type ScopeEntry,
+  ScopeRole, admitThen, cancelOccurrence, chooseStart, clearInside, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
+  type ScopeEntry,
 } from "./hooks.js";
 import { boundIdentities, continuationBody, journalDraft, orderJournal } from "./step/commit.js";
 import { earliest, emptyRunLog, firstBreadth, latest, runRecord, type RunLog, unitCtx } from "./step/order.js";
@@ -467,7 +468,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
         dispatchSignal(hooks, body, next), { ...state, queuedSignals: orderedErase(state.queuedSignals, key, compareUnitKey) });
     } else if (token !== undefined) {
       ran = token[0];
-      stepped = moveToken(hooks, body, token[0], token[1], { ...state, queuedTokens: orderedErase(state.queuedTokens, token[0], compareUnitKey) });
+      stepped = moveToken(hooks, body, token[0], token[1], takeToken(state, token[0]));
     } else if (ready !== undefined) {
       const idling = idleUnit(state.issued, ready.id);
       if (idling === null) return semanticFailure(SemanticCause.Invariant, "idle-unit-unkeyed");
