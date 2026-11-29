@@ -384,7 +384,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
     exact absurd ended.1 (List.cons_ne_nil _ _)
   obtain ⟨later, started, begun, rest'⟩ := progressed
   obtain ⟨law, _, _, rest'⟩ := rest'
-  obtain ⟨chain, afterEq⟩ := rest'
+  obtain ⟨-, chain, afterEq⟩ := rest'
   obtain rfl := firstNew run first
   have distinct : ((record :: rest).map (·.completion)).Nodup := by
     have apart := formed.completions

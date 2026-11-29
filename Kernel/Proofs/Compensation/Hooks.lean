@@ -599,7 +599,7 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
         · exact absurd unheld never
   · obtain ⟨later, started, begun, rest⟩ := progressed
     obtain ⟨advanced, perm, progress, rest⟩ := rest
-    obtain ⟨chain, rfl⟩ := rest
+    obtain ⟨-, chain, rfl⟩ := rest
     refine AdvanceFormed.readies (fun _ => ⟨_, _, _, Laws.Compensation.joinReady_eq _ _⟩) _ ?_
     rw [Laws.Compensation.marked_eq] at advanced ⊢
     rw [store_stored]

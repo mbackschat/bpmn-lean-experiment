@@ -146,7 +146,9 @@ private theorem filter_not_iff {test : Compensable → Bool} {pending : List Com
 handler pending or running: it dropped the run, queued the cancellation of the occurrence it leaves, if any, and then
 resumed as the run asks, a group's by queuing its own run's end (`ending?`) or releasing its context; or marked the joins
 that may now start readied (`marked`), advanced it once (`Advances` under the kernel's dependency), beginning the
-handlers it starts one after another (`BeginsEach`), put it under its key and queued the marked joins' readiness. -/
+handlers it starts one after another (`BeginsEach`), put it under its key and queued the marked joins' readiness. It
+made progress, the negation of the dependency-cycle refusal: it began a handler, or one is running or a join is readied;
+that a readied join's readiness is then queued, so such a run is never left stuck, is issue #196's L3. -/
 theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {state : State} {fuel : Nat}
     {after : State} (ran : Feature.Compensation.advance ctx scope trigger state fuel = .ok after) :
     ∃ less run, fuel = less + 1 ∧ FirstOf (Keyed scope trigger) state.slots.compensation.runs run ∧
@@ -170,6 +172,7 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
             { Feature.Compensation.marked ctx run with pending := later, running := run.running ++ started }
             (started.map (·.2)) ∧
           (later ++ started.map (·.2)).Perm run.pending ∧ (run.pending ≠ [] ∨ run.running ≠ []) ∧
+          (started ≠ [] ∨ run.running ≠ [] ∨ (Feature.Compensation.marked ctx run).readied ≠ []) ∧
           BeginsEach (fun current record => Feature.Compensation.beginHandler ctx trigger scope current record less)
             state started begun ∧
           after = (Feature.Compensation.newlyReady ctx run).foldl
@@ -223,7 +226,7 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
           simp only [List.partition_eq_filter_filter] at progress mapped ⊢
           rw [appended]
           refine .inr ⟨?later, started, result.1, ⟨fun record => ?_, fun record => ?_, by simp [Feature.Compensation.marked],
-            rfl⟩, ?_, ?_, own.2 ▸ begins, ?same⟩
+            rfl⟩, ?_, ?_, ?_, own.2 ▸ begins, ?same⟩
           case same => rfl
           · rw [mapped, List.mem_mergeSort, List.mem_filter, Ready.any_iff]
           · exact filter_not_iff (fun record => by rw [List.mem_filter, Ready.any_iff]) record
@@ -232,6 +235,13 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
               (List.filter_append_perm _ _)
           · by_cases idle : run.pending = []
             · exact .inr fun running => nonempty (by simp [Feature.Compensation.marked, idle, running])
+            · exact .inl idle
+          · refine Classical.or_iff_not_imp_left.mpr fun none => ?_
+            rw [Classical.not_not.mp none, List.map_nil] at mapped
+            have empty := List.perm_nil.mp ((List.mergeSort_perm _ _).symm.trans (.of_eq mapped.symm))
+            rw [empty] at progress
+            by_cases idle : run.running = []
+            · exact .inr (by simpa [Feature.Compensation.marked, idle] using progress)
             · exact .inl idle
   · cases ran
 
