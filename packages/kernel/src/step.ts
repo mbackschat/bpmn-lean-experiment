@@ -31,7 +31,7 @@ import {
   InstanceStatus, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
   closeOwnItems, queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input,
-  type InstanceFailure, type Issue, type Leave, type Occurrence, type OpenItem, type Outcome,
+  type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
   type Token,
   SemanticCause, semanticFailure,
@@ -51,6 +51,7 @@ import { deferred, effectContinuation, timerJob } from "./step/jobs.js";
 import { advanceClock, admitChoicesThen, command, deliverEffectResult } from "./step/inputs.js";
 import { perform, requireScope, queuedNames, type SignalRun } from "./step/stale.js";
 import { reoffer } from "./step/offer.js";
+import { type IdleRanked, idleRankedPick, idleRankedOf, idleRankedReported } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh } from "./step/finish.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
@@ -403,25 +404,6 @@ function signalsHold(hooks: Hooks, ctx: Ctx, state: State, scope: ScopeOccurrenc
 }
 
 /**
- * The idle scope occurrence other than the root of least order position (`ctxPositionLe`, DC25), which the closure
- * completes through its owner: no queued work names it or a scope occurrence inside it (DC5). Idleness is the busy
- * index's (`idle`).
- */
-function idleScope(hooks: Hooks, ctx: Ctx, state: State): ScopeOccurrence | undefined {
-  if (!state.scopes.some((scope) => scope.id !== root)) return undefined;
-  return leastPosition(ctxPositionLe(ctx, state), state.scopes.filter((scope) => scope.id !== root && idle(state, scope.id) &&
-    !activityLocal(ctx, state, scope) && !signalsHold(hooks, ctx, state, scope.id)));
-}
-
-/**
- * Lean's `leastPosition`: the scope occurrence of least order position among `scopes` under `le`, the first of those tied
- * (a stable sort, as Lean's `mergeSort`), in the order `removeOccurrence` leaves owned scope occurrences in.
- */
-function leastPosition(le: (left: Issue, right: Issue) => boolean, scopes: readonly ScopeOccurrence[]): ScopeOccurrence | undefined {
-  return [...scopes].sort((left, right) => le(left.position, right.position) ? (le(right.position, left.position) ? 0 : -1) : 1)[0];
-}
-
-/**
  * Lean's `nextIndexed`: the token the closure moves next, read off the token schedule index `queue` (DC21), and the index
  * without the places of tokens gone it skipped: the oldest under `BranchSchedule.orderInvariant`, whose admitted models
  * no order changes (`flow.concurrentWrite`); the newest under `declarationDepthFirst` (CIB-OP-0016), where `Flow` queues a
@@ -431,15 +413,30 @@ function leastPosition(le: (left: Issue, right: Issue) => boolean, scopes: reado
  * reaches a sibling branch (`PvmAtomicOperationActivityEnd:105`).
  */
 function nextIndexed(
-  hooks: Hooks, ctx: Ctx, queue: TokenQueue, state: State,
-): readonly [readonly [UnitKey, Token] | undefined, TokenQueue] {
+  hooks: Hooks, ctx: Ctx, log: RunLog, queue: TokenQueue, idleIndex: IdleRanked, state: State,
+): readonly [readonly [UnitKey, Token] | undefined, TokenQueue, IdleRanked] {
   switch (ctx.program.options.branchSchedule) {
     case BranchSchedule.OrderInvariant:
-      return tokenQueueNext(queue, state.queuedTokens, false);
-    case BranchSchedule.DeclarationDepthFirst:
-      return idleScope(hooks, ctx, state) !== undefined ? [undefined, queue] : tokenQueueNext(queue, state.queuedTokens, true);
+      return [...tokenQueueNext(queue, state.queuedTokens, false), idleIndex];
+    case BranchSchedule.DeclarationDepthFirst: {
+      const [ready, idleKept] = idleIndexed(hooks, ctx, log, idleIndex, state);
+      return ready !== undefined ? [undefined, queue, idleKept] : [...tokenQueueNext(queue, state.queuedTokens, true), idleKept];
+    }
   }
   return assertNever(ctx.program.options.branchSchedule);
+}
+
+/**
+ * Lean's `idleIndexed`: Lean's `idleScope?` read off the idle index `idleIndex` (DC21, DC29), under the run log `log`: the
+ * idle scope occurrence other than the root of least order position (`ctxPositionLe`, DC25), which the closure completes
+ * through its owner, no queued work naming it or a scope occurrence inside it (DC5), and the index without the places it
+ * dropped. Idleness is the busy index's (`idle`).
+ */
+function idleIndexed(
+  hooks: Hooks, ctx: Ctx, log: RunLog, idleIndex: IdleRanked, state: State,
+): readonly [ScopeOccurrence | undefined, IdleRanked] {
+  return idleRankedPick(ctx.program.options.branchSchedule, idleIndex, log, state, (entry) =>
+    !activityLocal(ctx, state, entry) && !signalsHold(hooks, ctx, state, entry.id));
 }
 
 /**
@@ -454,6 +451,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   let state = start;
   let log = runRecord(emptyRunLog, unit);
   let queue = tokenQueueOf(log, state.queuedTokens);
+  let idleIndex = idleRankedOf(ctx.program.options.branchSchedule, log, state);
   let work = closureWorkBound;
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: a closure's length depends on the run
@@ -465,8 +463,9 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     const body = unitCtx(ctx, log);
     const signalled = firstBreadth(state.queuedSignals);
     let token: readonly [UnitKey, Token] | undefined;
-    if (signalled === undefined) [token, queue] = nextIndexed(hooks, ctx, queue, state);
-    const ready = signalled === undefined && token === undefined ? idleScope(hooks, body, state) : undefined;
+    if (signalled === undefined) [token, queue, idleIndex] = nextIndexed(hooks, ctx, log, queue, idleIndex, state);
+    let ready: ScopeOccurrence | undefined;
+    if (signalled === undefined && token === undefined) [ready, idleIndex] = idleIndexed(hooks, body, log, idleIndex, state);
     let stepped: Outcome;
     let ran: UnitKey;
     if (signalled !== undefined) {
@@ -502,6 +501,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     state = stepped.value;
     log = runRecord(log, ran);
     queue = tokenQueueRan(queue, log, ran, state.queuedTokens);
+    idleIndex = idleRankedReported(schedule, idleIndex, log, ran, state);
   }
 }
 

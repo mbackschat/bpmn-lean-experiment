@@ -52,6 +52,7 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   failure : after.failure = before.failure
   slots : after.slots = before.slots
   busyCount : after.busyCount = before.busyCount
+  idled : after.idled = before.idled
   continued : reserved.continuation = .flow
   /-- A reservation is keyed in the scope occurrence it is made in (DC26). -/
   keyed : reserved.id.scope = scope

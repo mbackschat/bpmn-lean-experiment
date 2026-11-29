@@ -9,10 +9,11 @@
 import { assertNever, compareStrings, type ElementId } from "../il/types.js";
 import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeSlot, type InstanceName, type FreshIssue, freshIssue, type Issue, occurrenceIdParts, type OccurrenceId, pushUnit,
-  type IssuerText, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, type ScopeSlot, type UnitKey, unitRoot, UnitRootTag,
+  type IssuerText, issuerText, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, type ScopeSlot, type UnitKey, unitRoot, UnitRootTag,
   UnitStepTag,
 } from "./key.js";
-import { orderedGet, type OrderedMap } from "./map.js";
+import { orderedGet, type OrderedMap, orderedSize } from "./map.js";
+import type { State } from "../state.js";
 
 /**
  * Lean's `ScopeOccurrenceId.committed?`: `scope` itself, the text of its committed path, when every segment is
@@ -272,5 +273,23 @@ export function positionOutsideIssueTable(): never {
   throw new Error("position-outside-issue-table");
 }
 
+/** The unit that issued the fresh position `issue`, which the issue table holds (Lean's `Issue.unit?` of a position). */
+export function positionUnit(issued: IssueTable, issue: Issue): UnitKey {
+  return issuerOf(issued, issue) ?? positionOutsideIssueTable();
+}
+
 /** The seed's unit key, which no micro-step runs under: the issuer between micro-steps (`State.issuing`). */
 export const seedUnit: UnitKey = unitRoot({ tag: UnitRootTag.Seed });
+
+/** The unit `state` issues under: the running micro-step's, the seed's between micro-steps (Lean's `State.issuing`). */
+export function issuerUnit(state: State): UnitKey {
+  return state.issuing?.unit ?? seedUnit;
+}
+
+/**
+ * The issuer of the micro-step of `unit` that starts on `state`: its run ordinal in the closure is the number of
+ * transitions the closure journalled before it, since every unit that ran journalled one (`journalDraft`).
+ */
+export function issuerFor(state: State, unit: UnitKey): Issuer {
+  return { unit, text: issuerText(unit, orderedSize(state.transitions)) };
+}

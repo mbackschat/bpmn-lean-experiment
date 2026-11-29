@@ -78,7 +78,7 @@ def assignStep (base : ClaimSlot → Nat) (acc : TreeMap Issue Nat compare × Tr
 
 /-- An issue's rank in `issuerOrder`, read from the run log: under `declarationDepthFirst` a fresh issue's unit's run
 position, above every committed issue's 0; under `orderInvariant` 0, since that order reads no log. -/
-def issueRank (schedule : BranchSchedule) (log : RunLog) : Issue → Nat
+@[expose] def issueRank (schedule : BranchSchedule) (log : RunLog) : Issue → Nat
   | .committed _ => 0
   | .fresh unit _ =>
     match schedule with
@@ -87,7 +87,7 @@ def issueRank (schedule : BranchSchedule) (log : RunLog) : Issue → Nat
 
 /-- `issuerOrder` between two units of one `issueRank`: the unit keys under `declarationDepthFirst`, whose run positions
 tie, the breadth order itself under `orderInvariant`. -/
-def tieOrder (schedule : BranchSchedule) : UnitKey → UnitKey → Ordering :=
+@[expose] def tieOrder (schedule : BranchSchedule) : UnitKey → UnitKey → Ordering :=
   match schedule with
   | .declarationDepthFirst => compare
   | .orderInvariant => UnitKey.breadth.val
@@ -305,7 +305,7 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
   compact schedule start log
     { state with
         journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
-        transitions := ∅, outboxes := ∅, queuedTokens := ∅, queuedSignals := ∅, draft := {}
+        transitions := ∅, outboxes := ∅, queuedTokens := ∅, queuedSignals := ∅, draft := {}, idled := ∅
         busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
         activations := state.activations.filter (countLive state) }
 

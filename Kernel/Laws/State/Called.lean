@@ -39,7 +39,9 @@ theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (
             instances := state.slots.instances ++
               [{ root := call.scope.child call.element (.fresh state.issuing state.issueNext), definition := some definition }] }
           busyCount := busyUnmark (busyMark state.busyCount (call.scope.child call.element (.fresh state.issuing state.issueNext)).parent?.toList)
-            ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)) },
+            ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent))
+          idled := idleReport state.idled state.issuing (call.scope.child call.element (.fresh state.issuing state.issueNext) ::
+            (state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)) },
         call.scope.child call.element (.fresh state.issuing state.issueNext)) := by
   simp only [State.enterCalled, enterScope_eq, Keyed.modify_insert_self]
 

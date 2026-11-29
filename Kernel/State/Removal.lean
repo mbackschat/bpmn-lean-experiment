@@ -33,7 +33,8 @@ def disarm (state : State) (host : OccurrenceId) : State :=
       occurrenceMap := state.occurrenceMap.filter fun _ occurrence =>
         occurrence.begun || !attached.any (·.id.occurrence == occurrence.id)
       itemOrdinals := state.itemOrdinals.filter fun id _ => !dropped.contains id
-      busyCount := busyUnmark state.busyCount (attached.flatMap OpenItem.busy) }
+      busyCount := busyUnmark state.busyCount (attached.flatMap OpenItem.busy)
+      idled := idleReport state.idled state.issuing (attached.flatMap OpenItem.busy) }
 
 /-- Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
 ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
@@ -68,7 +69,8 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       occurrenceOrdinals := journalled.occurrenceOrdinals.filter fun slot _ => !nested.contains slot.parent
       variables := journalled.variables.filter fun scope _ => !nested.contains scope
       slots := journalled.slots.clear inside nested
-      busyCount := busyUnmark journalled.busyCount gone }
+      busyCount := busyUnmark journalled.busyCount gone
+      idled := idleReport journalled.idled journalled.issuing gone }
 
 /-- Leave `scope`: clear it and remove the occurrence, its variables and the compensation records it retains, so the
 Activities completed in a Sub-Process left before its own completion are never compensated: compensation is for
@@ -80,6 +82,8 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
   { cleared with
       scopeMap := cleared.scopeMap.filter fun _ entry => entry.id != scope
       busyCount := busyUnmark cleared.busyCount
+        ((scopeList cleared.scopeMap |>.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap (·.parent))
+      idled := idleReport cleared.idled cleared.issuing
         ((scopeList cleared.scopeMap |>.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap (·.parent))
       scopeOrdinals := cleared.scopeOrdinals.filter fun slot _ => slot.parent != scope
       occurrenceOrdinals := cleared.occurrenceOrdinals.filter fun slot _ => slot.parent != scope
@@ -95,6 +99,8 @@ def withoutRecord (state : State) (id : OccurrenceId) : State :=
     occurrenceMap := state.occurrenceMap.filter fun _ occurrence => occurrence.id != id
     itemOrdinals := state.itemOrdinals.erase id
     busyCount := busyUnmark state.busyCount
+      ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
+    idled := idleReport state.idled state.issuing
       ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) }
 
 /-- Remove the occurrence record `id` and the scope occurrences it owns, if any, in the order of their positions under
@@ -111,6 +117,8 @@ def withdrawInside (state : State) (scope : ScopeOccurrenceId) : State :=
   { state with
       openItems := state.openItems.filter fun _ item => !inside.contains item.scope
       busyCount := busyUnmark state.busyCount
+        ((itemList state.openItems |>.filter fun (item : OpenItem) => inside.contains item.scope).flatMap OpenItem.busy)
+      idled := idleReport state.idled state.issuing
         ((itemList state.openItems |>.filter fun (item : OpenItem) => inside.contains item.scope).flatMap OpenItem.busy) }
 
 /-- Close the open items `cancelOccurrence` removes with the occurrence `id`: its own, those attached to it with

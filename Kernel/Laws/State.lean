@@ -62,10 +62,10 @@ theorem beginOccurrence_placed (state : State) (request : BeginRequest) (role : 
     ∃ (base : State) (issued : TreeMap Issue ClaimSlot compare) (issueNext : Nat) (draft : Draft),
       (base = state ∨ ∃ id, base = { state with
         occurrenceMap := state.occurrenceMap.filter fun _ other => other.id != id, itemOrdinals := state.itemOrdinals.erase id
-        busyCount := busyUnmark state.busyCount
-          ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) }) ∧
+        busyCount := busyUnmark state.busyCount ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
+        idled := idleReport state.idled state.issuing ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) }) ∧
       (state.beginOccurrence request role sourceType).1 = { base with
-        issued, issueNext, draft, busyCount := base.busyPut (state.beginOccurrence request role sourceType).2
+        issued, issueNext, draft, busyCount := base.busyPut (state.beginOccurrence request role sourceType).2, idled := base.idlePut (state.beginOccurrence request role sourceType).2
         occurrenceMap := base.occurrenceMap.insert (state.beginOccurrence request role sourceType).2.id
           (state.beginOccurrence request role sourceType).2 } := by
   simp only [State.beginOccurrence, State.recordStart]
@@ -73,7 +73,9 @@ theorem beginOccurrence_placed (state : State) (request : BeginRequest) (role : 
 
 theorem startReserved_placed (state : State) (occurrence : Occurrence) (sourceType : String) (unbegun : occurrence.begun = false) :
     ∃ draft, (state.startReserved occurrence sourceType).1 =
-      { state with draft, busyCount := state.busyPut { occurrence with begun := true }, occurrenceMap := state.occurrenceMap.insert occurrence.id { occurrence with begun := true } } := by
+      { state with
+        draft, busyCount := state.busyPut { occurrence with begun := true }, idled := state.idlePut { occurrence with begun := true }
+        occurrenceMap := state.occurrenceMap.insert occurrence.id { occurrence with begun := true } } := by
   simp only [State.startReserved, unbegun, State.recordStart]; exact ⟨_, rfl⟩
 
 /-- `beginOccurrence` keeps the scope occurrences, the variable sets and the logical time. -/
@@ -192,9 +194,6 @@ theorem recordEnd_scopes (state : State) (key : OccurrenceKey) (terminal : Termi
   simp only [State.recordEnd, State.scopes]
 
 /-- The operations that only append to or filter one field. -/
-theorem root_eq : State.root = .ofSegments [] := by
-  simp only [State.root]
-
 theorem signal_eq (state : State) (signal : Signal) : state.signal signal = { state with batchSignals := state.batchSignals ++ [signal] } := by
   simp only [State.signal]
 
@@ -261,8 +260,8 @@ theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccur
                position := .fresh state.issuing (state.issueNext + 1), occurrence }
           variables := state.variables.insert (parent.child element (.fresh state.issuing state.issueNext))
             (Variables.ofBindings locals),
-          busyCount := busyUnmark (busyMark state.busyCount (parent.child element (.fresh state.issuing state.issueNext)).parent?.toList)
-            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)) },
+          busyCount := busyUnmark (busyMark state.busyCount (parent.child element (.fresh state.issuing state.issueNext)).parent?.toList) ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
+          idled := idleReport state.idled state.issuing (parent.child element (.fresh state.issuing state.issueNext) :: (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)) },
         parent.child element (.fresh state.issuing state.issueNext)) := by
   simp only [State.enterScope, State.issuePosition, State.issue]
 
@@ -290,8 +289,8 @@ theorem queueBatch_grouped_eq (state : State) (unit : UnitKey) (grouped : Nat �
       (fun queued (signal, index) => queued.insert ((grouped index).getD (unit.signalUnit index)) signal) state.queuedSignals
     queuedTokens := state.batchTokens.zipIdx.foldl (fun queued (token, index) => queued.insert (unit.tokenUnit index) token)
       state.queuedTokens
-    busyCount := busyUnmark state.busyCount
-      (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
+    busyCount := busyUnmark state.busyCount (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
+    idled := idleReport state.idled state.issuing (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
     outboxes := if state.batchIntents.isEmpty then state.outboxes else state.outboxes.insert unit state.batchIntents
     batchSignals := [], batchTokens := [], batchIntents := [] } := by
   simp only [State.queueBatch]
@@ -321,12 +320,12 @@ theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId
 
 theorem putItem_eq (state : State) (item : OpenItem) : state.putItem item = { state with
       openItems := state.openItems.insert item.id item
-      busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) } := by
+      busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) } := by
   simp only [State.putItem]
 
 theorem closeItem_eq (state : State) (id : ItemKey) : state.closeItem id = { state with
       openItems := state.openItems.erase id
-      busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy) } := by
+      busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) } := by
   simp only [State.closeItem]
 
 /-- A subscription's item waits for a trigger: no effect result or incident command closes it. -/
@@ -336,8 +335,8 @@ theorem triggers_await : (∀ detail, AwaitsTrigger (.timer detail)) ∧ (∀ de
 
 theorem closeOwnItems_eq (state : State) (id : OccurrenceId) : state.closeOwnItems id = { state with
       openItems := state.openItems.filter fun _ item => item.id.occurrence != id
-      busyCount := busyUnmark state.busyCount
-        (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy) } := by
+      busyCount := busyUnmark state.busyCount (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy)
+      idled := idleReport state.idled state.issuing (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy) } := by
   simp only [State.closeOwnItems]
 
 theorem removeVariable_variables (state : State) (target : ScopeOccurrenceId) (name : String) :
@@ -639,7 +638,7 @@ theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOcc
       variables := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
       journal := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], transitions := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
       issuing := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      busyCount := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
+      busyCount := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], idled := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
       draft := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
       status := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
       failure := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],

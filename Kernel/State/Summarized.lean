@@ -19,11 +19,14 @@ namespace Kernel
 
 namespace State
 
-/-- Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. -/
+/-- Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. It
+reports the token's scope occurrence under `unit`, the issuer of the micro-step that moves it, not under the issuer that
+stands, since it runs before the micro-step takes its own (`State.idled`). -/
 def takeToken (state : State) (unit : UnitKey) : State :=
   { state with
       queuedTokens := state.queuedTokens.erase unit
-      busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope)) }
+      busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope))
+      idled := idleReport state.idled unit ((state.queuedTokens[unit]?).toList.map (·.busyScope)) }
 
 /-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. -/
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
@@ -39,13 +42,15 @@ def park (state : State) (waiting : Parked) : State :=
 def unpark (state : State) (consumed : List Parked) : State :=
   { state with
       slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) }
-      busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.scope)) }
+      busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.scope))
+      idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.scope)) }
 
 /-- Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). -/
 def putHeld (state : State) (occurrence : Occurrence) : State :=
   { state with
       slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
-      busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList }
+      busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList
+      idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList }
 
 /-- The retained compensation records replaced by `retained`, the runs kept. -/
 def retain (state : State) (retained : List Compensable) : State :=

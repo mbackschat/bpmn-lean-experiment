@@ -299,7 +299,7 @@ theorem continued_stepAlongside (program : Program) : StepAlongside program Cont
       List.mem_append_right _ (fewer.subset batch)) fun _ held => held
   unqueue s unit _ kept := kept.shrink (fun _ issued => issued) (fun _ inside => inside)
     (fun _ held => (Laws.State.values_erase_fewer.append_right _).subset held) fun _ held => held
-  untoken s unit _ kept := by
+  untoken s unit _ _ kept := by
     rw [Laws.State.takeToken_eq]
     exact kept.shrink (fun _ issued => issued) (fun _ inside => inside) (fun _ held => held)
       fun _ held => (Laws.State.values_erase_fewer.append_right _).subset held

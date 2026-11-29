@@ -30,13 +30,18 @@ import {
   type State,
   type UnitKey,
   compareUnitKey,
+  idleReport,
+  issuerUnit,
   orderedTake,
 } from "../state.js";
 
 /** Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. */
 export function takeToken(state: State, unit: UnitKey): State {
   const [queuedTokens, taken] = orderedTake(state.queuedTokens, unit, compareUnitKey);
-  return { ...state, queuedTokens, busyCount: taken === undefined ? state.busyCount : busyUnmark(state.busyCount, [taken.scope]) };
+  // reported under `unit`, which the micro-step that moves the token then issues under (Lean's `State.takeToken`)
+  return taken === undefined ? { ...state, queuedTokens } : {
+    ...state, queuedTokens, busyCount: busyUnmark(state.busyCount, [taken.scope]), idled: idleReport(state.idled, unit, [taken.scope]),
+  };
 }
 
 /** Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. */
@@ -53,8 +58,11 @@ export function park(state: State, waiting: Parked): State {
 export function unpark(state: State, consumed: readonly Parked[]): State {
   const taken = (waiting: Parked): boolean => consumed.some((entry) => parkedEquals(entry, waiting));
   const parked = state.slots.parked.filter((waiting) => !taken(waiting));
-  const busyCount = busyUnmark(state.busyCount, state.slots.parked.filter(taken).map((waiting) => waiting.scope));
-  return { ...state, slots: { ...state.slots, parked }, busyCount };
+  const unmarked = state.slots.parked.filter(taken).map((waiting) => waiting.scope);
+  return {
+    ...state, slots: { ...state.slots, parked }, busyCount: busyUnmark(state.busyCount, unmarked),
+    idled: idleReport(state.idled, issuerUnit(state), unmarked),
+  };
 }
 
 /** Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). */
@@ -64,6 +72,7 @@ export function putHeld(state: State, occurrence: Occurrence): State {
     ...state,
     slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope }) },
     busyCount: busyUnmark(busyMark(state.busyCount, [occurrence.scope]), replaced),
+    idled: idleReport(state.idled, issuerUnit(state), replaced),
   };
 }
 

@@ -168,13 +168,14 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // Nor the closure's unit-keyed families, the running micro-step's batches and the closure's issuer and issue table:
   // every committed state holds them empty, the issuer the seed's (`orderJournal`, DC4; `queueBatch`; `compact`, DC12),
   // and a unit key is never a wire value. Nor the busy index, which `busyScopes` derives (DC21), nor the running-context
-  // index, which the runs determine (DC29): decoding rebuilds both (`restoreIndexes`).
+  // index, which the runs determine (DC29): decoding rebuilds both (`restoreIndexes`). Nor the idle reports, unit-keyed
+  // and empty at commit (`orderJournal`).
   encodeState: (state) => {
     const {
       queuedTokens, queuedSignals, outboxes, transitions, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
-      ...committed
+      idled, ...committed
     } = state;
-    if (queuedTokens !== null || queuedSignals !== null || outboxes !== null || transitions !== null) {
+    if (queuedTokens !== null || queuedSignals !== null || outboxes !== null || transitions !== null || idled !== null) {
       throw new Error("a committed state holds a unit key");
     }
     if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
@@ -185,7 +186,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // The host decodes only what `encodeState` produced for this program.
   decodeState: (json): State => restoreIndexes({
     ...(fromWire(expandStrings(json)) as State), batchTokens: [], batchSignals: [], batchIntents: [], queuedTokens: null, queuedSignals: null,
-    outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null, busyCount: null,
+    outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null, busyCount: null, idled: null,
   }),
   scriptOf,
 };

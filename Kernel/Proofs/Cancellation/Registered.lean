@@ -110,7 +110,8 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
     ⟨ops.park s waiting holds.1 waits, side.park s waiting holds.1 waits holds.2⟩
   unpark s consumed holds :=
     ⟨ops.unpark s consumed holds.1, side.frame s _ (by
-      rw [Laws.State.unpark_eq]; exact .same (parked := fun _ kept => (List.mem_filter.mp kept).1)) holds.2⟩
+      rw [Laws.State.unpark_eq]; exact .same (parked := fun _ kept => (List.mem_filter.mp kept).1)
+        (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) holds.2⟩
   parked s waiting holds member := ops.parked s waiting holds.1 member
   begun s occurrence holds member begun := ops.begun s occurrence holds.1 member begun
   reparked := ops.reparked
@@ -587,7 +588,7 @@ theorem framing_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases 
   { phases, contract, body
     pipeline := fun b => Laws.Step.complete_keeps (contract b) (body b) (framedBy_pipelinePhases b pipeline)
       Proofs.State.stateFacts
-    queueBatch := fun s unit grouped => by constructor <;> rw [Laws.State.queueBatch_grouped_eq] }
+    queueBatch := fun s unit grouped => (by constructor <;> rw [Laws.State.queueBatch_grouped_eq]), queueIdle := fun _ _ _ _ held => idleReported_queueBatch held, formed := fun _ _ formed => formed }
 
 /-- The registered hooks and `Step`'s phases keep beside `WellFormed` the counters of the state a closure starts from
 (`Laws.State.CountersFrom`, DC12) and every occurrence keyed in its scope occurrence (`Proofs.Frame.Keyed`, DC26), for
@@ -694,7 +695,7 @@ theorem endsKept_closureAlongside (b : State) (program : Program) :
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   dequeue _ _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   unqueue _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  untoken _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
+  untoken _ _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   begin _ _ role sourceType formed stands admitted _ _ kept :=
     kept.step formed (Laws.Step.beginOccurrence_frame formed stands admitted role sourceType)
   cancel le _ id formed kept := kept.step formed (Laws.Step.cancelOccurrence_frame formed id)

@@ -666,10 +666,10 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
     have left := (beginsKept_phases T log unit).unqueue _ s queued ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).unqueue s queued holds.1 holds.2.2.1.1,
       fun apart => (holds.2.2.1.2 apart).unqueue queued⟩, (continued_stepAlongside _).unqueue s queued holds.1 holds.2.2.2⟩
-  untoken _ s queued holds :=
-    have left := (beginsKept_phases T log unit).untoken _ s queued ⟨holds.1, holds.2.1⟩
-    ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).untoken s queued holds.1 holds.2.2.1.1,
-      fun apart => (holds.2.2.1.2 apart).untoken queued⟩, (continued_stepAlongside _).untoken s queued holds.1 holds.2.2.2⟩
+  untoken _ s queued issuer holds :=
+    have left := (beginsKept_phases T log unit).untoken _ s queued issuer ⟨holds.1, holds.2.1⟩
+    ⟨left.1, left.2, ⟨(runsFramed_stepAlongside _).untoken s queued issuer holds.1 holds.2.2.1.1,
+      fun apart => (holds.2.2.1.2 apart).untoken queued⟩, (continued_stepAlongside _).untoken s queued issuer holds.1 holds.2.2.2⟩
   queueWrite _ s scope writes rule holds :=
     have left := (beginsKept_phases T log unit).queueWrite _ s scope writes rule ⟨holds.1, holds.2.1⟩
     ⟨left.1, left.2, (framedNumbered_frameAlongside _).signal holds.2.2 _⟩

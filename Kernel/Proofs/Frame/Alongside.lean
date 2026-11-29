@@ -110,6 +110,7 @@ structure Unmoved (s t : State) : Prop where
   flows : ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t), token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s)
   parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked
   placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s
+  idle : Laws.State.IdleStep s t
 
 /-- `Unmoved` stating only the fields a change moves: every other field holds by definition, so a field added to
 `Unmoved` is one edit here. -/
@@ -138,9 +139,9 @@ theorem Unmoved.same {s t : State} (scopes : t.scopes = s.scopes := by exact rfl
     (flows : ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t), token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s) := by exact fun _ held => held)
     (parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked := by exact fun _ held => held)
     (placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s :=
-      by exact fun _ held _ => held) : Unmoved s t :=
+      by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl) : Unmoved s t :=
   ⟨scopes, scopeOrdinals, occurrences, occurrenceOrdinals, itemOrdinals, table, nextCompletion, nextOrder, activations, journal, transitions, issuing, started, ended, instanceId, multiInstances, compensation, begins,
-    triggers, resumes, deferred, queuedSignals, queuedTokens, pending, instances, flows, parked, placings⟩
+    triggers, resumes, deferred, queuedSignals, queuedTokens, pending, instances, flows, parked, placings, idle⟩
 
 /-- What `Unmoved` keeps of the queued begins, in both queues. -/
 theorem Unmoved.allBegins {s t : State} (moved : Unmoved s t) :
@@ -421,7 +422,7 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
 theorem FrameAlongside.withdrawInside {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
     (kept : rel s) (scope : ScopeOccurrenceId) : rel (s.withdrawInside scope) := by
   rw [Laws.State.withdrawInside_eq]
-  exact side.frame s _ .same kept
+  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) kept
 
 /-- Withdrawing the items inside scope occurrences, one after another, moves nothing `rel` reads. -/
 theorem FrameAlongside.withdrawAll {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) :
@@ -436,7 +437,7 @@ theorem FrameAlongside.withdrawOccurrence {rel : State → Prop} {program : Prog
   rw [Laws.State.withdrawOccurrence_eq]
   refine side.withdrawAll _ _ (side.disarm _ id (Laws.State.closeOwnItems_wellFormed formed id) ?_)
   rw [Laws.State.closeOwnItems_eq]
-  exact side.frame s _ .same kept
+  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) kept
 
 /-- Cancelling an occurrence of a well-formed state withdraws its items (`FrameAlongside.withdrawOccurrence`), removes
 it (`FrameAlongside.removeOccurrence`, given what dropping a record that owns no scope occurrence keeps) and journals
@@ -468,7 +469,7 @@ structure BodyAlongside (program : Program) (rel : State → Prop) : Prop extend
   /-- The closure's next signal leaves the queue. -/
   unqueue : ∀ s unit, WellFormed program s → rel s → rel { s with queuedSignals := s.queuedSignals.erase unit }
   /-- The closure's next token leaves the queue. -/
-  untoken : ∀ s unit, WellFormed program s → rel s → rel (s.takeToken unit)
+  untoken : ∀ s unit, s.issuing = unit → WellFormed program s → rel s → rel (s.takeToken unit)
   /-- A begin of the request's role, fresh or taken off a queue that kept `rel` (`Laws.Step.BeginOrigin`). -/
   begin : ∀ s request role sourceType, WellFormed program s → Laws.Step.ScopeStands s request.scope →
     Laws.Step.Admitted s request → role = Step.roleOf program request →
@@ -502,14 +503,14 @@ variable {rel : State → Prop}
 theorem FrameAlongside.hold {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s) (held : Occurrence) :
     rel (s.hold held) := by
   rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
-  exact side.frame s _ .same kept
+  exact side.frame s _ (.same (idle := .unmark rfl rfl fun _ inside => inside)) kept
 
 /-- An open item is an issue and an added item. -/
 theorem FrameAlongside.openItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
     (fresh : Laws.State.IssuerFresh s) (kind : OpenKind) (occurrence : Occurrence) : rel (s.openItem kind occurrence) := by
   refine side.frame s _ ?_ kept
   rw [Laws.State.openItem_eq, Laws.State.putItem_eq]
-  exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl)
+  exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
 
 /-- A subscription is a reservation of a reservable element, an issue and an added item. -/
 theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongside program rel)
@@ -522,14 +523,14 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
     (occurs.reserve s element scope formed stands reservable anchored kept)
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope |>.issuer formed.issuer
-  exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl)
+  exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
 
 /-- Closing an item moves nothing `rel` reads. -/
 theorem FrameAlongside.closeItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
     (id : ItemKey) :
     rel (s.closeItem id) := by
   rw [Laws.State.closeItem_eq]
-  exact side.frame s _ .same kept
+  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) kept
 
 end Items
 

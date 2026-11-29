@@ -32,7 +32,7 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
   dequeue _ s signals holds fewer :=
     ⟨phases.dequeue _ _ signals holds.1 fewer, (side _).dequeue s signals holds.1 fewer holds.2⟩
   unqueue _ s unit holds := ⟨phases.unqueue _ _ unit holds.1, (side _).unqueue s unit holds.1 holds.2⟩
-  untoken _ s unit holds := ⟨phases.untoken _ _ unit holds.1, (side _).untoken s unit holds.1 holds.2⟩
+  untoken _ s unit issuer holds := ⟨phases.untoken _ _ unit issuer holds.1, (side _).untoken s unit issuer holds.1 holds.2⟩
   queueWrite _ _ scope writes rule holds :=
     ⟨phases.queueWrite _ _ scope writes rule holds.1, (side _).toFrameAlongside.signal holds.2 _⟩
   queueRemove _ _ scope names holds :=
@@ -165,7 +165,7 @@ theorem countersFrom_closure : ClosureAlongside program (Laws.State.CountersFrom
   { countersFrom_frame start program with
     dequeue := fun _ _ _ _ held => held.same rfl rfl rfl
     unqueue := fun _ _ _ held => held.same rfl rfl rfl
-    untoken := fun s unit _ held => by rw [Laws.State.takeToken_eq]; exact held.same rfl rfl rfl
+    untoken := fun s unit _ _ held => by rw [Laws.State.takeToken_eq]; exact held.same rfl rfl rfl
     begin := fun s request role sourceType formed _ _ _ _ held => by
       have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
       rcases begins.itemMap.2 with same | ⟨_, _, _, erased⟩
@@ -271,7 +271,7 @@ theorem issuerOf_body : BodyAlongside program (IssuerOf b) :=
   { issuerOf_frame b program with
     dequeue := fun _ _ _ _ held => held
     unqueue := fun _ _ _ held => held
-    untoken := fun s unit _ held => by rw [Laws.State.takeToken_eq]; exact held
+    untoken := fun s unit _ _ held => by rw [Laws.State.takeToken_eq]; exact held
     begin := fun s request role sourceType _ _ _ _ _ held =>
       have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
       held.kept ⟨begins.transitions, begins.issuing⟩
@@ -352,7 +352,7 @@ theorem queuedFrom_body : BodyAlongside program (QueuedFrom b) :=
   { queuedFrom_frame b program with
     dequeue := fun _ _ _ _ held => held
     unqueue := fun _ _ _ held => held
-    untoken := fun s unit _ held => by
+    untoken := fun s unit _ _ held => by
       rw [Laws.State.takeToken_eq]
       exact fun key inside => held key (Std.ExtTreeMap.mem_of_mem_erase inside)
     begin := fun s request role sourceType _ _ _ _ _ held =>
@@ -379,25 +379,190 @@ theorem queuedFrom_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForme
     rw [Laws.State.recordEnd_eq]
     exact holds.2⟩
 
+/-! ### The idle scope occurrences a body starts from (DC21, DC29)
+
+A body and the hooks its conclusion runs hold idle no scope occurrence other than the root that the state the body
+started from did not, entry for entry, unless they report it under the issuer (`Laws.State.IdleReported`): every
+writer of the busy index reports what it unmarks, and an entered scope occurrence is reported as it enters. -/
+
+open Kernel.Laws.State (IdleReported IdleStep)
+
+/-- A begin keeps the scope occurrences and the issuer, and reports what it unmarks (`IdleStep`). -/
+theorem beginOccurrence_idle (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
+    (state.beginOccurrence request role sourceType).1.scopes = state.scopes ∧
+      (state.beginOccurrence request role sourceType).1.issuing = state.issuing ∧
+      IdleStep state (state.beginOccurrence request role sourceType).1 := by
+  obtain ⟨base, issued, placed⟩ := Laws.State.beginOccurrence_placed state request role sourceType
+  obtain ⟨issueNext, draft, based, made⟩ := placed
+  rw [made]
+  rcases based with rfl | ⟨id, rfl⟩
+  · exact ⟨rfl, rfl, .unmark rfl rfl fun _ inside => inside⟩
+  · exact ⟨rfl, rfl, (Laws.State.IdleStep.unmark (marked := []) rfl rfl fun _ inside => inside).trans
+      (.unmark rfl rfl fun _ inside => inside) rfl⟩
+
+/-- A start of a reservation keeps the scope occurrences and the issuer, and reports what it unmarks. -/
+theorem startReserved_idle (state : State) (occurrence : Occurrence) (sourceType : String) :
+    (state.startReserved occurrence sourceType).1.scopes = state.scopes ∧
+      (state.startReserved occurrence sourceType).1.issuing = state.issuing ∧
+      IdleStep state (state.startReserved occurrence sourceType).1 := by
+  cases begun : occurrence.begun
+  · obtain ⟨draft, made⟩ := Laws.State.startReserved_placed state occurrence sourceType begun
+    rw [made]
+    exact ⟨rfl, rfl, .unmark rfl rfl fun _ inside => inside⟩
+  · rw [Laws.State.startReserved_begun state sourceType begun]
+    exact ⟨rfl, rfl, .same rfl rfl⟩
+
+/-- `State.queueBatch` reports under the issuer every token it replaces. -/
+theorem idleReported_queueBatch {b s : State} {unit : UnitKey} {grouped : Nat → Option UnitKey}
+    (held : Laws.State.IdleReported b s) : Laws.State.IdleReported b (s.queueBatch unit grouped) := by
+  rw [Laws.State.queueBatch_grouped_eq]
+  exact held.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
+
+variable {b} in
+theorem idleReported_clear {s : State} (le : Issue → Issue → Bool) (held : IdleReported b s) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) : IdleReported b (s.clearInside le scope keep) :=
+  held.step (Laws.State.clearInside_issuing s scope keep)
+    (.unmark (marked := []) (by rw [Laws.State.clearInside_busyCount]; rfl)
+      (by rw [Laws.State.clearInside_idled, Laws.State.clearInside_issuing]) fun _ inside => inside)
+    fun entry member _ => .inl ((Laws.State.clearInside_mem_scopes s scope keep entry).mp member).1
+
+variable {b} in
+theorem idleReported_leave {s : State} (le : Issue → Issue → Bool) (held : IdleReported b s) (scope : ScopeOccurrenceId) :
+    IdleReported b (s.leaveScope le scope) :=
+  (idleReported_clear le held scope []).step
+    (by rw [Laws.State.leaveScope_issuing, Laws.State.clearInside_issuing])
+    (.unmark (marked := []) (by rw [Laws.State.leaveScope_busyCount]; rfl)
+      (by rw [Laws.State.leaveScope_idled, Laws.State.leaveScope_issuing]) fun _ inside => inside)
+    fun entry member _ => .inl (by rw [Laws.State.leaveScope_scopes] at member; exact (List.mem_filter.mp member).1)
+
+variable {b} in
+theorem idleReported_withoutRecord {t : State} (id : OccurrenceId) (held : IdleReported b t) :
+    IdleReported b (State.withoutRecord t id) := by
+  rw [Laws.State.withoutRecord_eq]
+  exact held.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
+
+variable {b} in
+theorem idleReported_entered {s t : State} {id : ScopeOccurrenceId} {entry : ScopeOccurrence} (held : IdleReported b s)
+    {marked unmarked : List ScopeOccurrenceId} (scopes : t.scopeMap = s.scopeMap.insert id entry)
+    (issuing : t.issuing = s.issuing) (count : t.busyCount = busyUnmark (busyMark s.busyCount marked) unmarked)
+    (idled : t.idled = idleReport s.idled s.issuing (entry.id :: unmarked)) : IdleReported b t :=
+  held.step issuing (.unmark count (by rw [idled, issuing]) fun _ inside => List.mem_cons_of_mem _ inside)
+    fun other member root => by
+      rw [Laws.State.scopes_eq, scopes] at member
+      rcases Laws.State.mem_scopeList_insert_sub member with rfl | old
+      · exact .inr (by rw [idled, Laws.State.mem_idleReport, issuing]; exact .inr ⟨rfl, List.mem_cons_self .., root⟩)
+      · exact .inl (by rw [Laws.State.scopes_eq]; exact old)
+
+theorem idleReported_frame : FrameAlongside program (IdleReported b) where
+  frame _ _ moved held := held.kept moved.scopes moved.issuing moved.idle
+  emit _ _ _ _ _ _ held := by
+    rw [Laws.State.emit_eq]
+    exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) rfl rfl fun _ none => none)
+  complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  park _ _ _ _ held := by
+    rw [Laws.State.park_eq]
+    exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) rfl rfl fun _ none => none)
+  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  takeCompletion _ held := by rw [Laws.State.takeCompletion_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  enterScope s element parent locals owner _ _ _ held := by
+    rw [Laws.State.enterScope_eq]
+    dsimp only
+    exact idleReported_entered held rfl rfl rfl rfl
+  reserve s element scope _ _ _ _ held :=
+    have kept := Laws.State.reserve_reserves s element scope
+    held.kept kept.scopes kept.issuing (.same kept.busyCount kept.idled)
+  leaveScope le _ scope _ _ _ held := idleReported_leave le held scope
+  clearInside le _ scope keep _ _ _ held := idleReported_clear le held scope keep
+  disarm s host _ held := by
+    rw [Laws.State.disarm_eq]
+    exact held.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
+  setVariable s target name value _ held :=
+    have same := Laws.State.setVariable_same s target name value
+    held.kept same.scopes same.issuing (.same same.busyCount same.idled)
+  removeVariable s target name _ held :=
+    have same := Laws.State.removeVariable_same s target name
+    held.kept same.scopes same.issuing (.same same.busyCount same.idled)
+
+theorem idleReported_stores : StoresAlongside program (IdleReported b) :=
+  { idleReported_frame b program with storeRuns := fun _ _ _ _ _ _ held => held.kept rfl rfl (.same rfl rfl) }
+
+theorem idleReported_alongside : Alongside program (IdleReported b) :=
+  { idleReported_frame b program with
+    instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+    defer := fun _ _ _ _ held => by
+      rw [Laws.State.deferBegins_eq]
+      exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) rfl rfl fun _ none => none)
+    leaveInstance := fun le _ _ scope _ _ _ _ held => idleReported_leave le held scope
+    runs := fun _ _ _ _ held => held.kept rfl rfl (.same rfl rfl) }
+
+theorem idleReported_occurs : OccursAlongside program (IdleReported b) where
+  reserve s element scope _ _ _ _ held :=
+    have kept := Laws.State.reserve_reserves s element scope
+    held.kept kept.scopes kept.issuing (.same kept.busyCount kept.idled)
+  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
+  enterCalled _ _ _ _ _ _ _ _ _ _ held := by
+    rw [Laws.State.enterCalled_eq _ _ _ _ _]
+    dsimp only
+    exact idleReported_entered held rfl rfl rfl rfl
+
+theorem idleReported_body : BodyAlongside program (IdleReported b) :=
+  { idleReported_frame b program with
+    dequeue := fun _ _ _ _ held => held.kept rfl rfl (.same rfl rfl)
+    unqueue := fun _ _ _ held => held.kept rfl rfl (.same rfl rfl)
+    untoken := fun s unit issuer _ held => by
+      rw [Laws.State.takeToken_eq]
+      exact held.kept rfl rfl (.unmark (marked := []) rfl (by rw [issuer]) fun _ inside => inside)
+    begin := fun s request role sourceType _ _ _ _ _ held =>
+      have kept := beginOccurrence_idle s request role sourceType
+      held.kept kept.1 kept.2.1 kept.2.2
+    cancel := fun le s id formed held => (idleReported_frame b program).cancelOccurrence le
+      (fun t id _ kept => idleReported_withoutRecord id kept)
+      (fun _ _ _ kept => kept.kept rfl rfl (.same rfl rfl)) formed held }
+
+/-- The completion pipeline keeps `WellFormed` and the idle scope occurrences of `b` beside it. -/
+theorem idleReported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
+    Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ IdleReported b s where
+  startReserved _ s occurrence sourceType holds member unnamed := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+    have kept := startReserved_idle s occurrence sourceType
+    have started := holds.2.kept kept.1 kept.2.1 kept.2.2
+    rw [Laws.State.closeOwnItems_eq]
+    exact started.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
+  removeOccurrence _ le s occurrence holds member free :=
+    have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
+    ⟨⟨removed.1, (idleReported_frame b _).removeOccurrence le
+      (fun t id _ kept => idleReported_withoutRecord id kept) holds.1 holds.2⟩, removed.2⟩
+  recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
+    rw [Laws.State.recordEnd_eq]
+    exact holds.2.kept rfl rfl (.same rfl rfl)⟩
+
 /-- What `Laws.Step.Framed` keeps beside the base invariant from the state a body started from: its issuer
-(`IssuerOf`) and the keys it may queue tokens under (`QueuedFrom`). -/
-abbrev FramedBy (s : State) : Prop := IssuerOf b s ∧ QueuedFrom b s
+(`IssuerOf`), the keys it may queue tokens under (`QueuedFrom`) and the idle scope occurrences it reports
+(`IdleReported`). -/
+abbrev FramedBy (s : State) : Prop := IssuerOf b s ∧ QueuedFrom b s ∧ IdleReported b s
 
 theorem framedBy_alongside : Alongside program (FramedBy b) :=
-  alongside_both (issuerOf_alongside b program) (queuedFrom_alongside b program)
+  alongside_both (issuerOf_alongside b program) (alongside_both (queuedFrom_alongside b program) (idleReported_alongside b program))
 
 theorem framedBy_stores : StoresAlongside program (FramedBy b) :=
-  storesAlongside_both (issuerOf_stores b program) (queuedFrom_stores b program)
+  storesAlongside_both (issuerOf_stores b program) (storesAlongside_both (queuedFrom_stores b program) (idleReported_stores b program))
 
 theorem framedBy_occurs : OccursAlongside program (FramedBy b) :=
-  occursAlongside_both (issuerOf_occurs b program) (queuedFrom_occurs b program)
+  occursAlongside_both (issuerOf_occurs b program) (occursAlongside_both (queuedFrom_occurs b program) (idleReported_occurs b program))
 
 theorem framedBy_body : BodyAlongside program (FramedBy b) :=
-  bodyAlongside_both (issuerOf_body b program) (queuedFrom_body b program)
+  bodyAlongside_both (issuerOf_body b program) (bodyAlongside_both (queuedFrom_body b program) (idleReported_body b program))
 
 theorem framedBy_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ FramedBy b s :=
-  pipelinePhases_both (issuerOf_pipelinePhases b pipeline) (queuedFrom_pipelinePhases b pipeline)
+  pipelinePhases_both (issuerOf_pipelinePhases b pipeline)
+    (pipelinePhases_both (queuedFrom_pipelinePhases b pipeline) (idleReported_pipelinePhases b pipeline))
 
 end Framed
 

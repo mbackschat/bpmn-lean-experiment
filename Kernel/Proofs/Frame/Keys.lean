@@ -110,7 +110,7 @@ theorem keyed_closure : ClosureAlongside program Keyed :=
   { keyed_frame program with
     dequeue := fun _ _ _ _ held => held
     unqueue := fun _ _ _ held => held
-    untoken := fun s unit _ held => by rw [Laws.State.takeToken_eq]; exact held
+    untoken := fun s unit _ _ held => by rw [Laws.State.takeToken_eq]; exact held
     begin := fun _ request role sourceType _ _ _ _ _ held => keyed_begin held request role sourceType
     cancel := fun le _ id formed held => keyed_cancel program formed held id
     journal := fun _ _ _ _ held _ _ _ => held

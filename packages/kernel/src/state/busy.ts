@@ -4,7 +4,9 @@
  */
 import { type OrderedMap, orderedErase, orderedGet, orderedInsert } from "./map.js";
 import { type OpenItem } from "./items.js";
-import { compareScopeOccurrenceId, type Occurrence, type ScopeOccurrenceId } from "./occurrence.js";
+import {
+  compareScopeOccurrenceId, compareUnitKey, type Occurrence, rootScope, type ScopeOccurrenceId, type UnitKey,
+} from "./occurrence.js";
 
 /** Lean's `busyMark`: `count` with one more busy mark on each of `scopes`, repeats counted. */
 export function busyMark(count: OrderedMap<ScopeOccurrenceId, number>, scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, number> {
@@ -18,6 +20,22 @@ export function busyUnmark(count: OrderedMap<ScopeOccurrenceId, number>, scopes:
     const n = orderedGet(current, scope, compareScopeOccurrenceId) ?? 0;
     return n <= 1 ? orderedErase(current, scope, compareScopeOccurrenceId) : orderedInsert(current, scope, n - 1, compareScopeOccurrenceId);
   }, count);
+}
+
+/**
+ * Lean's `idleReport` (`State.idled`): `reports` with `scopes` other than the root reported under `issuer`, keyed by the
+ * issuer so two units' reports land alike in either order. The root is never indexed, and a closure that moves tokens
+ * in the root unmarks it at almost every writer (Lean's `idleReport` records the cost).
+ */
+export function idleReport(
+  reports: OrderedMap<UnitKey, OrderedMap<ScopeOccurrenceId, true>>, issuer: UnitKey, scopes: readonly ScopeOccurrenceId[],
+): OrderedMap<UnitKey, OrderedMap<ScopeOccurrenceId, true>> {
+  let set: OrderedMap<ScopeOccurrenceId, true> | undefined;
+  for (const scope of scopes) {
+    if (scope === rootScope) continue;
+    set = orderedInsert(set ?? orderedGet(reports, issuer, compareUnitKey) ?? null, scope, true, compareScopeOccurrenceId);
+  }
+  return set === undefined ? reports : orderedInsert(reports, issuer, set, compareUnitKey);
 }
 
 /** Lean's `OpenItem.busy`: the scope occurrence an open item keeps busy, none for a passive one. */

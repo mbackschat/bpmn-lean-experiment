@@ -500,4 +500,200 @@ theorem busyUnmark_perm (count : TreeMap ScopeOccurrenceId Nat compare) {first s
     (same : first.Perm second) : busyUnmark count first = busyUnmark count second :=
   Std.ExtTreeMap.ext_getElem? fun x => by rw [busyUnmark_getElem?, busyUnmark_getElem?, same.count_eq]
 
+/-! ### The idle reports -/
+
+theorem mem_foldl_insertUnit : ∀ (scopes : List ScopeOccurrenceId) (set : TreeMap ScopeOccurrenceId Unit compare)
+    (x : ScopeOccurrenceId), x ∈ scopes.foldl (fun set scope => set.insert scope ()) set ↔ x ∈ set ∨ x ∈ scopes
+  | [], _, _ => by simp
+  | y :: rest, set, x => by
+    rw [List.foldl_cons, mem_foldl_insertUnit rest, Std.ExtTreeMap.mem_insert, List.mem_cons]
+    constructor
+    · rintro ((same | old) | later)
+      · exact .inr (.inl (Std.LawfulEqCmp.eq_of_compare same).symm)
+      · exact .inl old
+      · exact .inr (.inr later)
+    · rintro (old | rfl | later)
+      · exact .inl (.inr old)
+      · exact .inl (.inl Std.ReflCmp.compare_self)
+      · exact .inr later
+
+/-- The reports under `count` after `idleInsert`: those before and, under the count it reports at, `scopes`. -/
+theorem idleInsert_getElem? (reports : IdleReports) (at_ : UnitKey) (scopes : List ScopeOccurrenceId) (count : UnitKey) :
+    (idleInsert reports at_ scopes)[count]? = if scopes ≠ [] ∧ count = at_ then
+      some (scopes.foldl (fun set scope => set.insert scope ()) (reports.getD at_ ∅)) else reports[count]? := by
+  unfold idleInsert
+  cases scopes with
+  | nil => simp
+  | cons y rest =>
+    simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte, ne_eq, reduceCtorEq, not_false_eq_true, true_and,
+      Std.ExtTreeMap.getElem?_insert]
+    by_cases same : count = at_
+    · subst same; simp
+    · have apart : ¬ compare at_ count = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h).symm
+      simp [apart, same]
+
+theorem mem_idleInsert {reports : IdleReports} {at_ : UnitKey} {scopes : List ScopeOccurrenceId} {count : UnitKey}
+    {x : ScopeOccurrenceId} :
+    x ∈ (idleInsert reports at_ scopes).getD count ∅ ↔ x ∈ reports.getD count ∅ ∨ count = at_ ∧ x ∈ scopes := by
+  rw [Std.ExtTreeMap.getD_eq_getD_getElem?, idleInsert_getElem?]
+  split
+  · next holds =>
+    obtain ⟨_, rfl⟩ := holds
+    simp [mem_foldl_insertUnit]
+  · next fails =>
+    rw [← Std.ExtTreeMap.getD_eq_getD_getElem?]
+    constructor
+    · exact .inl
+    · rintro (old | ⟨rfl, member⟩)
+      · exact old
+      · exact absurd ⟨List.ne_nil_of_mem member, rfl⟩ fails
+
+/-- Two report maps agree when they hold one set under each count, an empty one and none alike. -/
+theorem idleReports_ext {a b : IdleReports} (keys : ∀ count, count ∈ a ↔ count ∈ b)
+    (members : ∀ count x, x ∈ a.getD count ∅ ↔ x ∈ b.getD count ∅) : a = b :=
+  Std.ExtTreeMap.ext_getElem? fun count => by
+    by_cases inA : count ∈ a
+    · obtain ⟨sa, hsa⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mpr inA)
+      obtain ⟨sb, hsb⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mpr ((keys count).mp inA))
+      rw [hsa, hsb]
+      congr 1
+      refine Std.ExtTreeMap.ext_mem_unit fun x => ?_
+      have := members count x
+      rwa [Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.getD_eq_getD_getElem?, hsa, hsb] at this
+    · have inB : count ∉ b := fun h => inA ((keys count).mpr h)
+      rw [Std.ExtTreeMap.getElem?_eq_none inA, Std.ExtTreeMap.getElem?_eq_none inB]
+
+theorem mem_keys_idleInsert {reports : IdleReports} {at_ : UnitKey} {scopes : List ScopeOccurrenceId} {count : UnitKey} :
+    count ∈ idleInsert reports at_ scopes ↔ count ∈ reports ∨ scopes ≠ [] ∧ count = at_ := by
+  rw [← Std.ExtTreeMap.isSome_getElem?_iff_mem, ← Std.ExtTreeMap.isSome_getElem?_iff_mem, idleInsert_getElem?]
+  by_cases nonempty : scopes ≠ [] <;> by_cases same : count = at_ <;> simp [nonempty, same]
+
+/-- Reports commute, and two at one count are one report of both. -/
+theorem idleInsert_comm (reports : IdleReports) (a b : UnitKey) (first second : List ScopeOccurrenceId) :
+    idleInsert (idleInsert reports a first) b second = idleInsert (idleInsert reports b second) a first :=
+  idleReports_ext (fun _ => by simp only [mem_keys_idleInsert]; grind) fun _ _ => by simp only [mem_idleInsert]; grind
+
+theorem idleInsert_append (reports : IdleReports) (at_ : UnitKey) (first second : List ScopeOccurrenceId) :
+    idleInsert (idleInsert reports at_ first) at_ second = idleInsert reports at_ (first ++ second) :=
+  idleReports_ext (fun _ => by
+      simp only [mem_keys_idleInsert, ne_eq, List.append_eq_nil_iff]
+      grind) fun _ _ => by simp only [mem_idleInsert, List.mem_append]; grind
+
+theorem idleInsert_perm (reports : IdleReports) (at_ : UnitKey) {first second : List ScopeOccurrenceId}
+    (same : first.Perm second) : idleInsert reports at_ first = idleInsert reports at_ second :=
+  have empty : (first = []) ↔ (second = []) := by
+    rw [← List.length_eq_zero_iff, ← List.length_eq_zero_iff (l := second), same.length_eq]
+  idleReports_ext (fun _ => by simp only [mem_keys_idleInsert, ne_eq, empty])
+    fun _ _ => by simp only [mem_idleInsert, same.mem_iff]
+
+@[simp] theorem idleInsert_nil (reports : IdleReports) (at_ : UnitKey) : idleInsert reports at_ [] = reports := rfl
+
+theorem root_eq : State.root = ScopeOccurrenceId.ofSegments [] := rfl
+
+theorem mem_idleReport {reports : IdleReports} {at_ : UnitKey} {scopes : List ScopeOccurrenceId} {count : UnitKey}
+    {x : ScopeOccurrenceId} :
+    x ∈ (idleReport reports at_ scopes).getD count ∅ ↔
+      x ∈ reports.getD count ∅ ∨ count = at_ ∧ x ∈ scopes ∧ x ≠ State.root := by
+  rw [idleReport, mem_idleInsert, List.mem_filter, bne_iff_ne, ← root_eq]
+
+theorem idleReport_comm (reports : IdleReports) (a b : UnitKey) (first second : List ScopeOccurrenceId) :
+    idleReport (idleReport reports a first) b second = idleReport (idleReport reports b second) a first :=
+  idleInsert_comm ..
+
+theorem idleReport_append (reports : IdleReports) (at_ : UnitKey) (first second : List ScopeOccurrenceId) :
+    idleReport (idleReport reports at_ first) at_ second = idleReport reports at_ (first ++ second) := by
+  rw [idleReport, idleReport, idleReport, idleInsert_append, List.filter_append]
+
+theorem idleReport_perm (reports : IdleReports) (at_ : UnitKey) {first second : List ScopeOccurrenceId}
+    (same : first.Perm second) : idleReport reports at_ first = idleReport reports at_ second :=
+  idleInsert_perm reports at_ (same.filter _)
+
+@[simp] theorem idleReport_nil (reports : IdleReports) (at_ : UnitKey) : idleReport reports at_ [] = reports := rfl
+
+/-- What a micro-step's body and the hooks its conclusion run keep of the idle scope occurrences of the state `b` the
+body started from (DC21, DC29): the issuer, every report, and every scope occurrence other than the root that `s` holds
+idle is one `b` held idle, entry for entry, or `s` reports it under the issuer. The closure's idle index reads it
+(`Laws.Step.IdleIndexed`). -/
+def IdleReported (b s : State) : Prop :=
+  s.issuing = b.issuing ∧ (∀ issuer x, x ∈ b.idled.getD issuer ∅ → x ∈ s.idled.getD issuer ∅) ∧
+    ∀ entry ∈ s.scopes, entry.id ≠ State.root → s.idle entry.id = true →
+      (entry ∈ b.scopes ∧ b.idle entry.id = true) ∨ entry.id ∈ s.idled.getD b.issuing ∅
+
+theorem busyUnmark_idle {count : TreeMap ScopeOccurrenceId Nat compare} {marked unmarked : List ScopeOccurrenceId}
+    {x : ScopeOccurrenceId} (idle : (busyUnmark (busyMark count marked) unmarked).getD x 0 = 0) :
+    count.getD x 0 = 0 ∨ x ∈ unmarked := by
+  by_cases inside : x ∈ unmarked
+  · exact .inr inside
+  · left
+    rw [Std.ExtTreeMap.getD_eq_getD_getElem?, busyUnmark_getElem?, ite_eq_left (List.count_eq_zero.mpr inside),
+      ← Std.ExtTreeMap.getD_eq_getD_getElem?, busyMark_getD] at idle
+    omega
+
+/-- What a writer of the busy index keeps of idleness from `s` to `t`: every report of `s`, and every scope occurrence
+`t` holds idle `s` held idle or `t` reports under its issuer. -/
+def IdleStep (s t : State) : Prop :=
+  (∀ issuer x, x ∈ s.idled.getD issuer ∅ → x ∈ t.idled.getD issuer ∅) ∧
+    ∀ x, x ≠ State.root → t.idle x = true → s.idle x = true ∨ x ∈ t.idled.getD t.issuing ∅
+
+theorem IdleStep.same {s t : State} (count : t.busyCount = s.busyCount) (idled : t.idled = s.idled) : IdleStep s t :=
+  ⟨fun _ _ inside => idled ▸ inside, fun x _ idle => .inl (by unfold State.idle at idle ⊢; rw [count] at idle; exact idle)⟩
+
+/-- A writer that marks `marked`, unmarks `unmarked` and reports `reported` under its issuer, which holds every scope
+occurrence it unmarks, keeps `IdleStep`. -/
+theorem IdleStep.unmark {s t : State} {marked unmarked reported : List ScopeOccurrenceId}
+    (count : t.busyCount = busyUnmark (busyMark s.busyCount marked) unmarked)
+    (idled : t.idled = idleReport s.idled t.issuing reported) (covers : ∀ x ∈ unmarked, x ∈ reported) : IdleStep s t := by
+  refine ⟨fun u x inside => ?_, fun x root idle => ?_⟩
+  · rw [idled, mem_idleReport]
+    exact .inl inside
+  · unfold State.idle at idle ⊢
+    rw [count, beq_iff_eq] at idle
+    rcases busyUnmark_idle idle with zero | unmarked
+    · exact .inl (by rw [zero]; rfl)
+    · exact .inr (by rw [idled, mem_idleReport]; exact .inr ⟨rfl, covers _ unmarked, root⟩)
+
+theorem IdleStep.trans {s t u : State} (first : IdleStep s t) (second : IdleStep t u) (issuing : u.issuing = t.issuing) :
+    IdleStep s u :=
+  ⟨fun _ x inside => second.1 _ x (first.1 _ x inside), fun x root idle => by
+    rcases second.2 x root idle with idleT | reported
+    · rcases first.2 x root idleT with idleS | reportedT
+      · exact .inl idleS
+      · exact .inr (second.1 _ x (issuing ▸ reportedT))
+    · exact .inr reported⟩
+
+/-- A writer that keeps the issuer and `IdleStep`, and whose scope occurrences are old ones or reported under the
+issuer, keeps `IdleReported`. -/
+theorem IdleReported.step {b s t : State} (held : IdleReported b s) (issuing : t.issuing = s.issuing) (step : IdleStep s t)
+    (scopes : ∀ entry ∈ t.scopes, entry.id ≠ State.root → entry ∈ s.scopes ∨ entry.id ∈ t.idled.getD t.issuing ∅) :
+    IdleReported b t := by
+  obtain ⟨issuer, grows, local_⟩ := held
+  have toB : t.issuing = b.issuing := issuing.trans issuer
+  refine ⟨toB, fun u x inside => step.1 u x (grows u x inside), fun entry member root idle => ?_⟩
+  rcases scopes entry member root with old | new
+  · rcases step.2 _ root idle with idleBefore | new
+    · rcases local_ entry old root idleBefore with kept | reportedBefore
+      · exact .inl kept
+      · exact .inr (step.1 _ _ reportedBefore)
+    · exact .inr (toB ▸ new)
+  · exact .inr (toB ▸ new)
+
+theorem IdleReported.refl (b : State) : IdleReported b b :=
+  ⟨rfl, fun _ _ inside => inside, fun _ member _ idle => .inl ⟨member, idle⟩⟩
+
+/-- `IdleReported` composes: what `s` reports is reported in `t`, under the one issuer. -/
+theorem IdleReported.trans {b s t : State} (first : IdleReported b s) (second : IdleReported s t) : IdleReported b t := by
+  obtain ⟨issuer, grows, local_⟩ := first
+  obtain ⟨issuer', grows', local'⟩ := second
+  refine ⟨issuer'.trans issuer, fun u x inside => grows' u x (grows u x inside), fun entry member root idle => ?_⟩
+  rcases local' entry member root idle with ⟨old, idleS⟩ | reported
+  · rcases local_ entry old root idleS with kept | reportedS
+    · exact .inl kept
+    · exact .inr (grows' _ _ reportedS)
+  · exact .inr (issuer ▸ reported)
+
+/-- A writer that keeps the scope occurrences, the issuer and `IdleStep` keeps `IdleReported`. -/
+theorem IdleReported.kept {b s t : State} (held : IdleReported b s) (scopes : t.scopes = s.scopes)
+    (issuing : t.issuing = s.issuing) (step : IdleStep s t) : IdleReported b t :=
+  held.step issuing step fun _ member _ => .inl (scopes ▸ member)
+
 end Kernel.Laws.State

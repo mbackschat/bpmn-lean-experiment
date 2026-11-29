@@ -377,7 +377,8 @@ structure Between (s : State) : Prop where
 /-- `base` of a state with the transitions and the issuer of `b`, queuing no token `b` does not: what a micro-step's
 body and the hooks its conclusion runs keep of the state the body started from. -/
 abbrev Framed (base : Program → State → Prop) (b : State) (program : Program) (s : State) : Prop :=
-  base program s ∧ (s.transitions = b.transitions ∧ s.issuing = b.issuing) ∧ Laws.State.QueuedFrom b s
+  base program s ∧ (s.transitions = b.transitions ∧ s.issuing = b.issuing) ∧ Laws.State.QueuedFrom b s ∧
+    Laws.State.IdleReported b s
 
 /-- What the hooks and phases keep of `base` and, beside it, of the transitions and the issuer a body starts from, for
 every start; and that `State.queueBatch` moves neither (`Laws.State.queueBatch_grouped_eq`, which this module cannot read). -/
@@ -388,6 +389,11 @@ structure Framing (hooks : Hooks) (base : Program → State → Prop) : Prop whe
   pipeline : ∀ b, PipelineKeeps hooks (Framed base b)
   queueBatch : ∀ (s : State) unit grouped, (s.queueBatch unit grouped).transitions = s.transitions ∧
     (s.queueBatch unit grouped).issuing = s.issuing
+  /-- `State.queueBatch` reports what it unmarks under the issuer. -/
+  queueIdle : ∀ (b s : State) unit grouped, Laws.State.IdleReported b s →
+    Laws.State.IdleReported b (s.queueBatch unit grouped)
+  /-- `base` holds the state well-formed, whose fresh positions the idle index ranks by (`Laws.Step.IdleIndexed`). -/
+  formed : ∀ program s, base program s → Laws.State.WellFormed program s
 
 /-- Journalling a unit other than `other` adds no transition of `other`. -/
 theorem contains_insert_ne {m : TreeMap UnitKey Transition compare} {unit other : UnitKey} {transition : Transition}
@@ -421,7 +427,7 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
     _ _ _ journalled notifying) writing
   have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
-    (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside⟩ : Framed base
+    (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _⟩ : Framed base
       { state with transitions := state.transitions.insert unit transition, draft := {}, writes := [] } ctx.program
       { state with transitions := state.transitions.insert unit transition, draft := {}, writes := [] }) notifying) writing
   have queued := phases.queueBatch _ _ unit grouped groups kept
@@ -475,7 +481,7 @@ theorem microStep_carries (contract : HookContract hooks inv) (phases : ClosureP
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
     ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
-      fun _ inside => inside⟩
+      fun _ inside => inside, .refl _⟩
   obtain ⟨mid, ⟨kept, framedMid⟩, concluded⟩ := microStep_concludes phases.toBodyPhases pipeline (framing.body _)
     (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,
       byBody _ (framing.contract _) (framing.body _) framed next ran⟩) ran
@@ -560,8 +566,8 @@ theorem closureStep_concludes {side : Program → State → Prop} (contract : Ho
         { (state.takeToken unit) with issuing := unit, issueNext := 0 } :=
       ⟨quiet, unit, log, (nextToken_mem next).2, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq]⟩
     exact moveToken_concludes (ctx := unitCtx ctx log) contract phases pipeline sideContract sidePhases sidePipeline facts
-      (Laws.State.takeToken_issuing state unit unit 0 ▸ phases.untoken _ _ _ holds)
-      (Laws.State.takeToken_issuing state unit unit 0 ▸ sidePhases.untoken _ _ _ sideHolds)
+      (Laws.State.takeToken_issuing state unit unit 0 ▸ phases.untoken _ _ _ rfl holds)
+      (Laws.State.takeToken_issuing state unit unit 0 ▸ sidePhases.untoken _ _ _ rfl sideHolds)
       (fun request same => phases.admittedToken _ _ _ _ holds (same ▸ taken)) _ holds sideHolds taken ran
   | idle _ _ _ idle _ ran =>
     have member := idleScope_mem idle
@@ -597,7 +603,7 @@ theorem closureStep_carries (contract : HookContract hooks inv) (phases : Closur
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
     ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
-      fun _ inside => inside⟩
+      fun _ inside => inside, .refl _⟩
   obtain ⟨mid, _, _, ⟨_, ⟨kept, framedMid⟩, concluded⟩⟩ := closureStep_concludes contract phases.toBodyPhases pipeline
     (framing.contract _) (framing.body _) (framing.pipeline _) facts
     (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step

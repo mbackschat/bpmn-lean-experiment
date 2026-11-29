@@ -19,7 +19,8 @@ open Kernel
 theorem takeToken_eq (state : State) (unit : UnitKey) :
     state.takeToken unit = { state with
       queuedTokens := state.queuedTokens.erase unit
-      busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope)) } := by
+      busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope))
+      idled := idleReport state.idled unit ((state.queuedTokens[unit]?).toList.map (·.busyScope)) } := by
   simp only [State.takeToken]
 
 /-- Taking a token off the queue commutes with setting the issuer. -/
@@ -42,14 +43,16 @@ theorem unpark_eq (state : State) (consumed : List Parked) :
     state.unpark consumed =
       { state with
         slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) }
-        busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.scope)) } := by
+        busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.scope))
+        idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.scope)) } := by
   unfold State.unpark; rfl
 
 theorem putHeld_eq (state : State) (occurrence : Occurrence) :
     state.putHeld occurrence =
       { state with
         slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
-        busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList } := by
+        busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList
+        idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList } := by
   unfold State.putHeld; rfl
 
 theorem retain_eq (state : State) (retained : List Compensable) :

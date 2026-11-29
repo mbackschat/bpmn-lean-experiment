@@ -29,7 +29,9 @@ theorem disarm_eq (s : State) (host : OccurrenceId) : s.disarm host = { s with
       occurrence.begun || !((itemList s.openItems).filter (·.attachedTo == some host)).any (·.id.occurrence == occurrence.id)
     itemOrdinals := s.itemOrdinals.filter fun id _ => !s.occurrences.any fun occurrence =>
       occurrence.id == id && !occurrence.begun && ((itemList s.openItems).filter (·.attachedTo == some host)).any (·.id.occurrence == occurrence.id)
-    busyCount := busyUnmark s.busyCount (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy) } := by
+    busyCount := busyUnmark s.busyCount (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy)
+    idled := idleReport s.idled s.issuing
+      (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy) } := by
   simp only [State.disarm, State.mk.injEq, and_true, true_and]
   congr 1
   funext id _
@@ -292,6 +294,14 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
           (s.occurrences.filter fun occurrence =>
             (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
           (s.scopes.filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).filterMap (·.parent) ++
+          s.slots.keptAlive.filter (s.subtree le scope).contains)
+      idled := idleReport s.idled s.issuing
+        (((allQueuedTokens s).filter ((s.subtree le scope).contains ·.busyScope)).map (·.busyScope) ++
+          ((itemList s.openItems).filter fun item =>
+            (s.subtree le scope).contains item.scope && !keep.contains item.id.occurrence).flatMap OpenItem.busy ++
+          (s.occurrences.filter fun occurrence =>
+            (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
+          (s.scopes.filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).filterMap (·.parent) ++
           s.slots.keptAlive.filter (s.subtree le scope).contains) } :=
   ⟨_, by simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, allTokens_eq]; rfl⟩
 
@@ -330,6 +340,9 @@ theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
           retained := (s.clearInside le scope).slots.compensation.retained.filter (·.scope != scope) }
         instances := (s.clearInside le scope).slots.instances.filter (·.root != scope) }
       busyCount := busyUnmark (s.clearInside le scope).busyCount
+        ((scopeList (s.clearInside le scope).scopeMap |>.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap
+          (·.parent))
+      idled := idleReport (s.clearInside le scope).idled (s.clearInside le scope).issuing
         ((scopeList (s.clearInside le scope).scopeMap |>.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap
           (·.parent)) } ∧
     (s.leaveScope le scope).instanceId = s.instanceId := by
@@ -389,6 +402,34 @@ theorem leaveScope_busyCount (s : State) (scope : ScopeOccurrenceId) :
       (((s.clearInside le scope).scopes.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap (·.parent)) := by
   rw [(leaveScope_eq (le := le) s scope).1]
 
+/-- Clearing reports what it unmarks (`State.idled`). -/
+theorem clearInside_idled (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    (s.clearInside le scope keep).idled = idleReport s.idled s.issuing
+      (((allQueuedTokens s).filter ((s.subtree le scope).contains ·.busyScope)).map (·.busyScope) ++
+        ((itemList s.openItems).filter fun item =>
+          (s.subtree le scope).contains item.scope && !keep.contains item.id.occurrence).flatMap OpenItem.busy ++
+        (s.occurrences.filter fun occurrence =>
+          (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
+        (s.scopes.filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).filterMap (·.parent) ++
+        s.slots.keptAlive.filter (s.subtree le scope).contains) := by
+  obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
+  rw [made]
+
+theorem clearInside_issuing (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    (s.clearInside le scope keep).issuing = s.issuing := by
+  obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
+  rw [made]
+
+/-- Leaving reports what clearing does, then its own entry's parent. -/
+theorem leaveScope_idled (s : State) (scope : ScopeOccurrenceId) :
+    (s.leaveScope le scope).idled = idleReport (s.clearInside le scope).idled s.issuing
+      (((s.clearInside le scope).scopes.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap (·.parent)) := by
+  rw [(leaveScope_eq (le := le) s scope).1, clearInside_issuing]
+
+theorem leaveScope_issuing (s : State) (scope : ScopeOccurrenceId) :
+    (s.leaveScope le scope).issuing = s.issuing := by
+  rw [(leaveScope_eq (le := le) s scope).1, clearInside_issuing]
+
 theorem leaveScope_occurrences_eq (s : State) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).occurrences = (s.clearInside le scope).occurrences := by
   rw [(leaveScope_eq (le := le) s scope).1]
@@ -407,7 +448,9 @@ theorem withoutRecord_eq (s : State) (id : OccurrenceId) : s.withoutRecord id =
     { s with
       occurrenceMap := s.occurrenceMap.filter fun _ occurrence => occurrence.id != id
       itemOrdinals := s.itemOrdinals.erase id
-      busyCount := busyUnmark s.busyCount ((occurrenceList s.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) } := by
+      busyCount := busyUnmark s.busyCount ((occurrenceList s.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
+      idled := idleReport s.idled s.issuing
+        ((occurrenceList s.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) } := by
   simp only [State.withoutRecord]
 
 /-- Removing a record keeps the scope occurrences and the instance identifier. -/
@@ -469,8 +512,29 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
     intro x
     simp only [List.count_append]
     omega
-  have stripped : { (State.withoutRecord s id).leaveScope le scope with busyCount := ∅ } =
-      { State.withoutRecord (s.leaveScope le scope) id with busyCount := ∅ } := by
+  have reported : ((State.withoutRecord s id).leaveScope le scope).idled =
+      (State.withoutRecord (s.leaveScope le scope) id).idled := by
+    have tokens : allQueuedTokens (State.withoutRecord s id) = allQueuedTokens s := by rw [withoutRecord_eq]; rfl
+    have items : (State.withoutRecord s id).openItems = s.openItems := by rw [withoutRecord_eq]
+    have slots : (State.withoutRecord s id).slots = s.slots := by rw [withoutRecord_eq]
+    have transitions : (State.withoutRecord s id).issuing = s.issuing := by rw [withoutRecord_eq]
+    have index : (State.withoutRecord s id).idled = idleReport s.idled s.issuing
+        ((s.occurrences.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) := by
+      rw [withoutRecord_eq]
+    have after : (State.withoutRecord (s.leaveScope le scope) id).idled = idleReport (s.leaveScope le scope).idled
+        s.issuing
+        (((s.leaveScope le scope).occurrences.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) := by
+      rw [withoutRecord_eq, leaveScope_issuing]
+    rw [after, stays, leaveScope_idled, clearInside_idled, clearInside_scopes, leaveScope_idled, clearInside_idled,
+      clearInside_scopes, tree, recorded, same, tokens, items, slots, index, transitions, withoutRecord_scopes]
+    simp only [idleReport_append]
+    apply idleReport_perm
+    rw [List.perm_iff_count]
+    intro x
+    simp only [List.count_append]
+    omega
+  have stripped : { (State.withoutRecord s id).leaveScope le scope with busyCount := ∅, idled := ∅ } =
+      { State.withoutRecord (s.leaveScope le scope) id with busyCount := ∅, idled := ∅ } := by
     have sameAt : ∀ current ∈ (s.subtree le scope).reverse,
         ((s.occurrences.filter (·.id != id)).filter fun occurrence =>
           occurrence.scope == current && !([] : List OccurrenceId).contains occurrence.id) =
@@ -500,13 +564,16 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
     simp only [occurrences_eq] at removed
     rw [removed]
     simp only [Bool.and_comm, filter_erase_comm, Keyed.filter_filter_val]
-  exact (show _ = { { (State.withoutRecord s id).leaveScope le scope with busyCount := ∅ } with
-      busyCount := ((State.withoutRecord s id).leaveScope le scope).busyCount } from rfl).trans (by rw [stripped, busy])
+  exact (show _ = { { (State.withoutRecord s id).leaveScope le scope with busyCount := ∅, idled := ∅ } with
+      busyCount := ((State.withoutRecord s id).leaveScope le scope).busyCount
+      idled := ((State.withoutRecord s id).leaveScope le scope).idled } from rfl).trans (by rw [stripped, busy, reported])
 
 theorem withdrawInside_eq (s : State) (scope : ScopeOccurrenceId) :
     s.withdrawInside scope = { s with
       openItems := s.openItems.filter fun _ item => !(s.inside scope).contains item.scope
       busyCount := busyUnmark s.busyCount
+        ((itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).flatMap OpenItem.busy)
+      idled := idleReport s.idled s.issuing
         ((itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).flatMap OpenItem.busy) } := by
   simp only [State.withdrawInside]
 

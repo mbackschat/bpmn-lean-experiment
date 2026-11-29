@@ -66,7 +66,7 @@ export {
 };
 
 import {
-  ActivationRole, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue, issuerText,
+  ActivationRole, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue,
   occurrenceId, type OccurrenceId, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, rootScope, sameInstanceName, scopeParent, type ScopeSlot,
   signalUnit, tokenUnit, type UnitKey,
 } from "./state/key.js";
@@ -78,9 +78,9 @@ export {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope,
 };
-import { busyMark, busyUnmark, occurrenceBusy, openItemBusy } from "./state/busy.js";
-export { busyMark, busyUnmark, occurrenceBusy, openItemBusy };
-import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, type Issuer, type IssueTable, seedUnit } from "./state/issue.js";
+import { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy } from "./state/busy.js";
+export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy };
+import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, ItemRole, itemsInOrder, type OpenItem, type OpenItems, sameItemKey,
 } from "./state/items.js";
@@ -101,8 +101,8 @@ export {
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey,
 } from "./state/key.js";
 export {
-  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareClaimSlot, compareIssuePlace, committedScope, finishUnit, idleUnit, type Issued, type Issuer,
-  type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, offersOccurrence, offerUnit, readyUnit, scopeFresh, seedUnit,
+  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareClaimSlot, compareIssuePlace, committedScope, finishUnit, idleUnit, type Issued, type Issuer, issuerFor, issuerUnit,
+  type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, positionUnit, offersOccurrence, offerUnit, readyUnit, scopeFresh, seedUnit,
 } from "./state/issue.js";
 export {
   type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedSize, orderedTake,
@@ -373,6 +373,8 @@ export interface State {
    * `step`; `renameState` recounts it, and the host, which never carries it, recounts it on decode (`recountBusy`).
    */
   readonly busyCount: OrderedMap<ScopeOccurrenceId, number>;
+  /** Lean's `State.idled` (`idleReport`): what the idle index in `step/idle.ts` adds after a micro-step; emptied at commit. */
+  readonly idled: OrderedMap<UnitKey, OrderedMap<ScopeOccurrenceId, true>>;
 }
 
 /**
@@ -416,14 +418,6 @@ export function keyed(bindings: readonly Binding[]): readonly Binding[] {
 
 export const root: ScopeOccurrenceId = rootScope;
 
-/**
- * The issuer of the micro-step of `unit` that starts on `state`: its run ordinal in the closure is the number of
- * transitions the closure journalled before it, since every unit that ran journalled one (`journalDraft`).
- */
-export function issuerFor(state: State, unit: UnitKey): Issuer {
-  return { unit, text: issuerText(unit, orderedSize(state.transitions)) };
-}
-
 /** A fresh process instance: one root scope occurrence with the given variables (`variablesOfBindings`). */
 export function initial(instanceId: string, variables: readonly Binding[], businessKey: string | null = null): State {
   return {
@@ -464,6 +458,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null,
     draft: emptyDraft,
     busyCount: null,
+    idled: null,
   };
 }
 
@@ -525,14 +520,14 @@ export function allTokens(state: State): readonly Token[] {
  * by its batch index unless `grouped` gives the signal a root of its own (`finishKey`, DC30), the intents as one entry; a
  * token queued over another under its key unmarks the one it replaces from `busyCount`. */
 export function queueBatch(state: State, unit: UnitKey, grouped: (index: number) => UnitKey | null = () => null): State {
-  let { queuedTokens, busyCount } = state; // each token goes in the one descent that finds the token it replaces
+  let { queuedTokens, busyCount, idled } = state; // each token goes in the one descent that finds the token it replaces
   state.batchTokens.forEach((token, index) => {
     const [queued, replaced] = orderedPut(queuedTokens, tokenUnit(unit, index), token, compareUnitKey);
     queuedTokens = queued;
-    if (replaced !== undefined) busyCount = busyUnmark(busyCount, [replaced.scope]);
+    if (replaced !== undefined) [busyCount, idled] = [busyUnmark(busyCount, [replaced.scope]), idleReport(idled, issuerUnit(state), [replaced.scope])];
   });
   return {
-    ...state, queuedTokens, busyCount,
+    ...state, queuedTokens, busyCount, idled,
     queuedSignals: state.batchSignals.reduce(
       (queued, next, index) => orderedInsert(queued, grouped(index) ?? signalUnit(unit, index), next, compareUnitKey), state.queuedSignals),
     outboxes: state.batchIntents.length === 0 ? state.outboxes : orderedInsert(state.outboxes, unit, state.batchIntents, compareUnitKey),
@@ -585,7 +580,7 @@ export function instanceRoot(state: State, scope: ScopeOccurrenceId): ScopeOccur
 /**
  * Lean's `busyScopes`, one entry per thing that keeps a scope occurrence busy: a queued token, an open item that keeps it
  * alive, a begun occurrence, a child scope occurrence or a feature slot entry, which `busyCount` counts. The queued
- * signals that keep a scope occurrence busy are `idleScope`'s in `step.ts`, which alone builds a signal's work (DC5).
+ * signals that keep a scope occurrence busy are `idleIndexed`'s in `step.ts`, which alone builds a signal's work (DC5).
  */
 function busyEntries(state: State): ScopeOccurrenceId[] {
   return [
@@ -698,8 +693,9 @@ export function beginOccurrence(
   if (reserved !== null && occurrenceIdParts(reserved.id).scope === request.scope) { occurrence = reserved; } else if (reserved !== null) {
     const occurrences = state.occurrences.filter((other) => other.id !== reserved.id);
     const itemOrdinals = state.itemOrdinals.filter(([owner]) => owner !== reserved.id);
-    const busyCount = busyUnmark(state.busyCount, state.occurrences.filter((other) => other.id === reserved.id).flatMap(occurrenceBusy));
-    const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, busyCount }, request.scope, reserved.element);
+    const unmarked = state.occurrences.filter((other) => other.id === reserved.id).flatMap(occurrenceBusy);
+    const indexes = { busyCount: busyUnmark(state.busyCount, unmarked), idled: idleReport(state.idled, issuerUnit(state), unmarked) };
+    const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, ...indexes }, request.scope, reserved.element);
     [current, occurrence] = [issued, { ...reserved, id }];
   } else {
     const [keyed, id] = issueOccurrence(state, request.scope, request.element);
@@ -717,30 +713,25 @@ export function beginOccurrence(
       begun: true,
     };
   }
-  const begun: Occurrence = {
-    ...occurrence,
-    scope: request.scope,
-    continuation: request.continuation,
-    incoming: request.incoming,
-    begun: true,
-  };
-  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), busyCount: busyPut(current, begun) }, begun, sourceType), begun];
+  const begun: Occurrence = { ...occurrence, scope: request.scope, continuation: request.continuation, incoming: request.incoming, begun: true };
+  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), ...busyPut(current, begun) }, begun, sourceType), begun];
 }
 
 /**
- * Lean's `State.busyPut`: `occurrence`'s busy entries in place of those of the record under its key, written beside the
- * insert of every occurrence that begins.
+ * Lean's `State.busyPut` and `State.idlePut`: `occurrence`'s busy entries in place of those of the record under its key,
+ * the ones it unmarks reported, written beside the insert of every occurrence that begins.
  */
-function busyPut(state: State, occurrence: Occurrence): OrderedMap<ScopeOccurrenceId, number> {
+function busyPut(state: State, occurrence: Occurrence): Pick<State, "busyCount" | "idled"> {
   const replaced = keyedGet(state.occurrences, occurrence.id, (other) => other.id, compareOccurrenceId);
-  return busyUnmark(busyMark(state.busyCount, occurrenceBusy(occurrence)), replaced === null ? [] : occurrenceBusy(replaced));
+  const unmarked = replaced === null ? [] : occurrenceBusy(replaced);
+  return { busyCount: busyUnmark(busyMark(state.busyCount, occurrenceBusy(occurrence)), unmarked), idled: idleReport(state.idled, issuerUnit(state), unmarked) };
 }
 
 /** Start a reservation's occurrence where it stands: the journal fact only. */
 export function startReserved(state: State, occurrence: Occurrence, sourceType: string): readonly [State, Occurrence] {
   if (occurrence.begun) return [state, occurrence];
   const begun: Occurrence = { ...occurrence, begun: true };
-  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun), busyCount: busyPut(state, begun) }, begun, sourceType), begun];
+  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun), ...busyPut(state, begun) }, begun, sourceType), begun];
 }
 
 /**
@@ -755,7 +746,8 @@ export function issueItem(state: State, occurrence: OccurrenceId, role: ItemRole
 /** Add `item` under its own key, replacing an item with that key. */
 export function putItem(state: State, item: OpenItem): State {
   const replaced = state.openItems.filter((other) => sameItemKey(other.id, item.id)).flatMap(openItemBusy);
-  return { ...state, openItems: insertItem(state.openItems, item), busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced) };
+  const idled = idleReport(state.idled, issuerUnit(state), replaced);
+  return { ...state, openItems: insertItem(state.openItems, item), busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled };
 }
 
 /** An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. */
@@ -788,14 +780,15 @@ export function openSubscription(
 
 export function closeItem(state: State, id: ItemKey): State {
   const closed = state.openItems.filter((item) => sameItemKey(item.id, id)).flatMap(openItemBusy);
-  return { ...state, openItems: state.openItems.filter((item) => !sameItemKey(item.id, id)), busyCount: busyUnmark(state.busyCount, closed) };
+  const idled = idleReport(state.idled, issuerUnit(state), closed);
+  return { ...state, openItems: state.openItems.filter((item) => !sameItemKey(item.id, id)), busyCount: busyUnmark(state.busyCount, closed), idled };
 }
 
 /** Remove the items waiting for the occurrence `id`. */
 export function closeOwnItems(state: State, id: OccurrenceId): State {
   const kept: OpenItem[] = [], closed: ScopeOccurrenceId[] = []; // one pass, so the index costs no second scan
   for (const item of state.openItems) if (item.id.occurrence === id) closed.push(...openItemBusy(item)); else kept.push(item);
-  return { ...state, openItems: kept, busyCount: busyUnmark(state.busyCount, closed) };
+  return { ...state, openItems: kept, busyCount: busyUnmark(state.busyCount, closed), idled: idleReport(state.idled, issuerUnit(state), closed) };
 }
 
 /**
@@ -812,13 +805,14 @@ export function enterScope(
   const [issued, ordinal] = issue(state, { tag: ClaimSlotTag.Scope, slot: { parent, element } });
   const id = childScope(parent, element, ordinal);
   const [positioned, position] = issuePosition(issued);
+  const unmarked = state.scopes.filter((candidate) => candidate.id === id).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []);
   return [
     {
       ...positioned,
       scopes: insertScope(state.scopes, { id, element, position, occurrence, calledInstance: null }),
       variables: treeMapInsert(state.variables, id, variablesOfBindings(locals), compareScopeOccurrenceId),
-      busyCount: busyUnmark(busyMark(state.busyCount, [parent]),
-        state.scopes.filter((candidate) => candidate.id === id).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? [])),
+      busyCount: busyUnmark(busyMark(state.busyCount, [parent]), unmarked),
+      idled: idleReport(state.idled, issuerUnit(state), [id, ...unmarked]),
     },
     id,
   ];

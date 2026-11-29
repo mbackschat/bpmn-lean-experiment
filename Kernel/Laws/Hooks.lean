@@ -19,6 +19,10 @@ namespace Kernel.Laws.Hooks
 
 open Kernel
 
+/-- `Ctx.positionLe` restated: `Issue.notAfter` under the context's order of units. -/
+theorem positionLe_eq (ctx : Ctx) : ctx.positionLe = Issue.notAfter ctx.issuerOrder := by
+  simp only [Ctx.positionLe]
+
 /-- An expression evaluated from `scope` reads the variables visible from it and the logical time. -/
 theorem evalContext_eq (state : State) (program : Program) (scope : ScopeOccurrenceId) :
     state.evalContext program scope =

@@ -89,7 +89,8 @@ def stateRows : List Field := [
   content ``Kernel.State.draft,
   ⟨``Kernel.State.busyCount, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
     ``Kernel.State.occurrenceMap, ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parked, ``Kernel.FeatureSlots.heldMap]
-    fun state => { state with busyCount := ∅ }⟩]
+    fun state => { state with busyCount := ∅ }⟩,
+  content ``Kernel.State.idled]
 
 /-- The rows of the entries of `State`'s collections. -/
 def entryRows : List Field := [

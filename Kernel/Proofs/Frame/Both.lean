@@ -168,7 +168,7 @@ theorem bodyAlongside_both (a : BodyAlongside program A) (b : BodyAlongside prog
     dequeue := fun s signals formed fewer held =>
       ⟨a.dequeue s signals formed fewer held.1, b.dequeue s signals formed fewer held.2⟩
     unqueue := fun s unit formed held => ⟨a.unqueue s unit formed held.1, b.unqueue s unit formed held.2⟩
-    untoken := fun s unit formed held => ⟨a.untoken s unit formed held.1, b.untoken s unit formed held.2⟩
+    untoken := fun s unit issuer formed held => ⟨a.untoken s unit issuer formed held.1, b.untoken s unit issuer formed held.2⟩
     begin := fun s request role sourceType formed stands admitted roled origin held =>
       ⟨a.begin s request role sourceType formed stands admitted roled (origin.mono fun _ both => ⟨both.1, both.2.1⟩) held.1,
         b.begin s request role sourceType formed stands admitted roled (origin.mono fun _ both => ⟨both.1, both.2.2⟩) held.2⟩
@@ -181,7 +181,7 @@ theorem closureAlongside_both (a : ClosureAlongside program A) (b : ClosureAlong
     dequeue := fun s signals formed fewer held =>
       ⟨a.dequeue s signals formed fewer held.1, b.dequeue s signals formed fewer held.2⟩
     unqueue := fun s unit formed held => ⟨a.unqueue s unit formed held.1, b.unqueue s unit formed held.2⟩
-    untoken := fun s unit formed held => ⟨a.untoken s unit formed held.1, b.untoken s unit formed held.2⟩
+    untoken := fun s unit issuer formed held => ⟨a.untoken s unit issuer formed held.1, b.untoken s unit issuer formed held.2⟩
     begin := fun s request role sourceType formed stands admitted roled origin held =>
       ⟨a.begin s request role sourceType formed stands admitted roled (origin.mono fun _ both => ⟨both.1, both.2.1⟩) held.1,
         b.begin s request role sourceType formed stands admitted roled (origin.mono fun _ both => ⟨both.1, both.2.2⟩) held.2⟩

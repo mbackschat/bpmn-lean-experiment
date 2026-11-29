@@ -759,7 +759,7 @@ theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (C
     exact held.same rfl (fun _ member => member) rfl
   dequeue _ _ _ _ held := held.same rfl (fun _ member => member) rfl
   unqueue _ _ _ held := held.same rfl (fun _ member => member) rfl
-  untoken _ _ _ held := by rw [Laws.State.takeToken_eq]; exact held.same rfl (fun _ member => member) rfl
+  untoken _ _ _ _ held := by rw [Laws.State.takeToken_eq]; exact held.same rfl (fun _ member => member) rfl
   begin _ request role sourceType formed stands admitted _ _ held :=
     held.begun formed request role sourceType stands.mem admitted.2.1
   cancel le _ _ formed held := (callsFormed_alongside program).toFrameAlongside.cancelOccurrence le

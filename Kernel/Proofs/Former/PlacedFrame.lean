@@ -530,7 +530,7 @@ theorem placedStepAlongside (program : Program) : StepAlongside program (Placing
     fun _ member => .inl (Laws.State.allSignals_batch fewer _ member)
   unqueue _ _ _ held refs := (held refs).queue rfl rfl rfl (.refl _) (fun _ member => member) rfl rfl
     fun _ member => .inl (Laws.State.allSignals_unqueue _ member)
-  untoken s unit formed held refs := by
+  untoken s unit _ formed held refs := by
     have untoken := Laws.State.allQueuedTokens_untoken (s := s) (unit := unit)
     rw [Laws.State.takeToken_eq] at untoken ⊢
     exact (held refs).within formed rfl rfl rfl (.refl _) (fun _ member => .inl member)

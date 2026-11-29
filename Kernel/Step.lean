@@ -2,6 +2,7 @@ module
 
 public import Kernel.Hooks
 public import Kernel.Step.Commit
+public import Kernel.Step.Idle
 public import Kernel.Step.Order
 public import Kernel.Step.Jobs
 public import Kernel.Step.Stale
@@ -375,20 +376,34 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Ex
                   (fun state => .ok (endInstance body.positionLe .completed none state)) state, log.record unit)
               else .ok (state, log)
 
-/-- `nextToken` read off the token schedule index `queue` (DC21): the token it places first, last under
-`declarationDepthFirst`, and the index without the places of tokens gone it skipped. -/
-def nextIndexed (hooks : Hooks) (ctx : Ctx) (queue : TokenQueue) (state : State) : Option (UnitKey × Token) × TokenQueue :=
-  match ctx.program.options.branchSchedule with
-  | .orderInvariant => queue.next state.queuedTokens false
-  | .declarationDepthFirst =>
-    if (idleScope? hooks ctx state).isSome then (none, queue) else queue.next state.queuedTokens true
+/-- `idleScope?` read off the idle index `idle` (DC21, DC29), under the run log `log`: the least of its places whose
+scope occurrence `idleScope?` would take, and the index without the places it dropped. -/
+def idleIndexed (hooks : Hooks) (ctx : Ctx) (log : RunLog) (idle : IdleRanked)
+    (state : State) : Option ScopeOccurrence × IdleRanked :=
+  idle.pick ctx.program.options.branchSchedule log state fun entry => !activityLocal ctx state entry && !signalsHold hooks ctx state entry.id
 
-/-- `settle` with the token schedule index `queue` in its record beside the run log (DC21): the closure's next token is
-read off the index (`nextIndexed`), and each micro-step adds the places of the tokens it queued (`TokenQueue.ran`). It
-runs as `settle` runs from a state the index covers (`Laws.Step.settleIndexed_eq`). -/
-def settleIndexed (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → TokenQueue → State → Except Failure (State × RunLog)
-  | 0, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
-  | fuel + 1, work, log, queue, state =>
+/-- `nextToken` read off the token schedule index `queue` (DC21): the token it places first, last under
+`declarationDepthFirst`, and the index without the places of tokens gone it skipped; whether an idle scope occurrence
+completes first is read off the idle index `idle`. -/
+def nextIndexed (hooks : Hooks) (ctx : Ctx) (log : RunLog) (queue : TokenQueue)
+    (idle : IdleRanked) (state : State) :
+    Option (UnitKey × Token) × TokenQueue × IdleRanked :=
+  match ctx.program.options.branchSchedule with
+  | .orderInvariant => let (found, queue) := queue.next state.queuedTokens false; (found, queue, idle)
+  | .declarationDepthFirst =>
+    let (ready, idle) := idleIndexed hooks ctx log idle state
+    if ready.isSome then (none, queue, idle)
+    else let (found, queue) := queue.next state.queuedTokens true; (found, queue, idle)
+
+/-- `settle` with the token schedule index `queue` and the idle index `idle` in its record beside the run log (DC21):
+the closure's next token and its next idle scope occurrence are read off the indexes (`nextIndexed`, `idleIndexed`),
+and each micro-step adds the places of the tokens it queued (`TokenQueue.ran`) and of the scope occurrences it reported
+(`IdleRanked.reported`). It runs as `settle` runs from a state the indexes cover (`Laws.Step.settleIndexed_eq`). -/
+def settleIndexed (hooks : Hooks) (ctx : Ctx) :
+    Nat → Nat → RunLog → TokenQueue → IdleRanked → State →
+      Except Failure (State × RunLog)
+  | 0, _, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
+  | fuel + 1, work, log, queue, idle, state =>
     if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only: so does its size
     else if state.status != .running then .ok (state, log)
     else
@@ -399,22 +414,25 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → Token
         let cause := Cause.signal (signalName next)
         let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
           { state with queuedSignals := state.queuedSignals.erase unit }
-        settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens) after
+        settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
+          (idle.reported ctx.program.options.branchSchedule (log.record unit) unit after) after
       | none =>
-        match nextIndexed hooks ctx queue state with
-        | (some (unit, token), queue) => do
+        match nextIndexed hooks ctx log queue idle state with
+        | (some (unit, token), queue, idle) => do
           let after ← moveToken hooks body unit token (state.takeToken unit)
-          settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens) after
-        | (none, queue) =>
-          match idleScope? hooks (unitCtx ctx log) state with
-          | some scope =>
+          settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
+            (idle.reported ctx.program.options.branchSchedule (log.record unit) unit after) after
+        | (none, queue, idle) =>
+          match idleIndexed hooks body log idle state with
+          | (some scope, idle) =>
             match UnitKey.idleUnit? scope.id with
             | none => .error (.semanticFailure .invariant "idle-unit-unkeyed")
             | some unit => do
               let after ← microStep hooks body unit (.idle scope.id) scope.element scope.id
                 (completeIdleScope hooks body scope) state
-              settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens) after
-          | none => do
+              settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
+                (idle.reported ctx.program.options.branchSchedule (log.record unit) unit after) after
+          | (none, idle) => do
             match ← reoffer? hooks body state with
             | some (gateway, scope, occurrence, offered) =>
               match UnitKey.offerUnit? occurrence (offerRound state occurrence) with
@@ -422,7 +440,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → Token
               | some unit => do
                 let after ← microStep hooks body unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state
                 settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
-                  after
+                  (idle.reported ctx.program.options.branchSchedule (log.record unit) unit after) after
             | none =>
               if state.idle State.root && state.queuedSignals.isEmpty then
                 let unit := UnitKey.ofRoot (.idle [])
@@ -434,7 +452,8 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → Token
 (DC21), which equals `settle` from a state whose queued tokens the closure's first unit queued
 (`Laws.Step.settleFrom_settle`). -/
 def settleFrom (hooks : Hooks) (ctx : Ctx) (fuel work : Nat) (log : RunLog) (state : State) : Except Failure (State × RunLog) :=
-  settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens) state
+  settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens)
+    (IdleRanked.ofState ctx.program.options.branchSchedule log state) state
 
 /-- Run an input's transition on a running instance, then settle. The input starts from an empty per-input record
 (journal, intents, draft and write log), and the records it completes take the compensation counter as it stands as

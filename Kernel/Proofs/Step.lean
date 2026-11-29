@@ -110,7 +110,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
   { clock := fun _ _ atMs formed => Laws.State.clock_wellFormed formed atMs
     dequeue := fun _ _ _ formed fewer => Laws.State.dequeue_wellFormed formed fewer
     unqueue := fun _ _ unit formed => Laws.State.unqueue_wellFormed formed unit
-    untoken := fun _ _ unit formed => Laws.State.untoken_wellFormed formed unit
+    untoken := fun _ _ unit _ formed => Laws.State.untoken_wellFormed formed unit
     queueWrite := fun _ _ scope writes rule formed => queueWrite_wellFormed formed scope writes rule
     queueRemove := fun _ _ scope names formed => queueRemove_wellFormed formed scope names
     armIssued := fun _ _ host element scope formed queued => formed.queue.arm host element scope queued

@@ -603,6 +603,7 @@ structure SameButVariables (before after : State) : Prop where
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
   busyCount : after.busyCount = before.busyCount
+  idled : after.idled = before.idled := by rfl
 
 theorem SameButVariables.scopes {before after : State} (same : SameButVariables before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, same.scopeMap]

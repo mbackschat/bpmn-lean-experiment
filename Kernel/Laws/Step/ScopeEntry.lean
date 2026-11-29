@@ -98,6 +98,9 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     | (simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
         List.filterMap_nil, busyUnmark_nil]
        exact busyMark_swap ..)
+    | (simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
+        List.filterMap_nil, idleReport_nil]
+       exact idleReport_comm ..)
     | skip
 
 end Kernel.Laws.Step

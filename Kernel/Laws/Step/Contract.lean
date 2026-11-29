@@ -529,8 +529,8 @@ structure BodyPhases (inv : Program → State → Prop) : Prop where
   /-- The closure's next signal leaves the queue. -/
   unqueue : ∀ program state unit, inv program state →
     inv program { state with queuedSignals := state.queuedSignals.erase unit }
-  /-- The closure's next token leaves the queue. -/
-  untoken : ∀ program state unit, inv program state →
+  /-- The closure's next token leaves the queue, under the unit that moves it. -/
+  untoken : ∀ program state unit, state.issuing = unit → inv program state →
     inv program (state.takeToken unit)
   /-- A variable command queues its write or its removal. -/
   queueWrite : ∀ program state scope writes rule, inv program state →

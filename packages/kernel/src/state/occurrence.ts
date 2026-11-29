@@ -5,12 +5,12 @@
  */
 import { type ElementId, type FlowId } from "../il/types.js";
 import {
-  type ActivationRole, compareOccurrenceId, compareScopeOccurrenceId, type InstanceName, type Issue, type OccurrenceId,
-  type ScopeOccurrenceId, scopeParent,
+  type ActivationRole, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue, type OccurrenceId,
+  rootScope, type ScopeOccurrenceId, scopeParent, type UnitKey,
 } from "./key.js";
 import { keyedInsert } from "./map.js";
 /** Re-exported for `busy.ts`, as Lean's `Kernel.State.Busy` sees `Kernel.State.Key` only through this module. */
-export { compareScopeOccurrenceId, type ScopeOccurrenceId };
+export { compareScopeOccurrenceId, compareUnitKey, rootScope, type ScopeOccurrenceId, type UnitKey };
 
 /** Guarded type: `step.ts` owns matching on it. Whom `Step` tells when an occurrence completes. */
 export enum ContinuationTag {
@@ -71,7 +71,7 @@ export interface ScopeOccurrence {
   readonly element: ElementId | null;
   /**
    * The order position it took when it was entered (`enterScope`, DC25), pending under the entering unit until the
-   * commit numbers it; the root's is committed `0`. The idle check (`idleScope`), the cancellation order (`subtree`) and
+   * commit numbers it; the root's is committed `0`. The idle index (`step/idle.ts`), the cancellation order (`subtree`) and
    * an owner's removal (`removeOccurrence`) read it.
    */
   readonly position: Issue;

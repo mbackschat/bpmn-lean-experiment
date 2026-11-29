@@ -387,7 +387,7 @@ theorem since_closureAlongside (b : State) (program : Program) :
     exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩
   dequeue _ _ _ _ kept := ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩
   unqueue _ _ _ kept := ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩
-  untoken _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩
+  untoken _ _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩
   begin s request role sourceType formed stands admitted _ _ kept := by
     have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
     have present : (s.beginOccurrence request role sourceType).2 ∈ (s.beginOccurrence request role sourceType).1.occurrences := by

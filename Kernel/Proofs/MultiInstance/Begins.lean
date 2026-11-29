@@ -521,7 +521,7 @@ theorem beginsKept_bodyAlongside (program : Program) (T : TreeMap UnitKey Transi
   toFrameAlongside := (beginsKept_alongside program T log unit).toFrameAlongside
   dequeue _ _ _ fewer held := held.dequeue fewer
   unqueue _ unit _ held := held.unqueue unit
-  untoken _ unit _ held := held.untoken unit
+  untoken _ unit _ _ held := held.untoken unit
   begin _ _ role sourceType formed _ admitted _ _ held := held.begin formed admitted role sourceType
   cancel le _ _ formed held := (beginsKept_alongside program T log unit).toFrameAlongside.cancelOccurrence le
     (fun _ id _ kept => kept.withoutRecord id) (fun _ _ _ kept => kept.draft _ rfl) formed held

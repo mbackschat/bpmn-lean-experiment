@@ -39,6 +39,9 @@ theorem runPosition_unlogged {log : RunLog} {unit : UnitKey} (unlogged : unit �
   simp only [RunLog.runPosition, Std.ExtTreeMap.get?_eq_getElem?, Std.ExtTreeMap.getElem?_eq_none unlogged,
     Option.getD_none]
 
+theorem orderKey_fst (log : RunLog) (unit : UnitKey) (index : Nat) : (orderKey log unit index).1 = log.runPosition unit := by
+  simp only [orderKey]
+
 /-- A run log records, after `record unit`, `unit` and the units it recorded before. -/
 theorem mem_record {log : RunLog} {unit other : UnitKey} :
     other ∈ (log.record unit).positions ↔ other = unit ∨ other ∈ log.positions := by

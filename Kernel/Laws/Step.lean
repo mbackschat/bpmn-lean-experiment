@@ -172,18 +172,23 @@ theorem nextToken_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} 
       | .declarationDepthFirst => if (idleScope? hooks ctx state).isSome then none else latest log state.queuedTokens := by
   unfold nextToken; rfl
 
-/-- `Step.nextIndexed` restated: `nextToken`'s choice read off the token schedule index. -/
-theorem nextIndexed_eq {hooks : Hooks} {ctx : Ctx} {queue : TokenQueue} {state : State} :
-    nextIndexed hooks ctx queue state =
+/-- `Step.nextIndexed` restated: `nextToken`'s choice read off the token schedule index, whether an idle scope
+occurrence completes first read off the idle index. -/
+theorem nextIndexed_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {queue : TokenQueue} {idle : IdleRanked}
+    {state : State} :
+    nextIndexed hooks ctx log queue idle state =
       match ctx.program.options.branchSchedule with
-      | .orderInvariant => queue.next state.queuedTokens false
+      | .orderInvariant => ((queue.next state.queuedTokens false).1, (queue.next state.queuedTokens false).2, idle)
       | .declarationDepthFirst =>
-        if (idleScope? hooks ctx state).isSome then (none, queue) else queue.next state.queuedTokens true := by
+        if (idleIndexed hooks ctx log idle state).1.isSome then (none, queue, (idleIndexed hooks ctx log idle state).2)
+        else ((queue.next state.queuedTokens true).1, (queue.next state.queuedTokens true).2,
+          (idleIndexed hooks ctx log idle state).2) := by
   unfold nextIndexed; rfl
 
 theorem settleFrom_eq {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog} {state : State} :
     settleFrom hooks ctx fuel work log state =
-      settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens) state := by
+      settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens)
+        (IdleRanked.ofState ctx.program.options.branchSchedule log state) state := by
   unfold settleFrom; rfl
 
 /-- Two binds of one outcome agree when their continuations agree on its value. -/
@@ -193,21 +198,28 @@ private theorem bind_congr_ok {ε α β : Type} {x : Except ε α} {f g : α →
   | error => rfl
   | ok a => exact same a rfl
 
-/-- `Step.settleIndexed` runs as `Step.settle` along a relation `R` of the run log, the token schedule index and the
-state under which the index's read of the next token agrees with `Step.nextToken` and keeps `R`, and that every closure
-micro-step keeps, the index adding the places of the tokens the micro-step queued (`TokenQueue.ran`). -/
-theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx} (R : RunLog → TokenQueue → State → Prop)
-    (next : ∀ log queue state, R log queue state → state.status = .running →
-      (nextIndexed hooks ctx queue state).1 = nextToken hooks ctx log state ∧ R log (nextIndexed hooks ctx queue state).2 state)
-    (preserved : ∀ log queue unit before after, R log queue before → ClosureStep hooks ctx log unit before after →
-      R (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens) after) :
-    ∀ (fuel work : Nat) (log : RunLog) (queue : TokenQueue) (state : State), R log queue state →
-      settleIndexed hooks ctx fuel work log queue state = settle hooks ctx fuel work log state := by
+/-- `Step.settleIndexed` runs as `Step.settle` along a relation `R` of the run log, the token schedule index, the idle
+index and the state under which the indexes' reads of the next token and of the next idle scope occurrence agree with
+`Step.nextToken` and `Step.idleScope?` and keep `R`, and that every closure micro-step keeps, the indexes adding the
+places of the tokens the micro-step queued (`TokenQueue.ran`) and of the scope occurrences it reported
+(`IdleRanked.reported`). -/
+theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx} (R : RunLog → TokenQueue → IdleRanked → State → Prop)
+    (next : ∀ log queue idle state, R log queue idle state → state.status = .running →
+      (nextIndexed hooks ctx log queue idle state).1 = nextToken hooks ctx log state ∧
+        R log (nextIndexed hooks ctx log queue idle state).2.1 (nextIndexed hooks ctx log queue idle state).2.2 state)
+    (idleNext : ∀ log queue idle state, R log queue idle state → state.status = .running →
+      (idleIndexed hooks (unitCtx ctx log) log idle state).1 = idleScope? hooks (unitCtx ctx log) state ∧
+        R log queue (idleIndexed hooks (unitCtx ctx log) log idle state).2 state)
+    (preserved : ∀ log queue idle unit before after, R log queue idle before → ClosureStep hooks ctx log unit before after →
+      R (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
+        (idle.reported ctx.program.options.branchSchedule (log.record unit) unit after) after) :
+    ∀ (fuel work : Nat) (log : RunLog) (queue : TokenQueue) (idle : IdleRanked) (state : State), R log queue idle state →
+      settleIndexed hooks ctx fuel work log queue idle state = settle hooks ctx fuel work log state := by
   intro fuel
   induction fuel with
   | zero => intros; simp [settle, settleIndexed]
   | succ fuel ih =>
-    intro work log queue state holds
+    intro work log queue idle state holds
     unfold settle settleIndexed
     split
     · rfl
@@ -217,12 +229,12 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx} (R : RunLog → TokenQue
     dsimp only
     split
     · next unit signal heads =>
-      exact bind_congr_ok fun after ran => ih _ _ _ _ (preserved _ _ _ _ _ holds (.signal running heads ran))
+      exact bind_congr_ok fun after ran => ih _ _ _ _ _ (preserved _ _ _ _ _ _ holds (.signal running heads ran))
     · next quiet =>
-      obtain ⟨agree, kept⟩ := next log queue state holds running
+      obtain ⟨agree, kept⟩ := next log queue idle state holds running
       revert agree kept
-      generalize nextIndexed hooks ctx queue state = pair
-      obtain ⟨found, queue'⟩ := pair
+      generalize nextIndexed hooks ctx log queue idle state = triple
+      obtain ⟨found, queue', idle'⟩ := triple
       intro agree kept
       simp only at agree kept
       subst agree
@@ -230,24 +242,33 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx} (R : RunLog → TokenQue
       | some pick =>
         obtain ⟨unit, token⟩ := pick
         dsimp only
-        exact bind_congr_ok fun after ran => ih _ _ _ _ (preserved _ _ _ _ _ kept (.token running quiet chosen ran))
+        exact bind_congr_ok fun after ran => ih _ _ _ _ _ (preserved _ _ _ _ _ _ kept (.token running quiet chosen ran))
       | none =>
         dsimp only
-        split
-        · next scope idle =>
+        obtain ⟨agreeIdle, keptIdle⟩ := idleNext log queue' idle' state kept running
+        revert agreeIdle keptIdle
+        generalize idleIndexed hooks (unitCtx ctx log) log idle' state = pair
+        obtain ⟨ready, idle''⟩ := pair
+        intro agreeIdle keptIdle
+        simp only at agreeIdle keptIdle
+        subst agreeIdle
+        cases idle : idleScope? hooks (unitCtx ctx log) state with
+        | some scope =>
+          dsimp only
           split
           · rfl
           · next unit keyed =>
             exact bind_congr_ok fun after ran =>
-              ih _ _ _ _ (preserved _ _ _ _ _ kept (.idle running quiet chosen idle keyed ran))
-        · next unidle =>
+              ih _ _ _ _ _ (preserved _ _ _ _ _ _ keptIdle (.idle running quiet chosen idle keyed ran))
+        | none =>
+          dsimp only
           refine bind_congr_ok fun found offered => ?_
           split
           · split
             · rfl
             · next unit keyed =>
               exact bind_congr_ok fun after ran =>
-                ih _ _ _ _ (preserved _ _ _ _ _ kept (.reoffer running quiet chosen unidle offered keyed ran))
+                ih _ _ _ _ _ (preserved _ _ _ _ _ _ keptIdle (.reoffer running quiet chosen idle offered keyed ran))
           · rfl
 
 /-! ## Routing a flow token -/
@@ -805,6 +826,34 @@ theorem nextToken_mem {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State}
 theorem leastPosition_mem {le : Issue → Issue → Bool} {scopes : List ScopeOccurrence} {scope : ScopeOccurrence}
     (least : leastPosition le scopes = some scope) : scope ∈ scopes :=
   List.mem_mergeSort.mp (List.mem_of_mem_head? least)
+
+theorem leastPosition_eq (le : Issue → Issue → Bool) (scopes : List ScopeOccurrence) :
+    leastPosition le scopes = (scopes.mergeSort fun a b => le a.position b.position).head? := by
+  simp only [leastPosition]
+
+/-- `Step.idleScope?` restated: the least position among the idle scope occurrences other than the root it may
+complete. -/
+theorem idleScope?_eq {hooks : Hooks} {ctx : Ctx} {state : State} :
+    idleScope? hooks ctx state = leastPosition ctx.positionLe (state.scopes.filter fun scope =>
+      scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope &&
+        !signalsHold hooks ctx state scope.id) := by
+  unfold idleScope?
+  split
+  · next rooted =>
+    have empty : (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
+        !activityLocal ctx state scope && !signalsHold hooks ctx state scope.id) = [] :=
+      List.filter_eq_nil_iff.mpr fun scope member => by
+        simp only [Bool.not_eq_true', List.any_eq_false] at rooted
+        simp [rooted scope member]
+    rw [empty, leastPosition_eq, List.mergeSort_nil]
+    rfl
+  · rfl
+
+/-- `Step.idleIndexed` restated: the idle index's read under the reader `idleScope?` applies. -/
+theorem idleIndexed_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State} :
+    idleIndexed hooks ctx log idle state = idle.pick ctx.program.options.branchSchedule log state fun entry =>
+      !activityLocal ctx state entry && !signalsHold hooks ctx state entry.id := by
+  simp only [idleIndexed]
 
 theorem idleScope_mem {hooks : Hooks} {ctx : Ctx} {state : State} {scope : ScopeOccurrence}
     (idle : idleScope? hooks ctx state = some scope) : scope ∈ state.scopes := by

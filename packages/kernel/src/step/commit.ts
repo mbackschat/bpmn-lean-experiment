@@ -114,7 +114,7 @@ function slotBase(state: State, claim: ClaimSlot): number {
 }
 
 /** Lean's `issueRank` of a fresh issue of `unit`: under `declarationDepthFirst` its unit's run position, above every committed issue's 0; under `orderInvariant` 0, since that order reads no log. */
-function issueRank(schedule: BranchSchedule, log: RunLog, unit: UnitKey): number {
+export function issueRank(schedule: BranchSchedule, log: RunLog, unit: UnitKey): number {
   switch (schedule) {
     case BranchSchedule.DeclarationDepthFirst:
       return orderKey(log, unit, 0)[0] + 1;
@@ -441,6 +441,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
     ...state, journal: byRun(log, state.transitions), intents: byRun<readonly BroadcastIntent[]>(log, state.outboxes).flat(),
     transitions: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft,
     busyCount: busyUnmark(state.busyCount, allTokens(state).slice(0, orderedSize(state.queuedTokens)).map((token) => token.scope)),
+    idled: null,
     activations: state.activations.filter((count) => typeof count.processInstance === "string" && live.has(count.processInstance)),
   });
 }
