@@ -578,14 +578,14 @@ theorem keepsScopes_contract (ops : Proofs.Step.RegisteredOps WellFormed) (befor
     (scopesKept_stores before) (scopesKept_occursAlongside before)) Proofs.State.stateFacts
 
 /-- The registered hooks and `Step`'s phases keep beside `WellFormed` the transitions and the issuer a micro-step's body
-starts from (`Laws.Step.Framing`, DC12), from the records of `Proofs.Frame.IssuerOf`. -/
+starts from (`Laws.Step.Framing`, DC12) and the keys it may queue tokens under (DC21), from `Proofs.Frame.FramedBy`. -/
 theorem framing_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.ClosurePhases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.Framing Registry.hooks WellFormed :=
-  have contract := fun b => Proofs.Step.registered_contract (registeredOps_alongside ops (issuerOf_alongside b)
-    (issuerOf_stores b) (issuerOf_occurs b)) Proofs.State.stateFacts
-  have body := fun b => bodyPhases_alongside phases.toBodyPhases fun program => issuerOf_body b program
+  have contract := fun b => Proofs.Step.registered_contract (registeredOps_alongside ops (framedBy_alongside b)
+    (framedBy_stores b) (framedBy_occurs b)) Proofs.State.stateFacts
+  have body := fun b => bodyPhases_alongside phases.toBodyPhases fun program => framedBy_body b program
   { phases, contract, body
-    pipeline := fun b => Laws.Step.complete_keeps (contract b) (body b) (issuerOf_pipelinePhases b pipeline)
+    pipeline := fun b => Laws.Step.complete_keeps (contract b) (body b) (framedBy_pipelinePhases b pipeline)
       Proofs.State.stateFacts
     queueBatch := fun s unit grouped => by constructor <;> rw [Laws.State.queueBatch_grouped_eq] }
 
@@ -805,6 +805,10 @@ theorem microStepsKeepEnds_registered (ops : Proofs.Step.RegisteredOps WellForme
 theorem removedEndOnce_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.Phases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) : RemovedEndOnce Registry.hooks :=
   removedEndOnce (microStepsKeepEnds_registered ops phases pipeline)
+    (Laws.Step.settlesFrom_of (Proofs.Step.registered_contract ops Proofs.State.stateFacts) phases.toClosurePhases
+      Proofs.State.stateFacts (Laws.Step.complete_keeps (Proofs.Step.registered_contract ops Proofs.State.stateFacts)
+        phases.toBodyPhases pipeline Proofs.State.stateFacts)
+      (framing_registered ops phases.toClosurePhases pipeline) fun _ _ held => held)
 
 /-! ## The clearings of the registered hooks
 

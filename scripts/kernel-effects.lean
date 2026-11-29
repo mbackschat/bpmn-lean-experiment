@@ -283,7 +283,8 @@ def keyedMapRule : KeyedMapRule :=
   ⟨`Std.ExtTreeMap, `Kernel.UnitKey,
     ["insert", "insertIfNew", "erase", "get?", "getD", "get!", "get", "getKey?", "contains", "size", "isEmpty", "filter",
       "any", "all", "alter", "modify", "empty", "emptyc"],
-    [`Kernel.Step.earliest, `Kernel.Step.latest, `Kernel.Step.firstBreadth, `Kernel.Step.byRun, `Kernel.State.allTokens]⟩
+    [`Kernel.Step.earliest, `Kernel.Step.latest, `Kernel.Step.firstBreadth, `Kernel.Step.byRun, `Kernel.State.allTokens,
+      `Kernel.Step.TokenQueue.ofQueued]⟩
 
 /-- The operations of `rule.map` that `root` applies at `rule.key` and that read the map's iteration order. -/
 partial def keyedOrderReads (rule : KeyedMapRule) (root : Expr) : NameSet := Id.run do

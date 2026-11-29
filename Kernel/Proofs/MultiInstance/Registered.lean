@@ -766,7 +766,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
     (formedAfter : WellFormed ctx.program after)
     (ran : Step.conclude Registry.hooks ctx unit cause element owner mid = .ok after) :
     Composed (RunBelow (log.record unit)) ctx.program after := by
-  obtain ⟨-, transitions, -⟩ := framed
+  obtain ⟨-, ⟨transitions, -⟩, -⟩ := framed
   obtain ⟨notified, written, grouped, rest⟩ := Laws.Step.conclude_ok ran
   obtain ⟨notifying, writing, groups, made⟩ := rest
   subst made

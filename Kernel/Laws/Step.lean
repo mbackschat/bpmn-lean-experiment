@@ -31,6 +31,9 @@ ran; `Kernel.Laws.Step.Keeps` carries an invariant through `Step.step` from thes
 composes them with the feature lemmas, never opening a body.
 -/
 
+-- size-exception: the body equations and the induction that equates the indexed settle loop with `Step.settle` read
+-- `Kernel.Step`'s bodies, which guard 5 opens to this one module only (`import all` in a namesake `Laws` module).
+
 public section
 
 namespace Kernel.Laws.Step
@@ -160,6 +163,93 @@ theorem settle_ok_settled {hooks : Hooks} {ctx : Ctx} : ∀ {fuel work : Nat} {l
             · cases ran
               exact .inr (.inl ⟨quiet, by simpa using ‹¬(state.idle State.root && state.queuedSignals.isEmpty) = true›⟩)
 
+/-- `Step.nextToken` restated: the earliest queued token, or the latest under `declarationDepthFirst` once no scope
+occurrence is idle. -/
+theorem nextToken_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} :
+    nextToken hooks ctx log state =
+      match ctx.program.options.branchSchedule with
+      | .orderInvariant => earliest log state.queuedTokens
+      | .declarationDepthFirst => if (idleScope? hooks ctx state).isSome then none else latest log state.queuedTokens := by
+  unfold nextToken; rfl
+
+/-- `Step.nextIndexed` restated: `nextToken`'s choice read off the token schedule index. -/
+theorem nextIndexed_eq {hooks : Hooks} {ctx : Ctx} {queue : TokenQueue} {state : State} :
+    nextIndexed hooks ctx queue state =
+      match ctx.program.options.branchSchedule with
+      | .orderInvariant => queue.next state.queuedTokens false
+      | .declarationDepthFirst =>
+        if (idleScope? hooks ctx state).isSome then (none, queue) else queue.next state.queuedTokens true := by
+  unfold nextIndexed; rfl
+
+theorem settleFrom_eq {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog} {state : State} :
+    settleFrom hooks ctx fuel work log state =
+      settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens) state := by
+  unfold settleFrom; rfl
+
+/-- Two binds of one outcome agree when their continuations agree on its value. -/
+private theorem bind_congr_ok {ε α β : Type} {x : Except ε α} {f g : α → Except ε β} (same : ∀ a, x = .ok a → f a = g a) :
+    x >>= f = x >>= g := by
+  cases x with
+  | error => rfl
+  | ok a => exact same a rfl
+
+/-- `Step.settleIndexed` runs as `Step.settle` along a relation `R` of the run log, the token schedule index and the
+state under which the index's read of the next token agrees with `Step.nextToken` and keeps `R`, and that every closure
+micro-step keeps, the index adding the places of the tokens the micro-step queued (`TokenQueue.ran`). -/
+theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx} (R : RunLog → TokenQueue → State → Prop)
+    (next : ∀ log queue state, R log queue state → state.status = .running →
+      (nextIndexed hooks ctx queue state).1 = nextToken hooks ctx log state ∧ R log (nextIndexed hooks ctx queue state).2 state)
+    (preserved : ∀ log queue unit before after, R log queue before → ClosureStep hooks ctx log unit before after →
+      R (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens) after) :
+    ∀ (fuel work : Nat) (log : RunLog) (queue : TokenQueue) (state : State), R log queue state →
+      settleIndexed hooks ctx fuel work log queue state = settle hooks ctx fuel work log state := by
+  intro fuel
+  induction fuel with
+  | zero => intros; simp [settle, settleIndexed]
+  | succ fuel ih =>
+    intro work log queue state holds
+    unfold settle settleIndexed
+    split
+    · rfl
+    split
+    · rfl
+    have running : state.status = .running := by simpa using ‹¬(state.status != .running) = true›
+    dsimp only
+    split
+    · next unit signal heads =>
+      exact bind_congr_ok fun after ran => ih _ _ _ _ (preserved _ _ _ _ _ holds (.signal running heads ran))
+    · next quiet =>
+      obtain ⟨agree, kept⟩ := next log queue state holds running
+      revert agree kept
+      generalize nextIndexed hooks ctx queue state = pair
+      obtain ⟨found, queue'⟩ := pair
+      intro agree kept
+      simp only at agree kept
+      subst agree
+      cases chosen : nextToken hooks ctx log state with
+      | some pick =>
+        obtain ⟨unit, token⟩ := pick
+        dsimp only
+        exact bind_congr_ok fun after ran => ih _ _ _ _ (preserved _ _ _ _ _ kept (.token running quiet chosen ran))
+      | none =>
+        dsimp only
+        split
+        · next scope idle =>
+          split
+          · rfl
+          · next unit keyed =>
+            exact bind_congr_ok fun after ran =>
+              ih _ _ _ _ (preserved _ _ _ _ _ kept (.idle running quiet chosen idle keyed ran))
+        · next unidle =>
+          refine bind_congr_ok fun found offered => ?_
+          split
+          · split
+            · rfl
+            · next unit keyed =>
+              exact bind_congr_ok fun after ran =>
+                ih _ _ _ _ (preserved _ _ _ _ _ kept (.reoffer running quiet chosen unidle offered keyed ran))
+          · rfl
+
 /-! ## Routing a flow token -/
 
 /-- A committed move of a flow token is one micro-step whose body routes the token along its flow. -/
@@ -279,7 +369,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           admitChoices hooks ctx
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
-            (settle hooks ctx closureBound closureWorkBound (RunLog.record {} unit) (← microStep hooks ctx unit
+            (settleFrom hooks ctx closureBound closureWorkBound (RunLog.record {} unit) (← microStep hooks ctx unit
             (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
             initial))
       | .command data => onRunning hooks ctx input before (command hooks ctx data)
@@ -315,7 +405,7 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
           admitChoices hooks ctx
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
-            (settle hooks ctx closureBound closureWorkBound (RunLog.record {} unit)
+            (settleFrom hooks ctx closureBound closureWorkBound (RunLog.record {} unit)
             (← microStep hooks ctx unit (.input tag) none State.root transition start))) := by
   unfold onRunning; rfl
 

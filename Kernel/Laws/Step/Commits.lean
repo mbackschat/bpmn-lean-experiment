@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.Step.Keeps
+public import Kernel.Laws.Step.Indexed
 
 /-! # Laws of the step function: what the commit takes of the closure's start
 
@@ -43,12 +43,13 @@ theorem orderJournal_committed {start settled : State} {log : RunLog} {after : S
     (ran : orderJournal schedule start (.ok (settled, log)) = .ok after)
     (keyed : ∀ occurrence ∈ settled.occurrences, occurrence.id.scope = occurrence.scope) :
     Laws.State.Committed after := by
-  refine ⟨(orderJournal_closed ran).2.2.1, ?_, ?_⟩
+  refine ⟨(orderJournal_closed ran).2.2.1, ?_, ?_, ?_⟩
   · obtain ⟨_, _, _, made⟩ := orderJournal_ok ran
     rcases compact_cases made with ⟨empty, rfl⟩ | ⟨_, rfl⟩
     · exact Std.ExtTreeMap.isEmpty_iff.mp empty
     · rfl
   · exact orderJournal_keyed ran keyed
+  · exact (orderJournal_closed ran).1
 
 /-- `Step.step` on a running instance settles with no running batch in a state that keeps `inv` and `aux start` of the
 state `start` its closure began from, which the commit orders against, when every state that keeps `inv` keeps `aux`
@@ -79,6 +80,9 @@ theorem running_relative {aux : State → Program → State → Prop} (contract 
     have between := advanceClock_between (reset_between committed) clocked
     have keys : ∀ occurrence ∈ start.occurrences, occurrence.id.scope = occurrence.scope := by
       rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact committed.keyed
+    rw [settleFrom_settle contract phases facts pipeline framing based started between (reset_unqueued committed clocked)
+      (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped]
+      at settling
     have held := input_carries contract phases facts pipeline framing based runs started between stepped settling
     have done := input_carries (relative.contract start) (relative.phases start) facts (relative.pipeline start) framing
       (auxBased start) runs (entry _ _ started keys) between stepped settling
@@ -121,8 +125,8 @@ theorem start_body (facts : StateFacts) {program : Program} {payload : StartInpu
           keep (inputCtx hooks program (.start payload)).program next) ∧
       microStep hooks (inputCtx hooks program (.start payload)) (.ofRoot .input) (.input .start) element State.root body
         start = .ok moved ∧
-      settle hooks (inputCtx hooks program (.start payload)) closureBound closureWorkBound (RunLog.record {} (.ofRoot .input))
-        moved = .ok settled ∧ orderJournal (inputCtx hooks program (.start payload)).program.options.branchSchedule start (.ok settled) = .ok after := by
+      settleFrom hooks (inputCtx hooks program (.start payload)) closureBound closureWorkBound
+        (RunLog.record {} (.ofRoot .input)) moved = .ok settled ∧ orderJournal (inputCtx hooks program (.start payload)).program.options.branchSchedule start (.ok settled) = .ok after := by
   obtain ⟨element, start, moved, rest⟩ := ran.ran
   obtain ⟨settled, clocked, stepped, rest⟩ := rest
   obtain ⟨settling, made, fired, rest⟩ := rest
@@ -169,6 +173,8 @@ theorem start_relative {aux : State → Program → State → Prop} (contract : 
     have between := advanceClock_between (fresh _ _ _).1 clocked
     have keys : ∀ occurrence ∈ start.occurrences, occurrence.id.scope = occurrence.scope := by
       rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact (fresh _ _ _).2
+    rw [settleFrom_settle contract phases facts pipeline framing based started between (initial_unqueued clocked) byBody
+      stepped] at settling
     have movedHolds := microStep_carries contract phases pipeline framing based started between byBody stepped
     have held := settle_carries contract phases facts pipeline framing based _ _ _ _ _ movedHolds.1 movedHolds.2 settling
     have movedAux := microStep_carries (relative.contract start) (relative.phases start) (relative.pipeline start)

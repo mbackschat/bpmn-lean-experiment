@@ -52,6 +52,73 @@ def tokenBefore (log : RunLog) (a b : UnitKey) : Bool :=
   let (positionB, indexB) := queuedKey log b
   positionA < positionB || positionA == positionB && (indexA < indexB || indexA == indexB && compare a b == .lt)
 
+/-- A queued token's place in token order (`tokenBefore`): its `queuedKey`, then its unit key. The key of the token
+schedule index (`TokenQueue`, DC21). -/
+structure TokenPlace where
+  position : Nat
+  index : Nat
+  unit : UnitKey
+
+instance : Ord TokenPlace where
+  compare := compareLex (compareOn (·.position)) (compareLex (compareOn (·.index)) (compareOn (·.unit)))
+
+instance : Std.TransOrd TokenPlace := inferInstanceAs <| Std.TransCmp (compareLex _ _)
+
+/-- The place of the queued entry `key` in token order under `log`. -/
+def tokenPlace (log : RunLog) (key : UnitKey) : TokenPlace :=
+  ⟨(queuedKey log key).1, (queuedKey log key).2, key⟩
+
+/-- The token schedule index (DC21, DC29): the place in token order of every token the closure queued, which
+`Step.settle` threads beside the run log and never `State` holds, since the order it keeps is the log's (DC4). An index
+of `State.queuedTokens`, the content it summarizes, whose coherence is a settle invariant
+(`Laws.Step.Indexed`): a removal inside a body cannot reach it, so it may keep the place of a token gone, which a read
+skips (`TokenQueue.first`). -/
+structure TokenQueue where
+  places : TreeMap TokenPlace Unit compare := ∅
+
+/-- The index of the tokens `queued` holds, under `log`: their keys read as a set. -/
+def TokenQueue.ofQueued (log : RunLog) (queued : TreeMap UnitKey Token compare) : TokenQueue :=
+  ⟨queued.foldl (fun places key _ => places.insert (tokenPlace log key) ()) ∅⟩
+
+/-- The first place in `places`, the last when `newest`, whose token `queued` still holds, and the places left once
+the places before it, of tokens gone, are dropped; `fuel`, the places' size, bounds the drops. -/
+def TokenQueue.first (queued : TreeMap UnitKey Token compare) (newest : Bool) :
+    Nat → TreeMap TokenPlace Unit compare → Option (UnitKey × Token) × TreeMap TokenPlace Unit compare
+  | 0, places => (none, places)
+  | fuel + 1, places =>
+    match bif newest then places.maxKey? else places.minKey? with
+    | none => (none, places)
+    | some place =>
+      match queued[place.unit]? with
+      | some token => (some (place.unit, token), places)
+      | none => TokenQueue.first queued newest fuel (places.erase place)
+
+/-- The token the index places first, the last when `newest`, among those `queued` holds, and the index without the
+places it skipped. -/
+def TokenQueue.next (queue : TokenQueue) (queued : TreeMap UnitKey Token compare) (newest : Bool) :
+    Option (UnitKey × Token) × TokenQueue :=
+  let (found, places) := TokenQueue.first queued newest queue.places.size queue.places
+  (found, ⟨places⟩)
+
+/-- The places of the tokens the unit `unit` queued, read off `queued` from index `index` on, as `State.queueBatch`
+keys them (`UnitKey.tokenUnit`, from 0), until an index holds none; `fuel` bounds the indexes read. -/
+def TokenQueue.batch (log : RunLog) (unit : UnitKey) (queued : TreeMap UnitKey Token compare) :
+    Nat → Nat → TreeMap TokenPlace Unit compare → TreeMap TokenPlace Unit compare
+  | 0, _, places => places
+  | fuel + 1, index, places =>
+    if queued.contains (unit.tokenUnit index) then
+      TokenQueue.batch log unit queued fuel (index + 1) (places.insert (tokenPlace log (unit.tokenUnit index)) ())
+    else places
+
+/-- The index once the unit `unit` ran and the log `log` recorded it: the place of `unit` dropped once `queued` no
+longer holds it, so the place of a token the closure took never outlives it, and the places of the tokens it queued
+added. Under `declarationDepthFirst` the newest place is read first, so a taken token's place would otherwise stay below
+every newer one, and the index of a closure that runs one token after another would grow with the closure. -/
+def TokenQueue.ran (queue : TokenQueue) (log : RunLog) (unit : UnitKey) (queued : TreeMap UnitKey Token compare) :
+    TokenQueue :=
+  ⟨TokenQueue.batch log unit queued queued.size 0
+    (if queued.contains unit then queue.places else queue.places.erase (tokenPlace log unit))⟩
+
 /-- One step of `least`: `entry` replaces the least found so far when it comes before it. -/
 def leastStep {α : Type} (before : UnitKey → UnitKey → Bool) (found : Option (UnitKey × α)) (entry : UnitKey × α) :
     Option (UnitKey × α) :=

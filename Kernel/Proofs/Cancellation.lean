@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Proofs.Frame
-public import Kernel.Laws.Step.Keeps
+public import Kernel.Laws.Step.Indexed
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.Scopes
 public import Kernel.Proofs.Cancellation.Compacts
@@ -490,7 +490,8 @@ theorem once_of_count {α β : Type} [BEq α] [LawfulBEq α] {facts : List (α �
 /-- `RemovedEndOnce` from `MicroStepsKeepEnds`: the input's start is well-formed and has ended nothing, so it keeps its
 own end facts (`Laws.Step.EndsKept.start`); its micro-steps carry them to the settled closure, whose draft is empty, so
 the removed occurrence's key, among distinct end keys, ends once in the journal, which run order only permutes. -/
-theorem removedEndOnce {hooks : Hooks} (kept : MicroStepsKeepEnds hooks) : RemovedEndOnce hooks := by
+theorem removedEndOnce {hooks : Hooks} (kept : MicroStepsKeepEnds hooks)
+    (settles : Laws.Step.SettlesFrom hooks WellFormed) : RemovedEndOnce hooks := by
   intro program input before after occurrence formed committed ran member begun gone
   rcases Laws.Step.step_ok ran with ⟨_, _, fresh, _⟩ | ⟨_, transition, runs, ran⟩
   · simp at fresh
@@ -514,6 +515,8 @@ theorem removedEndOnce {hooks : Hooks} (kept : MicroStepsKeepEnds hooks) : Remov
   obtain ⟨movedHolds, movedDraft⟩ :=
     kept.1 _ _ _ _ start start moved runs ⟨startFormed, Laws.Step.EndsKept.start startFormed startEmpty⟩
       (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) stepped
+  rw [settles _ _ _ _ _ _ _ _ runs startFormed (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked)
+    (Laws.Step.reset_unqueued committed clocked) stepped] at settling
   obtain ⟨⟨⟨settledFormed, settledKept⟩, _⟩, settledDraft⟩ := Laws.Step.settle_induction
     (fun s => (Laws.Step.EndsInv start none (Laws.Step.inputCtx hooks program input).program s ∧ Laws.Step.Between s) ∧
       s.draft.ended = [])

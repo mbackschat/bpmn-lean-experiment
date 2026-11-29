@@ -255,6 +255,342 @@ theorem earliest_eq_none {log : RunLog} {queued : TreeMap UnitKey Token compare}
 theorem latest_eq_none {log : RunLog} {queued : TreeMap UnitKey Token compare} :
     latest log queued = none ↔ queued.toList = [] := least_eq_none
 
+/-! ## The token schedule index (DC21)
+
+`TokenQueue` keys each queued token by its place in token order (`tokenPlace`), so its least place is the earliest
+token and its greatest the latest (`first_eq`) while it covers the queue (`Covers`): every place is its unit's under the
+log, and every queued token's place is there. A place whose token is gone is skipped and dropped. -/
+
+instance : Std.LawfulEqOrd TokenPlace where
+  eq_of_compare {a b} h := by
+    have h : compareLex (compareOn (·.position)) (compareLex (compareOn (·.index)) (compareOn (·.unit))) a b = .eq := h
+    rw [compareLex_eq_eq, compareLex_eq_eq] at h
+    obtain ⟨pa, ia, ua⟩ := a
+    obtain ⟨pb, ib, ub⟩ := b
+    obtain ⟨p, i, u⟩ := h
+    simp only [compareOn] at p i u
+    rw [Std.LawfulEqOrd.eq_of_compare p, Std.LawfulEqOrd.eq_of_compare i, Std.LawfulEqOrd.eq_of_compare u]
+
+/-- Token order is the order of places. -/
+theorem tokenPlace_lt {log : RunLog} {a b : UnitKey} :
+    compare (tokenPlace log a) (tokenPlace log b) = .lt ↔ tokenBefore log a b = true := by
+  show compareLex (compareOn (·.position)) (compareLex (compareOn (·.index)) (compareOn (·.unit)))
+    (tokenPlace log a) (tokenPlace log b) = .lt ↔ _
+  unfold tokenBefore tokenPlace
+  generalize queuedKey log a = ka
+  generalize queuedKey log b = kb
+  obtain ⟨pa, ia⟩ := ka
+  obtain ⟨pb, ib⟩ := kb
+  simp only [compareLex, compareOn, Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq]
+  rcases Nat.lt_trichotomy pa pb with h | rfl | h
+  · simp [Nat.compare_eq_lt.mpr h, Ordering.then, h]
+  · rcases Nat.lt_trichotomy ia ib with g | rfl | g
+    · simp [Nat.compare_eq_lt.mpr g, g, Ordering.then]
+    · simp [Ordering.then]
+    · simp [Nat.compare_eq_gt.mpr g, Ordering.then, Nat.lt_asymm g, Nat.ne_of_gt g]
+  · simp [Nat.compare_eq_gt.mpr h, Ordering.then, Nat.lt_asymm h, Nat.ne_of_gt h]
+
+theorem tokenBefore_irrefl (log : RunLog) (a : UnitKey) : tokenBefore log a a = false := by
+  cases before : tokenBefore log a a with
+  | false => rfl
+  | true =>
+    have lt := tokenPlace_lt.mpr before
+    have eq : compare (tokenPlace log a) (tokenPlace log a) = .eq := Std.ReflCmp.compare_self
+    rw [eq] at lt
+    cases lt
+
+theorem tokenPlace_unit (log : RunLog) (key : UnitKey) : (tokenPlace log key).unit = key := by
+  simp only [tokenPlace]
+
+/-- The earliest queued token is the one before every other in token order. -/
+theorem earliest_eq_of_first {log : RunLog} {queued : TreeMap UnitKey Token compare} {unit : UnitKey} {token : Token}
+    (found : queued[unit]? = some token) (first : ∀ other ∈ queued, other ≠ unit → tokenBefore log unit other = true) :
+    earliest log queued = some (unit, token) := by
+  cases chosen : earliest log queued with
+  | none =>
+    have empty : queued.toList = [] := earliest_eq_none.mp chosen
+    have := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found
+    simp [empty] at this
+  | some best =>
+    have member := earliest_mem chosen
+    by_cases same : best.1 = unit
+    · obtain ⟨key, value⟩ := best
+      simp only at same member
+      subst same
+      rw [found] at member
+      cases member
+      rfl
+    · have one := first best.1 (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp [member])) same
+      have two := least_min (tokenBefore_trans log) (tokenBefore_total log) chosen (unit, token)
+        (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found) (Ne.symm same)
+      have := tokenBefore_trans log _ _ _ one two
+      rw [tokenBefore_irrefl] at this
+      cases this
+
+/-- The latest queued token is the one after every other in token order. -/
+theorem latest_eq_of_last {log : RunLog} {queued : TreeMap UnitKey Token compare} {unit : UnitKey} {token : Token}
+    (found : queued[unit]? = some token) (last : ∀ other ∈ queued, other ≠ unit → tokenBefore log other unit = true) :
+    latest log queued = some (unit, token) := by
+  cases chosen : latest log queued with
+  | none =>
+    have empty : queued.toList = [] := latest_eq_none.mp chosen
+    have := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found
+    simp [empty] at this
+  | some best =>
+    have member := latest_mem chosen
+    by_cases same : best.1 = unit
+    · obtain ⟨key, value⟩ := best
+      simp only at same member
+      subst same
+      rw [found] at member
+      cases member
+      rfl
+    · have one := last best.1 (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp [member])) same
+      have two := latest_greatest chosen found (Ne.symm same)
+      have := tokenBefore_trans log _ _ _ one two
+      rw [tokenBefore_irrefl] at this
+      cases this
+
+/-- The places `places` hold of the tokens `queued` holds under `log`: each place is its unit's, and each queued token's
+place is there. -/
+structure Covers (log : RunLog) (places : TreeMap TokenPlace Unit compare) (queued : TreeMap UnitKey Token compare) :
+    Prop where
+  placed : ∀ place ∈ places, place = tokenPlace log place.unit
+  covers : ∀ unit ∈ queued, tokenPlace log unit ∈ places
+
+/-- An empty index covers only an empty queue. -/
+private theorem Covers.toList_nil {log : RunLog} {places : TreeMap TokenPlace Unit compare}
+    {queued : TreeMap UnitKey Token compare} (covered : Covers log places queued) (empty : places = ∅) :
+    queued.toList = [] := by
+  cases list : queued.toList with
+  | nil => rfl
+  | cons entry rest =>
+    have inside : entry ∈ queued.toList := by rw [list]; exact List.mem_cons_self ..
+    have := covered.covers entry.1 (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr
+      (by rw [Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside]; rfl))
+    rw [empty] at this
+    simp at this
+
+/-- Dropping the place of a token gone keeps the queue covered. -/
+private theorem Covers.erase {log : RunLog} {places : TreeMap TokenPlace Unit compare}
+    {queued : TreeMap UnitKey Token compare} (covered : Covers log places queued) {place : TokenPlace}
+    (placed : place = tokenPlace log place.unit) (gone : queued[place.unit]? = none) :
+    Covers log (places.erase place) queued :=
+  ⟨fun other inside => covered.placed other (Std.ExtTreeMap.mem_of_mem_erase inside), fun unit inside => by
+    refine Std.ExtTreeMap.mem_erase.mpr ⟨fun same => ?_, covered.covers unit inside⟩
+    have same := Std.LawfulEqOrd.eq_of_compare same
+    rw [placed] at same
+    have : place.unit = unit := by rw [← tokenPlace_unit log place.unit, same, tokenPlace_unit]
+    rw [this] at gone
+    have := Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside
+    rw [gone] at this
+    cases this⟩
+
+/-- Read off an index that covers the queue, the first live place is the earliest token, the last the latest, and the
+index left keeps covering the queue with fewer places. -/
+theorem first_eq (log : RunLog) (queued : TreeMap UnitKey Token compare) (newest : Bool) :
+    ∀ (fuel : Nat) (places : TreeMap TokenPlace Unit compare), places.size ≤ fuel → Covers log places queued →
+      (TokenQueue.first queued newest fuel places).1 = (bif newest then latest log queued else earliest log queued) ∧
+      Covers log (TokenQueue.first queued newest fuel places).2 queued ∧
+      ∀ place ∈ (TokenQueue.first queued newest fuel places).2, place ∈ places := by
+  have none_case : ∀ places : TreeMap TokenPlace Unit compare, Covers log places queued → places = ∅ →
+      none = (bif newest then latest log queued else earliest log queued) := fun places covered empty => by
+    have nil := covered.toList_nil empty
+    cases newest
+    · exact (earliest_eq_none.mpr nil).symm
+    · exact (latest_eq_none.mpr nil).symm
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro places size covered
+    exact ⟨none_case places covered (Std.ExtTreeMap.eq_empty_iff_size_eq_zero.mpr (by omega)), covered, fun _ inside => inside⟩
+  | succ fuel ih =>
+    intro places size covered
+    unfold TokenQueue.first
+    split
+    · next empty =>
+      have empty : places = ∅ := by
+        cases newest
+        · exact Std.ExtTreeMap.minKey?_eq_none_iff.mp empty
+        · exact Std.ExtTreeMap.maxKey?_eq_none_iff.mp empty
+      exact ⟨none_case places covered empty, covered, fun _ inside => inside⟩
+    · next place chosen =>
+      have member : place ∈ places := by
+        cases newest
+        · exact (Std.ExtTreeMap.minKey?_eq_some_iff_mem_and_forall.mp chosen).1
+        · exact (Std.ExtTreeMap.maxKey?_eq_some_iff_mem_and_forall.mp chosen).1
+      have placed := covered.placed place member
+      split
+      · next token found =>
+        refine ⟨?_, covered, fun _ inside => inside⟩
+        have apart : ∀ other, other ≠ place.unit → compare (tokenPlace log other) place ≠ .eq := fun other ne same => by
+          have := Std.LawfulEqOrd.eq_of_compare same
+          exact ne (by rw [← tokenPlace_unit log other, this])
+        cases newest
+        · have least := (Std.ExtTreeMap.minKey?_eq_some_iff_mem_and_forall.mp chosen).2
+          refine (earliest_eq_of_first found fun other inside ne => ?_).symm
+          have le := least _ (covered.covers other inside)
+          have ne' : compare place (tokenPlace log other) ≠ .eq := fun same =>
+            apart other ne (Std.OrientedCmp.eq_symm same)
+          rw [placed] at le ne'
+          exact tokenPlace_lt.mp (by revert le ne'; cases compare (tokenPlace log place.unit) (tokenPlace log other) <;> simp)
+        · have greatest := (Std.ExtTreeMap.maxKey?_eq_some_iff_mem_and_forall.mp chosen).2
+          refine (latest_eq_of_last found fun other inside ne => ?_).symm
+          have le := greatest _ (covered.covers other inside)
+          have ne' := apart other ne
+          rw [placed] at le ne'
+          exact tokenPlace_lt.mp (by revert le ne'; cases compare (tokenPlace log other) (tokenPlace log place.unit) <;> simp)
+      · next gone =>
+        have fewer : (places.erase place).size ≤ fuel := by
+          simp only [Std.ExtTreeMap.size_erase, Std.ExtTreeMap.mem_iff_contains.mp member, ↓reduceIte]
+          omega
+        obtain ⟨same, covers, within⟩ := ih (places.erase place) fewer (covered.erase placed gone)
+        exact ⟨same, covers, fun other inside => Std.ExtTreeMap.mem_of_mem_erase (within other inside)⟩
+
+/-- `TokenQueue.next` from an index that covers the queue: the next token in token order, and an index that still
+covers it. -/
+theorem next_eq {log : RunLog} {queue : TokenQueue} {queued : TreeMap UnitKey Token compare} (newest : Bool)
+    (covered : Covers log queue.places queued) :
+    (queue.next queued newest).1 = (bif newest then latest log queued else earliest log queued) ∧
+      Covers log (queue.next queued newest).2.places queued ∧
+      ∀ place ∈ (queue.next queued newest).2.places, place ∈ queue.places :=
+  first_eq log queued newest queue.places.size queue.places (Nat.le_refl _) covered
+
+/-- The places a batch read adds are the places of tokens `queued` holds under the reading unit. -/
+theorem batch_mem (log : RunLog) (unit : UnitKey) (queued : TreeMap UnitKey Token compare) :
+    ∀ (fuel index : Nat) (places : TreeMap TokenPlace Unit compare) (place : TokenPlace),
+      place ∈ TokenQueue.batch log unit queued fuel index places →
+      place ∈ places ∨ ∃ i, queued.contains (unit.tokenUnit i) = true ∧ place = tokenPlace log (unit.tokenUnit i) := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ _ inside; exact .inl inside
+  | succ fuel ih =>
+    intro index places place inside
+    unfold TokenQueue.batch at inside
+    split at inside
+    · next present =>
+      rcases ih _ _ place inside with old | made
+      · rcases Std.ExtTreeMap.mem_insert.mp old with same | old
+        · exact .inr ⟨index, present, (Std.LawfulEqOrd.eq_of_compare same).symm⟩
+        · exact .inl old
+      · exact .inr made
+    · exact .inl inside
+
+/-- A batch read keeps every place and adds the place of each of the first `count` tokens the unit queued, when it may
+read that far. -/
+theorem batch_covers (log : RunLog) (unit : UnitKey) (queued : TreeMap UnitKey Token compare) (count : Nat)
+    (present : ∀ i < count, queued.contains (unit.tokenUnit i) = true) :
+    ∀ (fuel index : Nat) (places : TreeMap TokenPlace Unit compare), count ≤ index + fuel →
+      (∀ place ∈ places, place ∈ TokenQueue.batch log unit queued fuel index places) ∧
+      ∀ i, index ≤ i → i < count → tokenPlace log (unit.tokenUnit i) ∈ TokenQueue.batch log unit queued fuel index places := by
+  intro fuel
+  induction fuel with
+  | zero => intro index places reach; exact ⟨fun _ inside => inside, fun i low high => by omega⟩
+  | succ fuel ih =>
+    intro index places reach
+    unfold TokenQueue.batch
+    split
+    · next contained =>
+      obtain ⟨kept, added⟩ := ih (index + 1) (places.insert (tokenPlace log (unit.tokenUnit index)) ()) (by omega)
+      refine ⟨fun place inside => kept place (Std.ExtTreeMap.mem_insert.mpr (.inr inside)), fun i low high => ?_⟩
+      rcases Nat.eq_or_lt_of_le low with same | later
+      · subst same
+        exact kept _ (Std.ExtTreeMap.mem_insert.mpr (.inl Std.ReflCmp.compare_self))
+      · exact added i later high
+    · next absent =>
+      refine ⟨fun _ inside => inside, fun i low high => ?_⟩
+      rcases Nat.eq_or_lt_of_le low with same | later
+      · subst same; exact absurd (present _ high) absent
+      · have := present index (by omega)
+        exact absurd this absent
+
+/-- The unit whose run position a queued entry's place reads (`queuedKey`): the unit that queued it, a root key its own. -/
+@[expose] def orderUnit (key : UnitKey) : UnitKey :=
+  match key.parent? with
+  | none => key
+  | some (parent, _) => parent
+
+theorem orderUnit_tokenUnit (unit : UnitKey) (index : Nat) : orderUnit (unit.tokenUnit index) = unit := by
+  show orderUnit (unit.push _) = unit
+  unfold orderUnit
+  rw [Laws.State.UnitKey.parent?_push]
+
+/-- Recording a unit moves no place whose order unit the log recorded before it. -/
+theorem tokenPlace_record {log : RunLog} {unit key : UnitKey} (logged : orderUnit key ∈ log.positions)
+    (apart : orderUnit key ≠ unit) : tokenPlace (log.record unit) key = tokenPlace log key := by
+  unfold tokenPlace queuedKey orderKey
+  unfold orderUnit at logged apart
+  split <;> rename_i found <;> simp only [found] at logged apart <;>
+    simp only [runPosition_record log unit _ (.inr logged), apart, ↓reduceIte]
+
+/-- The index of a queue holds the places of exactly its tokens. -/
+theorem ofQueued_mem {log : RunLog} {queued : TreeMap UnitKey Token compare} {place : TokenPlace} :
+    place ∈ (TokenQueue.ofQueued log queued).places ↔ ∃ unit ∈ queued, place = tokenPlace log unit := by
+  have go : ∀ (entries : List (UnitKey × Token)) (places : TreeMap TokenPlace Unit compare),
+      place ∈ entries.foldl (fun places entry => places.insert (tokenPlace log entry.1) ()) places ↔
+        place ∈ places ∨ ∃ entry ∈ entries, place = tokenPlace log entry.1 := by
+    intro entries
+    induction entries with
+    | nil => intro places; simp
+    | cons entry rest ih =>
+      intro places
+      rw [List.foldl_cons, ih, Std.ExtTreeMap.mem_insert]
+      constructor
+      · rintro ((same | old) | ⟨other, inside, rfl⟩)
+        · exact .inr ⟨entry, List.mem_cons_self .., (Std.LawfulEqOrd.eq_of_compare same).symm⟩
+        · exact .inl old
+        · exact .inr ⟨other, List.mem_cons_of_mem _ inside, rfl⟩
+      · rintro (old | ⟨other, inside, rfl⟩)
+        · exact .inl (.inr old)
+        · rcases List.mem_cons.mp inside with rfl | later
+          · exact .inl (.inl Std.ReflCmp.compare_self)
+          · exact .inr ⟨other, later, rfl⟩
+  unfold TokenQueue.ofQueued
+  simp only [Std.ExtTreeMap.foldl_eq_foldl_toList]
+  rw [go]
+  constructor
+  · rintro (empty | ⟨entry, inside, rfl⟩)
+    · simp at empty
+    · exact ⟨entry.1, Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr
+        (by rw [Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside]; rfl), rfl⟩
+  · rintro ⟨unit, inside, rfl⟩
+    obtain ⟨token, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside)
+    exact .inr ⟨(unit, token), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, rfl⟩
+
+theorem ran_places (queue : TokenQueue) (log : RunLog) (unit : UnitKey) (queued : TreeMap UnitKey Token compare) :
+    (queue.ran log unit queued).places = TokenQueue.batch log unit queued queued.size 0
+      (if queued.contains unit then queue.places else queue.places.erase (tokenPlace log unit)) := by
+  unfold TokenQueue.ran; rfl
+
+/-- What `TokenQueue.ran` keeps of the places before it: a subset, which holds the place of every key but `unit`, and
+of `unit` while `queued` holds it. -/
+theorem ran_kept {places : TreeMap TokenPlace Unit compare} {log : RunLog} {unit : UnitKey}
+    {queued : TreeMap UnitKey Token compare} :
+    (∀ place, place ∈ (if queued.contains unit then places else places.erase (tokenPlace log unit)) → place ∈ places) ∧
+    ∀ key, key ∈ queued → tokenPlace log key ∈ places →
+      tokenPlace log key ∈ (if queued.contains unit then places else places.erase (tokenPlace log unit)) := by
+  refine ⟨fun place inside => ?_, fun key inside placed => ?_⟩
+  · split at inside
+    · exact inside
+    · exact Std.ExtTreeMap.mem_of_mem_erase inside
+  · split
+    · exact placed
+    · next gone =>
+      refine Std.ExtTreeMap.mem_erase.mpr ⟨fun same => gone ?_, placed⟩
+      have units := congrArg TokenPlace.unit (Std.LawfulEqCmp.eq_of_compare same)
+      rw [tokenPlace_unit, tokenPlace_unit] at units
+      exact Std.ExtTreeMap.mem_iff_contains.mp (units ▸ inside)
+
+/-- A unit queues no more tokens than the queue holds. -/
+theorem batch_count_le {unit : UnitKey} {queued : TreeMap UnitKey Token compare} {count : Nat}
+    (present : ∀ i < count, queued.contains (unit.tokenUnit i) = true) : count ≤ queued.size := by
+  have nodup : ((List.range count).map unit.tokenUnit).Nodup :=
+    List.pairwise_map.mpr (List.nodup_range.imp fun ne same => ne (Laws.State.UnitKey.tokenUnit_inj.mp same).2)
+  have := nodup.length_le_of_subset (l₂ := queued.keys) fun key inside => by
+    obtain ⟨i, below, rfl⟩ := List.mem_map.mp inside
+    exact Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_contains.mpr (present i (List.mem_range.mp below)))
+  simpa using this
+
 /-- A closure unit's context differs from the closure's only in its order of units (DC13). -/
 @[simp] theorem unitCtx_program (ctx : Ctx) (log : RunLog) : (unitCtx ctx log).program = ctx.program :=
   rfl

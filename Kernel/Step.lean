@@ -375,6 +375,67 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Ex
                   (fun state => .ok (endInstance body.positionLe .completed none state)) state, log.record unit)
               else .ok (state, log)
 
+/-- `nextToken` read off the token schedule index `queue` (DC21): the token it places first, last under
+`declarationDepthFirst`, and the index without the places of tokens gone it skipped. -/
+def nextIndexed (hooks : Hooks) (ctx : Ctx) (queue : TokenQueue) (state : State) : Option (UnitKey × Token) × TokenQueue :=
+  match ctx.program.options.branchSchedule with
+  | .orderInvariant => queue.next state.queuedTokens false
+  | .declarationDepthFirst =>
+    if (idleScope? hooks ctx state).isSome then (none, queue) else queue.next state.queuedTokens true
+
+/-- `settle` with the token schedule index `queue` in its record beside the run log (DC21): the closure's next token is
+read off the index (`nextIndexed`), and each micro-step adds the places of the tokens it queued (`TokenQueue.ran`). It
+runs as `settle` runs from a state the index covers (`Laws.Step.settleIndexed_eq`). -/
+def settleIndexed (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → TokenQueue → State → Except Failure (State × RunLog)
+  | 0, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
+  | fuel + 1, work, log, queue, state =>
+    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only: so does its size
+    else if state.status != .running then .ok (state, log)
+    else
+      let work := work - state.entryCount
+      let body := unitCtx ctx log
+      match firstBreadth state.queuedSignals with
+      | some (unit, next) => do
+        let cause := Cause.signal (signalName next)
+        let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
+          { state with queuedSignals := state.queuedSignals.erase unit }
+        settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens) after
+      | none =>
+        match nextIndexed hooks ctx queue state with
+        | (some (unit, token), queue) => do
+          let after ← moveToken hooks body unit token (state.takeToken unit)
+          settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens) after
+        | (none, queue) =>
+          match idleScope? hooks (unitCtx ctx log) state with
+          | some scope =>
+            match UnitKey.idleUnit? scope.id with
+            | none => .error (.semanticFailure .invariant "idle-unit-unkeyed")
+            | some unit => do
+              let after ← microStep hooks body unit (.idle scope.id) scope.element scope.id
+                (completeIdleScope hooks body scope) state
+              settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens) after
+          | none => do
+            match ← reoffer? hooks body state with
+            | some (gateway, scope, occurrence, offered) =>
+              match UnitKey.offerUnit? occurrence (offerRound state occurrence) with
+              | none => .error (.semanticFailure .invariant "offer-unit-unkeyed")
+              | some unit => do
+                let after ← microStep hooks body unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state
+                settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
+                  after
+            | none =>
+              if state.idle State.root && state.queuedSignals.isEmpty then
+                let unit := UnitKey.ofRoot (.idle [])
+                return (← microStep hooks body unit (.idle State.root) none State.root
+                  (fun state => .ok (endInstance body.positionLe .completed none state)) state, log.record unit)
+              else .ok (state, log)
+
+/-- `settle` as the kernel runs it: `settleIndexed` from the token schedule index of the queued tokens `state` holds
+(DC21), which equals `settle` from a state whose queued tokens the closure's first unit queued
+(`Laws.Step.settleFrom_settle`). -/
+def settleFrom (hooks : Hooks) (ctx : Ctx) (fuel work : Nat) (log : RunLog) (state : State) : Except Failure (State × RunLog) :=
+  settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens) state
+
 /-- Run an input's transition on a running instance, then settle. The input starts from an empty per-input record
 (journal, intents, draft and write log), and the records it completes take the compensation counter as it stands as
 their closure stamp (`State.completionBase`). A committed state holds no draft, which the commit empties
@@ -392,7 +453,7 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
       admitChoices hooks ctx
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
-        (settle hooks ctx closureBound closureWorkBound (RunLog.record {} unit) (← microStep hooks ctx unit (.input tag) none
+        (settleFrom hooks ctx closureBound closureWorkBound (RunLog.record {} unit) (← microStep hooks ctx unit (.input tag) none
           State.root transition start))
 
 /-- `Ctx.scopeRole`: read from the slots, since the occurrences that ended there may be gone when an event arrives. -/
@@ -433,7 +494,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
       admitChoices hooks ctx
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
-        (settle hooks ctx closureBound closureWorkBound
+        (settleFrom hooks ctx closureBound closureWorkBound
         (RunLog.record {} unit) (← microStep hooks ctx unit
         (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
         initial))

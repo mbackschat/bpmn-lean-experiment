@@ -36,7 +36,7 @@ attribute [local simp] allSignals allQueuedTokens scopes_eq occurrences_eq occur
 is committed (`Laws.Step.orderJournal_committed` for every other). -/
 theorem initial_committed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     Committed (State.initial instanceId variables businessKey) :=
-  ⟨by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
+  ⟨by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
 
 /-- A start's fresh instance; `Kernel.Proofs.Step` queues its root's arming (`signal_queueSound`). -/
 theorem initial_wellFormed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :

@@ -463,7 +463,7 @@ const ownedUses: readonly OwnedUse[] = [
   },
   {
     what: "reads the iteration order of a unit-keyed map outside the choices, the commit and allTokens",
-    owners: { "step/order": ["earliest", "latest", "firstBreadth"], "step/commit": ["byRun"], state: ["allTokens"] },
+    owners: { "step/order": ["tokenQueueOf", "firstBreadth"], "step/commit": ["byRun"], state: ["allTokens"] },
     at: (tokens, index, unitKeyed) => tokens[index]?.text === "orderedEntries" && tokens[index + 1]?.text === "(" &&
       tokens[index - 1]?.text !== "function" && unitKeyed.has(argumentName(tokens, index + 1)),
   },

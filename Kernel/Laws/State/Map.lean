@@ -330,6 +330,15 @@ structure QueuesKept (before after : State) : Prop where
   queuedTokens : ∀ (unit : UnitKey) (token : Token), after.queuedTokens[unit]? = some token →
     before.queuedTokens[unit]? = some token
 
+/-- `s` queues no token under a key `b` queues none under: what a micro-step's body and the hooks its conclusion run
+keep of the state the body started from (`Laws.Step.Framed`), since they queue tokens only into the running batch,
+which `State.queueBatch` keys under the unit; the token schedule index's settle invariant reads it (DC21). -/
+def QueuedFrom (b s : State) : Prop := ∀ unit, unit ∈ s.queuedTokens → unit ∈ b.queuedTokens
+
+theorem QueuedFrom.same {b s t : State} (held : QueuedFrom b s) (same : t.queuedTokens = s.queuedTokens) :
+    QueuedFrom b t :=
+  fun unit inside => held unit (same ▸ inside)
+
 theorem QueuesKept.of_eq {before after : State} (signals : after.batchSignals = before.batchSignals)
     (tokens : after.batchTokens = before.batchTokens) (queuedSignals : after.queuedSignals = before.queuedSignals)
     (queuedTokens : after.queuedTokens = before.queuedTokens) : QueuesKept before after :=
@@ -358,6 +367,12 @@ theorem QueuesKept.trans {first second third : State} (one : QueuesKept first se
   ⟨two.signals.trans one.signals, two.tokens.trans one.tokens,
     fun unit signal found => one.queuedSignals unit signal (two.queuedSignals unit signal found),
     fun unit token found => one.queuedTokens unit token (two.queuedTokens unit token found)⟩
+
+/-- What queues fewer tokens than a state that queues none outside `b`'s keys queues none either. -/
+theorem QueuedFrom.kept {b s t : State} (held : QueuedFrom b s) (kept : QueuesKept s t) : QueuedFrom b t :=
+  fun unit inside => by
+    obtain ⟨token, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside)
+    exact held unit (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [kept.queuedTokens unit token found]; rfl))
 
 /-- A signal queued under a unit key is queued. -/
 theorem mem_allSignals_of {s : State} {unit : UnitKey} {signal : Signal} (found : s.queuedSignals[unit]? = some signal) :

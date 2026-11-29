@@ -187,6 +187,20 @@ export function orderedTake<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K, 
   return [balanced(least.key, least.value, map.left, rest), map.value];
 }
 
+/** Lean's `TreeMap.minKey?`: the least key, `undefined` for an empty map. */
+export function orderedMinKey<K, V>(map: OrderedMap<K, V>): K | undefined {
+  let at = map;
+  while (at !== null && at.left !== null) at = at.left;
+  return at?.key;
+}
+
+/** Lean's `TreeMap.maxKey?`: the greatest key, `undefined` for an empty map. */
+export function orderedMaxKey<K, V>(map: OrderedMap<K, V>): K | undefined {
+  let at = map;
+  while (at !== null && at.right !== null) at = at.right;
+  return at?.key;
+}
+
 /** Lean's `TreeMap.any`: whether some entry satisfies `test`, whatever the order. */
 export function orderedAny<K, V>(map: OrderedMap<K, V>, test: (key: K, value: V) => boolean): boolean {
   return map !== null && (test(map.key, map.value) || orderedAny(map.left, test) || orderedAny(map.right, test));

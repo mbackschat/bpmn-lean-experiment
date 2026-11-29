@@ -144,6 +144,7 @@ public import Kernel.Laws.Step.Elements
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.Step.EndsFrames
 public import Kernel.Laws.Step.Finish
+public import Kernel.Laws.Step.Indexed
 public import Kernel.Laws.Step.Inputs
 public import Kernel.Laws.Step.Jobs
 public import Kernel.Laws.Step.Keeps

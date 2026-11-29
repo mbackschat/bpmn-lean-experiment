@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Proofs.Frame.Alongside
+public import Kernel.Proofs.Frame.Both
 
 /-! # Proofs: `Step`'s phases beside `WellFormed`
 
@@ -295,6 +296,108 @@ theorem issuerOf_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed)
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]
     exact holds.2⟩
+
+/-! ### The queued tokens a body starts from (DC21)
+
+A body and the hooks its conclusion runs queue no token under a key the state the body started from does not
+(`Laws.State.QueuedFrom`): they queue tokens only into the running batch, which `State.queueBatch` keys under the unit,
+and a removal or a take only drops keys. -/
+
+open Kernel.Laws.State (QueuedFrom)
+
+variable {b} in
+theorem queuedFrom_cancel {s : State} (le : Issue → Issue → Bool) (formed : WellFormed program s) (held : QueuedFrom b s)
+    (id : OccurrenceId) (side : FrameAlongside program (QueuedFrom b)) : QueuedFrom b (s.cancelOccurrence le id) :=
+  side.cancelOccurrence le (fun t id _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept)
+    (fun _ _ _ kept => kept) formed held
+
+theorem queuedFrom_frame : FrameAlongside program (QueuedFrom b) where
+  frame _ _ moved held := held.same moved.queuedTokens
+  emit _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held
+  complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held
+  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  takeCompletion _ held := by rw [Laws.State.takeCompletion_eq]; exact held
+  enterScope _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterScope_eq]; exact held
+  reserve s element scope _ _ _ _ held := held.kept (Laws.State.reserve_reserves s element scope).queues
+  leaveScope le _ _ formed present _ held := held.kept (Laws.State.leaveScope_left formed present).queues
+  clearInside le _ _ keep formed present _ held := held.kept (Laws.State.clearInside_cleared formed present keep).queues
+  disarm s host _ held := by rw [Laws.State.disarm_eq]; exact held
+  setVariable s target name value _ held := held.kept (Laws.State.setVariable_same s target name value).queues
+  removeVariable s target name _ held := held.kept (Laws.State.removeVariable_same s target name).queues
+
+theorem queuedFrom_stores : StoresAlongside program (QueuedFrom b) :=
+  { queuedFrom_frame b program with storeRuns := fun _ _ _ _ _ _ held => held }
+
+theorem queuedFrom_alongside : Alongside program (QueuedFrom b) :=
+  { queuedFrom_frame b program with
+    instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
+    defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
+    leaveInstance := fun le _ _ _ formed _ _ present held => held.kept (Laws.State.leaveScope_left formed present).queues
+    runs := fun _ _ _ _ held => held }
+
+theorem queuedFrom_occurs : OccursAlongside program (QueuedFrom b) where
+  reserve s element scope _ _ _ _ held := held.kept (Laws.State.reserve_reserves s element scope).queues
+  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
+  enterCalled _ _ _ _ formed _ _ _ _ _ held := by
+    rw [Laws.State.enterCalled_eq _ _ _ _ _]; exact held
+
+theorem queuedFrom_body : BodyAlongside program (QueuedFrom b) :=
+  { queuedFrom_frame b program with
+    dequeue := fun _ _ _ _ held => held
+    unqueue := fun _ _ _ held => held
+    untoken := fun s unit _ held => by
+      rw [Laws.State.takeToken_eq]
+      exact fun key inside => held key (Std.ExtTreeMap.mem_of_mem_erase inside)
+    begin := fun s request role sourceType _ _ _ _ _ held =>
+      held.kept (Laws.State.beginOccurrence_begins (state := s) request role sourceType).queues
+    cancel := fun le s id formed held => queuedFrom_cancel program le formed held id (queuedFrom_frame b program) }
+
+/-- The completion pipeline keeps `WellFormed` and the queued tokens of `b` beside it. -/
+theorem queuedFrom_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
+    Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ QueuedFrom b s where
+  startReserved _ s occurrence sourceType holds member unnamed := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+    have started : QueuedFrom b (s.startReserved occurrence sourceType).1 := by
+      cases begun : occurrence.begun
+      · exact holds.2.kept (Laws.State.startReserved_starts s sourceType begun).queues
+      · rw [Laws.State.startReserved_begun s sourceType begun]
+        exact holds.2
+    rw [Laws.State.closeOwnItems_eq]
+    exact started
+  removeOccurrence _ le s occurrence holds member free :=
+    have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
+    ⟨⟨removed.1, (queuedFrom_frame b _).removeOccurrence le
+      (fun t id _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept) holds.1 holds.2⟩, removed.2⟩
+  recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
+    rw [Laws.State.recordEnd_eq]
+    exact holds.2⟩
+
+/-- What `Laws.Step.Framed` keeps beside the base invariant from the state a body started from: its issuer
+(`IssuerOf`) and the keys it may queue tokens under (`QueuedFrom`). -/
+abbrev FramedBy (s : State) : Prop := IssuerOf b s ∧ QueuedFrom b s
+
+theorem framedBy_alongside : Alongside program (FramedBy b) :=
+  alongside_both (issuerOf_alongside b program) (queuedFrom_alongside b program)
+
+theorem framedBy_stores : StoresAlongside program (FramedBy b) :=
+  storesAlongside_both (issuerOf_stores b program) (queuedFrom_stores b program)
+
+theorem framedBy_occurs : OccursAlongside program (FramedBy b) :=
+  occursAlongside_both (issuerOf_occurs b program) (queuedFrom_occurs b program)
+
+theorem framedBy_body : BodyAlongside program (FramedBy b) :=
+  bodyAlongside_both (issuerOf_body b program) (queuedFrom_body b program)
+
+theorem framedBy_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
+    Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ FramedBy b s :=
+  pipelinePhases_both (issuerOf_pipelinePhases b pipeline) (queuedFrom_pipelinePhases b pipeline)
 
 end Framed
 

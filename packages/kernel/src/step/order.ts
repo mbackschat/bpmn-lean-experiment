@@ -1,17 +1,17 @@
 /**
  * The run log and the choice of a closure's next unit (DC4), transcribed from `Kernel/Step/Order.lean`. A closure's
  * queued work is content keyed by unit key, which holds no order of entry; when each unit ran is the run log's, which
- * lives outside `State`, in the value `settle` in `step.ts` threads, so no unit's body can read it: the token scheduler
- * and, under `declarationDepthFirst`, the position order (`issuerOrder`, DC13) read it only through `orderKey`, the
- * commit's journal only through `runPosition` (`byRun` in `step/commit.ts`). Signals run in
- * breadth-first key order, which reads no log. Every choice picks the least entry under a strict total order that ends in
- * the unit key itself, so no choice reads the iteration order of a unit-keyed map (KD7).
+ * lives outside `State`, in the value `settle` in `step.ts` threads, so no unit's body can read it: the token schedule
+ * index (`TokenQueue`) and, under `declarationDepthFirst`, the position order (`issuerOrder`, DC13) read it only through
+ * `orderKey`, the commit's journal only through `runPosition` (`byRun` in `step/commit.ts`). Signals run in breadth-first
+ * key order, which reads no log. Every choice picks the least entry under a strict total order that ends in the unit key
+ * itself, so no choice reads the iteration order of a unit-keyed map (KD7).
  */
 import { assertNever, BranchSchedule } from "../il/types.js";
 import { type Ctx } from "../hooks.js";
 import {
-  breadthUnitKey, compareUnitKey, orderedEntries, orderedGet, orderedInsert, orderedSize, type OrderedMap, type Signal, type Token,
-  type UnitKey,
+  breadthUnitKey, compareUnitKey, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey,
+  orderedSize, type OrderedMap, type Signal, type Token, tokenUnit, type UnitKey,
 } from "../state.js";
 
 /** Lean's `RunLog`: the position at which each unit of the closure ran, from 0. */
@@ -49,11 +49,62 @@ function queuedKey(log: RunLog, key: UnitKey): readonly [number, number] {
   return key.parent === null || key.step === null ? orderKey(log, key, 0) : orderKey(log, key.parent, key.step.index);
 }
 
-/** Lean's `tokenBefore`: by `queuedKey`, then by the unit key itself, a strict total order. */
-function tokenBefore(log: RunLog, a: UnitKey, b: UnitKey): boolean {
-  const [positionA, indexA] = queuedKey(log, a);
-  const [positionB, indexB] = queuedKey(log, b);
-  return positionA < positionB || positionA === positionB && (indexA < indexB || indexA === indexB && compareUnitKey(a, b) < 0);
+/** Lean's `TokenPlace`: a queued token's place in token order, its `queuedKey`, then its unit key (DC21). */
+type TokenPlace = Readonly<{ position: number; index: number; unit: UnitKey }>;
+
+function compareTokenPlace(a: TokenPlace, b: TokenPlace): number {
+  return a.position - b.position || a.index - b.index || compareUnitKey(a.unit, b.unit);
+}
+
+/** Lean's `tokenPlace`: the place of the queued entry `key` in token order under `log`. */
+function tokenPlace(log: RunLog, key: UnitKey): TokenPlace {
+  const [position, index] = queuedKey(log, key);
+  return { position, index, unit: key };
+}
+
+/**
+ * Lean's `TokenQueue`: the token schedule index (DC21, DC29), the place in token order of every token the closure queued,
+ * which `settle` in `step.ts` threads beside the run log and never `State` holds. A removal inside a body cannot reach it,
+ * so it may keep the place of a token gone, which a read skips (`tokenQueueNext`).
+ */
+export type TokenQueue = Readonly<{ places: OrderedMap<TokenPlace, true> }>;
+
+/** Lean's `TokenQueue.ofQueued`: the index of the tokens `queued` holds, under `log`: their keys read as a set. */
+export function tokenQueueOf(log: RunLog, queued: OrderedMap<UnitKey, Token>): TokenQueue {
+  let places: OrderedMap<TokenPlace, true> = null;
+  for (const [key] of orderedEntries(queued)) places = orderedInsert(places, tokenPlace(log, key), true, compareTokenPlace);
+  return { places };
+}
+
+/**
+ * Lean's `TokenQueue.next`: the token the index places first, the last when `newest`, among those `queued` holds, and the
+ * index without the places of tokens gone it skipped.
+ */
+export function tokenQueueNext(
+  queue: TokenQueue, queued: OrderedMap<UnitKey, Token>, newest: boolean,
+): readonly [readonly [UnitKey, Token] | undefined, TokenQueue] {
+  let places = queue.places;
+  for (;;) {
+    const place = newest ? orderedMaxKey(places) : orderedMinKey(places);
+    if (place === undefined) return [undefined, { places }];
+    const token = orderedGet(queued, place.unit, compareUnitKey);
+    if (token !== undefined) return [[place.unit, token], { places }];
+    places = orderedErase(places, place, compareTokenPlace);
+  }
+}
+
+/**
+ * Lean's `TokenQueue.ran`: the index once the unit `unit` ran and the log `log` recorded it, without the place of `unit`
+ * once `queued` no longer holds it, so a taken token's place never outlives it (under `declarationDepthFirst` the newest
+ * place is read first, and a closure that runs one token after another would otherwise grow the index with the closure),
+ * with the place of each token it queued, read off `queued` by index from 0 (`tokenUnit`) until an index holds none.
+ */
+export function tokenQueueRan(queue: TokenQueue, log: RunLog, unit: UnitKey, queued: OrderedMap<UnitKey, Token>): TokenQueue {
+  let places = orderedHas(queued, unit, compareUnitKey) ? queue.places : orderedErase(queue.places, tokenPlace(log, unit), compareTokenPlace);
+  for (let index = 0; index < orderedSize(queued) && orderedHas(queued, tokenUnit(unit, index), compareUnitKey); index += 1) {
+    places = orderedInsert(places, tokenPlace(log, tokenUnit(unit, index)), true, compareTokenPlace);
+  }
+  return { places };
 }
 
 /** Lean's `least`: the least of `entries` under `before`, `undefined` for none. */
@@ -61,16 +112,6 @@ function least<T>(before: (a: UnitKey, b: UnitKey) => boolean, entries: readonly
   let found: readonly [UnitKey, T] | undefined;
   for (const entry of entries) if (found === undefined || before(entry[0], found[0])) found = entry;
   return found;
-}
-
-/** Lean's `earliest`: the queued token that was queued first, the oldest under `orderInvariant`. */
-export function earliest(log: RunLog, queued: OrderedMap<UnitKey, Token>): readonly [UnitKey, Token] | undefined {
-  return least((a, b) => tokenBefore(log, a, b), orderedEntries(queued));
-}
-
-/** Lean's `latest`: the queued token that was queued last, the newest under `declarationDepthFirst`. */
-export function latest(log: RunLog, queued: OrderedMap<UnitKey, Token>): readonly [UnitKey, Token] | undefined {
-  return least((a, b) => tokenBefore(log, b, a), orderedEntries(queued));
 }
 
 /** Lean's `firstBreadth`: the queued signal first in breadth-first key order, which reads no log. */

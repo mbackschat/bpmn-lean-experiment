@@ -89,13 +89,13 @@ export {
 };
 import {
   keyedGet, keyedInsertIfNew, type OrderedMap, orderedAny, orderedEntries, orderedGet, orderedInsert, orderedPut, orderedSize,
-  orderedFilter, type TreeMap, treeMapGetD, treeMapInsert,
+  orderedFilter, orderedMaxKey, orderedMinKey, type TreeMap, treeMapGetD, treeMapInsert,
 } from "./state/map.js";
-export { keyedGet, orderedFilter, type TreeMap, treeMapGetD, treeMapInsert };
+export { keyedGet, orderedFilter, orderedMaxKey, orderedMinKey, type TreeMap, treeMapGetD, treeMapInsert };
 // The closure's unit keys and keyed maps reach the step through this hub, as `Kernel.State` re-exports them (guard 15).
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
-  committedOrdinal, type FreshIssue, freshIssue,
+  committedOrdinal, type FreshIssue, freshIssue, tokenUnit,
   type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
   type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey,

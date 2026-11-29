@@ -44,7 +44,9 @@ import {
   type ScopeEntry,
 } from "./hooks.js";
 import { boundIdentities, continuationBody, journalDraft, orderJournal } from "./step/commit.js";
-import { earliest, emptyRunLog, firstBreadth, latest, runRecord, type RunLog, unitCtx } from "./step/order.js";
+import {
+  emptyRunLog, firstBreadth, runRecord, type RunLog, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
+} from "./step/order.js";
 import { deferred, effectContinuation, timerJob } from "./step/jobs.js";
 import { advanceClock, admitChoicesThen, command, deliverEffectResult } from "./step/inputs.js";
 import { perform, requireScope, queuedNames, type SignalRun } from "./step/stale.js";
@@ -420,25 +422,29 @@ function leastPosition(le: (left: Issue, right: Issue) => boolean, scopes: reado
 }
 
 /**
- * The token the closure moves next, and the rest: the oldest under `BranchSchedule.orderInvariant`, whose admitted models
- * no order changes (`flow.concurrentWrite`); the newest under `declarationDepthFirst` (CIB-OP-0016), where `Flow`
- * queues a split's flows reversed and `Feature.MultiInstance` a parallel body's instances, so each branch and each
- * instance runs to its next wait, join or end before the next one starts. Under `declarationDepthFirst` an idle scope
- * occurrence completes before any token moves, as CIB ends a Sub-Process in the operation that ends its last execution,
- * before its LIFO queue reaches a sibling branch (`PvmAtomicOperationActivityEnd:105`).
+ * Lean's `nextIndexed`: the token the closure moves next, read off the token schedule index `queue` (DC21), and the index
+ * without the places of tokens gone it skipped: the oldest under `BranchSchedule.orderInvariant`, whose admitted models
+ * no order changes (`flow.concurrentWrite`); the newest under `declarationDepthFirst` (CIB-OP-0016), where `Flow` queues a
+ * split's flows reversed and `Feature.MultiInstance` a parallel body's instances, so each branch and each instance runs to
+ * its next wait, join or end before the next one starts. Under `declarationDepthFirst` an idle scope occurrence completes
+ * before any token moves, as CIB ends a Sub-Process in the operation that ends its last execution, before its LIFO queue
+ * reaches a sibling branch (`PvmAtomicOperationActivityEnd:105`).
  */
-function nextToken(hooks: Hooks, ctx: Ctx, log: RunLog, state: State): readonly [UnitKey, Token] | undefined {
+function nextIndexed(
+  hooks: Hooks, ctx: Ctx, queue: TokenQueue, state: State,
+): readonly [readonly [UnitKey, Token] | undefined, TokenQueue] {
   switch (ctx.program.options.branchSchedule) {
     case BranchSchedule.OrderInvariant:
-      return earliest(log, state.queuedTokens);
+      return tokenQueueNext(queue, state.queuedTokens, false);
     case BranchSchedule.DeclarationDepthFirst:
-      return idleScope(hooks, ctx, state) !== undefined ? undefined : latest(log, state.queuedTokens);
+      return idleScope(hooks, ctx, state) !== undefined ? [undefined, queue] : tokenQueueNext(queue, state.queuedTokens, true);
   }
   return assertNever(ctx.program.options.branchSchedule);
 }
 
 /**
- * Signals first, in breadth-first key order (`firstBreadth`), then tokens (`nextToken`), then idle scope occurrences,
+ * Signals first, in breadth-first key order (`firstBreadth`), then tokens (`nextIndexed`, read off the token schedule
+ * index the loop threads beside the run log), then idle scope occurrences,
  * then the parked joins a quiescent closure offers again (`reoffer`, journalled with the `idle` cause of the join's scope
  * occurrence), then the instance's completion, once no signal is queued (DC5). Each unit runs under its unit key, and
  * the run log records when it ran; the committed closure's journal and intents are put in run order (`orderJournal`),
@@ -447,6 +453,7 @@ function nextToken(hooks: Hooks, ctx: Ctx, log: RunLog, state: State): readonly 
 function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: State, unit: UnitKey): Outcome {
   let state = start;
   let log = runRecord(emptyRunLog, unit);
+  let queue = tokenQueueOf(log, state.queuedTokens);
   let work = closureWorkBound;
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: a closure's length depends on the run
@@ -457,7 +464,8 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     // every unit's body orders the closure's pending positions by the units `log` records (DC13)
     const body = unitCtx(ctx, log);
     const signalled = firstBreadth(state.queuedSignals);
-    const token = signalled === undefined ? nextToken(hooks, ctx, log, state) : undefined;
+    let token: readonly [UnitKey, Token] | undefined;
+    if (signalled === undefined) [token, queue] = nextIndexed(hooks, ctx, queue, state);
     const ready = signalled === undefined && token === undefined ? idleScope(hooks, body, state) : undefined;
     let stepped: Outcome;
     let ran: UnitKey;
@@ -493,6 +501,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     if (!stepped.ok) return stepped;
     state = stepped.value;
     log = runRecord(log, ran);
+    queue = tokenQueueRan(queue, log, ran, state.queuedTokens);
   }
 }
 
