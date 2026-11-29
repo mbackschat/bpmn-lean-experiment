@@ -418,28 +418,33 @@ instance : Inhabited UnitKey := ⟨.ofRoot .input⟩
 instance : Repr UnitKey where
   reprPrec key _ := Std.Format.bracket "{ " ("root := " ++ repr key.root ++ ", path := " ++ repr key.path) " }"
 
-/-- Equality rejects on depth and fingerprint at once, then compares the roots, and accepts a shared path at once; only
-a fingerprint collision or an unshared equal path walks it. No derived walk: a derived instance would also compare the
-spines. -/
+/-- Whether two paths are one, a shared tail at once, as `comparePath` in `key.ts` stops at one: a key rebuilt from its
+parent (`UnitKey.tokenUnit`) shares its parent's path, not its own first cell, so a whole-path check walks the rest (a
+second copy of each token key made `automatic-loop-tail-at-closure-bound` quadratic, K13e 2026-11-29; T63 F3). -/
+def UnitKey.samePaths : (a b : List UnitStep) → Decidable (a = b)
+  | x :: xs, y :: ys => if heads : x = y then match withPtrEqDecEq xs ys (fun _ => inferInstance) with
+      | isTrue tails => isTrue (heads ▸ tails ▸ rfl)
+      | isFalse tails => isFalse fun same => tails (List.cons.inj same).2
+    else isFalse fun same => heads (List.cons.inj same).1
+  | _, _ => inferInstance
+
+/-- Equality rejects on depth and fingerprint at once, then compares the roots, and accepts a shared path or a shared
+tail at once (`UnitKey.samePaths`); only a fingerprint collision or an equal path of unshared tails walks it. No derived
+walk: a derived instance would also compare the spines. -/
 instance : DecidableEq UnitKey := fun a b =>
   if cached : a.spine.level = b.spine.level ∧ a.spine.fingerprint = b.spine.fingerprint then
     if roots : a.root = b.root then
-      match withPtrEqDecEq a.path b.path (fun _ => inferInstance) with
+      match withPtrEqDecEq a.path b.path (fun _ => UnitKey.samePaths a.path b.path) with
       | isTrue same => isTrue <| by
-          obtain ⟨root, path, spine, ok⟩ := a
-          obtain ⟨root', path', spine', ok'⟩ := b
-          simp only at same roots
-          subst same ok ok' roots
-          rfl
+          obtain ⟨root, path, spine, ok⟩ := a; obtain ⟨root', path', spine', ok'⟩ := b
+          simp only at same roots; subst same ok ok' roots; rfl
       | isFalse other => isFalse fun same => other (congrArg UnitKey.path same)
     else isFalse fun same => roots (congrArg UnitKey.root same)
   else isFalse fun same => cached ⟨congrArg (·.spine.level) same, congrArg (·.spine.fingerprint) same⟩
 
-/-- The order of two unit keys' paths, a shared path at once. -/
+/-- The order of two unit keys' paths, a shared path or a shared tail at once (`UnitKey.samePaths`). -/
 def UnitKey.comparePath (a b : UnitKey) : Ordering :=
-  match withPtrEqDecEq a.path b.path (fun _ => inferInstance) with
-  | isTrue _ => .eq
-  | isFalse _ => compare a.path b.path
+  @ite _ (a.path = b.path) (withPtrEqDecEq a.path b.path fun _ => UnitKey.samePaths a.path b.path) .eq (compare a.path b.path)
 
 /-- The order of unit keys (DC20): depth, fingerprint, root, then the full path, so a map operation compares fixed-size
 cached fields first and the path decides last; with its agreement with the order of (path length, path fingerprint,
@@ -462,9 +467,8 @@ def UnitKey.unitOrder : { cmp : UnitKey → UnitKey → Ordering //
         exact ⟨by rw [← path]; exact good.2.2.2.1, by rw [← path]; exact good.2.2.2.2.1⟩
     funext a b
     have path : UnitKey.comparePath a b = compare a.path b.path := by
-      unfold UnitKey.comparePath
-      split
-      · next same _ => rw [same]; exact Std.ReflCmp.compare_self.symm
+      unfold UnitKey.comparePath; split
+      · next same => rw [same]; exact Std.ReflCmp.compare_self.symm
       · rfl
     simp only [compareLex, compareOn, (cached a).1, (cached b).1, (cached a).2, (cached b).2, path]⟩
 
