@@ -48,13 +48,14 @@ export function continuationBytes<P, S, I>(frame: ChainFrame<P, S, I>, stateByte
 }
 
 /**
- * The committed `state` of input `commandId` judged against every chain bound. `carryOf` is what the chain would carry
- * beside the state once the candidate committed, given its view. Activities and Timers count only under durable
- * scheduling, the only one that starts them.
+ * The committed `state` of input `commandId`, whose host view is `view`, judged against every chain bound. `carryOf` is
+ * what the chain would carry beside the state once the candidate committed, given its view. Activities and Timers count
+ * only under durable scheduling, the only one that starts them. The caller passes the view it took when the step
+ * committed (`applyInput`): a view renders the whole input's journal, and taking it again here was a long closure's
+ * second largest host cost (`automatic-loop-tail-at-closure-bound`, 2026-11-29).
  */
 export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: PublicationLog, commandId: string, state: S,
-  carryOf: (view: HostView) => PopulationCarry): Judged<S> {
-  const view = frame.port.hostView(frame.program, state);
+  view: HostView, carryOf: (view: HostView) => PopulationCarry): Judged<S> {
   const next = appendJournal(log, commandId, view.journal);
   const stateBytes = canonicalBytes(frame.port.encodeState(state));
   const plan = frame.config.scheduling === Scheduling.Durable

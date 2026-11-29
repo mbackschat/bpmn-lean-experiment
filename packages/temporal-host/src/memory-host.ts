@@ -257,10 +257,10 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
    * `state` judged against the chain's bounds, carrying beside it the emits its population still holds for it, which the
    * ingress deferred, and a Signal it threw, which would wait in the chain's carry until handed off.
    */
-  #judge(workflowId: string, chain: Chain<P, S>, commandId: string, state: S): Judged<S> {
+  #judge(workflowId: string, chain: Chain<P, S>, commandId: string, state: S, view: HostView): Judged<S> {
     const scope = chain.population;
     const held = scope === null ? [] : this.#populations.get(scope.population)?.driver.held(workflowId) ?? [];
-    return judgeCommitted(this.#frame(chain), chain.log, commandId, state, (view) => {
+    return judgeCommitted(this.#frame(chain), chain.log, commandId, state, view, (view) => {
       const intents = scope === null ? [] : this.populationPort.intentsOf(chain.program, state);
       return {
         registeredAddresses: scope === null || view.status !== running ? [] : (view.addresses ?? []) as unknown as JsonValue,
@@ -301,7 +301,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           config, population: { population: name, deploymentId: entry.deploymentId }, memo: null,
           instance: null, log: openLog(initialCursor), halt: null,
         };
-        const judged = this.#judge(workflowId, chain, commandId, entry.state);
+        const judged = this.#judge(workflowId, chain, commandId, entry.state, this.port.hostView(chain.program, entry.state));
         if (!judged.committed) return judged.code;
         this.#chains.set(workflowId, chain);
         this.#commit(chain, judged);
@@ -348,7 +348,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (!applied.committed) {
       return { outcome: applied.outcome, code: applied.code, revision: applied.rejected ? null : chain.log.cursor.revision };
     }
-    const judged = this.#judge(workflowId, chain, commandId, applied.state);
+    const judged = this.#judge(workflowId, chain, commandId, applied.state, applied.view);
     if (!judged.committed) {
       if (arrival) return halted(judged.code);
       return { outcome: "rejected", code: judged.code, revision: null };
