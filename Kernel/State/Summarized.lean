@@ -21,7 +21,9 @@ namespace State
 
 /-- Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. -/
 def takeToken (state : State) (unit : UnitKey) : State :=
-  { state with queuedTokens := state.queuedTokens.erase unit }
+  { state with
+      queuedTokens := state.queuedTokens.erase unit
+      busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope)) }
 
 /-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. -/
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
@@ -29,15 +31,21 @@ def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
 
 /-- Park `waiting` at its join, after the arrivals parked before it. -/
 def park (state : State) (waiting : Parked) : State :=
-  { state with slots := { state.slots with parked := state.slots.parked ++ [waiting] } }
+  { state with
+      slots := { state.slots with parked := state.slots.parked ++ [waiting] }
+      busyCount := busyMark state.busyCount [waiting.scope] }
 
 /-- Take the arrivals `consumed` off their joins. -/
 def unpark (state : State) (consumed : List Parked) : State :=
-  { state with slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) } }
+  { state with
+      slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) }
+      busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.scope)) }
 
 /-- Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). -/
 def putHeld (state : State) (occurrence : Occurrence) : State :=
-  { state with slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope } }
+  { state with
+      slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
+      busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList }
 
 /-- The retained compensation records replaced by `retained`, the runs kept. -/
 def retain (state : State) (retained : List Compensable) : State :=

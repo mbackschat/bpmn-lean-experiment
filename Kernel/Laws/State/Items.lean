@@ -294,4 +294,8 @@ theorem foldl_from {β : Type} {f : OpenItems → β → OpenItems} {g : β → 
     · obtain ⟨y, member, same⟩ := later
       exact .inr ⟨y, List.mem_cons_of_mem _ member, same⟩
 
+/-- The item list is the map's values in key order (`Laws.State.Keyed.values`). -/
+theorem itemList_toList (m : OpenItems) : itemList m = m.toList.map (·.2) := by
+  unfold itemList; rfl
+
 end Kernel.Laws.State

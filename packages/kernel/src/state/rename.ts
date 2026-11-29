@@ -9,7 +9,7 @@ import {
   type HeldMap, insertHeld, insertRun, type MultiInstanceRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
-  compareScopeOccurrenceId, treeMapInsert,
+  compareScopeOccurrenceId, recountBusy, treeMapInsert,
 } from "../state.js";
 import { assertNever } from "../il/types.js";
 
@@ -137,7 +137,9 @@ export function renameState(
 ): State {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
-  return {
+  // The busy index is keyed by scope occurrences, every one of which `rename` may rename: recounted, in one pass over the
+  // renamed state, as the renaming itself walks every entry.
+  return recountBusy({
     ...state,
     // Renamed scope occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
     scopes: state.scopes.reduce<ScopeMap>((renamed, entry) => insertScope(renamed, {
@@ -161,5 +163,5 @@ export function renameState(
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
     failure: state.failure === null ? null : renameFailure(rename, state.failure),
-  };
+  });
 }

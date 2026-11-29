@@ -16,10 +16,9 @@ import {
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type TreeMap, type UnitKey, compareIssue, compareOccurrenceId,
   compareScopeSlot, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
-  ActivationRole, IterationTag, lookupRun, compareScopeOccurrenceId, breadthUnitKey,
+  ActivationRole, IterationTag, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, treeMapGetD, treeMapInsert,
 } from "../state.js";
 import { instanceCallDepth } from "../state/call-depth.js";
-import { treeMapGetD, treeMapInsert } from "../state/map.js";
 import { renameId, type Rename, renameScope, renameState } from "../state/rename.js";
 import { orderKey, runPosition, type RunLog } from "./order.js";
 
@@ -441,6 +440,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
   return compact(schedule, start, log, {
     ...state, journal: byRun(log, state.transitions), intents: byRun<readonly BroadcastIntent[]>(log, state.outboxes).flat(),
     transitions: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft,
+    busyCount: busyUnmark(state.busyCount, allTokens(state).slice(0, orderedSize(state.queuedTokens)).map((token) => token.scope)),
     activations: state.activations.filter((count) => typeof count.processInstance === "string" && live.has(count.processInstance)),
   });
 }

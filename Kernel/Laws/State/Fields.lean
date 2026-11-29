@@ -86,7 +86,10 @@ def stateRows : List Field := [
   ordered ``Kernel.State.journal "a committed input's transitions in run order, fixed at commit (`Step.orderJournal`)",
   ordered ``Kernel.State.intents "a committed input's broadcast intents in run order, fixed at commit (`Step.orderJournal`)",
   content ``Kernel.State.transitions,
-  content ``Kernel.State.draft]
+  content ``Kernel.State.draft,
+  ⟨``Kernel.State.busyCount, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
+    ``Kernel.State.occurrenceMap, ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parked, ``Kernel.FeatureSlots.heldMap]
+    fun state => { state with busyCount := ∅ }⟩]
 
 /-- The rows of the entries of `State`'s collections. -/
 def entryRows : List Field := [

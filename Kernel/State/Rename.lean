@@ -97,7 +97,7 @@ ordinal), variable sets, open items, slots, journal, intents and failure. The co
 already (`Step.advanceCounters` inserts renamed ones), and the families keyed by unit keys are empty
 (`Step.orderJournal`). -/
 def renameState (position : Issue → Issue) (continuation : Continuation → Continuation) (state : State) : State :=
-  { state with
+  let renamed : State := { state with
     scopeMap := state.scopeMap.foldl (fun renamed _ scope =>
       let scope := { scope with id := renameScope r scope.id, position := r scope.position, occurrence := scope.occurrence.map (renameId r)
                                 calledInstance := scope.calledInstance.map (·.rename r) }
@@ -116,6 +116,9 @@ def renameState (position : Issue → Issue) (continuation : Continuation → Co
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
     failure := state.failure.map (renameFailure r) }
+  -- The busy index is keyed by scope occurrences, every one of which `r` may rename: recounted, in one pass over the
+  -- renamed state, as the renaming itself walks every entry.
+  { renamed with busyCount := busyMark ∅ renamed.busyScopes }
 
 end Rename
 

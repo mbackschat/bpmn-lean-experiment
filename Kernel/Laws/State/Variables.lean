@@ -25,7 +25,7 @@ theorem setVariable_wellFormed {state : State} {target : ScopeOccurrenceId} {nam
     (formed : WellFormed program state) (present : target ∈ scopeIds state) :
     WellFormed program (state.setVariable target name value) := by
   have same := setVariable_same state target name value
-  refine formed.ofVariables same ?_
+  refine formed.ofVariables same ?_ (same.busy formed.busy)
   intro x member
   rw [scopeIds, same.scopes]
   rw [setVariable_variables, Std.ExtTreeMap.mem_insert, Std.LawfulEqCmp.compare_eq_iff_eq] at member
@@ -36,7 +36,7 @@ theorem setVariable_wellFormed {state : State} {target : ScopeOccurrenceId} {nam
 /-- `removeVariable` keeps a state well-formed. -/
 theorem removeVariable_wellFormed {state : State} {target : ScopeOccurrenceId} {name : String}
     (formed : WellFormed program state) : WellFormed program (state.removeVariable target name) := by
-  refine formed.ofVariables (removeVariable_same state target name) ?_
+  refine formed.ofVariables (removeVariable_same state target name) ?_ ((removeVariable_same state target name).busy formed.busy)
   intro x member
   rw [removeVariable_variables, Std.ExtTreeMap.mem_modify] at member
   rw [scopeIds, (removeVariable_same state target name).scopes]

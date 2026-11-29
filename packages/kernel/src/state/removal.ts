@@ -5,12 +5,12 @@
  * layer, above `state.ts`, whose callers import it directly.
  */
 import {
-  closeOwnItems, idle, type Issue, keyOf, type OccurrenceId, occurrenceOf, type Occurrence, type State,
+  allTokens, busyUnmark, closeOwnItems, idle, type Issue, keyOf, type OccurrenceId, occurrenceBusy, occurrenceOf, type Occurrence, openItemBusy,
+  scopeOccurrenceParent, type State, orderedFilter,
 } from "../state.js";
-import { orderedFilter } from "./map.js";
 import { inside, subtree } from "./tree.js";
 import { Terminal } from "./journal.js";
-import { featureSlotsClear, type ScopeOccurrenceId } from "./slots.js";
+import { featureSlotsClear, featureSlotsKeptAlive, type ScopeOccurrenceId } from "./slots.js";
 
 /** The closure's order of positions (`ctxPositionLe`), which orders the scope occurrences a removal leaves (DC25). */
 type PositionLe = (left: Issue, right: Issue) => boolean;
@@ -25,6 +25,8 @@ export function disarm(state: State, host: OccurrenceId): State {
     openItems: state.openItems.filter((item) => item.attachedTo !== host),
     occurrences: state.occurrences.filter((occurrence) => occurrence.begun || !attached.has(occurrence.id)),
     itemOrdinals: state.itemOrdinals.filter(([id]) => !dropped.has(id)),
+    // The occurrences dropped are unbegun, so they kept nothing busy.
+    busyCount: busyUnmark(state.busyCount, state.openItems.filter((item) => item.attachedTo === host).flatMap(openItemBusy)),
   };
 }
 
@@ -53,6 +55,13 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     state.occurrences.filter((occurrence) => occurrence.scope === current && !keep.includes(occurrence.id))
       .sort((left, right) => le(left.position, right.position) ? (le(right.position, left.position) ? 0 : -1) : 1));
   const journalled = recordCancelled(state, removed);
+  const gone = [
+    ...allTokens(journalled).filter((token) => inside.includes(token.scope)).map((token) => token.scope),
+    ...journalled.openItems.filter((item) => inside.includes(item.scope) && !keep.includes(item.id.occurrence)).flatMap(openItemBusy),
+    ...journalled.occurrences.filter((occurrence) => inside.includes(occurrence.scope) && !keep.includes(occurrence.id)).flatMap(occurrenceBusy),
+    ...journalled.scopes.filter((candidate) => nested.includes(candidate.id)).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
+    ...featureSlotsKeptAlive(journalled.slots).filter((scope) => inside.includes(scope)),
+  ];
   return {
     ...journalled,
     batchTokens: journalled.batchTokens.filter((token) => !inside.includes(token.scope)),
@@ -66,6 +75,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     occurrenceOrdinals: journalled.occurrenceOrdinals.filter(([slot]) => !nested.includes(slot.parent)),
     variables: journalled.variables.filter(([scope]) => !nested.includes(scope)),
     slots: featureSlotsClear(journalled.slots, inside, nested),
+    busyCount: busyUnmark(journalled.busyCount, gone),
   };
 }
 
@@ -81,6 +91,8 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
   return {
     ...cleared,
     scopes: cleared.scopes.filter((candidate) => candidate.id !== scope),
+    busyCount: busyUnmark(cleared.busyCount,
+      cleared.scopes.filter((candidate) => candidate.id === scope).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? [])),
     scopeOrdinals: cleared.scopeOrdinals.filter(([slot]) => slot.parent !== scope),
     occurrenceOrdinals: cleared.occurrenceOrdinals.filter(([slot]) => slot.parent !== scope),
     variables: cleared.variables.filter(([key]) => key !== scope),
@@ -101,6 +113,7 @@ export function withoutRecord(state: State, id: OccurrenceId): State {
     ...state,
     occurrences: state.occurrences.filter((occurrence) => occurrence.id !== id),
     itemOrdinals: state.itemOrdinals.filter(([occurrence]) => occurrence !== id),
+    busyCount: busyUnmark(state.busyCount, state.occurrences.filter((occurrence) => occurrence.id === id).flatMap(occurrenceBusy)),
   };
 }
 
@@ -128,7 +141,11 @@ export function cancelOccurrence(state: State, le: PositionLe, id: OccurrenceId)
 /** Close the open items inside `scope`, its own included; the occurrences they reserved go when the scope is cleared. */
 export function withdrawInside(state: State, scope: ScopeOccurrenceId): State {
   const within = inside(state, scope);
-  return { ...state, openItems: state.openItems.filter((item) => !within.includes(item.scope)) };
+  return {
+    ...state,
+    openItems: state.openItems.filter((item) => !within.includes(item.scope)),
+    busyCount: busyUnmark(state.busyCount, state.openItems.filter((item) => within.includes(item.scope)).flatMap(openItemBusy)),
+  };
 }
 
 /**

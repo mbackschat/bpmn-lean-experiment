@@ -380,7 +380,7 @@ abbrev Framed (base : Program → State → Prop) (b : State) (program : Program
   base program s ∧ s.transitions = b.transitions ∧ s.issuing = b.issuing
 
 /-- What the hooks and phases keep of `base` and, beside it, of the transitions and the issuer a body starts from, for
-every start; and that `State.queueBatch` moves neither (`Laws.State.queueBatch_eq`, which this module cannot read). -/
+every start; and that `State.queueBatch` moves neither (`Laws.State.queueBatch_grouped_eq`, which this module cannot read). -/
 structure Framing (hooks : Hooks) (base : Program → State → Prop) : Prop where
   phases : ClosurePhases base
   contract : ∀ b, HookContract hooks (Framed base b)

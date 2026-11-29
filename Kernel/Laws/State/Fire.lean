@@ -39,7 +39,7 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
   refine ⟨formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .erase _, tokens := .refl _,
-      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce, ?_⟩
+      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce  (by have b := closeItem_busy formed.busy formed.distinct.items item.id; rw [closeItem_eq] at b; exact b), ?_⟩
   obtain ⟨waited, present, named, ⟨_, placed⟩⟩ := formed.owned.itemOccurrences item member
   have closed : ∀ other ∈ itemList ({ s with openItems := s.openItems.erase item.id } : State).openItems,
       other ∈ itemList s.openItems ∧ other ≠ item :=
@@ -161,7 +161,7 @@ theorem withdrawInside_fired {s : State} (formed : WellFormed program s) {item :
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := instanceOf_congr rfl rfl,
       recorded := id, items := .filter _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
-      slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce,
+      slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce  (by have b := withdrawInside_busy formed.busy scope; rw [withdrawInside_eq] at b; exact b),
     fired.shrink rfl rfl rfl rfl (.refl _) rfl (fun _ inside => (mem_itemList_filter_val.mp (inside)).1) fun _ => id⟩
 
 /-- Disarming a host keeps what a fired item leaves. -/

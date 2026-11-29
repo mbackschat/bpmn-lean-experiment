@@ -13,8 +13,8 @@
  * (guard 17).
  */
 import {
-  VariableEvent, assertNever, compareStrings, definitionRefEquals, programChildren, programItemScope, programProcessChildren,
-  type Element, type ElementId, type FlowId, type Program, type Value,
+  VariableEvent, assertNever, definitionRefEquals, programChildren, programItemScope, programProcessChildren,
+  type Element, type ElementId, type FlowId, type Program,
 } from "./il/types.js";
 import {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type MessageChannel,
@@ -44,8 +44,8 @@ import {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsRestoredIn, type FeatureSlots, featureSlotsClear,
   featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag, type Leave,
   leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, parkedEquals, parkedLeastBy, type Held,
-  type HeldMap, type Resume, compareRunKey, runAnchor,
-  ResumeTag, type ScopeOccurrenceId, type Suspended, type Variables,
+  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, putRun, insertVariable, insertVariableIfNew,
+  ResumeTag, type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
@@ -59,8 +59,8 @@ export {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsRestoredIn, type FeatureSlots, featureSlotsClear,
   featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag, type Leave,
   leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, parkedEquals, parkedLeastBy, type Held,
-  type HeldMap, type Resume, runAnchor,
-  ResumeTag, type ScopeOccurrenceId, type Suspended, type Variables,
+  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, putRun, insertVariable, insertVariableIfNew,
+  ResumeTag, type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings,
 };
 
 import {
@@ -70,12 +70,14 @@ import {
 } from "./state/key.js";
 import {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
-  scopeOccurrenceParent,
+  scopeOccurrenceParent, insertOccurrence, insertScope,
 } from "./state/occurrence.js";
 export {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
-  scopeOccurrenceParent,
+  scopeOccurrenceParent, insertOccurrence, insertScope,
 };
+import { busyMark, busyUnmark, occurrenceBusy, openItemBusy } from "./state/busy.js";
+export { busyMark, busyUnmark, occurrenceBusy, openItemBusy };
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, type Issuer, type IssueTable, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, ItemRole, itemsInOrder, type OpenItem, type OpenItems, sameItemKey,
@@ -84,9 +86,10 @@ export {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, ItemRole, itemsInOrder, type OpenItem, type OpenItems, sameItemKey,
 };
 import {
-  keyedGet, keyedInsert, keyedInsertIfNew, type OrderedMap, orderedAny, orderedEntries, orderedInsert, orderedSize, type TreeMap, treeMapGetD, treeMapInsert,
+  keyedInsertIfNew, type OrderedMap, orderedAny, orderedEntries, orderedGet, orderedInsert, orderedSize,
+  orderedFilter, type TreeMap, treeMapGetD, treeMapInsert,
 } from "./state/map.js";
-export { type TreeMap, treeMapInsert };
+export { orderedFilter, type TreeMap, treeMapGetD, treeMapInsert };
 // The closure's unit keys and keyed maps reach the step through this hub, as `Kernel.State` re-exports them (guard 15).
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
@@ -362,6 +365,20 @@ export interface State {
   /** The transitions of the closure in progress, each keyed by the unit that ran it; empty at commit (DC4). */
   readonly transitions: OrderedMap<UnitKey, Transition>;
   readonly draft: Draft;
+  /**
+   * Lean's busy index (DC21, DC29): how many entries keep each scope occurrence busy, the multiplicity of each in
+   * `busyScopes`, with no entry for a count of zero. Written with the entries it counts, only by the State layer and
+   * `step`; `renameState` recounts it, and the host, which never carries it, recounts it on decode (`recountBusy`).
+   */
+  readonly busyCount: OrderedMap<ScopeOccurrenceId, number>;
+}
+
+/**
+ * The busy index of `state` counted afresh from `busyScopes`' entries: what `renameState` writes, and what the host
+ * restores a decoded state's index to, since the wire carries no derived index.
+ */
+export function recountBusy(state: State): State {
+  return { ...state, busyCount: busyMark(null, busyEntries(state)) };
 }
 
 /**
@@ -405,23 +422,6 @@ export function issuerFor(state: State, unit: UnitKey): Issuer {
   return { unit, text: issuerText(unit, orderedSize(state.transitions)) };
 }
 
-/** Lean's `TreeMap.insert` on a variable set: `value` under `name`, replacing the value there, kept in name order. */
-export function insertVariable(variables: Variables, name: string, value: Value): Variables {
-  return keyedInsert(variables, [name, value] as const, bindingName, compareStrings);
-}
-
-/** Lean's `TreeMap.insertIfNew` on a variable set: `value` under `name` unless the set binds `name` already. */
-export function insertVariableIfNew(variables: Variables, name: string, value: Value): Variables {
-  return variables.some(([held]) => held === name) ? variables : insertVariable(variables, name, value);
-}
-
-/** Lean's `Variables.ofBindings`: `bindings` as a variable set, a name bound twice keeping the value bound last (#147). */
-export function variablesOfBindings(bindings: readonly Binding[]): Variables {
-  return bindings.reduce<Variables>((set, [name, value]) => insertVariable(set, name, value), []);
-}
-
-const bindingName = (binding: Binding): string => binding[0];
-
 /** A fresh process instance: one root scope occurrence with the given variables (`variablesOfBindings`). */
 export function initial(instanceId: string, variables: readonly Binding[], businessKey: string | null = null): State {
   return {
@@ -461,11 +461,13 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     intents: [],
     transitions: null,
     draft: emptyDraft,
+    busyCount: null,
   };
 }
 
 export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurrenceId): State {
-  return { ...state, batchTokens: [...state.batchTokens, ...flows.map((flow): Token => ({ tag: TokenTag.Flow, flow, scope }))] };
+  const tokens = flows.map((flow): Token => ({ tag: TokenTag.Flow, flow, scope }));
+  return { ...state, batchTokens: [...state.batchTokens, ...tokens], busyCount: busyMark(state.busyCount, tokens.map((token) => token.scope)) };
 }
 
 /**
@@ -473,8 +475,8 @@ export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurre
  * `declarationDepthFirst` each begins, and runs to its next wait, join or end, before the next.
  */
 export function deferBegins(state: State, requests: readonly BeginRequest[]): State {
-  const deferred = requests.map((request): Token => ({ tag: TokenTag.Begin, request, scope: request.scope }));
-  return { ...state, batchTokens: [...state.batchTokens, ...deferred.reverse()] };
+  const deferred = requests.map((request): Token => ({ tag: TokenTag.Begin, request, scope: request.scope })).reverse();
+  return { ...state, batchTokens: [...state.batchTokens, ...deferred], busyCount: busyMark(state.busyCount, deferred.map((token) => token.scope)) };
 }
 
 /** The next compensation completion number (`nextCompletion`), counted up in run order. */
@@ -518,7 +520,8 @@ export function allTokens(state: State): readonly Token[] {
 }
 
 /** Lean's `State.queueBatch`: the running micro-step's batches under its unit key `unit` (DC4), each signal and token keyed
- * by its batch index unless `grouped` gives the signal a root of its own (`finishKey`, DC30), the intents as one entry. */
+ * by its batch index unless `grouped` gives the signal a root of its own (`finishKey`, DC30), the intents as one entry; a
+ * token queued over another under its key unmarks the one it replaces from `busyCount`. */
 export function queueBatch(state: State, unit: UnitKey, grouped: (index: number) => UnitKey | null = () => null): State {
   return {
     ...state,
@@ -526,6 +529,10 @@ export function queueBatch(state: State, unit: UnitKey, grouped: (index: number)
       (queued, next, index) => orderedInsert(queued, grouped(index) ?? signalUnit(unit, index), next, compareUnitKey), state.queuedSignals),
     queuedTokens: state.batchTokens.reduce((queued, token, index) => orderedInsert(queued, tokenUnit(unit, index), token, compareUnitKey),
       state.queuedTokens),
+    busyCount: busyUnmark(state.busyCount, state.batchTokens.flatMap((_, index) => {
+      const replaced = orderedGet(state.queuedTokens, tokenUnit(unit, index), compareUnitKey);
+      return replaced === undefined ? [] : [replaced.scope];
+    })),
     outboxes: state.batchIntents.length === 0 ? state.outboxes : orderedInsert(state.outboxes, unit, state.batchIntents, compareUnitKey),
     batchSignals: [], batchTokens: [], batchIntents: [],
   };
@@ -580,13 +587,18 @@ export function instanceRoot(state: State, scope: ScopeOccurrenceId): ScopeOccur
  * scope occurrence busy are `idleScope`'s in `step.ts`, which alone builds a signal's work (DC5).
  */
 export function busyScopes(state: State): ReadonlySet<ScopeOccurrenceId> {
-  return new Set<ScopeOccurrenceId>([
+  return new Set<ScopeOccurrenceId>(busyEntries(state));
+}
+
+/** Lean's `busyScopes` as the list it is, one entry per thing that keeps a scope occurrence busy (`busyCount`). */
+function busyEntries(state: State): ScopeOccurrenceId[] {
+  return [
     ...allTokens(state).map((token) => token.scope),
-    ...state.openItems.flatMap((item) => item.passive ? [] : [item.scope]),
-    ...state.occurrences.flatMap((occurrence) => occurrence.begun ? [occurrence.scope] : []),
+    ...state.openItems.flatMap(openItemBusy),
+    ...state.occurrences.flatMap(occurrenceBusy),
     ...state.scopes.flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
     ...featureSlotsKeptAlive(state.slots),
-  ]);
+  ];
 }
 
 /** Whether nothing remains in `scope` (`busyScopes`). */
@@ -641,7 +653,7 @@ export function reserve(state: State, element: ElementId, scope: ScopeOccurrence
     incoming: null,
     begun: false,
   };
-  const occurrences = keyedInsertIfNew(issued.occurrences, occurrence, occurrenceKey, compareOccurrenceId);
+  const occurrences = keyedInsertIfNew(issued.occurrences, occurrence, (entry) => entry.id, compareOccurrenceId);
   return [{ ...issued, occurrences }, occurrence];
 }
 
@@ -687,7 +699,8 @@ export function beginOccurrence(
   if (reserved !== null && occurrenceIdParts(reserved.id).scope === request.scope) { occurrence = reserved; } else if (reserved !== null) {
     const occurrences = state.occurrences.filter((other) => other.id !== reserved.id);
     const itemOrdinals = state.itemOrdinals.filter(([owner]) => owner !== reserved.id);
-    const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals }, request.scope, reserved.element);
+    const busyCount = busyUnmark(state.busyCount, state.occurrences.filter((other) => other.id === reserved.id).flatMap(occurrenceBusy));
+    const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, busyCount }, request.scope, reserved.element);
     [current, occurrence] = [issued, { ...reserved, id }];
   } else {
     const [keyed, id] = issueOccurrence(state, request.scope, request.element);
@@ -712,14 +725,23 @@ export function beginOccurrence(
     incoming: request.incoming,
     begun: true,
   };
-  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun) }, begun, sourceType), begun];
+  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), busyCount: busyPut(current, begun) }, begun, sourceType), begun];
+}
+
+/**
+ * Lean's `State.busyPut`: `occurrence`'s busy entries in place of those of the record under its key, written beside the
+ * insert of every occurrence that begins.
+ */
+function busyPut(state: State, occurrence: Occurrence): OrderedMap<ScopeOccurrenceId, number> {
+  const replaced = state.occurrences.filter((other) => other.id === occurrence.id).flatMap(occurrenceBusy);
+  return busyUnmark(busyMark(state.busyCount, occurrenceBusy(occurrence)), replaced);
 }
 
 /** Start a reservation's occurrence where it stands: the journal fact only. */
 export function startReserved(state: State, occurrence: Occurrence, sourceType: string): readonly [State, Occurrence] {
   if (occurrence.begun) return [state, occurrence];
   const begun: Occurrence = { ...occurrence, begun: true };
-  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun) }, begun, sourceType), begun];
+  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun), busyCount: busyPut(state, begun) }, begun, sourceType), begun];
 }
 
 /**
@@ -733,7 +755,8 @@ export function issueItem(state: State, occurrence: OccurrenceId, role: ItemRole
 
 /** Add `item` under its own key, replacing an item with that key. */
 export function putItem(state: State, item: OpenItem): State {
-  return { ...state, openItems: insertItem(state.openItems, item) };
+  const replaced = state.openItems.filter((other) => sameItemKey(other.id, item.id)).flatMap(openItemBusy);
+  return { ...state, openItems: insertItem(state.openItems, item), busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced) };
 }
 
 /** An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. */
@@ -765,50 +788,14 @@ export function openSubscription(
 }
 
 export function closeItem(state: State, id: ItemKey): State {
-  return { ...state, openItems: state.openItems.filter((item) => !sameItemKey(item.id, id)) };
+  const closed = state.openItems.filter((item) => sameItemKey(item.id, id)).flatMap(openItemBusy);
+  return { ...state, openItems: state.openItems.filter((item) => !sameItemKey(item.id, id)), busyCount: busyUnmark(state.busyCount, closed) };
 }
 
 /** Remove the items waiting for the occurrence `id`. */
 export function closeOwnItems(state: State, id: OccurrenceId): State {
-  return { ...state, openItems: state.openItems.filter((item) => item.id.occurrence !== id) };
-}
-
-/** Lean's `ScopeMap.insert` under the scope occurrence's own key: it replaces the one there and keeps key order. */
-export function insertScope(scopes: ScopeMap, scope: ScopeOccurrence): ScopeMap {
-  return keyedInsert(scopes, scope, scopeKey, compareScopeOccurrenceId);
-}
-
-const scopeKey = (scope: ScopeOccurrence): ScopeOccurrenceId => scope.id;
-
-/** Lean's `OccurrenceMap.insert` under the occurrence's own key: it replaces the one there and keeps key order. */
-export function insertOccurrence(occurrences: OccurrenceMap, occurrence: Occurrence): OccurrenceMap {
-  return keyedInsert(occurrences, occurrence, occurrenceKey, compareOccurrenceId);
-}
-
-const occurrenceKey = (occurrence: Occurrence): OccurrenceId => occurrence.id;
-
-/** Lean's `HeldMap.insert` under the held occurrence's own key: it replaces the one there and keeps key order. */
-export function insertHeld(held: HeldMap, entry: Held): HeldMap {
-  return keyedInsert(held, entry, heldKey, compareOccurrenceId);
-}
-
-const heldKey = (entry: Held): OccurrenceId => entry.occurrence;
-
-/** Lean's `MultiInstanceMap.insert` under the body occurrence's key: it replaces the run there and keeps key order. */
-export function insertRun(runs: readonly MultiInstanceRun[], run: MultiInstanceRun): readonly MultiInstanceRun[] {
-  return keyedInsert(runs, run, runKey, compareOccurrenceId);
-}
-
-const runKey = (run: MultiInstanceRun): OccurrenceId => run.occurrence;
-
-/** Lean's `RunMap.put`: `run` in place of the compensation run under its key, the runs kept in key order. */
-export function putRun(runs: readonly CompensationRun[], run: CompensationRun): readonly CompensationRun[] {
-  return keyedInsert(runs, run, (keyed) => keyed, compareRunKey);
-}
-
-/** Lean's `MultiInstanceMap` lookup `runs[body]?`: the run under the body occurrence's key. */
-export function lookupRun(runs: readonly MultiInstanceRun[], body: OccurrenceId): MultiInstanceRun | null {
-  return keyedGet(runs, body, runKey, compareOccurrenceId);
+  const closed = state.openItems.filter((item) => item.id.occurrence === id).flatMap(openItemBusy);
+  return { ...state, openItems: state.openItems.filter((item) => item.id.occurrence !== id), busyCount: busyUnmark(state.busyCount, closed) };
 }
 
 /**
@@ -830,6 +817,8 @@ export function enterScope(
       ...positioned,
       scopes: insertScope(state.scopes, { id, element, position, occurrence, calledInstance: null }),
       variables: treeMapInsert(state.variables, id, variablesOfBindings(locals), compareScopeOccurrenceId),
+      busyCount: busyUnmark(busyMark(state.busyCount, [parent]),
+        state.scopes.filter((candidate) => candidate.id === id).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? [])),
     },
     id,
   ];

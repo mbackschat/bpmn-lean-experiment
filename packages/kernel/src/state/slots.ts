@@ -4,6 +4,7 @@
  */
 import { assertNever, compareStrings, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { type OccurrenceRef } from "./input.js";
+import { keyedGet, keyedInsert } from "./map.js";
 import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
@@ -321,3 +322,44 @@ export function featureSlotsSuspended(slots: FeatureSlots): readonly Suspended[]
     ({ element: occurrenceIdParts(entry.occurrence).element, scope: entry.scope, leave: leaveOutgoing }));
   return [...held, ...resumed];
 }
+
+/** Lean's `HeldMap.insert` under the held occurrence's own key: it replaces the one there and keeps key order. */
+export function insertHeld(held: HeldMap, entry: Held): HeldMap {
+  return keyedInsert(held, entry, heldKey, compareOccurrenceId);
+}
+
+const heldKey = (entry: Held): OccurrenceId => entry.occurrence;
+
+/** Lean's `MultiInstanceMap.insert` under the body occurrence's key: it replaces the run there and keeps key order. */
+export function insertRun(runs: readonly MultiInstanceRun[], run: MultiInstanceRun): readonly MultiInstanceRun[] {
+  return keyedInsert(runs, run, runKey, compareOccurrenceId);
+}
+
+const runKey = (run: MultiInstanceRun): OccurrenceId => run.occurrence;
+
+/** Lean's `RunMap.put`: `run` in place of the compensation run under its key, the runs kept in key order. */
+export function putRun(runs: readonly CompensationRun[], run: CompensationRun): readonly CompensationRun[] {
+  return keyedInsert(runs, run, (keyed) => keyed, compareRunKey);
+}
+
+/** Lean's `MultiInstanceMap` lookup `runs[body]?`: the run under the body occurrence's key. */
+export function lookupRun(runs: readonly MultiInstanceRun[], body: OccurrenceId): MultiInstanceRun | null {
+  return keyedGet(runs, body, runKey, compareOccurrenceId);
+}
+
+/** Lean's `TreeMap.insert` on a variable set: `value` under `name`, replacing the value there, kept in name order. */
+export function insertVariable(variables: Variables, name: string, value: Value): Variables {
+  return keyedInsert(variables, [name, value] as const, bindingName, compareStrings);
+}
+
+/** Lean's `TreeMap.insertIfNew` on a variable set: `value` under `name` unless the set binds `name` already. */
+export function insertVariableIfNew(variables: Variables, name: string, value: Value): Variables {
+  return variables.some(([held]) => held === name) ? variables : insertVariable(variables, name, value);
+}
+
+/** Lean's `Variables.ofBindings`: `bindings` as a variable set, a name bound twice keeping the value bound last (#147). */
+export function variablesOfBindings(bindings: readonly Binding[]): Variables {
+  return bindings.reduce<Variables>((set, [name, value]) => insertVariable(set, name, value), []);
+}
+
+const bindingName = (binding: Binding): string => binding[0];

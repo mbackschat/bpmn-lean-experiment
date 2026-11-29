@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.Step.Compacted
 public import Kernel.Laws.Step.Activations
 public import Kernel.Laws.State
+public import Kernel.Laws.State.Busy
 
 /-! # Laws of the step function: occurrence keys and `WellFormed` across the commit (DC12)
 
@@ -382,6 +383,19 @@ theorem ordered_counted {log : RunLog} {state : State} (counted : OccurrencesCou
     exact ⟨count, List.mem_filter.mpr ⟨held, countLive_instanceOf state occurrence.scope rest.1⟩, rest⟩
   | fresh unit index => simp only [Counted, key, activation] at held ⊢; exact held
 
+/-- A commit keeps the index counted: an empty closure's state as it is, a renamed one recounted. -/
+theorem compact_busy {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+    (counted : BusyCounted s) : BusyCounted t := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact counted
+  have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
+    (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  obtain ⟨renamed, recounted⟩ := renameState_recounted (commitRenaming schedule start log s)
+    (commitPositioning schedule start log s) (commitRekey schedule start log s) s
+  rw [same, recounted]
+  exact (BusyCounted.recount renamed).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)
+
 /-- **`WellFormed` across the commit** (`Phases.runOrder`'s compaction, DC12): a settled closure's state, ordered and
 compacted onto the counters of the state the closure started from, is well-formed when the settled state is, its
 counters are at most the start's (`CountersFrom`), its batches are empty, and its occurrences' keys lead with the scope
@@ -454,7 +468,8 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     raises := quiet_raisesSound quiet.1
     bodyRoles := compact_bodyRoles ran formed.bodyRoles
     itemRoles := compact_itemRoles' ran counted issued owned rooted keys formed.itemRoles
-    issuer := compact_issuerFresh ran }
+    issuer := compact_issuerFresh ran
+    busy := compact_busy ran (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl) }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/
 theorem orderJournal_wellFormed {program : Program} {start state : State} {log : RunLog} {after : State}

@@ -419,15 +419,15 @@ private theorem Begins.idNew {before after : State} {request : BeginRequest} {ro
 
 /-- The begin of an admitted request in a scope occurrence that stands keeps a state well-formed, when a fresh
 occurrence of an Event numbers under the element role and a fresh body is of an element with a Multi-Instance
-envelope. -/
+envelope, and whose busy index counts it (`Kernel.Laws.State.Busy.beginOccurrence_busy`). -/
 theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role : ActivationRole}
     {sourceType : String} {begun : Occurrence} (formed : WellFormed program before)
     (begins : Begins before after request role sourceType begun) (stands : request.scope ∈ scopeIds before)
     (admitted : ∀ id ∈ names request, Beginnable before request.scope id ∧ Unclaimed before id)
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
     (bodied : role = .multiInstanceBody →
-      (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) :
-    WellFormed program after := by
+      (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
+    (busy : BusyCounted after) : WellFormed program after := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (begins.instances _)
   have grows : ScopeGrows before after :=
     .of_same (congrArg (List.map ScopeOccurrence.id) begins.scopes) begins.scopeOrdinals (begins.table formed.issuer)
@@ -492,7 +492,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     · exact formed.owned.occurrenceScopes occurrence old
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | ⟨old, _⟩
@@ -703,6 +703,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     · exact .inr ⟨found, old, rfl, rfl⟩
   -- No open item waits on the begun occurrence, as for `AttachedReserved`.
   case issuer => exact begins.issuer formed.issuer
+  case busy => exact busy
   case itemRoles =>
     intro item member found inside named
     rcases members found inside with rfl | ⟨old, _⟩

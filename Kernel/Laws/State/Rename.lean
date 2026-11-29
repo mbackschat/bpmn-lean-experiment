@@ -210,7 +210,8 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     slots := renameSlots r s.slots
     journal := s.journal.map (renameTransition r)
     intents := s.intents.map fun intent => { intent with origin := renameName r intent.origin }
-    failure := s.failure.map (renameFailure r) } := by
+    failure := s.failure.map (renameFailure r)
+    busyCount := (renameState r p c s).busyCount } := by
   unfold renameState; rfl
 
 @[simp] theorem renameState_scopeOrdinals (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
@@ -234,8 +235,14 @@ theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continua
     scopeMap := (renameState r p c s).scopeMap, occurrenceMap := (renameState r p c s).occurrenceMap
     variables := (renameState r p c s).variables, openItems := (renameState r p c s).openItems
     slots := (renameState r p c s).slots, journal := (renameState r p c s).journal
-    intents := (renameState r p c s).intents, failure := (renameState r p c s).failure } := by
+    intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
+    busyCount := (renameState r p c s).busyCount } := by
   unfold renameState; rfl
+
+/-- The renaming recounts the busy index from the busy list of the state it renames into. -/
+theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
+    ∃ renamed : State, renameState r p c s = { renamed with busyCount := busyMark ∅ renamed.busyScopes } := by
+  unfold renameState; exact ⟨_, rfl⟩
 
 theorem renameWalk_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) :
     ∀ (segments : List ScopeSegment) (scope : ScopeOccurrenceId) (h : scope.segments = segments),

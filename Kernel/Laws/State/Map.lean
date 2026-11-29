@@ -82,8 +82,8 @@ theorem getElem?_of_erase {m : TreeMap UnitKey β compare} {unit key : UnitKey} 
   · simp at found
   · next other => exact ⟨found, fun same => other (same ▸ Std.ReflCmp.compare_self)⟩
 
-/-- A unit-keyed map lists each entry once. -/
-theorem toList_nodup (m : TreeMap UnitKey β compare) : m.toList.Nodup :=
+/-- A map lists each entry once. -/
+theorem toList_nodup {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] (m : TreeMap κ β compare) : m.toList.Nodup :=
   Std.ExtTreeMap.distinct_keys_toList.imp fun distinct same => distinct (by rw [same]; exact Std.ReflCmp.compare_self)
 
 /-- Inserting under a fresh key lists the new entry beside the old ones, in some order. -/
@@ -113,7 +113,8 @@ theorem values_insert_perm {m : TreeMap UnitKey β compare} {unit : UnitKey} {va
   (toList_insert_perm fresh).map (·.2)
 
 /-- Erasing a key takes its entry out of the list, in some order. -/
-theorem toList_erase_perm {m : TreeMap UnitKey β compare} {unit : UnitKey} {value : β} (found : m[unit]? = some value) :
+theorem toList_erase_perm {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {m : TreeMap κ β compare} {unit : κ} {value : β}
+    (found : m[unit]? = some value) :
     m.toList.Perm ((unit, value) :: (m.erase unit).toList) := by
   refine (List.perm_ext_iff_of_nodup (toList_nodup _) (List.nodup_cons.mpr ⟨fun inside => ?_, toList_nodup _⟩)).mpr ?_
   · have := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
@@ -203,7 +204,7 @@ theorem Fewer.nodup {α : Type} {after before : List α} (fewer : Fewer after be
     by_cases same : compare unit key = .eq <;> simp [same]
 
 /-- Inserting under a key lists the new entry beside the others, in some order. -/
-theorem toList_insert_perm_erase {m : TreeMap UnitKey β compare} {unit : UnitKey} {value : β} :
+theorem toList_insert_perm_erase {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {m : TreeMap κ β compare} {unit : κ} {value : β} :
     (m.insert unit value).toList.Perm ((unit, value) :: (m.erase unit).toList) := by
   refine (List.perm_ext_iff_of_nodup (toList_nodup _) (List.nodup_cons.mpr ⟨fun inside => ?_, toList_nodup _⟩)).mpr ?_
   · have := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
@@ -238,6 +239,39 @@ theorem foldl_insert_fewer (key : Nat → UnitKey) :
     refine (foldl_insert_fewer key rest _).trans ?_
     refine ((values_insert_fewer (m := m) (unit := key index) (value := entry)).append_right _).trans (.of_perm ?_)
     simpa using List.perm_middle.symm
+
+/-- Inserting a batch under distinct keys lists the batch's values beside the map's, but for those it replaces. -/
+theorem foldl_insert_perm (key : Nat → UnitKey) (apart : ∀ i j, key i = key j → i = j) :
+    ∀ (batch : List (β × Nat)) (m : TreeMap UnitKey β compare), (batch.map (·.2)).Nodup →
+      ((batch.foldl (fun queued (entry, index) => queued.insert (key index) entry) m).toList.map (·.2) ++
+        batch.filterMap fun (entry : β × Nat) => m[key entry.2]?).Perm (m.toList.map (·.2) ++ batch.map (·.1))
+  | [], m, _ => by simp
+  | (entry, index) :: rest, m, distinct => by
+    have fresh : index ∉ rest.map (·.2) := (List.nodup_cons.mp distinct).1
+    have later := foldl_insert_perm key apart rest (m.insert (key index) entry) (List.nodup_cons.mp distinct).2
+    have same : ∀ l : List (β × Nat), (∀ x ∈ l, x.2 ≠ index) →
+        (l.filterMap fun (x : β × Nat) => (m.insert (key index) entry)[key x.2]?) = l.filterMap fun (x : β × Nat) => m[key x.2]? := by
+      intro l
+      induction l with
+      | nil => intro _; rfl
+      | cons x l ih =>
+        intro others
+        have differ : compare (key index) (key x.2) ≠ .eq := fun eq =>
+          others x List.mem_cons_self (apart _ _ (Std.LawfulEqOrd.eq_of_compare eq)).symm
+        simp only [List.filterMap_cons]
+        rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right differ, ih fun y member => others y (List.mem_cons_of_mem _ member)]
+    rw [same rest fun x member named => fresh (named ▸ List.mem_map_of_mem member)] at later
+    simp only [List.foldl_cons, List.filterMap_cons, List.map_cons]
+    cases found : m[key index]? with
+    | none =>
+      exact later.trans (((values_insert_perm (value := entry) found).append_right _).trans List.perm_middle.symm)
+    | some old =>
+      refine List.perm_middle.trans ((later.cons old).trans ?_)
+      refine (((((toList_insert_perm_erase (m := m) (unit := key index) (value := entry)).map (·.2)).append_right _).cons
+        old).trans ?_)
+      refine (List.Perm.swap entry old _).trans ?_
+      refine List.Perm.trans ?_ List.perm_middle.symm
+      exact ((values_erase_perm found).append_right _).symm.cons entry
 
 /-- An entry of a map a batch was inserted into under keys is a batch entry under its key, or was there before. -/
 theorem foldl_insert_getElem? (key : Nat → UnitKey) :
@@ -365,5 +399,90 @@ theorem allSignals_batch {s : State} {signals : List Signal} (sub : signals.Subl
   rcases List.mem_append.mp inside with keyed | batch
   · exact List.mem_append_left _ keyed
   · exact List.mem_append_right _ (sub.subset batch)
+
+/-! ## The busy index's unmarking
+
+`busyUnmark` takes one mark per entry, saturating at zero and erasing a count that reaches it, so where an entry ends
+up depends on how many marks it lost, never on their order: two removals that take the same entries in different orders
+leave one index. -/
+
+theorem busyUnmark_append (count : TreeMap ScopeOccurrenceId Nat compare) (first second : List ScopeOccurrenceId) :
+    busyUnmark (busyUnmark count first) second = busyUnmark count (first ++ second) := by
+  simp only [busyUnmark, List.foldl_append]
+
+theorem busyUnmark_getElem? (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId)
+    (x : ScopeOccurrenceId) : (busyUnmark count scopes)[x]? =
+      if scopes.count x = 0 then count[x]?
+      else if scopes.count x < count.getD x 0 then some (count.getD x 0 - scopes.count x) else none := by
+  induction scopes generalizing count with
+  | nil => simp [busyUnmark]
+  | cons y rest ih =>
+    show (busyUnmark (if count.getD y 0 ≤ 1 then count.erase y else count.insert y (count.getD y 0 - 1)) rest)[x]? = _
+    rw [ih, List.count_cons]
+    by_cases same : y = x
+    · subst same
+      simp only [beq_self_eq_true, ite_true]
+      by_cases small : count.getD y 0 ≤ 1
+      · simp only [small, ite_true, Std.ExtTreeMap.getElem?_erase_self, Std.ExtTreeMap.getD_erase_self]
+        by_cases none_ : rest.count y = 0 <;> simp [none_] <;> omega
+      · simp only [small, ite_false, Std.ExtTreeMap.getElem?_insert_self, Std.ExtTreeMap.getD_insert_self]
+        by_cases none_ : rest.count y = 0
+        · simp only [none_, ite_true, Nat.zero_add, Nat.one_ne_zero, ite_false]
+          rw [ite_eq_left (by omega)]
+        · simp only [none_, ite_false, Nat.add_eq_zero_iff, Nat.one_ne_zero, and_false]
+          by_cases below : rest.count y < count.getD y 0 - 1
+          · rw [ite_eq_left below, ite_eq_left (by omega)]; congr 1; omega
+          · rw [ite_eq_right below, ite_eq_right (by omega)]
+    · have apart : ¬ compare y x = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+      have differ : (y == x) = false := by simp [same]
+      simp only [differ, Bool.false_eq_true, ite_false, Nat.add_zero]
+      have kept : (if count.getD y 0 ≤ 1 then count.erase y else count.insert y (count.getD y 0 - 1))[x]? = count[x]? ∧
+          (if count.getD y 0 ≤ 1 then count.erase y else count.insert y (count.getD y 0 - 1)).getD x 0 = count.getD x 0 := by
+        by_cases small : count.getD y 0 ≤ 1
+        · rw [ite_eq_left small, Std.ExtTreeMap.getElem?_erase, Std.ExtTreeMap.getD_erase, ite_eq_right apart, ite_eq_right apart]
+          exact ⟨rfl, rfl⟩
+        · rw [ite_eq_right small, Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getD_insert, ite_eq_right apart, ite_eq_right apart]
+          exact ⟨rfl, rfl⟩
+      rw [kept.1, kept.2]
+
+theorem busyMark_getD (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId)
+    (x : ScopeOccurrenceId) : (busyMark count scopes).getD x 0 = count.getD x 0 + scopes.count x := by
+  induction scopes generalizing count with
+  | nil => rfl
+  | cons y rest ih =>
+    show (busyMark (count.insert y (count.getD y 0 + 1)) rest).getD x 0 = _
+    rw [ih, Std.ExtTreeMap.getD_insert, List.count_cons]
+    by_cases same : y = x
+    · subst same; simp; omega
+    · have apart : ¬ compare y x = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+      simp [apart, same]
+
+theorem busyMark_getElem? (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId)
+    (x : ScopeOccurrenceId) :
+    (busyMark count scopes)[x]? = if scopes.count x = 0 then count[x]? else some (count.getD x 0 + scopes.count x) := by
+  induction scopes generalizing count with
+  | nil => simp [busyMark]
+  | cons y rest ih =>
+    show (busyMark (count.insert y (count.getD y 0 + 1)) rest)[x]? = _
+    rw [ih, List.count_cons, Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getD_insert]
+    by_cases same : y = x
+    · subst same
+      by_cases none_ : rest.count y = 0 <;> simp [none_] <;> omega
+    · have apart : ¬ compare y x = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+      simp [apart, same]
+
+/-- Marking the same entries in either order leaves one index. -/
+theorem busyMark_swap (count : TreeMap ScopeOccurrenceId Nat compare) (first second : List ScopeOccurrenceId) :
+    busyMark (busyMark count first) second = busyMark (busyMark count second) first :=
+  Std.ExtTreeMap.ext_getElem? fun x => by
+    simp only [busyMark_getElem?, busyMark_getD]
+    by_cases a : first.count x = 0 <;> by_cases b : second.count x = 0 <;> simp [a, b] <;> omega
+
+@[simp] theorem busyUnmark_nil (count : TreeMap ScopeOccurrenceId Nat compare) : busyUnmark count [] = count := rfl
+
+/-- Unmarking the same entries in any order leaves one index. -/
+theorem busyUnmark_perm (count : TreeMap ScopeOccurrenceId Nat compare) {first second : List ScopeOccurrenceId}
+    (same : first.Perm second) : busyUnmark count first = busyUnmark count second :=
+  Std.ExtTreeMap.ext_getElem? fun x => by rw [busyUnmark_getElem?, busyUnmark_getElem?, same.count_eq]
 
 end Kernel.Laws.State

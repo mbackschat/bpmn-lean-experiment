@@ -397,7 +397,8 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
           rcases List.mem_cons.mp (unowned entry old owns) with rfl | later
           · exact absurd (.refl _) away
           · exact later
-      obtain ⟨commutes, kept, none⟩ := ih (t.leaveScope le first.id) (left.wellFormed formed present notRoot)
+      obtain ⟨commutes, kept, none⟩ := ih (t.leaveScope le first.id)
+        (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy first.id))
         ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2 restPlaced restUnowned
         (side.leaveScope le t first.id formed present (.inl ⟨first, firstMember, rfl, record.id, firstOwned⟩) kept)
       simp only [List.foldl_cons]

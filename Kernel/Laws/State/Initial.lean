@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Committed
+public import Kernel.Laws.State.Busy
 
 /-! # Laws of the kernel state: the fresh instance
 
@@ -72,6 +73,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   bodyRoles := by simp [BodyRoles, initial_eq]
   itemRoles := by simp [ItemRoles, initial_eq, itemList_empty]
   raises := by simp [RaisesSound, initial_eq]
+  busy := initial_busy instanceId variables businessKey
 
 /-- The fresh instance's root was issued. -/
 theorem initial_rootIssued (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :

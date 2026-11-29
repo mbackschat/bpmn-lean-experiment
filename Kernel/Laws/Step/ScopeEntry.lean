@@ -40,7 +40,7 @@ theorem enterStep_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.wr
   obtain ⟨signals, tokens, intents⟩ := unbatched
   refine microStep_of fresh unseeded rfl (absorb_quiet (by rw [enterScope_eq]; simp [signals]))
     ((conclude_quiet quiet (by rw [enterScope_eq]; exact clean) (by rw [enterScope_eq]; simp [signals])).trans ?_)
-  simp [entered, journalDraft_eq, enterScope_eq, queueBatch_eq, signals, tokens, intents]
+  simp [entered, journalDraft_eq, enterScope_eq, queueBatch_grouped_eq, signals, tokens, intents]
 
 theorem entered_unbatched (unit : UnitKey) (cause : Cause) (element : ElementId) (parent : ScopeOccurrenceId) {s : State}
     (_unbatched : Unbatched s) : Unbatched (entered unit cause element parent s) :=
@@ -48,12 +48,12 @@ theorem entered_unbatched (unit : UnitKey) (cause : Cause) (element : ElementId)
 
 theorem entered_cancelled (unit : UnitKey) (cause : Cause) (element : ElementId) (parent : ScopeOccurrenceId) (s : State) :
     (entered unit cause element parent s).draft.cancelled = [] := by
-  simp only [entered, queueBatch_eq, journalDraft_eq]
+  simp only [entered, queueBatch_grouped_eq, journalDraft_eq]
 
 theorem entered_contains {unit other : UnitKey} (cause : Cause) (element : ElementId) (parent : ScopeOccurrenceId)
     {s : State} (apart : unit ≠ other) :
     (entered unit cause element parent s).transitions.contains other = s.transitions.contains other := by
-  simp only [entered, queueBatch_eq, journalDraft_eq, enterScope_eq]
+  simp only [entered, queueBatch_grouped_eq, journalDraft_eq, enterScope_eq]
   rw [Std.ExtTreeMap.contains_insert]
   cases same : compare unit other
   · simp
@@ -66,7 +66,8 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     {u v : UnitKey} (distinct : u ≠ v) (seedU : u ≠ .ofRoot .seed) (seedV : v ≠ .ofRoot .seed)
     (cause cause' : Cause) (element element' : ElementId) (parent parent' : ScopeOccurrenceId) {s : State}
     (unbatched : Unbatched s) (clean : s.draft = {}) (newU : s.transitions.contains u = false)
-    (newV : s.transitions.contains v = false) :
+    (newV : s.transitions.contains v = false) (freshU : s.scopeMap[parent.child element (.fresh u 0)]? = none)
+    (freshV : s.scopeMap[parent'.child element' (.fresh v 0)]? = none) :
     (enterStep hooks ctx u cause element parent s).bind (enterStep hooks ctx v cause' element' parent') =
       (enterStep hooks ctx v cause' element' parent' s).bind (enterStep hooks ctx u cause element parent) := by
   have cancelled : s.draft.cancelled = [] := by simp [clean]
@@ -82,14 +83,21 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     have segments := ScopeOccurrenceId.child_eq_iff.mp same
     rw [← ScopeOccurrenceId.child_eq_iff.mp (rfl : parent'.child element' (.fresh v 0) = _)] at segments
     exact issues 0 0 (ScopeSegment.mk.inj (List.cons.inj segments).1).2
+  have apart : compare (parent.child element (.fresh u 0)) (parent'.child element' (.fresh v 0)) ≠ .eq :=
+    fun same => keys (Std.LawfulEqCmp.eq_of_compare same)
+  have apart' : compare (parent'.child element' (.fresh v 0)) (parent.child element (.fresh u 0)) ≠ .eq :=
+    fun same => keys (Std.LawfulEqCmp.eq_of_compare same).symm
   obtain ⟨signals, tokens, intents⟩ := unbatched
   congr 1
-  apply State.ext <;> simp only [entered, journalDraft_eq, enterScope_eq, queueBatch_eq, clean, signals, tokens, intents,
-    List.zipIdx_nil, List.foldl_nil, List.isEmpty_nil, if_true]
+  apply State.ext <;> simp only [entered, journalDraft_eq, enterScope_eq, queueBatch_grouped_eq, Option.getD_none, clean, signals, tokens, intents,
+    List.zipIdx_nil, List.foldl_nil, List.isEmpty_nil, ite_true]
   all_goals first
     | exact Keyed.insert_pairs_comm _ _ _ _ _ (issues 0 0) (issues 0 1) (issues 1 0) (issues 1 1)
     | exact Keyed.insert_comm_ne _ _ _ keys
     | exact Keyed.insert_comm_ne _ _ _ distinct
+    | (simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
+        List.filterMap_nil, busyUnmark_nil]
+       exact busyMark_swap ..)
     | skip
 
 end Kernel.Laws.Step

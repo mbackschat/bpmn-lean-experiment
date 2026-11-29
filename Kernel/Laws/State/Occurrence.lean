@@ -330,4 +330,12 @@ theorem occurrenceList_filter_val_sublist (m : OccurrenceMap) (p : Occurrence �
     (occurrenceList (m.filter fun _ v => p v)).Sublist (occurrenceList m) := by
   rw [occurrenceList_filter_val]; exact List.filter_sublist
 
+/-- The occurrence list is the map's values in key order (`Keyed.values`). -/
+theorem occurrenceList_toList (m : OccurrenceMap) : occurrenceList m = m.toList.map (·.2) := by
+  unfold occurrenceList; rfl
+
+/-- The scope list is the map's values in key order (`Keyed.values`). -/
+theorem scopeList_toList (m : ScopeMap) : scopeList m = m.toList.map (·.2) := by
+  unfold scopeList; rfl
+
 end Kernel.Laws.State

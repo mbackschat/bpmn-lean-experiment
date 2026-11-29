@@ -51,7 +51,7 @@ export type {
 } from "./il/types.js";
 export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
-  itemKeyText, leaveFlows, recorded,
+  itemKeyText, leaveFlows, recorded, recountBusy,
 } from "./state.js";
 export { compareScopeOccurrenceId, rootScope, scopeParent } from "./state/key.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";

@@ -481,7 +481,7 @@ private theorem leaveOwned_frame {record : Occurrence} :
         exact ⟨(left.scopes entry).mpr ⟨entryMember,
           Laws.State.sibling_outside formed firstMember entryMember firstLink entryLink other⟩, entryLink⟩
     obtain ⟨commutes, frame, rest⟩ := leaveOwned_frame rest (t.leaveScope le first.id)
-      (left.wellFormed formed present notRoot) ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
+      (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy first.id)) ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
       restPlaced
     obtain ⟨within, recorded, fewer, rest⟩ := rest
     obtain ⟨stands, instances⟩ := rest

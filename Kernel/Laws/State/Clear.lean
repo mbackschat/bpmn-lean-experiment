@@ -88,13 +88,14 @@ private theorem Cleared.reaches {before after : State} {scope : ScopeOccurrenceI
     exact parent_not_within formed member link (same ▸ inside)
 
 /-- A cleared well-formed state is well-formed when every occurrence the clearing keeps lies in no scope occurrence
-strictly within the cleared one, and every open item the clearing leaves hangs on an occurrence it leaves. -/
+strictly within the cleared one, every open item the clearing leaves hangs on an occurrence it leaves, and its busy
+index counts it. -/
 theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {keep : List OccurrenceId} (formed : WellFormed program before)
     (cleared : Cleared before after scope keep) (present : scope ∈ scopeIds before)
     (kept : ∀ occurrence ∈ before.occurrences, occurrence.id ∈ keep → ¬ StrictlyWithin before occurrence.scope scope)
     (attached : ∀ item ∈ itemList before.openItems, (¬ Within before item.scope scope ∨ item.id.occurrence ∈ keep) → ∀ host,
       item.attachedTo = some host → ∀ occurrence ∈ before.occurrences, occurrence.id = host →
-        ¬ Within before occurrence.scope scope ∨ host ∈ keep) :
+        ¬ Within before occurrence.scope scope ∨ host ∈ keep) (busy : BusyCounted after) :
     WellFormed program after := by
   have sameStarts : starts after = starts before := by simp [starts, cleared.transitions, cleared.started]
   -- A scope occurrence of `before` that is no strict descendant of `scope` stands after the clearing.
@@ -233,6 +234,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
   · exact formed.itemRoles.shrink (fun _ member => cleared.openItemsSub.items member)
       fun _ member => cleared.occurrencesSublist.subset member
   · exact formed.issuer.same cleared.issued cleared.issuing cleared.issueNext cleared.transitions
+  · exact busy
 
 /-! ## Pruning occurrences and items -/
 
@@ -270,8 +272,8 @@ structure Prunes (before after : State) : Prop where
 theorem Prunes.scopes {before after : State} (prunes : Prunes before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, prunes.scopeMap]
 
-theorem Prunes.wellFormed {before after : State} (formed : WellFormed program before) (prunes : Prunes before after) :
-    WellFormed program after := by
+theorem Prunes.wellFormed {before after : State} (formed : WellFormed program before) (prunes : Prunes before after)
+    (busy : BusyCounted after) : WellFormed program after := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (prunes.instances _)
   have grows : ScopeGrows before after :=
     .of_same (congrArg (List.map ScopeOccurrence.id) prunes.scopes) prunes.scopeOrdinals (.of_eq prunes.issued)
@@ -282,7 +284,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
     simpa [scopeIds, prunes.scopes] using formed.owned.occurrenceScopes occurrence (kept member)
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy⟩
   case issued =>
     exact ⟨fun occurrence member => prunes.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport prunes.items (fun _ member => prunes.occurrences.subset member) prunes.ordinals
@@ -360,6 +362,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case bodyRoles => exact formed.bodyRoles.shrink fun _ member => kept member
   case itemRoles => exact formed.itemRoles.shrink (fun _ member => items member) fun _ member => kept member
   case issuer => exact formed.issuer.same prunes.issued prunes.issuing prunes.issueNext prunes.transitions
+  case busy => exact busy
   case raises =>
     exact formed.raises.transport (fun _ _ queued => prunes.signals ▸ queued) grows prunes.occurrenceGrows fun _ member _ => kept member
 
@@ -421,8 +424,8 @@ private theorem Left.reaches {before after : State} {scope : ScopeOccurrenceId} 
 for, hangs on and is owned by occurrences outside it, since an item hangs on an occurrence of its own scope occurrence
 and a scope occurrence lies directly below its owner's. -/
 theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (formed : WellFormed program before)
-    (left : Left before after scope) (present : scope ∈ scopeIds before) (notRoot : scope ≠ State.root) :
-    WellFormed program after := by
+    (left : Left before after scope) (present : scope ∈ scopeIds before) (notRoot : scope ≠ State.root)
+    (busy : BusyCounted after) : WellFormed program after := by
   have sameStarts : starts after = starts before := by simp [starts, left.transitions, left.started]
   have grows := left.scopeGrows
   have stays : ∀ id, id ∈ scopeIds before → ¬ Within before id scope → id ∈ scopeIds after := fun id member outside => by
@@ -436,7 +439,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   have kept := left.occurrencesSublist.subset
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy⟩
   case issued =>
     exact ⟨fun occurrence member => left.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport left.openItemsSub (fun _ member => left.occurrencesSublist.subset member) left.ordinals
@@ -531,5 +534,6 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   case raises =>
     exact formed.raises.transport (fun _ _ queued => left.signals ▸ queued) grows left.occurrenceGrows fun _ member _ => kept member
   case issuer => exact formed.issuer.same left.issued left.issuing left.issueNext left.transitions
+  case busy => exact busy
 
 end Kernel.Laws.State

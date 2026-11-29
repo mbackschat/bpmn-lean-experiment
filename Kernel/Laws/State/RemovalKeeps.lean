@@ -131,7 +131,7 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
   obtain ⟨n, depth⟩ := (formed.rooted.2.2 child member).depth
   obtain ⟨_, _, parentDepth⟩ := Depth.parent formed member link depth
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (parentDepth.present formed)
-  refine ⟨left.wellFormed formed present notRoot, List.mem_map.mpr ⟨entry, (left.scopes entry).mpr
+  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy child.id), List.mem_map.mpr ⟨entry, (left.scopes entry).mpr
     ⟨inside, fun within => parent_not_within formed member link (named ▸ within)⟩, named⟩, left⟩
 
 /-- Two scope occurrences below one parent lie outside each other. -/
@@ -161,13 +161,14 @@ theorem withoutRecord_wellFormed {s : State} (formed : WellFormed program s) {id
       (State.withoutRecord s id).itemOrdinals.getD occurrence.id 0 = s.itemOrdinals.getD occurrence.id 0 :=
     fun occurrence member => by
       rw [withoutRecord_eq] at member ⊢; exact getD_erase_ne (by simpa using (mem_occurrenceList_filter_val.mp member).2)
-  rw [withoutRecord_eq] at kept ordinals ⊢
+  have busy := withoutRecord_busy formed.busy id
+  rw [withoutRecord_eq] at kept ordinals busy ⊢
   refine Prunes.wellFormed formed {
       scopeMap := rfl, scopeOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       occurrencesSub := OccurrencesSub.filter _ _, occurrences := occurrenceList_filter_val_sublist _ _, items := ItemsSub.refl _, ordinals := ordinals, tokens := rfl, signals := rfl, variables := rfl,
       activations := rfl, occurrenceGrows := .refl _, journal := rfl, transitions := rfl, started := rfl, status := rfl, failure := rfl,
       slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, waited := fun item member occurrence inside link => ?_,
-      owners := fun entry member occurrence inside owned => ?_ }
+      owners := fun entry member occurrence inside owned => ?_ } busy
   · refine kept occurrence inside fun same => ?_
     rcases link with waits | hangs
     · exact (free item (items_same member rfl)).1 (waits ▸ same)
@@ -219,7 +220,8 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         rcases List.mem_cons.mp (unowned entry old owns) with rfl | later
         · exact absurd (.refl _) away
         · exact later
-    obtain ⟨commutes, kept, stands, rest⟩ := ih (t.leaveScope le first.id) (left.wellFormed formed present notRoot)
+    obtain ⟨commutes, kept, stands, rest⟩ := ih (t.leaveScope le first.id)
+      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy first.id))
       ((left.occurrences record).mpr ⟨member, outside⟩)
       (fun occurrence inside same => only occurrence (left.occurrencesSublist.subset inside) same)
       (List.nodup_cons.mp nodup).2 restPlaced restUnowned
@@ -256,13 +258,14 @@ theorem removeOccurrence_wellFormed {s : State} (formed : WellFormed program s) 
 /-- `State.disarm` keeps a state well-formed: an item attached to the host holds its reservation alone, and a
 reservation hosts no item and owns no scope occurrence, so what stays refers only to occurrences that stay. -/
 theorem disarm_wellFormed {s : State} (formed : WellFormed program s) (host : OccurrenceId) : WellFormed program (s.disarm host) := by
-  rw [disarm_eq]
+  have busy := disarm_busy formed.busy host
+  rw [disarm_eq] at busy ⊢
   refine Prunes.wellFormed formed {
       scopeMap := rfl, scopeOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       occurrencesSub := OccurrencesSub.filter _ _, occurrences := occurrenceList_filter_val_sublist _ _, items := ItemsSub.filter _ _, ordinals := fun occurrence member => getD_filter_keep fun _ => ?_, tokens := rfl,
       signals := rfl, variables := rfl, activations := rfl, occurrenceGrows := .refl _, journal := rfl, transitions := rfl, started := rfl,
       status := rfl, failure := rfl, slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, waited := fun item member occurrence inside link => ?_,
-      owners := fun entry _ occurrence inside owned => ?_ }
+      owners := fun entry _ occurrence inside owned => ?_ } busy
   · obtain ⟨present, kept⟩ := mem_occurrenceList_filter_val.mp member
     simp only [Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_false, Bool.and_eq_true, beq_iff_eq]
     rintro other held ⟨⟨same, unbegun⟩, attached⟩
@@ -307,6 +310,7 @@ theorem withdrawAll : ∀ (scopes : List ScopeOccurrence) (t : State), WellForme
           scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
           instances := instanceOf_congr rfl rfl, recorded := id, items := .filter _, tokens := .refl _,
           signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce
+        (by have b := withdrawInside_busy formed.busy first.id; rw [withdrawInside_eq] at b; exact b)
     obtain ⟨kept, fewer, same⟩ := withdrawAll rest _ step
     refine ⟨kept, ItemsSub.trans ?_ fewer, same.trans ?_⟩
     · rw [withdrawInside_eq]
@@ -320,7 +324,7 @@ theorem draftEnds_wellFormed {s : State} (formed : WellFormed program s) (ended 
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl }
-    rfl formed.startedOnce
+    rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
 
 /-- Cancelling an occurrence keeps a state well-formed: its items and the subscriptions on it are withdrawn first, so
 its record goes with nothing left waiting for it or hanging on it. -/

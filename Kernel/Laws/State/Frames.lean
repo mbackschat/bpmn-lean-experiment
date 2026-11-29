@@ -407,10 +407,12 @@ theorem Narrows.occurrences {before after : State} (narrows : Narrows before aft
     after.occurrences = before.occurrences :=
   occurrences_congr narrows.occurrenceMap
 
-/-- A state that narrows a well-formed one is well-formed when it starts no occurrence key twice and its variable sets
-belong to scope occurrences that stand. -/
+/-- A state that narrows a well-formed one is well-formed when it starts no occurrence key twice, its variable sets
+belong to scope occurrences that stand, and its busy index counts it: narrowing may drop tokens and items, which the
+writer that dropped them unmarks (`Kernel.Laws.State.Busy`). -/
 theorem WellFormed.reshape {before after : State} (formed : WellFormed program before) (narrows : Narrows before after)
-    (once : StartedOnce after) (located : ∀ x ∈ after.variables, x ∈ scopeIds after) : WellFormed program after := by
+    (once : StartedOnce after) (located : ∀ x ∈ after.variables, x ∈ scopeIds after) (busy : BusyCounted after) :
+    WellFormed program after := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (narrows.instances _)
   have items : itemList after.openItems ⊆ itemList before.openItems := by exact narrows.items.subset
   have grows : ScopeGrows before after :=
@@ -459,6 +461,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   exact {
   issued := issuedAfter
   issuer := issuer
+  busy := busy
   distinct := distinct
   startedOnce := once
   activations := ⟨by simpa [narrows.activations] using formed.activations.keys,
@@ -505,26 +508,29 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
 /-- A state that narrows a well-formed one with the same variable sets is well-formed when it starts no occurrence key
 twice. -/
 theorem WellFormed.narrow {before after : State} (formed : WellFormed program before) (narrows : Narrows before after)
-    (variables : after.variables = before.variables) (once : StartedOnce after) : WellFormed program after :=
-  formed.reshape narrows once (by simpa [scopeIds, variables, narrows.scopes] using formed.owned.variableScopes)
+    (variables : after.variables = before.variables) (once : StartedOnce after) (busy : BusyCounted after) :
+    WellFormed program after :=
+  formed.reshape narrows once (by simpa [scopeIds, variables, narrows.scopes] using formed.owned.variableScopes) busy
 
 /-- Start facts that are a permutation of a well-formed state's, with nothing else but the journal and the draft
 changed, keep it well-formed. -/
 theorem WellFormed.permuted {before after : State} (formed : WellFormed program before) (narrows : Narrows before after)
-    (variables : after.variables = before.variables) (perm : (starts after).Perm (starts before)) : WellFormed program after :=
-  formed.narrow narrows variables ((perm.map _).nodup_iff.mpr formed.startedOnce)
+    (variables : after.variables = before.variables) (perm : (starts after).Perm (starts before)) (busy : BusyCounted after) :
+    WellFormed program after :=
+  formed.narrow narrows variables ((perm.map _).nodup_iff.mpr formed.startedOnce) busy
 
 /-- A well-formed state with its status and failure changed together stays well-formed; changing them keeps every
 process instance (`Laws.State`). -/
 theorem WellFormed.withStatus {s : State} (formed : WellFormed program s) {status : InstanceStatus}
     {failure : Option InstanceFailure} (instances : ∀ scope, { s with status, failure }.instanceOf scope = s.instanceOf scope)
-    (recorded : failure.isSome = true ↔ status = .failed) : WellFormed program { s with status, failure } :=
+    (recorded : failure.isSome = true ↔ status = .failed) (busy : BusyCounted { s with status, failure }) :
+    WellFormed program { s with status, failure } :=
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := instances,
       recorded := fun _ => recorded, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl
-    formed.startedOnce
+    formed.startedOnce busy
 
 /-- What `WellFormed` reads besides the variable sets: `setVariable` and `removeVariable` keep all of it. -/
 structure SameButVariables (before after : State) : Prop where
@@ -549,6 +555,7 @@ structure SameButVariables (before after : State) : Prop where
   issued : after.issued = before.issued
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
+  busyCount : after.busyCount = before.busyCount
 
 theorem SameButVariables.scopes {before after : State} (same : SameButVariables before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, same.scopeMap]
@@ -560,7 +567,7 @@ theorem SameButVariables.occurrences {before after : State} (same : SameButVaria
 /-- A state that differs from a well-formed one only in its variable sets is well-formed when every set belongs to a
 present scope occurrence. -/
 theorem WellFormed.ofVariables {before after : State} (formed : WellFormed program before) (same : SameButVariables before after)
-    (located : ∀ x ∈ after.variables, x ∈ scopeIds after) : WellFormed program after :=
+    (located : ∀ x ∈ after.variables, x ∈ scopeIds after) (busy : BusyCounted after) : WellFormed program after :=
   formed.reshape {
       scopeMap := same.scopeMap, scopeOrdinals := same.scopeOrdinals, occurrenceMap := same.occurrenceMap, activations := same.activations,
       occurrenceOrdinals := same.occurrenceOrdinals, instances := same.instances,
@@ -570,7 +577,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       starts := by simp [starts, same.transitions, same.draft],
       slots := .same same.slots, issued := same.issued, issuing := same.issuing, issueNext := same.issueNext,
       ran := fun _ held => same.transitions ▸ held }
-    (by simpa [StartedOnce, starts, same.journal, same.transitions, same.draft] using formed.startedOnce) located
+    (by simpa [StartedOnce, starts, same.journal, same.transitions, same.draft] using formed.startedOnce) located busy
 
 /-! ## Where a queued trigger comes from
 

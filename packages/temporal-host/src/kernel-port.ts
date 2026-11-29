@@ -26,6 +26,7 @@ import {
   hostViewJson,
   firingStimulusFromJson,
   observationJson,
+  recountBusy,
   runStep,
   stimulusFromJson,
   type EffectOutcome,
@@ -166,10 +167,11 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // and continuation bounds with a second copy of the publication (2,066,022 of long-burst's 2,067,466 bytes, 2026-11-13).
   // Nor the closure's unit-keyed families, the running micro-step's batches and the closure's issuer and issue table:
   // every committed state holds them empty, the issuer the seed's (`orderJournal`, DC4; `queueBatch`; `compact`, DC12),
-  // and a unit key is never a wire value.
+  // and a unit key is never a wire value. Nor the busy index, which `busyScopes` derives (DC21): decoding recounts it.
   encodeState: (state) => {
     const {
-      queuedTokens, queuedSignals, outboxes, transitions, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, ...committed
+      queuedTokens, queuedSignals, outboxes, transitions, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
+      ...committed
     } = state;
     if (queuedTokens !== null || queuedSignals !== null || outboxes !== null || transitions !== null) {
       throw new Error("a committed state holds a unit key");
@@ -179,9 +181,9 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     return internStrings(toWire({ ...committed, journal: [], intents: [] }));
   },
   // The host decodes only what `encodeState` produced for this program.
-  decodeState: (json): State => ({
+  decodeState: (json): State => recountBusy({
     ...(fromWire(expandStrings(json)) as State), batchTokens: [], batchSignals: [], batchIntents: [], queuedTokens: null, queuedSignals: null,
-    outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null,
+    outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null, busyCount: null,
   }),
   scriptOf,
 };

@@ -4,7 +4,13 @@
  * re-exports it.
  */
 import { type ElementId, type FlowId } from "../il/types.js";
-import { type ActivationRole, type InstanceName, type Issue, type OccurrenceId, type ScopeOccurrenceId, scopeParent } from "./key.js";
+import {
+  type ActivationRole, compareOccurrenceId, compareScopeOccurrenceId, type InstanceName, type Issue, type OccurrenceId,
+  type ScopeOccurrenceId, scopeParent,
+} from "./key.js";
+import { keyedInsert } from "./map.js";
+/** Re-exported for `busy.ts`, as Lean's `Kernel.State.Busy` sees `Kernel.State.Key` only through this module. */
+export { compareScopeOccurrenceId, type ScopeOccurrenceId };
 
 /** Guarded type: `step.ts` owns matching on it. Whom `Step` tells when an occurrence completes. */
 export enum ContinuationTag {
@@ -92,3 +98,17 @@ export type OccurrenceMap = readonly Occurrence[];
 export function scopeOccurrenceParent(scope: ScopeOccurrence | null | undefined): ScopeOccurrenceId | null {
   return scope === null || scope === undefined ? null : scopeParent(scope.id);
 }
+
+/** Lean's `ScopeMap.insert` under the scope occurrence's own key: it replaces the one there and keeps key order. */
+export function insertScope(scopes: ScopeMap, scope: ScopeOccurrence): ScopeMap {
+  return keyedInsert(scopes, scope, scopeKey, compareScopeOccurrenceId);
+}
+
+const scopeKey = (scope: ScopeOccurrence): ScopeOccurrenceId => scope.id;
+
+/** Lean's `OccurrenceMap.insert` under the occurrence's own key: it replaces the one there and keeps key order. */
+export function insertOccurrence(occurrences: OccurrenceMap, occurrence: Occurrence): OccurrenceMap {
+  return keyedInsert(occurrences, occurrence, occurrenceKey, compareOccurrenceId);
+}
+
+const occurrenceKey = (occurrence: Occurrence): OccurrenceId => occurrence.id;

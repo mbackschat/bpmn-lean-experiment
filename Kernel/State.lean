@@ -5,6 +5,7 @@ public import Kernel.State.Items
 public import Kernel.State.Journal
 public import Kernel.State.Failure
 public import Kernel.State.Occurrence
+public import Kernel.State.Busy
 
 /-! # Kernel runtime state
 
@@ -216,6 +217,10 @@ structure State where
   the run log at commit, then emptied (DC4). -/
   transitions : TreeMap UnitKey Transition compare := ∅
   draft : Draft := {}
+  /-- The busy index (DC21, DC29): how many entries keep each scope occurrence busy, the multiplicity of each in
+  `State.busyScopes` (`Laws.State.BusyCounted`), with no entry for a count of zero. Written with the entries it counts,
+  only by the State layer and `Kernel.Step` (`scripts/kernel-effects.lean`); `State.renameState` recounts it. -/
+  busyCount : TreeMap ScopeOccurrenceId Nat compare := ∅
 
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader of
@@ -254,12 +259,14 @@ def initial (instanceId : String) (variables : List (String × Value)) (business
     slots := { instances := [{ root, businessKey }] } }
 
 def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : State :=
-  { state with batchTokens := state.batchTokens ++ flows.map (Token.flow · scope) }
+  let tokens := flows.map (Token.flow · scope)
+  { state with batchTokens := state.batchTokens ++ tokens, busyCount := busyMark state.busyCount (tokens.map (·.busyScope)) }
 
 /-- Defer the begins `requests` onto the work stack, the first on top: above every token queued before them, so under
 `declarationDepthFirst` each begins, and runs to its next wait, join or end, before the next. -/
 def deferBegins (state : State) (requests : List BeginRequest) : State :=
-  { state with batchTokens := state.batchTokens ++ (requests.map Token.begin).reverse }
+  let tokens := (requests.map Token.begin).reverse
+  { state with batchTokens := state.batchTokens ++ tokens, busyCount := busyMark state.busyCount (tokens.map (·.busyScope)) }
 
 /-- The next compensation completion number (`nextCompletion`), counted up in run order. -/
 def takeCompletion (state : State) : State × Nat :=
@@ -293,7 +300,8 @@ def allTokens (state : State) : List Token :=
 /-- Move the running micro-step's batches under its unit key `unit` (DC4): each signal and token keyed by its index in
 the batch (`UnitKey.signalUnit`, `UnitKey.tokenUnit`), but the signal at an index `grouped` keys under that key, a group
 root of its own (`Step.finishKey?`, DC30), the micro-step's intents as one entry, so every writer keeps appending to the running batch
-and the feature layer never sees a key. -/
+and the feature layer never sees a key. A token it queues over one already under that key unmarks the one it replaces
+from `busyCount`, as `putItem` and `busyPut` do, so the index counts the queue whether or not the key was fresh. -/
 def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKey := fun _ => none) : State :=
   { state with
       queuedSignals := state.batchSignals.zipIdx.foldl
@@ -301,6 +309,8 @@ def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKe
         state.queuedSignals
       queuedTokens := state.batchTokens.zipIdx.foldl (fun queued (token, index) => queued.insert (unit.tokenUnit index) token)
         state.queuedTokens
+      busyCount := busyUnmark state.busyCount
+        (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
       outboxes := if state.batchIntents.isEmpty then state.outboxes else state.outboxes.insert unit state.batchIntents
       batchSignals := [], batchTokens := [], batchIntents := [] }
 
@@ -383,6 +393,11 @@ def keyOf (state : State) (occurrence : Occurrence) : OccurrenceKey :=
   { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element
     activation := occurrence.activation, role := occurrence.role }
 
+/-- `occurrence`'s busy entries in place of those of the record under its key (`State.busyCount`), written beside the
+insert of every occurrence that begins. -/
+@[expose] def busyPut (state : State) (occurrence : Occurrence) : TreeMap ScopeOccurrenceId Nat compare :=
+  busyUnmark (busyMark state.busyCount occurrence.busy) ((state.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy)
+
 /-- The journal fact that `occurrence` started, at the moment it begins. -/
 private def recordStart (state : State) (occurrence : Occurrence) (sourceType : String) : State :=
   { state with draft := { state.draft with
@@ -408,7 +423,10 @@ def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationR
         -- activation and role; its old record and item counter go, as `State.removeOccurrence` drops them.
         let (state, id) := { state with
             occurrenceMap := state.occurrenceMap.filter fun _ other => other.id != reserved.id
-            itemOrdinals := state.itemOrdinals.erase reserved.id }.issueOccurrence request.scope reserved.element
+            itemOrdinals := state.itemOrdinals.erase reserved.id
+            busyCount := busyUnmark state.busyCount
+              ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == reserved.id).flatMap
+                Occurrence.busy) }.issueOccurrence request.scope reserved.element
         (state, { reserved with id })
     | none =>
       let inst := state.instanceOf request.scope
@@ -418,14 +436,16 @@ def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationR
         Occurrence))
   let begun : Occurrence := { occurrence with
     scope := request.scope, continuation := request.continuation, incoming := request.incoming, begun := true }
-  (recordStart { state with occurrenceMap := state.occurrenceMap.insert begun.id begun } begun sourceType, begun)
+  (recordStart { state with occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun } begun
+    sourceType, begun)
 
 /-- Start a reservation's occurrence where it stands: the journal fact only. -/
 def startReserved (state : State) (occurrence : Occurrence) (sourceType : String) : State × Occurrence :=
   if occurrence.begun then (state, occurrence)
   else
     let begun : Occurrence := { occurrence with begun := true }
-    (recordStart { state with occurrenceMap := state.occurrenceMap.insert begun.id begun } begun sourceType, begun)
+    (recordStart { state with occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun } begun
+    sourceType, begun)
 
 /-- A fresh key for an item of `occurrence` in `role`: the running unit's next issue, which the commit renames to the
 occurrence's next item ordinal (DC12). -/
@@ -435,7 +455,9 @@ def issueItem (state : State) (occurrence : OccurrenceId) (role : ItemRole) : St
 
 /-- Add `item` under its own key. -/
 def putItem (state : State) (item : OpenItem) : State :=
-  { state with openItems := state.openItems.insert item.id item }
+  { state with
+      openItems := state.openItems.insert item.id item
+      busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) }
 
 /-- An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. -/
 def openItemKey (state : State) (kind : OpenKind) (occurrence : Occurrence) : State × ItemKey :=
@@ -457,11 +479,16 @@ def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (sc
   (state.putItem item, item)
 
 def closeItem (state : State) (id : ItemKey) : State :=
-  { state with openItems := state.openItems.erase id }
+  { state with
+      openItems := state.openItems.erase id
+      busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy) }
 
 /-- Remove the items waiting for the occurrence `id`. -/
 def closeOwnItems (state : State) (id : OccurrenceId) : State :=
-  { state with openItems := state.openItems.filter fun _ item => item.id.occurrence != id }
+  { state with
+      openItems := state.openItems.filter fun _ item => item.id.occurrence != id
+      busyCount := busyUnmark state.busyCount
+        (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy) }
 
 /-- Enter a new scope occurrence of `element` inside `parent`, with the given local variables (`Variables.ofBindings`). The scope
 belongs to `occurrence`, when it has one. -/
@@ -472,7 +499,9 @@ def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId
   let (state, position) := state.issuePosition
   ({ state with
       scopeMap := state.scopeMap.insert id { id, element := some element, position, occurrence }
-      variables := state.variables.insert id (Variables.ofBindings locals) }, id)
+      variables := state.variables.insert id (Variables.ofBindings locals)
+      busyCount := busyUnmark (busyMark state.busyCount id.parent?.toList)
+        ((state.scopeMap[id]?).toList.filterMap (·.parent)) }, id)
 
 /-- The elements the scope occurrence `scope` declares: for a called root, the process-level elements of the process its
 Call bound (its `slots.instances` entry), not the Call Activity's, since a called Process behaves as a normal Process

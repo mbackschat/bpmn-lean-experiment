@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Witnesses
+public import Kernel.Laws.State.Busy
 
 /-! # Laws of the kernel state: the sample's witnesses that read `State.root` or the program
 
@@ -107,6 +108,26 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   itemRoles := by simp [ItemRoles, sample, subProcess, innerTask, outerTask]
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
+  busy := fun x => by
+    -- The root is kept busy by `Outer`'s item, `Sub`, `Outer` and its child `Sub#0`; `Sub#0` by `Inner` and its item.
+    have items : (itemList (sample kind).openItems).Perm [innerItem kind, outerItem kind] := by
+      refine (List.perm_ext_iff_of_nodup ?_ (by simp [innerItem, outerItem])).mpr fun _ =>
+        mem_ofItems (by simp [innerItem, outerItem])
+      rw [itemList_toList]
+      exact Keyed.nodup_of_map (key := OpenItem.id) (Keyed.values_nodup (keyedBy_ofItems _))
+    have scopes : (sample kind).scopes.Perm [rootScope, childScope] :=
+      (List.perm_ext_iff_of_nodup (Keyed.nodup_of_map (scopeList_nodup (scopesKeyed_ofScopes _)))
+        (by simp [rootScope, childScope, processRoot, subScope])).mpr fun _ => by simp
+    rw [busyScopes_count, (items.flatMap_right _).count_eq, (scopes.filterMap _).count_eq, occurrences_eq,
+      show (sample kind).occurrenceMap = sampleOccurrences from rfl, (sampleOccurrences_perm.flatMap_right _).count_eq]
+    simp [sample, allQueuedTokens, OpenItem.busy, Occurrence.busy, innerItem, outerItem, subProcess, innerTask, outerTask,
+      rootScope, childScope, Std.ExtTreeMap.getD_insert, keptAlive_eq, heldList_empty]
+    simp only [subScope, processRoot] at *
+    by_cases sub : ScopeOccurrenceId.ofSegments [{ element := ⟨"Sub"⟩, ordinal := 0 }] = x
+    · subst sub; simp
+    · by_cases root : ScopeOccurrenceId.ofSegments [] = x
+      · subst root; simp
+      · simp [sub, root]
 
 /-- A start fact carrying the armed reservation's key breaks `ReservationsUnstarted`. -/
 theorem early_start_rejected (kind : OpenKind) :

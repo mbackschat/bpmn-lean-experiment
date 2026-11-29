@@ -10,6 +10,8 @@
  * layer and `step`.
  */
 import {
+  busyMark,
+  busyUnmark,
   compareOccurrenceName,
   insertHeld,
   parkedEquals,
@@ -27,11 +29,16 @@ import {
   type UnitKey,
   compareUnitKey,
   orderedErase,
+  orderedGet,
 } from "../state.js";
 
 /** Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. */
 export function takeToken(state: State, unit: UnitKey): State {
-  return { ...state, queuedTokens: orderedErase(state.queuedTokens, unit, compareUnitKey) };
+  const taken = orderedGet(state.queuedTokens, unit, compareUnitKey);
+  return {
+    ...state, queuedTokens: orderedErase(state.queuedTokens, unit, compareUnitKey),
+    busyCount: busyUnmark(state.busyCount, taken === undefined ? [] : [taken.scope]),
+  };
 }
 
 /** Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. */
@@ -41,18 +48,25 @@ export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {
 
 /** Park `waiting` at its join, after the arrivals parked before it. */
 export function park(state: State, waiting: Parked): State {
-  return { ...state, slots: { ...state.slots, parked: [...state.slots.parked, waiting] } };
+  return { ...state, slots: { ...state.slots, parked: [...state.slots.parked, waiting] }, busyCount: busyMark(state.busyCount, [waiting.scope]) };
 }
 
 /** Take the arrivals `consumed` off their joins. */
 export function unpark(state: State, consumed: readonly Parked[]): State {
-  const parked = state.slots.parked.filter((waiting) => !consumed.some((entry) => parkedEquals(entry, waiting)));
-  return { ...state, slots: { ...state.slots, parked } };
+  const taken = (waiting: Parked): boolean => consumed.some((entry) => parkedEquals(entry, waiting));
+  const parked = state.slots.parked.filter((waiting) => !taken(waiting));
+  const busyCount = busyUnmark(state.busyCount, state.slots.parked.filter(taken).map((waiting) => waiting.scope));
+  return { ...state, slots: { ...state.slots, parked }, busyCount };
 }
 
 /** Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). */
 export function putHeld(state: State, occurrence: Occurrence): State {
-  return { ...state, slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope }) } };
+  const replaced = state.slots.held.filter((entry) => entry.occurrence === occurrence.id).map((entry) => entry.scope);
+  return {
+    ...state,
+    slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope }) },
+    busyCount: busyUnmark(busyMark(state.busyCount, [occurrence.scope]), replaced),
+  };
 }
 
 /** The retained compensation records replaced by `retained`, the runs kept. */

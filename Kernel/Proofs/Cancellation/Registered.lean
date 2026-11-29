@@ -587,7 +587,7 @@ theorem framing_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases 
   { phases, contract, body
     pipeline := fun b => Laws.Step.complete_keeps (contract b) (body b) (issuerOf_pipelinePhases b pipeline)
       Proofs.State.stateFacts
-    queueBatch := fun s unit grouped => Laws.State.queueBatch_issuer s unit grouped }
+    queueBatch := fun s unit grouped => by constructor <;> rw [Laws.State.queueBatch_grouped_eq] }
 
 /-- The registered hooks and `Step`'s phases keep beside `WellFormed` the counters of the state a closure starts from
 (`Laws.State.CountersFrom`, DC12) and every occurrence keyed in its scope occurrence (`Proofs.Frame.Keyed`, DC26), for

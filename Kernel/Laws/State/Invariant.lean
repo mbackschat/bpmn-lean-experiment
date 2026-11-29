@@ -633,6 +633,11 @@ element and activation, since each role numbers under its own counter (R8). -/
 def ItemRoles (s : State) : Prop :=
   ∀ item ∈ itemList s.openItems, ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.role = .element
 
+/-- The busy index counts `busyScopes` (DC21, DC29): each scope occurrence's count is its multiplicity there, zero when
+absent, so a reader may take the index for the list. Every writer of a family the list reads moves the index with it
+(`Kernel.Laws.State.Busy`). -/
+def BusyCounted (s : State) : Prop := ∀ scope, s.busyCount.getD scope 0 = s.busyScopes.count scope
+
 /-- The state invariants together: what holds of every committed state and between any two micro-steps of a closure,
 relative to the program the instance runs. -/
 structure WellFormed (program : Program) (s : State) : Prop where
@@ -658,6 +663,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   bodyRoles : BodyRoles program s
   itemRoles : ItemRoles s
   issuer : IssuerFresh s
+  busy : BusyCounted s
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
 stands (`Owned.itemOccurrences`). -/
@@ -841,7 +847,8 @@ def sample (kind : OpenKind) : State :=
     scopeOrdinals := (∅ : Std.ExtTreeMap ScopeSlot Nat compare).insert { parent := processRoot, element := ⟨"Sub"⟩ } 1
     activations := [{ processInstance := .named "p", element := ⟨"Sub"⟩, role := .element, count := 1 },
       { processInstance := .named "p", element := ⟨"Inner"⟩, role := .element, count := 1 },
-      { processInstance := .named "p", element := ⟨"Outer"⟩, role := .element, count := 1 }] }
+      { processInstance := .named "p", element := ⟨"Outer"⟩, role := .element, count := 1 }]
+    busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2 }
 
 /-- The sample's standing keys are its history. -/
 theorem sample_historic (kind : OpenKind) : Historic (sample kind) :=

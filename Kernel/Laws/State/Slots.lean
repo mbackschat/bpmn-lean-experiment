@@ -288,6 +288,11 @@ theorem mem_heldList {m : HeldMap} {h : Held} : h ∈ heldList m ↔ m[h.occurre
   · rintro ⟨⟨k, v⟩, inside, rfl⟩; exact Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
   · intro found; exact ⟨(h.occurrence, h.scope), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, rfl⟩
 
+/-- The held occurrences' scope occurrences are the map's values. -/
+theorem heldList_scopes (m : HeldMap) : (heldList m).map (·.scope) = m.toList.map (·.2) := by
+  simp only [heldList, List.map_map]
+  rfl
+
 theorem heldList_empty : heldList (∅ : HeldMap) = [] := by simp [heldList]
 
 /-- A filter by the scope occurrence filters the list view, in key order. -/
@@ -395,5 +400,10 @@ theorem mem_multiInstanceList_insert {m : MultiInstanceMap} {next run : MultiIns
     run ∈ multiInstanceList ((∅ : MultiInstanceMap).insert next.occurrence next.toRecord) ↔ run = next := by
   rw [mem_multiInstanceList_insert]
   simp
+
+/-- The scope occurrences the join and held waits keep alive (`State.busyScopes`). -/
+theorem keptAlive_eq (slots : FeatureSlots) :
+    slots.keptAlive = slots.parked.map (·.scope) ++ (heldList slots.heldMap).map (·.scope) := by
+  unfold FeatureSlots.keptAlive; rfl
 
 end Kernel.Laws.State

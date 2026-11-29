@@ -91,6 +91,7 @@ public import Kernel.Laws.Starts
 public import Kernel.Laws.State
 public import Kernel.Laws.State.Begin
 public import Kernel.Laws.State.Begins
+public import Kernel.Laws.State.Busy
 public import Kernel.Laws.State.CallDepth
 public import Kernel.Laws.State.Called
 public import Kernel.Laws.State.Chain
@@ -225,6 +226,7 @@ public import Kernel.Run.Fixture
 public import Kernel.Run.Population
 public import Kernel.Run.Wire
 public import Kernel.State
+public import Kernel.State.Busy
 public import Kernel.State.CallDepth
 public import Kernel.State.Called
 public import Kernel.State.Criteria

@@ -17,7 +17,9 @@ namespace Kernel.Laws.State
 open Kernel
 
 theorem takeToken_eq (state : State) (unit : UnitKey) :
-    state.takeToken unit = { state with queuedTokens := state.queuedTokens.erase unit } := by
+    state.takeToken unit = { state with
+      queuedTokens := state.queuedTokens.erase unit
+      busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope)) } := by
   simp only [State.takeToken]
 
 /-- Taking a token off the queue commutes with setting the issuer. -/
@@ -31,17 +33,23 @@ theorem rekindItem_eq (state : State) (id : ItemKey) (kind : OpenKind) :
   unfold State.rekindItem; rfl
 
 theorem park_eq (state : State) (waiting : Parked) :
-    state.park waiting = { state with slots := { state.slots with parked := state.slots.parked ++ [waiting] } } := by
+    state.park waiting = { state with
+      slots := { state.slots with parked := state.slots.parked ++ [waiting] }
+      busyCount := busyMark state.busyCount [waiting.scope] } := by
   unfold State.park; rfl
 
 theorem unpark_eq (state : State) (consumed : List Parked) :
     state.unpark consumed =
-      { state with slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) } } := by
+      { state with
+        slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) }
+        busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.scope)) } := by
   unfold State.unpark; rfl
 
 theorem putHeld_eq (state : State) (occurrence : Occurrence) :
     state.putHeld occurrence =
-      { state with slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope } } := by
+      { state with
+        slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
+        busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList } := by
   unfold State.putHeld; rfl
 
 theorem retain_eq (state : State) (retained : List Compensable) :
