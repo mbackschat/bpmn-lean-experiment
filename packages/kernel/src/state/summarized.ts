@@ -28,17 +28,13 @@ import {
   type State,
   type UnitKey,
   compareUnitKey,
-  orderedErase,
-  orderedGet,
+  orderedTake,
 } from "../state.js";
 
 /** Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. */
 export function takeToken(state: State, unit: UnitKey): State {
-  const taken = orderedGet(state.queuedTokens, unit, compareUnitKey);
-  return {
-    ...state, queuedTokens: orderedErase(state.queuedTokens, unit, compareUnitKey),
-    busyCount: busyUnmark(state.busyCount, taken === undefined ? [] : [taken.scope]),
-  };
+  const [queuedTokens, taken] = orderedTake(state.queuedTokens, unit, compareUnitKey);
+  return { ...state, queuedTokens, busyCount: taken === undefined ? state.busyCount : busyUnmark(state.busyCount, [taken.scope]) };
 }
 
 /** Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. */

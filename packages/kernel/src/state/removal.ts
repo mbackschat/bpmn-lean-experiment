@@ -5,8 +5,8 @@
  * layer, above `state.ts`, whose callers import it directly.
  */
 import {
-  allTokens, busyUnmark, closeOwnItems, idle, type Issue, keyOf, type OccurrenceId, occurrenceBusy, occurrenceOf, type Occurrence, openItemBusy,
-  scopeOccurrenceParent, type State, orderedFilter,
+  allTokens, busyUnmark, closeOwnItems, compareOccurrenceId, idle, keyedGet, type Issue, keyOf, type OccurrenceId, occurrenceBusy, occurrenceOf, type Occurrence,
+  type OpenItem, openItemBusy, scopeOccurrenceParent, type State, orderedFilter,
 } from "../state.js";
 import { inside, subtree } from "./tree.js";
 import { Terminal } from "./journal.js";
@@ -17,16 +17,23 @@ type PositionLe = (left: Issue, right: Issue) => boolean;
 
 /** Remove the items attached to the occurrence `host`, with the reservations they hold, listed once (`State.disarm`). */
 export function disarm(state: State, host: OccurrenceId): State {
-  const attached = new Set(state.openItems.flatMap((item) => item.attachedTo === host ? [item.id.occurrence] : []));
+  // One pass over the items finds what is attached, what stays and what the busy index loses; with nothing attached the
+  // state is unchanged, so the occurrences and counters are not filtered at all.
+  const attached = new Set<OccurrenceId>(), kept: OpenItem[] = [], closed: ScopeOccurrenceId[] = [];
+  for (const item of state.openItems) {
+    if (item.attachedTo !== host) kept.push(item);
+    else { attached.add(item.id.occurrence); closed.push(...openItemBusy(item)); }
+  }
+  if (attached.size === 0) return state;
   const dropped = new Set(state.occurrences.flatMap((occurrence) =>
     !occurrence.begun && attached.has(occurrence.id) ? [occurrence.id] : []));
   return {
     ...state,
-    openItems: state.openItems.filter((item) => item.attachedTo !== host),
+    openItems: kept,
     occurrences: state.occurrences.filter((occurrence) => occurrence.begun || !attached.has(occurrence.id)),
     itemOrdinals: state.itemOrdinals.filter(([id]) => !dropped.has(id)),
     // The occurrences dropped are unbegun, so they kept nothing busy.
-    busyCount: busyUnmark(state.busyCount, state.openItems.filter((item) => item.attachedTo === host).flatMap(openItemBusy)),
+    busyCount: busyUnmark(state.busyCount, closed),
   };
 }
 
@@ -107,13 +114,18 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
   };
 }
 
-/** Lean's `State.withoutRecord`: the occurrence record `id` and its item counter removed, what `removeOccurrence` removes first. */
+/**
+ * Lean's `State.withoutRecord`: the occurrence record `id` and its item counter removed, what `removeOccurrence` removes
+ * first. The record whose busy entry goes is found by key, since every record carries its key (KD1), rather than by a
+ * second scan of the occurrences: that scan cost the host's start 24 ms of about 2 s (K13c profile, 2026-11-29).
+ */
 export function withoutRecord(state: State, id: OccurrenceId): State {
+  const record = keyedGet(state.occurrences, id, (occurrence) => occurrence.id, compareOccurrenceId);
   return {
     ...state,
     occurrences: state.occurrences.filter((occurrence) => occurrence.id !== id),
     itemOrdinals: state.itemOrdinals.filter(([occurrence]) => occurrence !== id),
-    busyCount: busyUnmark(state.busyCount, state.occurrences.filter((occurrence) => occurrence.id === id).flatMap(occurrenceBusy)),
+    busyCount: record === null ? state.busyCount : busyUnmark(state.busyCount, occurrenceBusy(record)),
   };
 }
 

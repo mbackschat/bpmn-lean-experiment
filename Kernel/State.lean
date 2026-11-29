@@ -351,9 +351,11 @@ def busyScopes (state : State) : List ScopeOccurrenceId :=
     (state.occurrences.filter (·.begun)).map (·.scope) ++ state.scopes.filterMap (·.parent) ++ state.slots.keptAlive
 
 /-- Whether nothing remains in `scope`: no token, no open item that keeps it alive, no begun occurrence, no child
-scope occurrence and no feature slot entry. -/
-def idle (state : State) (scope : ScopeOccurrenceId) : Bool :=
-  !state.busyScopes.contains scope
+scope occurrence and no feature slot entry. It reads the busy index, which counts them: a read of the content the index
+summarizes (DC29), equal to `!state.busyScopes.contains scope` in every state the index counts
+(`Laws.State.idle_busyScopes`). -/
+@[expose] def idle (state : State) (scope : ScopeOccurrenceId) : Bool :=
+  state.busyCount.getD scope 0 == 0
 
 /-- The entries a micro-step's scans run over: tokens, occurrences, open items, scope occurrences and queued signals.
 `Step.closureWorkBound` sums it over a closure's micro-steps. -/

@@ -86,10 +86,10 @@ export {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, ItemRole, itemsInOrder, type OpenItem, type OpenItems, sameItemKey,
 };
 import {
-  keyedInsertIfNew, type OrderedMap, orderedAny, orderedEntries, orderedGet, orderedInsert, orderedSize,
+  keyedGet, keyedInsertIfNew, type OrderedMap, orderedAny, orderedEntries, orderedGet, orderedInsert, orderedPut, orderedSize,
   orderedFilter, type TreeMap, treeMapGetD, treeMapInsert,
 } from "./state/map.js";
-export { orderedFilter, type TreeMap, treeMapGetD, treeMapInsert };
+export { keyedGet, orderedFilter, type TreeMap, treeMapGetD, treeMapInsert };
 // The closure's unit keys and keyed maps reach the step through this hub, as `Kernel.State` re-exports them (guard 15).
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
@@ -103,7 +103,7 @@ export {
   type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, offersOccurrence, offerUnit, readyUnit, scopeFresh, seedUnit,
 } from "./state/issue.js";
 export {
-  type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedSize,
+  type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedSize, orderedTake,
 } from "./state/map.js";
 import {
   committed, type Failure, failed, failedWith, FailureTag, type RecordedFailure, recorded, type Result, SemanticCause, semanticFailure,
@@ -367,14 +367,14 @@ export interface State {
   readonly draft: Draft;
   /**
    * Lean's busy index (DC21, DC29): how many entries keep each scope occurrence busy, the multiplicity of each in
-   * `busyScopes`, with no entry for a count of zero. Written with the entries it counts, only by the State layer and
+   * `busyEntries`, with no entry for a count of zero. Written with the entries it counts, only by the State layer and
    * `step`; `renameState` recounts it, and the host, which never carries it, recounts it on decode (`recountBusy`).
    */
   readonly busyCount: OrderedMap<ScopeOccurrenceId, number>;
 }
 
 /**
- * The busy index of `state` counted afresh from `busyScopes`' entries: what `renameState` writes, and what the host
+ * The busy index of `state` counted afresh from `busyEntries`: what `renameState` writes, and what the host
  * restores a decoded state's index to, since the wire carries no derived index.
  */
 export function recountBusy(state: State): State {
@@ -523,16 +523,16 @@ export function allTokens(state: State): readonly Token[] {
  * by its batch index unless `grouped` gives the signal a root of its own (`finishKey`, DC30), the intents as one entry; a
  * token queued over another under its key unmarks the one it replaces from `busyCount`. */
 export function queueBatch(state: State, unit: UnitKey, grouped: (index: number) => UnitKey | null = () => null): State {
+  let { queuedTokens, busyCount } = state; // each token goes in the one descent that finds the token it replaces
+  state.batchTokens.forEach((token, index) => {
+    const [queued, replaced] = orderedPut(queuedTokens, tokenUnit(unit, index), token, compareUnitKey);
+    queuedTokens = queued;
+    if (replaced !== undefined) busyCount = busyUnmark(busyCount, [replaced.scope]);
+  });
   return {
-    ...state,
+    ...state, queuedTokens, busyCount,
     queuedSignals: state.batchSignals.reduce(
       (queued, next, index) => orderedInsert(queued, grouped(index) ?? signalUnit(unit, index), next, compareUnitKey), state.queuedSignals),
-    queuedTokens: state.batchTokens.reduce((queued, token, index) => orderedInsert(queued, tokenUnit(unit, index), token, compareUnitKey),
-      state.queuedTokens),
-    busyCount: busyUnmark(state.busyCount, state.batchTokens.flatMap((_, index) => {
-      const replaced = orderedGet(state.queuedTokens, tokenUnit(unit, index), compareUnitKey);
-      return replaced === undefined ? [] : [replaced.scope];
-    })),
     outboxes: state.batchIntents.length === 0 ? state.outboxes : orderedInsert(state.outboxes, unit, state.batchIntents, compareUnitKey),
     batchSignals: [], batchTokens: [], batchIntents: [],
   };
@@ -581,16 +581,10 @@ export function instanceRoot(state: State, scope: ScopeOccurrenceId): ScopeOccur
 }
 
 /**
- * The scope occurrences in which something remains: a queued token, an open item that keeps it alive, a begun
- * occurrence, a child scope occurrence or a feature slot entry. One pass over the state, so that `Step`'s search for an
- * idle scope occurrence stays linear in a state the closure can grow at every micro-step. The queued signals that keep a
- * scope occurrence busy are `idleScope`'s in `step.ts`, which alone builds a signal's work (DC5).
+ * Lean's `busyScopes`, one entry per thing that keeps a scope occurrence busy: a queued token, an open item that keeps it
+ * alive, a begun occurrence, a child scope occurrence or a feature slot entry, which `busyCount` counts. The queued
+ * signals that keep a scope occurrence busy are `idleScope`'s in `step.ts`, which alone builds a signal's work (DC5).
  */
-export function busyScopes(state: State): ReadonlySet<ScopeOccurrenceId> {
-  return new Set<ScopeOccurrenceId>(busyEntries(state));
-}
-
-/** Lean's `busyScopes` as the list it is, one entry per thing that keeps a scope occurrence busy (`busyCount`). */
 function busyEntries(state: State): ScopeOccurrenceId[] {
   return [
     ...allTokens(state).map((token) => token.scope),
@@ -601,9 +595,12 @@ function busyEntries(state: State): ScopeOccurrenceId[] {
   ];
 }
 
-/** Whether nothing remains in `scope` (`busyScopes`). */
+/**
+ * Whether nothing remains in `scope`, read from the busy index as the content it summarizes (DC29): Lean's `idle`, equal
+ * to the absence of `scope` from `busyEntries` wherever the index counts them (`Laws.State.idle_busyScopes`).
+ */
 export function idle(state: State, scope: ScopeOccurrenceId): boolean {
-  return !busyScopes(state).has(scope);
+  return (orderedGet(state.busyCount, scope, compareScopeOccurrenceId) ?? 0) === 0;
 }
 
 /**
@@ -733,8 +730,8 @@ export function beginOccurrence(
  * insert of every occurrence that begins.
  */
 function busyPut(state: State, occurrence: Occurrence): OrderedMap<ScopeOccurrenceId, number> {
-  const replaced = state.occurrences.filter((other) => other.id === occurrence.id).flatMap(occurrenceBusy);
-  return busyUnmark(busyMark(state.busyCount, occurrenceBusy(occurrence)), replaced);
+  const replaced = keyedGet(state.occurrences, occurrence.id, (other) => other.id, compareOccurrenceId);
+  return busyUnmark(busyMark(state.busyCount, occurrenceBusy(occurrence)), replaced === null ? [] : occurrenceBusy(replaced));
 }
 
 /** Start a reservation's occurrence where it stands: the journal fact only. */
@@ -794,8 +791,9 @@ export function closeItem(state: State, id: ItemKey): State {
 
 /** Remove the items waiting for the occurrence `id`. */
 export function closeOwnItems(state: State, id: OccurrenceId): State {
-  const closed = state.openItems.filter((item) => item.id.occurrence === id).flatMap(openItemBusy);
-  return { ...state, openItems: state.openItems.filter((item) => item.id.occurrence !== id), busyCount: busyUnmark(state.busyCount, closed) };
+  const kept: OpenItem[] = [], closed: ScopeOccurrenceId[] = []; // one pass, so the index costs no second scan
+  for (const item of state.openItems) if (item.id.occurrence === id) closed.push(...openItemBusy(item)); else kept.push(item);
+  return { ...state, openItems: kept, busyCount: busyUnmark(state.busyCount, closed) };
 }
 
 /**

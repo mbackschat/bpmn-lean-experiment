@@ -310,13 +310,12 @@ def leastPosition (le : Issue → Issue → Bool) (scopes : List ScopeOccurrence
   (scopes.mergeSort fun a b => le a.position b.position).head?
 
 /-- The idle scope occurrence other than the root of least order position (`Ctx.positionLe`, DC25), which the closure
-completes through its owner: no queued work names it or a scope occurrence inside it (DC5). The busy scope occurrences
-are computed once per search (`State.busyScopes`). -/
+completes through its owner: no queued work names it or a scope occurrence inside it (DC5). Idleness is the busy
+index's (`State.idle`). -/
 def idleScope? (hooks : Hooks) (ctx : Ctx) (state : State) : Option ScopeOccurrence :=
   if !state.scopes.any (·.id != State.root) then none
   else
-    let busy := state.busyScopes
-    leastPosition ctx.positionLe (state.scopes.filter fun scope => scope.id != State.root && !busy.contains scope.id &&
+    leastPosition ctx.positionLe (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
       !activityLocal ctx state scope && !signalsHold hooks ctx state scope.id)
 
 /-- The token the closure moves next, and the rest: the oldest under `BranchSchedule.orderInvariant`, whose admitted

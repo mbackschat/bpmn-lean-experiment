@@ -118,6 +118,18 @@ export function orderedInsert<K, V>(map: OrderedMap<K, V>, key: K, value: V, cmp
     : balanced(map.key, map.value, map.left, orderedInsert(map.right, key, value, cmp));
 }
 
+/**
+ * `orderedInsert` and the value it replaced under `key`, `undefined` when there was none, in one descent: the busy index's
+ * writers unmark what an insert replaces (`queueBatch`), which a separate `orderedGet` would search for again.
+ */
+export function orderedPut<K, V>(map: OrderedMap<K, V>, key: K, value: V, cmp: (left: K, right: K) => number): readonly [OrderedNode<K, V>, V | undefined] {
+  if (map === null) return [orderedNode(key, value, null, null), undefined];
+  const order = cmp(key, map.key);
+  if (order === 0) return [orderedNode(key, value, map.left, map.right), map.value];
+  const [below, replaced] = orderedPut(order < 0 ? map.left : map.right, key, value, cmp);
+  return [order < 0 ? balanced(map.key, map.value, below, map.right) : balanced(map.key, map.value, map.left, below), replaced];
+}
+
 /** Lean's `TreeMap.get?`: the value under `key`, `undefined` when there is none. */
 export function orderedGet<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K, right: K) => number): V | undefined {
   for (let at = map; at !== null;) {
@@ -154,6 +166,19 @@ export function orderedErase<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K,
   if (map.right === null) return map.left;
   const [least, rest] = withoutLeast(map.right);
   return balanced(least.key, least.value, map.left, rest);
+}
+
+/** `orderedErase` and the value it removed, `undefined` when there was none, in one descent (`takeToken`). */
+export function orderedTake<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K, right: K) => number): readonly [OrderedMap<K, V>, V | undefined] {
+  if (map === null) return [null, undefined];
+  const order = cmp(key, map.key);
+  if (order !== 0) {
+    const [below, taken] = orderedTake(order < 0 ? map.left : map.right, key, cmp);
+    return [order < 0 ? balanced(map.key, map.value, below, map.right) : balanced(map.key, map.value, map.left, below), taken];
+  }
+  if (map.right === null) return [map.left, map.value];
+  const [least, rest] = withoutLeast(map.right);
+  return [balanced(least.key, least.value, map.left, rest), map.value];
 }
 
 /** Lean's `TreeMap.any`: whether some entry satisfies `test`, whatever the order. */

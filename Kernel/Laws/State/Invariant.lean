@@ -638,6 +638,14 @@ absent, so a reader may take the index for the list. Every writer of a family th
 (`Kernel.Laws.State.Busy`). -/
 def BusyCounted (s : State) : Prop := ∀ scope, s.busyCount.getD scope 0 = s.busyScopes.count scope
 
+/-- `State.idle` reads the index as the content it summarizes (DC29): where the index counts the busy list, idleness is
+the absence from it. -/
+theorem idle_busyScopes {s : State} (counted : BusyCounted s) (scope : ScopeOccurrenceId) :
+    s.idle scope = !s.busyScopes.contains scope := by
+  unfold State.idle
+  rw [counted scope]
+  cases member : s.busyScopes.contains scope <;> simp_all [List.count_eq_zero]
+
 /-- The state invariants together: what holds of every committed state and between any two micro-steps of a closure,
 relative to the program the instance runs. -/
 structure WellFormed (program : Program) (s : State) : Prop where

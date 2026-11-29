@@ -29,7 +29,7 @@ import {
 import {
   ActivationRole, CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
   InstanceStatus, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
-  busyScopes, closeOwnItems, queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
+  closeOwnItems, queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input,
   type InstanceFailure, type Issue, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
@@ -402,12 +402,12 @@ function signalsHold(hooks: Hooks, ctx: Ctx, state: State, scope: ScopeOccurrenc
 
 /**
  * The idle scope occurrence other than the root of least order position (`ctxPositionLe`, DC25), which the closure
- * completes through its owner: no queued work names it or a scope occurrence inside it (DC5).
+ * completes through its owner: no queued work names it or a scope occurrence inside it (DC5). Idleness is the busy
+ * index's (`idle`).
  */
 function idleScope(hooks: Hooks, ctx: Ctx, state: State): ScopeOccurrence | undefined {
   if (!state.scopes.some((scope) => scope.id !== root)) return undefined;
-  const busy = busyScopes(state);
-  return leastPosition(ctxPositionLe(ctx, state), state.scopes.filter((scope) => scope.id !== root && !busy.has(scope.id) &&
+  return leastPosition(ctxPositionLe(ctx, state), state.scopes.filter((scope) => scope.id !== root && idle(state, scope.id) &&
     !activityLocal(ctx, state, scope) && !signalsHold(hooks, ctx, state, scope.id)));
 }
 

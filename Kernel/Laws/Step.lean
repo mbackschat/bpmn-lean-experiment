@@ -724,14 +724,17 @@ theorem idleScope_mem {hooks : Hooks} {ctx : Ctx} {state : State} {scope : Scope
   · exact (List.mem_filter.mp (leastPosition_mem idle)).1
 
 /-- The idle scope occurrence the closure completes has no child scope occurrence, since a parent is busy
-(`StateFacts.parentBusy`): a nested Call's root keeps the scope occurrence it lies in from completing. -/
+(`StateFacts.parentBusy`) in every state the busy index counts (`Laws.State.idle_busyScopes`): a nested Call's root
+keeps the scope occurrence it lies in from completing. -/
 theorem idleScope?_childless (facts : StateFacts) {hooks : Hooks} {ctx : Ctx} {state : State} {scope : ScopeOccurrence}
-    (idle : idleScope? hooks ctx state = some scope) : ∀ child ∈ state.scopes, child.parent ≠ some scope.id := by
+    (counted : Laws.State.BusyCounted state) (idle : idleScope? hooks ctx state = some scope) :
+    ∀ child ∈ state.scopes, child.parent ≠ some scope.id := by
   intro child member linked
   unfold idleScope? at idle
   split at idle
   · simp at idle
   · have chosen := (List.mem_filter.mp (leastPosition_mem idle)).2
+    rw [Laws.State.idle_busyScopes counted] at chosen
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at chosen
     have busy := facts.parentBusy state child member scope.id linked
     simp [busy] at chosen

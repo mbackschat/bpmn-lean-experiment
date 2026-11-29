@@ -118,9 +118,10 @@ def OutputsAtDeclaringOccurrence (hooks : Hooks) : Prop :=
     Laws.Data.WritesItem scope element name value target state after
 
 /-- PC-SCOPE-05 (`CALLN-NEST-01`): a scope occurrence with a live child, a nested Call's root among them, is never the
-idle scope occurrence the closure completes (`Laws.Scopes.Idle`). -/
+idle scope occurrence the closure completes (`Laws.Scopes.Idle`), in every state whose busy index counts it, as every
+well-formed state's does (`Laws.State.WellFormed.busy`). -/
 def NestedCallKeepsRootBusy : Prop :=
-  ∀ (hooks : Hooks) (ctx : Ctx) (state : State) (scope child : ScopeOccurrence),
+  ∀ (hooks : Hooks) (ctx : Ctx) (state : State) (scope child : ScopeOccurrence), Laws.State.BusyCounted state →
     Step.idleScope? hooks ctx state = some scope → child ∈ state.scopes → child.parent ≠ some scope.id
 
 /-! ## Proofs
@@ -243,6 +244,6 @@ theorem outputsAtDeclaringOccurrence {hooks : Hooks} (data : hooks.writeOutputs 
   exact fun _ => setVariable_writes state target name value
 
 theorem nestedCallKeepsRootBusy (facts : Laws.Step.StateFacts) : NestedCallKeepsRootBusy :=
-  fun _ _ _ _ child idle member => Laws.Step.idleScope?_childless facts idle child member
+  fun _ _ _ _ child counted idle member => Laws.Step.idleScope?_childless facts counted idle child member
 
 end Kernel.Proofs.Former
