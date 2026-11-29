@@ -356,6 +356,19 @@ theorem newlyReady_fresh {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeOc
     rw [List.mem_filter] at waitedIn
     exact free waited (List.mem_append_left _ waitedIn.1) waitedIn.2
 
+/-- `newlyReady` marks only the joins of pending records that no record the run holds blocks (#196 L1). -/
+theorem newlyReady_unblocked {ctx : Ctx} {run : CompensationRun} {completion : Nat}
+    (inside : completion ∈ Feature.Compensation.newlyReady ctx run) :
+    ∃ record ∈ run.pending, record.completion = completion ∧
+      (run.pending ++ run.running.map (·.2)).any (Feature.Compensation.precedes ctx record ·) = false := by
+  unfold Feature.Compensation.newlyReady at inside
+  split at inside
+  · cases inside
+  · obtain ⟨record, member, rfl⟩ := List.mem_map.mp inside
+    obtain ⟨pending, free⟩ := List.mem_filter.mp member
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at free
+    exact ⟨record, pending, rfl, free.2⟩
+
 theorem unhold_eq (context : ScopeOccurrenceId) (owner : CompensationRun) (state : State) :
     Feature.Compensation.unhold context owner state = state.unholdRun owner.key context := by
   unfold Feature.Compensation.unhold

@@ -105,13 +105,13 @@ theorem orderJournal_groupsStanding (standing : GroupsStanding state)
   rw [scopeIds, ← standingKeys, compact_scopes ran]
   exact List.mem_map_of_mem stands
 
-/-- **`Formed` across the commit** (`formed_stepAlongside`'s `runOrder`, all ten fields). `blind` says `precedes` reads
+/-- **`Formed` across the commit** (`formed_stepAlongside`'s `runOrder`, every field). `blind` says `precedes` reads
 no record's scope occurrence or occurrence key, which `Laws.Compensation.Precedes` meets, reading only subjects and completion numbers;
 `Formed.groupsStanding` keeps two runs of one trigger apart across the renaming. -/
 theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (formed : WellFormed program state)
     (counted : CountersFrom start state)
     (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
-    (blind : ∀ record other (x y : ScopeOccurrenceId) (rekey : OccurrenceKey → OccurrenceKey), precedes record other →
+    (blind : ∀ record other (x y : ScopeOccurrenceId) (rekey : OccurrenceKey → OccurrenceKey), precedes record other ↔
       precedes
         { record with scope := x, occurrence := rekey record.occurrence
                       children := record.children.map fun child => { child with occurrence := rekey child.occurrence } }
@@ -181,7 +181,7 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
   have slotsNamed : ∀ (issue : Issue) (slot : ActivationSlot), (ordered log state).issued[issue]? = some (.activation slot) →
       NameTabled (ordered log state) slot.processInstance := fun issue slot inside =>
     NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)
-  refine ⟨?claims, ?retained, ?unfinished, ?completions, ?issued, ?settled, ?keyed, ?runsIssued, ?triggers, ?ungrouped,
+  refine ⟨?claims, ?retained, ?unfinished, ?completions, ?issued, ?settled, ?readied, ?keyed, ?runsIssued, ?triggers, ?ungrouped,
     orderJournal_groupsStanding held.groupsStanding made⟩
   case claims =>
     intro run' member record' inside retained
@@ -226,7 +226,23 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
       · obtain ⟨pair, pairIn, rfl⟩ := List.mem_map.mp inRunning
         exact List.mem_append_right _ (List.mem_map.mpr ⟨_, List.mem_map_of_mem pairIn, rfl⟩)
     · rw [renameCompensable_eq, renameCompensable_eq]
-      exact blind _ _ _ _ _ precede
+      exact (blind _ _ _ _ _).mp precede
+  case readied =>
+    intro run' member completion readiedIn
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+    obtain ⟨x, xIn, named, free⟩ := held.readied run runIn completion (by simpa [renameCompensable_eq] using readiedIn)
+    refine ⟨renameCompensable (commitRenaming schedule start log (ordered log state)) x, List.mem_map_of_mem xIn,
+      by simpa [renameCompensable_eq] using named, fun other otherIn precede => ?_⟩
+    obtain ⟨y, yIn, rfl⟩ : ∃ y ∈ run.pending ++ run.running.map (·.2),
+        renameCompensable (commitRenaming schedule start log (ordered log state)) y = other := by
+      rcases List.mem_append.mp otherIn with inPending | inRunning
+      · obtain ⟨y, yIn, renamed⟩ := List.mem_map.mp inPending
+        exact ⟨y, List.mem_append_left _ yIn, renamed⟩
+      · obtain ⟨pair, pairIn, renamed⟩ := List.mem_map.mp inRunning
+        obtain ⟨pair', pairIn', rfl⟩ := List.mem_map.mp pairIn
+        exact ⟨pair'.2, List.mem_append_right _ (List.mem_map_of_mem pairIn'), renamed⟩
+    rw [renameCompensable_eq, renameCompensable_eq] at precede
+    exact free y yIn ((blind _ _ _ _ _).mpr precede)
   case keyed => exact runsKeyed _
   case runsIssued =>
     intro run' member

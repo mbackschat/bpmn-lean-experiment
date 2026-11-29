@@ -249,6 +249,15 @@ theorem tame_opened {s : State} (tame : Tame s) {others : List Compensable} {run
     · exact tame.groupsStanding other old grouped
     · rw [free] at grouped; cases grouped
 
+/-- A new run with no join readied keeps every run's readied joins unblocked. -/
+theorem readied_opened {precedes : Compensable → Compensable → Prop} {s : State} {others : List Compensable}
+    {run : CompensationRun} (readied : RunsReadied precedes s) (none : run.readied = []) :
+    RunsReadied precedes (opened s others run) := fun other inside => by
+  simp only [opened, stored] at inside
+  rcases Laws.State.mem_put_or inside with old | rfl
+  · exact readied other old
+  · exact fun _ member => by rw [none] at member; cases member
+
 /-- Taking `taken` out of retention into a new run holding them pending and nothing running holds the same completion
 numbers. -/
 theorem count_opened {s : State} {taken others : List Compensable} (perm : (taken ++ others).Perm s.slots.compensation.retained)

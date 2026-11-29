@@ -345,7 +345,8 @@ def ready (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (or
       | none => .error (.semanticFailure .invariant "compensation-join-missing")
       | some record =>
         if !owner.readied.contains completion then .error (.semanticFailure .invariant "compensation-join-unreadied")
-        -- No handler joins a run once it began, so a readied join stays unblocked; the order law rests on this check.
+        -- No handler joins a run once it began, so a readied join stays unblocked, which
+        -- `Proofs.Compensation.readied_join_unblocked` proves of a registered state; the order law rests on this check.
         else if (owner.pending ++ owner.running.map (·.2)).any (precedes ctx record ·) then
           .error (.semanticFailure .invariant "compensation-join-blocked")
         else do

@@ -71,10 +71,29 @@ theorem count_completions (n : Nat) (compensation : Compensations) :
 
 /-! ## What the states inside a hook keep -/
 
-/-- A run in progress that the lane relation accepts: it holds a handler pending or running and none of its pending
-handlers may start. -/
+/-- A run in progress that the lane relation accepts: it holds a handler pending or running, none of its pending
+handlers may start and its readied joins are unblocked. -/
 def Good (precedes : Compensable → Compensable → Prop) (run : CompensationRun) : Prop :=
-  (run.pending ≠ [] ∨ run.running ≠ []) ∧ ∀ record, ¬ Ready precedes run record
+  (run.pending ≠ [] ∨ run.running ≠ []) ∧ (∀ record, ¬ Ready precedes run record) ∧ ReadiedUnblocked precedes run
+
+/-- A run that readies no join but `run`'s, keeps each pending record of a join it readies, and holds only records
+`run` holds keeps `run`'s readied joins unblocked. -/
+theorem ReadiedUnblocked.of_kept {precedes : Compensable → Compensable → Prop} {run after : CompensationRun}
+    (unblocked : ReadiedUnblocked precedes run) (readied : ∀ completion ∈ after.readied, completion ∈ run.readied)
+    (kept : ∀ record ∈ run.pending, record.completion ∈ after.readied → record ∈ after.pending)
+    (held : ∀ record ∈ after.pending ++ after.running.map (·.2), record ∈ run.pending ++ run.running.map (·.2)) :
+    ReadiedUnblocked precedes after := fun completion inside => by
+  obtain ⟨record, pending, named, free⟩ := unblocked completion (readied completion inside)
+  exact ⟨record, kept record pending (named ▸ inside), named, fun other member => free other (held other member)⟩
+
+/-- A state whose runs are `s`'s or in good standing keeps `s`'s readied joins unblocked. -/
+theorem RunsReadied.of_runs {precedes : Compensable → Compensable → Prop} {s t : State}
+    (readied : RunsReadied precedes s)
+    (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs ∨ Good precedes run) :
+    RunsReadied precedes t := fun run inside => by
+  rcases runs run inside with old | good
+  · exact readied run old
+  · exact good.2.2
 
 /-- Every standing scope occurrence's parent stands: what `WellFormed` roots, read off the keys. -/
 def ParentsStand (s : State) : Prop :=
@@ -533,7 +552,19 @@ structure Trims (f : CompensationRun → CompensationRun) : Prop where
   sameTrigger : ∀ run, (f run).trigger = run.trigger
   sameResume : ∀ run, (f run).resume = run.resume
   samePending : ∀ run, (f run).pending = run.pending
+  sameReadied : ∀ run, (f run).readied = run.readied
   shrinks : ∀ run, (f run).running.Sublist run.running
+
+/-- A trim keeps a run's readied joins unblocked: it holds fewer records. -/
+theorem Trims.readied {f : CompensationRun → CompensationRun} (trims : Trims f)
+    {precedes : Compensable → Compensable → Prop} {run : CompensationRun} (unblocked : ReadiedUnblocked precedes run) :
+    ReadiedUnblocked precedes (f run) :=
+  unblocked.of_kept (fun _ inside => by rw [← trims.sameReadied run]; exact inside)
+    (fun _ inside _ => by rw [trims.samePending run]; exact inside) fun other member => by
+      rw [trims.samePending] at member
+      rcases List.mem_append.mp member with pending | running
+      · exact List.mem_append_left _ pending
+      · exact List.mem_append_right _ (((trims.shrinks run).map _).subset running)
 
 /-- `s` with its runs mapped by `f` and its running-context index `holders`: what a deferred readiness advances from
 (`Compensation.ready`). No law here reads the index, so each holds whatever index the map's writer keeps. -/
@@ -745,6 +776,30 @@ theorem completion_mem {record : Compensable} {records : List Compensable} (memb
     record.completion ∈ completionsIn records :=
   List.mem_flatMap.mpr ⟨record, member, by rw [completionsOf_eq]; exact List.mem_cons_self ..⟩
 
+/-- A record list's own completion numbers are a sublist of all it holds. -/
+theorem map_completion_sublist : ∀ records : List Compensable,
+    (records.map (·.completion)).Sublist (completionsIn records)
+  | [] => .slnil
+  | record :: rest => by
+    have tail := map_completion_sublist rest
+    unfold completionsIn at tail ⊢
+    rw [List.flatMap_cons, completionsOf_eq, List.map_cons, List.cons_append]
+    exact (tail.trans (List.sublist_append_right _ _)).cons_cons _
+
+private theorem sublist_flatMap {α β : Type} {f : α → List β} : ∀ {l : List α} {a : α}, a ∈ l → (f a).Sublist (l.flatMap f)
+  | b :: l, a, member => by
+    rw [List.flatMap_cons]
+    rcases List.mem_cons.mp member with rfl | member
+    · exact List.sublist_append_left _ _
+    · exact (sublist_flatMap member).trans (List.sublist_append_right _ _)
+
+/-- The pending records of a run hold their completion numbers apart, so no two share one. -/
+theorem pending_apart {compensation : Compensations} (apart : CompletionsApart compensation) {run : CompensationRun}
+    (member : run ∈ compensation.runs) : (run.pending.map (·.completion)).Nodup :=
+  List.Nodup.sublist ((map_completion_sublist run.pending).trans ((List.sublist_append_left _ _).trans
+    ((sublist_flatMap (f := fun run => completionsIn run.pending ++ run.running.map (·.2.completion)) member).trans
+      (List.sublist_append_right _ _)))) apart
+
 /-- Completion numbers held apart keep every claimed record out of retention. -/
 theorem claims_of_apart {compensation : Compensations} (apart : CompletionsApart compensation) :
     ClaimsApart compensation := by
@@ -774,13 +829,13 @@ theorem formed_of {precedes : Compensable → Compensable → Prop} {s t : State
     (numbers : CompletionsApart t.slots.compensation ∧ CompletionsIssued t)
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs ∨ Good precedes run)
     (triggers : TriggersApart t ∧ QueuedUngrouped t) (groups : GroupsStanding t) : Formed precedes t := by
-  refine ⟨claims_of_apart numbers.1, retained, fun run inside => ?_, numbers.1, numbers.2, fun run inside => ?_, keyed,
-    issued, triggers.1, triggers.2, groups⟩
+  refine ⟨claims_of_apart numbers.1, retained, fun run inside => ?_, numbers.1, numbers.2, fun run inside => ?_,
+    formed.readied.of_runs runs, keyed, issued, triggers.1, triggers.2, groups⟩
   · rcases runs run inside with old | good
     · exact formed.unfinished run old
     · exact good.1
   · rcases runs run inside with old | good
     · exact formed.settled run old
-    · exact good.2
+    · exact good.2.1
 
 end Kernel.Proofs.Compensation

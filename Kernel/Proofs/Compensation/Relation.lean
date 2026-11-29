@@ -68,6 +68,17 @@ def RunsKeyed (s : State) : Prop :=
 
 theorem runsKeyed (s : State) : RunsKeyed s := Laws.State.runList_keyed _
 
+/-- Each readied join of `run` is one of its pending records that no record it holds pending or running blocks (#196
+L1): `Compensation.newlyReady` marks a join only while none blocks it, an advance starts no readied record, and a run
+holds only fewer records after it began, so `Compensation.ready` finds the join it begins unblocked. -/
+def ReadiedUnblocked (precedes : Compensable → Compensable → Prop) (run : CompensationRun) : Prop :=
+  ∀ completion ∈ run.readied, ∃ record ∈ run.pending, record.completion = completion ∧
+    ∀ other ∈ run.pending ++ run.running.map (·.2), ¬ precedes record other
+
+/-- Every run's readied joins are unblocked (`ReadiedUnblocked`). -/
+def RunsReadied (precedes : Compensable → Compensable → Prop) (s : State) : Prop :=
+  ∀ run ∈ s.slots.compensation.runs, ReadiedUnblocked precedes run
+
 /-- Every run's scope occurrence was issued, so a context entered later is no run's and a group's nested run takes a
 key no run has. -/
 def RunsIssued (s : State) : Prop :=
@@ -138,14 +149,15 @@ def QueuedUngrouped (s : State) : Prop :=
 
 /-- The lane relation: no record is claimed twice (`ClaimsApart`), every retained record lies in a present scope
 occurrence and no finished run is left, the P0 slot invariant, and its inductive strengthening, which the kernel keeps
-by construction (root decision D2, 2026-11-15): completion numbers apart and issued, runs settled under `precedes` and
-keyed apart in issued scope occurrences, the held triggers apart and no queued compensation resuming a group (root
+by construction (root decision D2, 2026-11-15): completion numbers apart and issued, runs settled under `precedes`, their readied joins unblocked
+(#196 L1) and keyed apart in issued scope occurrences, the held triggers apart and no queued compensation resuming a group (root
 decision on the P5 hook proofs' stop, 2026-11-15). It is a lane premise beside
 `WellFormed`, not a clause of it, since feature slot entries are each feature's own laws; the lane proves it kept, as P2
 does `WellFormed`: by a committed input, at a start (`CompensationsFormedAtStart`) and in every instance of a population
 run (`CompensationsFormedInPopulation`). Without `CompletionsApart` a completion that moves a record outward would make
 two claimed records equal; without `RunsSettled` and `RunsKeyed` a run no hook touches could hold a ready handler, and a
-second run of one key would be advanced in its place, and without `RunsIssued` a group's context, entered afresh, could
+second run of one key would be advanced in its place, without `RunsReadied` a readiness unit could find its join
+blocked, and without `RunsIssued` a group's context, entered afresh, could
 be a run's scope occurrence, whose run its nested run's advance then finds; without `TriggersApart` and
 `QueuedUngrouped` a compensation could take a key a run holds, whose advance then finds the old run and loses the new
 one, or end by releasing a context. -/
@@ -156,6 +168,7 @@ structure Formed (precedes : Compensable → Compensable → Prop) (s : State) :
   completions : CompletionsApart s.slots.compensation
   issued : CompletionsIssued s
   settled : RunsSettled precedes s
+  readied : RunsReadied precedes s
   keyed : RunsKeyed s
   runsIssued : RunsIssued s
   triggers : TriggersApart s
@@ -205,6 +218,13 @@ theorem unissued_completion_rejected :
 /-- A run whose pending record may start breaks `RunsSettled`. -/
 theorem ready_pending_rejected : ¬ RunsSettled (fun _ _ => False) (holdingState { runMap := (∅ : RunMap).put pendingRun } []) := fun settled =>
   settled pendingRun (by simp [holdingState]) recordA ⟨by simp [pendingRun], by simp [pendingRun], fun _ _ none => none⟩
+
+/-- A run with a readied join that a pending record blocks breaks `RunsReadied`. -/
+theorem blocked_join_rejected :
+    ¬ RunsReadied (fun _ _ => True) (holdingState { runMap := (∅ : RunMap).put { pendingRun with readied := [1] } } []) :=
+  fun readied => by
+    obtain ⟨record, inside, -, free⟩ := readied { pendingRun with readied := [1] } (by simp [holdingState]) 1 (by simp)
+    exact free record (List.mem_append_left _ inside) trivial
 
 /-- A run in a scope occurrence not yet issued breaks `RunsIssued`. -/
 theorem unissued_run_rejected : ¬ RunsIssued (holdingState { runMap := (∅ : RunMap).put { pendingRun with scope := unissuedScope } } []) :=

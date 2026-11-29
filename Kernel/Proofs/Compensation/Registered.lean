@@ -38,7 +38,7 @@ theorem released_formed (hooks : Hooks) {ctx : Ctx} {context : ScopeOccurrenceId
     Formed (DependsIn hooks footprintReads footprintWrites ctx.program) t := by
   obtain ⟨less, _, rfl, _⟩ := Laws.Compensation.release_spec ran
   have post := (runs_form (precedes_dependsIn hooks ctx) (less + 1)).2.1 _ _ _
-    (tame_of before formed.retained formed.keyed formed.runsIssued formed.groupsStanding) stands ran
+    (tame_of before formed.retained formed.keyed formed.runsIssued formed.groupsStanding) formed.readied stands ran
   exact formed_of formed post.tame.retained post.tame.keyed post.tame.runsIssued
     (apart_of_counts post.counted formed.completions formed.issued post.moves.issued) post.runs
     (triggers_moved before (.refl s) after post.moves formed.triggers formed.ungrouped) post.tame.groupsStanding
@@ -81,7 +81,7 @@ theorem ready_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId} {tr
   · obtain ⟨context, _, _, advanced⟩ := ended
     obtain ⟨rfl, rfl⟩ := (Laws.Compensation.isRun_iff scope trigger owner).1 (List.find?_some found)
     rw [Laws.Compensation.unhold_eq, unholdRun_stored, unhold_mapped] at advanced
-    have post := mapped_formed (u := s) ((runs_form (precedes_dependsIn hooks ctx) _).1) tame (.refl s)
+    have post := mapped_formed (u := s) ((runs_form (precedes_dependsIn hooks ctx) _).1) tame formed.readied (.refl s)
       (fun _ => Nat.le_refl _) (.refl _) (List.mem_map.mpr stands) advanced
     exact formed_of formed post.tame.retained post.tame.keyed post.tame.runsIssued
       (apart_of_counts post.counted formed.completions formed.issued post.moves.issued) post.runs
@@ -229,7 +229,8 @@ theorem compensate_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
   have opening := tame_opened (others := others) (run := { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken })
     (tame_of before formed.retained formed.keyed formed.runsIssued formed.groupsStanding)
     (fun record inside => perm.subset (List.mem_append_right _ inside)) fresh.1 below rfl fresh.2
-  have post := (runs_form (precedes_dependsIn hooks ctx) (less + 1)).1 _ _ _ _ opening (List.mem_map.mpr stands) advanced
+  have post := (runs_form (precedes_dependsIn hooks ctx) (less + 1)).1 _ _ _ _ opening
+    (readied_opened formed.readied rfl) (List.mem_map.mpr stands) advanced
   have triggers := triggers_opened (others := others) (run := { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken })
     queueRelation.triggers queueRelation.ungrouped found shape rfl fresh.2 fresh.1
   refine formed_of formed post.tame.retained post.tame.keyed post.tame.runsIssued
@@ -402,7 +403,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
   rw [Laws.Compensation.marked_eq, Laws.Compensation.newlyReady_fresh distinct] at law afterEq
   simp only [List.foldl_nil, List.append_nil] at law afterEq
   subst afterEq
-  have post := chain_formed (runs_form (precedes_depends ctx) less).2.2 chain tame stands
+  have post := chain_formed (runs_form (precedes_depends ctx) less).2.2 chain tame (readied_opened formed.readied rfl) stands
     ⟨_, Laws.State.mem_put_new _ _, rfl⟩
   rw [storeRun_stored]
   exact .inr ⟨started, begun, _, advances_of (precedes_depends ctx) law, rfl, rfl, post, rfl⟩
@@ -519,8 +520,8 @@ theorem handlerCompleted_inOrder {ctx : Ctx} {occurrence : Occurrence}
   obtain ⟨less, _, fuel, _⟩ := Laws.Compensation.release_spec released
   rw [fuel] at released
   have post := (runs_form (precedes_depends ctx) (less + 1)).2.1 _ _ _
-    (tame_of before formed.retained formed.keyed formed.runsIssued formed.groupsStanding) (List.mem_map.mpr stands)
-    released
+    (tame_of before formed.retained formed.keyed formed.runsIssued formed.groupsStanding) formed.readied
+    (List.mem_map.mpr stands) released
   exact released_inOrder formed post member inside sameTrigger sameScope
 
 theorem ready_inOrder {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
@@ -540,7 +541,7 @@ theorem ready_inOrder {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
   · obtain ⟨context, _, _, advanced⟩ := ended
     obtain ⟨rfl, rfl⟩ := (Laws.Compensation.isRun_iff scope trigger owner).1 (List.find?_some found)
     rw [Laws.Compensation.unhold_eq, unholdRun_stored, unhold_mapped] at advanced
-    have post := mapped_formed (u := state) ((runs_form (precedes_depends ctx) _).1) tame (.refl state)
+    have post := mapped_formed (u := state) ((runs_form (precedes_depends ctx) _).1) tame formed.readied (.refl state)
       (fun _ => Nat.le_refl _) (.refl _) (List.mem_map.mpr stands) advanced
     exact released_inOrder formed post member inside sameTrigger sameScope
   · obtain ⟨_, _, begun, rfl⟩ := begins
@@ -693,6 +694,34 @@ theorem registered_handlerFailure : HandlerFailure Registry.hooks :=
 def RegisteredFormed (program : Program) (s : State) : Prop :=
   WellFormed program s ∧ Formed (DependsIn Registry.hooks footprintReads footprintWrites program) s
 
+/-- From a registered state a readiness unit never finds its readied join blocked (#196 L1): the join's record is the
+one pending record of its completion number (`CompletionsApart`), which no record the run holds blocks (`RunsReadied`),
+so `Compensation.ready`'s `compensation-join-blocked` check, kept as the executable guard, never fires. -/
+theorem readied_join_unblocked {program : Program} {s : State} (holds : RegisteredFormed program s) {ctx : Ctx}
+    (same : ctx.program = program) {owner : CompensationRun} (member : owner ∈ s.slots.compensation.runs)
+    {completion : Nat} {record : Compensable} (readied : completion ∈ owner.readied)
+    (found : owner.pending.find? (·.completion == completion) = some record) :
+    (owner.pending ++ owner.running.map (·.2)).any (Feature.Compensation.precedes ctx record ·) = false := by
+  subst same
+  obtain ⟨witness, pending, named, free⟩ := holds.2.readied owner member completion readied
+  have recordNamed : record.completion = completion := by simpa using List.find?_some found
+  have one : record = witness := Laws.Compensation.same_of_nodup_map (pending_apart holds.2.completions member)
+    (List.mem_of_find?_eq_some found) pending (recordNamed.trans named.symm)
+  subst one
+  exact List.any_eq_false.mpr fun other inside first =>
+    free other inside ((precedes_dependsIn Registry.hooks ctx record other).mp first)
+
+/-- From a registered state a readiness unit finds the pending record of a readied join (#196 L1), so
+`Compensation.ready`'s `compensation-join-missing` check fires only for a join not readied, which its
+`compensation-join-unreadied` check would refuse anyway. -/
+theorem readied_join_found {program : Program} {s : State} (holds : RegisteredFormed program s)
+    {owner : CompensationRun} (member : owner ∈ s.slots.compensation.runs) {completion : Nat}
+    (readied : completion ∈ owner.readied) : ∃ record, owner.pending.find? (·.completion == completion) = some record := by
+  obtain ⟨witness, pending, named, -⟩ := holds.2.readied owner member completion readied
+  cases found : owner.pending.find? (·.completion == completion) with
+  | some record => exact ⟨record, rfl⟩
+  | none => exact absurd (List.find?_eq_none.mp found witness pending) (by simp [named])
+
 /-- The registered hooks keep `RegisteredFormed`: the other features' records from `WellFormed`'s and the lane's frame
 instances (`formed_frameAlongside`, `formed_occursAlongside`, `formed_alongside`), the compensation hooks by what
 `compensationKeeps_formed` proves of each. -/
@@ -710,7 +739,7 @@ theorem registeredFormed_contract : Laws.Step.HookContract Registry.hooks Regist
 theorem registeredFormed_phases : Laws.Step.Phases RegisteredFormed :=
   phases_alongside Proofs.Step.phases
     (fun program => formed_stepAlongside (DependsIn Registry.hooks footprintReads footprintWrites program) program
-      fun _ _ _ _ _ precede => precede)
+      fun _ _ _ _ _ => Iff.rfl)
     fun _ => Formed.reissue
 
 /-- Clearing an input's journal, intents, draft and writes keeps `RegisteredFormed`. -/
@@ -725,9 +754,9 @@ theorem formed_initial (precedes : Compensable → Compensable → Prop) (instan
     Formed precedes ((State.initial instanceId variables businessKey).signal (.armScope State.root)) := by
   refine Formed.signal ?_ _
   rw [Laws.State.initial_eq]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;>
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;>
     simp [ClaimsApart, RetainedPresent, RunsUnfinished, CompletionsApart, CompletionsIssued, completions, completionsIn,
-      RunsSettled, RunsKeyed, RunsIssued, GroupsStanding, heldTriggers, queuedTriggers, QueuedUngrouped, Laws.State.allSignals,
+      RunsSettled, RunsReadied, RunsKeyed, RunsIssued, GroupsStanding, heldTriggers, queuedTriggers, QueuedUngrouped, Laws.State.allSignals,
       Laws.Step.triggersOf_nil]
 
 /-- A committed input keeps `RegisteredFormed` under the registered hooks. -/

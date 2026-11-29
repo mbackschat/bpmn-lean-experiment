@@ -124,8 +124,8 @@ theorem Formed.shrink {precedes : Compensable → Compensable → Prop} {s t : S
       (retained.subset held), present, fun run member => formed.unfinished run (runs.subset member),
     formed.completions.sublist completed,
     fun completion member => Nat.lt_of_lt_of_le (formed.issued completion (completed.subset member)) issued,
-    fun run member => formed.settled run (runs.subset member), formed.keyed.sublist (runs.map _),
-    fun run member => grows.issued (formed.runsIssued run (runs.subset member)), ?_, ?_,
+    fun run member => formed.settled run (runs.subset member), fun run member => formed.readied run (runs.subset member),
+    formed.keyed.sublist (runs.map _), fun run member => grows.issued (formed.runsIssued run (runs.subset member)), ?_, ?_,
     fun run member grouped => stays run member grouped (formed.groupsStanding run (runs.subset member) grouped)⟩
   · refine ⟨((Laws.State.Fewer.of_sublist ((runs.filter _).map _)).append queued).nodup formed.triggers.apart,
       fun run member grouped held =>
@@ -407,7 +407,7 @@ theorem Formed.withoutRecord {precedes : Compensable → Compensable → Prop} {
 /-- `Step`'s own phases keep `Formed`: journalling, taking signals and tokens off, beginning, cancelling and ordering
 the journal change nothing it reads but the queue, which they shorten, and a begin's counters, which grow. -/
 theorem formed_stepAlongside (precedes : Compensable → Compensable → Prop) (program : Program)
-    (blind : ∀ record other (x y : ScopeOccurrenceId) (rekey : OccurrenceKey → OccurrenceKey), precedes record other →
+    (blind : ∀ record other (x y : ScopeOccurrenceId) (rekey : OccurrenceKey → OccurrenceKey), precedes record other ↔
       precedes { record with scope := x, occurrence := rekey record.occurrence
                              children := record.children.map fun child => { child with occurrence := rekey child.occurrence } }
         { other with scope := y, occurrence := rekey other.occurrence
@@ -535,7 +535,7 @@ theorem Formed.append {precedes : Compensable → Compensable → Prop} {s : Sta
   have extra : ∀ trigger ∈ (queuedTrigger s held).toList, FreshTrigger s trigger := fun trigger inside =>
     fresh trigger (by simpa using inside)
   refine ⟨formed.claims, formed.retained, formed.unfinished, formed.completions, formed.issued, formed.settled,
-    formed.keyed, formed.runsIssued, ⟨?_, fun run member grouped inHeld => ?_, fun trigger member => ?_,
+    formed.readied, formed.keyed, formed.runsIssued, ⟨?_, fun run member grouped inHeld => ?_, fun trigger member => ?_,
       fun origin inside => ?_, fun o inside unbegun trigger member => ?_⟩, fun _ _ _ _ resume member => ?_,
     formed.groupsStanding⟩
   · unfold heldTriggers
