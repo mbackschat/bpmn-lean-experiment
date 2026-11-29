@@ -24,7 +24,7 @@ import {
 } from "@bpmn-lean/differential";
 import {
   FailureTag, compareScopeOccurrenceId, decodeProgram, elementHeader, failureCode, failureName, hooks, itemKeyText, observationJson,
-  scopeParent, step, stimulusFromJson,
+  recountBusy, scopeParent, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
 
@@ -80,7 +80,8 @@ function run(subject: Witness, mutant: Mutant): CanonicalResult {
     const stepped = step(mutant.hooks ?? hooks, subject.program, state, input as Parameters<typeof step>[3]);
     let failure: Failure;
     if (stepped.ok) {
-      const next: State = mutant.surgery === undefined ? stepped.value : mutant.surgery(commandId, state, stepped.value);
+      // A surgery edits the busy index's content fields by hand; recounting keeps idleness (`State.idle`) reading them.
+      const next: State = mutant.surgery === undefined ? stepped.value : recountBusy(mutant.surgery(commandId, state, stepped.value));
       // As the runner does, a committed state whose observation fails fails its input.
       const observed = observationJson(subject.program, next);
       if (observed.ok) {
@@ -257,8 +258,8 @@ test("PC-TERMINATE-01: a nested Terminate that leaves a wait of its region open 
       if (thrown.tag !== terminate.tag || !outcome.ok) return outcome;
       const left = state.openItems.filter((item) => item.scope === occurrence.scope && item.id.occurrence !== occurrence.id);
       const owners = state.occurrences.filter((candidate) => left.some((item) => item.id.occurrence === candidate.id));
-      return { ...outcome, value: { ...outcome.value, openItems: [...outcome.value.openItems, ...left],
-        occurrences: [...outcome.value.occurrences, ...owners] } };
+      return { ...outcome, value: recountBusy({ ...outcome.value, openItems: [...outcome.value.openItems, ...left],
+        occurrences: [...outcome.value.occurrences, ...owners] }) };
     },
   };
   await noticed("terminate-containing-region", ["inner-scope-terminate"], { hooks: incomplete });
