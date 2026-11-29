@@ -441,7 +441,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
     ...state, journal: byRun(log, state.transitions), intents: byRun<readonly BroadcastIntent[]>(log, state.outboxes).flat(),
     transitions: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft,
     busyCount: busyUnmark(state.busyCount, allTokens(state).slice(0, orderedSize(state.queuedTokens)).map((token) => token.scope)),
-    idled: null,
+    idled: null, tokensIn: null,
     activations: state.activations.filter((count) => typeof count.processInstance === "string" && live.has(count.processInstance)),
   });
 }

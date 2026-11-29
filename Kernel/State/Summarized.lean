@@ -26,7 +26,17 @@ def takeToken (state : State) (unit : UnitKey) : State :=
   { state with
       queuedTokens := state.queuedTokens.erase unit
       busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope))
-      idled := idleReport state.idled unit ((state.queuedTokens[unit]?).toList.map (·.busyScope)) }
+      idled := idleReport state.idled unit ((state.queuedTokens[unit]?).toList.map (·.busyScope))
+      tokensIn := tokensReplaced state.tokensIn ((state.queuedTokens[unit]?).map (·.busyScope)) unit }
+
+/-- The tokens that keep `scope` busy, read off the token index (`State.tokensIn`) and the running batch: as a set, those
+of `State.allTokens` that keep it busy (`Laws.State.tokensOf_mem`), with no pass over the queue. -/
+def tokensOf (state : State) (scope : ScopeOccurrenceId) : List Token :=
+  (state.tokensIn.getD scope ∅).keys.filterMap (state.queuedTokens[·]?) ++ state.batchTokens.filter (·.busyScope == scope)
+
+/-- Whether a token keeps `scope` busy, read off the token index and the running batch (`Laws.State.tokensBusy_eq`). -/
+def tokensBusy (state : State) (scope : ScopeOccurrenceId) : Bool :=
+  !(state.tokensIn.getD scope ∅).isEmpty || state.batchTokens.any (·.busyScope == scope)
 
 /-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. -/
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=

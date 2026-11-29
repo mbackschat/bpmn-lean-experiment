@@ -33,6 +33,11 @@ import {
   idleReport,
   issuerUnit,
   orderedTake,
+  compareScopeOccurrenceId,
+  orderedEntries,
+  orderedGet,
+  type Token,
+  tokensReplaced,
 } from "../state.js";
 
 /** Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. */
@@ -41,7 +46,20 @@ export function takeToken(state: State, unit: UnitKey): State {
   // reported under `unit`, which the micro-step that moves the token then issues under (Lean's `State.takeToken`)
   return taken === undefined ? { ...state, queuedTokens } : {
     ...state, queuedTokens, busyCount: busyUnmark(state.busyCount, [taken.scope]), idled: idleReport(state.idled, unit, [taken.scope]),
+    tokensIn: tokensReplaced(state.tokensIn, taken.scope, unit),
   };
+}
+
+/** Lean's `State.tokensOf`: the tokens that keep `scope` busy, off the token index and the running batch, read as a set. */
+export function tokensOf(state: State, scope: ScopeOccurrenceId): readonly Token[] {
+  const queued = orderedEntries(orderedGet(state.tokensIn, scope, compareScopeOccurrenceId) ?? null)
+    .flatMap(([unit]) => orderedGet(state.queuedTokens, unit, compareUnitKey) ?? []);
+  return [...queued, ...state.batchTokens.filter((token) => token.scope === scope)];
+}
+
+/** Lean's `State.tokensBusy`: whether a token keeps `scope` busy, off the token index and the running batch. */
+export function tokensBusy(state: State, scope: ScopeOccurrenceId): boolean {
+  return orderedGet(state.tokensIn, scope, compareScopeOccurrenceId) !== undefined || state.batchTokens.some((token) => token.scope === scope);
 }
 
 /** Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. */

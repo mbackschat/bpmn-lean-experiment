@@ -74,10 +74,10 @@ import {
   type State,
   type Suspended,
   SemanticCause,
-  semanticFailure, type OccurrenceId, allTokens, parkedLeastBy,
+  semanticFailure, type OccurrenceId, parkedLeastBy,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
-import { park, unpark } from "../state/summarized.js";
+import { park, tokensOf, unpark } from "../state/summarized.js";
 
 function signalComplete(state: State, id: OccurrenceId, leave: Leave): State {
   return signal(state, completeSignal(id, leave, [], WriteRule.Outward));
@@ -345,7 +345,7 @@ function positions(ctx: Ctx, state: State, gateway: ElementId, scope: ScopeOccur
     const found = programElement(program, element);
     return found === null ? [] : successors(ctx, found);
   };
-  const queued = allTokens(state).filter((token) => token.scope === scope).flatMap((token) => tokenArrivalFlow(token) ?? []);
+  const queued = tokensOf(state, scope).flatMap((token) => tokenArrivalFlow(token) ?? []);
   const items = state.openItems.filter((item) => item.scope === scope && !item.passive).flatMap((item) => continuing(item.element));
   const children = state.scopes.filter((child) => scopeOccurrenceParent(child) === scope)
     .flatMap((child) => (child.element === null ? [] : continuing(child.element)));

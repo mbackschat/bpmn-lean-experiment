@@ -264,8 +264,8 @@ theorem clearInside_wellFormed {s : State} (formed : WellFormed program s) {scop
       item.attachedTo = some host → ∀ occurrence ∈ s.occurrences, occurrence.id = host →
         ¬ Within s occurrence.scope scope ∨ host ∈ keep) :
     WellFormed program (s.clearInside le scope keep) :=
-  (clearInside_cleared formed present keep).wellFormed formed present kept attached (clearInside_busy formed.busy scope keep)
-    (clearInside_indexed s scope keep)
+  (clearInside_cleared formed present keep).wellFormed formed present kept attached (clearInside_busy formed.busy formed.tokensIn scope keep)
+    (clearInside_indexed s scope keep) (clearInside_tokensIn formed.tokensIn scope keep)
 
 /-- Clearing everything inside a present scope occurrence keeps a state well-formed: what hangs on an occurrence lies in
 its scope occurrence, so nothing left outside hangs on one removed. -/
@@ -284,7 +284,7 @@ theorem endInstance_wellFormed {s : State} (formed : WellFormed program s) {stat
     WellFormed program { s.clearInside le State.root with status, failure } := by
   obtain ⟨rootPresent, _, reach⟩ := formed.rooted
   refine (clearInside_wellFormed formed rootPresent (fun _ _ none => by simp at none) ?_).withStatus (fun _ => by apply instanceOf_congr <;> rfl) recorded
-    ((clearInside_busy formed.busy State.root []).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
+    ((clearInside_busy formed.busy formed.tokensIn State.root []).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
   intro item member left
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.itemScopes item member)
   rcases left with outside | none

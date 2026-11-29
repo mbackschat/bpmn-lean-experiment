@@ -72,11 +72,11 @@ import {
   type State,
   SemanticCause,
   semanticFailure,
-  allTokens, ownVariables,
+  ownVariables,
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRunsAsInstance, idleWithout, lastWrites,
-  type Ctx,
+  tokensBusy, type Ctx,
 } from "../hooks.js";
 import { best, boundariesOf, contextCatcher, levelCandidates } from "./propagation/candidates.js";
 import { throwLeave, throwerRef } from "./propagation/throws.js";
@@ -370,7 +370,7 @@ function busyCalledRoot(ctx: Ctx, origin: Origin, occurrence: ScopeOccurrence, s
   const work = activity === null ? null : workCall(activity[1].work);
   const mapsOutputs = work !== null && (work.outputs.length > 0 || work.propagateAllOutputs);
   const otherPath = state.occurrences.some((standing) => standing.scope === occurrence.id && standing.id !== origin.thrower) ||
-    allTokens(state).some((token) => token.scope === occurrence.id);
+    tokensBusy(state, occurrence.id);
   return origin.scope === occurrence.id && mapsOutputs && otherPath;
 }
 

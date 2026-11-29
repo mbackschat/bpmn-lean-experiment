@@ -2,7 +2,7 @@
  * The busy index's counting, transcribed from `Kernel/State/Busy.lean`: how `State.busyCount` (DC21, DC29) moves, and
  * which scope occurrence an open item or an occurrence keeps busy. Part of `state.ts`, which re-exports it.
  */
-import { type OrderedMap, orderedErase, orderedGet, orderedInsert } from "./map.js";
+import { type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
 import { type OpenItem } from "./items.js";
 import {
   compareScopeOccurrenceId, compareUnitKey, type Occurrence, rootScope, type ScopeOccurrenceId, type UnitKey,
@@ -36,6 +36,36 @@ export function idleReport(
     set = orderedInsert(set ?? orderedGet(reports, issuer, compareUnitKey) ?? null, scope, true, compareScopeOccurrenceId);
   }
   return set === undefined ? reports : orderedInsert(reports, issuer, set, compareUnitKey);
+}
+
+/** Lean's `TokenIndex` (`State.tokensIn`): under each scope occurrence, the keys of the queued tokens that keep it busy. */
+export type TokenIndex = OrderedMap<ScopeOccurrenceId, OrderedMap<UnitKey, true>>;
+
+/** Lean's `tokensAdd`: `index` with `unit` under `scope`. */
+export function tokensAdd(index: TokenIndex, scope: ScopeOccurrenceId, unit: UnitKey): TokenIndex {
+  return orderedInsert(index, scope, orderedInsert(orderedGet(index, scope, compareScopeOccurrenceId) ?? null, unit, true, compareUnitKey), compareScopeOccurrenceId);
+}
+
+/** Lean's `tokensReplaced`: `index` without `unit` under `old`, the scope occurrence a replaced or taken token kept busy. */
+export function tokensReplaced(index: TokenIndex, old: ScopeOccurrenceId | undefined, unit: UnitKey): TokenIndex {
+  if (old === undefined) return index;
+  const rest = orderedErase(orderedGet(index, old, compareScopeOccurrenceId) ?? null, unit, compareUnitKey);
+  return rest === null ? orderedErase(index, old, compareScopeOccurrenceId) : orderedInsert(index, old, rest, compareScopeOccurrenceId);
+}
+
+/**
+ * Lean's `tokensTake`: the keys under `scopes`, each scope occurrence read once: the index without them, their keys, and
+ * the scope occurrence each key was under. Read only as sets (KD7).
+ */
+export function tokensTake(index: TokenIndex, scopes: readonly ScopeOccurrenceId[]): readonly [TokenIndex, UnitKey[], ScopeOccurrenceId[]] {
+  let rest = index;
+  const units: UnitKey[] = [];
+  const under: ScopeOccurrenceId[] = [];
+  for (const scope of scopes) {
+    for (const [unit] of orderedEntries(orderedGet(rest, scope, compareScopeOccurrenceId) ?? null)) { units.push(unit); under.push(scope); }
+    rest = orderedErase(rest, scope, compareScopeOccurrenceId);
+  }
+  return [rest, units, under];
 }
 
 /** Lean's `OpenItem.busy`: the scope occurrence an open item keeps busy, none for a passive one. */

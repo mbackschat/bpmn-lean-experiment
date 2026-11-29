@@ -4,11 +4,13 @@ public import Kernel.State.Map
 public import Kernel.State.Items
 public import Kernel.State.Occurrence
 
-/-! # The busy index's counting
+/-! # The busy and token indexes' upkeep
 
 How `State.busyCount` (DC21, DC29) moves: one mark per entry that keeps a scope occurrence busy, one fewer per entry
-that stops keeping it, and which scope occurrence an open item or an occurrence keeps busy. Its TypeScript pair is
-`state/busy.ts`.
+that stops keeping it, and which scope occurrence an open item or an occurrence keeps busy. How `State.tokensIn` moves:
+the key of each queued token under the scope occurrence it keeps busy, so a clearing finds the tokens inside a scope
+occurrence, and a reader the tokens of one, without a pass over the queue; it is read only as sets, never for an order
+(KD7). Its TypeScript pair is `state/busy.ts`.
 -/
 
 @[expose] public section
@@ -43,6 +45,38 @@ reporting it would insert into the per-issuer map several times a micro-step (K1
 1.18× slower than without the reports, 1.07× once the root is skipped, as without them). -/
 def idleReport (reports : IdleReports) (issuer : UnitKey) (scopes : List ScopeOccurrenceId) : IdleReports :=
   idleInsert reports issuer (scopes.filter (· != ScopeOccurrenceId.ofSegments []))
+
+/-- The token index's shape (`State.tokensIn`): under each scope occurrence, the keys of the queued tokens that keep it
+busy. -/
+abbrev TokenIndex := TreeMap ScopeOccurrenceId (TreeMap UnitKey Unit compare) compare
+
+/-- `index` with `unit` under `scope`. -/
+def tokensAdd (index : TokenIndex) (scope : ScopeOccurrenceId) (unit : UnitKey) : TokenIndex :=
+  index.insert scope ((index.getD scope ∅).insert unit ())
+
+/-- `index` without `unit` under `scope`, a scope occurrence left with no key erased. -/
+def tokensDrop (index : TokenIndex) (scope : ScopeOccurrenceId) (unit : UnitKey) : TokenIndex :=
+  let rest := (index.getD scope ∅).erase unit
+  if rest.isEmpty then index.erase scope else index.insert scope rest
+
+/-- `index` without `unit` under the scope occurrence `old` names, the one the token a writer replaces or takes kept
+busy, if any. -/
+def tokensReplaced (index : TokenIndex) (old : Option ScopeOccurrenceId) (unit : UnitKey) : TokenIndex :=
+  match old with
+  | some scope => tokensDrop index scope unit
+  | none => index
+
+/-- One step of `tokensTake`: the keys under `scope` moved out of the index, beside the scope occurrence each was under. -/
+def tokensTakeOne (taken : TokenIndex × List UnitKey × List ScopeOccurrenceId) (scope : ScopeOccurrenceId) :
+    TokenIndex × List UnitKey × List ScopeOccurrenceId :=
+  let held := (taken.1.getD scope ∅).keys
+  (taken.1.erase scope, held ++ taken.2.1, held.map (fun _ => scope) ++ taken.2.2)
+
+/-- The keys under the scope occurrences `scopes`, each read once however often `scopes` names it: the index without
+them, their keys, and the scope occurrence each key was under. -/
+def tokensTake (index : TokenIndex) (scopes : List ScopeOccurrenceId) :
+    TokenIndex × List UnitKey × List ScopeOccurrenceId :=
+  scopes.foldl tokensTakeOne (index, [], [])
 
 /-- The scope occurrence an open item keeps busy, none for a passive one (`State.busyScopes`). -/
 def OpenItem.busy (item : OpenItem) : List ScopeOccurrenceId := if item.passive then [] else [item.scope]

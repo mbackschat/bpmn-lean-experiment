@@ -227,6 +227,11 @@ structure State where
   the State layer; emptied at commit. -/
   idled : IdleReports := ∅
 
+  /-- The token index (DC21, DC29): under each scope occurrence, the keys of the queued tokens that keep it busy
+  (`Laws.State.TokensIndexed`), so a clearing and a reader of one scope occurrence's tokens need no pass over the queue.
+  Written with the queue it indexes, only by the State layer and `Kernel.Step`; empty at commit. -/
+  tokensIn : TokenIndex := ∅
+
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader of
 the marks. -/
@@ -297,8 +302,8 @@ def signal (state : State) (signal : Signal) : State :=
   { state with batchSignals := state.batchSignals ++ [signal] }
 
 /-- Every queued token: the closure's queued content and the running micro-step's batch. A membership view, read only
-as a multiset (`busyScopes`, `Feature.Flow.positions`, `Feature.Propagation.busyCalledRoot`): its order is the map's key
-order, which is no order of entry (KD7). -/
+as a multiset (`busyScopes`, the commit's busy upkeep; one scope occurrence's tokens are `State.tokensOf`'s): its
+order is the map's key order, which is no order of entry (KD7). -/
 def allTokens (state : State) : List Token :=
   state.queuedTokens.toList.map (·.2) ++ state.batchTokens
 
@@ -306,7 +311,8 @@ def allTokens (state : State) : List Token :=
 the batch (`UnitKey.signalUnit`, `UnitKey.tokenUnit`), but the signal at an index `grouped` keys under that key, a group
 root of its own (`Step.finishKey?`, DC30), the micro-step's intents as one entry, so every writer keeps appending to the running batch
 and the feature layer never sees a key. A token it queues over one already under that key unmarks the one it replaces
-from `busyCount`, as `putItem` and `busyPut` do, so the index counts the queue whether or not the key was fresh. -/
+from `busyCount` and `tokensIn`, as `putItem` and `busyPut` do, so the indexes hold the queue whether or not the key was
+fresh. -/
 def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKey := fun _ => none) : State :=
   let replaced (state : State) :=
     state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope)
@@ -318,6 +324,10 @@ def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKe
         state.queuedTokens
       busyCount := busyUnmark state.busyCount (replaced state)
       idled := idleReport state.idled state.issuing (replaced state)
+      tokensIn := state.batchTokens.zipIdx.foldl (fun tokens (token, index) =>
+          tokensAdd (tokensReplaced tokens ((state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope)) (unit.tokenUnit index))
+            token.busyScope (unit.tokenUnit index))
+        state.tokensIn
       outboxes := if state.batchIntents.isEmpty then state.outboxes else state.outboxes.insert unit state.batchIntents
       batchSignals := [], batchTokens := [], batchIntents := [] }
 

@@ -78,8 +78,8 @@ export {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope,
 };
-import { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy } from "./state/busy.js";
-export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy };
+import { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensAdd, tokensReplaced, tokensTake } from "./state/busy.js";
+export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensReplaced, tokensTake };
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, ItemRole, itemsInOrder, type OpenItem, type OpenItems, sameItemKey,
@@ -375,6 +375,8 @@ export interface State {
   readonly busyCount: OrderedMap<ScopeOccurrenceId, number>;
   /** Lean's `State.idled` (`idleReport`): what the idle index in `step/idle.ts` adds after a micro-step; emptied at commit. */
   readonly idled: OrderedMap<UnitKey, OrderedMap<ScopeOccurrenceId, true>>;
+  /** Lean's `State.tokensIn`: the keys of the queued tokens under the scope occurrence each keeps busy; empty at commit. */
+  readonly tokensIn: TokenIndex;
 }
 
 /**
@@ -458,7 +460,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null,
     draft: emptyDraft,
     busyCount: null,
-    idled: null,
+    idled: null, tokensIn: null,
   };
 }
 
@@ -518,16 +520,17 @@ export function allTokens(state: State): readonly Token[] {
 
 /** Lean's `State.queueBatch`: the running micro-step's batches under its unit key `unit` (DC4), each signal and token keyed
  * by its batch index unless `grouped` gives the signal a root of its own (`finishKey`, DC30), the intents as one entry; a
- * token queued over another under its key unmarks the one it replaces from `busyCount`. */
+ * token queued over another under its key unmarks the one it replaces from `busyCount` and `tokensIn`. */
 export function queueBatch(state: State, unit: UnitKey, grouped: (index: number) => UnitKey | null = () => null): State {
-  let { queuedTokens, busyCount, idled } = state; // each token goes in the one descent that finds the token it replaces
+  let { queuedTokens, busyCount, idled, tokensIn } = state; // each token goes in the one descent that finds the token it replaces
   state.batchTokens.forEach((token, index) => {
     const [queued, replaced] = orderedPut(queuedTokens, tokenUnit(unit, index), token, compareUnitKey);
     queuedTokens = queued;
+    tokensIn = tokensAdd(tokensReplaced(tokensIn, replaced?.scope, tokenUnit(unit, index)), token.scope, tokenUnit(unit, index));
     if (replaced !== undefined) [busyCount, idled] = [busyUnmark(busyCount, [replaced.scope]), idleReport(idled, issuerUnit(state), [replaced.scope])];
   });
   return {
-    ...state, queuedTokens, busyCount, idled,
+    ...state, queuedTokens, busyCount, idled, tokensIn,
     queuedSignals: state.batchSignals.reduce(
       (queued, next, index) => orderedInsert(queued, grouped(index) ?? signalUnit(unit, index), next, compareUnitKey), state.queuedSignals),
     outboxes: state.batchIntents.length === 0 ? state.outboxes : orderedInsert(state.outboxes, unit, state.batchIntents, compareUnitKey),

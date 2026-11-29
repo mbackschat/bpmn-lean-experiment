@@ -20,8 +20,17 @@ theorem takeToken_eq (state : State) (unit : UnitKey) :
     state.takeToken unit = { state with
       queuedTokens := state.queuedTokens.erase unit
       busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope))
-      idled := idleReport state.idled unit ((state.queuedTokens[unit]?).toList.map (·.busyScope)) } := by
+      idled := idleReport state.idled unit ((state.queuedTokens[unit]?).toList.map (·.busyScope))
+      tokensIn := tokensReplaced state.tokensIn ((state.queuedTokens[unit]?).map (·.busyScope)) unit } := by
   simp only [State.takeToken]
+
+theorem tokensOf_eq (state : State) (scope : ScopeOccurrenceId) : state.tokensOf scope =
+    (state.tokensIn.getD scope ∅).keys.filterMap (state.queuedTokens[·]?) ++ state.batchTokens.filter (·.busyScope == scope) := by
+  simp only [State.tokensOf]
+
+theorem tokensBusy_def (state : State) (scope : ScopeOccurrenceId) :
+    state.tokensBusy scope = (!(state.tokensIn.getD scope ∅).isEmpty || state.batchTokens.any (·.busyScope == scope)) := by
+  simp only [State.tokensBusy]
 
 /-- Taking a token off the queue commutes with setting the issuer. -/
 theorem takeToken_issuing (state : State) (unit issuing : UnitKey) (next : Nat) :

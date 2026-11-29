@@ -38,7 +38,8 @@ def disarm (state : State) (host : OccurrenceId) : State :=
 
 /-- Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
 ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
-names. Each begun occurrence is journalled cancelled, deepest scope first, each level by the order positions of its
+names; its queued tokens are read off the token index (`tokensTake`), never by a pass over the queue. Each begun
+occurrence is journalled cancelled, deepest scope first, each level by the order positions of its
 scope occurrences under `le` (`subtree`), then by the order positions of its occurrences under `le`, which follow their
 issue ([publication](../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md)), never their key
 order; `Hooks.cancelled` tells the owning features afterwards. -/
@@ -50,7 +51,8 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
     (state.occurrences.filter fun occurrence => occurrence.scope == current && !keep.contains occurrence.id).mergeSort
       fun a b => le a.position b.position
   let journalled := recordCancelled state removed
-  let gone := (journalled.allTokens.filter (inside.contains ·.busyScope)).map (·.busyScope) ++
+  let taken := tokensTake journalled.tokensIn inside
+  let gone := taken.2.2 ++ (journalled.batchTokens.filter (inside.contains ·.busyScope)).map (·.busyScope) ++
     ((itemList journalled.openItems).filter fun item => inside.contains item.scope && !keep.contains item.id.occurrence).flatMap
       OpenItem.busy ++
     (journalled.occurrences.filter fun occurrence => inside.contains occurrence.scope && !keep.contains occurrence.id).flatMap
@@ -59,7 +61,8 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
     (journalled.slots.keptAlive.filter inside.contains)
   { journalled with
       batchTokens := journalled.batchTokens.filter (!inside.contains ·.busyScope)
-      queuedTokens := journalled.queuedTokens.filter fun _ token => !inside.contains token.busyScope
+      queuedTokens := taken.2.1.foldl (·.erase ·) journalled.queuedTokens
+      tokensIn := taken.1
       openItems := journalled.openItems.filter fun _ item => !inside.contains item.scope || keep.contains item.id.occurrence
       itemOrdinals := journalled.itemOrdinals.filter fun id _ => !removed.any (·.id == id)
       occurrenceMap := journalled.occurrenceMap.filter fun _ occurrence =>

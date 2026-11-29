@@ -376,8 +376,8 @@ theorem RaisesSound.same {program : Program} {s t : State} (raises : RaisesSound
 /-! ## Replacing the slots -/
 
 /-- `t` agrees with `s` on every field `WellFormed` reads but the slots and the busy index, which `SlotsSettled` and
-`BusyCounted` cover (`slots_wellFormed`); an index DC29 adds to `State` is none of them, so it needs no field here.
-Each holds by `rfl` where a writer leaves the field alone. -/
+`BusyCounted` cover (`slots_wellFormed`); the token index is one of them, since no slot writer moves a token. Each holds by
+`rfl` where a writer leaves the field alone. -/
 structure SlotsOnly (s t : State) : Prop where
   instanceId : t.instanceId = s.instanceId := by rfl
   status : t.status = s.status := by rfl
@@ -399,6 +399,7 @@ structure SlotsOnly (s t : State) : Prop where
   failure : t.failure = s.failure := by rfl
   transitions : t.transitions = s.transitions := by rfl
   draft : t.draft = s.draft := by rfl
+  tokensIn : t.tokensIn = s.tokensIn := by rfl
 
 /-- `t` with the fields `SlotsOnly` names taken from `s`. -/
 abbrev SlotsOnly.onto (s t : State) : State :=
@@ -407,14 +408,14 @@ abbrev SlotsOnly.onto (s t : State) : State :=
            itemOrdinals := s.itemOrdinals, scopeOrdinals := s.scopeOrdinals, occurrenceOrdinals := s.occurrenceOrdinals
            issuing := s.issuing, issueNext := s.issueNext, issued := s.issued, activations := s.activations
            batchSignals := s.batchSignals, queuedSignals := s.queuedSignals, failure := s.failure
-           transitions := s.transitions, draft := s.draft }
+           transitions := s.transitions, draft := s.draft, tokensIn := s.tokensIn }
 
 theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s t := by
   unfold SlotsOnly.onto
   rw [← same.instanceId, ← same.status, ← same.scopeMap, ← same.occurrenceMap, ← same.batchTokens,
     ← same.queuedTokens, ← same.variables, ← same.openItems, ← same.itemOrdinals, ← same.scopeOrdinals,
     ← same.occurrenceOrdinals, ← same.issuing, ← same.issueNext, ← same.issued, ← same.activations,
-    ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.draft]
+    ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.draft, ← same.tokensIn]
 
 /-! ## Narrowing -/
 
@@ -445,6 +446,10 @@ structure Narrows (before after : State) : Prop where
   /-- The running-context index stays coherent (`HoldersIndexed`); a change that leaves the compensation slot alone
   proves it by default. -/
   holders : HoldersIndexed before.slots.compensation → HoldersIndexed after.slots.compensation := by exact id
+  /-- The token index stays coherent (`TokensIndexed`); a change that leaves the queue and the index alone proves it by
+  default. -/
+  tokensIn : TokensIndexedBy before.tokensIn before.queuedTokens → TokensIndexedBy after.tokensIn after.queuedTokens := by
+    exact id
 
 theorem Narrows.scopes {before after : State} (narrows : Narrows before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, narrows.scopeMap]
@@ -508,6 +513,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   issued := issuedAfter
   issuer := issuer
   busy := busy
+  tokensIn := narrows.tokensIn formed.tokensIn
   holders := narrows.holders formed.holders
   distinct := distinct
   startedOnce := once
@@ -604,6 +610,8 @@ structure SameButVariables (before after : State) : Prop where
   issueNext : after.issueNext = before.issueNext
   busyCount : after.busyCount = before.busyCount
   idled : after.idled = before.idled := by rfl
+  queued : after.queuedTokens = before.queuedTokens := by rfl
+  index : after.tokensIn = before.tokensIn := by rfl
 
 theorem SameButVariables.scopes {before after : State} (same : SameButVariables before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, same.scopeMap]
@@ -624,7 +632,8 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       signals := by rw [same.signals]; exact .refl _,
       starts := by simp [starts, same.transitions, same.draft],
       slots := .same same.slots, issued := same.issued, issuing := same.issuing, issueNext := same.issueNext,
-      ran := fun _ held => same.transitions ▸ held, holders := fun held => same.slots ▸ held }
+      ran := fun _ held => same.transitions ▸ held, holders := fun held => same.slots ▸ held,
+      tokensIn := fun held => by rw [same.queued, same.index]; exact held }
     (by simpa [StartedOnce, starts, same.journal, same.transitions, same.draft] using formed.startedOnce) located busy
 
 /-! ## Where a queued trigger comes from

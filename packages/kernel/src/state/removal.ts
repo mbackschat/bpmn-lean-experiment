@@ -5,8 +5,8 @@
  * layer, above `state.ts`, whose callers import it directly.
  */
 import {
-  allTokens, busyUnmark, closeOwnItems, compareOccurrenceId, idle, keyedGet, type Issue, keyOf, type OccurrenceId, occurrenceBusy, occurrenceOf, type Occurrence,
-  type OpenItem, openItemBusy, scopeOccurrenceParent, type State, orderedFilter, idleReport, issuerUnit,
+  busyUnmark, closeOwnItems, compareOccurrenceId, compareUnitKey, idle, keyedGet, type Issue, keyOf, type OccurrenceId, occurrenceBusy, occurrenceOf,
+  type Occurrence, type OpenItem, openItemBusy, scopeOccurrenceParent, type State, orderedErase, idleReport, issuerUnit, tokensTake,
 } from "../state.js";
 import { inside, subtree } from "./tree.js";
 import { Terminal } from "./journal.js";
@@ -63,8 +63,9 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     state.occurrences.filter((occurrence) => occurrence.scope === current && !keep.includes(occurrence.id))
       .sort((left, right) => le(left.position, right.position) ? (le(right.position, left.position) ? 0 : -1) : 1));
   const journalled = recordCancelled(state, removed);
+  const [tokensIn, takenUnits, takenScopes] = tokensTake(journalled.tokensIn, inside);
   const gone = [
-    ...allTokens(journalled).filter((token) => inside.includes(token.scope)).map((token) => token.scope),
+    ...takenScopes, ...journalled.batchTokens.filter((token) => inside.includes(token.scope)).map((token) => token.scope),
     ...journalled.openItems.filter((item) => inside.includes(item.scope) && !keep.includes(item.id.occurrence)).flatMap(openItemBusy),
     ...journalled.occurrences.filter((occurrence) => inside.includes(occurrence.scope) && !keep.includes(occurrence.id)).flatMap(occurrenceBusy),
     ...journalled.scopes.filter((candidate) => nested.includes(candidate.id)).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
@@ -73,7 +74,8 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
   return {
     ...journalled,
     batchTokens: journalled.batchTokens.filter((token) => !inside.includes(token.scope)),
-    queuedTokens: orderedFilter(journalled.queuedTokens, (token) => !inside.includes(token.scope)),
+    queuedTokens: takenUnits.reduce((queued, unit) => orderedErase(queued, unit, compareUnitKey), journalled.queuedTokens),
+    tokensIn,
     openItems: journalled.openItems.filter((item) => !inside.includes(item.scope) || keep.includes(item.id.occurrence)),
     itemOrdinals: journalled.itemOrdinals.filter(([id]) => !removed.some((occurrence) => occurrence.id === id)),
     occurrences: journalled.occurrences.filter((occurrence) =>

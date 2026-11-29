@@ -125,6 +125,8 @@ public import Kernel.Laws.State.Sample
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Subtree
 public import Kernel.Laws.State.Summarized
+public import Kernel.Laws.State.TokenIndex
+public import Kernel.Laws.State.Tokens
 public import Kernel.Laws.State.Transitions
 public import Kernel.Laws.State.Tree
 public import Kernel.Laws.State.Variables

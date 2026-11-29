@@ -62,6 +62,8 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   slotsFrom : IssuerFresh before → IssuedBelow before → ∀ (issue : Issue) (slot : ActivationSlot), after.issued[issue]? = some (.activation slot) →
     before.issued[issue]? = some (.activation slot) ∨ NameTabled after slot.processInstance
   issuer : IssuerFresh before → IssuerFresh after
+  queued : after.queuedTokens = before.queuedTokens := by rfl
+  index : after.tokensIn = before.tokensIn := by rfl
   /-- A fresh order position of the reservation is its identity's issue, which the issue table records (DC25). -/
   positioned : ∀ unit index, reserved.position = .fresh unit index →
     ∃ slot, after.issued[Issue.fresh unit index]? = some (.occurrence slot)
@@ -165,7 +167,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   · exact fresh ((formed.claimed.named request (queuedBefore request queued)).2 _ named).1
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?holders⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?holders⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | old
@@ -332,6 +334,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   case issuer => exact reserves.issuer formed.issuer
   case busy => exact busy
   case holders => exact reserves.slots ▸ formed.holders
+  case tokensIn => exact by rw [TokensIndexed, reserves.queued, reserves.index]; exact formed.tokensIn
   case itemRoles =>
     intro item member found inside named
     rcases members found inside with rfl | old
@@ -374,6 +377,8 @@ structure StartsReserved (before after : State) (occurrence : Occurrence) (sourc
   issued : after.issued = before.issued
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
+  queued : after.queuedTokens = before.queuedTokens := by rfl
+  index : after.tokensIn = before.tokensIn := by rfl
 
 theorem StartsReserved.scopes {before after : State} {occurrence : Occurrence} {sourceType : String} (starts_ : StartsReserved before after occurrence sourceType) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, starts_.scopeMap]
@@ -449,7 +454,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
     fun old held other same => other (by rw [nodup_map_eq formed.distinct.keys held member same])
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?holders⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?holders⟩
   case issued =>
     exact ⟨fun found inside => by
         rcases members found inside with rfl | ⟨old, _⟩
@@ -638,6 +643,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   case issuer => exact formed.issuer.same starts_.issued starts_.issuing starts_.issueNext starts_.transitions
   case busy => exact busy
   case holders => exact starts_.slots ▸ formed.holders
+  case tokensIn => exact by rw [TokensIndexed, starts_.queued, starts_.index]; exact formed.tokensIn
   case itemRoles =>
     intro item held found inside named
     rcases members found inside with rfl | ⟨old, _⟩

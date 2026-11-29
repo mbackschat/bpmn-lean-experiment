@@ -42,7 +42,7 @@ theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option Eleme
 the draft emptied, so no unit key outlives its closure (DC4), the counters of the instances it left dropped (DC24). -/
 abbrev ordered (log : RunLog) (state : State) : State :=
   { state with journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
-               transitions := ∅, outboxes := ∅, queuedTokens := ∅, queuedSignals := ∅, draft := {}, idled := ∅
+               transitions := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}, idled := ∅
                activations := state.activations.filter (countLive state)
                busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)) }
 

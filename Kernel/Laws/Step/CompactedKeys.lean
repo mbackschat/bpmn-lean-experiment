@@ -396,6 +396,16 @@ theorem compact_busy {start : State} {log : RunLog} {s t : State} (ran : compact
   rw [same, recounted]
   exact (BusyCounted.recount renamed).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)
 
+/-- Compaction moves no token and leaves the token index alone. -/
+theorem compact_tokensIn {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+    (indexed : TokensIndexed s) : TokensIndexed t := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact indexed
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq]
+  exact indexed
+
 /-- **`WellFormed` across the commit** (`Phases.runOrder`'s compaction, DC12): a settled closure's state, ordered and
 compacted onto the counters of the state the closure started from, is well-formed when the settled state is, its
 counters are at most the start's (`CountersFrom`), its batches are empty, and its occurrences' keys lead with the scope
@@ -470,6 +480,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     itemRoles := compact_itemRoles' ran counted issued owned rooted keys formed.itemRoles
     issuer := compact_issuerFresh ran
     busy := compact_busy ran (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
+    tokensIn := compact_tokensIn ran fun _ _ => by simp
     holders := compact_holders ran formed.holders }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/

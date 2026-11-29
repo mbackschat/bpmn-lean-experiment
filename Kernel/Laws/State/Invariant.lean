@@ -6,6 +6,7 @@ public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.TokenIndex
 
 /-! # Laws of the kernel state: the invariant
 
@@ -639,6 +640,9 @@ absent, so a reader may take the index for the list. Every writer of a family th
 (`Kernel.Laws.State.Busy`). -/
 def BusyCounted (s : State) : Prop := ∀ scope, s.busyCount.getD scope 0 = s.busyScopes.count scope
 
+/-- `State.tokensIn` indexes `State.queuedTokens` (`TokensIndexedBy`). -/
+abbrev TokensIndexed (s : State) : Prop := TokensIndexedBy s.tokensIn s.queuedTokens
+
 /-- `State.idle` reads the index as the content it summarizes (DC29): where the index counts the busy list, idleness is
 the absence from it. -/
 theorem idle_busyScopes {s : State} (counted : BusyCounted s) (scope : ScopeOccurrenceId) :
@@ -673,6 +677,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   itemRoles : ItemRoles s
   issuer : IssuerFresh s
   busy : BusyCounted s
+  tokensIn : TokensIndexed s
   holders : HoldersIndexed s.slots.compensation
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
