@@ -32,7 +32,7 @@ theorem begin_wellFormed {state : State} (formed : WellFormed program state) (re
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) :
     WellFormed program (state.beginOccurrence request role sourceType).1 :=
-  (beginOccurrence_begins formed.activations request role sourceType).wellFormed formed stands admitted roled bodied
+  (beginOccurrence_begins (state := state) request role sourceType).wellFormed formed stands admitted roled bodied
 
 /-- The occurrence a request whose reservations are beginnable begins in a scope occurrence that stands owns no scope
 occurrence: a fresh one is issued there under a key never issued, and a reservation is unbegun, while a scope
@@ -43,7 +43,7 @@ theorem begin_unowned {state : State} (formed : WellFormed program state) (reque
     ∀ scope ∈ (state.beginOccurrence request role sourceType).1.scopes,
       scope.occurrence ≠ some (state.beginOccurrence request role sourceType).2.id := by
   intro scope member owned
-  have begins := beginOccurrence_begins formed.activations request role sourceType
+  have begins := beginOccurrence_begins (state := state) request role sourceType
   rw [begins.scopes] at member
   obtain ⟨owner, present, named, begun⟩ := formed.owned.scopeOwners scope member _ owned
   have below := formed.issued.occurrences owner present
@@ -106,7 +106,7 @@ theorem begin_entry {state : State} (formed : WellFormed program state) (request
       Unclaimed (state.beginOccurrence request role sourceType).1 id ∧
       ∀ occurrence ∈ (state.beginOccurrence request role sourceType).1.occurrences, occurrence.id = id →
         occurrence.scope = (state.beginOccurrence request role sourceType).2.scope :=
-  (beginOccurrence_begins formed.activations request role sourceType).entry formed.issuer stands nodup admitted placed
+  (beginOccurrence_begins (state := state) request role sourceType).entry formed.issuer stands nodup admitted placed
 
 /-- A reservation in a scope occurrence that stands, which nothing queued names. -/
 theorem reserve_wellFormed {state : State} (formed : WellFormed program state) (element : ElementId)

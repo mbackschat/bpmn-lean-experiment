@@ -344,7 +344,7 @@ theorem BeginsKept.begin {program other : Program} {s : State} {request : BeginR
     (admitted : Laws.Step.Admitted s request) (role : ActivationRole) (sourceType : String)
     (held : BeginsKept program T log unit s) :
     BeginsKept program T log unit (s.beginOccurrence request role sourceType).1 := by
-  have begins := Laws.State.beginOccurrence_begins formed.activations request role sourceType
+  have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
   intro apart
   obtain ⟨kept, issuing, frame⟩ := held apart
   have framed : LogFrame log s.issuing s.transitions := by rw [issuing, kept.transitions]; exact frame

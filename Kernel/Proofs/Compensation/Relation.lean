@@ -235,7 +235,7 @@ theorem uncounted_trigger_rejected :
     obtain ⟨count, member, named⟩ := apart.counted { thrownBy with activation := 2 } (by simp [holdingState])
     obtain ⟨_, _, _, below⟩ := named
     simp [holdingState] at member
-    simp [member, triggerKey] at below
+    simp [member] at below
 
 /-- So does a group's nested run whose trigger's activation was not issued, though no held trigger names it. -/
 theorem uncounted_group_rejected :
@@ -244,7 +244,7 @@ theorem uncounted_group_rejected :
     obtain ⟨count, member, named⟩ := apart.counted { thrownBy with activation := 2 } (by simp [holdingState])
     obtain ⟨_, _, _, below⟩ := named
     simp [holdingState] at member
-    simp [member, triggerKey] at below
+    simp [member] at below
 
 /-- A queued Cancel raise from a scope occurrence not yet issued breaks `TriggersApart`. -/
 theorem unissued_raise_rejected :

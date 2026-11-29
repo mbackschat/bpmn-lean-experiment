@@ -689,8 +689,7 @@ theorem startReserved_begun (state : State) {occurrence : Occurrence} (sourceTyp
   simp [State.startReserved, begun]
 
 /-- `State.beginOccurrence` in a state whose counters are keyed. -/
-theorem beginOccurrence_begins {state : State} (keyed : ActivationsKeyed state) (request : BeginRequest)
-    (role : ActivationRole) (sourceType : String) :
+theorem beginOccurrence_begins {state : State} (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     Begins state (state.beginOccurrence request role sourceType).1 request role sourceType
       (state.beginOccurrence request role sourceType).2 := by
   have instances : ∀ x, (state.beginOccurrence request role sourceType).1.instanceOf x = state.instanceOf x :=

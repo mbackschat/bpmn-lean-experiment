@@ -632,7 +632,7 @@ theorem CallsFormed.begun (formed : WellFormed under s) (holds : CallsFormed pro
     (role : ActivationRole) (sourceType : String) (stands : request.scope ∈ Laws.State.scopeIds s)
     (admitted : ∀ id ∈ Laws.State.names request, Laws.State.Beginnable s request.scope id ∧ Laws.State.Unclaimed s id) :
     CallsFormed program (s.beginOccurrence request role sourceType).1 := by
-  have begins := Laws.State.beginOccurrence_begins formed.activations request role sourceType
+  have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
   have unowned := Laws.State.begin_unowned formed request role sourceType stands admitted
   refine holds.carry (fun _ member _ => begins.scopes ▸ member) fun root member _ call inside owned => ?_
   rcases begins.mem_occurrences inside with old | new
