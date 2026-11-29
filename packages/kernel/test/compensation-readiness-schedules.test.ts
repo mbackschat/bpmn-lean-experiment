@@ -3,15 +3,17 @@
  * others begins in a readiness unit of its own, keyed by the join's index in the run's joins, and a handler that waits
  * for one other begins in that handler's completion, whichever order the closure completes the handlers in. A unit test
  * runs the one production schedule, so declaring the subjects the other way round, which begins their handlers in the
- * other order, stands in for the other schedule. Every handler but the joins is a Sub-Process that completes at once.
+ * other order, stands in for the other schedule. Every handler but the joins is a Sub-Process that completes at once:
+ * the schedule orders the units of one closure, and handlers completed by commands complete in closures of their own,
+ * in the commands' order, so R1-R3 need their handlers completed together, in the closure of the throw.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { base, end, flow, gateway, start, wired } from "./admission-refusal-support.ts";
+import { base, end, flow, gateway, loop, refusalOf, scope, start, variable, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
-import { compensateAll, complete, committedState, driveFrom, handlerScope, handlerTask, parts, userTask } from "./compensation-support.ts";
-import type { Outcome } from "@bpmn-lean/kernel";
+import { chain, compensateAll, complete, committedState, driveFrom, handlerScope, handlerTask, parts, userTask } from "./compensation-support.ts";
+import type { Outcome, State } from "@bpmn-lean/kernel";
 
 /** A Parallel gateway `id`. */
 const parallel = (id: string): Json => gateway(id, "parallel");
@@ -121,4 +123,63 @@ test("R3: a handler waiting for one other begins in that one's completion, which
   assert.equal(readinessUnits(second), 1);
   assert.deepEqual(inPositionOrder(first, ["HX1", "HV"]), ["HX1", "HV"]);
   assert.equal(position(first, "HX1"), position(second, "HX1"));
+});
+
+/**
+ * The last command's readiness transitions, each as the elements it ended: under `orderInvariant` a run's end is
+ * readiness work of its own run (`ending?`), also when a group's nested run ending resumes it, so the nested run's end,
+ * which ends nothing, and the outer run's, which completes the thrower `E`, are two units.
+ */
+const readinessEnds = (state: State): string[][] => state.journal
+  .filter((transition) => "name" in transition.cause && transition.cause.name === "compensationReady")
+  .map((transition) => transition.ended.map(([key]) => key.element));
+
+/**
+ * G1: an independent group and a task. `S -> F -> G, T -> J -> E` under `everySubProcess`, where the Sub-Process `G`
+ * runs `GS -> A -> GE` and has no handler, so `E`'s run holds `G`'s records as a group (I5) beside `T`'s; `HA` and
+ * `HT` wait for a command.
+ */
+const groupAndTask = (): Json => wired({
+  ...base(),
+  elements: [start("S"), gateway("F", "parallel"), scope("G", "embedded"), userTask("T", "HT"), gateway("J", "parallel"),
+    end("E", compensateAll), start("GS", null, [], "G"), userTask("A", "HA", "G"), end("GE", "none", "G"), handlerTask("HA", "G"),
+    handlerTask("HT")],
+  flows: [flow("f0", "S", "F"), flow("f1", "F", "G"), flow("f2", "F", "T"), flow("f3", "G", "J"), flow("f4", "T", "J"),
+    flow("f5", "J", "E"), flow("g0", "GS", "A"), flow("g1", "A", "GE")],
+  options: { ...(base().options as Json), implicitCompensation: "everySubProcess" },
+});
+
+test("G1: an outer run ends in its own readiness unit whether its group or its task completes last", () => {
+  assert.equal(refusalOf(groupAndTask(), true), null);
+  const run = (last: string[]): State =>
+    committedState(driveFrom(groupAndTask(), [], complete("A"), complete("T"), ...last.map((id) => complete(id))));
+  const taskLast = run(["HA", "HT"]);
+  assert.equal(taskLast.status, "completed");
+  assert.deepEqual(readinessEnds(taskLast), [["E"]]);
+  const groupLast = run(["HT", "HA"]);
+  assert.equal(groupLast.status, "completed");
+  assert.deepEqual(readinessEnds(groupLast), [[], ["E"]]);
+});
+
+/**
+ * G2: a Multi-Instance Sub-Process body. `S -> M -> X -> E`, where `M` runs `MS -> U -> ME` over two items and `HM`
+ * compensates each instance; the body's record is a group of the instances' records, so the last instance's handler
+ * ends the nested run and the outer run ends in a unit of its own.
+ */
+test("G2: a compensated Multi-Instance Sub-Process body ends its nested run and then the outer run, each in its own unit", () => {
+  const item = (value: string): Json => ({ kind: "string", value });
+  const items: Json[] = [{ name: "items", value: { kind: "list", value: [item("i0"), item("i1")] } }];
+  for (const mode of ["parallel", "sequential"]) {
+    const program = chain([scope("M", "embedded", {}, {
+      compensationHandlers: ["HM"], multiInstance: loop({ mode, count: { collection: { items: variable("items") } }, outputDataItem: null }),
+    }), userTask("X")], compensateAll, parts({
+      elements: [start("MS", null, [], "M"), userTask("U", null, "M"), end("ME", "none", "M"), handlerTask("HM")],
+      flows: [flow("m0", "MS", "U"), flow("m1", "U", "ME")],
+    }));
+    assert.equal(refusalOf(program, true), null);
+    const commands = [complete("U", 1), complete("U", 2), complete("X"), complete("HM", 1), complete("HM", 2)];
+    const finished = committedState(driveFrom(program, items, ...commands));
+    assert.equal(finished.status, "completed");
+    assert.deepEqual(readinessEnds(finished), [[], ["E"]]);
+  }
 });
