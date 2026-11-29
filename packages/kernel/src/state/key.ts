@@ -64,6 +64,141 @@ function readIssue(text: string, at: number): readonly [Issue, number] {
   return [{ index: Number(text.slice(at + 1, dot)), issuer: text.slice(colon + 1, end) as IssuerText }, end];
 }
 
+/*
+ * The readers below compare key texts in place, without parsing them into segment objects, and compare equal stretches
+ * natively: parsing both keys at every comparison was most of a long closure's time, since every scope-keyed map
+ * operation compares keys (`pmi-call` at N=800: 56% of the TypeScript kernel's self time, 2026-11-29). Each reads a
+ * segment, an occurrence key's head or an issue whose text starts at `at`, and leans on the text's form: every length
+ * is the decimal digits before a colon.
+ */
+
+/** The number whose decimal digits start at `at` in `text`, read up to the first other character. */
+function decimalAt(text: string, at: number): number {
+  let value = 0;
+  for (let code = text.charCodeAt(at); code >= 0x30 && code <= 0x39; code = text.charCodeAt(at)) {
+    value = value * 10 + code - 0x30;
+    at += 1;
+  }
+  return value;
+}
+
+/** Where the issue whose text starts at `at` ends (`issueText`). */
+function issueEnd(text: string, at: number): number {
+  if (text.charCodeAt(at) !== 0x7e) {
+    for (let code = text.charCodeAt(at); code >= 0x30 && code <= 0x39; code = text.charCodeAt(at)) at += 1;
+    return at;
+  }
+  return text.indexOf(":", at) + 1 + decimalAt(text, text.indexOf(".", at) + 1);
+}
+
+/** Where the element of the head `<length>:<element>#<issue>` whose text starts at `at` ends. */
+const elementEnd = (text: string, at: number): number => text.indexOf(":", at) + 1 + decimalAt(text, at);
+
+/** Where the head `<length>:<element>#<issue>` (a scope segment or an occurrence key's head) whose text starts at `at` ends. */
+const headEnd = (text: string, at: number): number => issueEnd(text, elementEnd(text, at) + 1);
+
+/** `compareIssue` over the issues whose texts start at `leftAt` in `left` and at `rightAt` in `right`. */
+function compareIssueAt(left: string, leftAt: number, right: string, rightAt: number): number {
+  const fresh = left.charCodeAt(leftAt) === 0x7e;
+  const rightFresh = right.charCodeAt(rightAt) === 0x7e;
+  if (!fresh || !rightFresh) return (fresh ? 1 : 0) - (rightFresh ? 1 : 0) || decimalAt(left, leftAt) - decimalAt(right, rightAt);
+  // Two fresh issues of one index are rare outside a unit's own keys, so only they slice their issuers out.
+  return decimalAt(left, leftAt + 1) - decimalAt(right, rightAt + 1) ||
+    compareIssuer(issuerAt(left, leftAt), issuerAt(right, rightAt));
+}
+
+/** The issuer of the fresh issue whose text starts at `at`. */
+function issuerAt(text: string, at: number): IssuerText {
+  const start = text.indexOf(":", at) + 1;
+  return text.slice(start, start + decimalAt(text, text.indexOf(".", at) + 1)) as IssuerText;
+}
+
+/** Lean's `Ord ScopeSegment` over the heads whose texts start at `leftAt` and `rightAt`: the element, then the issue. */
+function compareHeadAt(left: string, leftAt: number, right: string, rightAt: number): number {
+  const start = left.indexOf(":", leftAt) + 1;
+  const end = start + decimalAt(left, leftAt);
+  const rightStart = right.indexOf(":", rightAt) + 1;
+  const rightEnd = rightStart + decimalAt(right, rightAt);
+  // Keys that part in their innermost segment mostly share its element, which `compareStrings` then finds equal natively
+  // (`sameRest`).
+  return compareStrings(left.slice(start, end), right.slice(rightStart, rightEnd)) || compareIssueAt(left, end + 1, right, rightEnd + 1);
+}
+
+/**
+ * The unoriented order of Lean's `Ord ScopeOccurrenceId` over the scope keys whose texts are `left` from `leftAt` and
+ * `right` from `rightAt` on: the segments outermost first, lexicographically. A key's text ends with its ancestors'
+ * texts, so two keys' deepest common ancestor is the longest suffix both texts share that starts a segment in each.
+ * Most comparisons are of keys that part in their innermost segments, so the walk steps, segment by segment from the
+ * front, whichever key has the longer rest, and at the first two points where both rests are one length asks whether
+ * the rests are one text, natively; past those it reads the shared suffix instead (`compareScopeTextByScan`), so a
+ * comparison stays linear in the keys' length. A caller passes whole texts (both at 0) only once it knows them to differ.
+ */
+function compareScopeText(left: string, leftAt: number, right: string, rightAt: number): number {
+  let at = leftAt;
+  let otherAt = rightAt;
+  let segment = -1;
+  let rightSegment = -1;
+  let checks = 0;
+  for (let differ = at === 0 && otherAt === 0; ; differ = false) {
+    const rest = left.length - at;
+    const rightRest = right.length - otherAt;
+    if (rest === rightRest && !differ) {
+      if (rest === 0) break;
+      if (checks === 2) return compareScopeTextByScan(left, leftAt, right, rightAt);
+      checks += 1;
+      if (sameRest(left, at, right, otherAt)) break;
+    }
+    if (rest >= rightRest) {
+      segment = at;
+      at = headEnd(left, at) + 1;
+    } else {
+      rightSegment = otherAt;
+      otherAt = headEnd(right, otherAt) + 1;
+    }
+  }
+  if (segment < 0 || rightSegment < 0) return (segment < 0 ? 0 : 1) - (rightSegment < 0 ? 0 : 1);
+  return compareHeadAt(left, segment, right, rightSegment);
+}
+
+/**
+ * Whether `left` from `at` on and `right` from `otherAt` on, of one length, are one text, compared natively: two slices
+ * and `===` took a quarter of `endsWith`'s time and a seventh of a scan from the end on `pmi-call`-shaped keys (K13f
+ * microbenchmark, Node 26.10.0, 2026-11-29).
+ */
+const sameRest = (left: string, at: number, right: string, otherAt: number): boolean => left.slice(at) === right.slice(otherAt);
+
+/**
+ * `compareScopeText` for keys that part above their parents: the suffix both texts share is read once from the end,
+ * then the walk steps as `compareScopeText`'s does until both rests are one length within it.
+ */
+function compareScopeTextByScan(left: string, leftAt: number, right: string, rightAt: number): number {
+  let end = left.length;
+  let rightEnd = right.length;
+  while (end > leftAt && rightEnd > rightAt && left.charCodeAt(end - 1) === right.charCodeAt(rightEnd - 1)) {
+    end -= 1;
+    rightEnd -= 1;
+  }
+  const shared = left.length - end;
+  let at = leftAt;
+  let otherAt = rightAt;
+  let segment = -1;
+  let rightSegment = -1;
+  for (;;) {
+    const rest = left.length - at;
+    const rightRest = right.length - otherAt;
+    if (rest === rightRest && rest <= shared) break;
+    if (rest >= rightRest) {
+      segment = at;
+      at = headEnd(left, at) + 1;
+    } else {
+      rightSegment = otherAt;
+      otherAt = headEnd(right, otherAt) + 1;
+    }
+  }
+  if (segment < 0 || rightSegment < 0) return (segment < 0 ? 0 : 1) - (rightSegment < 0 ? 0 : 1);
+  return compareHeadAt(left, segment, right, rightSegment);
+}
+
 /** Lean's `Issue.number`: a committed issue's ordinal, a fresh one's index in its unit. */
 export function issueNumber(issue: Issue): number {
   return committedOrdinal(issue) ?? (issue as FreshIssue).index;
@@ -112,7 +247,7 @@ export function scopeHead(scope: ScopeOccurrenceId): readonly [ScopeSegment, Sco
 
 /** The key of the scope occurrence `scope` was entered in, `null` for the root (Lean's `parent?`). */
 export function scopeParent(scope: ScopeOccurrenceId): ScopeOccurrenceId | null {
-  return scopeHead(scope)?.[1] ?? null;
+  return scope === "" ? null : scope.slice(headEnd(scope, 0) + 1) as ScopeOccurrenceId;
 }
 
 /** The segments of `scope`, innermost first. */
@@ -120,11 +255,6 @@ export function scopeSegments(scope: ScopeOccurrenceId): readonly ScopeSegment[]
   const segments: ScopeSegment[] = [];
   for (let head = scopeHead(scope); head !== null; head = scopeHead(head[1])) segments.push(head[0]);
   return segments;
-}
-
-/** Lean's `Ord ScopeSegment`: the element, then the issue. */
-function compareSegment(left: ScopeSegment, right: ScopeSegment): number {
-  return compareStrings(left.element, right.element) || compareIssue(left.ordinal, right.ordinal);
 }
 
 /**
@@ -141,29 +271,24 @@ export function orientKeyOrder(order: number): number {
  * before its descendants and a subtree is one range of keys; oriented (`orientKeyOrder`).
  */
 export function compareScopeOccurrenceId(left: ScopeOccurrenceId, right: ScopeOccurrenceId): number {
-  if (left === right) return 0;
-  const a = scopeSegments(left);
-  const b = scopeSegments(right);
-  for (let index = 1; index <= Math.min(a.length, b.length); index += 1) {
-    const order = compareSegment(a[a.length - index] as ScopeSegment, b[b.length - index] as ScopeSegment);
-    if (order !== 0) return orientKeyOrder(order);
-  }
-  return orientKeyOrder(a.length - b.length);
+  return left === right ? 0 : orientKeyOrder(compareScopeText(left, 0, right, 0));
 }
 
 /**
- * Lean's order of a committed path, `List CommittedSegment`'s: the segments innermost first, lexicographically, a
- * prefix first. A unit root names a committed scope occurrence by it (`UnitRoot.idle`, `UnitRoot.offer`).
+ * Lean's order of a committed path, `List CommittedSegment`'s, over the scope keys whose texts are `left` from `leftAt`
+ * and `right` from `rightAt` on: the segments innermost first, lexicographically, a prefix first. A unit root names a
+ * committed scope occurrence by it (`UnitRoot.idle`, `UnitRoot.offer`).
  */
-function compareCommittedPath(left: ScopeOccurrenceId, right: ScopeOccurrenceId): number {
-  if (left === right) return 0;
-  const a = scopeSegments(left);
-  const b = scopeSegments(right);
-  for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
-    const order = compareSegment(a[index] as ScopeSegment, b[index] as ScopeSegment);
+function compareCommittedPath(left: string, leftAt: number, right: string, rightAt: number): number {
+  let at = leftAt;
+  let otherAt = rightAt;
+  while (at < left.length && otherAt < right.length) {
+    const order = compareHeadAt(left, at, right, otherAt);
     if (order !== 0) return order;
+    at = headEnd(left, at) + 1;
+    otherAt = headEnd(right, otherAt) + 1;
   }
-  return a.length - b.length;
+  return (at < left.length ? 1 : 0) - (otherAt < right.length ? 1 : 0);
 }
 
 /** What an ordinal counter of `State.scopeOrdinals` counts: the scope occurrences of `element` entered in `parent`. */
@@ -202,10 +327,11 @@ export function occurrenceIdParts(id: OccurrenceId): Readonly<{ scope: ScopeOccu
 
 /** Whether the scope occurrence `outer` is `inner` or encloses it: Lean's test that `outer`'s segments end `inner`'s. */
 export function scopeEncloses(outer: ScopeOccurrenceId, inner: ScopeOccurrenceId): boolean {
-  for (let key: ScopeOccurrenceId | null = inner; key !== null && key.length >= outer.length; key = scopeParent(key)) {
-    if (key === outer) return true;
-  }
-  return false;
+  if (!inner.endsWith(outer)) return false;
+  // `inner`'s text ends with `outer`'s; it is an ancestor's exactly when a segment of `inner` starts there.
+  let at = 0;
+  while (inner.length - at > outer.length) at = headEnd(inner, at) + 1;
+  return inner.length - at === outer.length;
 }
 
 /**
@@ -214,10 +340,7 @@ export function scopeEncloses(outer: ScopeOccurrenceId, inner: ScopeOccurrenceId
  */
 export function compareOccurrenceId(left: OccurrenceId, right: OccurrenceId): number {
   if (left === right) return 0;
-  const a = occurrenceIdParts(left);
-  const b = occurrenceIdParts(right);
-  return compareScopeOccurrenceId(a.scope, b.scope) ||
-    orientKeyOrder(compareStrings(a.element, b.element) || compareIssue(a.ordinal, b.ordinal));
+  return orientKeyOrder(compareScopeText(left, headEnd(left, 0) + 1, right, headEnd(right, 0) + 1) || compareHeadAt(left, 0, right, 0));
 }
 
 /** Lean's `UnitRoot` (`root.ts`), whose committed identities are held as their key text. */
@@ -231,9 +354,7 @@ export type UnitRoot =
 
 /** Lean's `Ord CommittedOccurrence`: the committed path of its scope occurrence, then the element, then the ordinal. */
 function compareCommittedOccurrence(left: OccurrenceId, right: OccurrenceId): number {
-  const a = occurrenceIdParts(left);
-  const b = occurrenceIdParts(right);
-  return compareCommittedPath(a.scope, b.scope) || compareStrings(a.element, b.element) || compareIssue(a.ordinal, b.ordinal);
+  return compareCommittedPath(left, headEnd(left, 0) + 1, right, headEnd(right, 0) + 1) || compareHeadAt(left, 0, right, 0);
 }
 
 /**
@@ -248,16 +369,16 @@ function compareUnitRoot(left: UnitRoot, right: UnitRoot): number {
     case UnitRootTag.Input:
       return 0;
     case UnitRootTag.Idle:
-      return right.tag === UnitRootTag.Idle ? compareCommittedPath(left.scope, right.scope) : 0;
+      return right.tag === UnitRootTag.Idle ? compareCommittedPath(left.scope, 0, right.scope, 0) : 0;
     case UnitRootTag.Offer:
       return right.tag === UnitRootTag.Offer ? compareCommittedOccurrence(left.occurrence, right.occurrence) || left.round - right.round : 0;
     case UnitRootTag.Finish:
       return right.tag === UnitRootTag.Finish
-        ? compareCommittedPath(left.scope, right.scope) || compareStrings(left.element, right.element) || left.ordinal - right.ordinal
+        ? compareCommittedPath(left.scope, 0, right.scope, 0) || compareStrings(left.element, right.element) || left.ordinal - right.ordinal
         : 0;
     case UnitRootTag.Ready:
       return right.tag === UnitRootTag.Ready
-        ? compareCommittedPath(left.scope, right.scope) || compareOptionalOccurrence(left.trigger, right.trigger) ||
+        ? compareCommittedPath(left.scope, 0, right.scope, 0) || compareOptionalOccurrence(left.trigger, right.trigger) ||
           left.ordinal - right.ordinal
         : 0;
   }
