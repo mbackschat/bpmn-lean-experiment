@@ -235,10 +235,6 @@ def completeUserTask (ctx : Ctx) (_ : Header) (payload : ActivityPayload) (item 
       let written ← completionOutputs ctx state.logicalTimeMs .outputSet payload.envelope.outputs (outputScope ctx state item) [] values
       .ok (state.signal (.complete item.id.occurrence .outgoing written .outward))
 
-/-- Replace the kind of the open item `id`, keeping its identity and attachments. -/
-def reopen (state : State) (id : ItemKey) (kind : OpenKind) : State :=
-  { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item }
-
 /-- What an effect result value no output mapping consumes becomes: the profile's rule where CIB gives the delegate an
 execution of its own, which ends with the task: an instance of a Multi-Instance Activity, or a task with
 `camunda:inputOutput`, which CIB makes a scope (`BpmnParse.java:4797-4814`); the OutputSet otherwise, since on a task
@@ -327,7 +323,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
       -- Each failure is the next incident generation of the occurrence, so a command its issuer took from an earlier
       -- incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2 after one retry).
       let effect := { detail with failures := detail.failures + 1 }
-      .ok (reopen state item.id
+      .ok (state.rekindItem item.id
         (.incident { subject := .effect effect, generation := effect.failures
                      cancellable := ctx.program.options.incidentProcessCancellation }))
   -- Dynamic-only: what a host could not represent is known only once the effect ran.
@@ -345,7 +341,7 @@ issuer did not observe. -/
 def retryIncident (_ : Ctx) (item : OpenItem) (incident : IncidentDetail) (generation : Nat) (state : State) : Outcome :=
   if generation != incident.generation then staleIncident
   else match incident.subject with
-    | .effect effect => .ok (reopen state item.id (.effect effect))
+    | .effect effect => .ok (state.rekindItem item.id (.effect effect))
     -- dynamic-only: no feature opens a job's incident until the job model's stage (AD8) retries it
     | .job (.continuation _) => .error (.unsupported "job-incident-retry")
     -- dynamic-only: no feature opens a Timer's incident until the job model's stage (AD8) retries it

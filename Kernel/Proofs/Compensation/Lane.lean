@@ -179,7 +179,8 @@ theorem childrenCompletions_one (record : Compensable) :
     childrenCompletions [record] = record.children.map (·.completion) := by
   simp [childrenCompletions]
 
-/-- `s` holding `compensation`: `Compensation.store`, read without its body (`Laws.Compensation.store_eq`). -/
+/-- `s` holding `compensation`: what each compensation primitive of `Kernel.State.Summarized` writes, read without its
+body (`Proofs.Compensation.storeRun_stored` and its siblings). -/
 def stored (s : State) (compensation : Compensations) : State :=
   { s with slots := { s.slots with compensation } }
 

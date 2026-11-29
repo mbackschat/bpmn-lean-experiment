@@ -62,7 +62,6 @@ import {
   featureSlotsSuspended,
   leaveFlows,
   leaveOutgoing,
-  parkedEquals,
   signal,
   tokenArrivalFlow,
   type EvalContext,
@@ -78,6 +77,7 @@ import {
   semanticFailure, type OccurrenceId, allTokens, parkedLeastBy,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
+import { park, unpark } from "../state/summarized.js";
 
 function signalComplete(state: State, id: OccurrenceId, leave: Leave): State {
   return signal(state, completeSignal(id, leave, [], WriteRule.Outward));
@@ -360,10 +360,6 @@ function positions(ctx: Ctx, state: State, gateway: ElementId, scope: ScopeOccur
   return [...queued, ...items, ...children, ...parked, ...suspended];
 }
 
-function park(state: State, waiting: Parked): State {
-  return { ...state, slots: { ...state.slots, parked: [...state.slots.parked, waiting] } };
-}
-
 function filled(state: State, incoming: readonly FlowId[], scope: ScopeOccurrenceId): readonly FlowId[] {
   return incoming.filter((flow) => state.slots.parked.some((waiting) => waiting.flow === flow && waiting.scope === scope));
 }
@@ -426,11 +422,6 @@ function parksOnly(ctx: Ctx): boolean {
       return false;
   }
   return assertNever(schedule);
-}
-
-function unpark(state: State, consumed: readonly Parked[]): State {
-  const parked = state.slots.parked.filter((waiting) => !consumed.some((entry) => parkedEquals(entry, waiting)));
-  return { ...state, slots: { ...state.slots, parked } };
 }
 
 /**

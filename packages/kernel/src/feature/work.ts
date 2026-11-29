@@ -86,12 +86,13 @@ import {
   type UserTaskDetail,
   SemanticCause,
   semanticFailure,
-  sameItemKey, type ItemKey, type OccurrenceId, ownVariables, insertVariableIfNew, type Variables,
+  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables,
 } from "../state.js";
 import {
   ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, deliveryTriggerChannel, evalContext, hold,
   inValueDomain, messageTriggerChannel, type Ctx,
 } from "../hooks.js";
+import { rekindItem } from "../state/summarized.js";
 import * as Call from "./work/call.js";
 import * as Submission from "./work/submission.js";
 
@@ -419,11 +420,6 @@ function activityScope(ctx: Ctx, state: State, occurrence: OccurrenceId, scope: 
   return assertNever(ctx.program.options.outputContext);
 }
 
-/** Replace the kind of the open item `id`, keeping its identity and attachments. */
-function reopen(state: State, id: ItemKey, kind: OpenKind): State {
-  return { ...state, openItems: state.openItems.map((item) => (sameItemKey(item.id, id) ? { ...item, kind } : item)) };
-}
-
 /**
  * What an effect result value no output mapping consumes becomes: the profile's rule where CIB gives the delegate an
  * execution of its own, which ends with the task: an instance of a Multi-Instance Activity, or a task with
@@ -573,7 +569,7 @@ function technicalFailure(ctx: Ctx, item: OpenItem, state: State): Outcome {
       // incident is stale (CIB-EXT-0013; `fulfilment-repeated-incident` publishes generation 2 after one retry).
       const effect = { ...detail, failures: detail.failures + 1 };
       const cancellable = ctx.program.options.incidentProcessCancellation;
-      return committed(reopen(state, item.id, {
+      return committed(rekindItem(state, item.id, {
         tag: OpenKindTag.Incident,
         detail: { subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures, cancellable },
       }));
@@ -600,7 +596,7 @@ export function retryIncident(_ctx: Ctx, item: OpenItem, incident: IncidentDetai
   const subject = incident.subject;
   switch (subject.tag) {
     case IncidentSubjectTag.Effect:
-      return committed(reopen(state, item.id, { tag: OpenKindTag.Effect, detail: subject.detail }));
+      return committed(rekindItem(state, item.id, { tag: OpenKindTag.Effect, detail: subject.detail }));
     case IncidentSubjectTag.Job:
       return retryJob(subject.job);
   }

@@ -68,7 +68,6 @@ import {
   type EffectOutcome,
   type EvalContext,
   type Fired,
-  type Held,
   type Leave,
   type MessageChannel,
   type MultiInstanceRun,
@@ -90,7 +89,7 @@ import {
   type WriteEvent,
   SemanticCause,
   semanticFailure,
-  insertHeld, issueNotAfter, type Issue, itemsInOrder, type OccurrenceId, type UnitKey, activationCount, ClaimSlotTag,
+  issueNotAfter, type Issue, itemsInOrder, type OccurrenceId, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
@@ -98,6 +97,7 @@ import {
 export {
   cancelOccurrence, clearInside, disarm, idleWithout, leaveScope, removeOccurrence, withdrawInside, withdrawOccurrence,
 } from "./state/removal.js";
+import { putHeld } from "./state/summarized.js";
 export { inside } from "./state/tree.js";
 
 /**
@@ -356,12 +356,7 @@ export function chooseStart(named: ElementId | null, fired: readonly ElementId[]
  * the one writer of `Transition.ready`, so the list names exactly the occurrences the micro-step holds.
  */
 export function hold(state: State, occurrence: Occurrence): State {
-  const held: Held = { occurrence: occurrence.id, scope: occurrence.scope };
-  return {
-    ...state,
-    slots: { ...state.slots, held: insertHeld(state.slots.held, held) },
-    draft: { ...state.draft, ready: [...state.draft.ready, keyOf(state, occurrence)] },
-  };
+  return { ...putHeld(state, occurrence), draft: { ...state.draft, ready: [...state.draft.ready, keyOf(state, occurrence)] } };
 }
 
 /** What an expression evaluated from `scope` reads. */

@@ -14,7 +14,7 @@ namespace Kernel.Proofs.Compensation
 
 open Kernel
 open Kernel.Laws.Compensation (RunsOps Follows ready_spec handlerCompleted_spec holdEnd_keeps runs_keep unhold_keeps
-  isRun_iff store_eq unhold_eq put_resumes held_pending)
+  isRun_iff unhold_eq put_resumes held_pending)
 
 /-- `Hooks.handlerCompleted` keeps what a release keeps (`ReleaseKeeps`) of a context that stands, also when it leaves
 the context and queues the run's end instead (`holdEnd`, DC30). -/
@@ -38,7 +38,7 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
   · obtain ⟨context, _, _, advanced⟩ := ended
     have trimmed := unhold_keeps ops context owner holds
     obtain ⟨kept, follows, -⟩ := (runs_keep ops ctx _).1 _ _ _ _ trimmed.1
-      (by rw [unhold_eq, store_eq]; exact stands) advanced
+      (by rw [unhold_eq, Laws.State.unholdRun_eq]; exact stands) advanced
     exact ⟨kept, trimmed.2.trans follows⟩
   · obtain ⟨began, context, begun, rfl⟩ := begins
     have found := join.found
@@ -50,7 +50,7 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
       ⟨owner, member, own, List.mem_of_find?_eq_some join.pending⟩ begun
     obtain ⟨bounds, placed, runsBegun⟩ := rest
     have ownerBegun := runsBegun owner member (own ▸ stands)
-    rw [store_eq]
+    rw [Laws.State.storeRun_eq]
     refine ⟨(ops.store began _ keptBegun ?fit ?contexts ?resumes ?stored).1,
       followsBegun.trans (.same (ops.store began _ keptBegun ?fit ?contexts ?resumes ?stored).2 rfl (.refl _) rfl (.refl _))⟩
     case fit =>

@@ -166,7 +166,7 @@ theorem evaluateItem_keeps {inv : State → Prop} (ops : SubscriptionsOps progra
     {trigger : ConditionTrigger} {state after : State} {fires : Bool} (holds : inv state)
     (ran : Feature.Subscriptions.evaluateItem ctx item trigger state = .ok (after, fires)) : inv after := by
   unfold Feature.Subscriptions.evaluateItem at ran
-  simp only [bind, Except.bind] at ran
+  simp only [bind, Except.bind, Laws.State.rekindItem_eq] at ran
   repeat' split at ran
   all_goals cases ran
   all_goals first
@@ -216,7 +216,7 @@ theorem evaluateItem_frame {ctx : Ctx} {item : OpenItem} {trigger : ConditionTri
     after.scopes = state.scopes ∧ after.occurrences = state.occurrences ∧
       after.slots.instances = state.slots.instances := by
   unfold Feature.Subscriptions.evaluateItem at ran
-  simp only [bind, Except.bind] at ran
+  simp only [bind, Except.bind, Laws.State.rekindItem_eq] at ran
   repeat' split at ran
   all_goals cases ran
   all_goals exact ⟨rfl, rfl, rfl⟩
@@ -226,7 +226,7 @@ theorem evaluateItem_grows {ctx : Ctx} {item : OpenItem} {trigger : ConditionTri
     {fires : Bool} (ran : Feature.Subscriptions.evaluateItem ctx item trigger state = .ok (after, fires)) :
     Laws.State.ScopeGrows state after := by
   unfold Feature.Subscriptions.evaluateItem at ran
-  simp only [bind, Except.bind] at ran
+  simp only [bind, Except.bind, Laws.State.rekindItem_eq] at ran
   repeat' split at ran
   all_goals cases ran
   all_goals exact .of_same rfl rfl (.of_eq rfl)

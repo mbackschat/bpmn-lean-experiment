@@ -5,6 +5,7 @@ public import Kernel.Feature.Work
 public import Kernel.Laws.Flow.Sources
 import Kernel.Laws.Step.Elements
 import Kernel.Laws.State.Called
+import Kernel.Laws.State.Summarized
 import all Kernel.Feature.Work
 import all Kernel.Feature.Work.Call
 
@@ -242,12 +243,12 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
     Laws.Flow.CalledAnchor program state element scope →
     inv (state.signal (.begin { element, scope }))
 
-/-- `reopen` replaces only what an open item that waits for an effect or an incident waits for. -/
-theorem reopen_keeps {inv : State → Prop} (ops : WorkOps program inv) {state : State} (holds : inv state)
+/-- `State.rekindItem` replaces only what an open item that waits for an effect or an incident waits for. -/
+theorem rekindItem_keeps {inv : State → Prop} (ops : WorkOps program inv) {state : State} (holds : inv state)
     {item : OpenItem} (member : item ∈ itemList state.openItems)
     (waits : item.kind.view.effect.isSome = true ∨ item.kind.view.incident.isSome = true)
-    (kind : OpenKind) : inv (Feature.Work.reopen state item.id kind) :=
-  ops.rekind state _ holds (fun item => by split <;> rfl) fun other inside changed => by
+    (kind : OpenKind) : inv (state.rekindItem item.id kind) :=
+  Laws.State.rekindItem_eq state item.id kind ▸ ops.rekind state _ holds (fun item => by split <;> rfl) fun other inside changed => by
     split at changed
     · rename_i same
       rw [ops.distinct state holds other inside item member (beq_iff_eq.mp same)]
@@ -291,7 +292,7 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv) {c
     | exact installed_keeps ops holds member unstarted _ _ _ _ _ _ fun _ same => by cases same
     | exact ops.complete _ _ _ _ _ holds member unstarted fun _ same => by cases same
     | exact ops.raise _ _ _ _ _ _ holds member effect (by assumption)
-    | exact reopen_keeps ops holds member (.inl effect) _
+    | exact rekindItem_keeps ops holds member (.inl effect) _
 
 /-- `Hooks.retryIncident` keeps `inv`. -/
 theorem retryIncident_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
@@ -303,7 +304,7 @@ theorem retryIncident_keeps {inv : State → Prop} (ops : WorkOps program inv) {
   · cases ran
   · split at ran
     · cases ran
-      exact reopen_keeps ops holds member (.inr (by rw [waits]; rfl)) _
+      exact rekindItem_keeps ops holds member (.inr (by rw [waits]; rfl)) _
     · cases ran
     · cases ran
 

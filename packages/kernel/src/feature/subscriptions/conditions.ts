@@ -44,6 +44,7 @@ import {
   type WriteEvent,
   itemKeyText, itemsInOrder, sameItemKey, type OccurrenceId,
 } from "../../state.js";
+import { rekindItem } from "../../state/summarized.js";
 import {
   EvaluationTag, ctxPositionLe, disarm, evalContext, inside, subscriptionOf, withdrawInside, withdrawOccurrence, type Ctx,
 } from "../../hooks.js";
@@ -105,11 +106,7 @@ export function evaluateItem(ctx: Ctx, item: OpenItem, condition: ConditionTrigg
     case ConditionalRetrigger.EachWrite:
       return committed([state, value.value]);
     case ConditionalRetrigger.Edge: {
-      const recorded: State = {
-        ...state,
-        openItems: state.openItems.map((open) =>
-          sameItemKey(open.id, item.id) ? { ...open, kind: { tag: OpenKindTag.Conditional, detail: { ...detail, lastValue: value.value } } } : open),
-      };
+      const recorded = rekindItem(state, item.id, { tag: OpenKindTag.Conditional, detail: { ...detail, lastValue: value.value } });
       return committed([recorded, value.value && detail.lastValue !== true]);
     }
   }

@@ -46,8 +46,7 @@ def evaluateItem (ctx : Ctx) (item : OpenItem) (trigger : ConditionTrigger) (sta
   match ctx.program.options.conditionalRetrigger with
   | .eachWrite => .ok (state, value)
   | .edge =>
-    let recorded := { state with openItems := state.openItems.map fun _ open_ =>
-      if open_.id == item.id then { open_ with kind := .conditional { detail with lastValue := some value } } else open_ }
+    let recorded := state.rekindItem item.id (.conditional { detail with lastValue := some value })
     .ok (recorded, value && detail.lastValue != some true)
 
 /-- What an item does once open: a Conditional one is evaluated at once, where no filter applies

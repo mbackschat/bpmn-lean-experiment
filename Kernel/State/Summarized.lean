@@ -1,0 +1,72 @@
+module
+
+public import Kernel.State
+
+/-! # The owner primitives of the summarized fields features write
+
+The content fields a DC21 or DC29 index summarizes (open items, the parked arrivals, the held occurrences and the
+compensation runs, beside the tokens, occurrences and scope occurrences the State layer alone writes) are written only
+by the State layer, so each index is kept by its owner primitives and a feature inherits its coherence through them,
+adding no coherence proof of its own (K0.12's coherence-laws group). These are the primitives a feature or `Kernel.Hooks`
+calls; each changes its field as the feature's own update did. The compensation records are written here too, since
+they share the runs' slot. Part of the State layer, above `Kernel.State`; `Kernel.Hooks` re-exports it.
+`scripts/kernel-effects.lean` fails a write of a summarized field outside the State layer and `Kernel.Step`.
+-/
+
+public section
+
+namespace Kernel
+
+namespace State
+
+/-- Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. -/
+def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
+  { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item }
+
+/-- Park `waiting` at its join, after the arrivals parked before it. -/
+def park (state : State) (waiting : Parked) : State :=
+  { state with slots := { state.slots with parked := state.slots.parked ++ [waiting] } }
+
+/-- Take the arrivals `consumed` off their joins. -/
+def unpark (state : State) (consumed : List Parked) : State :=
+  { state with slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) } }
+
+/-- Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). -/
+def putHeld (state : State) (occurrence : Occurrence) : State :=
+  { state with slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope } }
+
+/-- The retained compensation records replaced by `retained`, the runs kept. -/
+def retain (state : State) (retained : List Compensable) : State :=
+  { state with slots := { state.slots with compensation := { state.slots.compensation with retained } } }
+
+/-- `run` in place of the compensation run under its key (`RunMap.put`). -/
+def storeRun (state : State) (run : CompensationRun) : State :=
+  { state with slots := { state.slots with
+      compensation := { state.slots.compensation with runMap := state.slots.compensation.runMap.put run } } }
+
+/-- A new compensation run `run`, which took its records out of the retained ones, leaving `kept`. -/
+def startRun (state : State) (kept : List Compensable) (run : CompensationRun) : State :=
+  { state with slots := { state.slots with
+      compensation := { retained := kept, runMap := state.slots.compensation.runMap.put run } } }
+
+/-- The compensation run of key `key` gone. -/
+def eraseRun (state : State) (key : RunKey) : State :=
+  { state with slots := { state.slots with
+      compensation := { state.slots.compensation with runMap := state.slots.compensation.runMap.erase key } } }
+
+/-- The handler context `context` no longer running in the run of key `key`. -/
+def unholdRun (state : State) (key : RunKey) (context : ScopeOccurrenceId) : State :=
+  { state with slots := { state.slots with
+      compensation := { state.slots.compensation with
+        runMap := state.slots.compensation.runMap.map fun other record =>
+          if other == key then { record with running := record.running.filter (·.1 != context) } else record } } }
+
+/-- The compensation runs in the scope occurrences `inside` gone. -/
+def dropRuns (state : State) (inside : List ScopeOccurrenceId) : State :=
+  { state with slots := { state.slots with
+      compensation := { state.slots.compensation with
+        runMap := state.slots.compensation.runMap.filter fun key _ => !inside.contains key.scope } } }
+
+end State
+
+end Kernel

@@ -80,7 +80,7 @@ theorem ready_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId} {tr
   · exact formed
   · obtain ⟨context, _, _, advanced⟩ := ended
     obtain ⟨rfl, rfl⟩ := (Laws.Compensation.isRun_iff scope trigger owner).1 (List.find?_some found)
-    rw [Laws.Compensation.unhold_eq, store_stored, unhold_mapped] at advanced
+    rw [Laws.Compensation.unhold_eq, unholdRun_stored, unhold_mapped] at advanced
     have post := mapped_formed (u := s) ((runs_form (precedes_dependsIn hooks ctx) _).1) tame (.refl s)
       (fun _ => Nat.le_refl _) (.refl _) (List.mem_map.mpr stands) advanced
     exact formed_of formed post.tame.retained post.tame.keyed post.tame.runsIssued
@@ -112,7 +112,7 @@ theorem dropWithin_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
     rw [Laws.State.runList_filter]; simp only [Laws.State.key_scope]; exact List.filter_sublist
   have tame := tame_fewer (tame_of before formed.retained formed.keyed formed.runsIssued formed.groupsStanding) fewer
   have moves := moves_fewer s fewer
-  rw [Laws.Compensation.dropWithin_spec, store_stored] at after ⊢
+  rw [Laws.Compensation.dropWithin_spec, dropRuns_stored] at after ⊢
   exact formed_of formed tame.retained tame.keyed tame.runsIssued
     (apart_of_counts (counted_fewer s fewer) formed.completions formed.issued moves.issued)
     (fun run inside => .inl (fewer.subset inside)) (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped)
@@ -153,7 +153,7 @@ theorem completed_formed (hooks : Hooks) {ctx : Ctx} {occurrence : Occurrence} {
     formed.retained record (perm.subset (List.mem_append_right _ inside))
   have whole := fun n => count_completionsIn_perm n perm
   rcases retains with ⟨_, rfl⟩ | ⟨record, _, rest⟩
-  · rw [store_stored] at after ⊢
+  · rw [retain_stored] at after ⊢
     have moves := moves_retained s (outer ++ inner.map fun record => { record with scope := target }) (Nat.le_refl _)
     refine formed_of formed (fun record inside => ?_) formed.keyed formed.runsIssued
       (apart_of_counts (fun n => ?_) formed.completions formed.issued (Nat.le_refl _)) (fun _ inside => .inl inside)
@@ -168,7 +168,7 @@ theorem completed_formed (hooks : Hooks) {ctx : Ctx} {occurrence : Occurrence} {
       omega
   · obtain ⟨_, placedAt, numbered, rest⟩ := rest
     obtain ⟨children, rfl⟩ := rest
-    rw [store_stored, Laws.State.takeCompletion_eq] at after ⊢
+    rw [retain_stored, Laws.State.takeCompletion_eq] at after ⊢
     rw [Laws.State.takeCompletion_eq] at numbered
     have moves := moves_retained s (outer ++ [record]) (Nat.le_succ s.nextCompletion)
     refine formed_of formed (fun record' inside => ?_) formed.keyed
@@ -218,7 +218,7 @@ theorem compensate_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
   rw [← shape] at fresh
   obtain ⟨taken, others, rest⟩ := Laws.Compensation.compensate_spec ran
   obtain ⟨_, perm, advanced⟩ := rest
-  rw [store_stored] at advanced
+  rw [startRun_stored] at advanced
   obtain ⟨less, _, fuel, _⟩ := Laws.Compensation.advance_spec advanced
   rw [fuel] at advanced
   have below : Laws.State.ScopeIssued s scope := by
@@ -300,7 +300,7 @@ theorem advance_ended {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
   · obtain ⟨_, _, dropped, rest⟩ := ended
     obtain ⟨ended, droppedEq, endedEq, rest⟩ := rest
     obtain ⟨resumedNone, resumedComplete, resumedOccur, _⟩ := rest
-    rw [store_stored] at droppedEq
+    rw [eraseRun_stored] at droppedEq
     have quieted : Quieted dropped ended := by
       rw [endedEq]
       cases run.leave with
@@ -354,7 +354,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
           after = stored begun { begun.slots.compensation with runMap := begun.slots.compensation.runMap.put next }) := by
   obtain ⟨taken, others, rest⟩ := Laws.Compensation.compensate_spec ran
   obtain ⟨takes, perm, advanced⟩ := rest
-  rw [store_stored] at advanced
+  rw [startRun_stored] at advanced
   have firstNew : ∀ run, FirstOf (Keyed scope trigger)
       (runList (state.slots.compensation.runMap.put { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken })) run →
       run = { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } := fun run first => by
@@ -402,7 +402,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
   subst afterEq
   have post := chain_formed (runs_form (precedes_depends ctx) less).2.2 chain tame stands
     ⟨_, Laws.State.mem_put_new _ _, rfl⟩
-  rw [store_stored]
+  rw [storeRun_stored]
   exact .inr ⟨started, begun, _, advances_of (precedes_depends ctx) law, rfl, rfl, post, rfl⟩
 
 /-- A settled run is one advance of itself, starting nothing. -/
@@ -537,7 +537,7 @@ theorem ready_inOrder {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
     exact ⟨next, [], advances_settled (formed.settled next member), rfl, rfl⟩
   · obtain ⟨context, _, _, advanced⟩ := ended
     obtain ⟨rfl, rfl⟩ := (Laws.Compensation.isRun_iff scope trigger owner).1 (List.find?_some found)
-    rw [Laws.Compensation.unhold_eq, store_stored, unhold_mapped] at advanced
+    rw [Laws.Compensation.unhold_eq, unholdRun_stored, unhold_mapped] at advanced
     have post := mapped_formed (u := state) ((runs_form (precedes_depends ctx) _).1) tame (.refl state)
       (fun _ => Nat.le_refl _) (.refl _) (List.mem_map.mpr stands) advanced
     exact released_inOrder formed post member inside sameTrigger sameScope

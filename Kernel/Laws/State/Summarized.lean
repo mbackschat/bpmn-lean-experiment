@@ -1,0 +1,71 @@
+module
+
+public import Kernel.State.Summarized
+import all Kernel.State.Summarized
+
+/-! # Laws of the kernel state: the owner primitives of the summarized fields
+
+What each primitive of `Kernel.State.Summarized` writes: its one field, as the update the feature made before the
+primitive owned it, so every law stated over that update reads the primitive through these equations. The one module that
+sees `Kernel.State.Summarized`'s bodies. Nothing executable imports this module.
+-/
+
+@[expose] public section
+
+namespace Kernel.Laws.State
+
+open Kernel
+
+theorem rekindItem_eq (state : State) (id : ItemKey) (kind : OpenKind) :
+    state.rekindItem id kind =
+      { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item } := by
+  unfold State.rekindItem; rfl
+
+theorem park_eq (state : State) (waiting : Parked) :
+    state.park waiting = { state with slots := { state.slots with parked := state.slots.parked ++ [waiting] } } := by
+  unfold State.park; rfl
+
+theorem unpark_eq (state : State) (consumed : List Parked) :
+    state.unpark consumed =
+      { state with slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) } } := by
+  unfold State.unpark; rfl
+
+theorem putHeld_eq (state : State) (occurrence : Occurrence) :
+    state.putHeld occurrence =
+      { state with slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope } } := by
+  unfold State.putHeld; rfl
+
+theorem retain_eq (state : State) (retained : List Compensable) :
+    state.retain retained =
+      { state with slots := { state.slots with compensation := { state.slots.compensation with retained } } } := by
+  unfold State.retain; rfl
+
+theorem storeRun_eq (state : State) (run : CompensationRun) :
+    state.storeRun run = { state with slots := { state.slots with
+      compensation := { state.slots.compensation with runMap := state.slots.compensation.runMap.put run } } } := by
+  unfold State.storeRun; rfl
+
+theorem startRun_eq (state : State) (kept : List Compensable) (run : CompensationRun) :
+    state.startRun kept run = { state with slots := { state.slots with
+      compensation := { retained := kept, runMap := state.slots.compensation.runMap.put run } } } := by
+  unfold State.startRun; rfl
+
+theorem eraseRun_eq (state : State) (key : RunKey) :
+    state.eraseRun key = { state with slots := { state.slots with
+      compensation := { state.slots.compensation with runMap := state.slots.compensation.runMap.erase key } } } := by
+  unfold State.eraseRun; rfl
+
+theorem unholdRun_eq (state : State) (key : RunKey) (context : ScopeOccurrenceId) :
+    state.unholdRun key context = { state with slots := { state.slots with
+      compensation := { state.slots.compensation with
+        runMap := state.slots.compensation.runMap.map fun other record =>
+          if other == key then { record with running := record.running.filter (·.1 != context) } else record } } } := by
+  unfold State.unholdRun; rfl
+
+theorem dropRuns_eq (state : State) (inside : List ScopeOccurrenceId) :
+    state.dropRuns inside = { state with slots := { state.slots with
+      compensation := { state.slots.compensation with
+        runMap := state.slots.compensation.runMap.filter fun key _ => !inside.contains key.scope } } } := by
+  unfold State.dropRuns; rfl
+
+end Kernel.Laws.State

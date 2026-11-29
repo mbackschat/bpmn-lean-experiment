@@ -222,9 +222,6 @@ def positions (ctx : Ctx) (state : State) (gateway : ElementId) (scope : ScopeOc
   let suspended := (state.slots.suspended.filter (·.scope == scope)).flatMap (suspendedFlows ctx)
   queued ++ items ++ children ++ parked ++ suspended
 
-def park (state : State) (waiting : Parked) : State :=
-  { state with slots := { state.slots with parked := state.slots.parked ++ [waiting] } }
-
 def filled (state : State) (incoming : List FlowId) (scope : ScopeOccurrenceId) : List FlowId :=
   incoming.filter fun flow => state.slots.parked.any fun waiting => waiting.flow == flow && waiting.scope == scope
 
@@ -246,9 +243,6 @@ def continuing (ctx : Ctx) (occurrence : OccurrenceId) (consumed : List Parked) 
     if consumed.any (·.occurrence == occurrence) then occurrence else (consumed.getLast?.map (·.occurrence)).getD occurrence
   | .orderInvariant => ((Parked.leastBy (fun a b => ctx.positionLe b a) consumed).map (·.occurrence)).getD occurrence
 
-def unpark (state : State) (consumed : List Parked) : State :=
-  { state with slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) } }
-
 /-- Whether an arrival at a join only parks (DC16): under `orderInvariant` every join fires as its slot's own unit, which
 `Step.reoffer?` runs once the closure is otherwise quiescent; under `declarationDepthFirst` the arrival that makes the
 join ready fires it in place, as CIB continues the arriving execution in its own operation. -/
@@ -266,11 +260,11 @@ def join (ctx : Ctx) (occurrence : Occurrence) (incoming : List FlowId) (state :
   if incoming.length ≤ 1 then .ok (signalComplete state occurrence.id (.flows (← flows state)))
   else
     let offered := state.slots.parked.any (·.occurrence == occurrence.id)
-    let parked := if offered then state else park state { occurrence := occurrence.id, flow, scope := occurrence.scope }
+    let parked := if offered then state else state.park { occurrence := occurrence.id, flow, scope := occurrence.scope }
     if !offered && parksOnly ctx || !ready parked then .ok parked
     else
       let consumed := consumed ctx parked incoming occurrence.scope
-      let unparked := unpark parked consumed
+      let unparked := parked.unpark consumed
       let selected ← flows unparked
       let firing := continuing ctx occurrence.id consumed
       let others := (consumed.map (·.occurrence)).filter (· != firing)

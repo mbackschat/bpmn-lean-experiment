@@ -123,6 +123,7 @@ public import Kernel.Laws.State.Root
 public import Kernel.Laws.State.Sample
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Subtree
+public import Kernel.Laws.State.Summarized
 public import Kernel.Laws.State.Transitions
 public import Kernel.Laws.State.Tree
 public import Kernel.Laws.State.Variables
@@ -241,6 +242,7 @@ public import Kernel.State.Removal
 public import Kernel.State.Rename
 public import Kernel.State.Root
 public import Kernel.State.Slots
+public import Kernel.State.Summarized
 public import Kernel.State.Tree
 public import Kernel.State.Variables
 public import Kernel.State.Wait

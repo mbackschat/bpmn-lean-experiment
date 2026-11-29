@@ -39,9 +39,6 @@ public section
 
 namespace Kernel.Feature.Compensation
 
-def store (state : State) (compensation : Compensations) : State :=
-  { state with slots := { state.slots with compensation } }
-
 /-- The scope occurrence of the Scope element `occurrence` is; a Call's or Activity's owned scope holds no records
 that outlive it. -/
 def ownedScope? (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option ScopeOccurrence :=
@@ -105,7 +102,7 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
     let body := ((ctx.program.element? occurrence.element).bind (·.envelope?)).any (·.multiInstance.isSome)
     let grouped := (ctx.program.options.implicitCompensation == .everySubProcess || body) && !inner.isEmpty
     if handler.isNone && !grouped then
-      .ok (store state { compensation with retained := outer ++ inner.map fun record => { record with scope := target } })
+      .ok (state.retain (outer ++ inner.map fun record => { record with scope := target }))
     else
       let (state, completion) := state.takeCompletion
       let inside := handler.all fun handler =>
@@ -117,7 +114,7 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
       let record : Compensable :=
         { subject := occurrence.element, handler, scope := target, occurrence := state.keyOf occurrence, completion,
           closure := state.completionBase, snapshot, children := inner.flatMap keptRecords }
-      .ok (store state { compensation with retained := outer ++ [record] })
+      .ok (state.retain (outer ++ [record]))
 
 /-- Whether `record` completed before `other` in the order §13.5.5 reads: under `BranchSchedule.orderInvariant` a record
 of an earlier closure first, and of one closure the one whose subject the other's structurally follows
@@ -164,10 +161,7 @@ def joinsOf (ctx : Ctx) (records : List Compensable) : List Nat :=
 
 /-- `state` with the handler context `context` no longer running in `owner`, the run holding it. -/
 def unhold (context : ScopeOccurrenceId) (owner : CompensationRun) (state : State) : State :=
-  let compensation := state.slots.compensation
-  let runMap := compensation.runMap.map fun key record =>
-    if key == owner.key then { record with running := record.running.filter (·.1 != context) } else record
-  store state { compensation with runMap }
+  state.unholdRun owner.key context
 
 /-- `state` with the handler context `context` left and no longer running in `owner`, the run holding it. -/
 def leaveContext (ctx : Ctx) (context : ScopeOccurrenceId) (owner : CompensationRun) (state : State) : State :=
@@ -224,10 +218,9 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
     | none => do
       let (state, context) := state.enterScope record.subject scope record.snapshot.toList none
       let pending := begunChildren record context
-      let compensation := state.slots.compensation
       let nested : CompensationRun :=
         { trigger, scope := context, pending, leave := none, resume := some (.group context), joins := joinsOf ctx pending }
-      let state ← advance ctx context trigger (store state { compensation with runMap := compensation.runMap.put nested }) fuel
+      let state ← advance ctx context trigger (state.storeRun nested) fuel
       .ok (state, context)
     | some handler =>
       match ctx.program.element? handler with
@@ -237,9 +230,8 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
           .error (.semanticFailure .invariant "compensation-handler-not-activity")
         else
           let (state, context) := state.enterScope handler scope record.snapshot.toList none
-          let compensation := state.slots.compensation
           let children := begunChildren record context
-          let state := store state { compensation with retained := compensation.retained ++ children }
+          let state := state.retain (state.slots.compensation.retained ++ children)
           .ok (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope }),
             context)
 
@@ -259,7 +251,7 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
     let (ready, waiting) := run.pending.partition fun record =>
       !run.readied.contains record.completion && !remaining.any (precedes ctx record ·)
     if run.pending.isEmpty && run.running.isEmpty then
-      let state := store state { compensation with runMap := compensation.runMap.erase { scope, trigger } }
+      let state := state.eraseRun { scope, trigger }
       let state := match run.leave with
         | some occurrence => state.signal (.cancel occurrence)
         | none => state
@@ -281,9 +273,7 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
         let (state, context) ← beginHandler ctx run.trigger scope state record fuel
         .ok (state, started ++ [(context, record)])) (state, [])
       -- A group's nested run joined the runs while its handlers began.
-      let compensation := state.slots.compensation
-      let state := store state { compensation with
-        runMap := compensation.runMap.put { run with pending := waiting, running := run.running ++ started } }
+      let state := state.storeRun { run with pending := waiting, running := run.running ++ started }
       .ok ((newlyReady ctx found).foldl (fun state completion => state.signal (joinReady run completion)) state)
 
 /-- The handler or group that ran in `context` is done: the context is left and the run holding it, found by that
@@ -326,9 +316,7 @@ def compensate (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option Elemen
   let (selected, kept) := compensation.retained.partition fun record =>
     covered.contains record.scope && activity.all (· == record.subject)
   let selected := selected.mergeSort (retainedBefore ctx)
-  advance ctx scope trigger (store state
-    { retained := kept,
-      runMap := compensation.runMap.put { trigger, scope, pending := selected, leave, resume, joins := joinsOf ctx selected } })
+  advance ctx scope trigger (state.startRun kept { trigger, scope, pending := selected, leave, resume, joins := joinsOf ctx selected })
     (runBound ctx state)
 
 /-- `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
@@ -360,10 +348,9 @@ def ready (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (or
           .error (.semanticFailure .invariant "compensation-join-blocked")
         else do
           let (state, context) ← beginHandler ctx owner.trigger scope state record (runBound ctx state)
-          let compensation := state.slots.compensation
-          .ok (store state { compensation with runMap := compensation.runMap.put { owner with
+          .ok (state.storeRun { owner with
             pending := owner.pending.filter (·.completion != completion), running := owner.running ++ [(context, record)]
-            readied := owner.readied.filter (· != completion) } })
+            readied := owner.readied.filter (· != completion) })
     | none =>
       match owner.running with
       | [(context, _)] => advance ctx scope trigger (unhold context owner state) (runBound ctx state)
@@ -373,9 +360,7 @@ def ready (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (or
 (`Propagation.PropagationHooks.dropRuns`): its interruption is still queued, and a run it would remove must begin no
 handler before then. -/
 def dropWithin (_ : Ctx) (scope : ScopeOccurrenceId) (state : State) : State :=
-  let inside := state.inside scope
-  let compensation := state.slots.compensation
-  store state { compensation with runMap := compensation.runMap.filter fun key _ => !inside.contains key.scope }
+  state.dropRuns (state.inside scope)
 
 /-- The record whose handler or group runs in the context `context`, of the first run holding it as `Step.scopeRole`
 reads it (`Propagation.PropagationHooks.handlerRecord`): its scope is where the record was retained, which a group's

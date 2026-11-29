@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Laws.Data.Values
 public import Kernel.Laws.State.Items
+public import Kernel.Laws.State.Summarized
 import all Kernel.Hooks
 
 /-! # Laws of the hooks module
@@ -29,7 +30,7 @@ theorem hold_eq (state : State) (occurrence : Occurrence) :
     state.hold occurrence = { ({ state with slots := { state.slots with
         heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope } } : State) with
       draft := { state.draft with ready := state.draft.ready ++ [state.keyOf occurrence] } } := by
-  simp only [State.hold]
+  simp only [State.hold, Laws.State.putHeld_eq]
 
 /-- PD2's Ready list grows in lockstep with `FeatureSlots.held`: holding an occurrence puts its held entry under its
 key and appends, to the micro-step's Ready list, its key, and nothing else, so the Ready list a micro-step journals

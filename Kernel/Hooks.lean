@@ -2,6 +2,7 @@ module
 
 public import Kernel.State
 public import Kernel.State.Removal
+public import Kernel.State.Summarized
 
 /-! # Kernel hooks
 
@@ -175,10 +176,7 @@ def chooseStart (named : Option ElementId) (fired : List ElementId) : Except Fai
 /-- Hold an occurrence whose InputSet is unavailable (`FeatureSlots.held`), and record it in the micro-step's Ready
 list: the one writer of `Transition.ready`, so the list names exactly the occurrences the micro-step holds. -/
 def State.hold (state : State) (occurrence : Occurrence) : State :=
-  { state with
-    slots := { state.slots with
-      heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
-    draft := { state.draft with ready := state.draft.ready ++ [state.keyOf occurrence] } }
+  { state.putHeld occurrence with draft := { state.draft with ready := state.draft.ready ++ [state.keyOf occurrence] } }
 
 /-- What an expression evaluated from `scope` reads. -/
 def State.evalContext (state : State) (program : Program) (scope : ScopeOccurrenceId) : EvalContext :=
