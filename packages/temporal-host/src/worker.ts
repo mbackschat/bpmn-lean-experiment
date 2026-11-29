@@ -35,8 +35,32 @@ let bundle: Promise<WorkflowBundleWithSourceMap> | undefined;
  */
 export function loadWorkflowBundle(): Promise<WorkflowBundleWithSourceMap> {
   // Successful Webpack progress is noise; compilation errors stay visible.
-  bundle ??= bundleWorkflowCode({ workflowsPath, logger: new DefaultLogger("ERROR") });
+  bundle ??= bundleWorkflowCode({ workflowsPath, logger: new DefaultLogger("ERROR") }).then(bindBuiltIns);
   return bundle;
+}
+
+/**
+ * The built-ins `bindBuiltIns` binds, as the parameter list it writes into the bundle's source. The SDK runs the bundle
+ * in a `node:vm` context whose global Node contextifies with property interceptors, so every free read of a global
+ * calls into Node: about 115 ns against 1.5 ns outside the sandbox (Node 26.10.0, 2026-11-29), and the kernel reads
+ * `Math`, `BigInt`, `Number`, `Set` and their peers millions of times in one long closure, which made its step 2.3
+ * times as costly in the sandbox as in the memory host. Only built-ins the SDK never replaces belong here: it swaps
+ * `Date`, the timers, `WeakRef` and `FinalizationRegistry` per Workflow, and a bound copy would keep the original.
+ */
+export const boundBuiltIns = "Array, BigInt, Error, JSON, Map, Math, Number, Object, Reflect, Set, String, Symbol, TypeError";
+
+/**
+ * `built` with its code wrapped in a function whose parameters are `boundBuiltIns`, called once with them, so the code
+ * reads each as a closure variable. The SDK's global declaration on the first line and the trailing source map stay
+ * outside; the source map then misplaces only columns of the bundle's second line, Webpack's bootstrap. Any other shape
+ * is refused rather than run unbound.
+ */
+export function bindBuiltIns(built: WorkflowBundleWithSourceMap): WorkflowBundleWithSourceMap {
+  const head = "var __TEMPORAL__;\n";
+  const sourceMap = built.code.lastIndexOf("\n//# sourceMappingURL=");
+  if (!built.code.startsWith(head) || sourceMap < head.length) throw new Error("unexpected Workflow bundle shape");
+  const body = built.code.slice(head.length, sourceMap);
+  return { ...built, code: `${head}(function (${boundBuiltIns}) {${body}\n})(${boundBuiltIns});${built.code.slice(sourceMap)}` };
 }
 
 export interface HostWorkerOptions {
