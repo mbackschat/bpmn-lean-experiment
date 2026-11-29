@@ -771,8 +771,26 @@ export function programDeclares(program: Program, definition: DefinitionRef | nu
  * included. Element identifiers are unique, so at most one Scope declares it.
  */
 export function programItemScope(program: Program, name: string): ElementId | null {
-  const declaring = program.elements.find((element) => elementScope(element)?.[1].items.includes(name) ?? false);
-  return declaring === undefined ? null : elementHeader(declaring).id;
+  return itemScopeIndex(program).get(name) ?? null;
+}
+
+/**
+ * Each program's item names by the first Scope element that declares them, as `programItemScope`'s search finds it,
+ * built once per program object like `elementIndex`: every visibility test of a variable asks it (`shows`).
+ */
+const itemScopeIndexes = new WeakMap<Program, ReadonlyMap<string, ElementId>>();
+
+function itemScopeIndex(program: Program): ReadonlyMap<string, ElementId> {
+  const held = itemScopeIndexes.get(program);
+  if (held !== undefined) return held;
+  const index = new Map<string, ElementId>();
+  for (const element of program.elements) {
+    const scope = elementScope(element);
+    if (scope === null) continue;
+    for (const item of scope[1].items) if (!index.has(item)) index.set(item, scope[0].id);
+  }
+  itemScopeIndexes.set(program, index);
+  return index;
 }
 
 /**
