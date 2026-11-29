@@ -52,7 +52,9 @@ test("two units issuing in the opposite order compact to the same committed keys
 
   const committed = (written: State, schedule: unknown = BranchSchedule.OrderInvariant): Readonly<Record<string, unknown>> => {
     const compacted = compact(schedule, base, log, written);
-    assert.ok(compacted.ok, JSON.stringify(compacted));
+    // Only a failure is printed: a state `compact` takes without the commit's journal ordering still holds its idle
+    // reports, keyed by unit keys, whose BigInt fingerprints JSON does not encode.
+    assert.ok(compacted.ok, compacted.ok ? undefined : JSON.stringify(compacted));
     const after = compacted.value as State;
     assert.equal(after.issued, null, "the issue table empties");
     return {
@@ -112,7 +114,7 @@ test("a child issued under a scope occurrence the closure then leaves takes the 
   const [opened, fresh] = state.enterScope(opening, "Sub", root, [], null);
   const [entered, earlier] = state.enterScope(opened, "Inner", fresh, [], null);
   const before = compact(BranchSchedule.OrderInvariant, opening, log, removal.leaveScope(entered, positionLe(entered), earlier));
-  assert.ok(before.ok, JSON.stringify(before));
+  assert.ok(before.ok, before.ok ? undefined : JSON.stringify(before));
   const start = before.value as State;
   const sub = "3:Sub#0/" as ScopeOccurrenceId;
   assert.deepEqual(start.scopeOrdinals, [[{ parent: root, element: "Sub" }, 1], [{ parent: sub, element: "Inner" }, 1]],
@@ -121,7 +123,7 @@ test("a child issued under a scope occurrence the closure then leaves takes the 
   const [issued, inner] = state.enterScope({ ...start, issuing, issueNext: 0 }, "Inner", sub, [], null);
   const owned = { cause: { tag: journal.CauseTag.Idle, scope: inner }, element: "Inner", owner: inner, started: [], ended: [], ready: [] };
   const outcome = compact(BranchSchedule.OrderInvariant, start, log, removal.leaveScope({ ...issued, journal: [owned] }, positionLe(issued), sub));
-  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.ok(outcome.ok, outcome.ok ? undefined : JSON.stringify(outcome));
   const after = outcome.value as State;
   assert.deepEqual(after.journal.map((transition) => transition.owner), ["5:Inner#1/3:Sub#0/"]);
   assert.deepEqual(after.scopeOrdinals, [[{ parent: root, element: "Sub" }, 1]]);
