@@ -216,10 +216,10 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
     rw [compact_nextCompletion ran]
     exact held.issued completion (same.mem_iff.mp member)
   case settled =>
-    rintro run' member record' ⟨pending, ready⟩
+    rintro run' member record' ⟨pending, unreadied, ready⟩
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
     obtain ⟨x, xIn, rfl⟩ := List.mem_map.mp pending
-    refine held.settled run runIn x ⟨xIn, fun other otherIn precede =>
+    refine held.settled run runIn x ⟨xIn, by simpa [renameCompensable_eq] using unreadied, fun other otherIn precede =>
       ready (renameCompensable (commitRenaming schedule start log (ordered log state)) other) ?_ ?_⟩
     · rcases List.mem_append.mp otherIn with inPending | inRunning
       · exact List.mem_append_left _ (List.mem_map_of_mem inPending)

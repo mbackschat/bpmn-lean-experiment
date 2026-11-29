@@ -202,6 +202,7 @@ def compensationRows : List Field := [
   content ``Kernel.RunRecord.leave,
   content ``Kernel.RunRecord.resume,
   keyedLater ``Kernel.RunRecord.joins "K0.12 group 3b: completion numbers read as a set, in the order of pending",
+  keyedLater ``Kernel.RunRecord.readied "K0.12 group 3b: completion numbers read as a set, in the order advances marked them",
   -- `CompensableChild`
   content ``Kernel.CompensableChild.subject,
   content ``Kernel.CompensableChild.handler,

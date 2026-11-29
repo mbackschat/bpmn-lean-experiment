@@ -28,7 +28,7 @@ def triggersOf (signals : List Signal) : List (OccurrenceName ⊕ Origin) :=
     | .compensate _ _ trigger _ _ => some (.inl trigger)
     | .raise event origin => if event.isCancel then some (.inr origin) else none
     | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _ | .remove _ _
-    | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ => none
+    | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ => none
 
 /-- An empty queue carries no trigger. -/
 theorem triggersOf_nil : triggersOf [] = [] := rfl
@@ -54,7 +54,7 @@ def resumesOf (signals : List Signal) : List (Option Resume) :=
   signals.filterMap fun
     | .compensate _ _ _ _ resume => some resume
     | .raise _ _ | .arm _ _ _ | .armScope _ | .armGateway _ _ _ | .begin _ | .complete _ _ _ _ | .write _ _ _
-    | .remove _ _ | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ => none
+    | .remove _ _ | .occur _ _ _ _ _ | .cancel _ | .fire _ _ | .endInstance _ _ | .compensationFailed _ _ _ _ | .compensationReady _ _ _ => none
 
 /-- Queuing signals adds the resumes they carry to the queued ones. -/
 theorem resumesOf_append (signals more : List Signal) :

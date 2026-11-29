@@ -418,11 +418,26 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   obtain ⟨notified, folded, ran⟩ := bind_ok ran
   obtain ⟨written, wrote, ran⟩ := bind_ok ran
   obtain ⟨groups, keyed, ran⟩ := bind_ok ran
+  split at ran
+  · cases ran
   refine ⟨notified, written, _, folded, wrote, fun index key found => ?_, (Except.ok.inj ran).symm⟩
   obtain ⟨signal, queued, grouped⟩ := groupKeys_grouped keyed index key found
   cases signal <;> simp only [signalWork, Bool.false_eq_true, Option.isSome_none, or_self] at grouped
   · exact .inl ⟨_, _, _, _, queued⟩
-  · exact .inr ⟨_, _, queued⟩
+  · exact .inr ⟨_, _, _, queued⟩
+
+/-- A micro-step whose batch's group roots are not fresh, two sharing a key or one already queued
+(`groupsFresh_repeat`), fails as an invariant failure instead of committing a batch with a signal overwritten. That no
+reachable micro-step queues such a batch is unproved. -/
+theorem conclude_collision {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
+    {owner : ScopeOccurrenceId} {state notified written : State} {groups : List (Option UnitKey)}
+    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
+      (journalDraft unit cause element owner state) = .ok notified)
+    (wrote : hooks.written ctx state.writes notified = .ok written)
+    (keyed : written.batchSignals.mapM (fun signal => groupKey? ctx written (signalWork hooks ctx signal)) = .ok groups)
+    (stale : groupsFresh written groups = false) :
+    conclude hooks ctx unit cause element owner state = .error (.semanticFailure .invariant "group-key-collision") := by
+  simp only [conclude, bind, Except.bind, folded, wrote, keyed, stale, Bool.not_false, ite_true]
 
 /-- A micro-step runs forward through its body, absorb and conclusion: `microStep_ok` read backwards. -/
 theorem microStep_of {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
@@ -454,7 +469,7 @@ theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cau
           draft := {}, writes := [] } : State).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude
   simp only [journalDraft_eq, clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, quiet, unsignalled,
-    List.mapM_nil, List.getElem?_nil, Option.join_none]
+    List.mapM_nil, List.getElem?_nil, Option.join_none, groupsFresh_nil, Bool.not_true, Bool.false_eq_true, ite_false]
 
 /-- No running batch: what every micro-step leaves, since `Step.conclude` moves the batches under its unit. -/
 abbrev Unbatched (state : State) : Prop :=
@@ -770,7 +785,7 @@ theorem dispatchSignal_ok {hooks : Hooks} {ctx : Ctx} {signal : Signal} {state a
     exact .onCompensate (scope_of_present present (by simp [signalWork])) ran
   | compensationFailed handler code message origin =>
     exact .onCompensationFailed (scope_of_present present (by simp [signalWork])) ran
-  | compensationReady scope context =>
+  | compensationReady scope trigger ordinal =>
     exact .onCompensationReady (scope_of_present present (by simp [signalWork])) ran
 
 /-- A committed deferred begin ran its begin. -/

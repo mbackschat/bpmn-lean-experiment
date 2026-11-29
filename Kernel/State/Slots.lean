@@ -136,7 +136,9 @@ structure Compensable where
 /-- One compensation trigger in progress for the records retained in `scope`: handlers still `pending`, and those
 `running` in their own context scope occurrence. Once all completed, the occurrence `leave` is cancelled and
 `resume`'s occurrence completes. `joins` holds the completion numbers of the run's records whose handler waits for two
-or more of the run's other handlers, whose start is readiness work under `BranchSchedule.orderInvariant` (DC30). -/
+or more of the run's other handlers, whose start is readiness work under `BranchSchedule.orderInvariant` (DC30), and
+`readied` those of them whose readiness is queued: still pending, so a handler that waits for one of them waits on,
+and never started by an advance, only by their own readiness unit. -/
 structure CompensationRun where
   trigger : OccurrenceName
   scope : ScopeOccurrenceId
@@ -145,6 +147,7 @@ structure CompensationRun where
   leave : Option OccurrenceId
   resume : Option Resume
   joins : List Nat := []
+  readied : List Nat := []
   deriving Repr
 
 /-- The occurrence a run's readiness key names beside its scope occurrence (DC30): its trigger's, the Compensation
@@ -157,10 +160,6 @@ def CompensationRun.anchor? (run : CompensationRun) : Option OccurrenceId :=
   | some (.occur _ _ _) => run.leave
   | some (.group _) => none
   | none => run.leave
-
-/-- Whether `run` is the one in `scope` that holds the handler context `context` running. -/
-def CompensationRun.holds (scope context : ScopeOccurrenceId) (run : CompensationRun) : Bool :=
-  run.scope == scope && run.running.any (·.1 == context)
 
 /-- A compensation run's key, the scope occurrence it runs in and its trigger, which `Feature.Compensation.isRun`
 finds it by: two runs may share a scope occurrence (#103), never a trigger there, since a group's nested run has a
@@ -197,19 +196,21 @@ structure RunRecord where
   leave : Option OccurrenceId
   resume : Option Resume
   joins : List Nat := []
+  readied : List Nat := []
   deriving Repr
 
 /-- The run of key `key` whose record is `record`. -/
 def RunRecord.toRun (record : RunRecord) (key : RunKey) : CompensationRun :=
   { trigger := key.trigger, scope := key.scope, pending := record.pending, running := record.running
-    leave := record.leave, resume := record.resume, joins := record.joins }
+    leave := record.leave, resume := record.resume, joins := record.joins, readied := record.readied }
 
 /-- A run's key. -/
 def CompensationRun.key (run : CompensationRun) : RunKey := { scope := run.scope, trigger := run.trigger }
 
 /-- A run's record under its key. -/
 def CompensationRun.toRecord (run : CompensationRun) : RunRecord :=
-  { pending := run.pending, running := run.running, leave := run.leave, resume := run.resume, joins := run.joins }
+  { pending := run.pending, running := run.running, leave := run.leave, resume := run.resume, joins := run.joins
+    readied := run.readied }
 
 /-- The compensation runs in progress, each its record under its key. Every reader looks a run up by its key
 (`Feature.Compensation.advance`) or by a context it runs, or filters or searches all of them; none takes an order from

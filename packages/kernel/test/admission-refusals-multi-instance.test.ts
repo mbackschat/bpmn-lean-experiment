@@ -340,3 +340,14 @@ test("multi-instance: instances that always wait, a sequential loop and CIB's sc
   assert.equal(refusalOf(cibSchedule(instances({ completionCondition: itemIsB }))(base())), null, "declarationDepthFirst");
   assert.equal(refusalOf(cibSchedule(instances({}, ["N"], ...writesX))(base())), null, "declarationDepthFirst");
 });
+
+/**
+ * One closure finishes a parallel loop's body at most once, which the group roots of a batch rest on (`groupsFresh`):
+ * finishing it twice needs two of its instances completing in one closure, each meeting the completion condition, and
+ * such a loop is refused; without a condition the body finishes only with its last instance.
+ */
+test("multi-instance: one closure finishes a body once, since instances completing together under a condition are refused", () => {
+  const broadcast = (over: Json) => instances(over, ["C"], [catchEvent("C", signal(), [], "T")]);
+  assert.equal(refusalOf(broadcast({ completionCondition: itemIsB })(base())), "multiInstance.concurrentInstances");
+  assert.equal(refusalOf(broadcast({})(base())), null);
+});

@@ -8,11 +8,14 @@ Which unit a Multi-Instance body's finish and a compensation run's readiness wor
 completion makes a body finish is the one the closure ran last among its siblings, so a finish run in that instance's
 unit is keyed by the order the closure ran them in (probe P11). Under `BranchSchedule.orderInvariant` the finish
 therefore runs under the body's finish root (`UnitKey.finishUnit?`), keyed by the scope occurrence holding the body's
-instances, the body's element and the number of the body's finishes the closure queued before it:
-`Kernel.Step.conclude` queues it there, and `Kernel.Step.absorb` never runs it in place. A compensation run's end, and
-the start of a handler that waits for two or more others, likewise lands in whichever handler's completion the closure
-ran last (probe P17 W2, W3), so `Feature.Compensation.handlerCompleted` queues that work as `Signal.compensationReady`,
-which runs under the run's readiness root (`UnitKey.readyUnit?`). None matches a guarded type.
+instances, the body's element and the number of the body's finishes the closure queued before it, which stays 0 within
+one body, since a loop whose instances complete together under a completion condition is refused
+(`admission-refusals-multi-instance.test.ts`): `Kernel.Step.conclude` queues it there, and `Kernel.Step.absorb` never
+runs it in place. A compensation run's end, and the start of a handler that waits for two or more others, likewise
+lands in whichever handler's completion the closure ran last (probe P17 W2, W3), so `Feature.Compensation.advance`
+queues a join's start and `Feature.Compensation.handlerCompleted` the run's end as `Signal.compensationReady`, which
+runs under the run's readiness root at the join's index or the run's end (`UnitKey.readyUnit?`). None matches a guarded
+type.
 -/
 
 public section
@@ -57,20 +60,19 @@ def finishKey? (ctx : Ctx) (state : State) (work : SignalWork) : Except Failure 
     | some key => .ok (some key)
     | none => .error (.semanticFailure .invariant "finish-unit-unkeyed")
 
-/-- The key a compensation run's readiness signal (`SignalWork.ready`) runs under: the run's readiness root at the
-least ordinal neither queued nor run (`UnitKey.readyUnit?`, `CompensationRun.anchor?`), `none` for every other signal; a
-readiness without its run, or without a key, is an invariant failure. Only `Feature.Compensation.handlerCompleted`
-queues one, under `BranchSchedule.orderInvariant`, at most one per micro-step, which completes at most one handler. It
-reads no unit, so the work runs under one key whichever handler's completion released it. -/
+/-- The key a compensation run's readiness signal (`SignalWork.ready`) runs under: the run's readiness root at the work's
+own ordinal in the run (`UnitKey.readyUnit?`, `CompensationRun.anchor?`), a join's index in the run's joins or, for the
+run's end, their length, `none` for every other signal; a readiness without its run, or without a key, is an invariant
+failure. The ordinal names what the work starts, never when the closure queued it, so the key reads neither a unit nor
+the order of the handlers' completions (`compensation-readiness-schedules.test.ts`). -/
 def readyKey? (state : State) (work : SignalWork) : Except Failure (Option UnitKey) :=
   match work.ready with
   | none => .ok none
-  | some (scope, context) =>
-    match state.slots.compensation.runs.find? (·.holds scope context) with
+  | some (scope, trigger, ordinal) =>
+    match state.slots.compensation.runMap.get? { scope, trigger } with
     | none => .error (.semanticFailure .invariant "ready-run-missing")
-    | some run =>
-      let key := UnitKey.readyUnit? run.scope run.anchor?
-      match key (freeOrdinal state key) with
+    | some record =>
+      match UnitKey.readyUnit? scope (record.toRun { scope, trigger }).anchor? ordinal with
       | some key => .ok (some key)
       | none => .error (.semanticFailure .invariant "ready-unit-unkeyed")
 
@@ -80,5 +82,15 @@ def groupKey? (ctx : Ctx) (state : State) (work : SignalWork) : Except Failure (
   match ← finishKey? ctx state work with
   | some key => .ok (some key)
   | none => readyKey? state work
+
+/-- Whether the group roots `groups` of one batch are fresh: no two share a key and none is queued already, so
+`State.queueBatch` overwrites no queued signal. A body finishes once per closure, since finishing it twice needs
+instances completing together under a completion condition, which admission refuses
+(`multiInstance.concurrentInstances`, `admission-refusals-multi-instance.test.ts`); a run readies each join once and
+ends once. That no batch breaks it is unproved, so a break is an invariant failure, never an overwrite. -/
+def groupsFresh (state : State) : List (Option UnitKey) → Bool
+  | [] => true
+  | none :: rest => groupsFresh state rest
+  | some key :: rest => !rest.contains (some key) && !state.queuedSignals.contains key && groupsFresh state rest
 
 end Kernel.Step

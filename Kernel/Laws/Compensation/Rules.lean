@@ -114,22 +114,24 @@ def Precedes (flowFrom : List ElementId → ElementId → Bool) (boundaries : El
       (record.subject = other.subject ∨ flowFrom [record.subject] other.subject = true ∨
         ∃ name ∈ reads other.subject, name ∈ writes record.subject))
 
-/-- A pending handler may start when no pending or running handler must complete before it. -/
+/-- A pending handler may start when no pending or running handler must complete before it, unless it is a join whose
+readiness is queued (`CompensationRun.readied`), which only its own readiness unit starts (DC30). -/
 def Ready (precedes : Compensable → Compensable → Prop) (run : CompensationRun) (record : Compensable) : Prop :=
-  record ∈ run.pending ∧ ∀ other ∈ run.pending ++ run.running.map (·.2), ¬ precedes record other
+  record ∈ run.pending ∧ record.completion ∉ run.readied ∧ ∀ other ∈ run.pending ++ run.running.map (·.2), ¬ precedes record other
 
-/-- One advance of a run: it starts exactly its ready handlers, at once, and keeps the others pending. -/
+/-- One advance of a run: it starts exactly its ready handlers, at once, and keeps the others pending and the queued
+readinesses queued. -/
 def Advances (precedes : Compensable → Compensable → Prop) (run after : CompensationRun) (started : List Compensable) :
     Prop :=
   (∀ record, record ∈ started ↔ Ready precedes run record) ∧
     (∀ record, record ∈ after.pending ↔ record ∈ run.pending ∧ ¬ Ready precedes run record) ∧
-    after.running.map (·.2) = run.running.map (·.2) ++ started
+    after.running.map (·.2) = run.running.map (·.2) ++ started ∧ after.readied = run.readied
 
 /-- So a handler never starts while one that must complete before it is pending or running. -/
 theorem Advances.respectsOrder {precedes : Compensable → Compensable → Prop} {run after : CompensationRun}
     {started : List Compensable} (law : Advances precedes run after started) {record other : Compensable}
     (begun : record ∈ started) (waiting : other ∈ run.pending ++ run.running.map (·.2)) : ¬ precedes record other :=
-  ((law.1 record).1 begun).2 other waiting
+  ((law.1 record).1 begun).2.2 other waiting
 
 /-- In particular a Sequence Flow from an earlier record's subject keeps its handler waiting for the later one's. -/
 theorem Advances.flowOrder {flowFrom : List ElementId → ElementId → Bool} {boundaries : ElementId → List ElementId}
@@ -145,9 +147,9 @@ theorem Advances.settles {precedes : Compensable → Compensable → Prop} {run 
     {started : List Compensable} (law : Advances precedes run after started) (record : Compensable) :
     ¬ Ready precedes after record := fun ready => by
   obtain ⟨pending, unready⟩ := (law.2.1 record).1 ready.1
-  refine unready ⟨pending, fun other waiting first => ?_⟩
-  refine ready.2 other ?_ first
-  rw [List.mem_append, law.2.2, List.mem_append]
+  refine unready ⟨pending, law.2.2.2 ▸ ready.2.1, fun other waiting first => ?_⟩
+  refine ready.2.2 other ?_ first
+  rw [List.mem_append, law.2.2.1, List.mem_append]
   rcases List.mem_append.mp waiting with waits | runs
   · by_cases now : Ready precedes run other
     · exact .inr (.inr ((law.1 other).2 now))
@@ -158,7 +160,7 @@ theorem Advances.settles {precedes : Compensable → Compensable → Prop} {run 
 theorem Advances.claims {precedes : Compensable → Compensable → Prop} {run after : CompensationRun}
     {started : List Compensable} (law : Advances precedes run after started) (record : Compensable) :
     record ∈ claimed after ↔ record ∈ claimed run := by
-  simp only [claimed, List.mem_append, law.2.2, law.2.1 record, law.1 record]
+  simp only [claimed, List.mem_append, law.2.2.1, law.2.1 record, law.1 record]
   by_cases now : Ready precedes run record
   · exact ⟨fun _ => .inl now.1, fun _ => .inr (.inr now)⟩
   · constructor
@@ -185,9 +187,15 @@ theorem TakesOut.claimsSelected {covered : ScopeOccurrenceId → Prop} {activity
 after none of its run's pending or running records. -/
 theorem Ready.any_iff {test : Compensable → Compensable → Bool} {run : CompensationRun} {record : Compensable} :
     Ready (test · · = true) run record ↔
-      record ∈ run.pending ∧ (!(run.pending ++ run.running.map (·.2)).any (test record ·)) = true := by
-  rw [Bool.not_eq_true', List.any_eq_false]
-  rfl
+      record ∈ run.pending ∧ (!run.readied.contains record.completion && !(run.pending ++ run.running.map (·.2)).any
+        (test record ·)) = true := by
+  rw [Bool.and_eq_true, Bool.not_eq_true', Bool.not_eq_true', List.any_eq_false]
+  simp only [Ready, List.contains_eq_any_beq, List.any_eq_false, beq_iff_eq]
+  constructor
+  · rintro ⟨pending, unreadied, waits⟩
+    exact ⟨pending, fun other inside same => unreadied (same ▸ inside), waits⟩
+  · rintro ⟨pending, unreadied, waits⟩
+    exact ⟨pending, fun inside => unreadied _ inside rfl, waits⟩
 
 /-- The run that `trigger` started in `scope`: two runs never share both. -/
 def Keyed (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (run : CompensationRun) : Prop :=

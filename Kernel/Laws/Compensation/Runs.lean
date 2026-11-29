@@ -89,8 +89,8 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
   cancel : ∀ state id, inv state → inv (state.signal (.cancel id)) ∧
     ∀ other, settled state other → settled (state.signal (.cancel id)) other
   /-- A run's readiness work queued as a unit of its own (DC30). -/
-  ready : ∀ state scope context, inv state → inv (state.signal (.compensationReady scope context)) ∧
-    ∀ other, settled state other → settled (state.signal (.compensationReady scope context)) other
+  ready : ∀ state scope trigger ordinal, inv state → inv (state.signal (.compensationReady scope trigger ordinal)) ∧
+    ∀ other, settled state other → settled (state.signal (.compensationReady scope trigger ordinal)) other
   /-- The completion a run held in a state that kept `inv` resumes by. -/
   complete : ∀ state id leave writes rule, inv state → settled state id →
     (∃ held, inv held ∧ ∃ run ∈ held.slots.compensation.runs, run.resume = some (.complete id leave)) →

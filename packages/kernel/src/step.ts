@@ -48,7 +48,7 @@ import { deferred, effectContinuation, timerJob } from "./step/jobs.js";
 import { advanceClock, admitChoicesThen, command, deliverEffectResult } from "./step/inputs.js";
 import { perform, requireScope, queuedNames, type SignalRun } from "./step/stale.js";
 import { reoffer } from "./step/offer.js";
-import { finishOf, groupKey } from "./step/finish.js";
+import { finishOf, groupKey, groupsFresh } from "./step/finish.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
 export function signalName(next: Signal): string {
@@ -257,8 +257,8 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
       return other((state) => hooks.failCompensation(ctx, next.handler, next.code, next.message, next.origin, state), [], [],
         [next.handler]);
     case SignalTag.CompensationReady:
-      return { ...other((state) => hooks.compensationReady(ctx, next.scope, next.context, state), [], [], [next.scope]),
-        ready: [next.scope, next.context] };
+      return { ...other((state) => hooks.compensationReady(ctx, next.scope, next.trigger, next.ordinal, state), [], [],
+        [next.scope]), ready: [next.scope, next.trigger, next.ordinal] };
   }
   return assertNever(next);
 }
@@ -281,7 +281,7 @@ function absorb(hooks: Hooks, ctx: Ctx, before: number, state: State): Outcome {
 /**
  * Turn the draft into the transition of the unit `unit` (`journalDraft`), tell the features what the micro-step removed
  * and wrote, and queue the micro-step's batches under `unit` (`queueBatch`), a body's finish and a compensation run's
- * readiness under their group roots (`groupKey`).
+ * readiness under their group roots (`groupKey`), each fresh (`groupsFresh`).
  */
 function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): Outcome {
   let current = journalDraft(unit, cause, element, owner, state);
@@ -298,6 +298,7 @@ function conclude(hooks: Hooks, ctx: Ctx, unit: UnitKey, cause: Cause, element: 
     if (!key.ok) return key;
     groups.push(key.value);
   }
+  if (!groupsFresh(written.value, groups)) return semanticFailure(SemanticCause.Invariant, "group-key-collision");
   return committed({ ...queueBatch(written.value, unit, (index) => groups[index] ?? null), issuing: null, issueNext: 0 });
 }
 

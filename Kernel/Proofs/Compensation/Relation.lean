@@ -204,7 +204,7 @@ theorem unissued_completion_rejected :
 
 /-- A run whose pending record may start breaks `RunsSettled`. -/
 theorem ready_pending_rejected : ¬ RunsSettled (fun _ _ => False) (holdingState { runMap := (∅ : RunMap).put pendingRun } []) := fun settled =>
-  settled pendingRun (by simp [holdingState]) recordA ⟨by simp [pendingRun], fun _ _ none => none⟩
+  settled pendingRun (by simp [holdingState]) recordA ⟨by simp [pendingRun], by simp [pendingRun], fun _ _ none => none⟩
 
 /-- A run in a scope occurrence not yet issued breaks `RunsIssued`. -/
 theorem unissued_run_rejected : ¬ RunsIssued (holdingState { runMap := (∅ : RunMap).put { pendingRun with scope := unissuedScope } } []) :=

@@ -60,18 +60,18 @@ theorem a_ne_b : recordA ≠ recordB := by
   simp [recordA, recordB, subjectA, subjectB]
 
 theorem b_ready : Ready precedesAB both recordB := by
-  refine ⟨by simp [both], fun other mem => ?_⟩
+  refine ⟨by simp [both], by simp [both], fun other mem => ?_⟩
   simp [both] at mem
   rcases mem with rfl | rfl
   · exact b_not_precedes_a
   · exact b_not_precedes_b
 
 theorem a_not_ready : ¬ Ready precedesAB both recordA := fun ready =>
-  ready.2 recordB (by simp [both]) a_precedes_b
+  ready.2.2 recordB (by simp [both]) a_precedes_b
 
 /-- The run starts `B`'s handler alone and keeps `A`'s pending. -/
 theorem starts_b_first : Advances precedesAB both afterFirst [recordB] := by
-  refine ⟨fun record => ?_, fun record => ?_, by simp [afterFirst, both]⟩
+  refine ⟨fun record => ?_, fun record => ?_, by simp [afterFirst, both], rfl⟩
   · constructor
     · intro mem
       simp at mem

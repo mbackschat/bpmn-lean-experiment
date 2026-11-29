@@ -70,11 +70,11 @@ import {
   type Outcome,
   type Result,
   type Resume,
+  type Signal,
   type ScopeOccurrence,
   type ScopeOccurrenceId,
   type State,
   putRun,
-  runHolds,
   SemanticCause,
   semanticFailure, type OccurrenceId, ownVariables, insertVariableIfNew,
   ActivationRole,
@@ -259,6 +259,58 @@ function leaveContext(ctx: Ctx, context: ScopeOccurrenceId, owner: CompensationR
 }
 
 /**
+ * Lean's `newlyReady`: the joins of `run` that may start and whose readiness is not yet queued, under `orderInvariant`
+ * (DC30): each starts in a readiness unit of its own, keyed by its index in the joins, never in whichever handler's
+ * completion the closure ran last; none under `declarationDepthFirst`, where CIB starts it in the operation that ends its
+ * last predecessor.
+ */
+function newlyReady(ctx: Ctx, run: CompensationRun): readonly number[] {
+  switch (ctx.program.options.branchSchedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return [];
+    case BranchSchedule.OrderInvariant: {
+      const remaining = [...run.pending, ...run.running.map(([, record]) => record)];
+      return run.pending.filter((record) => run.joins.includes(record.completion) && !run.readied.includes(record.completion) &&
+        !remaining.some((other) => precedes(ctx, record, other))).map((record) => record.completion);
+    }
+  }
+  return assertNever(ctx.program.options.branchSchedule);
+}
+
+/** Lean's `joinReady`: the readiness signal of the join of completion number `completion` in `run` (`newlyReady`). */
+function joinReady(run: CompensationRun, completion: number): Signal {
+  return { tag: SignalTag.CompensationReady, scope: run.scope, trigger: run.trigger, ordinal: run.joins.indexOf(completion) };
+}
+
+/**
+ * Lean's `ending?`: under `orderInvariant`, the run holding the handler or group context `context` that leaving it ends:
+ * nothing else of it is pending or running, so its end, which lands in whichever of its handlers the closure completed
+ * last (probe P17 W2), runs as a readiness unit of its own, at the joins' length (`Signal.compensationReady`); the run
+ * holds the left context as running until then, so between the two it is neither settled nor ended. `null` under
+ * `declarationDepthFirst`, where CIB goes on in the operation that ends the last handler: it signals the waiting thrower
+ * there (`PvmExecutionImpl.java:415-426`), which leaves once no compensating execution remains
+ * (`CompensationEventActivityBehavior.java:66-77`).
+ */
+function ending(ctx: Ctx, context: ScopeOccurrenceId, state: State): CompensationRun | null {
+  switch (ctx.program.options.branchSchedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return null;
+    case BranchSchedule.OrderInvariant: {
+      const owner = state.slots.compensation.runs.find((candidate) => candidate.running.some(([running]) => running === context));
+      return owner !== undefined && owner.pending.length === 0 && owner.running.every(([running]) => running === context)
+        ? owner : null;
+    }
+  }
+  return assertNever(ctx.program.options.branchSchedule);
+}
+
+/** Lean's `holdEnd`: `context` left and its run's end queued as readiness work, the context held until then (`ending`). */
+function holdEnd(ctx: Ctx, context: ScopeOccurrenceId, owner: CompensationRun, state: State): State {
+  return signal(leaveScope(state, ctxPositionLe(ctx, state), context),
+    { tag: SignalTag.CompensationReady, scope: owner.scope, trigger: owner.trigger, ordinal: owner.joins.length });
+}
+
+/**
  * Begin `record`'s handler in a new context scope occurrence inside `scope`, where the records of its children become
  * the ones a throw inside the handler compensates. A group (I5) runs its children instead, as a nested run of that
  * context, which resumes the run in `scope` once they all completed (`Resume.group`).
@@ -274,7 +326,7 @@ function beginHandler(
     const compensation = entered.slots.compensation;
     const nested: CompensationRun = {
       trigger, scope: context, pending, running: [], leave: null, resume: { tag: ResumeTag.Group, context },
-      joins: joinsOf(ctx, pending),
+      joins: joinsOf(ctx, pending), readied: [],
     };
     const advanced = advance(ctx, context, trigger, store(entered, { ...compensation, runs: putRun(compensation.runs, nested) }), fuel - 1);
     return advanced.ok ? committed([advanced.value, context]) : advanced;
@@ -308,25 +360,31 @@ function resumeRun(ctx: Ctx, state: State, resume: Resume | null, fuel: number):
         writes: [],
         rule: WriteRule.Outward,
       }));
-    case ResumeTag.Group:
-      return release(ctx, resume.context, state, fuel);
+    case ResumeTag.Group: {
+      const owner = ending(ctx, resume.context, state);
+      return owner === null ? release(ctx, resume.context, state, fuel) : committed(holdEnd(ctx, resume.context, owner, state));
+    }
   }
   return assertNever(resume);
 }
 
 /**
  * Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
- * succeeds; once none is pending or running, end the run: cancel the occurrence it leaves, if any, then complete its
- * `resume`. Another run in the same scope neither delays nor ends it.
+ * succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start
+ * (`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then complete
+ * its `resume`, a group's through its own context (`ending`). Another run in the same scope neither delays nor ends it.
  */
 function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, state: State, fuel: number): Outcome {
   if (fuel === 0) return semanticFailure(SemanticCause.Invariant, "compensation-run-depth");
   const compensation = state.slots.compensation;
   const matches = isRun(scope, trigger);
-  const run = compensation.runs.find(matches);
-  if (run === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
+  const found = compensation.runs.find(matches);
+  if (found === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
+  const marked = newlyReady(ctx, found);
+  const run: CompensationRun = { ...found, readied: [...found.readied, ...marked] };
   const remaining = [...run.pending, ...run.running.map(([, record]) => record)];
-  const isReady = (record: Compensable): boolean => !remaining.some((other) => precedes(ctx, record, other));
+  const isReady = (record: Compensable): boolean =>
+    !run.readied.includes(record.completion) && !remaining.some((other) => precedes(ctx, record, other));
   const ready = run.pending.filter(isReady);
   const waiting = run.pending.filter((record) => !isReady(record));
   if (run.pending.length === 0 && run.running.length === 0) {
@@ -335,7 +393,7 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, st
     return resumeRun(ctx, left, run.resume, fuel - 1);
   }
   // Dynamic-only: a dependency cycle needs the retained set, which depends on the run.
-  if (ready.length === 0 && run.running.length === 0) return failed(FailureTag.Unsupported, "compensation-dependency-cycle");
+  if (ready.length === 0 && run.running.length === 0 && run.readied.length === 0) return failed(FailureTag.Unsupported, "compensation-dependency-cycle");
   const ordered = mergeSort(ready, (left, right) =>
     position(ctx, left.subject) < position(ctx, right.subject) ||
     (position(ctx, left.subject) === position(ctx, right.subject) && right.completion <= left.completion));
@@ -349,7 +407,8 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, st
   }
   // A group's nested run joined the runs while its handlers began.
   const updated: CompensationRun = { ...run, pending: waiting, running: [...run.running, ...started] };
-  return committed(store(current, { ...current.slots.compensation, runs: putRun(current.slots.compensation.runs, updated) }));
+  const stored = store(current, { ...current.slots.compensation, runs: putRun(current.slots.compensation.runs, updated) });
+  return committed(marked.reduce((queued, completion) => signal(queued, joinReady(run, completion)), stored));
 }
 
 /**
@@ -406,59 +465,56 @@ export function compensate(
   const kept = compensation.retained.filter((record) => !selects(record));
   return advance(ctx, scope, trigger, store(state, {
     retained: kept,
-    runs: putRun(compensation.runs, { trigger, scope, pending: selected, running: [], leave, resume, joins: joinsOf(ctx, selected) }),
+    runs: putRun(compensation.runs, { trigger, scope, pending: selected, running: [], leave, resume, joins: joinsOf(ctx, selected), readied: [] }),
   }), runBound(ctx, state));
-}
-
-/**
- * Lean's `readied?`: under `orderInvariant`, the run holding the handler context `context` when leaving it releases
- * readiness work (DC30), its end or the start of a pending handler that waited for two or more others
- * (`CompensationRun.joins`) and waits for none still running; either lands in whichever of the handlers it waited for
- * the closure completed last (probe P17 W2, W3), so it runs as a unit of its own (`Signal.compensationReady`). `null`
- * under `declarationDepthFirst`, where CIB goes on in the operation that ends the last handler
- * (`PvmExecutionImpl.java:415-426`, `CompensationEventActivityBehavior.java:66-77`).
- */
-function readied(ctx: Ctx, context: ScopeOccurrenceId, state: State): CompensationRun | null {
-  switch (ctx.program.options.branchSchedule) {
-    case BranchSchedule.DeclarationDepthFirst:
-      return null;
-    case BranchSchedule.OrderInvariant: {
-      const owner = state.slots.compensation.runs.find((candidate) => candidate.running.some(([running]) => running === context));
-      if (owner === undefined) return null;
-      const running = owner.running.filter(([running]) => running !== context);
-      const remaining = [...owner.pending, ...running.map(([, record]) => record)];
-      return (owner.pending.length === 0 && running.length === 0) || owner.pending.some((record) =>
-        owner.joins.includes(record.completion) && !remaining.some((other) => precedes(ctx, record, other)))
-        ? owner : null;
-    }
-  }
-  return assertNever(ctx.program.options.branchSchedule);
 }
 
 /**
  * `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
  * context starts what that releases; the context, not a run's scope, names the run, since two runs of one scope share it.
- * Readiness work (`readied`) is queued as `Signal.compensationReady` instead of run in place, the run holding the left
- * context as running until then, so between the two it is neither ready nor ended.
+ * A run that leaving it ends queues its end as readiness work instead (`ending`).
  */
 export function handlerCompleted(ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
-  const owner = readied(ctx, occurrence.scope, state);
+  const owner = ending(ctx, occurrence.scope, state);
   return owner === null
     ? release(ctx, occurrence.scope, state, runBound(ctx, state))
-    : committed(signal(leaveScope(state, ctxPositionLe(ctx, state), occurrence.scope),
-      { tag: SignalTag.CompensationReady, scope: owner.scope, context: occurrence.scope }));
+    : committed(holdEnd(ctx, occurrence.scope, owner, state));
 }
 
 /**
- * `Signal.compensationReady`: the run in `scope` that holds the left handler context `context` releases it and starts
- * what that releases, as `release` would have in place. A run that went meanwhile, dropped by a catcher that interrupts
- * `scope` (`dropWithin`), begins nothing.
+ * `Signal.compensationReady`: the readiness work at `ordinal` of the run `trigger` started in `scope` (DC30). Below the
+ * joins' length it begins the join there, which waited for two or more of the run's handlers, all done; at it the run
+ * ends, releasing the context it held (`ending`). A join some pending or running handler of the run still blocks is an
+ * invariant failure: none starts after the join was readied. A run that went meanwhile, dropped by a catcher that
+ * interrupts `scope` (`dropWithin`), begins nothing.
  */
-export function ready(ctx: Ctx, scope: ScopeOccurrenceId, context: ScopeOccurrenceId, state: State): Outcome {
-  const owner = state.slots.compensation.runs.find(runHolds(scope, context));
-  return owner === undefined
-    ? committed(state)
-    : advance(ctx, scope, owner.trigger, unhold(context, owner, state), runBound(ctx, state));
+export function ready(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, ordinal: number, state: State): Outcome {
+  const owner = state.slots.compensation.runs.find(isRun(scope, trigger));
+  if (owner === undefined) return committed(state);
+  const completion = owner.joins[ordinal];
+  if (completion === undefined) {
+    const [held, ...others] = owner.running;
+    if (held === undefined || others.length > 0) return semanticFailure(SemanticCause.Invariant, "compensation-end-unheld");
+    return advance(ctx, scope, trigger, unhold(held[0], owner, state), runBound(ctx, state));
+  }
+  const record = owner.pending.find((candidate) => candidate.completion === completion);
+  if (record === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-join-missing");
+  if (!owner.readied.includes(completion)) return semanticFailure(SemanticCause.Invariant, "compensation-join-unreadied");
+  // No handler joins a run once it began, so a readied join stays unblocked; the order law rests on this check.
+  const remaining = [...owner.pending, ...owner.running.map(([, held]) => held)];
+  if (remaining.some((other) => precedes(ctx, record, other))) {
+    return semanticFailure(SemanticCause.Invariant, "compensation-join-blocked");
+  }
+  const begun = beginHandler(ctx, owner.trigger, scope, state, record, runBound(ctx, state));
+  if (!begun.ok) return begun;
+  const [current, context] = begun.value;
+  const updated: CompensationRun = {
+    ...owner,
+    pending: owner.pending.filter((candidate) => candidate.completion !== completion),
+    running: [...owner.running, [context, record]],
+    readied: owner.readied.filter((other) => other !== completion),
+  };
+  return committed(store(current, { ...current.slots.compensation, runs: putRun(current.slots.compensation.runs, updated) }));
 }
 
 /**

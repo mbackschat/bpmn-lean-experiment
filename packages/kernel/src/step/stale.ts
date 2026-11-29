@@ -4,7 +4,7 @@
  * signal's work in its one switch on `SignalTag`.
  */
 import {
-  FailureTag, SemanticCause, failed, semanticFailure, stands, type Outcome, type ScopeOccurrenceId, type State,
+  FailureTag, SemanticCause, failed, semanticFailure, stands, type OccurrenceName, type Outcome, type ScopeOccurrenceId, type State,
   committedOrdinal, compareIssue, compareScopeSlot, occurrenceIdParts, type OccurrenceId, scopeHead,
 } from "../state.js";
 import { orderedHas, treeMapGetD } from "../state/map.js";
@@ -59,8 +59,8 @@ export type SignalRun = Readonly<{
   requires: readonly ScopeOccurrenceId[]; acts: readonly OccurrenceId[];
   /** What else the signal keeps busy while it is queued (DC5): a firing its item's scope, a raise its origin's, the end all. */
   holds: (state: State) => readonly ScopeOccurrenceId[];
-  /** The scope occurrence of the compensation run whose readiness work the signal is and the context releasing it (DC30). */
-  ready: readonly [ScopeOccurrenceId, ScopeOccurrenceId] | null;
+  /** The key of the compensation run whose readiness work the signal is and the work's ordinal in it (DC30). */
+  ready: readonly [ScopeOccurrenceId, OccurrenceName, number] | null;
 }>;
 
 /** Lean's `SignalWork.names`: the scope occurrences a queued signal names, each busy, with every enclosing one (DC5). */

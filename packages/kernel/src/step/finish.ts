@@ -11,7 +11,8 @@
  */
 import { BranchSchedule, assertNever } from "../il/types.js";
 import {
-  SemanticCause, committed, compareUnitKey, finishUnit, lookupRun, orderedHas, readyUnit, runAnchor, runHolds, semanticFailure,
+  SemanticCause, committed, compareOccurrenceName, compareUnitKey, finishUnit, lookupRun, orderedHas, readyUnit, runAnchor,
+  semanticFailure,
   type MultiInstanceRun, type Result, type State, type UnitKey,
 } from "../state.js";
 import type { Ctx } from "../hooks.js";
@@ -57,18 +58,18 @@ function freeKey(state: State, key: (ordinal: number) => UnitKey | null): UnitKe
 }
 
 /**
- * Lean's `readyKey?`: the key a compensation run's readiness signal runs under, the run's readiness root at the least
- * ordinal neither queued nor run (`readyUnit`, `runAnchor`), `null` for every other signal; a readiness without its run,
- * or without a key, is an invariant failure. It reads no unit, so the work runs under one key whichever handler's
- * completion released it.
+ * Lean's `readyKey?`: the key a compensation run's readiness signal runs under, the run's readiness root at the work's
+ * own ordinal in the run (`readyUnit`, `runAnchor`), a join's index in the run's joins or, for the run's end, their
+ * length, `null` for every other signal; a readiness without its run, or without a key, is an invariant failure. The
+ * ordinal names what the work starts, never when the closure queued it, so the key reads neither a unit nor the order of
+ * the handlers' completions (`compensation-readiness-schedules.test.ts`).
  */
 function readyKey(state: State, work: SignalRun): Result<UnitKey | null> {
   if (work.ready === null) return committed(null);
-  const [scope, context] = work.ready;
-  const run = state.slots.compensation.runs.find(runHolds(scope, context));
+  const [scope, trigger, ordinal] = work.ready;
+  const run = state.slots.compensation.runs.find((candidate) => candidate.scope === scope && compareOccurrenceName(candidate.trigger, trigger) === 0);
   if (run === undefined) return semanticFailure(SemanticCause.Invariant, "ready-run-missing");
-  const anchor = runAnchor(run);
-  const key = freeKey(state, (ordinal) => readyUnit(state.issued, run.scope, anchor, ordinal));
+  const key = readyUnit(state.issued, run.scope, runAnchor(run), ordinal);
   return key === null ? semanticFailure(SemanticCause.Invariant, "ready-unit-unkeyed") : committed(key);
 }
 
@@ -79,4 +80,17 @@ function readyKey(state: State, work: SignalRun): Result<UnitKey | null> {
 export function groupKey(ctx: Ctx, state: State, work: SignalRun): Result<UnitKey | null> {
   const finish = finishKey(ctx, state, work);
   return !finish.ok || finish.value !== null ? finish : readyKey(state, work);
+}
+
+/**
+ * Lean's `groupsFresh`: whether the group roots `groups` of one batch are fresh, no two sharing a key and none queued
+ * already, so `queueBatch` overwrites no queued signal. A body finishes once per closure, since finishing it twice needs
+ * instances completing together under a completion condition, which admission refuses
+ * (`multiInstance.concurrentInstances`, `admission-refusals-multi-instance.test.ts`); a run readies each join once and ends
+ * once. That no batch breaks it is unproved, so a break is an invariant failure, never an overwrite.
+ */
+export function groupsFresh(state: State, groups: readonly (UnitKey | null)[]): boolean {
+  return groups.every((key, index) => key === null ||
+    (!groups.slice(index + 1).some((other) => other !== null && compareUnitKey(other, key) === 0) &&
+      !orderedHas(state.queuedSignals, key, compareUnitKey)));
 }

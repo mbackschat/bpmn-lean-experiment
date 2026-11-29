@@ -124,10 +124,10 @@ inductive Signal where
       (resume : Option Resume)
   /-- An Error left the compensation handler context `handler` uncaught. -/
   | compensationFailed (handler : ScopeOccurrenceId) (code : String) (message : Option String) (origin : Origin)
-  /-- The handler context `context`, left, released readiness work of the run in `scope` that still holds it, under
-  `BranchSchedule.orderInvariant`: the run's handlers have all completed or one that waited for two or more of them may
-  start, so the release runs as a unit of its own (DC30). -/
-  | compensationReady (scope : ScopeOccurrenceId) (context : ScopeOccurrenceId)
+  /-- Readiness work of the run `trigger` started in `scope`, under `BranchSchedule.orderInvariant` (DC30): the start of
+  the handler that waits for two or more others at `ordinal` in the run's joins (`CompensationRun.joins`), or at the
+  joins' length the run's end, each a unit of its own. -/
+  | compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat)
   deriving Repr
 
 /-! ## The occurrence journal -/

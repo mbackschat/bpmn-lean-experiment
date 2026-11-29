@@ -44,7 +44,7 @@ import {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsRestoredIn, type FeatureSlots, featureSlotsClear,
   featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag, type Leave,
   leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, parkedEquals, parkedLeastBy, type Held,
-  type HeldMap, type Resume, compareRunKey, runAnchor, runHolds,
+  type HeldMap, type Resume, compareRunKey, runAnchor,
   ResumeTag, type ScopeOccurrenceId, type Suspended, type Variables,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
@@ -59,7 +59,7 @@ export {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsRestoredIn, type FeatureSlots, featureSlotsClear,
   featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag, type Leave,
   leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, parkedEquals, parkedLeastBy, type Held,
-  type HeldMap, type Resume, runAnchor, runHolds,
+  type HeldMap, type Resume, runAnchor,
   ResumeTag, type ScopeOccurrenceId, type Suspended, type Variables,
 };
 
@@ -262,7 +262,7 @@ export type Signal =
       readonly tag: SignalTag.CompensationFailed; readonly handler: ScopeOccurrenceId; readonly code: string;
       readonly message: string | null; readonly origin: Origin;
     }
-  | { readonly tag: SignalTag.CompensationReady; readonly scope: ScopeOccurrenceId; readonly context: ScopeOccurrenceId };
+  | { readonly tag: SignalTag.CompensationReady; readonly scope: ScopeOccurrenceId; readonly trigger: OccurrenceName; readonly ordinal: number };
 
 /** `Signal.complete`. */
 export function completeSignal(occurrence: OccurrenceId, leave: Leave, writes: readonly Binding[], rule: WriteRule): Signal {

@@ -292,7 +292,7 @@ readiness work (DC30). -/
 @[expose] def GroupsRoots (state : State) (grouped : Nat → Option UnitKey) : Prop :=
   ∀ index key, grouped index = some key → (∃ occurrence leave writes rule,
     state.batchSignals[index]? = some (.complete occurrence leave writes rule)) ∨
-    ∃ scope context, state.batchSignals[index]? = some (.compensationReady scope context)
+    ∃ scope trigger ordinal, state.batchSignals[index]? = some (.compensationReady scope trigger ordinal)
 
 /-- Keying every batch signal under its unit groups none. -/
 theorem groupsRoots_none (state : State) : GroupsRoots state fun _ => none :=

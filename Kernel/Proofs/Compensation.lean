@@ -167,7 +167,8 @@ def HandlersInOrder (hooks : Hooks) (reads writes : Ctx → ElementId → List S
         hooks.compensate ctx scope activity trigger leave resume state = .ok after) ∨
       (∃ occurrence, Laws.Step.ScopeStands state occurrence.scope ∧
         hooks.handlerCompleted ctx occurrence state = .ok after) ∨
-      ∃ scope context, Laws.Step.ScopeStands state scope ∧ hooks.compensationReady ctx scope context state = .ok after) →
+      ∃ scope trigger ordinal, Laws.Step.ScopeStands state scope ∧
+        hooks.compensationReady ctx scope trigger ordinal state = .ok after) →
     run ∈ state.slots.compensation.runs → next ∈ after.slots.compensation.runs → next.trigger = run.trigger →
     next.scope = run.scope → ∃ released started, Advances (Depends ctx.program (reads ctx) (writes ctx)) released next started ∧
       released.pending = run.pending ∧ released.trigger = run.trigger

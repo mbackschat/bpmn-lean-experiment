@@ -60,12 +60,33 @@ theorem groupKey_grouped {ctx : Ctx} {state : State} {work : SignalWork} {key : 
     | some _ => exact .inl (finishKey_completion finished)
     | none => exact .inr (readyKey_ready keyed)
 
-/-- **DC30**: a compensation run's readiness key reads no unit, so the handler whose completion released the work does
-not decide the unit it runs as, and neither does a body's finish (`finishKey_unit`). -/
+/-- **DC30**: a compensation run's readiness key reads neither a unit nor what the closure queued or ran, only the run
+and the work's own ordinal in it, so neither the handler whose completion released the work nor the order the closure
+completed the run's handlers in decides the unit it runs as. -/
+theorem readyKey_unit (state : State) (work : SignalWork) (unit : UnitKey) (next : Nat)
+    (queued : TreeMap UnitKey Signal compare) (ran : TreeMap UnitKey Transition compare) :
+    readyKey? { state with issuing := unit, issueNext := next, queuedSignals := queued, transitions := ran } work =
+      readyKey? state work := by
+  unfold readyKey?
+  rfl
+
+/-- **DC30**: a group root reads no unit: neither a body's finish (`finishKey_unit`) nor a compensation run's readiness
+(`readyKey_unit`) is keyed by the unit that queued it. -/
 theorem groupKey_unit (ctx : Ctx) (state : State) (work : SignalWork) (unit : UnitKey) (next : Nat) :
     groupKey? ctx { state with issuing := unit, issueNext := next } work = groupKey? ctx state work := by
-  unfold groupKey? readyKey? freeOrdinal
-  rw [finishKey_unit]
+  unfold groupKey?
+  rw [finishKey_unit, ← readyKey_unit state work unit next state.queuedSignals state.transitions]
+
+/-- An empty batch's group roots are fresh. -/
+theorem groupsFresh_nil (state : State) : groupsFresh state [] = true := by
+  unfold groupsFresh
+  rfl
+
+/-- Two group roots of one batch that share a key are not fresh, so `Step.conclude` fails the micro-step rather than let
+`State.queueBatch` overwrite the first signal with the second (`Laws.Step.conclude_collision`). -/
+theorem groupsFresh_repeat {state : State} {key : UnitKey} {rest : List (Option UnitKey)} (again : some key ∈ rest) :
+    groupsFresh state (some key :: rest) = false := by
+  simp [groupsFresh, again]
 
 /-- The group keys of a list of works, a batch's in `Step.conclude`, key completions and readinesses only. -/
 theorem groupKeys_grouped {α : Type} {ctx : Ctx} {state : State} {work : α → SignalWork} :

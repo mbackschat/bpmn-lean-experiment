@@ -149,11 +149,11 @@ export interface CompensationRun {
    * start is readiness work under `orderInvariant` (DC30).
    */
   readonly joins: readonly number[];
-}
-
-/** Lean's `CompensationRun.holds`: whether a run is the one in `scope` that holds the handler context `context` running. */
-export function runHolds(scope: ScopeOccurrenceId, context: ScopeOccurrenceId): (run: CompensationRun) => boolean {
-  return (run) => run.scope === scope && run.running.some(([running]) => running === context);
+  /**
+   * Those of `joins` whose readiness is queued: still pending, so a handler that waits for one of them waits on, and
+   * never started by an advance, only by their own readiness unit.
+   */
+  readonly readied: readonly number[];
 }
 
 /**

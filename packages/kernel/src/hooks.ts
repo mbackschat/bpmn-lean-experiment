@@ -702,7 +702,8 @@ export interface Hooks {
     state: State,
   ) => Outcome;
   /** Compensation: `Signal.compensationReady`. */
-  readonly compensationReady: (ctx: Ctx, scope: ScopeOccurrenceId, context: ScopeOccurrenceId, state: State) => Outcome;
+  readonly compensationReady: (ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, ordinal: number, state: State) =>
+    Outcome;
   /** Compensation: `Signal.compensationFailed`. */
   readonly failCompensation: (
     ctx: Ctx, handler: ScopeOccurrenceId, code: string, message: string | null, origin: Origin, state: State) => Outcome;

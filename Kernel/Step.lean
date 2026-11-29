@@ -52,7 +52,7 @@ def signalName : Signal → String
   | .endInstance _ _ => "endInstance"
   | .compensate _ _ _ _ _ => "compensate"
   | .compensationFailed _ _ _ _ => "compensationFailed"
-  | .compensationReady _ _ => "compensationReady"
+  | .compensationReady _ _ _ => "compensationReady"
 
 /-- The loop characteristics of a body occurrence, read from any element's envelope. -/
 def bodyLoop? (element : Element) (occurrence : Occurrence) : Option (Envelope × MultiInstance) :=
@@ -196,8 +196,9 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
     { requires := [scope], run := hooks.compensate ctx scope activity trigger leave resume }
   | .compensationFailed handler code message origin =>
     { requires := [handler], run := hooks.failCompensation ctx handler code message origin }
-  | .compensationReady scope context =>
-    { requires := [scope], ready := some (scope, context), run := hooks.compensationReady ctx scope context }
+  | .compensationReady scope trigger ordinal =>
+    { requires := [scope], ready := some (scope, trigger, ordinal)
+      run := hooks.compensationReady ctx scope trigger ordinal }
 
 /-- Run a queued signal, refused when what it names is gone (`SignalWork.perform`). -/
 def dispatchSignal (hooks : Hooks) (ctx : Ctx) (signal : Signal) (state : State) : Outcome :=
@@ -216,7 +217,7 @@ def absorb (hooks : Hooks) (ctx : Ctx) (before : Nat) (state : State) : Outcome 
 
 /-- Turn the draft into the transition of the unit `unit` (`journalDraft`), tell the features what the micro-step
 removed and wrote, and queue the micro-step's batches under `unit` (`State.queueBatch`), a body's finish and a
-compensation run's readiness under their group roots (`groupKey?`). `microStep` refused a unit key the closure already ran before its body, and nothing the body
+compensation run's readiness under their group roots (`groupKey?`), each fresh (`groupsFresh`). `microStep` refused a unit key the closure already ran before its body, and nothing the body
 or the absorbed completion runs writes a transition, so the journalled key is new (DC4). -/
 def conclude (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (element : Option ElementId)
     (owner : ScopeOccurrenceId) (state : State) : Outcome := do
@@ -224,6 +225,7 @@ def conclude (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (eleme
   let journalled ← state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state) journalled
   let written ← hooks.written ctx state.writes journalled
   let groups ← written.batchSignals.mapM fun signal => groupKey? ctx written (signalWork hooks ctx signal)
+  if !groupsFresh written groups then .error (.semanticFailure .invariant "group-key-collision") else
   .ok { written.queueBatch unit (fun index => groups[index]?.join) with issuing := .ofRoot .seed, issueNext := 0 }
 
 /-- One micro-step: run `body`, absorb its sole completion and record the transition. Each stage's failure is
