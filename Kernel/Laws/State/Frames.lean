@@ -373,6 +373,49 @@ theorem RaisesSound.same {program : Program} {s t : State} (raises : RaisesSound
     (.of_same (congrArg (List.map ScopeOccurrence.id) scopes) ordinals counters (.of_eq table))
     fun _ member _ => occurrences ▸ member
 
+/-! ## Replacing the slots -/
+
+/-- `t` agrees with `s` on every field `WellFormed` reads but the slots and the busy index, which `SlotsSettled` and
+`BusyCounted` cover (`slots_wellFormed`); an index DC29 adds to `State` is none of them, so it needs no field here.
+Each holds by `rfl` where a writer leaves the field alone. -/
+structure SlotsOnly (s t : State) : Prop where
+  instanceId : t.instanceId = s.instanceId := by rfl
+  status : t.status = s.status := by rfl
+  scopeMap : t.scopeMap = s.scopeMap := by rfl
+  occurrenceMap : t.occurrenceMap = s.occurrenceMap := by rfl
+  batchTokens : t.batchTokens = s.batchTokens := by rfl
+  queuedTokens : t.queuedTokens = s.queuedTokens := by rfl
+  variables : t.variables = s.variables := by rfl
+  openItems : t.openItems = s.openItems := by rfl
+  itemOrdinals : t.itemOrdinals = s.itemOrdinals := by rfl
+  scopeOrdinals : t.scopeOrdinals = s.scopeOrdinals := by rfl
+  occurrenceOrdinals : t.occurrenceOrdinals = s.occurrenceOrdinals := by rfl
+  issuing : t.issuing = s.issuing := by rfl
+  issueNext : t.issueNext = s.issueNext := by rfl
+  issued : t.issued = s.issued := by rfl
+  activations : t.activations = s.activations := by rfl
+  batchSignals : t.batchSignals = s.batchSignals := by rfl
+  queuedSignals : t.queuedSignals = s.queuedSignals := by rfl
+  failure : t.failure = s.failure := by rfl
+  transitions : t.transitions = s.transitions := by rfl
+  draft : t.draft = s.draft := by rfl
+
+/-- `t` with the fields `SlotsOnly` names taken from `s`. -/
+abbrev SlotsOnly.onto (s t : State) : State :=
+  { t with instanceId := s.instanceId, status := s.status, scopeMap := s.scopeMap, occurrenceMap := s.occurrenceMap
+           batchTokens := s.batchTokens, queuedTokens := s.queuedTokens, variables := s.variables, openItems := s.openItems
+           itemOrdinals := s.itemOrdinals, scopeOrdinals := s.scopeOrdinals, occurrenceOrdinals := s.occurrenceOrdinals
+           issuing := s.issuing, issueNext := s.issueNext, issued := s.issued, activations := s.activations
+           batchSignals := s.batchSignals, queuedSignals := s.queuedSignals, failure := s.failure
+           transitions := s.transitions, draft := s.draft }
+
+theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s t := by
+  unfold SlotsOnly.onto
+  rw [← same.instanceId, ← same.status, ← same.scopeMap, ← same.occurrenceMap, ← same.batchTokens,
+    ← same.queuedTokens, ← same.variables, ← same.openItems, ← same.itemOrdinals, ← same.scopeOrdinals,
+    ← same.occurrenceOrdinals, ← same.issuing, ← same.issueNext, ← same.issued, ← same.activations,
+    ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.draft]
+
 /-! ## Narrowing -/
 
 /-- `after` holds what `before` holds, with no more open items, tokens, queued signals or start facts of the input in

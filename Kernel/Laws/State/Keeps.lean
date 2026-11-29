@@ -727,12 +727,13 @@ theorem Settled.signal {s : State} {id : OccurrenceId} (settled : Settled s id) 
       notBegin request (List.mem_singleton.mp new).symm)) .inr
 
 /-- Replacing the slots, and the busy index beside them, keeps a state well-formed when what they complete has settled:
-no other clause reads them. -/
-theorem slots_wellFormed {s : State} (formed : WellFormed program s) {slots : FeatureSlots} {count : TreeMap ScopeOccurrenceId Nat compare}
-    (settled : SlotsSettled { s with slots, busyCount := count }) (busy : BusyCounted { s with slots, busyCount := count }) :
-    WellFormed program { s with slots, busyCount := count } := by
-  have keys : key { s with slots, busyCount := count } = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
-  have sameItems : (itemList ({ s with slots, busyCount := count } : State).openItems) = itemList s.openItems := items_congr rfl
+no other clause reads them, and `t` keeps every field one reads (`SlotsOnly`), so an index added to `State` leaves this
+law as it is (DC29). -/
+theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled : SlotsSettled t) (busy : BusyCounted t)
+    (same : SlotsOnly s t := by exact {}) : WellFormed program t := by
+  rw [same.eq] at settled busy ⊢
+  have keys : key (SlotsOnly.onto s t) = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
+  have sameItems : (itemList (SlotsOnly.onto s t).openItems) = itemList s.openItems := items_congr rfl
   exact {
   issued := ⟨formed.issued.occurrences, fun item member => formed.issued.items item (items_same member rfl),
     formed.issued.scopes, formed.issued.positions,
@@ -746,7 +747,7 @@ theorem slots_wellFormed {s : State} (formed : WellFormed program s) {slots : Fe
     fun item member => formed.owned.itemOccurrences item (items_same member rfl),
     fun item member => formed.owned.attachments item (items_same member rfl), formed.owned.scopeOwners, formed.owned.variableScopes, formed.owned.tokenScopes⟩
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
-    Within.congr (s := s) (t := { s with slots, busyCount := count }) rfl (formed.rooted.2.2 scope member)⟩
+    Within.congr (s := s) (t := SlotsOnly.onto s t) rfl (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
   queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes⟩
   counted := formed.counted
