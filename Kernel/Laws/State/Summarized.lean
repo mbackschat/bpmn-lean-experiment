@@ -58,31 +58,25 @@ theorem retain_eq (state : State) (retained : List Compensable) :
   unfold State.retain; rfl
 
 theorem storeRun_eq (state : State) (run : CompensationRun) :
-    state.storeRun run = { state with slots := { state.slots with
-      compensation := { state.slots.compensation with runMap := state.slots.compensation.runMap.put run } } } := by
+    state.storeRun run = { state with slots := { state.slots with compensation := state.slots.compensation.putRun run } } := by
   unfold State.storeRun; rfl
 
 theorem startRun_eq (state : State) (kept : List Compensable) (run : CompensationRun) :
-    state.startRun kept run = { state with slots := { state.slots with
-      compensation := { retained := kept, runMap := state.slots.compensation.runMap.put run } } } := by
+    state.startRun kept run =
+      { state with slots := { state.slots with compensation := { state.slots.compensation.putRun run with retained := kept } } } := by
   unfold State.startRun; rfl
 
 theorem eraseRun_eq (state : State) (key : RunKey) :
-    state.eraseRun key = { state with slots := { state.slots with
-      compensation := { state.slots.compensation with runMap := state.slots.compensation.runMap.erase key } } } := by
+    state.eraseRun key = { state with slots := { state.slots with compensation := state.slots.compensation.removeRun key } } := by
   unfold State.eraseRun; rfl
 
 theorem unholdRun_eq (state : State) (key : RunKey) (context : ScopeOccurrenceId) :
-    state.unholdRun key context = { state with slots := { state.slots with
-      compensation := { state.slots.compensation with
-        runMap := state.slots.compensation.runMap.map fun other record =>
-          if other == key then { record with running := record.running.filter (·.1 != context) } else record } } } := by
+    state.unholdRun key context =
+      { state with slots := { state.slots with compensation := state.slots.compensation.unholdContext key context } } := by
   unfold State.unholdRun; rfl
 
 theorem dropRuns_eq (state : State) (inside : List ScopeOccurrenceId) :
-    state.dropRuns inside = { state with slots := { state.slots with
-      compensation := { state.slots.compensation with
-        runMap := state.slots.compensation.runMap.filter fun key _ => !inside.contains key.scope } } } := by
+    state.dropRuns inside = { state with slots := { state.slots with compensation := state.slots.compensation.dropScopes inside } } := by
   unfold State.dropRuns; rfl
 
 end Kernel.Laws.State

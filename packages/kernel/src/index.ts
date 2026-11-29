@@ -55,6 +55,7 @@ export {
 } from "./state.js";
 export { compareScopeOccurrenceId, rootScope, scopeParent } from "./state/key.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
+export { restoreIndexes } from "./state/rename.js";
 export type {
   Binding, BroadcastIntent, ConditionChoice, CorrelationMatch, EffectOutcome, Failure, Input, Leave, MessageChannel, OccurrenceRef,
   Outcome, RecordedFailure, ScopeOccurrenceId, SignalAddress, StartInput, StartTrigger, State,

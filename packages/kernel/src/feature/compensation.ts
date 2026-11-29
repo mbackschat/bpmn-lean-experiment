@@ -52,6 +52,8 @@ import {
   WriteRule,
   beginRequest,
   committed,
+  compensationsHeld,
+  compensationsHolder,
   compensationsRestoredIn,
   completeSignal,
   enterScope,
@@ -77,6 +79,7 @@ import {
   semanticFailure, type OccurrenceId, ownVariables, insertVariableIfNew,
   ActivationRole,
   compareOccurrenceName,
+  scopeSegments,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -214,11 +217,13 @@ function position(ctx: Ctx, element: ElementId): number {
 }
 
 /**
- * The recursion bound of `advance`: a nested run starts at most once per element nesting level, and a run's end resumes
- * at most every run in progress.
+ * The recursion bound of `advance` for a unit of the run in, or holding a context in, `scope`: a nested run starts at
+ * most once per element nesting level, and a run's end resumes at most the runs whose contexts hold it, each in the
+ * parent of the scope occurrence of the one it resumes from, so at most `scope`'s depth of them. It reads that run's own
+ * key, never the other runs, so no compensation unit's footprint meets every other's (K0.12).
  */
-function runBound(ctx: Ctx, state: State): number {
-  return 2 * (ctx.program.elements.length + state.slots.compensation.runs.length) + 2;
+function runBound(ctx: Ctx, scope: ScopeOccurrenceId): number {
+  return 2 * (ctx.program.elements.length + scopeSegments(scope).length) + 2;
 }
 
 /**
@@ -291,8 +296,8 @@ function ending(ctx: Ctx, context: ScopeOccurrenceId, state: State): Compensatio
     case BranchSchedule.DeclarationDepthFirst:
       return null;
     case BranchSchedule.OrderInvariant: {
-      const owner = state.slots.compensation.runs.find((candidate) => candidate.running.some(([running]) => running === context));
-      return owner !== undefined && owner.pending.length === 0 && owner.running.every(([running]) => running === context)
+      const owner = compensationsHolder(state.slots.compensation, context);
+      return owner !== null && owner.pending.length === 0 && owner.running.every(([running]) => running === context)
         ? owner : null;
     }
   }
@@ -411,8 +416,8 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, st
  */
 function release(ctx: Ctx, context: ScopeOccurrenceId, state: State, fuel: number): Outcome {
   if (fuel === 0) return semanticFailure(SemanticCause.Invariant, "compensation-run-depth");
-  const owner = state.slots.compensation.runs.find((candidate) => candidate.running.some(([running]) => running === context));
-  if (owner === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
+  const owner = compensationsHolder(state.slots.compensation, context);
+  if (owner === null) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
   return advance(ctx, owner.scope, owner.trigger, leaveContext(ctx, context, owner, state), fuel - 1);
 }
 
@@ -459,7 +464,7 @@ export function compensate(
   const kept = compensation.retained.filter((record) => !selects(record));
   return advance(ctx, scope, trigger,
     startRun(state, kept, { trigger, scope, pending: selected, running: [], leave, resume, joins: joinsOf(ctx, selected), readied: [] }),
-    runBound(ctx, state));
+    runBound(ctx, scope));
 }
 
 /**
@@ -470,7 +475,7 @@ export function compensate(
 export function handlerCompleted(ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
   const owner = ending(ctx, occurrence.scope, state);
   return owner === null
-    ? release(ctx, occurrence.scope, state, runBound(ctx, state))
+    ? release(ctx, occurrence.scope, state, runBound(ctx, occurrence.scope))
     : committed(holdEnd(ctx, occurrence.scope, owner, state));
 }
 
@@ -488,7 +493,7 @@ export function ready(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceNam
   if (completion === undefined) {
     const [held, ...others] = owner.running;
     if (held === undefined || others.length > 0) return semanticFailure(SemanticCause.Invariant, "compensation-end-unheld");
-    return advance(ctx, scope, trigger, unhold(held[0], owner, state), runBound(ctx, state));
+    return advance(ctx, scope, trigger, unhold(held[0], owner, state), runBound(ctx, scope));
   }
   const record = owner.pending.find((candidate) => candidate.completion === completion);
   if (record === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-join-missing");
@@ -498,7 +503,7 @@ export function ready(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceNam
   if (remaining.some((other) => precedes(ctx, record, other))) {
     return semanticFailure(SemanticCause.Invariant, "compensation-join-blocked");
   }
-  const begun = beginHandler(ctx, owner.trigger, scope, state, record, runBound(ctx, state));
+  const begun = beginHandler(ctx, owner.trigger, scope, state, record, runBound(ctx, scope));
   if (!begun.ok) return begun;
   const [current, context] = begun.value;
   const updated: CompensationRun = {
@@ -539,7 +544,7 @@ export function handlerEnded(ctx: Ctx, occurrence: Occurrence, state: State): Ou
   const failure = ctx.program.options.compensationHandlerFailure;
   switch (failure.tag) {
     case CompensationHandlerFailureTag.PropagatesFromHandler:
-      return state.slots.compensation.runs.some((candidate) => candidate.running.some(([context]) => context === occurrence.scope))
+      return compensationsHeld(state.slots.compensation, occurrence.scope)
         ? handlerCompleted(ctx, occurrence, state)
         : committed(state);
     case CompensationHandlerFailureTag.FailsInstance:
@@ -564,8 +569,8 @@ export function failCompensation(
 ): Outcome {
   const context = state.scopes.find((scope) => scope.id === handler);
   if (context === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-gone");
-  const run = state.slots.compensation.runs.find((candidate) => candidate.running.some(([held]) => held === handler));
-  if (run === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-run");
+  const run = compensationsHolder(state.slots.compensation, handler);
+  if (run === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-run");
   const element = context.element;
   if (element === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-element");
   let handlerActivation = origin.activation;

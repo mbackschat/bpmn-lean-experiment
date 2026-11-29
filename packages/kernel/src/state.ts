@@ -41,11 +41,12 @@ export {
   type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput,
 };
 import {
-  type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsRestoredIn, type FeatureSlots, featureSlotsClear,
-  featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag, type Leave,
-  leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, parkedEquals, parkedLeastBy, type Held,
-  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, putRun, insertVariable, insertVariableIfNew,
-  ResumeTag, type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings,
+  type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropScopes, compensationsGet, compensationsHeld,
+  compensationsHolder, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
+  featureSlotsClear, holdersOf, featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag,
+  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, parkedEquals, parkedLeastBy, type Held,
+  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
@@ -56,11 +57,12 @@ export {
   type ActivationCount, type Cause, CauseTag, type StartedFact, Terminal, type Transition,
 };
 export {
-  type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsRestoredIn, type FeatureSlots, featureSlotsClear,
-  featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag, type Leave,
-  leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, parkedEquals, parkedLeastBy, type Held,
-  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, putRun, insertVariable, insertVariableIfNew,
-  ResumeTag, type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings,
+  type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropScopes, compensationsGet, compensationsHeld,
+  compensationsHolder, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
+  featureSlotsClear, holdersOf, featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag,
+  type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, parkedEquals, parkedLeastBy, type Held,
+  type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, putRun, insertVariable, insertVariableIfNew, ResumeTag,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings,
 };
 
 import {
@@ -94,8 +96,8 @@ export { keyedGet, orderedFilter, type TreeMap, treeMapGetD, treeMapInsert };
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
   committedOrdinal, type FreshIssue, freshIssue,
-  type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, type UnitKey,
-  unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
+  type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
+  type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey,
 } from "./state/key.js";
 export {
@@ -453,7 +455,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       parked: [],
       held: [],
       multiInstances: [],
-      compensation: { retained: [], runs: [] },
+      compensation: { retained: [], runs: [], holders: null },
       instances: [{ root, businessKey, definition: null }],
     },
     failure: null,

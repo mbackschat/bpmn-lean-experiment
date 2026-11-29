@@ -442,6 +442,9 @@ structure Narrows (before after : State) : Prop where
   /-- The units that ran keep their transitions (`IssuerFresh.ran`); a change that leaves the transitions alone proves
   it by default. -/
   ran : ∀ unit, before.transitions.contains unit = true → after.transitions.contains unit = true := by exact fun _ => id
+  /-- The running-context index stays coherent (`HoldersIndexed`); a change that leaves the compensation slot alone
+  proves it by default. -/
+  holders : HoldersIndexed before.slots.compensation → HoldersIndexed after.slots.compensation := by exact id
 
 theorem Narrows.scopes {before after : State} (narrows : Narrows before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, narrows.scopeMap]
@@ -505,6 +508,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   issued := issuedAfter
   issuer := issuer
   busy := busy
+  holders := narrows.holders formed.holders
   distinct := distinct
   startedOnce := once
   activations := ⟨by simpa [narrows.activations] using formed.activations.keys,
@@ -619,7 +623,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       signals := by rw [same.signals]; exact .refl _,
       starts := by simp [starts, same.transitions, same.draft],
       slots := .same same.slots, issued := same.issued, issuing := same.issuing, issueNext := same.issueNext,
-      ran := fun _ held => same.transitions ▸ held }
+      ran := fun _ held => same.transitions ▸ held, holders := fun held => same.slots ▸ held }
     (by simpa [StartedOnce, starts, same.journal, same.transitions, same.draft] using formed.startedOnce) located busy
 
 /-! ## Where a queued trigger comes from

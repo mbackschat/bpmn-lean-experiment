@@ -868,11 +868,10 @@ theorem dispatch_unstarted {hooks : Hooks} {ctx : Ctx} {occurrence : Occurrence}
         | linkCatch name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ran
         | linkThrow name => simp only [role] at ran; exact .atLink ⟨_, known, Laws.IL.header_event _ _⟩ ran
 
-/-- `Step` calls a scope occurrence a compensation handler's context (`Step.scopeRole`) exactly when a compensation
-run holds it running. -/
+/-- `Step` calls a scope occurrence a compensation handler's context (`Step.scopeRole`) exactly when the running-context
+index finds a run holding it (`Compensations.held`, read as the runs' content by `held_any`). -/
 theorem scopeRole_handler {state : State} {scope : ScopeOccurrenceId} :
-    Step.scopeRole state scope = .compensationHandler ↔
-      state.slots.compensation.runs.any (·.running.any (·.1 == scope)) = true := by
+    Step.scopeRole state scope = .compensationHandler ↔ state.slots.compensation.held scope = true := by
   unfold Step.scopeRole
   dsimp only
   split

@@ -1,7 +1,6 @@
 module
 
 public import Kernel.Laws.State.Transitions
-public import Kernel.Laws.State.Slots
 
 /-! # Laws of the kernel state: the invariant's witnesses
 

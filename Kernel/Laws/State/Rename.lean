@@ -271,7 +271,10 @@ section Identity
 variable {r : Issue → Issue} (same : ∀ issue, r issue = issue)
 include same
 
-theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots = slots := by
+/-- The renaming that fixes every issue fixes the slots but for the running-context index, which it builds afresh from the
+runs (`holdersOf`). -/
+theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
+    { slots with compensation := { slots.compensation with holders := holdersOf slots.compensation.runMap } } := by
   have ids : renameId r = id := funext (renameId_id same)
   have scopes : renameScope r = id := funext (renameScope_id same)
   have keys : renameKey r = id := funext fun key => by simp [renameKey, same, rename_id same]
@@ -283,9 +286,10 @@ theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots = slots := b
   have iteration : renameIteration r = id := funext fun iteration => by
     cases iteration <;> simp [renameIteration, renameScope_id same]
   cases slots with | mk parked heldMap multiInstanceMap compensation instances =>
-  cases compensation
+  cases compensation with | mk retained runMap holders =>
   simp [renameSlots, ids, compensable, resume, iteration, names, renameScope_id same, Keyed.rebuild_self]
-  exact ⟨Keyed.rebuild_self _, Keyed.rebuild_self _⟩
+  have runs := Keyed.rebuild_self runMap
+  exact ⟨Keyed.rebuild_self _, runs, by rw [runs]⟩
 
 end Identity
 
@@ -366,7 +370,12 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
           { scope := renameScope r key.scope, trigger := renameName r key.trigger }
           { record with pending := record.pending.map (renameCompensable r)
                         running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
-                        leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅ }
+                        leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅
+        holders := holdersOf (slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
+          { scope := renameScope r key.scope, trigger := renameName r key.trigger }
+          { record with pending := record.pending.map (renameCompensable r)
+                        running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
+                        leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅) }
       instances := slots.instances.map fun data => { data with root := renameScope r data.root } } := by
   unfold renameSlots; rfl
 

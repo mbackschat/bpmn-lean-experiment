@@ -74,6 +74,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   itemRoles := by simp [ItemRoles, initial_eq, itemList_empty]
   raises := by simp [RaisesSound, initial_eq]
   busy := initial_busy instanceId variables businessKey
+  holders := fun _ _ => by simp [initial_eq]
 
 /-- The fresh instance's root was issued. -/
 theorem initial_rootIssued (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :

@@ -281,7 +281,8 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
         multiInstanceMap := s.slots.multiInstanceMap.filter fun _ record => !(s.subtree le scope).contains record.scope
         compensation := {
           retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope)
-          runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope }
+          runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope
+          holders := holdersOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) }
         instances := s.slots.instances.filter (!((s.subtree le scope).filter (· != scope)).contains ·.root) }
       draft
       busyCount := busyUnmark s.busyCount
@@ -302,6 +303,20 @@ theorem leaveScope_slots_eq (s : State) (scope : ScopeOccurrenceId) :
         retained := (s.clearInside le scope).slots.compensation.retained.filter (·.scope != scope) }
       instances := (s.clearInside le scope).slots.instances.filter (·.root != scope) } := by
   simp only [State.leaveScope]
+
+/-- Clearing builds the running-context index afresh from the runs it keeps, so the index is coherent after it whatever
+it was before (`FeatureSlots.clear`). -/
+theorem clearInside_indexed (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    HoldersIndexed (s.clearInside le scope keep).slots.compensation := by
+  obtain ⟨_, made⟩ := clearInside_eq s scope keep
+  rw [made]
+  exact holdersOf_indexed _ _
+
+/-- Leaving a scope occurrence keeps the index its clearing builds. -/
+theorem leaveScope_indexed (s : State) (scope : ScopeOccurrenceId) :
+    HoldersIndexed (s.leaveScope le scope).slots.compensation := by
+  rw [leaveScope_slots_eq]
+  exact clearInside_indexed s scope []
 
 /-- `State.leaveScope` clears the scope occurrence, then removes it and its variable set, and keeps the instance. -/
 theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :

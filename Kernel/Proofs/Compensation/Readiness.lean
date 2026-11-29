@@ -51,8 +51,10 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
     obtain ⟨bounds, placed, runsBegun⟩ := rest
     have ownerBegun := runsBegun owner member (own ▸ stands)
     rw [Laws.State.storeRun_eq]
-    refine ⟨(ops.store began _ keptBegun ?fit ?contexts ?resumes ?stored).1,
-      followsBegun.trans (.same (ops.store began _ keptBegun ?fit ?contexts ?resumes ?stored).2 rfl (.refl _) rfl (.refl _))⟩
+    refine ⟨(ops.store began _ keptBegun ?fit ?contexts ?resumes ?stored
+        (fun indexed => Laws.State.putRun_indexed indexed _)).1,
+      followsBegun.trans (.same (ops.store began _ keptBegun ?fit ?contexts ?resumes ?stored
+        (fun indexed => Laws.State.putRun_indexed indexed _)).2 rfl (.refl _) rfl (.refl _))⟩
     case fit =>
       intro other inside
       rcases Laws.State.mem_put_or inside with old | new

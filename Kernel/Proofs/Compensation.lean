@@ -137,7 +137,7 @@ def TakesOutOnce (hooks : Hooks) (reads writes : Ctx → ElementId → List Stri
     ∃ covered taken kept, taken.trigger = trigger ∧ taken.scope = scope ∧ taken.running = [] ∧
       taken.leave = leave ∧ taken.resume = resume ∧
       TakesOut covered activity state.slots.compensation
-        { retained := kept, runMap := state.slots.compensation.runMap.put taken } taken ∧
+        { state.slots.compensation.putRun taken with retained := kept } taken ∧
       (∀ record, Laws.State.ScopeIssued state record.scope →
         (record ∈ after.slots.compensation.retained ↔ record ∈ kept)) ∧
       ((taken.pending = [] ∧ ∀ next ∈ after.slots.compensation.runs, next.scope = scope → next.trigger ≠ trigger) ∨

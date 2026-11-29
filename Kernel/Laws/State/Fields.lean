@@ -183,6 +183,8 @@ def slotRows : List Field := [
   -- `Compensations`
   keyedLater ``Kernel.Compensations.retained "K0.12 group 3b: compensation records keyed",
   content ``Kernel.Compensations.runMap,
+  ⟨``Kernel.Compensations.holders, .index [``Kernel.Compensations.runMap]
+    fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with holders := ∅ } } }⟩,
   -- `InstanceData`
   content ``Kernel.InstanceData.root,
   content ``Kernel.InstanceData.businessKey,

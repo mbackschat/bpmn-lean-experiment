@@ -51,33 +51,25 @@ def putHeld (state : State) (occurrence : Occurrence) : State :=
 def retain (state : State) (retained : List Compensable) : State :=
   { state with slots := { state.slots with compensation := { state.slots.compensation with retained } } }
 
-/-- `run` in place of the compensation run under its key (`RunMap.put`). -/
+/-- `run` in place of the compensation run under its key (`Compensations.putRun`). -/
 def storeRun (state : State) (run : CompensationRun) : State :=
-  { state with slots := { state.slots with
-      compensation := { state.slots.compensation with runMap := state.slots.compensation.runMap.put run } } }
+  { state with slots := { state.slots with compensation := state.slots.compensation.putRun run } }
 
 /-- A new compensation run `run`, which took its records out of the retained ones, leaving `kept`. -/
 def startRun (state : State) (kept : List Compensable) (run : CompensationRun) : State :=
-  { state with slots := { state.slots with
-      compensation := { retained := kept, runMap := state.slots.compensation.runMap.put run } } }
+  { state with slots := { state.slots with compensation := { state.slots.compensation.putRun run with retained := kept } } }
 
 /-- The compensation run of key `key` gone. -/
 def eraseRun (state : State) (key : RunKey) : State :=
-  { state with slots := { state.slots with
-      compensation := { state.slots.compensation with runMap := state.slots.compensation.runMap.erase key } } }
+  { state with slots := { state.slots with compensation := state.slots.compensation.removeRun key } }
 
 /-- The handler context `context` no longer running in the run of key `key`. -/
 def unholdRun (state : State) (key : RunKey) (context : ScopeOccurrenceId) : State :=
-  { state with slots := { state.slots with
-      compensation := { state.slots.compensation with
-        runMap := state.slots.compensation.runMap.map fun other record =>
-          if other == key then { record with running := record.running.filter (·.1 != context) } else record } } }
+  { state with slots := { state.slots with compensation := state.slots.compensation.unholdContext key context } }
 
 /-- The compensation runs in the scope occurrences `inside` gone. -/
 def dropRuns (state : State) (inside : List ScopeOccurrenceId) : State :=
-  { state with slots := { state.slots with
-      compensation := { state.slots.compensation with
-        runMap := state.slots.compensation.runMap.filter fun key _ => !inside.contains key.scope } } }
+  { state with slots := { state.slots with compensation := state.slots.compensation.dropScopes inside } }
 
 end State
 

@@ -88,8 +88,8 @@ def ruledStructures : List Name := [`Kernel.State, `Kernel.FeatureSlots, `Kernel
 
 /-- The content fields a DC21 or DC29 index summarizes ([the field table](../Kernel/Laws/State/Fields.lean)):
 `busyCount` and `idleRanked` the tokens, open items, occurrences, scope occurrences, parked arrivals and held
-occurrences, `tokenQueue` the queued tokens, `parkedOrder` the parked arrivals, and the running-context index and the
-per-run bound the compensation runs. Each has one writer owner, the State layer with `Step`. -/
+occurrences, `tokenQueue` the queued tokens, `parkedOrder` the parked arrivals, and the running-context index
+`Compensations.holders` the compensation runs. Each has one writer owner, the State layer with `Step`. -/
 def summarizedFields : List Name :=
   [`Kernel.State.queuedTokens, `Kernel.State.batchTokens, `Kernel.State.openItems, `Kernel.State.occurrenceMap,
    `Kernel.State.scopeMap, `Kernel.FeatureSlots.parked, `Kernel.FeatureSlots.heldMap, `Kernel.Compensations.runMap]

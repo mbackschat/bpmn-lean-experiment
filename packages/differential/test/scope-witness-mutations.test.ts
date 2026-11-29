@@ -24,7 +24,7 @@ import {
 } from "@bpmn-lean/differential";
 import {
   FailureTag, compareScopeOccurrenceId, decodeProgram, elementHeader, failureCode, failureName, hooks, itemKeyText, observationJson,
-  recountBusy, scopeParent, step, stimulusFromJson,
+  recountBusy, restoreIndexes, scopeParent, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
 
@@ -81,7 +81,7 @@ function run(subject: Witness, mutant: Mutant): CanonicalResult {
     let failure: Failure;
     if (stepped.ok) {
       // A surgery edits the busy index's content fields by hand; recounting keeps idleness (`State.idle`) reading them.
-      const next: State = mutant.surgery === undefined ? stepped.value : recountBusy(mutant.surgery(commandId, state, stepped.value));
+      const next: State = mutant.surgery === undefined ? stepped.value : restoreIndexes(mutant.surgery(commandId, state, stepped.value));
       // As the runner does, a committed state whose observation fails fails its input.
       const observed = observationJson(subject.program, next);
       if (observed.ok) {

@@ -54,6 +54,12 @@ export function keyedGet<K, V>(values: readonly V[], key: K, keyOf: (value: V) =
   return index < values.length && cmp(keyOf(values[index]!), key) === 0 ? values[index]! : null;
 }
 
+/** Lean's `TreeMap.erase` on a map written as its values in key order (`keyedInsert`): `values` without the one carrying `key`. */
+export function keyedErase<K, V>(values: readonly V[], key: K, keyOf: (value: V) => K, cmp: (left: K, right: K) => number): readonly V[] {
+  const index = lowerBound(values, keyOf, key, cmp);
+  return index < values.length && cmp(keyOf(values[index]!), key) === 0 ? [...values.slice(0, index), ...values.slice(index + 1)] : values;
+}
+
 /**
  * Lean's `TreeMap.insertIfNew` on a map written as its values in key order (`keyedInsert`): `values` unchanged when one
  * carries `keyOf(value)` already.

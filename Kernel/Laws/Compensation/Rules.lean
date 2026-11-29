@@ -2,6 +2,7 @@ module
 
 public import Kernel.Hooks
 public import Kernel.Laws.State.Map
+public import Kernel.Laws.State.Slots
 
 /-! # Laws of compensation and Transaction cancellation: the rules
 
@@ -228,6 +229,19 @@ theorem Holds.any_iff (context : ScopeOccurrenceId) (run : CompensationRun) :
     run.running.any (·.1 == context) = true ↔ Holds context run := by
   simp [Holds]
 
+/-- The run the running-context index finds for `context` (`Compensations.holder?`) is a run that `Holds` it, whatever
+the index holds. -/
+theorem Holds.of_holder? {compensation : Compensations} {context : ScopeOccurrenceId} {owner : CompensationRun}
+    (found : compensation.holder? context = some owner) : owner ∈ compensation.runs ∧ Holds context owner :=
+  let held := Laws.State.holder?_holds found
+  ⟨held.1, (Holds.any_iff context owner).mp held.2⟩
+
+/-- Under the index's coherence law that run is the first that `Holds` it, the one a search of the runs finds. -/
+theorem FirstOf.of_holder? {compensation : Compensations} (indexed : Laws.State.HoldersIndexed compensation)
+    {context : ScopeOccurrenceId} {owner : CompensationRun} (found : compensation.holder? context = some owner) :
+    FirstOf (Holds context) compensation.runs owner :=
+  FirstOf.of_find (Holds.any_iff context) (by rw [← Laws.State.holder?_find indexed]; exact found)
+
 /-- The handlers of the records in `started` begun one after another by `begin`, from `state` to `final`: each in the
 state the one before left, in the context scope occurrence paired with it. -/
 inductive BeginsEach (begin : State → Compensable → Except Failure (State × ScopeOccurrenceId)) :
@@ -409,7 +423,9 @@ def StoredFrom (program : Program) (state : State) (resumed : Resume → Prop) (
 structure CompensationOps (program : Program) (inv : State → Prop) : Prop where
   /-- The retained records replaced, from where `StoredFrom` says, and the runs by some of them. -/
   store : ∀ state compensation, inv state → (∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs) →
-    StoredFrom program state (fun _ => False) compensation → inv { state with slots := { state.slots with compensation } }
+    StoredFrom program state (fun _ => False) compensation →
+    (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
+    inv { state with slots := { state.slots with compensation } }
   takeCompletion : ∀ state, inv state → inv state.takeCompletion.1
   /-- Taking a position keeps the scope occurrences, the occurrences, the open items and the slots. -/
   issued : ∀ state : State, state.takeCompletion.1.scopes = state.scopes ∧ state.takeCompletion.1.occurrences = state.occurrences ∧

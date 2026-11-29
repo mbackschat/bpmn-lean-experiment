@@ -223,19 +223,82 @@ def runList (runs : RunMap) : List CompensationRun := runs.toList.map fun (key, 
 /-- `runs` with `run` under its key, in place of the run there. -/
 def RunMap.put (runs : RunMap) (run : CompensationRun) : RunMap := runs.insert run.key run.toRecord
 
-/-- `Kernel.Feature.Compensation`'s data: the retained records and the triggers in progress. -/
+/-- The handler and group contexts a run's record holds running. -/
+def RunRecord.contexts (record : RunRecord) : List ScopeOccurrenceId := record.running.map (·.1)
+
+/-- The running-context index (DC21, DC29) of a `RunMap`: under each handler or group context, the keys of the runs
+whose `running` holds it, so a reader finds a context's run by one lookup instead of searching every run (K12q: five
+readers did). Absent and empty buckets read alike; `holdersUnmark` erases a bucket it empties. It summarizes
+`Compensations.runMap`, and `Laws.State.HoldersIndexed` is its coherence law. -/
+abbrev Holders := TreeMap ScopeOccurrenceId (TreeMap RunKey Unit compare) compare
+
+/-- `holders` with the run `key` holding each of `contexts`. -/
+def holdersMark (holders : Holders) (key : RunKey) (contexts : List ScopeOccurrenceId) : Holders :=
+  contexts.foldl (fun holders context => holders.insert context ((holders.getD context ∅).insert key ())) holders
+
+/-- `holders` with the run `key` holding none of `contexts`, a bucket left empty erased. -/
+def holdersUnmark (holders : Holders) (key : RunKey) (contexts : List ScopeOccurrenceId) : Holders :=
+  contexts.foldl (fun holders context =>
+    let rest := (holders.getD context ∅).erase key
+    if rest.isEmpty then holders.erase context else holders.insert context rest) holders
+
+/-- The running-context index of `runs`, built afresh: what a writer that rewrites every run anyway (a clearing, a
+drop, the commit's rename) writes. -/
+def holdersOf (runs : RunMap) : Holders :=
+  runs.foldl (fun holders key record => holdersMark holders key record.contexts) ∅
+
+/-- `Kernel.Feature.Compensation`'s data: the retained records and the triggers in progress, with the running-context
+index `holders` of the runs. -/
 structure Compensations where
   retained : List Compensable := []
   runMap : RunMap := ∅
+  holders : Holders := ∅
   deriving Repr
 
 /-- The runs in key order (`runList`). -/
 abbrev Compensations.runs (compensation : Compensations) : List CompensationRun := runList compensation.runMap
 
+/-- `run` in place of the run under its key, the index moved with it: the contexts the replaced run held go, the ones
+`run` holds come. -/
+@[expose] def Compensations.putRun (compensation : Compensations) (run : CompensationRun) : Compensations :=
+  let replaced := (compensation.runMap[run.key]?).toList.flatMap (·.contexts)
+  { compensation with
+      runMap := compensation.runMap.put run
+      holders := holdersMark (holdersUnmark compensation.holders run.key replaced) run.key (run.running.map (·.1)) }
+
+/-- The run of key `key` gone, with the contexts it held. -/
+@[expose] def Compensations.removeRun (compensation : Compensations) (key : RunKey) : Compensations :=
+  { compensation with
+      runMap := compensation.runMap.erase key
+      holders := holdersUnmark compensation.holders key ((compensation.runMap[key]?).toList.flatMap (·.contexts)) }
+
+/-- The context `context` no longer running in the run of key `key`: that run's record alone, found by its key. -/
+@[expose] def Compensations.unholdContext (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) : Compensations :=
+  { compensation with
+      runMap := compensation.runMap.modify key fun record => { record with running := record.running.filter (·.1 != context) }
+      holders := holdersUnmark compensation.holders key [context] }
+
+/-- The runs whose scope occurrence lies in `inside` gone, the index built afresh from the runs that stay. -/
+@[expose] def Compensations.dropScopes (compensation : Compensations) (inside : List ScopeOccurrenceId) : Compensations :=
+  let runMap := compensation.runMap.filter fun key _ => !inside.contains key.scope
+  { compensation with runMap, holders := holdersOf runMap }
+
+/-- The run holding the context `context`, the first in key order: the run under the index's least key there, which
+the read checks holds `context`, so an incoherent index finds no run rather than a wrong one (DC29: read as the first run
+of `runs` holding it, `Laws.State.holder?_find`). -/
+def Compensations.holder? (compensation : Compensations) (context : ScopeOccurrenceId) : Option CompensationRun :=
+  ((compensation.holders.getD context ∅).minKey?).bind fun key => (compensation.runMap[key]?).bind fun record =>
+    if record.running.any (·.1 == context) then some (record.toRun key) else none
+
+/-- Whether some run holds the context `context` (`holder?`; DC29: read as whether some run of `runs` does,
+`Laws.State.held_any`). -/
+def Compensations.held (compensation : Compensations) (context : ScopeOccurrenceId) : Bool :=
+  (compensation.holder? context).isSome
+
 /-- The record whose handler or group runs in the context scope occurrence `context`, of the first run holding it: the
 one record a context restores, since a run begins each record it takes in a context of its own. -/
 def Compensations.restoredIn? (compensation : Compensations) (context : ScopeOccurrenceId) : Option Compensable :=
-  compensation.runs.findSome? fun run => (run.running.find? (·.1 == context)).map (·.2)
+  (compensation.holder? context).bind fun run => (run.running.find? (·.1 == context)).map (·.2)
 
 /-- An occurrence waiting at a join, with the flow its token arrived on. -/
 structure Parked where
@@ -315,9 +378,8 @@ def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurre
   { parked := slots.parked.filter (!inside.contains ·.scope)
     heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
     multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope
-    compensation := {
-      retained := slots.compensation.retained.filter (!nested.contains ·.scope)
-      runMap := slots.compensation.runMap.filter fun key _ => !inside.contains key.scope }
+    compensation := { slots.compensation.dropScopes inside with
+      retained := slots.compensation.retained.filter (!nested.contains ·.scope) }
     instances := slots.instances.filter (!nested.contains ·.root) }
 
 /-- An occurrence a slot holds suspended: neither an open item nor a token, yet it continues in scope occurrence

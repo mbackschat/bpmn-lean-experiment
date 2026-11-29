@@ -108,6 +108,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   itemRoles := by simp [ItemRoles, sample, subProcess, innerTask, outerTask]
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
+  holders := fun _ _ => by simp [sample]
   busy := fun x => by
     -- The root is kept busy by `Outer`'s item, `Sub`, `Outer` and its child `Sub#0`; `Sub#0` by `Inner` and its item.
     have items : (itemList (sample kind).openItems).Perm [innerItem kind, outerItem kind] := by

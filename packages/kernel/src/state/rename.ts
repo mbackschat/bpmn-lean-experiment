@@ -5,7 +5,7 @@
  * renaming and renames continuations.
  */
 import {
-  CauseTag, childScope, compareItemKey, type Cause, type Compensable, type CompensationRun, type Continuation, type FeatureSlots, freshIssue, putRun,
+  CauseTag, childScope, compareItemKey, type Cause, type Compensable, type CompensationRun, type Continuation, type FeatureSlots, freshIssue, holdersOf, putRun,
   type HeldMap, insertHeld, insertRun, type MultiInstanceRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
@@ -82,6 +82,12 @@ function renameIteration(rename: Rename, iteration: Iteration): Iteration {
 function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
+  // Renamed runs are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
+  const runs = slots.compensation.runs.reduce<readonly CompensationRun[]>((renamed, run) => putRun(renamed, {
+    ...run, scope: scope(run.scope), trigger: renameName(rename, run.trigger), pending: run.pending.map((record) => renameCompensable(rename, record)),
+    running: run.running.map(([context, record]) => [scope(context), renameCompensable(rename, record)] as const),
+    leave: run.leave === null ? null : id(run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
+  }), []);
   return {
     parked: slots.parked.map((parked) => ({ ...parked, occurrence: id(parked.occurrence), scope: scope(parked.scope) })),
     // Renamed held occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
@@ -91,15 +97,8 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
     multiInstances: slots.multiInstances.reduce<readonly MultiInstanceRun[]>((renamed, run) => insertRun(renamed, {
       ...run, scope: scope(run.scope), occurrence: id(run.occurrence), instances: run.instances.map((iteration) => renameIteration(rename, iteration)),
     }), []),
-    compensation: {
-      retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)),
-      // Renamed runs are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
-      runs: slots.compensation.runs.reduce<readonly CompensationRun[]>((renamed, run) => putRun(renamed, {
-        ...run, scope: scope(run.scope), trigger: renameName(rename, run.trigger), pending: run.pending.map((record) => renameCompensable(rename, record)),
-        running: run.running.map(([context, record]) => [scope(context), renameCompensable(rename, record)] as const),
-        leave: run.leave === null ? null : id(run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
-      }), []),
-    },
+    // Every key and context may be renamed: the index is built afresh, as the renaming walks every run anyway.
+    compensation: { retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs) },
     instances: slots.instances.map((data) => ({ ...data, root: scope(data.root) })),
   };
 }
@@ -123,6 +122,16 @@ function renameTransition(rename: Rename, transition: Transition): Transition {
     ended: transition.ended.map(([key, terminal]) => [renameKey(rename, key), terminal] as const),
     ready: transition.ready.map((key) => renameKey(rename, key)),
   };
+}
+
+/**
+ * Every derived index of `state` rebuilt from the content it summarizes, as `renameState` rebuilds them: the busy index
+ * recounted (`recountBusy`) and the running-context index built afresh (`holdersOf`). What the host restores a decoded
+ * state to, since the wire carries no derived index.
+ */
+export function restoreIndexes(state: State): State {
+  const compensation = state.slots.compensation;
+  return recountBusy({ ...state, slots: { ...state.slots, compensation: { ...compensation, holders: holdersOf(compensation.runs) } } });
 }
 
 /**

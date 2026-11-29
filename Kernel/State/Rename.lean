@@ -67,13 +67,14 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
     heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
     multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
       { record with scope := renameScope r record.scope, instances := record.instances.map (renameIteration r) }) ∅
-    compensation := {
-      retained := slots.compensation.retained.map (renameCompensable r)
-      runMap := slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
+    compensation :=
+      let runMap := slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
         { scope := renameScope r key.scope, trigger := renameName r key.trigger }
         { record with pending := record.pending.map (renameCompensable r)
                       running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
-                      leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅ }
+                      leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅
+      -- Every key and context may be renamed: the index is built afresh, as the renaming walks every run anyway.
+      { retained := slots.compensation.retained.map (renameCompensable r), runMap, holders := holdersOf runMap }
     instances := slots.instances.map fun data => { data with root := renameScope r data.root } }
 
 def renameCause : Cause → Cause

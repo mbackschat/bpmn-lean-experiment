@@ -36,7 +36,7 @@ import {
   type Token,
   SemanticCause, semanticFailure,
   itemAt, iterationHolds, type OccurrenceId,
-  breadthUnitKey, compareUnitKey, idleUnit, occurrenceIdParts, orderedAny, orderedErase, orderedHas,
+  breadthUnitKey, compareUnitKey, compensationsHeld, idleUnit, occurrenceIdParts, orderedAny, orderedErase, orderedHas,
   orderedSize, scopeEncloses, issuerFor, type UnitKey, unitRoot, UnitRootTag,
 } from "./state.js";
 import {
@@ -529,7 +529,7 @@ function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
   const owned = state.scopes.find((candidate) => candidate.id === scope)?.occurrence ?? null;
   const owner = owned === null ? null : occurrenceOf(state, owned);
   const ownedByInstance = owner !== null && continuationBody(owner.continuation) !== null;
-  if (state.slots.compensation.runs.some((run) => run.running.some(([held]) => held === scope))) return ScopeRole.CompensationHandler;
+  if (compensationsHeld(state.slots.compensation, scope)) return ScopeRole.CompensationHandler;
   if (ownedByInstance || state.slots.multiInstances.some((run) => run.instances.some((iteration) => iterationHolds(iteration, scope)))) {
     return ScopeRole.MultiInstanceInstance;
   }

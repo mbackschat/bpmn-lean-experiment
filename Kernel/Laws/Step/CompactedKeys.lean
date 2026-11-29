@@ -469,7 +469,8 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     bodyRoles := compact_bodyRoles ran formed.bodyRoles
     itemRoles := compact_itemRoles' ran counted issued owned rooted keys formed.itemRoles
     issuer := compact_issuerFresh ran
-    busy := compact_busy ran (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl) }
+    busy := compact_busy ran (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
+    holders := compact_holders ran formed.holders }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/
 theorem orderJournal_wellFormed {program : Program} {start state : State} {log : RunLog} {after : State}

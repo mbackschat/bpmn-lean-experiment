@@ -4,7 +4,7 @@
  */
 import { assertNever, compareStrings, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { type OccurrenceRef } from "./input.js";
-import { keyedGet, keyedInsert } from "./map.js";
+import { keyedErase, keyedGet, keyedInsert, type OrderedMap, orderedErase, orderedGet, orderedInsert } from "./map.js";
 import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
@@ -176,31 +176,126 @@ export function runAnchor(run: CompensationRun): OccurrenceId | null {
   return assertNever(resume);
 }
 
+/** Lean's `RunKey`: the scope occurrence a run's trigger started it in and that trigger, a run's key. */
+export interface RunKey { readonly scope: ScopeOccurrenceId; readonly trigger: OccurrenceName; }
+
 /**
- * Lean's `Ord RunKey` on two runs' keys: the scope occurrence's key, then the trigger's (`compareOccurrenceName`),
- * oriented (`orientKeyOrder`).
+ * Lean's `Ord RunKey` on two keys, or two runs' keys: the scope occurrence's key, then the trigger's
+ * (`compareOccurrenceName`), oriented (`orientKeyOrder`).
  */
-export function compareRunKey(left: CompensationRun, right: CompensationRun): number {
+export function compareRunKey(left: RunKey, right: RunKey): number {
   return compareScopeOccurrenceId(left.scope, right.scope) || orientKeyOrder(compareOccurrenceName(left.trigger, right.trigger));
 }
 
 /**
- * `feature/compensation.ts`'s data: the retained records and the triggers in progress, `runs` Lean's `runMap` through
- * its list view `Compensations.runs`, in key order (`state.ts`' `putRun`), the form the state codec writes (T75); no reader takes an
- * order from it.
+ * Lean's `Holders`, the running-context index (DC21, DC29): under each handler or group context, the keys of the runs
+ * whose `running` holds it, in key order (Lean's inner `TreeMap RunKey Unit` through its list view). It summarizes the
+ * runs and is no wire content: the host strips it and rebuilds it on decode (`holdersOf`).
  */
-export interface Compensations { readonly retained: readonly Compensable[]; readonly runs: readonly CompensationRun[]; }
+export type Holders = OrderedMap<ScopeOccurrenceId, readonly RunKey[]>;
+
+/** Lean's `holdersMark`: `holders` with the run `key` holding each of `contexts`. */
+function holdersMark(holders: Holders, key: RunKey, contexts: readonly ScopeOccurrenceId[]): Holders {
+  return contexts.reduce<Holders>((marked, context) => orderedInsert(marked, context,
+    keyedInsert(orderedGet(marked, context, compareScopeOccurrenceId) ?? [], key, sameKey, compareRunKey), compareScopeOccurrenceId), holders);
+}
+
+/** Lean's `holdersUnmark`: `holders` with the run `key` holding none of `contexts`, a bucket left empty erased. */
+function holdersUnmark(holders: Holders, key: RunKey, contexts: readonly ScopeOccurrenceId[]): Holders {
+  return contexts.reduce<Holders>((unmarked, context) => {
+    const rest = keyedErase(orderedGet(unmarked, context, compareScopeOccurrenceId) ?? [], key, sameKey, compareRunKey);
+    return rest.length === 0 ? orderedErase(unmarked, context, compareScopeOccurrenceId) : orderedInsert(unmarked, context, rest, compareScopeOccurrenceId);
+  }, holders);
+}
+
+const sameKey = (key: RunKey): RunKey => key;
+
+const runKeyOf = (run: CompensationRun): RunKey => ({ scope: run.scope, trigger: run.trigger });
+
+const runContexts = (run: CompensationRun): readonly ScopeOccurrenceId[] => run.running.map(([context]) => context);
+
+/** Lean's `holdersOf`: the running-context index of `runs`, built afresh. */
+export function holdersOf(runs: readonly CompensationRun[]): Holders {
+  return runs.reduce<Holders>((holders, run) => holdersMark(holders, runKeyOf(run), runContexts(run)), null);
+}
+
+/**
+ * `feature/compensation.ts`'s data: the retained records and the triggers in progress, `runs` Lean's `runMap` through
+ * its list view `Compensations.runs`, in key order (`putRun`), the form the state codec writes (T75); no reader takes an
+ * order from it. `holders` is the running-context index of `runs`.
+ */
+export interface Compensations {
+  readonly retained: readonly Compensable[];
+  readonly runs: readonly CompensationRun[];
+  readonly holders: Holders;
+}
+
+/** Lean's `runMap.get?`: the run of key `key`, found by its key. */
+export function compensationsGet(compensation: Compensations, key: RunKey): CompensationRun | null {
+  return keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
+}
+
+/** Lean's `Compensations.putRun`: `run` in place of the run under its key, the index moved with it. */
+export function compensationsPutRun(compensation: Compensations, run: CompensationRun): Compensations {
+  const key = runKeyOf(run);
+  const replaced = keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
+  return {
+    ...compensation,
+    runs: putRun(compensation.runs, run),
+    holders: holdersMark(holdersUnmark(compensation.holders, key, replaced === null ? [] : runContexts(replaced)), key, runContexts(run)),
+  };
+}
+
+/** Lean's `Compensations.removeRun`: the run of key `key` gone, with the contexts it held. */
+export function compensationsRemoveRun(compensation: Compensations, key: RunKey): Compensations {
+  const erased = keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
+  if (erased === null) return compensation;
+  return {
+    ...compensation,
+    runs: keyedErase(compensation.runs, key, runKeyOf, compareRunKey),
+    holders: holdersUnmark(compensation.holders, key, runContexts(erased)),
+  };
+}
+
+/** Lean's `Compensations.unholdContext`: the context `context` no longer running in the run of key `key`, found by its key. */
+export function compensationsUnholdContext(compensation: Compensations, key: RunKey, context: ScopeOccurrenceId): Compensations {
+  const run = keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
+  return {
+    ...compensation,
+    runs: run === null ? compensation.runs : putRun(compensation.runs, { ...run, running: run.running.filter(([held]) => held !== context) }),
+    holders: holdersUnmark(compensation.holders, key, [context]),
+  };
+}
+
+/** Lean's `Compensations.dropScopes`: the runs whose scope occurrence lies in `inside` gone, the index built afresh. */
+export function compensationsDropScopes(compensation: Compensations, inside: readonly ScopeOccurrenceId[]): Compensations {
+  const runs = compensation.runs.filter((run) => !inside.includes(run.scope));
+  return { ...compensation, runs, holders: holdersOf(runs) };
+}
+
+/**
+ * Lean's `Compensations.holder?`: the run holding the context `context`, the first in key order, the run under the
+ * index's least key there, which the read checks holds `context`, so an incoherent index finds no run rather than a
+ * wrong one.
+ */
+export function compensationsHolder(compensation: Compensations, context: ScopeOccurrenceId): CompensationRun | null {
+  const key = (orderedGet(compensation.holders, context, compareScopeOccurrenceId) ?? [])[0];
+  if (key === undefined) return null;
+  const run = keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
+  return run !== null && run.running.some(([held]) => held === context) ? run : null;
+}
+
+/** Lean's `Compensations.held`: whether some run holds the context `context` (`compensationsHolder`). */
+export function compensationsHeld(compensation: Compensations, context: ScopeOccurrenceId): boolean {
+  return compensationsHolder(compensation, context) !== null;
+}
 
 /**
  * The record whose handler or group runs in the context scope occurrence `context`, of the first run holding it: the
  * one record a context restores, since a run begins each record it takes in a context of its own.
  */
 export function compensationsRestoredIn(compensation: Compensations, context: ScopeOccurrenceId): Compensable | null {
-  for (const run of compensation.runs) {
-    const running = run.running.find(([held]) => held === context);
-    if (running !== undefined) return running[1];
-  }
-  return null;
+  return compensationsHolder(compensation, context)?.running.find(([held]) => held === context)?.[1] ?? null;
 }
 
 /** An occurrence waiting at a join, with the flow its token arrived on. */
@@ -284,8 +379,8 @@ export function featureSlotsClear(
     held: slots.held.filter((entry) => !inside.includes(entry.scope)),
     multiInstances: slots.multiInstances.filter((run) => !inside.includes(run.scope)),
     compensation: {
+      ...compensationsDropScopes(slots.compensation, inside),
       retained: slots.compensation.retained.filter((record) => !nested.includes(record.scope)),
-      runs: slots.compensation.runs.filter((run) => !inside.includes(run.scope)),
     },
     instances: slots.instances.filter((instance) => !nested.includes(instance.root)),
   };

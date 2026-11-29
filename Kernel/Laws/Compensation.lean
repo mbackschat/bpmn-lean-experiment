@@ -113,12 +113,12 @@ theorem compensate_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opti
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) :
     ∃ taken others,
       TakesOut (· ∈ Feature.Compensation.visibleScopes ctx state scope) activity state.slots.compensation
-        { retained := others, runMap := state.slots.compensation.runMap.put { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } }
+        { state.slots.compensation.putRun { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } with retained := others }
         { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } ∧
       (taken ++ others).Perm state.slots.compensation.retained ∧
       Feature.Compensation.advance ctx scope trigger (state.startRun others
         { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken })
-        (Feature.Compensation.runBound ctx state) = .ok after := by
+        (Feature.Compensation.runBound ctx scope) = .ok after := by
   unfold Feature.Compensation.compensate at ran
   simp only [List.partition_eq_filter_filter] at ran
   refine ⟨_, _, ⟨fun record => ?_, fun record => ?_⟩,
@@ -278,11 +278,12 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
         revert kind
         cases element.activity? <;> cases element.scope? <;> simp
 
-/-- A committed `release` of `context` left it and advanced the first run that `Holds` it, with that run's handler in
+/-- A committed `release` of `context` left it and advanced the run the running-context index finds holding it
+(`Compensations.holder?`; `FirstOf.of_holder?` reads it as the first run that `Holds` it), with that run's handler in
 `context` no longer running; it found that run by the context, never by its scope. -/
 theorem release_spec {ctx : Ctx} {context : ScopeOccurrenceId} {state : State} {fuel : Nat} {after : State}
     (ran : Feature.Compensation.release ctx context state fuel = .ok after) :
-    ∃ less owner, fuel = less + 1 ∧ FirstOf (Holds context) state.slots.compensation.runs owner ∧
+    ∃ less owner, fuel = less + 1 ∧ state.slots.compensation.holder? context = some owner ∧
       Feature.Compensation.advance ctx owner.scope owner.trigger
         ((state.leaveScope ctx.positionLe context).unholdRun owner.key context) less = .ok after := by
   cases fuel with
@@ -292,13 +293,13 @@ theorem release_spec {ctx : Ctx} {context : ScopeOccurrenceId} {state : State} {
   split at ran
   · cases ran
   · rename_i owner found
-    exact ⟨less, owner, rfl, FirstOf.of_find (Holds.any_iff context) found, ran⟩
+    exact ⟨less, owner, rfl, found, ran⟩
 
-/-- A run that leaving `context` ends (`Compensation.ending?`) is the first run holding `context`, and holds nothing
-else pending or running. -/
+/-- A run that leaving `context` ends (`Compensation.ending?`) is the run the running-context index finds holding
+`context`, and holds nothing else pending or running. -/
 theorem ending_found {ctx : Ctx} {context : ScopeOccurrenceId} {state : State} {owner : CompensationRun}
     (found : Feature.Compensation.ending? ctx context state = some owner) :
-    state.slots.compensation.runs.find? (·.running.any (·.1 == context)) = some owner ∧ owner.pending = [] ∧
+    state.slots.compensation.holder? context = some owner ∧ owner.pending = [] ∧
       ∀ entry ∈ owner.running, entry.1 = context := by
   unfold Feature.Compensation.ending? at found
   split at found
@@ -372,7 +373,7 @@ theorem handlerCompleted_spec {ctx : Ctx} {occurrence : Occurrence} {state after
     (ran : Feature.Compensation.handlerCompleted ctx occurrence state = .ok after) :
     (∃ owner, Feature.Compensation.ending? ctx occurrence.scope state = some owner ∧
         after = Feature.Compensation.holdEnd ctx occurrence.scope owner state) ∨
-      Feature.Compensation.release ctx occurrence.scope state (Feature.Compensation.runBound ctx state) = .ok after := by
+      Feature.Compensation.release ctx occurrence.scope state (Feature.Compensation.runBound ctx occurrence.scope) = .ok after := by
   unfold Feature.Compensation.handlerCompleted at ran
   split at ran
   · rename_i owner found
@@ -397,9 +398,9 @@ theorem ready_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurrence
       (∃ owner, state.slots.compensation.runs.find? (Feature.Compensation.isRun scope trigger) = some owner ∧
         ∃ context record, owner.running = [(context, record)] ∧
           Feature.Compensation.advance ctx scope trigger (Feature.Compensation.unhold context owner state)
-            (Feature.Compensation.runBound ctx state) = .ok after) ∨
+            (Feature.Compensation.runBound ctx scope) = .ok after) ∨
       ∃ owner record, JoinReady ctx scope trigger state owner record ∧ ∃ began context,
-        Feature.Compensation.beginHandler ctx owner.trigger scope state record (Feature.Compensation.runBound ctx state) =
+        Feature.Compensation.beginHandler ctx owner.trigger scope state record (Feature.Compensation.runBound ctx scope) =
           .ok (began, context) ∧
         after = began.storeRun { owner with
             pending := owner.pending.filter (·.completion != record.completion)
@@ -449,24 +450,22 @@ theorem ready_blocked {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
     Bool.not_true, Bool.false_eq_true, ite_false, ite_true]
 
 /-- A committed `Hooks.handlerEnded` released the handler's context when the handler failure policy is
-`propagatesFromHandler` and a run holds it, and changed nothing otherwise. -/
+`propagatesFromHandler` and the running-context index finds a run holding it (`Compensations.held`, read as the runs by
+`held_any`), and changed nothing otherwise. -/
 theorem handlerEnded_spec {ctx : Ctx} {occurrence : Occurrence} {state after : State}
     (ran : Feature.Compensation.handlerEnded ctx occurrence state = .ok after) :
     (ctx.program.options.compensationHandlerFailure = .propagatesFromHandler ∧
-        (∃ owner ∈ state.slots.compensation.runs, Holds occurrence.scope owner) ∧
+        state.slots.compensation.held occurrence.scope = true ∧
         Feature.Compensation.handlerCompleted ctx occurrence state = .ok after) ∨
       (¬ (ctx.program.options.compensationHandlerFailure = .propagatesFromHandler ∧
-          ∃ owner ∈ state.slots.compensation.runs, Holds occurrence.scope owner) ∧ after = state) := by
-  have held : state.slots.compensation.runs.any (·.running.any (·.1 == occurrence.scope)) = true ↔
-      ∃ owner ∈ state.slots.compensation.runs, Holds occurrence.scope owner := by
-    simp [Holds]
+          state.slots.compensation.held occurrence.scope = true) ∧ after = state) := by
   unfold Feature.Compensation.handlerEnded at ran
   split at ran
   · rename_i policy
     split at ran
-    · exact .inl ⟨policy, held.1 ‹_›, ran⟩
+    · exact .inl ⟨policy, ‹_›, ran⟩
     · cases ran
-      exact .inr ⟨fun ⟨_, holds⟩ => ‹¬ _› (held.2 holds), rfl⟩
+      exact .inr ⟨fun ⟨_, held⟩ => ‹¬ _› held, rfl⟩
   all_goals cases ran
   all_goals exact .inr ⟨fun ⟨chosen, _⟩ => (by simp_all), rfl⟩
 
@@ -634,12 +633,12 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
         all_goals rfl
 
 /-- A committed `Hooks.failCompensation` queued the instance's failure with the Error raised at `origin`, naming the
-trigger of the first run that `Holds` the handler context and the handler's occurrence in that context, and changed
-nothing else. -/
+trigger of the run the running-context index finds holding the handler context (`Holds.of_holder?`) and the handler's
+occurrence in that context, and changed nothing else. -/
 theorem failCompensation_spec {ctx : Ctx} {handler : ScopeOccurrenceId} {code : String} {message : Option String}
     {origin : Origin} {state after : State}
     (ran : Feature.Compensation.failCompensation ctx handler code message origin state = .ok after) :
-    ∃ owner context element activation, FirstOf (Holds handler) state.slots.compensation.runs owner ∧
+    ∃ owner context element activation, state.slots.compensation.holder? handler = some owner ∧
       context ∈ state.scopes ∧ context.id = handler ∧ context.element = some element ∧
       after = state.signal (.endInstance .failed (some {
         code, message,
@@ -657,7 +656,7 @@ theorem failCompensation_spec {ctx : Ctx} {handler : ScopeOccurrenceId} {code : 
       · rename_i element elementOf
         repeat' split at ran
         all_goals cases ran
-        all_goals exact ⟨owner, context, element, _, FirstOf.of_find (Holds.any_iff handler) foundRun,
+        all_goals exact ⟨owner, context, element, _, foundRun,
           List.mem_of_find?_eq_some foundContext, by simpa using List.find?_some foundContext, elementOf, rfl⟩
       · cases ran
     · cases ran
@@ -709,10 +708,8 @@ theorem Ended.group {inv : State → Prop} {settled : State → OccurrenceId →
     split at ran
     · cases ran
     · rename_i owner found
-      have holding := List.find?_some found
-      obtain ⟨pair, running, named⟩ := List.any_eq_true.mp holding
-      exact absurd (List.mem_map.mpr ⟨pair, running, beq_iff_eq.mp named⟩)
-        (unheld owner (done.2.2.2.1 owner (List.mem_of_find?_eq_some found)))
+      obtain ⟨member, held⟩ := Holds.of_holder? found
+      exact absurd held (unheld owner (done.2.2.2.1 owner member))
 
 /-- Leaving the handler context `context`, which the run `owner` the closure finds first holds, keeps `inv`, keeps the
 run's scope occurrence standing, and follows: what `release` does first, and all a deferred readiness does before it
@@ -720,18 +717,15 @@ queues `Signal.compensationReady` (DC30). -/
 theorem leftContext_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
     (ops : RunsOps program inv settled) (ctx : Ctx) {context : ScopeOccurrenceId} {state : State} {owner : CompensationRun}
     (holds : inv state) (stands : context ∈ state.scopes.map (·.id))
-    (found : state.slots.compensation.runs.find? (·.running.any (·.1 == context)) = some owner) :
+    (found : state.slots.compensation.holder? context = some owner) :
     inv (state.leaveScope ctx.positionLe context) ∧
       owner.scope ∈ (state.leaveScope ctx.positionLe context).scopes.map (·.id) ∧
       Follows settled state (state.leaveScope ctx.positionLe context) := by
-  have member := List.mem_of_find?_eq_some found
-  have holding := List.find?_some found
-  obtain ⟨pair, running, named⟩ := List.any_eq_true.mp holding
+  obtain ⟨member, held⟩ := Holds.of_holder? found
   obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp stands
-  have link := ((ops.fits state owner holds member).2.2 entry.id
-    (List.mem_map.mpr ⟨pair, running, beq_iff_eq.mp named⟩)).2 entry inside rfl
+  have link := ((ops.fits state owner holds member).2.2 entry.id held).2 entry inside rfl
   obtain ⟨left, parentStands, issued, rest⟩ := ops.leave ctx.positionLe state entry owner.scope holds inside link
-    ⟨owner, member, List.mem_map.mpr ⟨pair, running, beq_iff_eq.mp named⟩⟩
+    ⟨owner, member, held⟩
   obtain ⟨leftGrows, kept, leftBodies, leftSettled⟩ := rest
   exact ⟨left, parentStands, issued, fun entry member => .inl (kept entry member), leftSettled, leftBodies, leftGrows⟩
 
@@ -763,22 +757,27 @@ theorem unhold_keeps {inv : State → Prop} {settled : State → OccurrenceId �
         exact ⟨fun context running => (List.filter_sublist.map _).subset running, .inr ⟨fits.1, fits.2.1,
           fun context running => fits.2.2 context ((List.filter_sublist.map _).subset running)⟩⟩
       · exact ⟨fun _ running => running, .inl inState⟩
-  have stored := ops.store state { state.slots.compensation with
-      runMap := state.slots.compensation.runMap.map fun key record =>
-        if key == owner.key then { record with running := record.running.filter (·.1 != context) } else record }
-    holds (fun run held => by obtain ⟨_, _, _, fits⟩ := mapped run held; exact fits)
+  have shape : (state.slots.compensation.unholdContext owner.key context).runs = runList (state.slots.compensation.runMap.map
+      fun key record => if key == owner.key then { record with running := record.running.filter (·.1 != context) } else record) := by
+    rw [Laws.State.runs_eq, Laws.State.unholdContext_runMap]
+  have stored := ops.store state (state.slots.compensation.unholdContext owner.key context)
+    holds (fun run held => by rw [shape] at held; obtain ⟨_, _, _, fits⟩ := mapped run held; exact fits)
     (fun run held context running => by
+      rw [shape] at held
       obtain ⟨candidate, inState, inside, _⟩ := mapped run held
       exact .inl ⟨candidate, inState, inside context running⟩)
     (fun run held element at_ leave resumed => by
+      rw [shape] at held
       obtain ⟨candidate, inState, same⟩ := unfolded run held
       refine held_pending (at_ := at_) (leave := leave) holds inState ?_
       rw [same] at resumed
       split at resumed <;> exact resumed)
-    (.held (fun _ member => member) fun run held => by
+    (.held (fun _ member => by rw [Laws.State.unholdContext_retained] at member; exact member) fun run held => by
+      rw [shape] at held
       obtain ⟨candidate, inState, rfl⟩ := unfolded run held
       refine ⟨candidate, inState, ?_⟩
       split <;> exact ⟨rfl, rfl, fun _ => id⟩)
+    (fun indexed => Laws.State.unholdContext_indexed indexed owner.key context)
   simp only [Feature.Compensation.unhold, Laws.State.unholdRun_eq]
   exact ⟨stored.1, .same stored.2 rfl (.refl _) rfl (.refl _)⟩
 
@@ -788,7 +787,7 @@ theorem unhold_keeps {inv : State → Prop} {settled : State → OccurrenceId �
 theorem leaveContext_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
     (ops : RunsOps program inv settled) (ctx : Ctx) {context : ScopeOccurrenceId} {state : State} {owner : CompensationRun}
     (holds : inv state) (stands : context ∈ state.scopes.map (·.id))
-    (found : state.slots.compensation.runs.find? (·.running.any (·.1 == context)) = some owner) :
+    (found : state.slots.compensation.holder? context = some owner) :
     inv (Feature.Compensation.leaveContext ctx context owner state) ∧
       owner.scope ∈ (Feature.Compensation.leaveContext ctx context owner state).scopes.map (·.id) ∧
       Follows settled state (Feature.Compensation.leaveContext ctx context owner state) := by
@@ -857,11 +856,8 @@ theorem Ended.holdEnd {inv : State → Prop} {settled : State → OccurrenceId �
     Advanced inv settled scope state (Feature.Compensation.holdEnd ctx scope owner ended) := by
   have kept := holdEnd_keeps ops ctx done.1 (done.2.2.1 ▸ stands) found
   refine ⟨kept.1, done.2.1.trans kept.2, fun unheld => ?_⟩
-  have first := (ending_found found).1
-  have holding := List.find?_some first
-  obtain ⟨pair, running, named⟩ := List.any_eq_true.mp holding
-  exact absurd (List.mem_map.mpr ⟨pair, running, beq_iff_eq.mp named⟩)
-    (unheld owner (done.2.2.2.1 owner (List.mem_of_find?_eq_some first)))
+  obtain ⟨member, held⟩ := Holds.of_holder? (ending_found found).1
+  exact absurd held (unheld owner (done.2.2.2.1 owner member))
 
 theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) (ctx : Ctx) :
     ∀ fuel, AdvanceKeeps inv settled ctx fuel ∧ ReleaseKeeps inv settled ctx fuel ∧ BeginKeeps inv settled ctx fuel
@@ -886,10 +882,21 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
         have kept : ∀ other ∈ state.slots.compensation.runs, other.scope ≠ scope →
             other ∈ runList (state.slots.compensation.runMap.erase { scope, trigger }) :=
           fun _ member other => Laws.State.mem_runList_erase.mpr ⟨member, fun same => other ((Laws.State.key_scope _).symm.trans (congrArg RunKey.scope same))⟩
-        have endedStore := ended_store ops holds scope { state.slots.compensation with
-          runMap := state.slots.compensation.runMap.erase { scope, trigger } } held kept rfl
-        have endedCancel := ended_cancel ops holds scope { state.slots.compensation with
-          runMap := state.slots.compensation.runMap.erase { scope, trigger } } held kept rfl
+        have erasedRuns : (state.slots.compensation.removeRun { scope, trigger }).runs =
+            runList (state.slots.compensation.runMap.erase { scope, trigger }) := by
+          rw [Laws.State.runs_eq, Laws.State.removeRun_runMap]
+        have erasedHeld : ∀ other ∈ (state.slots.compensation.removeRun { scope, trigger }).runs,
+            other ∈ state.slots.compensation.runs := fun other inside => held other (erasedRuns ▸ inside)
+        have erasedKept : ∀ other ∈ state.slots.compensation.runs, other.scope ≠ scope →
+            other ∈ (state.slots.compensation.removeRun { scope, trigger }).runs :=
+          fun other member apart => erasedRuns ▸ kept other member apart
+        have erasedIndexed : Laws.State.HoldersIndexed state.slots.compensation →
+            Laws.State.HoldersIndexed (state.slots.compensation.removeRun { scope, trigger }) :=
+          fun indexed => Laws.State.removeRun_indexed indexed { scope, trigger }
+        have endedStore := ended_store ops holds scope (state.slots.compensation.removeRun { scope, trigger })
+          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) erasedIndexed
+        have endedCancel := ended_cancel ops holds scope (state.slots.compensation.removeRun { scope, trigger })
+          erasedHeld erasedKept (Laws.State.removeRun_retained _ _) erasedIndexed
         split at ran
         · simp only [Feature.Compensation.marked] at ran
           rcases resumed : run.resume with _ | (⟨occurrence, leave⟩ | ⟨element, at_, leave⟩ | context) <;>
@@ -968,8 +975,10 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
               obtain ⟨keptHolds, keptFollows, keptScopes, rest⟩ := kept
               obtain ⟨keptPlaced, keptRuns⟩ := rest
               refine (Advanced.readies ops _ (fun _ => ⟨_, _, _, rfl⟩) _ ?_)
-              refine ⟨(ops.store started.1 _ keptHolds ?fit ?contexts ?resumes ?stored).1, keptFollows.trans
-                (.same (ops.store started.1 _ keptHolds ?fit ?contexts ?resumes ?stored).2 rfl (.refl _) rfl (.refl _)), fun _ =>
+              refine ⟨(ops.store started.1 _ keptHolds ?fit ?contexts ?resumes ?stored
+                  (fun indexed => Laws.State.putRun_indexed indexed _)).1, keptFollows.trans
+                (.same (ops.store started.1 _ keptHolds ?fit ?contexts ?resumes ?stored
+                  (fun indexed => Laws.State.putRun_indexed indexed _)).2 rfl (.refl _) rfl (.refl _)), fun _ =>
                 ⟨fun entry member =>
                 keptScopes entry member, fun other member stood differs =>
                   Laws.State.mem_put_old (keptRuns other member stood) (Laws.State.key_ne_of_scope (own ▸ differs))⟩⟩
@@ -1061,17 +1070,16 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
               (new := { id := key, element := some record.subject,
                         position := .fresh state.issuing (state.issueNext + 1), occurrence := none }) fresh
           have stored : ∀ pending, (∀ record ∈ pending, RecordFrom program entered record key) →
-              inv { entered with slots := { entered.slots with compensation := (.mk entered.slots.compensation.retained
-                (entered.slots.compensation.runMap.put
-                  (.mk trigger key pending [] none (some (.group key)) (Feature.Compensation.joinsOf ctx pending) []))) } } ∧
-              ∀ id, settled entered id → settled { entered with slots := { entered.slots with compensation := (.mk entered.slots.compensation.retained
-                  (entered.slots.compensation.runMap.put
-                    (.mk trigger key pending [] none (some (.group key)) (Feature.Compensation.joinsOf ctx pending) []))) } } id :=
+              inv { entered with slots := { entered.slots with compensation := (entered.slots.compensation.putRun
+                  (.mk trigger key pending [] none (some (.group key)) (Feature.Compensation.joinsOf ctx pending) [])) } } ∧
+              ∀ id, settled entered id → settled { entered with slots := { entered.slots with compensation := (entered.slots.compensation.putRun
+                  (.mk trigger key pending [] none (some (.group key)) (Feature.Compensation.joinsOf ctx pending) [])) } } id :=
             fun pending from_ => by
               refine ops.store entered _ enter.1 (fun run member => ?_) (fun run member context running => ?_)
                 (put_resumes enter.1 (fun _ old => old) fun _ _ _ same => by cases same)
                 (StoredFrom.put (.held (fun _ member => member) fun run member => ⟨run, member, rfl, rfl, fun _ => id⟩)
                   from_ fun _ same => .inl ⟨_, (Option.some.inj same).symm⟩)
+                (fun indexed => Laws.State.putRun_indexed indexed _)
               · rcases Laws.State.mem_put_or member with old | new
                 · exact .inl old
                 · rw [new]
@@ -1087,9 +1095,8 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
           have standsNested : key ∈ entered.scopes.map (·.id) := List.mem_map.mpr ⟨_, (scopes _).mpr (.inr rfl), rfl⟩
           rw [Laws.State.storeRun_eq] at nested
           obtain ⟨nestedHolds, nestedFollows, keeps⟩ := advances _ _ _ _ (stored _ children).1 standsNested nested
-          have unheld : ∀ pending, Unheld { entered with slots := { entered.slots with compensation := (.mk entered.slots.compensation.retained
-              (entered.slots.compensation.runMap.put
-                (.mk trigger key pending [] none (some (.group key)) (Feature.Compensation.joinsOf ctx pending) []))) } }
+          have unheld : ∀ pending, Unheld { entered with slots := { entered.slots with compensation := (entered.slots.compensation.putRun
+                  (.mk trigger key pending [] none (some (.group key)) (Feature.Compensation.joinsOf ctx pending) [])) } }
               key := fun _ run member running => by
             rcases Laws.State.mem_put_or member with old | new
             · exact unissued ((ops.fits state run holds (slotsEq ▸ old)).2.2 _ running).1
@@ -1127,7 +1134,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
             rw [Laws.State.retain_eq]
             refine handler_keeps ops holds stands handler ⟨owner, owned, own, record, pending, .inr handlerOf⟩ _ rfl
               ⟨fun child member => ?_, fun run member =>
-                ⟨fun record pending => .inl (.pending member pending), fun _ same => .inl ⟨run, member, same⟩⟩⟩
+                ⟨fun record pending => .inl (.pending member pending), fun _ same => .inl ⟨run, member, same⟩⟩⟩ id
             rcases List.mem_append.mp member with old | new
             · exact .inl (.retained old)
             · rw [begunChildren_scope record _ child new]

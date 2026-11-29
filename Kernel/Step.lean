@@ -399,7 +399,7 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
 def scopeRole (state : State) (scope : ScopeOccurrenceId) : ScopeRole :=
   let ownedByInstance := (((state.scopes.find? (·.id == scope)).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
     owner.continuation.body?.isSome
-  if state.slots.compensation.runs.any (·.running.any (·.1 == scope)) then .compensationHandler
+  if state.slots.compensation.held scope then .compensationHandler
   else if ownedByInstance || state.slots.multiInstances.any (·.instances.any (·.holds scope)) then .multiInstanceInstance
   else .ordinary
 

@@ -164,7 +164,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   · exact fresh ((formed.claimed.named request (queuedBefore request queued)).2 _ named).1
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?holders⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | old
@@ -330,6 +330,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
     · exact .inr ⟨found, old, rfl, rfl⟩
   case issuer => exact reserves.issuer formed.issuer
   case busy => exact busy
+  case holders => exact reserves.slots ▸ formed.holders
   case itemRoles =>
     intro item member found inside named
     rcases members found inside with rfl | old
@@ -447,7 +448,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
     fun old held other same => other (by rw [nodup_map_eq formed.distinct.keys held member same])
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?holders⟩
   case issued =>
     exact ⟨fun found inside => by
         rcases members found inside with rfl | ⟨old, _⟩
@@ -635,6 +636,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
     · exact .inr ⟨found, old, rfl, rfl⟩
   case issuer => exact formed.issuer.same starts_.issued starts_.issuing starts_.issueNext starts_.transitions
   case busy => exact busy
+  case holders => exact starts_.slots ▸ formed.holders
   case itemRoles =>
     intro item held found inside named
     rcases members found inside with rfl | ⟨old, _⟩

@@ -508,12 +508,25 @@ theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compac
 
 /-- The feature slots a commit leaves: the settled state's, renamed. -/
 theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) :
-    t.slots = renameSlots (commitRenaming schedule start log s) s.slots := by
+    t.slots = { renameSlots (commitRenaming schedule start log s) s.slots with
+      compensation := { (renameSlots (commitRenaming schedule start log s) s.slots).compensation with
+        holders := t.slots.compensation.holders } } := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
-  · exact (renameSlots_id (commitRenaming_empty empty) _).symm
+  · rw [renameSlots_id (commitRenaming_empty empty)]
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
   rw [frame, renameState_eq]
+
+/-- A commit keeps the running-context index coherent: the renaming builds it afresh from the renamed runs
+(`renameSlots`), and a commit that renames nothing leaves the state as it was. -/
+theorem compact_holders {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+    (indexed : HoldersIndexed s.slots.compensation) : HoldersIndexed t.slots.compensation := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact indexed
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq, renameSlots_eq]
+  exact holdersOf_indexed _ _
 
 /-- A renamed continuation into a body is the renaming of a continuation into a body. -/
 theorem _root_.Kernel.Continuation.rekey_eq_multiInstance {continuation : Continuation}

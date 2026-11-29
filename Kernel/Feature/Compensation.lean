@@ -144,10 +144,12 @@ def precedes (ctx : Ctx) (record other : Compensable) : Bool :=
 def position (ctx : Ctx) (element : ElementId) : Nat :=
   (ctx.program.elements.map (·.header.id)).idxOf element
 
-/-- The recursion bound of `advance`: a nested run starts at most once per element nesting level, and a run's end
-resumes at most every run in progress. -/
-def runBound (ctx : Ctx) (state : State) : Nat :=
-  2 * (ctx.program.elements.length + state.slots.compensation.runs.length) + 2
+/-- The recursion bound of `advance` for a unit of the run in, or holding a context in, `scope`: a nested run starts at
+most once per element nesting level, and a run's end resumes at most the runs whose contexts hold it, each in the parent
+of the scope occurrence of the one it resumes from (`RunPlaced`), so at most `scope`'s depth of them. It reads that run's
+own key, never the other runs, so no compensation unit's footprint meets every other's (K0.12). -/
+def runBound (ctx : Ctx) (scope : ScopeOccurrenceId) : Nat :=
+  2 * (ctx.program.elements.length + scope.spine.level) + 2
 
 /-- Whether `run` is the one `trigger` started in `scope`. Two runs may share a scope occurrence (#103), never a trigger
 there: a nested group run has a context of its own. -/
@@ -198,7 +200,7 @@ def ending? (ctx : Ctx) (context : ScopeOccurrenceId) (state : State) : Option C
   match ctx.program.options.branchSchedule with
   | .declarationDepthFirst => none
   | .orderInvariant =>
-    (state.slots.compensation.runs.find? (·.running.any (·.1 == context))).filter fun owner =>
+    (state.slots.compensation.holder? context).filter fun owner =>
       owner.pending.isEmpty && (owner.running.filter (·.1 != context)).isEmpty
 
 /-- `context` left and its run's end queued as readiness work, the context held until then (`ending?`). -/
@@ -281,7 +283,7 @@ context and never by its scope, which a second run may share (#103), starts what
 def release (ctx : Ctx) (context : ScopeOccurrenceId) (state : State) : Nat → Outcome
   | 0 => .error (.semanticFailure .invariant "compensation-run-depth")
   | fuel + 1 =>
-    match state.slots.compensation.runs.find? (·.running.any (·.1 == context)) with
+    match state.slots.compensation.holder? context with
     | none => .error (.semanticFailure .invariant "compensation-run-missing")
     | some owner => advance ctx owner.scope owner.trigger (leaveContext ctx context owner state) fuel
 
@@ -317,7 +319,7 @@ def compensate (ctx : Ctx) (scope : ScopeOccurrenceId) (activity : Option Elemen
     covered.contains record.scope && activity.all (· == record.subject)
   let selected := selected.mergeSort (retainedBefore ctx)
   advance ctx scope trigger (state.startRun kept { trigger, scope, pending := selected, leave, resume, joins := joinsOf ctx selected })
-    (runBound ctx state)
+    (runBound ctx scope)
 
 /-- `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
 context starts what that releases; the context, not a run's scope, names the run, since two runs of one scope share it.
@@ -325,7 +327,7 @@ A run that leaving it ends queues its end as readiness work instead (`ending?`).
 def handlerCompleted (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
   match ending? ctx occurrence.scope state with
   | some owner => .ok (holdEnd ctx occurrence.scope owner state)
-  | none => release ctx occurrence.scope state (runBound ctx state)
+  | none => release ctx occurrence.scope state (runBound ctx occurrence.scope)
 
 /-- `Signal.compensationReady`: the readiness work at `ordinal` of the run `trigger` started in `scope` (DC30). Below the
 joins' length it begins the join there, which waited for two or more of the run's handlers, all done; at it the run
@@ -347,13 +349,13 @@ def ready (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (or
         else if (owner.pending ++ owner.running.map (·.2)).any (precedes ctx record ·) then
           .error (.semanticFailure .invariant "compensation-join-blocked")
         else do
-          let (state, context) ← beginHandler ctx owner.trigger scope state record (runBound ctx state)
+          let (state, context) ← beginHandler ctx owner.trigger scope state record (runBound ctx scope)
           .ok (state.storeRun { owner with
             pending := owner.pending.filter (·.completion != completion), running := owner.running ++ [(context, record)]
             readied := owner.readied.filter (· != completion) })
     | none =>
       match owner.running with
-      | [(context, _)] => advance ctx scope trigger (unhold context owner state) (runBound ctx state)
+      | [(context, _)] => advance ctx scope trigger (unhold context owner state) (runBound ctx scope)
       | _ => .error (.semanticFailure .invariant "compensation-end-unheld")
 
 /-- The runs in `scope` and inside it go at once, when a catcher that interrupts `scope` has decided
@@ -376,7 +378,7 @@ changes. -/
 def handlerEnded (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
   match ctx.program.options.compensationHandlerFailure with
   | .propagatesFromHandler =>
-    if state.slots.compensation.runs.any (·.running.any (·.1 == occurrence.scope)) then
+    if state.slots.compensation.held occurrence.scope then
       handlerCompleted ctx occurrence state
     else .ok state
   | .failsInstance | .selected _ => .ok state
@@ -389,7 +391,7 @@ def failCompensation (_ : Ctx) (handler : ScopeOccurrenceId) (code : String) (me
   let context ← match state.scopes.find? (·.id == handler) with
     | some context => .ok context
     | none => .error (.semanticFailure .invariant "compensation-handler-gone")
-  let run ← match state.slots.compensation.runs.find? (·.running.any (·.1 == handler)) with
+  let run ← match state.slots.compensation.holder? handler with
     | some run => .ok run
     | none => .error (.semanticFailure .invariant "compensation-handler-without-run")
   let element ← match context.element with

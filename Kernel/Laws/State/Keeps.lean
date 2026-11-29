@@ -184,7 +184,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     ?occurrencesCounted, formed.ownedBelow, ?claimed,
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
-    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy⟩
+    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.holders⟩
   case itemRoles =>
     refine formed.itemRoles.transport (fun item member => ?_) fun _ _ occurrence present _ => ⟨occurrence, present, rfl, rfl⟩
     obtain ⟨old, inside, rfl⟩ := back item member
@@ -300,18 +300,18 @@ theorem takeCompletion_wellFormed {s : State} (formed : WellFormed program s) : 
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl) }
+  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), holders := formed.holders }
 
-/-- Replacing the retained compensation records, and the runs by some of them, keeps a state well-formed: a run that
-stays completes what it completed. -/
+/-- Replacing the retained compensation records, and the runs by some of them, with the running-context index coherent,
+keeps a state well-formed: a run that stays completes what it completed. -/
 theorem compensation_wellFormed {s : State} (formed : WellFormed program s) {compensation : Compensations}
-    (runs : ∀ run ∈ compensation.runs, run ∈ s.slots.compensation.runs) :
+    (runs : ∀ run ∈ compensation.runs, run ∈ s.slots.compensation.runs) (indexed : HoldersIndexed compensation) :
     WellFormed program { s with slots := { s.slots with compensation } } :=
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun _ => id, slots := ⟨fun _ member => member, fun _ member => member, runs⟩,
-      issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce
+      issued := rfl, issuing := rfl, issueNext := rfl, holders := fun _ => indexed } rfl formed.startedOnce
     (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [keptAlive_eq]))
 
 /-- Queuing a signal keeps a state well-formed when the queue stays sound and the claims single, and, should it be a
@@ -365,7 +365,7 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
       · exact raisable raised origin (List.mem_singleton.mp new).symm
     exact carried
   issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl) }
+  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), holders := formed.holders }
 
 /-- A queued signal other than a begin keeps the slots settled when, should it be a compensation, it may end as it
 asks (`Resumable`). Which signal it is, `Kernel.Proofs.Step` tells. -/
@@ -550,7 +550,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted, formed.ownedBelow, ?claimed,
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
-    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy⟩
+    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.holders⟩
   case itemRoles =>
     intro found inside
     rcases members found inside with old | rfl
@@ -730,8 +730,8 @@ theorem Settled.signal {s : State} {id : OccurrenceId} (settled : Settled s id) 
 no other clause reads them, and `t` keeps every field one reads (`SlotsOnly`), so an index added to `State` leaves this
 law as it is (DC29). -/
 theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled : SlotsSettled t) (busy : BusyCounted t)
-    (same : SlotsOnly s t := by exact {}) : WellFormed program t := by
-  rw [same.eq] at settled busy ⊢
+    (holders : HoldersIndexed t.slots.compensation) (same : SlotsOnly s t := by exact {}) : WellFormed program t := by
+  rw [same.eq] at settled busy holders ⊢
   have keys : key (SlotsOnly.onto s t) = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList (SlotsOnly.onto s t).openItems) = itemList s.openItems := items_congr rfl
   exact {
@@ -764,7 +764,8 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := busy }
+  busy := busy
+  holders := holders }
 
 /-- Holding an occurrence keeps a state well-formed: no clause reads the held occurrences. -/
 theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurrence : Occurrence) :
@@ -772,7 +773,7 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurren
   rw [putHeld_eq]
   exact slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed, formed.settled.queued,
     formed.settled.placed, formed.settled.runsPlaced, formed.settled.grouped, formed.settled.raised⟩
-    (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b)
+    (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b) formed.holders
 
 /-- A pair of a list with entries appended lies in the list when neither of its entries is appended. -/
 theorem pair_of_append_absent {α : Type} {a b : α} {l m : List α} (pair : [a, b].Sublist (l ++ m))
@@ -833,7 +834,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
       (fun _ member => member) (fun _ member => .inl member), (fun item member => formed.attachedReserved item (items_same member rfl)), (fun item member started => (formed.typed item (items_same member rfl) started).imp id fun rest =>
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩), (fun item member => formed.worked item (items_same member rfl)),
     formed.roles, formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, (fun item member => formed.itemRoles item (items_same member rfl)),
-    formed.issuer.same rfl rfl rfl rfl, busy⟩
+    formed.issuer.same rfl rfl rfl rfl, busy, formed.holders⟩
   · rcases List.mem_append.mp (tokens ▸ member) with old | new
     · exact formed.owned.tokenScopes token old
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp new

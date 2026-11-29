@@ -492,7 +492,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     · exact formed.owned.occurrenceScopes occurrence old
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?holders⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | ⟨old, _⟩
@@ -704,6 +704,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   -- No open item waits on the begun occurrence, as for `AttachedReserved`.
   case issuer => exact begins.issuer formed.issuer
   case busy => exact busy
+  case holders => exact begins.slots ▸ formed.holders
   case itemRoles =>
     intro item member found inside named
     rcases members found inside with rfl | ⟨old, _⟩

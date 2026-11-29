@@ -12,10 +12,12 @@
 import {
   busyMark,
   busyUnmark,
-  compareOccurrenceName,
+  compensationsDropScopes,
+  compensationsRemoveRun,
+  compensationsPutRun,
+  compensationsUnholdContext,
   insertHeld,
   parkedEquals,
-  putRun,
   sameItemKey,
   type Compensable,
   type CompensationRun,
@@ -70,41 +72,27 @@ export function retain(state: State, retained: readonly Compensable[]): State {
   return { ...state, slots: { ...state.slots, compensation: { ...state.slots.compensation, retained } } };
 }
 
-/** `run` in place of the compensation run under its key (`putRun`, Lean's `RunMap.put`). */
+/** `run` in place of the compensation run under its key (`compensationsPutRun`). */
 export function storeRun(state: State, run: CompensationRun): State {
-  const compensation = state.slots.compensation;
-  return { ...state, slots: { ...state.slots, compensation: { ...compensation, runs: putRun(compensation.runs, run) } } };
+  return { ...state, slots: { ...state.slots, compensation: compensationsPutRun(state.slots.compensation, run) } };
 }
 
 /** A new compensation run `run`, which took its records out of the retained ones, leaving `kept`. */
 export function startRun(state: State, kept: readonly Compensable[], run: CompensationRun): State {
-  return { ...state, slots: { ...state.slots, compensation: { retained: kept, runs: putRun(state.slots.compensation.runs, run) } } };
-}
-
-/** Whether `run` is the one `trigger` started in `scope`, the run of that key. */
-function keyedRun(scope: ScopeOccurrenceId, trigger: OccurrenceName, run: CompensationRun): boolean {
-  return run.scope === scope && compareOccurrenceName(run.trigger, trigger) === 0;
+  return { ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(state.slots.compensation, run), retained: kept } } };
 }
 
 /** The compensation run `trigger` started in `scope` gone. */
 export function eraseRun(state: State, scope: ScopeOccurrenceId, trigger: OccurrenceName): State {
-  const compensation = state.slots.compensation;
-  const runs = compensation.runs.filter((run) => !keyedRun(scope, trigger, run));
-  return { ...state, slots: { ...state.slots, compensation: { ...compensation, runs } } };
+  return { ...state, slots: { ...state.slots, compensation: compensationsRemoveRun(state.slots.compensation, { scope, trigger }) } };
 }
 
 /** The handler context `context` no longer running in the run `trigger` started in `scope`. */
 export function unholdRun(state: State, scope: ScopeOccurrenceId, trigger: OccurrenceName, context: ScopeOccurrenceId): State {
-  const compensation = state.slots.compensation;
-  const runs = compensation.runs.map((run) => keyedRun(scope, trigger, run)
-    ? { ...run, running: run.running.filter(([running]) => running !== context) }
-    : run);
-  return { ...state, slots: { ...state.slots, compensation: { ...compensation, runs } } };
+  return { ...state, slots: { ...state.slots, compensation: compensationsUnholdContext(state.slots.compensation, { scope, trigger }, context) } };
 }
 
 /** The compensation runs in the scope occurrences `inside` gone. */
 export function dropRuns(state: State, inside: readonly ScopeOccurrenceId[]): State {
-  const compensation = state.slots.compensation;
-  const runs = compensation.runs.filter((run) => !inside.includes(run.scope));
-  return { ...state, slots: { ...state.slots, compensation: { ...compensation, runs } } };
+  return { ...state, slots: { ...state.slots, compensation: compensationsDropScopes(state.slots.compensation, inside) } };
 }

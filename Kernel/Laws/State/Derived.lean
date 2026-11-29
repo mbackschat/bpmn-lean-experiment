@@ -69,11 +69,12 @@ theorem clearInside_shrinks (s : State) (scope : ScopeOccurrenceId) (keep : List
   exact List.filter_sublist
 
 /-- Clearing a scope occurrence drops the compensation records retained strictly inside it and the runs inside it, its
-own included, and keeps the others in order. -/
+own included, and keeps the others in order, the running-context index built afresh from the runs it keeps. -/
 theorem clearInside_compensation (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le scope keep).slots.compensation =
       { retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope)
-        runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope } := by
+        runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope
+        holders := holdersOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) } := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made]
 

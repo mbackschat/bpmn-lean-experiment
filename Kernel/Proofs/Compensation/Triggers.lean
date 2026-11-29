@@ -207,7 +207,7 @@ theorem queuedTriggers_pop {s : State} {scope : ScopeOccurrenceId} {activity : O
 
 /-- `s` with `others` retained and `run` put under its key: what a trigger's new run advances from. -/
 def opened (s : State) (others : List Compensable) (run : CompensationRun) : State :=
-  stored s { retained := others, runMap := s.slots.compensation.runMap.put run }
+  stored s { s.slots.compensation.putRun run with retained := others }
 
 /-- A new run keyed apart from every run adds it to the runs, up to order. -/
 theorem opened_runs {s : State} {others : List Compensable} {run : CompensationRun}

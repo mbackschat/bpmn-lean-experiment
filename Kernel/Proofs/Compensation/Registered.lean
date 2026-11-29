@@ -110,11 +110,13 @@ theorem dropWithin_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
   have fewer : (runList (s.slots.compensation.runMap.filter fun key _ => !(s.inside scope).contains key.scope)).Sublist
       s.slots.compensation.runs := by
     rw [Laws.State.runList_filter]; simp only [Laws.State.key_scope]; exact List.filter_sublist
-  have tame := tame_fewer (tame_of before formed.retained formed.keyed formed.runsIssued formed.groupsStanding) fewer
-  have moves := moves_fewer s fewer
+  let held := holdersOf (s.slots.compensation.runMap.filter fun key _ => !(s.inside scope).contains key.scope)
+  have tame := tame_fewer (holders := held)
+    (tame_of before formed.retained formed.keyed formed.runsIssued formed.groupsStanding) fewer
+  have moves := moves_fewer (holders := held) s fewer
   rw [Laws.Compensation.dropWithin_spec, dropRuns_stored] at after ⊢
   exact formed_of formed tame.retained tame.keyed tame.runsIssued
-    (apart_of_counts (counted_fewer s fewer) formed.completions formed.issued moves.issued)
+    (apart_of_counts (counted_fewer (holders := held) s fewer) formed.completions formed.issued moves.issued)
     (fun run inside => .inl (fewer.subset inside)) (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped)
     tame.groupsStanding
 
@@ -340,7 +342,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
     (fresh : FreshCall state scope trigger resume)
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) :
     ∃ taken others, TakesOut (· ∈ Feature.Compensation.visibleScopes ctx state scope) activity state.slots.compensation
-        { retained := others, runMap := state.slots.compensation.runMap.put { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } }
+        { state.slots.compensation.putRun { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } with retained := others }
         { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } ∧
       ((taken = [] ∧ after.slots.compensation.retained = others ∧ after.slots.compensation.runs =
           (runList (state.slots.compensation.runMap.put { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken })).filter
@@ -351,7 +353,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
           next.trigger = trigger ∧ BegunFormed (Depends ctx.program (footprintReads ctx) (footprintWrites ctx)) scope
             (started.map (·.2))
             (started.map (·.1)) (opened state others { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken }) begun ∧
-          after = stored begun { begun.slots.compensation with runMap := begun.slots.compensation.runMap.put next }) := by
+          after = stored begun (begun.slots.compensation.putRun next)) := by
   obtain ⟨taken, others, rest⟩ := Laws.Compensation.compensate_spec ran
   obtain ⟨takes, perm, advanced⟩ := rest
   rw [startRun_stored] at advanced
@@ -420,7 +422,7 @@ theorem compensate_takesOut {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : 
     ∃ covered taken kept, taken.trigger = trigger ∧ taken.scope = scope ∧ taken.running = [] ∧
       taken.leave = leave ∧ taken.resume = resume ∧
       TakesOut covered activity state.slots.compensation
-        { retained := kept, runMap := state.slots.compensation.runMap.put taken } taken ∧
+        { state.slots.compensation.putRun taken with retained := kept } taken ∧
       (∀ record, Laws.State.ScopeIssued state record.scope →
         (record ∈ after.slots.compensation.retained ↔ record ∈ kept)) ∧
       ((taken.pending = [] ∧ ∀ next ∈ after.slots.compensation.runs, next.scope = scope → next.trigger ≠ trigger) ∨
@@ -585,7 +587,7 @@ theorem registered_dequeued {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : 
       (∃ covered taken kept, taken.trigger = trigger ∧ taken.scope = scope ∧ taken.running = [] ∧
         taken.leave = leave ∧ taken.resume = resume ∧
         TakesOut covered activity state.slots.compensation
-          { retained := kept, runMap := state.slots.compensation.runMap.put taken } taken ∧
+          { state.slots.compensation.putRun taken with retained := kept } taken ∧
         (∀ record, Laws.State.ScopeIssued state record.scope →
           (record ∈ after.slots.compensation.retained ↔ record ∈ kept)) ∧
         ((taken.pending = [] ∧ ∀ next ∈ after.slots.compensation.runs, next.scope = scope → next.trigger ≠ trigger) ∨
@@ -665,7 +667,7 @@ theorem raiseRegistered_of {hooks : Hooks} {propagation : Feature.Propagation.Pr
   dropRuns ctx scope state := by
     rw [drop]
     obtain ⟨_, made⟩ := (Proofs.Step.dropWithin_keeps (inv := fun _ => True) (program := ctx.program) (state := state)
-      ⟨fun _ _ _ _ _ => trivial, fun _ _ => trivial,
+      ⟨fun _ _ _ _ _ _ => trivial, fun _ _ => trivial,
         (Proofs.Step.registeredOps_wellFormed.compensation ctx.program).issued, fun _ _ _ => trivial⟩
       ctx scope trivial).2
     rw [made]

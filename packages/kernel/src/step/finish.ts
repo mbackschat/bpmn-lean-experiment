@@ -11,7 +11,7 @@
  */
 import { BranchSchedule, assertNever } from "../il/types.js";
 import {
-  SemanticCause, committed, compareOccurrenceName, compareUnitKey, finishUnit, lookupRun, orderedHas, readyUnit, runAnchor,
+  SemanticCause, committed, compareUnitKey, compensationsGet, finishUnit, lookupRun, orderedHas, readyUnit, runAnchor,
   semanticFailure,
   type MultiInstanceRun, type Result, type State, type UnitKey,
 } from "../state.js";
@@ -67,8 +67,8 @@ function freeKey(state: State, key: (ordinal: number) => UnitKey | null): UnitKe
 function readyKey(state: State, work: SignalRun): Result<UnitKey | null> {
   if (work.ready === null) return committed(null);
   const [scope, trigger, ordinal] = work.ready;
-  const run = state.slots.compensation.runs.find((candidate) => candidate.scope === scope && compareOccurrenceName(candidate.trigger, trigger) === 0);
-  if (run === undefined) return semanticFailure(SemanticCause.Invariant, "ready-run-missing");
+  const run = compensationsGet(state.slots.compensation, { scope, trigger });
+  if (run === null) return semanticFailure(SemanticCause.Invariant, "ready-run-missing");
   const key = readyUnit(state.issued, run.scope, runAnchor(run), ordinal);
   return key === null ? semanticFailure(SemanticCause.Invariant, "ready-unit-unkeyed") : committed(key);
 }

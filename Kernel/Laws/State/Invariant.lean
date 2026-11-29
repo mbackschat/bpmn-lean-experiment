@@ -5,6 +5,7 @@ public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Map
+public import Kernel.Laws.State.Slots
 
 /-! # Laws of the kernel state: the invariant
 
@@ -672,6 +673,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   itemRoles : ItemRoles s
   issuer : IssuerFresh s
   busy : BusyCounted s
+  holders : HoldersIndexed s.slots.compensation
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
 stands (`Owned.itemOccurrences`). -/
