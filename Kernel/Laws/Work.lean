@@ -184,13 +184,11 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
       { element := item.element, scope := item.scope, thrower := item.id.occurrence, host := some item.id.occurrence,
         patch := patch, activation := owner.activation }))
   cancel : ∀ state, inv state → inv (state.signal (.endInstance .cancelled none))
-  /-- What open items wait for replaced, each keeping everything else, only for an item that waits for an effect or an
-  incident. -/
-  rekind : ∀ state (change : OpenItem → OpenItem), inv state →
-    (∀ item, change item = { item with kind := (change item).kind }) →
-    (∀ item ∈ itemList state.openItems, change item ≠ item →
+  /-- What the open item under `id` waits for replaced (`State.rekindItem`), only for an item that waits for an effect or
+  an incident. -/
+  rekind : ∀ (state : State) (id : ItemKey) (kind : OpenKind), inv state → (∀ item ∈ itemList state.openItems, item.id = id →
       item.kind.view.effect.isSome = true ∨ item.kind.view.incident.isSome = true) →
-    inv { state with openItems := state.openItems.map fun _ item => change item }
+    inv (state.rekindItem id kind)
   /-- An item that waits for an effect or an incident, or of an Activity, is no start Event's; open items differ in
   identity. -/
   workKind : ∀ state item, inv state → item ∈ itemList state.openItems →
@@ -248,12 +246,9 @@ theorem rekindItem_keeps {inv : State → Prop} (ops : WorkOps program inv) {sta
     {item : OpenItem} (member : item ∈ itemList state.openItems)
     (waits : item.kind.view.effect.isSome = true ∨ item.kind.view.incident.isSome = true)
     (kind : OpenKind) : inv (state.rekindItem item.id kind) :=
-  Laws.State.rekindItem_eq state item.id kind ▸ ops.rekind state _ holds (fun item => by split <;> rfl) fun other inside changed => by
-    split at changed
-    · rename_i same
-      rw [ops.distinct state holds other inside item member (beq_iff_eq.mp same)]
-      exact waits
-    · exact absurd rfl changed
+  ops.rekind state _ kind holds fun other inside same => by
+    rw [ops.distinct state holds other inside item member same]
+    exact waits
 
 /-- A completion of the item's occurrence after a write. -/
 theorem installed_keeps {inv : State → Prop} (ops : WorkOps program inv) {state : State} {item : OpenItem}

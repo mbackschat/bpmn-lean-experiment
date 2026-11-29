@@ -757,6 +757,13 @@ theorem slots_wellFormed {s : State} (formed : WellFormed program s) {slots : Fe
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl }
 
+/-- Holding an occurrence keeps a state well-formed: no clause reads the held occurrences. -/
+theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurrence : Occurrence) :
+    WellFormed program (s.putHeld occurrence) := by
+  rw [putHeld_eq]
+  exact slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed, formed.settled.queued,
+    formed.settled.placed, formed.settled.runsPlaced, formed.settled.grouped, formed.settled.raised⟩
+
 /-- A pair of a list with entries appended lies in the list when neither of its entries is appended. -/
 theorem pair_of_append_absent {α : Type} {a b : α} {l m : List α} (pair : [a, b].Sublist (l ++ m))
     (first : a ∉ m) (second : b ∉ m) : [a, b].Sublist l := by

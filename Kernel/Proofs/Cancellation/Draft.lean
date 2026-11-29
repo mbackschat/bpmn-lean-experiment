@@ -52,7 +52,7 @@ withdraw and rekind items and disarm hosts, and a subscription reserves its occu
 theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap UnitKey Transition compare → Prop) :
     Laws.Subscriptions.SubscriptionsOps program fun s => keeps (journalOf s) where
   fire s _ _ same := by rw [signal_journal]; exact same
-  rekind _ _ same _ _ := same
+  rekind _ _ _ same _ := by rw [Laws.State.rekindItem_eq]; exact same
   awaits := Laws.State.triggers_await
   disarm s host same := by rw [disarm_journal]; exact same
   openItem s kind occurrence same _ _ _ _ := by

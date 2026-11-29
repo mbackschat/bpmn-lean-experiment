@@ -61,11 +61,10 @@ firing takes, each from the state the item is open in, of an element the program
 firing tells by the program. -/
 structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop where
   fire : ∀ state item fired, inv state → inv (state.signal (.fire item fired))
-  /-- What open items wait for replaced, each keeping everything else and waiting for a trigger if it did. -/
-  rekind : ∀ state (change : OpenItem → OpenItem), inv state →
-    (∀ item, change item = { item with kind := (change item).kind }) →
-    (∀ item, AwaitsTrigger item.kind → AwaitsTrigger (change item).kind) →
-    inv { state with openItems := state.openItems.map fun _ item => change item }
+  /-- What the open item under `id` waits for replaced (`State.rekindItem`), waiting for a trigger if it did. -/
+  rekind : ∀ (state : State) (id : ItemKey) (kind : OpenKind), inv state →
+    (∀ item : OpenItem, item.id = id → AwaitsTrigger item.kind → AwaitsTrigger kind) →
+    inv (state.rekindItem id kind)
   /-- A subscription's item waits for a trigger. -/
   awaits : (∀ detail, AwaitsTrigger (.timer detail)) ∧ (∀ detail, AwaitsTrigger (.message detail)) ∧
     (∀ detail, AwaitsTrigger (.signal detail)) ∧ ∀ detail, AwaitsTrigger (.conditional detail)
@@ -166,15 +165,12 @@ theorem evaluateItem_keeps {inv : State → Prop} (ops : SubscriptionsOps progra
     {trigger : ConditionTrigger} {state after : State} {fires : Bool} (holds : inv state)
     (ran : Feature.Subscriptions.evaluateItem ctx item trigger state = .ok (after, fires)) : inv after := by
   unfold Feature.Subscriptions.evaluateItem at ran
-  simp only [bind, Except.bind, Laws.State.rekindItem_eq] at ran
+  simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals cases ran
   all_goals first
     | exact holds
-    | exact ops.rekind _ _ holds (fun open_ => by split <;> rfl) fun open_ waits => by
-        split
-        · exact ops.awaits.2.2.2 _
-        · exact waits
+    | exact ops.rekind _ _ _ holds fun _ _ _ => ops.awaits.2.2.2 _
 
 /-- An item's evaluation at arming keeps `inv`. -/
 theorem armed_keeps {inv : State → Prop} (ops : SubscriptionsOps program inv) {ctx : Ctx} {subscription : Subscription}

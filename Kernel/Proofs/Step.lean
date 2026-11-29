@@ -191,13 +191,16 @@ theorem workOps : Laws.Work.WorkOps program (Laws.State.WellFormed program) wher
   raise _ _ _ code message patch formed member effect found :=
     effectRaise_wellFormed formed member effect (.error code message) patch found
   cancel _ formed := queue_wellFormed formed (by simp [Queueable])
-  rekind _ change formed kept only := by
-    have still : ∀ item ∈ _, Laws.State.AwaitsTrigger item.kind → Laws.State.AwaitsTrigger (change item).kind :=
+  rekind state id kind formed only := by
+    rw [Laws.State.rekindItem_eq]
+    have still : ∀ item ∈ itemList state.openItems, Laws.State.AwaitsTrigger item.kind →
+        Laws.State.AwaitsTrigger (if item.id == id then { item with kind } else item).kind :=
       fun item member waits => by
-        by_cases same : change item = item
-        · rw [same]; exact waits
-        · rcases only item member same with work | work <;> simp [waits.1, waits.2] at work
-    exact Laws.State.rekind_wellFormed formed kept (fun item member start =>
+        split
+        · rename_i same
+          rcases only item member (beq_iff_eq.mp same) with work | work <;> simp [waits.1, waits.2] at work
+        · exact waits
+    exact Laws.State.rekind_wellFormed formed (fun _ => by split <;> rfl) (fun item member start =>
       still item member (formed.typed item member start).2.2.2) still
   workKind _ item formed member waits := by
     cases start : (program.element? item.element).bind (·.start?) with
@@ -418,8 +421,15 @@ theorem fired_hangs {state : State} (formed : Laws.State.WellFormed program stat
 /-- The subscription hooks' operations record (`Laws.Subscriptions.SubscriptionsOps`) of `WellFormed`. -/
 theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.State.WellFormed program) where
   fire _ _ _ formed := queue_wellFormed formed trivial
-  rekind _ _ formed kept waits := Laws.State.rekind_wellFormed formed kept
-    (fun item member start => waits item (formed.typed item member start).2.2.2) fun item _ => waits item
+  rekind _ id kind formed waits := by
+    rw [Laws.State.rekindItem_eq]
+    have still : ∀ item : OpenItem, Laws.State.AwaitsTrigger item.kind →
+        Laws.State.AwaitsTrigger (if item.id == id then { item with kind } else item).kind := fun item awaits => by
+      split
+      · exact waits item (beq_iff_eq.mp ‹_›) awaits
+      · exact awaits
+    exact Laws.State.rekind_wellFormed formed (fun _ => by split <;> rfl)
+      (fun item member start => still item (formed.typed item member start).2.2.2) fun item _ => still item
   awaits := Laws.State.triggers_await
   disarm _ host formed := Laws.State.disarm_wellFormed formed host
   openItem _ kind _ formed member begun unstarted role :=

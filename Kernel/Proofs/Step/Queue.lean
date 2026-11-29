@@ -173,12 +173,9 @@ theorem effectRaise_wellFormed {state : State} (formed : Laws.State.WellFormed p
 /-- Holding an occurrence keeps `WellFormed`: no clause reads the held occurrences or the Ready list. -/
 theorem hold_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (occurrence : Occurrence) :
     Laws.State.WellFormed program (state.hold occurrence) := by
-  rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
-  have slotted : Laws.State.WellFormed program { state with slots := { state.slots with
-      heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope } } :=
-    Laws.State.slots_wellFormed formed
-      ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed, formed.settled.queued, formed.settled.placed,
-        formed.settled.runsPlaced, formed.settled.grouped, formed.settled.raised⟩
+  have draft : (state.putHeld occurrence).draft = state.draft := by rw [Laws.State.putHeld_eq]
+  rw [Laws.Hooks.hold_eq, ← draft]
+  have slotted := Laws.State.putHeld_wellFormed formed occurrence
   exact slotted.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
