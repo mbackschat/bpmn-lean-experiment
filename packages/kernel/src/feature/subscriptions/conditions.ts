@@ -44,7 +44,7 @@ import {
   type WriteEvent,
   itemKeyText, itemsInOrder, sameItemKey, type OccurrenceId,
   scopeOf,
-  orderedSelect, orderedSize,
+  orderedSize, ownedBy,
   itemList,
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
@@ -171,7 +171,7 @@ function withdrawFrom(withdraw: Withdrawal, state: State): State {
 function region(state: State, withdraw: Withdrawal): readonly ScopeOccurrenceId[] {
   switch (withdraw.tag) {
     case WithdrawalTag.Host:
-      return orderedSelect(state.scopes, (scope) => scope.occurrence === withdraw.occurrence).flatMap((scope) => inside(state, scope.id));
+      return ownedBy(state, withdraw.occurrence).flatMap((scope) => inside(state, scope.id));
     case WithdrawalTag.Arms:
       return [];
     case WithdrawalTag.Inside:

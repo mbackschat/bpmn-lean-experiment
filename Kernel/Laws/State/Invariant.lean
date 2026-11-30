@@ -2,12 +2,11 @@ module
 
 public import Kernel.State.Tree
 public import Kernel.Laws.State.Items
-public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.TokenIndex
-public import Kernel.Laws.State.Owners
+public import Kernel.Laws.State.Owned
 
 /-! # Laws of the kernel state: the invariant
 

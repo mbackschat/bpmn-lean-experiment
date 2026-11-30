@@ -618,8 +618,16 @@ theorem ownedScope_spec {ctx : Ctx} {occurrence : Occurrence} {state : State} :
         ((ctx.program.element? occurrence.element).bind (·.scope?)).isSome := fun owned found => by
   unfold Feature.Compensation.ownedScope? at found
   split at found
-  · exact ⟨List.mem_of_find?_eq_some found, by simpa using List.find?_some found, by assumption⟩
+  · exact ⟨(Laws.State.mem_ownedBy (List.mem_of_mem_head? found)).1, (Laws.State.mem_ownedBy (List.mem_of_mem_head? found)).2,
+      by assumption⟩
   · cases found
+
+/-- `Feature.Compensation.ownedScope?` is the first scope occurrence the occurrence owns, in scope key order, wherever
+the owner index indexes the scope occurrences (`Laws.State.ownedBy_head?`). -/
+theorem ownedScope?_eq {ctx : Ctx} {occurrence : Occurrence} {state : State} (indexed : Laws.State.OwnersIndexed state) :
+    Feature.Compensation.ownedScope? ctx occurrence state = if ((ctx.program.element? occurrence.element).bind (·.scope?)).isSome
+      then state.scopes.find? (·.occurrence == some occurrence.id) else none := by
+  rw [Feature.Compensation.ownedScope?, Laws.State.ownedBy_head? indexed]
 
 /-- A committed `Hooks.completed` retained what `Retains` says, with `grouped` for its implicit group: for a
 Multi-Instance Task or Call instance, nothing (`placement` none); otherwise, with the records retained in the

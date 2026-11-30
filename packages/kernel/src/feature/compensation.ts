@@ -82,7 +82,7 @@ import {
   scopeSegments,
   scopeOf,
   compensationsGet, orderedFind,
-  orderedSize,
+  orderedSize, ownedBy,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -92,7 +92,7 @@ import { begunChildren, keptRecords } from "./compensation/kept.js";
 function ownedScope(ctx: Ctx, occurrence: Occurrence, state: State): ScopeOccurrence | null {
   const element = programElement(ctx.program, occurrence.element);
   if (element === null || elementScope(element) === null) return null;
-  return orderedFind(state.scopes, (scope) => scope.occurrence === occurrence.id) ?? null;
+  return ownedBy(state, occurrence.id)[0] ?? null;
 }
 
 /**

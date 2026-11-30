@@ -116,7 +116,7 @@ def select (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (state : State)
     match ctx.program.element? occurrence.element with
     | none => .error (.semanticFailure .invariant "outflow-without-element")
     | some element => do
-      let inside := ((state.scopes.find? (·.occurrence == some occurrence.id)).map (·.id)).getD occurrence.scope
+      let inside := (((state.ownedBy occurrence.id).head?).map (·.id)).getD occurrence.scope
       .ok (.flows (← ownFlows ctx element (state.evalContext ctx.program inside)))
 
 /-- The flows a position held by `element` continues on: its outgoing flows and, under the standards reach, its Boundary

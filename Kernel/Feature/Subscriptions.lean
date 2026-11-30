@@ -174,8 +174,8 @@ boundaries and those starts are enabled together (BPMN 2.0.2 §13.5.3, §13.5.4)
 evaluation, and their contests join (SUBSCRIPTIONS-SPEC "Conditions", CIB-LIM-0053). A Multi-Instance body opens no
 such scope: its instances' scopes are armed when the instances begin, in later micro-steps. -/
 def enabledWith (ctx : Ctx) (state : State) (host : OccurrenceId) : Option ScopeOccurrenceId :=
-  (state.scopes.find? fun opened => opened.occurrence == some host &&
-    (state.calledRoot opened.id || ((opened.element.bind ctx.program.element?).bind (·.scope?)).isSome)).map (·.id)
+  ((state.ownedBy host).find? fun opened =>
+    state.calledRoot opened.id || ((opened.element.bind ctx.program.element?).bind (·.scope?)).isSome).map (·.id)
 
 /-- `Signal.arm`: open the boundaries of `element`, attached to `host`, in the host's scope `scope`. A host whose
 boundaries are enabled with the starts of a scope it opened leaves their Conditional evaluation to that scope's

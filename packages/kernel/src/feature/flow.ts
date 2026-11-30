@@ -75,7 +75,7 @@ import {
   type Suspended,
   SemanticCause,
   semanticFailure, type OccurrenceId, parkedLeastBy, parkedList, orderedHas, compareOccurrenceId,
-  orderedFind, orderedSelect,
+  orderedSelect, ownedBy,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
 import { park, tokensOf, unpark } from "../state/summarized.js";
@@ -248,7 +248,7 @@ function selectBeforeOutputs(ctx: Ctx, occurrence: Occurrence, leave: Leave, sta
     case LeaveTag.Outgoing: {
       const element = programElement(ctx.program, occurrence.element);
       if (element === null) return semanticFailure(SemanticCause.Invariant, "outflow-without-element");
-      const inside = orderedFind(state.scopes, (scope) => scope.occurrence === occurrence.id)?.id ?? occurrence.scope;
+      const inside = ownedBy(state, occurrence.id)[0]?.id ?? occurrence.scope;
       const chosen = ownFlows(ctx, element, evalContext(state, ctx.program, inside));
       return chosen.ok ? committed(leaveFlows(chosen.value)) : failedWith(chosen.failure);
     }

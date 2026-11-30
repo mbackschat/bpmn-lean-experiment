@@ -252,7 +252,7 @@ theorem select_lists {ctx : Ctx} {occurrence : Occurrence} {leave chosen : Leave
     · cases picked
     · rename_i element found
       cases selected : Feature.Flow.ownFlows ctx element (state.evalContext ctx.program
-          (((state.scopes.find? (·.occurrence == some occurrence.id)).map (·.id)).getD occurrence.scope)) with
+          (((state.ownedBy occurrence.id).head?.map (·.id)).getD occurrence.scope)) with
       | error failure => simp [selected, bind, Except.bind] at picked
       | ok flows =>
         simp only [selected, bind, Except.bind, Except.ok.injEq] at picked
@@ -260,6 +260,25 @@ theorem select_lists {ctx : Ctx} {occurrence : Occurrence} {leave chosen : Leave
         rcases ownFlows_lists selected flow member with listed | fallback
         · exact .inl listed
         · exact .inr (.inl fallback)
+
+/-- `Feature.Flow.select` evaluates the conditions in the first scope occurrence the occurrence owns, in scope key
+order, or its own scope: the occurrence's owned scope occurrences read off the owner index (`State.ownedBy`) are the
+filter of the scope occurrences by owner wherever the index indexes them. -/
+theorem select_eq {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {state : State}
+    (indexed : Laws.State.OwnersIndexed state) : Feature.Flow.select ctx occurrence leave state =
+      match ctx.program.options.conditionOrder, leave with
+      | .afterOutputs, _ => .ok leave
+      | .beforeOutputs, .flows _ => .ok leave
+      | .beforeOutputs, .raised => .ok leave
+      | .beforeOutputs, .outgoing =>
+        match ctx.program.element? occurrence.element with
+        | none => .error (.semanticFailure .invariant "outflow-without-element")
+        | some element => (do
+          let inside := ((state.scopes.find? (·.occurrence == some occurrence.id)).map (·.id)).getD occurrence.scope
+          .ok (.flows (← Feature.Flow.ownFlows ctx element (state.evalContext ctx.program inside)))) := by
+  unfold Feature.Flow.select
+  simp only [Laws.State.ownedBy_head? indexed]
+  rfl
 
 /-- The catching Links `Feature.Flow.linkCatches` finds lie on the throwing Link's level. -/
 theorem linkCatches_siblings {program : Program} {header found : Header} {name : String} {payload : EventPayload}

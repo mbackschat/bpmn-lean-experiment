@@ -43,7 +43,7 @@ namespace Kernel.Feature.Compensation
 that outlive it. -/
 def ownedScope? (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option ScopeOccurrence :=
   if ((ctx.program.element? occurrence.element).bind (·.scope?)).isSome then
-    state.scopes.find? (·.occurrence == some occurrence.id)
+    (state.ownedBy occurrence.id).head?
   else none
 
 /-- Whether `occurrence` is an instance of a Multi-Instance Activity: it completes in its own iteration scope

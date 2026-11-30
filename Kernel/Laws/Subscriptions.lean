@@ -647,4 +647,18 @@ theorem startInterrupts_compensation {start : Subscription} {declared : Bool}
   unfold Feature.Subscriptions.startInterrupts
   rw [compensates]
 
+/-- `Feature.Subscriptions.enabledWith` is the first scope occurrence the host owns, in scope key order, that is a
+called root or a Scope element's, wherever the owner index indexes the scope occurrences (`Laws.State.ownedBy_find?`). -/
+theorem enabledWith_eq {ctx : Ctx} {state : State} (indexed : Laws.State.OwnersIndexed state) (host : OccurrenceId) :
+    Feature.Subscriptions.enabledWith ctx state host = (state.scopes.find? fun opened => opened.occurrence == some host &&
+      (state.calledRoot opened.id || ((opened.element.bind ctx.program.element?).bind (·.scope?)).isSome)).map (·.id) := by
+  rw [Feature.Subscriptions.enabledWith, Laws.State.ownedBy_find? indexed]
+
+/-- A host's withdrawal region is everything inside the scope occurrences the host owns, in scope key order, wherever
+the owner index indexes the scope occurrences (`Laws.State.ownedBy_eq`). -/
+theorem region_host {state : State} (indexed : Laws.State.OwnersIndexed state) (occurrence : OccurrenceId) :
+    Feature.Subscriptions.Withdrawal.region state (.host occurrence) =
+      (state.scopes.filter (·.occurrence == some occurrence)).flatMap fun scope => state.inside scope.id := by
+  rw [Feature.Subscriptions.Withdrawal.region, Laws.State.ownedBy_eq indexed]
+
 end Kernel.Laws.Subscriptions
