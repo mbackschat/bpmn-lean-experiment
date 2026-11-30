@@ -14,7 +14,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, cpus, loadavg, tmpdir } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
@@ -201,11 +201,20 @@ function proveDispatchScan(lean: Lean, directory: string): string[] {
   return findings;
 }
 
+/**
+ * The machine a measurement ran on: hosted runners of one image vary in speed (Verify 46372615079 breached the fourfold
+ * bound on Lean identical to a green run, 2026-11-30), so each timing names its CPU, `nproc`'s count and starting load.
+ */
+export function buildHost(): { cpuModel: string; cpus: number; nproc: number; loadAverage: number[] } {
+  const processors = cpus();
+  return { cpuModel: processors[0]?.model.trim() ?? "", cpus: processors.length, nproc: availableParallelism(), loadAverage: loadavg() };
+}
+
 function identify(lean: Lean, directory: string): void {
   const manifest = JSON.parse(readFileSync(path.join(directory, "package.json"), "utf8")) as { config?: { leanBuildThreads?: string } };
   const commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).stdout.trim();
   const toolchain = lean(["env", "lean", "--version"]).output.trim();
-  console.log(JSON.stringify({ commit, toolchain, leanBuildThreads: manifest.config?.leanBuildThreads ?? null }));
+  console.log(JSON.stringify({ commit, toolchain, leanBuildThreads: manifest.config?.leanBuildThreads ?? null, host: buildHost() }));
 }
 
 function inClone(body: (lean: Lean, directory: string) => string[]): string[] {

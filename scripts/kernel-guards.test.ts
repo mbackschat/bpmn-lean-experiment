@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { buildFindings, inflateLayer, moduleTimes, worstModule } from "./kernel-build-budget.ts";
+import { buildFindings, buildHost, inflateLayer, moduleTimes, worstModule } from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
 import { loadTree, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
 import {
@@ -492,6 +492,13 @@ test("the measured lane parses module timings, enforces its bounds and rejects a
     "G15 clean: Kernel.Step took 45.0 s, above 30 s",
   ]);
   assert.match(buildFindings("clean", 1, 180, [])[0] ?? "", /read no module timings/u);
+});
+
+test("the measured lane names the CPU it timed on, so a hosted bound breach can be attributed to the runner", () => {
+  const host = buildHost();
+  assert.ok(host.cpuModel.length > 0);
+  assert.ok(Number.isInteger(host.nproc) && host.nproc > 0 && host.nproc <= host.cpus);
+  assert.equal(host.loadAverage.length, 3);
 });
 
 test("the growth probe copies each module under renamed namespaces and picks the largest module to edit", () => {
