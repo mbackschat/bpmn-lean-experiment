@@ -12,10 +12,10 @@ import { CommandTimeoutError, runCommand } from "./run-command.ts";
 async function waitForPathBefore(
   targetPath: string,
   boundary: Promise<unknown>,
-  boundaryMessage: string,
+  boundaryMessage: () => string,
 ): Promise<void> {
   const boundaryFailure = boundary.then(() => {
-    throw new Error(boundaryMessage);
+    throw new Error(boundaryMessage());
   });
   for (;;) {
     try {
@@ -78,6 +78,8 @@ test(
     );
     const readyPath = path.join(directory, "ready");
     let descendant: number | undefined;
+    // The command's own output, which names a failed fork when the shell could not start its descendant.
+    let timedOut = "";
 
     try {
       const rejected = assert.rejects(
@@ -89,6 +91,7 @@ test(
         }),
         (error: unknown) => {
           assert.ok(error instanceof CommandTimeoutError);
+          timedOut = error.message;
           assert.equal(error.timeoutMs, 2_500);
           assert.match(error.message, /exceeded 2500ms/u);
           return true;
@@ -97,7 +100,7 @@ test(
       await waitForPathBefore(
         readyPath,
         rejected,
-        "command timed out before establishing its descendant process",
+        () => `command timed out before establishing its descendant process: ${timedOut}`,
       );
       descendant = Number(await readFile(readyPath, "utf8"));
       await rejected;
@@ -145,7 +148,7 @@ test(
       await waitForPathBefore(
         readyPath,
         controllerClosed,
-        "controller exited before establishing its process group",
+        () => "controller exited before establishing its process group",
       );
       descendant = Number(await readFile(readyPath, "utf8"));
       controller.kill("SIGTERM");
