@@ -157,7 +157,7 @@ function tieOrder(schedule: BranchSchedule): (a: UnitKey, b: UnitKey) => number 
  * function of the end state (KD1).
  */
 function issueOrder(
-  schedule: BranchSchedule, position: (unit: UnitKey) => number, entries: readonly (readonly [Issue, Issued])[],
+  schedule: BranchSchedule, position: (unit: UnitKey) => number, runs: number, entries: readonly (readonly [Issue, Issued])[],
 ): (readonly [Issue, ClaimSlot])[] {
   const tie = tieOrder(schedule);
   // The order is read once per unit, never per issue: the distinct units sort by run position (`issueRank`), then by
@@ -166,19 +166,22 @@ function issueOrder(
   // keys, at every comparison of the issues made this sort most of a long closure's commit
   // (`automatic-loop-tail-at-closure-bound`, 2026-11-24 and 2026-11-25, as Lean's `issueOrder` records). Units that tie
   // in both share a place, their issues in the table's order. A committed issue ranks 0 and comes first, by its number
-  // (`Issue.notAfter`); the table holds none. Each unit's issues gather in one pass with one lookup per issue.
-  const units = new Map<UnitKey, UnitIssues>();
+  // (`Issue.notAfter`); the table holds none. Each unit's issues gather in one pass, under their issuer's run ordinal
+  // (`runs` bounds them), which names one unit of the closure once `compact` has refused the seed's issues: keyed by the
+  // unit keys, hashing each new key was most of this pass (2026-11-30).
+  const units = new Array<UnitIssues | undefined>(runs).fill(undefined);
   const committedClaims: (readonly [Issue, ClaimSlot])[] = [];
   entries.forEach(([issue, { slot, unit }], at) => {
-    if (freshIssue(issue) === null) {
+    const fresh = freshIssue(issue);
+    if (fresh === null) {
       committedClaims.push([issue, slot]);
       return;
     }
-    const held = units.get(unit);
+    const held = units[fresh.run];
     if (held !== undefined) held.claims.push([issue, slot, at]);
-    else units.set(unit, { unit, rank: rankAt(schedule, () => position(unit)), claims: [[issue, slot, at]] });
+    else units[fresh.run] = { unit, rank: rankAt(schedule, () => position(unit)), claims: [[issue, slot, at]] };
   });
-  const ordered = [...units.values()].sort((a, b) => a.rank - b.rank || tie(a.unit, b.unit));
+  const ordered = units.filter((held) => held !== undefined).sort((a, b) => a.rank - b.rank || tie(a.unit, b.unit));
   const claims: (readonly [Issue, ClaimSlot])[] = committedClaims.sort(([a], [b]) => (a as number) - (b as number));
   for (let at = 0; at < ordered.length;) {
     let end = at + 1;
@@ -278,9 +281,10 @@ function instancePlaces(state: State, activations: readonly (readonly [Issue, Ac
 function assign(
   schedule: BranchSchedule, start: State, position: (unit: UnitKey) => number, state: State, entries: readonly (readonly [Issue, Issued])[],
 ): readonly [Assignments, readonly (readonly [ClaimSlot, number])[]] {
-  // Filled, so the array keeps fast elements whatever order the rows arrive in.
-  const assigned: Assignments = new Array<AssignedRow | undefined>(entries.reduce((most, [issue]) => Math.max(most, (freshIssue(issue)?.run ?? -1) + 1), 0))
-    .fill(undefined);
+  // One past the greatest run ordinal of the closure's issues. Filled, so the array keeps fast elements whatever order the
+  // rows arrive in.
+  const runs = entries.reduce((most, [issue]) => Math.max(most, (freshIssue(issue)?.run ?? -1) + 1), 0);
+  const assigned: Assignments = new Array<AssignedRow | undefined>(runs).fill(undefined);
   const next: [ClaimSlot, number][] = [];
   let lastRow: AssignedRow | null = null;
   // The position counter's entry, found once: `counterEntry` updates an entry in place and never replaces it.
@@ -308,7 +312,7 @@ function assign(
     lastRow.entries[fresh.index] = [taken, position] as const;
   };
   const activations: (readonly [Issue, ActivationSlot])[] = [];
-  for (const [issue, slot] of issueOrder(schedule, position, entries)) {
+  for (const [issue, slot] of issueOrder(schedule, position, runs, entries)) {
     if (slot.tag === ClaimSlotTag.Activation) activations.push([issue, slot.slot]);
     else take(issue, slot);
   }
