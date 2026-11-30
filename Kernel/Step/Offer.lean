@@ -46,35 +46,32 @@ def offerParked (hooks : Hooks) (ctx : Ctx) (state : State) (waiting : Parked) (
     | _, _ => .error (.semanticFailure .invariant "parked-without-gateway")
 
 /-- The order position of the parked arrival `waiting` (`Occurrence.position`), its key's issue for one whose occurrence
-is gone; read by key, so a sort over the parked arrivals reads each once and in O(log S). -/
+is gone. -/
 def parkedPosition (state : State) (waiting : Parked) : Issue :=
-  (state.occurrenceMap[waiting.occurrence]?.map (·.position)).getD waiting.occurrence.ordinal
+  ((state.occurrence? waiting.occurrence).map (·.position)).getD waiting.occurrence.ordinal
 
-/-- The join slot order: by scope occurrence, then by gateway. -/
-def slotCompare (ctx : Ctx) (a b : Parked) : Ordering :=
-  let gateway (waiting : Parked) := ((ctx.program.target? waiting.flow).map (·.value)).getD ""
-  compareLex (compareOn (·.occurrence.scope)) (compareOn gateway) a b
+/-- The join slots of `parked`: its arrivals grouped by scope occurrence, then by gateway, in that order, each group in
+the order `parked` lists it. The gateway is read once per arrival. -/
+def joinSlots (ctx : Ctx) (parked : List Parked) : List (List Parked) :=
+  let keyed := parked.map fun waiting => (waiting, ((ctx.program.target? waiting.flow).map (·.value)).getD "")
+  let slotCompare (a b : Parked × String) : Ordering := compareLex (compareOn (·.1.occurrence.scope)) (compareOn (·.2)) a b
+  ((keyed.mergeSort (slotCompare · · != .gt)).splitBy (slotCompare · · == .eq)).map (·.map (·.1))
 
-/-- The join slots `reoffer?` offers, each as its parked arrivals, once each (DC14) and in the order it offers them: under
-`declarationDepthFirst` parking order, read as the order positions of their first arrivals (`parkedPosition`), since each
-arrival parks in the unit that issued its occurrence and the commit numbers positions in that order; under
-`orderInvariant` by join slot (`slotCompare`), since parking order is the order the closure ran the arrivals in and
-which ready join fires first decides what the next firing sees (DC16). Two arrivals of one slot are offered alike, so a
-slot is offered once. -/
+/-- The join slots `reoffer?` offers, each as its parked arrivals, once each (DC14) and in the order it offers them, of
+`parked` listed in key order. Under `declarationDepthFirst` parking order, read as the order positions of their first
+arrivals (`parkedPosition`), since each arrival parks in the unit that issued its occurrence and the commit numbers
+positions in that order: a join arrival is an occurrence of the join's element in its scope occurrence, so a slot is one
+run of keys sharing scope occurrence and element, its first the least by its key's issue (`Parked.leastBy`, DC13), and
+one position is read per slot. Under `orderInvariant` by join slot (`joinSlots`), since parking order is the order the
+closure ran the arrivals in and which ready join fires first decides what the next firing sees (DC16). -/
 def offerSlots (ctx : Ctx) (state : State) (parked : List Parked) : List (List Parked) :=
   match ctx.program.options.branchSchedule with
   | .declarationDepthFirst =>
-    -- each position is read once, then one sort by (slot, position) where two stable sorts did the same
-    let positioned := parked.map fun waiting => (waiting, parkedPosition state waiting)
-    let ordered := positioned.mergeSort fun a b => match slotCompare ctx a.1 b.1 with
-      | .lt => true
-      | .gt => false
-      | .eq => ctx.positionLe a.2 b.2
-    let slots := (ordered.splitBy (slotCompare ctx ·.1 ·.1 == .eq)).mergeSort fun slot other => match slot, other with
-      | first :: _, first' :: _ => ctx.positionLe first.2 first'.2
-      | _, _ => true
-    slots.map (·.map (·.1))
-  | .orderInvariant => (parked.mergeSort (slotCompare ctx · · != .gt)).splitBy (slotCompare ctx · · == .eq)
+    let slots := parked.splitBy fun a b => a.occurrence.scope == b.occurrence.scope && a.occurrence.element == b.occurrence.element
+    let firsts := slots.map fun slot =>
+      (slot, ((Parked.leastBy ctx.positionLe slot).map (parkedPosition state)).getD (.committed 0))
+    (firsts.mergeSort fun a b => ctx.positionLe a.2 b.2).map (·.1)
+  | .orderInvariant => joinSlots ctx parked
 
 /-- The first parked join that fires when it is offered again, as the gateway, its scope occurrence and the state it
 leaves. Table 13.3 activates an Inclusive join by the state, not by an arrival, and `settle` offers the parked joins

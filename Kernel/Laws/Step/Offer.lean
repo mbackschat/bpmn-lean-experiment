@@ -35,20 +35,27 @@ theorem flatten_splitBy {α : Type} (R : α → α → Bool) (l : List α) : (l.
       unfold List.splitBy.loop
       split <;> simp [ih]
 
+/-- `joinSlots` groups only parked arrivals. -/
+theorem mem_joinSlots {ctx : Ctx} {parked : List Parked} {slot : List Parked} {waiting : Parked}
+    (grouped : slot ∈ joinSlots ctx parked) (member : waiting ∈ slot) : waiting ∈ parked := by
+  unfold joinSlots at grouped
+  obtain ⟨group, inGroups, rfl⟩ := List.mem_map.mp grouped
+  obtain ⟨pair, inGroup, rfl⟩ := List.mem_map.mp member
+  have sorted := List.mem_flatten.mpr ⟨group, inGroups, inGroup⟩
+  rw [flatten_splitBy] at sorted
+  obtain ⟨x, listed, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp sorted)
+  exact listed
+
 /-- `offerSlots` offers only parked arrivals. -/
 theorem mem_offerSlots {ctx : Ctx} {state : State} {parked : List Parked} {slot : List Parked} {waiting : Parked}
     (offered : slot ∈ offerSlots ctx state parked) (member : waiting ∈ slot) : waiting ∈ parked := by
-  have split {α : Type} {l : List α} {R : α → α → Bool} {group : List α} {x : α} (inside : group ∈ l.splitBy R)
-      (inGroup : x ∈ group) : x ∈ l := by
-    rw [← flatten_splitBy R l]; exact List.mem_flatten.mpr ⟨group, inside, inGroup⟩
   unfold offerSlots at offered
   split at offered
-  · dsimp only at offered
-    obtain ⟨group, grouped, rfl⟩ := List.mem_map.mp offered
-    obtain ⟨pair, paired, rfl⟩ := List.mem_map.mp member
-    obtain ⟨x, listed, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp (split (List.mem_mergeSort.mp grouped) paired))
-    exact listed
-  · exact List.mem_mergeSort.mp (split offered member)
+  · obtain ⟨pair, sorted, rfl⟩ := List.mem_map.mp offered
+    obtain ⟨group, grouped, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp sorted)
+    rw [← flatten_splitBy _ parked]
+    exact List.mem_flatten.mpr ⟨_, grouped, member⟩
+  · exact mem_joinSlots offered member
 
 /-- The arrival `slotOffer` picks is one of the slot's. -/
 theorem slotOffer_mem {ctx : Ctx} {slot : List Parked} {offered : Parked} (found : slotOffer ctx slot = some offered) :
