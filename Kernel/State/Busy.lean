@@ -4,13 +4,14 @@ public import Kernel.State.Map
 public import Kernel.State.Items
 public import Kernel.State.Occurrence
 
-/-! # The busy and token indexes' upkeep
+/-! # The busy, token and owner indexes' upkeep
 
 How `State.busyCount` (DC21, DC29) moves: one mark per entry that keeps a scope occurrence busy, one fewer per entry
 that stops keeping it, and which scope occurrence an open item or an occurrence keeps busy. How `State.tokensIn` moves:
 the key of each queued token under the scope occurrence it keeps busy, so a clearing finds the tokens inside a scope
 occurrence, and a reader the tokens of one, without a pass over the queue; it is read only as sets, never for an order
-(KD7). Its TypeScript pair is `state/busy.ts`.
+(KD7). How `State.owners` moves: each scope occurrence an occurrence owns under its owner, so an owner's scope
+occurrences are one lookup. Its TypeScript pair is `state/busy.ts`.
 -/
 
 @[expose] public section
@@ -77,6 +78,28 @@ them, their keys, and the scope occurrence each key was under. -/
 def tokensTake (index : TokenIndex) (scopes : List ScopeOccurrenceId) :
     TokenIndex × List UnitKey × List ScopeOccurrenceId :=
   scopes.foldl tokensTakeOne (index, [], [])
+
+/-- The owner index's shape (`State.owners`): under each occurrence that owns one, the scope occurrences it owns, as
+`TokenIndex` keeps the tokens under each scope occurrence; no occurrence keeps an empty set. -/
+abbrev OwnerIndex := TreeMap OccurrenceId (TreeMap ScopeOccurrenceId Unit compare) compare
+
+/-- `index` with `scope` under `owner`, if it names one (`tokensAdd`'s shape). -/
+def ownersPut (index : OwnerIndex) (scope : ScopeOccurrenceId) : Option OccurrenceId → OwnerIndex
+  | some owner => index.insert owner ((index.getD owner ∅).insert scope ())
+  | none => index
+
+/-- `index` without `scope` under `owner`, if it names one, an owner left with no scope occurrence erased
+(`tokensDrop`'s shape). -/
+def ownersDrop (index : OwnerIndex) (scope : ScopeOccurrenceId) : Option OccurrenceId → OwnerIndex
+  | some owner =>
+    let rest := (index.getD owner ∅).erase scope
+    if rest.isEmpty then index.erase owner else index.insert owner rest
+  | none => index
+
+/-- The owner index of `scopes`, built in one pass: what the commit's renaming writes, as it renames every scope
+occurrence, and what a host restores a decoded state's index to. -/
+def ownersOf (scopes : ScopeMap) : OwnerIndex :=
+  scopes.foldl (fun index scope entry => ownersPut index scope entry.occurrence) ∅
 
 /-- The scope occurrence an open item keeps busy, none for a passive one (`State.busyScopes`). -/
 def OpenItem.busy (item : OpenItem) : List ScopeOccurrenceId := if item.passive then [] else [item.scope]

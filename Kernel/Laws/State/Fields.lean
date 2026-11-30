@@ -91,7 +91,8 @@ def stateRows : List Field := [
     ``Kernel.State.occurrenceMap, ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap]
     fun state => { state with busyCount := ∅ }⟩,
   content ``Kernel.State.idled,
-  ⟨``Kernel.State.tokensIn, .index [``Kernel.State.queuedTokens] fun state => { state with tokensIn := ∅ }⟩]
+  ⟨``Kernel.State.tokensIn, .index [``Kernel.State.queuedTokens] fun state => { state with tokensIn := ∅ }⟩,
+  ⟨``Kernel.State.owners, .index [``Kernel.State.scopeMap] fun state => { state with owners := ∅ }⟩]
 
 /-- The rows of the entries of `State`'s collections. -/
 def entryRows : List Field := [

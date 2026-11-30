@@ -9,6 +9,7 @@ import {
   occurrenceOf, type Occurrence, openItemBusy, scopeOccurrenceParent, type State, orderedErase, orderedFilter, orderedGet, orderedSelect,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot,
 } from "../state.js";
+import { ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, itemsInside, occurrencesWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange } from "./range.js";
 import { Terminal } from "./journal.js";
@@ -58,11 +59,11 @@ function recordCancelled(state: State, occurrences: readonly Occurrence[]): Stat
 /**
  * Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
  * ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
- * names; its nested scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21), and the
- * occurrences and items it removes are read as key ranges (`clearedOccurrences`, `clearedItems`) and cut by key, with
- * their variable sets, ordinal counters and item counters, never by a pass over the map. Each begun occurrence is
- * journalled cancelled in the order `clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features
- * afterwards.
+ * names; its nested scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21) and dropped from
+ * under their owners, and the occurrences and items it removes are read as key ranges (`clearedOccurrences`,
+ * `clearedItems`) and cut by key, with their variable sets, ordinal counters and item counters, never by a pass over
+ * the map. Each begun occurrence is journalled cancelled in the order `clearedOccurrences` lists them;
+ * `Hooks.cancelled` tells the owning features afterwards.
  */
 export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[] = []): State {
   const inside = subtree(state, le, scope);
@@ -71,12 +72,13 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
   const items = clearedItems(state, le, scope, keep);
   const journalled = recordCancelled(state, removed);
   const [tokensIn, takenUnits, takenScopes] = tokensTake(journalled.tokensIn, inside);
+  const belowScope = scopesBelow(state, scope);
   const gone = [
     ...takenScopes, ...journalled.batchTokens.filter((token) => inside.includes(token.scope)).map((token) => token.scope),
     ...items.flatMap(openItemBusy),
     ...occurrencesWithin(state, scope).filter((occurrence) => inside.includes(occurrence.scope) && !keep.includes(occurrence.id))
       .flatMap(occurrenceBusy),
-    ...scopesBelow(state, scope).filter((candidate) => nested.includes(candidate.id)).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
+    ...belowScope.filter((candidate) => nested.includes(candidate.id)).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
     ...featureSlotsKeptAlive(journalled.slots).filter((scope) => inside.includes(scope)),
   ];
   return {
@@ -88,6 +90,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     itemOrdinals: removed.reduce((ordinals, occurrence) => orderedErase(ordinals, occurrence.id, compareOccurrenceId), journalled.itemOrdinals),
     occurrences: removed.reduce((occurrences, occurrence) => orderedErase(occurrences, occurrence.id, compareOccurrenceId), journalled.occurrences),
     scopes: eraseRange(journalled.scopes, scope, (key) => below(scope, key), compareScopeOccurrenceId),
+    owners: belowScope.reduce((index, entry) => ownersDrop(index, entry.id, entry.occurrence), journalled.owners),
     scopeOrdinals: nested.reduce(eraseCounters, journalled.scopeOrdinals),
     occurrenceOrdinals: nested.reduce(eraseCounters, journalled.occurrenceOrdinals),
     variables: nested.reduce((variables, within) => orderedErase(variables, within, compareScopeOccurrenceId), journalled.variables),
@@ -106,11 +109,13 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
  */
 export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceId): State {
   const cleared = clearInside(state, le, scope);
-  const parent = scopeOccurrenceParent(orderedGet(cleared.scopes, scope, compareScopeOccurrenceId));
+  const entry = orderedGet(cleared.scopes, scope, compareScopeOccurrenceId);
+  const parent = scopeOccurrenceParent(entry);
   const unmarked = parent === null ? [] : [parent];
   return {
     ...cleared,
     scopes: orderedErase(cleared.scopes, scope, compareScopeOccurrenceId),
+    owners: ownersDrop(cleared.owners, scope, entry?.occurrence ?? null),
     busyCount: busyUnmark(cleared.busyCount, unmarked),
     idled: idleReport(cleared.idled, issuerUnit(cleared), unmarked),
     scopeOrdinals: eraseCounters(cleared.scopeOrdinals, scope),

@@ -72,7 +72,10 @@ export {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
 };
-import { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensAdd, tokensReplaced, tokensTake } from "./state/busy.js";
+import {
+  busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type OwnerIndex, ownersDrop, ownersPut, type TokenIndex,
+  tokensAdd, tokensReplaced, tokensTake,
+} from "./state/busy.js";
 export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensReplaced, tokensTake };
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
@@ -368,14 +371,8 @@ export interface State {
   readonly idled: OrderedMap<UnitKey, OrderedMap<ScopeOccurrenceId, true>>;
   /** Lean's `State.tokensIn`: the keys of the queued tokens under the scope occurrence each keeps busy; empty at commit. */
   readonly tokensIn: TokenIndex;
-}
-
-/**
- * The busy index of `state` counted afresh from `busyEntries`: what `renameState` writes, and what the host
- * restores a decoded state's index to, since the wire carries no derived index.
- */
-export function recountBusy(state: State): State {
-  return { ...state, busyCount: busyMark(null, busyEntries(state)) };
+  /** Lean's owner index `State.owners` (DC21), written by the State layer, rebuilt by `renameState` and on decode. */
+  readonly owners: OwnerIndex;
 }
 
 /**
@@ -451,7 +448,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null,
     draft: emptyDraft,
     busyCount: null,
-    idled: null, tokensIn: null,
+    idled: null, tokensIn: null, owners: null,
   };
 }
 
@@ -579,7 +576,7 @@ export function instanceRoot(state: State, scope: ScopeOccurrenceId): ScopeOccur
  * alive, a begun occurrence, a child scope occurrence or a feature slot entry, which `busyCount` counts. The queued
  * signals that keep a scope occurrence busy are `idleIndexed`'s in `step.ts`, which alone builds a signal's work (DC5).
  */
-function busyEntries(state: State): ScopeOccurrenceId[] {
+export function busyEntries(state: State): ScopeOccurrenceId[] {
   return [
     ...allTokens(state).map((token) => token.scope),
     ...itemList(state.openItems).flatMap(openItemBusy),
@@ -810,6 +807,7 @@ export function enterScope(
     {
       ...positioned,
       scopes: insertScope(state.scopes, { id, element, position, occurrence, calledInstance: null }),
+      owners: ownersPut(ownersDrop(state.owners, id, orderedGet(state.scopes, id, compareScopeOccurrenceId)?.occurrence ?? null), id, occurrence),
       variables: orderedInsert(state.variables, id, variablesOfBindings(locals), compareScopeOccurrenceId),
       busyCount: busyUnmark(busyMark(state.busyCount, [parent]), unmarked),
       idled: idleReport(state.idled, issuerUnit(state), [id, ...unmarked]),

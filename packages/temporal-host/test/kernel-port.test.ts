@@ -88,6 +88,10 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
   }
   const encoded = kernelPort.encodeState(state!);
   const carried = kernelPort.decodeState(JSON.parse(JSON.stringify(encoded)));
+  // The owner index travels as nothing and the decode rebuilds it (Lean `ownersOf_restores`); the surviving Call owns
+  // its called root, so the index rebuilt here is not empty.
+  assert.notEqual(state!.owners, null);
+  assert.deepEqual(entriesOf(carried.owners), entriesOf(state!.owners));
   for (const commandId of ["s03-late-count-north", "s04-late-notify-north"]) {
     const late = kernelPort.step(program, carried, stimulus(commandId));
     assert.equal(late.committed, false, `${commandId} is not committed`);

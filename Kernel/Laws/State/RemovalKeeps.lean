@@ -139,7 +139,8 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
   obtain ⟨_, _, parentDepth⟩ := Depth.parent formed member link depth
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (parentDepth.present formed)
   refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_indexed s child.id)
-        (leaveScope_tokensIn formed.tokensIn child.id), List.mem_map.mpr ⟨entry, (left.scopes entry).mpr
+        (leaveScope_tokensIn formed.tokensIn child.id) (leaveScope_owners formed.rangeKeyed formed.owners child.id),
+    List.mem_map.mpr ⟨entry, (left.scopes entry).mpr
     ⟨inside, fun within => parent_not_within formed member link (named ▸ within)⟩, named⟩, left⟩
 
 /-- Two scope occurrences below one parent lie outside each other. -/
@@ -232,7 +233,7 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         · exact later
     obtain ⟨commutes, kept, stands, rest⟩ := ih (t.leaveScope le first.id)
       (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_indexed t first.id)
-        (leaveScope_tokensIn formed.tokensIn first.id))
+        (leaveScope_tokensIn formed.tokensIn first.id) (leaveScope_owners formed.rangeKeyed formed.owners first.id))
       ((left.occurrences record).mpr ⟨member, outside⟩)
       (fun occurrence inside same => only occurrence (left.occurrencesSublist.subset inside) same)
       (List.nodup_cons.mp nodup).2 restPlaced restUnowned

@@ -82,7 +82,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   raises := formed.raises.transport (fun _ _ queued => queued) grows issuedGrows fun _ member _ => member
   issuer := fresh
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, holders := formed.holders }
+  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, holders := formed.holders }
 
 
 /-- Taking the running unit's next issue keeps a state well-formed under its fresh issuer (DC12): the table only

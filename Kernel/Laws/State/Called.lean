@@ -33,6 +33,9 @@ theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (
                                        occurrence := some call.id
                                        calledInstance := some ((state.instanceOf call.scope).calledBy
                                          (program.publicId call.element) call.activation) }
+          owners := ownersPut (ownersDrop state.owners (call.scope.child call.element (.fresh state.issuing state.issueNext))
+            (ownerIn state.scopeMap (call.scope.child call.element (.fresh state.issuing state.issueNext))))
+            (call.scope.child call.element (.fresh state.issuing state.issueNext)) (some call.id)
           variables := state.variables.insert (call.scope.child call.element (.fresh state.issuing state.issueNext))
             (Variables.ofBindings variables)
           slots := { state.slots with

@@ -10,7 +10,7 @@ import {
 } from "./key.js";
 import { type OrderedMap, orderedInsert, orderedOfSortedChecked, orderedValues } from "./map.js";
 /** Re-exported for `busy.ts`, as Lean's `Kernel.State.Busy` sees `Kernel.State.Key` only through this module. */
-export { compareScopeOccurrenceId, compareUnitKey, rootScope, type ScopeOccurrenceId, type UnitKey };
+export { compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type OccurrenceId, rootScope, type ScopeOccurrenceId, type UnitKey };
 /** Re-exported for `state.ts` and `range.ts`, as Lean's `Kernel.State` and `Kernel.State.Range` see `Kernel.State.Map` only
  * through the modules they import. */
 export {

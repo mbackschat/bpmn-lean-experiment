@@ -20,6 +20,11 @@ const mutants: Readonly<Record<string, Mutant>> = {
     from: "busyCount: record === null ? state.busyCount : busyUnmark(state.busyCount, occurrenceBusy(record)),",
     to: "busyCount: state.busyCount,",
   },
+  "Kernel.State.owners": {
+    module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "leaveScope",
+    from: "owners: ownersDrop(cleared.owners, scope, entry?.occurrence ?? null),",
+    to: "owners: cleared.owners,",
+  },
   "Kernel.Compensations.holders": {
     module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "compensationsRemoveRun",
     from: "holders: holdersUnmark(compensation.holders, key, runContexts(erased)),",

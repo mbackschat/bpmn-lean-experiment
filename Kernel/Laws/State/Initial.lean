@@ -76,6 +76,13 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   busy := initial_busy instanceId variables businessKey
   holders := fun _ _ => by simp [initial_eq]
   tokensIn := fun _ _ => by simp [initial_eq]
+  owners := by
+    rw [OwnersIndexed, initial_eq]
+    exact .empty fun scope entry found => by
+      simp only [Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_empty] at found
+      split at found
+      · cases Option.some.inj found; rfl
+      · cases found
 
 /-- The fresh instance's root was issued. -/
 theorem initial_rootIssued (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :

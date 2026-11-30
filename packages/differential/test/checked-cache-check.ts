@@ -44,6 +44,8 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "idled[]": by(kernel.compareScopeOccurrenceId),
   tokensIn: by(kernel.compareScopeOccurrenceId),
   "tokensIn[]": by(kernel.compareUnitKey),
+  owners: by(kernel.compareOccurrenceId),
+  "owners[]": by(kernel.compareScopeOccurrenceId),
   "slots.parked": by(kernel.compareOccurrenceId),
   "slots.held": by(kernel.compareOccurrenceId),
   "slots.multiInstances": by(kernel.compareOccurrenceId),
@@ -231,13 +233,24 @@ const pairWeights = (outer: unknown): Weights => {
 export const indexRows: readonly IndexRow[] = [
   {
     lean: "Kernel.State.busyCount", read: (state) => state.busyCount, index: busyWeights,
-    law: (state) => busyWeights(kernel.recountBusy(state).busyCount),
+    law: (state) => busyWeights(kernel.busyMark(null, kernel.busyEntries(state))),
   },
   {
     lean: "Kernel.State.tokensIn", read: (state) => state.tokensIn, index: pairWeights,
     law: (state) => {
       const weights: Weights = new Map();
       for (const [unit, token] of entriesOf(state.queuedTokens)) add(weights, `${keyText((token as { scope: string }).scope)}|${keyText(unit)}`, 1);
+      return weights;
+    },
+  },
+  {
+    lean: "Kernel.State.owners", read: (state) => state.owners, index: pairWeights,
+    law: (state) => {
+      const weights: Weights = new Map();
+      for (const [scope, entry] of entriesOf(state.scopes)) {
+        const owner = (entry as { occurrence: unknown }).occurrence;
+        if (owner !== null) add(weights, `${keyText(owner)}|${keyText(scope)}`, 1);
+      }
       return weights;
     },
   },

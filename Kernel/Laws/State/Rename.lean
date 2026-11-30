@@ -4,6 +4,7 @@ public import Kernel.State.Rename
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.Owners
 import all Kernel.State.Rename
 
 /-! # Laws of the state: renaming at commit (DC12)
@@ -211,7 +212,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     journal := s.journal.map (renameTransition r)
     intents := s.intents.map fun intent => { intent with origin := renameName r intent.origin }
     failure := s.failure.map (renameFailure r)
-    busyCount := (renameState r p c s).busyCount } := by
+    busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners } := by
   unfold renameState; rfl
 
 @[simp] theorem renameState_scopeOrdinals (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
@@ -236,13 +237,27 @@ theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continua
     variables := (renameState r p c s).variables, openItems := (renameState r p c s).openItems
     slots := (renameState r p c s).slots, journal := (renameState r p c s).journal
     intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
-    busyCount := (renameState r p c s).busyCount } := by
+    busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners } := by
   unfold renameState; rfl
 
-/-- The renaming recounts the busy index from the busy list of the state it renames into. -/
+/-- The renaming recounts the busy index from the busy list of the state it renames into, and rebuilds the owner index
+from its scope occurrences. -/
 theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
-    ∃ renamed : State, renameState r p c s = { renamed with busyCount := busyMark ∅ renamed.busyScopes } := by
+    ∃ renamed : State, renameState r p c s =
+      { renamed with busyCount := busyMark ∅ renamed.busyScopes, owners := ownersOf renamed.scopeMap } := by
   unfold renameState; exact ⟨_, rfl⟩
+
+/-- The renaming leaves the owner index indexing the renamed scope occurrences, whatever the state it renames. -/
+theorem renameState_owners (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
+    OwnersIndexedBy (renameState r p c s).owners (renameState r p c s).scopeMap := by
+  obtain ⟨renamed, made⟩ := renameState_recounted r p c s
+  rw [made]
+  exact ownersOf_indexed renamed.scopeMap
+
+/-- **The rebuild restores the index**: a state's owner index rebuilt from its scope occurrences, as the host's decode
+rebuilds it (`restoreIndexes`), is the index the state held wherever that index indexed them. -/
+theorem ownersOf_restores {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) : ownersOf s.scopeMap = s.owners :=
+  (ownersOf_indexed s.scopeMap).unique indexed
 
 theorem renameWalk_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) :
     ∀ (segments : List ScopeSegment) (scope : ScopeOccurrenceId) (h : scope.segments = segments),

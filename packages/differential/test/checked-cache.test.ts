@@ -152,6 +152,7 @@ test("the field table names an ordered map without a key order, a map its entrie
 const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.State.tokensIn": "scenarios/open-rows/signal-throw-literal/throw-interrupts-own-region.scenario.json",
   "Kernel.State.busyCount": "scenarios/activity-boundary-message/message-wins.scenario.json",
+  "Kernel.State.owners": "scenarios/embedded-subprocess-completion/a-then-b.scenario.json",
   "Kernel.Compensations.holders": null,
 };
 

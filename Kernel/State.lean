@@ -224,6 +224,10 @@ structure State where
   (`Laws.State.TokensIndexed`), so a clearing and a reader of one scope occurrence's tokens need no pass over the queue.
   Written with the queue it indexes, only by the State layer and `Kernel.Step`; empty at commit. -/
   tokensIn : TokenIndex := ∅
+  /-- The owner index (DC21): under each occurrence, the scope occurrences it owns (`Laws.State.OwnersIndexed`), so an
+  owner's scope occurrences are one lookup (`State.ownedBy`), read without a pass over the scope occurrences. Written
+  with the scope occurrences, only by the State layer; `State.renameState` rebuilds it. -/
+  owners : OwnerIndex := ∅
 
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader of
@@ -530,6 +534,7 @@ def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId
   let (state, position) := state.issuePosition
   ({ state with
       scopeMap := state.scopeMap.insert id { id, element := some element, position, occurrence }
+      owners := ownersPut (ownersDrop state.owners id ((state.scopeMap[id]?).bind (·.occurrence))) id occurrence
       variables := state.variables.insert id (Variables.ofBindings locals)
       busyCount := busyUnmark (busyMark state.busyCount id.parent?.toList)
         ((state.scopeMap[id]?).toList.filterMap (·.parent))

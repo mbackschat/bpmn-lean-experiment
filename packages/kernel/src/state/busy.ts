@@ -1,11 +1,13 @@
 /**
  * The busy index's counting, transcribed from `Kernel/State/Busy.lean`: how `State.busyCount` (DC21, DC29) moves, and
- * which scope occurrence an open item or an occurrence keeps busy. Part of `state.ts`, which re-exports it.
+ * which scope occurrence an open item or an occurrence keeps busy; how the token index and the owner index move. Part of
+ * `state.ts`, which re-exports it.
  */
 import { type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
 import { type OpenItem } from "./items.js";
 import {
-  compareScopeOccurrenceId, compareUnitKey, type Occurrence, rootScope, type ScopeOccurrenceId, type UnitKey,
+  compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type Occurrence, type OccurrenceId, rootScope, type ScopeMap,
+  type ScopeOccurrenceId, type UnitKey,
 } from "./occurrence.js";
 
 /** Lean's `busyMark`: `count` with one more busy mark on each of `scopes`, repeats counted. */
@@ -66,6 +68,27 @@ export function tokensTake(index: TokenIndex, scopes: readonly ScopeOccurrenceId
     rest = orderedErase(rest, scope, compareScopeOccurrenceId);
   }
   return [rest, units, under];
+}
+
+/** Lean's `OwnerIndex` (`State.owners`): under each occurrence that owns one, the scope occurrences it owns; no empty set. */
+export type OwnerIndex = OrderedMap<OccurrenceId, OrderedMap<ScopeOccurrenceId, true>>;
+
+/** Lean's `ownersPut`: `index` with `scope` under `owner`, if it names one (`tokensAdd`'s shape). */
+export function ownersPut(index: OwnerIndex, scope: ScopeOccurrenceId, owner: OccurrenceId | null): OwnerIndex {
+  if (owner === null) return index;
+  return orderedInsert(index, owner, orderedInsert(orderedGet(index, owner, compareOccurrenceId) ?? null, scope, true, compareScopeOccurrenceId), compareOccurrenceId);
+}
+
+/** Lean's `ownersDrop`: `index` without `scope` under `owner`, if it names one, an owner left with none erased. */
+export function ownersDrop(index: OwnerIndex, scope: ScopeOccurrenceId, owner: OccurrenceId | null): OwnerIndex {
+  if (owner === null) return index;
+  const rest = orderedErase(orderedGet(index, owner, compareOccurrenceId) ?? null, scope, compareScopeOccurrenceId);
+  return rest === null ? orderedErase(index, owner, compareOccurrenceId) : orderedInsert(index, owner, rest, compareOccurrenceId);
+}
+
+/** Lean's `ownersOf`: the owner index of `scopes`, built in one pass, what the renaming writes and the host restores. */
+export function ownersOf(scopes: ScopeMap): OwnerIndex {
+  return orderedEntries(scopes).reduce<OwnerIndex>((index, [scope, entry]) => ownersPut(index, scope, entry.occurrence), null);
 }
 
 /** Lean's `OpenItem.busy`: the scope occurrence an open item keeps busy, none for a passive one. */

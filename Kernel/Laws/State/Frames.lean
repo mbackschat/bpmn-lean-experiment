@@ -400,6 +400,7 @@ structure SlotsOnly (s t : State) : Prop where
   transitions : t.transitions = s.transitions := by rfl
   draft : t.draft = s.draft := by rfl
   tokensIn : t.tokensIn = s.tokensIn := by rfl
+  owners : t.owners = s.owners := by rfl
 
 /-- `t` with the fields `SlotsOnly` names taken from `s`. -/
 abbrev SlotsOnly.onto (s t : State) : State :=
@@ -408,14 +409,15 @@ abbrev SlotsOnly.onto (s t : State) : State :=
            itemOrdinals := s.itemOrdinals, scopeOrdinals := s.scopeOrdinals, occurrenceOrdinals := s.occurrenceOrdinals
            issuing := s.issuing, issueNext := s.issueNext, issued := s.issued, activations := s.activations
            batchSignals := s.batchSignals, queuedSignals := s.queuedSignals, failure := s.failure
-           transitions := s.transitions, draft := s.draft, tokensIn := s.tokensIn }
+           transitions := s.transitions, draft := s.draft, tokensIn := s.tokensIn, owners := s.owners }
 
 theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s t := by
   unfold SlotsOnly.onto
   rw [← same.instanceId, ← same.status, ← same.scopeMap, ← same.occurrenceMap, ← same.batchTokens,
     ← same.queuedTokens, ← same.variables, ← same.openItems, ← same.itemOrdinals, ← same.scopeOrdinals,
     ← same.occurrenceOrdinals, ← same.issuing, ← same.issueNext, ← same.issued, ← same.activations,
-    ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.draft, ← same.tokensIn]
+    ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.draft, ← same.tokensIn,
+    ← same.owners]
 
 /-! ## Narrowing -/
 
@@ -450,6 +452,8 @@ structure Narrows (before after : State) : Prop where
   default. -/
   tokensIn : TokensIndexedBy before.tokensIn before.queuedTokens → TokensIndexedBy after.tokensIn after.queuedTokens := by
     exact id
+  /-- The owner index is kept with the scope map (`OwnersIndexed`); a change that leaves it alone proves it by default. -/
+  owners : after.owners = before.owners := by rfl
 
 theorem Narrows.scopes {before after : State} (narrows : Narrows before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, narrows.scopeMap]
@@ -514,6 +518,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   issuer := issuer
   busy := busy
   tokensIn := narrows.tokensIn formed.tokensIn
+  owners := by rw [OwnersIndexed, narrows.owners, narrows.scopeMap]; exact formed.owners
   holders := narrows.holders formed.holders
   distinct := distinct
   startedOnce := once
@@ -613,6 +618,7 @@ structure SameButVariables (before after : State) : Prop where
   idled : after.idled = before.idled := by rfl
   queued : after.queuedTokens = before.queuedTokens := by rfl
   index : after.tokensIn = before.tokensIn := by rfl
+  owners : after.owners = before.owners := by rfl
 
 theorem SameButVariables.scopes {before after : State} (same : SameButVariables before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, same.scopeMap]
@@ -634,7 +640,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       starts := by simp [starts, same.transitions, same.draft],
       slots := .same same.slots, issued := same.issued, issuing := same.issuing, issueNext := same.issueNext,
       ran := fun _ held => same.transitions ▸ held, holders := fun held => same.slots ▸ held,
-      tokensIn := fun held => by rw [same.queued, same.index]; exact held }
+      tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners }
     (by simpa [StartedOnce, starts, same.journal, same.transitions, same.draft] using formed.startedOnce) located busy
 
 /-! ## Where a queued trigger comes from

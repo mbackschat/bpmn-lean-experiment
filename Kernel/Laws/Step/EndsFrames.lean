@@ -495,7 +495,8 @@ private theorem leaveOwned_frame {record : Occurrence} :
           Laws.State.sibling_outside formed firstMember entryMember firstLink entryLink other⟩, entryLink⟩
     obtain ⟨commutes, frame, rest⟩ := leaveOwned_frame rest (t.leaveScope le first.id)
       (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (Laws.State.leaveScope_indexed t first.id)
-        (Laws.State.leaveScope_tokensIn formed.tokensIn first.id)) ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
+        (Laws.State.leaveScope_tokensIn formed.tokensIn first.id)
+        (Laws.State.leaveScope_owners formed.rangeKeyed formed.owners first.id)) ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
       restPlaced
     obtain ⟨within, recorded, fewer, rest⟩ := rest
     obtain ⟨stands, instances⟩ := rest

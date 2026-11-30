@@ -51,7 +51,7 @@ export type {
 } from "./il/types.js";
 export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
-  itemKeyText, leaveFlows, insertOccurrence, occurrenceList, occurrenceMapOf, orderedFilter, orderedFind, orderedValues, parkedList, parkedMapOf, recorded, recountBusy,
+  itemKeyText, leaveFlows, insertOccurrence, occurrenceList, occurrenceMapOf, orderedFilter, orderedFind, orderedValues, parkedList, parkedMapOf, recorded,
   heldList, heldMapOf, multiInstanceList, multiInstanceMapOf, runList, runMapOf, itemOrdinalsOf, slotOrdinalsOf, orderedEntries,
   insertScope, scopeList, scopeMapOf, insertItem, itemList, openItemsOf, variablesList, variablesMapOf, orderedInsert, variableList, variableSetOf,
 } from "./state.js";
@@ -59,7 +59,7 @@ export type { Compensable, CompensableChild, CompensationRun, Compensations, Fea
 export { compareScopeOccurrenceId, rootScope, scopeParent } from "./state/key.js";
 export type { OccurrenceId, ScopeSlot } from "./state/key.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
-export { restoreIndexes } from "./state/rename.js";
+export { recountBusy, restoreIndexes } from "./state/rename.js";
 export type {
   Binding, BroadcastIntent, ConditionChoice, CorrelationMatch, EffectOutcome, Failure, Input, Leave, MessageChannel, OccurrenceRef,
   Outcome, RecordedFailure, ScopeOccurrenceId, SignalAddress, StartInput, StartTrigger, State,

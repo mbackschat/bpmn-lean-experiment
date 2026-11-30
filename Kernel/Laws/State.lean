@@ -253,12 +253,15 @@ theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccur
           scopeMap := state.scopeMap.insert (parent.child element (.fresh state.issuing state.issueNext))
             { id := parent.child element (.fresh state.issuing state.issueNext), element := some element,
                position := .fresh state.issuing (state.issueNext + 1), occurrence }
+          owners := ownersPut (ownersDrop state.owners (parent.child element (.fresh state.issuing state.issueNext))
+            (ownerIn state.scopeMap (parent.child element (.fresh state.issuing state.issueNext))))
+            (parent.child element (.fresh state.issuing state.issueNext)) occurrence
           variables := state.variables.insert (parent.child element (.fresh state.issuing state.issueNext))
             (Variables.ofBindings locals),
           busyCount := busyUnmark (busyMark state.busyCount (parent.child element (.fresh state.issuing state.issueNext)).parent?.toList) ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
           idled := idleReport state.idled state.issuing (parent.child element (.fresh state.issuing state.issueNext) :: (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)) },
         parent.child element (.fresh state.issuing state.issueNext)) := by
-  simp only [State.enterScope, State.issuePosition, State.issue]
+  simp only [State.enterScope, State.issuePosition, State.issue, ownerIn]
 
 theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     state.recordEnd key terminal = { state with draft := { state.draft with ended := state.draft.ended ++ [(key, terminal)] } } := by

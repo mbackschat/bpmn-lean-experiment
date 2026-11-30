@@ -84,7 +84,8 @@ theorem Enters.items {before after : State} {entry : ScopeOccurrence} {locals : 
 state well-formed. -/
 theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
     (formed : WellFormed program s) (enters : Enters s after entry locals) (busy : BusyCounted after)
-    (indexed : TokensIndexed after) (holders : HoldersIndexed after.slots.compensation) {parent : ScopeOccurrenceId}
+    (indexed : TokensIndexed after) (owners : OwnersIndexed after) (holders : HoldersIndexed after.slots.compensation)
+    {parent : ScopeOccurrenceId}
     (stands : parent ∈ scopeIds s) (entryParent : entry.parent = some parent)
     (ownerBegun : ∀ id, entry.occurrence = some id → ∃ occurrence ∈ s.occurrences, occurrence.id = id ∧
       occurrence.begun = true ∧ occurrence.scope = parent)
@@ -298,7 +299,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       fun _ member _ => hOcc ▸ member,
     formed.bodyRoles.shrink fun _ member => hOcc ▸ member,
     formed.itemRoles.shrink (fun _ member => enters.items ▸ member) fun _ member => hOcc ▸ member,
-    enters.issuer formed.issuer, busy, indexed, holders⟩
+    enters.issuer formed.issuer, busy, indexed, owners, holders⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -342,14 +343,15 @@ theorem enterScope_wellFormed {s : State} (formed : WellFormed program s) (eleme
     (by rw [enterScope_eq]; exact getElem?_insert_insert_first _ _ _ _ _)
   have table := enterScope_table formed.issuer element parent locals owner
   have busy := enterScope_busy formed.busy formed.distinct.scopesKeyed element parent locals owner
-  rw [enterScope_eq] at grows entered table busy ⊢
+  have owners := enterScope_owners formed.owners element parent locals owner
+  rw [enterScope_eq] at grows entered table busy owners ⊢
   exact Enters.wellFormed (entry := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element, position := .fresh s.issuing (s.issueNext + 1), occurrence := owner }) formed {
       unissued := entered_unissued parent element formed.issuer.next, scopeGrows := grows, entered, table,
       issuer := fun fresh => fresh.issue_issue rfl rfl rfl rfl, occurrenceOrdinals := rfl, scopeMap := rfl,
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
       slotsFrom := fun _ _ held => entered_slots held,
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
-      instanceId := rfl, slots := .same rfl } busy formed.tokensIn formed.holders
+      instanceId := rfl, slots := .same rfl } busy formed.tokensIn owners formed.holders
     stands (ScopeOccurrenceId.parent?_child _ _ _) ownerBegun fun _ none => nomatch none
 
 /-- A well-formed state has an issue history: its root's key was issued. -/
@@ -427,7 +429,8 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
       (by simp [enterCalled_eq _ _ _ _ _]))
     (by rw [enterCalled_eq _ _ _ _ _]; exact getElem?_insert_insert_first _ _ _ _ _)
   have busy := enterCalled_busy formed.busy formed.distinct.scopesKeyed called call variables definition
-  rw [enterCalled_eq _ _ _ _ _] at grows entered busy ⊢
+  have owners := enterCalled_owners formed.owners called call variables definition
+  rw [enterCalled_eq _ _ _ _ _] at grows entered busy owners ⊢
   exact Enters.wellFormed (entry := { id := call.scope.child call.element (.fresh s.issuing s.issueNext), element := some call.element, position := .fresh s.issuing (s.issueNext + 1), occurrence := some call.id, calledInstance := some ((s.instanceOf call.scope).calledBy (called.publicId call.element) call.activation) }) formed {
       unissued := entered_unissued call.scope call.element formed.issuer.next, scopeGrows := grows, entered,
       table := .insert_insert formed.issuer rfl, issuer := fun fresh => fresh.issue_issue rfl rfl rfl rfl,
@@ -435,7 +438,7 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
       slotsFrom := fun _ _ held => entered_slots held, occurrenceOrdinals := rfl,
       scopeMap := rfl,
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
-      instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside⟩ } busy formed.tokensIn formed.holders stands
+      instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside⟩ } busy formed.tokensIn owners formed.holders stands
     (ScopeOccurrenceId.parent?_child _ _ _) (fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩)
     fun name same => by
       obtain rfl := Option.some.inj same
@@ -685,6 +688,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := busy
   tokensIn := formed.tokensIn
+  owners := formed.owners
   holders := formed.holders }
   case claimed =>
     exact ⟨(fun item member attached reserved other inside same => formed.claimed.attached item

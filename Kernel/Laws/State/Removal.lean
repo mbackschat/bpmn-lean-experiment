@@ -155,6 +155,7 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
       itemOrdinals := s.itemOrdinals.filter fun id _ => !(s.clearedOccurrences le scope keep).any (·.id == id)
       occurrenceMap := s.occurrenceMap.filter fun key _ => !(s.clearedOccurrences le scope keep).any (·.id == key)
       scopeMap := s.scopeMap.filter fun key _ => !State.below scope.segments key.segments
+      owners := (s.scopesBelow scope).foldl (fun index entry => ownersDrop index entry.id entry.occurrence) s.owners
       scopeOrdinals := s.scopeOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
       occurrenceOrdinals :=
         s.occurrenceOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
@@ -206,6 +207,7 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
       occurrenceMap := s.occurrenceMap.filter fun _ occurrence =>
         !(s.subtree le scope).contains occurrence.scope || keep.contains occurrence.id
       scopeMap := s.scopeMap.filter fun key _ => !State.below scope.segments key.segments
+      owners := (s.scopesBelow scope).foldl (fun index entry => ownersDrop index entry.id entry.occurrence) s.owners
       scopeOrdinals := s.scopeOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
       occurrenceOrdinals :=
         s.occurrenceOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
@@ -484,6 +486,7 @@ theorem leaveScope_indexed (s : State) (scope : ScopeOccurrenceId) :
 theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
     s.leaveScope le scope = { s.clearInside le scope with
       scopeMap := (s.clearInside le scope).scopeMap.erase scope
+      owners := ownersDrop (s.clearInside le scope).owners scope (ownerIn (s.clearInside le scope).scopeMap scope)
       scopeOrdinals := (s.clearInside le scope).scopeOrdinals.filter fun slot _ => slot.parent != scope
       occurrenceOrdinals := (s.clearInside le scope).occurrenceOrdinals.filter fun slot _ => slot.parent != scope
       variables := (s.clearInside le scope).variables.erase scope
@@ -496,7 +499,7 @@ theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
       idled := idleReport (s.clearInside le scope).idled (s.clearInside le scope).issuing
         (((s.clearInside le scope).scopeMap[scope]?).toList.filterMap (·.parent)) } ∧
     (s.leaveScope le scope).instanceId = s.instanceId := by
-  simp [State.leaveScope, State.clearInside, State.recordCancelled, eraseCounters_eq]
+  simp [State.leaveScope, State.clearInside, State.recordCancelled, eraseCounters_eq, ownerIn]
 
 /-- Leaving keeps the scope occurrences keyed. -/
 theorem leaveScope_keyed {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
@@ -803,7 +806,7 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
       (by rw [withoutRecord_eq]) scope []
     simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, keyOf, cleared, items, foldl_eraseCounters,
       eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter]
-    simp only [withoutRecord_eq, filter_erase_comm]
+    simp only [withoutRecord_eq, filter_erase_comm, scopesBelow_def]
   exact (show _ = { { (State.withoutRecord s id).leaveScope le scope with busyCount := ∅, idled := ∅ } with
       busyCount := ((State.withoutRecord s id).leaveScope le scope).busyCount
       idled := ((State.withoutRecord s id).leaveScope le scope).idled } from rfl).trans (by rw [stripped, busy, reported])

@@ -46,10 +46,10 @@ def disarm (state : State) (host : OccurrenceId) : State :=
 /-- Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
 ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
 names; its queued tokens are read off the token index (`tokensTake`), never by a pass over the queue, its nested
-scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21), and the occurrences and items it
-removes are read as key ranges (`clearedOccurrences`, `clearedItems`) and cut by key, with their variable sets,
-ordinal counters and item counters, never by a pass over the map. Each begun occurrence is journalled cancelled in the
-order `clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features afterwards. -/
+scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21) and dropped from under their
+owners, and the occurrences and items it removes are read as key ranges (`clearedOccurrences`, `clearedItems`) and cut
+by key, with their variable sets, ordinal counters and item counters, never by a pass over the map. Each begun
+occurrence is journalled cancelled in the order `clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features afterwards. -/
 def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (keep : List OccurrenceId := []) :
     State :=
   let inside := state.subtree le scope
@@ -72,6 +72,8 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       itemOrdinals := removed.foldl (fun ordinals occurrence => ordinals.erase occurrence.id) journalled.itemOrdinals
       occurrenceMap := removed.foldl (fun occurrences occurrence => occurrences.erase occurrence.id) journalled.occurrenceMap
       scopeMap := eraseRange journalled.scopeMap scope fun key => below scope.segments key.segments
+      owners := (state.scopesBelow scope).foldl (fun index entry => ownersDrop index entry.id entry.occurrence)
+        journalled.owners
       scopeOrdinals := nested.foldl eraseCounters journalled.scopeOrdinals
       occurrenceOrdinals := nested.foldl eraseCounters journalled.occurrenceOrdinals
       variables := nested.foldl (·.erase ·) journalled.variables
@@ -88,6 +90,7 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
   let cleared := state.clearInside le scope
   { cleared with
       scopeMap := cleared.scopeMap.erase scope
+      owners := ownersDrop cleared.owners scope ((cleared.scopeMap[scope]?).bind (·.occurrence))
       busyCount := busyUnmark cleared.busyCount ((cleared.scopeMap[scope]?).toList.filterMap (·.parent))
       idled := idleReport cleared.idled cleared.issuing ((cleared.scopeMap[scope]?).toList.filterMap (·.parent))
       scopeOrdinals := eraseCounters cleared.scopeOrdinals scope

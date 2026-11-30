@@ -116,6 +116,8 @@ public import Kernel.Laws.State.KeyOrder
 public import Kernel.Laws.State.Keyed
 public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Occurrence
+public import Kernel.Laws.State.Owners
+public import Kernel.Laws.State.OwnersKept
 public import Kernel.Laws.State.Range
 public import Kernel.Laws.State.RangeScopes
 public import Kernel.Laws.State.Removal

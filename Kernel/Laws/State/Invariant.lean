@@ -7,6 +7,7 @@ public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.TokenIndex
+public import Kernel.Laws.State.Owners
 
 /-! # Laws of the kernel state: the invariant
 
@@ -649,6 +650,9 @@ def BusyCounted (s : State) : Prop := ∀ scope, s.busyCount.getD scope 0 = s.bu
 /-- `State.tokensIn` indexes `State.queuedTokens` (`TokensIndexedBy`). -/
 abbrev TokensIndexed (s : State) : Prop := TokensIndexedBy s.tokensIn s.queuedTokens
 
+/-- `State.owners` indexes the owners of `State.scopeMap` (`OwnersIndexedBy`). -/
+abbrev OwnersIndexed (s : State) : Prop := OwnersIndexedBy s.owners s.scopeMap
+
 /-- `State.idle` reads the index as the content it summarizes (DC29): where the index counts the busy list, idleness is
 the absence from it. -/
 theorem idle_busyScopes {s : State} (counted : BusyCounted s) (scope : ScopeOccurrenceId) :
@@ -684,6 +688,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   issuer : IssuerFresh s
   busy : BusyCounted s
   tokensIn : TokensIndexed s
+  owners : OwnersIndexed s
   holders : HoldersIndexed s.slots.compensation
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
@@ -869,7 +874,8 @@ def sample (kind : OpenKind) : State :=
     activations := [{ processInstance := .named "p", element := ⟨"Sub"⟩, role := .element, count := 1 },
       { processInstance := .named "p", element := ⟨"Inner"⟩, role := .element, count := 1 },
       { processInstance := .named "p", element := ⟨"Outer"⟩, role := .element, count := 1 }]
-    busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2 }
+    busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2
+    owners := ownersOf sampleScopes }
 
 /-- The sample's standing keys are its history. -/
 theorem sample_historic (kind : OpenKind) : Historic (sample kind) :=
