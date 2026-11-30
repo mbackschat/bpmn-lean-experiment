@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { budgetSeconds, buildFindings, buildHost, inflateLayer, moduleTimes, worstModule } from "./kernel-build-budget.ts";
+import { budgetSeconds, buildFindings, buildHost, childCpuTicks, inflateLayer, moduleTimes, stealTicks, worstModule } from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
 import { loadTree, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
 import {
@@ -508,6 +508,16 @@ test("the measured lane names the CPU it timed on, so a hosted bound breach can 
   assert.ok(host.cpuModel.length > 0);
   assert.ok(Number.isInteger(host.nproc) && host.nproc > 0 && host.nproc <= host.cpus);
   assert.equal(host.loadAverage.length, 3);
+});
+
+test("the measured lane reads its builds' CPU time and the host's steal time, so a slow timing names its cause", () => {
+  // `/proc/self/stat` counts from its command name, which may hold spaces and parentheses: the waited-for children's
+  // cutime and cstime are fields 16 and 17; `/proc/stat`'s `cpu` line holds steal eighth.
+  const stat = "4242 (node (x) y) S 1 2 3 4 5 6 7 8 9 10 11 12 3000 500 7 8 9";
+  assert.equal(childCpuTicks(stat), 3500);
+  assert.equal(stealTicks("cpu  10 20 30 40 50 60 70 1234 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\n"), 1234);
+  assert.equal(childCpuTicks("garbage"), null);
+  assert.equal(stealTicks("intr 1 2 3\n"), null);
 });
 
 test("the growth probe copies each module under renamed namespaces and picks the largest module to edit", () => {

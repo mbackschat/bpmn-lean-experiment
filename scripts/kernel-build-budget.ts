@@ -51,13 +51,47 @@ export function buildFindings(label: string, seconds: number, limit: number, mod
   return findings;
 }
 
-type Lean = (args: readonly string[]) => { status: number; output: string; seconds: number };
+/**
+ * The CPU time, in clock ticks, of this process's waited-for children (`cutime` and `cstime`, fields 16 and 17 of
+ * `/proc/self/stat`, counted from the command name, which may hold spaces and parentheses); `null` when unreadable.
+ */
+export function childCpuTicks(stat: string): number | null {
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  const [user, system] = [Number(fields[13]), Number(fields[14])];
+  return stat.includes(")") && Number.isFinite(user) && Number.isFinite(system) ? user + system : null;
+}
+
+/** The host's steal time, in clock ticks: the eighth value of `/proc/stat`'s `cpu` line; `null` when absent. */
+export function stealTicks(stat: string): number | null {
+  const line = stat.split("\n").find((candidate) => candidate.startsWith("cpu "));
+  const steal = Number(line?.trim().split(/\s+/u)[8]);
+  return Number.isFinite(steal) ? steal : null;
+}
+
+/** Linux reports `/proc` times in USER_HZ, 100 per second on every architecture the hosted lane runs. */
+const ticksPerSecond = 100;
+
+function procTicks(): { cpu: number | null; steal: number | null } {
+  const read = (file: string): string => { try { return readFileSync(file, "utf8"); } catch { return ""; } };
+  return { cpu: childCpuTicks(read("/proc/self/stat")), steal: stealTicks(read("/proc/stat")) };
+}
+
+/**
+ * A Lean command's wall time, and on Linux its CPU time and the host's steal time over it: identical code built in
+ * 162.5-179.7 s on one hosted CPU model (2026-11-30), so each timing says whether its build or its host took the time.
+ */
+type Lean = (args: readonly string[]) => { status: number; output: string; seconds: number; cpuSeconds: number | null; stealSeconds: number | null };
 
 function leanIn(directory: string): Lean {
   return (args) => {
-    const started = performance.now();
+    const [started, before] = [performance.now(), procTicks()];
     const result = spawnSync("./scripts/lake.sh", [...args], { cwd: directory, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-    return { status: result.status ?? 1, output: `${result.stdout}${result.stderr}`, seconds: (performance.now() - started) / 1000 };
+    const after = procTicks();
+    const delta = (from: number | null, to: number | null): number | null => from === null || to === null ? null : (to - from) / ticksPerSecond;
+    return {
+      status: result.status ?? 1, output: `${result.stdout}${result.stderr}`, seconds: (performance.now() - started) / 1000,
+      cpuSeconds: delta(before.cpu, after.cpu), stealSeconds: delta(before.steal, after.steal),
+    };
   };
 }
 
@@ -113,7 +147,8 @@ function measureEdits(lean: Lean, directory: string, label: string): string[] {
 
 function cleanBuild(lean: Lean, label: string, bound: number): string[] {
   const build = lean(kernelTargets);
-  console.log(`${label} clean build: ${build.seconds.toFixed(1)} s, ${moduleTimes(build.output).length} modules`);
+  const host = build.cpuSeconds === null ? "" : `, CPU ${build.cpuSeconds.toFixed(1)} s, host steal ${build.stealSeconds?.toFixed(1) ?? "unknown"} s`;
+  console.log(`${label} clean build: ${build.seconds.toFixed(1)} s, ${moduleTimes(build.output).length} modules${host}`);
   if (build.status !== 0) return [`G15 ${label}: clean build failed\n${build.output}`];
   return buildFindings(`${label} clean build`, build.seconds, bound, moduleTimes(build.output));
 }
