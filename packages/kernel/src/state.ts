@@ -16,37 +16,28 @@ import {
   VariableEvent, assertNever, definitionRefEquals, programChildren, programItemScope, programProcessChildren,
   type Element, type ElementId, type FlowId, type Program,
 } from "./il/types.js";
-import {
+import { type Binding, type OpenKind } from "./state/wait.js";
+export {
   type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type MessageChannel,
   messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
   type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
   type TimerRecurrence, type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, type JobSubject, JobSubjectTag,
 } from "./state/wait.js";
+import { type BroadcastIntent, type DeliveryInput, noStartTrigger, type SignalFiring, type StartTrigger } from "./state/input.js";
 export {
-  type Binding, type ConditionalWaitDetail, type EffectDetail, type IncidentDetail, InputTag, type MessageChannel,
-  messageChannelEquals, type MessageWaitDetail, type OpenKind, OpenKindTag, openKindView, optionalChannelEquals,
-  type SendDescriptor, type SignalAddress, SignalAddressTag, signalAddressMatches, type SignalWaitDetail, type TimerDetail,
-  type TimerRecurrence, type UserTaskDetail, type WaitView, type IncidentSubject, IncidentSubjectTag, type JobDetail, type JobSubject, JobSubjectTag,
-};
-import {
   type BroadcastIntent, type CommandAction, CommandActionTag, type CommandInput, type ConditionChoice, type CorrelationMatch, type CriterionTarget,
   CriterionTargetTag, type DeliveryInput, type DeliveryTrigger, DeliveryTriggerTag, type EffectInput,
   type EffectOutcome, EffectOutcomeTag, type EvalContext, type Input, noStartTrigger, type OccurrenceRef, nameRef,
   type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput,
 } from "./state/input.js";
-export {
-  type BroadcastIntent, type CommandAction, CommandActionTag, type CommandInput, type ConditionChoice, type CorrelationMatch, type CriterionTarget,
-  CriterionTargetTag, type DeliveryInput, type DeliveryTrigger, DeliveryTriggerTag, type EffectInput,
-  type EffectOutcome, EffectOutcomeTag, type EvalContext, type Input, noStartTrigger, type OccurrenceRef, nameRef,
-  type SignalFiring, SignalReach, type StartInput, type StartTrigger, StartTriggerTag, type TimerInput, type CancelInstanceInput,
-};
 import {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropScopes, compensationsGet, compensationsHeld,
   compensationsHolder, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
   featureSlotsClear, holdersOf, featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, putRun, insertVariable, insertVariableIfNew, ResumeTag,
-  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
+  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
@@ -62,7 +53,8 @@ export {
   featureSlotsClear, holdersOf, featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, iterationHolds, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, putRun, insertVariable, insertVariableIfNew, ResumeTag,
-  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
+  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf,
 };
 
 import {
@@ -72,26 +64,24 @@ import {
 } from "./state/key.js";
 import {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
-  scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf,
+  scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
+  type OrderedMap, orderedAny, orderedEntries, orderedErase, orderedGet, orderedInsert, orderedInsertIfNew, orderedPut, orderedSize,
+  orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, orderedGetD, orderedMapValues, orderedModify,
 } from "./state/occurrence.js";
 export {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
-  scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf,
+  scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
 };
 import { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensAdd, tokensReplaced, tokensTake } from "./state/busy.js";
 export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensReplaced, tokensTake };
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
-  compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, ItemRole, itemsInOrder, type OpenItem, type OpenItems, sameItemKey,
+  compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
 } from "./state/items.js";
 export {
-  compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, ItemRole, itemsInOrder, type OpenItem, type OpenItems, sameItemKey,
+  compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
 };
-import {
-  keyedGet, type OrderedMap, orderedAny, orderedEntries, orderedErase, orderedGet, orderedInsert, orderedInsertIfNew, orderedPut, orderedSize,
-  orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, type TreeMap, treeMapGetD, treeMapInsert,
-} from "./state/map.js";
-export { keyedGet, orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, type TreeMap, treeMapGetD, treeMapInsert };
+export { orderedFilter, orderedFind, orderedGetD, orderedMapValues, orderedModify, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey };
 // The closure's unit keys and keyed maps reach the step through this hub, as `Kernel.State` re-exports them (guard 15).
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
@@ -106,7 +96,7 @@ export {
 } from "./state/issue.js";
 export {
   type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedPut, orderedSize, orderedTake,
-} from "./state/map.js";
+} from "./state/occurrence.js";
 import {
   committed, type Failure, failed, failedWith, FailureTag, type RecordedFailure, recorded, type Result, SemanticCause, semanticFailure,
 } from "./state/failure.js";
@@ -305,16 +295,16 @@ export interface State {
   readonly queuedTokens: OrderedMap<UnitKey, Token>;
   /**
    * Each scope occurrence's own variables, keyed by (scope occurrence, name) (DC25, DC21): content, with no order of
-   * entry, each set written as its list view in name order (`Variables`).
+   * entry, each set keyed by name (`Variables`).
    */
-  readonly variables: TreeMap<ScopeOccurrenceId, Variables>;
+  readonly variables: OrderedMap<ScopeOccurrenceId, Variables>;
   readonly openItems: OpenItems;
   /** The next item ordinal of each occurrence that opened an item, advanced at commit (DC12), pruned with it. */
-  readonly itemOrdinals: TreeMap<OccurrenceId, number>;
+  readonly itemOrdinals: OrderedMap<OccurrenceId, number>;
   /** The next ordinal of each element in each scope occurrence that entered one, advanced at commit, pruned with it. */
-  readonly scopeOrdinals: TreeMap<ScopeSlot, number>;
+  readonly scopeOrdinals: OrderedMap<ScopeSlot, number>;
   /** The next ordinal of each element in each scope occurrence that issued an occurrence of it, likewise. */
-  readonly occurrenceOrdinals: TreeMap<ScopeSlot, number>;
+  readonly occurrenceOrdinals: OrderedMap<ScopeSlot, number>;
   /**
    * The running micro-step's unit, whose issues are its fresh issues, and the index of its next issue (DC12): set when a
    * micro-step begins (`microStep`; `reoffer` for an offer it computes first) and reset when it concludes. Between
@@ -425,15 +415,15 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
   return {
     instanceId,
     status: InstanceStatus.Running,
-    scopes: [{ id: root, element: null, position: 0, occurrence: null, calledInstance: null }],
+    scopes: insertScope(null, { id: root, element: null, position: 0, occurrence: null, calledInstance: null }),
     occurrences: null,
     batchTokens: [],
     queuedTokens: null,
-    variables: [[root, variablesOfBindings(variables)]],
-    openItems: [],
-    itemOrdinals: [],
-    scopeOrdinals: [],
-    occurrenceOrdinals: [],
+    variables: orderedInsert(null, root, variablesOfBindings(variables), compareScopeOccurrenceId),
+    openItems: null,
+    itemOrdinals: null,
+    scopeOrdinals: null,
+    occurrenceOrdinals: null,
     issuing: null,
     issueNext: 0,
     issued: null,
@@ -449,9 +439,9 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     outboxes: null,
     slots: {
       parked: null,
-      held: [],
-      multiInstances: [],
-      compensation: { retained: [], runs: [], holders: null },
+      held: null,
+      multiInstances: null,
+      compensation: { retained: [], runs: null, holders: null },
       instances: [{ root, businessKey, definition: null }],
     },
     failure: null,
@@ -540,7 +530,7 @@ export function queueBatch(state: State, unit: UnitKey, grouped: (index: number)
 
 /** Lean's `State.scopeOf?`: the standing scope occurrence keyed `id`, by one lookup in the map (DC21). */
 export function scopeOf(state: State, id: ScopeOccurrenceId): ScopeOccurrence | null {
-  return keyedGet(state.scopes, id, (scope) => scope.id, compareScopeOccurrenceId);
+  return orderedGet(state.scopes, id, compareScopeOccurrenceId) ?? null;
 }
 
 /** Whether `scope` is the root of a called process instance, which hides its caller's variables. */
@@ -553,7 +543,7 @@ export function calledRoot(state: State, scope: ScopeOccurrenceId): boolean {
  * instance's root belongs to the callee and is never the host's own.
  */
 export function localScope(state: State, host: OccurrenceId): ScopeOccurrenceId | null {
-  return state.scopes.find((entry) => entry.occurrence === host && entry.calledInstance === null)?.id ?? null;
+  return orderedFind(state.scopes, (entry) => entry.occurrence === host && entry.calledInstance === null)?.id ?? null;
 }
 
 /**
@@ -589,9 +579,9 @@ export function instanceRoot(state: State, scope: ScopeOccurrenceId): ScopeOccur
 function busyEntries(state: State): ScopeOccurrenceId[] {
   return [
     ...allTokens(state).map((token) => token.scope),
-    ...state.openItems.flatMap(openItemBusy),
+    ...itemList(state.openItems).flatMap(openItemBusy),
     ...occurrenceList(state.occurrences).flatMap(occurrenceBusy),
-    ...state.scopes.flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
+    ...scopeList(state.scopes).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
     ...featureSlotsKeptAlive(state.slots),
   ];
 }
@@ -609,8 +599,8 @@ export function idle(state: State, scope: ScopeOccurrenceId): boolean {
  * `Step.closureWorkBound` sums it over a closure's micro-steps.
  */
 export function entryCount(state: State): number {
-  return state.batchTokens.length + orderedSize(state.queuedTokens) + orderedSize(state.occurrences) + state.openItems.length +
-    state.scopes.length + state.batchSignals.length + orderedSize(state.queuedSignals);
+  return state.batchTokens.length + orderedSize(state.queuedTokens) + orderedSize(state.occurrences) + orderedSize(state.openItems) +
+    orderedSize(state.scopes) + state.batchSignals.length + orderedSize(state.queuedSignals);
 }
 
 /** The name of the process instance of `scope`. */
@@ -697,7 +687,7 @@ export function beginOccurrence(
   let occurrence: Occurrence;
   if (reserved !== null && occurrenceIdParts(reserved.id).scope === request.scope) { occurrence = reserved; } else if (reserved !== null) {
     const occurrences = orderedFilter(state.occurrences, (other) => other.id !== reserved.id);
-    const itemOrdinals = state.itemOrdinals.filter(([owner]) => owner !== reserved.id);
+    const itemOrdinals = orderedErase(state.itemOrdinals, reserved.id, compareOccurrenceId);
     const unmarked = orderedSelect(state.occurrences, (other) => other.id === reserved.id).flatMap(occurrenceBusy);
     const indexes = { busyCount: busyUnmark(state.busyCount, unmarked), idled: idleReport(state.idled, issuerUnit(state), unmarked) };
     const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, ...indexes }, request.scope, reserved.element);
@@ -750,7 +740,8 @@ export function issueItem(state: State, occurrence: OccurrenceId, role: ItemRole
 
 /** Add `item` under its own key, replacing an item with that key. */
 export function putItem(state: State, item: OpenItem): State {
-  const replaced = state.openItems.filter((other) => sameItemKey(other.id, item.id)).flatMap(openItemBusy);
+  const held = itemAt(state.openItems, item.id);
+  const replaced = held === undefined ? [] : openItemBusy(held);
   const idled = idleReport(state.idled, issuerUnit(state), replaced);
   return { ...state, openItems: insertItem(state.openItems, item), busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled };
 }
@@ -784,16 +775,17 @@ export function openSubscription(
 }
 
 export function closeItem(state: State, id: ItemKey): State {
-  const closed = state.openItems.filter((item) => sameItemKey(item.id, id)).flatMap(openItemBusy);
+  const open = itemAt(state.openItems, id);
+  const closed = open === undefined ? [] : openItemBusy(open);
   const idled = idleReport(state.idled, issuerUnit(state), closed);
-  return { ...state, openItems: state.openItems.filter((item) => !sameItemKey(item.id, id)), busyCount: busyUnmark(state.busyCount, closed), idled };
+  return { ...state, openItems: orderedErase(state.openItems, id, compareItemKey), busyCount: busyUnmark(state.busyCount, closed), idled };
 }
 
 /** Remove the items waiting for the occurrence `id`. */
 export function closeOwnItems(state: State, id: OccurrenceId): State {
-  const kept: OpenItem[] = [], closed: ScopeOccurrenceId[] = []; // one pass, so the index costs no second scan
-  for (const item of state.openItems) if (item.id.occurrence === id) closed.push(...openItemBusy(item)); else kept.push(item);
-  return { ...state, openItems: kept, busyCount: busyUnmark(state.busyCount, closed), idled: idleReport(state.idled, issuerUnit(state), closed) };
+  const closed = orderedSelect(state.openItems, (item) => item.id.occurrence === id).flatMap(openItemBusy);
+  const openItems = orderedFilter(state.openItems, (item) => item.id.occurrence !== id);
+  return { ...state, openItems, busyCount: busyUnmark(state.busyCount, closed), idled: idleReport(state.idled, issuerUnit(state), closed) };
 }
 
 /**
@@ -815,7 +807,7 @@ export function enterScope(
     {
       ...positioned,
       scopes: insertScope(state.scopes, { id, element, position, occurrence, calledInstance: null }),
-      variables: treeMapInsert(state.variables, id, variablesOfBindings(locals), compareScopeOccurrenceId),
+      variables: orderedInsert(state.variables, id, variablesOfBindings(locals), compareScopeOccurrenceId),
       busyCount: busyUnmark(busyMark(state.busyCount, [parent]), unmarked),
       idled: idleReport(state.idled, issuerUnit(state), [id, ...unmarked]),
     },
@@ -839,8 +831,13 @@ export function childrenOf(state: State, program: Program, scope: ScopeOccurrenc
 }
 
 /** Lean's `State.ownVariables`: the variables `scope` itself holds, in name order, none when it holds none. */
-export function ownVariables(state: State, scope: ScopeOccurrenceId): Variables {
-  return treeMapGetD(state.variables, scope, compareScopeOccurrenceId, []);
+export function ownVariables(state: State, scope: ScopeOccurrenceId): readonly Binding[] {
+  return variableList(ownVariableSet(state, scope));
+}
+
+/** Lean's `state.variables.getD scope ∅`: the variable set `scope` itself holds, empty when it holds none. */
+export function ownVariableSet(state: State, scope: ScopeOccurrenceId): Variables {
+  return orderedGetD(state.variables, scope, compareScopeOccurrenceId, null);
 }
 
 /**

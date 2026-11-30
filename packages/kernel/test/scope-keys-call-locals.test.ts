@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, rootScope, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 
 import {
   activity, append, base, callWork, definitionRef, end, flow, literalValue, mapping, start, task, userWork, withFlows, wired,
@@ -29,16 +29,16 @@ test("a Call's locals and its called root, entered under one parent for one elem
   assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
   const outcome = step(decoded.value, null, stimulus.value[1]);
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  const entered = outcome.value.scopes.filter((scope) => scope.element === "T");
+  const entered = valuesOf(outcome.value.scopes).filter((scope) => scope.element === "T");
   assert.equal(entered.length, 2);
   const [locals, root] = entered;
   assert.ok(locals !== undefined && root !== undefined);
   assert.equal(locals.calledInstance, null);
   assert.notEqual(root.calledInstance, null);
   assert.notEqual(locals.id, root.id);
-  assert.ok(outcome.value.variables.some(([scope, entries]) => scope === locals.id && entries.some(([name]) => name === "P")));
-  const keys = outcome.value.scopes.map((scope) => scope.id);
+  assert.ok(variablesOf(outcome.value.variables).some(([scope, entries]) => scope === locals.id && entries.some(([name]) => name === "P")));
+  const keys = valuesOf(outcome.value.scopes).map((scope) => scope.id);
   assert.equal(new Set(keys).size, keys.length);
   assert.ok(keys.includes(rootScope));
-  assert.deepEqual(outcome.value.openItems.map((item) => item.element), ["CW"]);
+  assert.deepEqual(valuesOf(outcome.value.openItems).map((item) => item.element), ["CW"]);
 });

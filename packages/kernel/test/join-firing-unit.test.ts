@@ -14,8 +14,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, occurrencesOf, step, stimulusFromJson } from "./lean-paired.ts";
-import type { Parked, Program, State } from "@bpmn-lean/kernel";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
   activity, base, end, eventSubProcess, flow, gateway, model, scope, signal, signalThrow, start, throwing, userWork, wired,
@@ -59,14 +59,9 @@ function joinTransitions(state: State): readonly string[] {
   });
 }
 
-/** The arrivals of a parked map in key order, walked off its tree, since a test reaches the kernel only through `lean-paired.ts`. */
-function arrivals(map: State["slots"]["parked"]): readonly Parked[] {
-  return map === null ? [] : [...arrivals(map.left), map.value, ...arrivals(map.right)];
-}
-
 /** The activations of the occurrences parked at `J`. */
 function parkedAtJ(state: State): readonly number[] {
-  return arrivals(state.slots.parked).map((waiting) => occurrencesOf(state).find((occurrence) => occurrence.id === waiting.occurrence))
+  return valuesOf(state.slots.parked).map((waiting) => valuesOf(state.occurrences).find((occurrence) => occurrence.id === waiting.occurrence))
     .map((occurrence) => typeof occurrence?.activation === "number" ? occurrence.activation : 0);
 }
 

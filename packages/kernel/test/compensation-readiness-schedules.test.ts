@@ -12,6 +12,7 @@ import { test } from "node:test";
 
 import { base, end, flow, gateway, loop, refusalOf, scope, start, variable, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { valuesOf } from "./lean-paired.ts";
 import { chain, compensateAll, complete, committedState, driveFrom, handlerScope, handlerTask, parts, userTask } from "./compensation-support.ts";
 import type { Outcome, State } from "@bpmn-lean/kernel";
 
@@ -45,7 +46,7 @@ function inPositionOrder(outcome: Outcome, handlers: string[]): string[] {
     assert.equal(typeof position, "number", "a committed position");
     return position as number;
   };
-  const items = committedState(outcome).openItems.filter((item) => handlers.includes(item.element));
+  const items = valuesOf(committedState(outcome).openItems).filter((item) => handlers.includes(item.element));
   assert.equal(items.length, handlers.length, "every handler waits");
   return items.sort((left, right) => ordinal(left.position) - ordinal(right.position)).map((item) => item.element);
 }
@@ -117,7 +118,7 @@ const r3Commands = ["X1", "V", "Y", "Z"].map((id) => complete(id));
 
 test("R3: a handler waiting for one other begins in that one's completion, whichever of the join's completes last", () => {
   const position = (outcome: Outcome, element: string): unknown =>
-    committedState(outcome).openItems.find((item) => item.element === element)?.position;
+    valuesOf(committedState(outcome).openItems).find((item) => item.element === element)?.position;
   const [first, second] = [["Y", "Z"], ["Z", "Y"]].map((order) => driveFrom(r3(order), [], ...r3Commands)) as [Outcome, Outcome];
   assert.equal(readinessUnits(first), 1);
   assert.equal(readinessUnits(second), 1);

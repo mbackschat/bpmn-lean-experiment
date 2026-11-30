@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, hostView, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, hostView, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Program } from "@bpmn-lean/kernel";
 
 import {
@@ -51,7 +51,7 @@ test("under orderInvariant the open waits of one closure publish in the breadth 
   const started = step(program, null, input.value[1]);
   assert.ok(started.ok, JSON.stringify(started));
   assert.deepEqual(hostView(program, started.value).openWaits.map((wait) => wait.id.element), ["W", "C1", "C2"]);
-  assert.deepEqual(started.value.openItems.map((item) => item.position).sort((left, right) => Number(left) - Number(right)),
+  assert.deepEqual(valuesOf(started.value.openItems).map((item) => item.position).sort((left, right) => Number(left) - Number(right)),
     [6, 8, 10]);
   assert.equal(started.value.nextOrder, 11);
 });

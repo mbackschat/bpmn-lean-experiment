@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { activity, boundary, end, errorTrigger, eventSubProcess, flow, scope, serviceWork, start } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { chain, compensateAll, complete, drive, handlerTask, instance, parts, userTask, waiting } from "./compensation-support.ts";
+import { valuesOf } from "./lean-paired.ts";
 
 const options: Json = { compensationHandlerFailure: "propagatesFromHandler" };
 const undo = errorTrigger({ code: "UNDO" });
@@ -67,6 +68,6 @@ for (const [form, program] of cases) {
     assert.deepEqual(waiting(drive(program, ...ran, failed)), ["Caught"]);
     const finished = drive(program, ...ran, failed, complete("Caught"));
     assert.ok(finished.ok && finished.value.status === "completed", JSON.stringify(finished));
-    assert.deepEqual(finished.value.slots.compensation.runs, []);
+    assert.deepEqual(valuesOf(finished.value.slots.compensation.runs), []);
   });
 }

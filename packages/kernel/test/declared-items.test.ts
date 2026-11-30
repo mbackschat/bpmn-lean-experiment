@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { decodeProgram, rootScope, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, variablesOf, rootScope, step, stimulusFromJson } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 type Json = Record<string, unknown>;
@@ -74,7 +74,7 @@ function complete(json: Json): unknown {
     if (!outcome.ok) return outcome.failure;
     state = outcome.value;
   }
-  return state?.variables;
+  return state === null ? undefined : variablesOf(state.variables);
 }
 
 test("a write to a declared process item lands at the instance root", () => {

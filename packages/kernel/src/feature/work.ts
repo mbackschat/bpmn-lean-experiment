@@ -86,7 +86,7 @@ import {
   type UserTaskDetail,
   SemanticCause,
   semanticFailure,
-  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables,
+  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList,
 } from "../state.js";
 import {
   ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, deliveryTriggerChannel, evalContext, hold,
@@ -108,7 +108,7 @@ export const scriptProtocol = "urn:bpmn-lean:effect-protocol:script-v1";
  * cannot know which names a script reads, so it commits them all when the effect opens.
  */
 export function scriptSnapshot(program: Program, state: State, scope: ScopeOccurrenceId): readonly Binding[] {
-  return visible(state, program, scope).reduce<Variables>((kept, [name, value]) => insertVariableIfNew(kept, name, value), []);
+  return variableList(visible(state, program, scope).reduce<Variables>((kept, [name, value]) => insertVariableIfNew(kept, name, value), null));
 }
 
 /** Open `kind` for the Activity and arm its boundaries on the occurrence. */

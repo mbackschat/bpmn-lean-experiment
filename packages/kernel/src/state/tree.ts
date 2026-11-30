@@ -4,7 +4,7 @@
  * membership readers ask; `subtree` the same scope occurrences in the order a clearing journals them, by their order
  * positions (DC25). Part of the State layer, above `state.ts`; `hooks.ts` re-exports it to the features.
  */
-import { type Issue, root, type ScopeOccurrenceId, scopeOf, scopeParent, type State } from "../state.js";
+import { type Issue, orderedSelect, root, type ScopeOccurrenceId, scopeOf, scopeParent, type State } from "../state.js";
 
 /** Whether the key `inner` lies strictly below the key `outer`: `outer` is a proper tail of it. */
 export function below(outer: ScopeOccurrenceId, inner: ScopeOccurrenceId): boolean {
@@ -17,7 +17,7 @@ export function below(outer: ScopeOccurrenceId, inner: ScopeOccurrenceId): boole
  * that only ask whether a scope occurrence lies inside read this.
  */
 export function inside(state: State, scope: ScopeOccurrenceId): readonly ScopeOccurrenceId[] {
-  return [scope, ...state.scopes.filter((entry) => below(scope, entry.id)).map((entry) => entry.id)];
+  return [scope, ...orderedSelect(state.scopes, (entry) => below(scope, entry.id)).map((entry) => entry.id)];
 }
 
 /**
@@ -53,7 +53,7 @@ function ranksNotAfter(le: (left: Issue, right: Issue) => boolean, left: readonl
  * clearing reads this order (`clearInside`). Lean's `mergeSort` is stable, as `Array.prototype.sort` is.
  */
 export function subtree(state: State, le: (left: Issue, right: Issue) => boolean, scope: ScopeOccurrenceId): readonly ScopeOccurrenceId[] {
-  const nested = state.scopes.filter((entry) => below(scope, entry.id))
+  const nested = orderedSelect(state.scopes, (entry) => below(scope, entry.id))
     .map((entry) => [ranks(state, scope, entry.id), entry.id] as const);
   const notAfter = (a: readonly Issue[], b: readonly Issue[]): boolean =>
     a.length < b.length || (a.length === b.length && ranksNotAfter(le, a, b));

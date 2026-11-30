@@ -4,10 +4,10 @@
  * the State layer, above `state.ts`; its one caller, `feature/data.ts`, the only writer of variables (guard 17), imports
  * it directly.
  */
-import { type ElementId, type Value, VariableEvent } from "../il/types.js";
+import { compareStrings, type ElementId, type Value, VariableEvent } from "../il/types.js";
 import {
   calledRoot, compareScopeOccurrenceId, insertVariable, type ScopeOccurrenceId, scopeParent, ownVariables, type State, stands,
-  treeMapInsert,
+  orderedErase, orderedHas, orderedInsert, orderedModify, ownVariableSet,
   scopeOf,
 } from "../state.js";
 
@@ -40,12 +40,12 @@ export function owner(state: State, scope: ScopeOccurrenceId, name: string): Sco
 
 /** Set `name` in `target`'s own variables and log the write. */
 export function setVariable(state: State, target: ScopeOccurrenceId, name: string, value: Value): State {
-  const current = ownVariables(state, target);
-  const kind = current.some(([key]) => key === name) ? VariableEvent.Update : VariableEvent.Create;
+  const current = ownVariableSet(state, target);
+  const kind = orderedHas(current, name, compareStrings) ? VariableEvent.Update : VariableEvent.Create;
   return {
     ...state,
     writes: [...state.writes, { scope: target, name, kind }],
-    variables: treeMapInsert(state.variables, target, insertVariable(current, name, value), compareScopeOccurrenceId),
+    variables: orderedInsert(state.variables, target, insertVariable(current, name, value), compareScopeOccurrenceId),
   };
 }
 
@@ -54,9 +54,7 @@ export function removeVariable(state: State, target: ScopeOccurrenceId, name: st
   return {
     ...state,
     writes: [...state.writes, { scope: target, name, kind: VariableEvent.Delete }],
-    // Lean's `TreeMap.modify` of `TreeMap.erase`: a scope that holds no variables stays without an entry, and a filter
-    // keeps the name order.
-    variables: state.variables.map(([scope, entries]) =>
-      scope === target ? [scope, entries.filter(([key]) => key !== name)] as const : [scope, entries] as const),
+    // Lean's `TreeMap.modify` of `TreeMap.erase`: a scope that holds no variables stays without an entry.
+    variables: orderedModify(state.variables, target, compareScopeOccurrenceId, (entries) => orderedErase(entries, name, compareStrings)),
   };
 }

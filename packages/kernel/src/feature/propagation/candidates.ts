@@ -39,6 +39,7 @@ import {
   type State,
   scopeOf,
   stands,
+  orderedAny, orderedSize,
 } from "../../state.js";
 import { type Ctx } from "../../hooks.js";
 
@@ -106,7 +107,7 @@ function passesHandlerAtAnyDepth(raised: Raised): boolean {
 /** The scope occurrence held directly in `visited` that the chain from `start` outward passes through, if any. */
 function heldOnChain(state: State, visited: ScopeOccurrenceId, start: ScopeOccurrenceId): ScopeOccurrence | null {
   let current: ScopeOccurrenceId | null = start;
-  for (let fuel = state.scopes.length + 1; fuel > 0 && current !== null; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
     const occurrence = scopeOf(state, at) ?? undefined;
     if (occurrence === undefined) return null;
@@ -221,7 +222,7 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
 function jumpCandidates(ctx: Ctx, raised: Raised, state: State, occurrence: ScopeOccurrence): Result<readonly Handler[]> {
   const handlers = eventSubProcesses(ctx, state, occurrence);
   const interrupted = handlers.some(([element, , interrupting]) =>
-    interrupting && state.scopes.some((entry) => scopeOccurrenceParent(entry) === occurrence.id && entry.element === element));
+    interrupting && orderedAny(state.scopes, (_, entry) => scopeOccurrenceParent(entry) === occurrence.id && entry.element === element));
   if (interrupted && best(ctx, raised, ([, subscription]) => subscription.trigger, handlers) !== null) {
     return failed(FailureTag.Unsupported, "compensation-raise-in-interrupted-scope"); // dynamic-only: what a running handler raises
   }

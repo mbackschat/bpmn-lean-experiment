@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import { base, catchEvent, channel, criterion, message, replace, variable, wired } from "./admission-refusal-support.ts";
@@ -44,7 +44,7 @@ const deliverKey = (state: State, key: string): Outcome => run(state, {
 test("a key whose variable is unbound refuses the delivery as unsupported", () => {
   const state = started([]);
   assert.deepEqual(deliverKey(state, "o-7"), { ok: false, failure: { tag: "unsupported", code: "correlation-key-unbound" } });
-  assert.ok(state.openItems.some((item) => item.element === "T"));
+  assert.ok(valuesOf(state.openItems).some((item) => item.element === "T"));
 });
 
 test("a key whose variable is unbound refuses a delivery carrying no criteria or more than one", () => {
@@ -72,5 +72,5 @@ test("a bound key fires the catch on an equal value and rejects another", () => 
   assert.deepEqual(deliverKey(state, "o-8"), { ok: false, failure: { tag: "rejected", code: "message-correlation-mismatch" } });
   const fired = deliverKey(state, "o-7");
   assert.ok(fired.ok, JSON.stringify(fired));
-  assert.ok(!fired.value.openItems.some((item) => item.element === "T"));
+  assert.ok(!valuesOf(fired.value.openItems).some((item) => item.element === "T"));
 });

@@ -23,6 +23,7 @@ import {
   type State, ownVariables,
   issueNumber,
   scopeOf, orderedFind,
+  scopeList,
 } from "./state.js";
 
 export function statusName(status: InstanceStatus): string {
@@ -195,7 +196,7 @@ function publishedScope(state: State, scope: ScopeOccurrence, entries: readonly 
  * publishing one identity is, so a failure too reads no storage order (KD7).
  */
 export function publishedScopes(program: Program, state: State): Result<readonly PublishedScope[]> {
-  const names = state.scopes.flatMap((scope): Named[] => {
+  const names = scopeList(state.scopes).flatMap((scope): Named[] => {
     const entries = ownVariables(state, scope.id);
     return entries.length === 0 ? [] : [publishedScope(state, scope, entries)];
   });

@@ -21,7 +21,7 @@ import { beforeEach } from "node:test";
 import * as kernel from "@bpmn-lean/kernel";
 import * as kernelTesting from "@bpmn-lean/kernel/testing";
 import type {
-  Decoded, Input, JsonValue, Occurrence, Outcome, Program, ScopeOccurrenceId, State, TimerFiring,
+  Decoded, Input, JsonValue, Outcome, Program, ScopeOccurrenceId, State, TimerFiring,
 } from "@bpmn-lean/kernel";
 
 export {
@@ -32,17 +32,30 @@ export {
 
 export const rootScope = "" as ScopeOccurrenceId;
 
-/** A state's occurrences in key order, walked off its tree as data: reading a value runs no kernel step. */
-export function occurrencesOf(state: State): readonly Occurrence[] {
-  const found: Occurrence[] = [];
-  const walk = (at: State["occurrences"]): void => {
+/** A tree node of a keyed family of `State` (`OrderedMap`), read as data. */
+type Tree<K, V> = Readonly<{ key: K; value: V; left: Tree<K, V>; right: Tree<K, V> }> | null;
+
+/** The entries of one of a state's keyed families in key order, walked off its tree as data: reading runs no kernel step. */
+export function entriesOf<K, V>(map: Tree<K, V>): (readonly [K, V])[] {
+  const found: (readonly [K, V])[] = [];
+  const walk = (at: Tree<K, V>): void => {
     if (at === null) return;
     walk(at.left);
-    found.push(at.value);
+    found.push([at.key, at.value]);
     walk(at.right);
   };
-  walk(state.occurrences);
+  walk(map);
   return found;
+}
+
+/** A state's variables in key order, each scope occurrence's set walked to its bindings in name order (`entriesOf`). */
+export function variablesOf<K, V>(map: Tree<K, Tree<string, V>>): (readonly [K, (readonly [string, V])[]])[] {
+  return entriesOf(map).map(([scope, set]) => [scope, entriesOf(set)] as const);
+}
+
+/** The values of one of a state's keyed families in key order (`entriesOf`). */
+export function valuesOf<K, V>(map: Tree<K, V>): readonly V[] {
+  return entriesOf(map).map(([, value]) => value);
 }
 
 type Json = Record<string, unknown>;

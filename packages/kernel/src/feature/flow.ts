@@ -75,6 +75,7 @@ import {
   type Suspended,
   SemanticCause,
   semanticFailure, type OccurrenceId, parkedLeastBy, parkedList, orderedHas, compareOccurrenceId,
+  orderedFind, orderedSelect,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
 import { park, tokensOf, unpark } from "../state/summarized.js";
@@ -247,7 +248,7 @@ function selectBeforeOutputs(ctx: Ctx, occurrence: Occurrence, leave: Leave, sta
     case LeaveTag.Outgoing: {
       const element = programElement(ctx.program, occurrence.element);
       if (element === null) return semanticFailure(SemanticCause.Invariant, "outflow-without-element");
-      const inside = state.scopes.find((scope) => scope.occurrence === occurrence.id)?.id ?? occurrence.scope;
+      const inside = orderedFind(state.scopes, (scope) => scope.occurrence === occurrence.id)?.id ?? occurrence.scope;
       const chosen = ownFlows(ctx, element, evalContext(state, ctx.program, inside));
       return chosen.ok ? committed(leaveFlows(chosen.value)) : failedWith(chosen.failure);
     }
@@ -346,8 +347,8 @@ function positions(ctx: Ctx, state: State, gateway: ElementId, scope: ScopeOccur
     return found === null ? [] : successors(ctx, found);
   };
   const queued = tokensOf(state, scope).flatMap((token) => tokenArrivalFlow(token) ?? []);
-  const items = state.openItems.filter((item) => item.scope === scope && !item.passive).flatMap((item) => continuing(item.element));
-  const children = state.scopes.filter((child) => scopeOccurrenceParent(child) === scope)
+  const items = orderedSelect(state.openItems, (item) => item.scope === scope && !item.passive).flatMap((item) => continuing(item.element));
+  const children = orderedSelect(state.scopes, (child) => scopeOccurrenceParent(child) === scope)
     .flatMap((child) => (child.element === null ? [] : continuing(child.element)));
   const parked = parkedList(state.slots.parked)
     .filter((waiting) => waiting.scope === scope && programTarget(program, waiting.flow) !== gateway)

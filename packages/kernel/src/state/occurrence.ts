@@ -6,11 +6,17 @@
 import { type ElementId, type FlowId } from "../il/types.js";
 import {
   type ActivationRole, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue, type OccurrenceId,
-  rootScope, type ScopeOccurrenceId, scopeParent, type UnitKey,
+  rootScope, type ScopeOccurrenceId, scopeParent, type UnitKey, compareScopeSlot, type ScopeSlot,
 } from "./key.js";
-import { keyedInsert, type OrderedMap, orderedInsert, orderedOfSorted, orderedValues } from "./map.js";
+import { type OrderedMap, orderedInsert, orderedOfSortedChecked, orderedValues } from "./map.js";
 /** Re-exported for `busy.ts`, as Lean's `Kernel.State.Busy` sees `Kernel.State.Key` only through this module. */
 export { compareScopeOccurrenceId, compareUnitKey, rootScope, type ScopeOccurrenceId, type UnitKey };
+/** Re-exported for `state.ts`, as Lean's `Kernel.State` sees `Kernel.State.Map` only through the modules it imports. */
+export {
+  type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedFilter, orderedFind, orderedGet, orderedGetD, orderedHas,
+  orderedInsert, orderedInsertIfNew, orderedMapValues, orderedMaxKey, orderedMinKey, orderedModify, orderedPut, orderedSelect, orderedSize,
+  orderedTake, orderedValues,
+} from "./map.js";
 
 /** Guarded type: `step.ts` owns matching on it. Whom `Step` tells when an occurrence completes. */
 export enum ContinuationTag {
@@ -80,11 +86,21 @@ export interface ScopeOccurrence {
 }
 
 /**
- * Lean's `ScopeMap`, the standing scope occurrences keyed by their structural key (DC21), written as its list view
- * (`scopeList`): a value's `id` is its key, so the map is its values in key order, outermost first, the form the state
- * codec writes (T75). A reader that orders scope occurrences reads their positions (DC25), never this order.
+ * Lean's `ScopeMap`, the standing scope occurrences keyed by their structural key (DC21), an AVL tree; the state codec
+ * writes its list view (`scopeList`, T75). A reader that orders scope occurrences reads their positions (DC25), never
+ * this order.
  */
-export type ScopeMap = readonly ScopeOccurrence[];
+export type ScopeMap = OrderedMap<ScopeOccurrenceId, ScopeOccurrence>;
+
+/** Lean's `scopeList`: the scope occurrences in key order, outermost first, the form the state codec writes. */
+export function scopeList(scopes: ScopeMap): ScopeOccurrence[] {
+  return orderedValues(scopes);
+}
+
+/** The scope map whose list view is `scopes`, `undefined` when they are not in key order: the state decode. */
+export function scopeMapOf(scopes: readonly ScopeOccurrence[]): ScopeMap | undefined {
+  return orderedOfSortedChecked(scopes.map((scope) => [scope.id, scope] as const), compareScopeOccurrenceId);
+}
 
 /**
  * Lean's `OccurrenceMap`, the issued occurrences keyed by their structural key (DC21), an AVL tree since every issue
@@ -99,12 +115,10 @@ export function scopeOccurrenceParent(scope: ScopeOccurrence | null | undefined)
   return scope === null || scope === undefined ? null : scopeParent(scope.id);
 }
 
-/** Lean's `ScopeMap.insert` under the scope occurrence's own key: it replaces the one there and keeps key order. */
+/** Lean's `ScopeMap.insert` under the scope occurrence's own key: it replaces the one there. */
 export function insertScope(scopes: ScopeMap, scope: ScopeOccurrence): ScopeMap {
-  return keyedInsert(scopes, scope, scopeKey, compareScopeOccurrenceId);
+  return orderedInsert(scopes, scope.id, scope, compareScopeOccurrenceId);
 }
-
-const scopeKey = (scope: ScopeOccurrence): ScopeOccurrenceId => scope.id;
 
 /** Lean's `OccurrenceMap.insert` under the occurrence's own key: it replaces the one there and keeps key order. */
 export function insertOccurrence(occurrences: OccurrenceMap, occurrence: Occurrence): OccurrenceMap {
@@ -116,7 +130,17 @@ export function occurrenceList(occurrences: OccurrenceMap): Occurrence[] {
   return orderedValues(occurrences);
 }
 
-/** The occurrence map whose list view is `occurrences`, the inverse of `occurrenceList`: the state decode. */
-export function occurrenceMapOf(occurrences: readonly Occurrence[]): OccurrenceMap {
-  return orderedOfSorted(occurrences.map((occurrence) => [occurrence.id, occurrence] as const));
+/** The occurrence map whose list view is `occurrences`, `undefined` when they are not in key order: the state decode. */
+export function occurrenceMapOf(occurrences: readonly Occurrence[]): OccurrenceMap | undefined {
+  return orderedOfSortedChecked(occurrences.map((occurrence) => [occurrence.id, occurrence] as const), compareOccurrenceId);
+}
+
+/** The item ordinal map whose list view is `entries`, `undefined` when they are not in key order: the state decode. */
+export function itemOrdinalsOf(entries: readonly (readonly [OccurrenceId, number])[]): OrderedMap<OccurrenceId, number> | undefined {
+  return orderedOfSortedChecked(entries, compareOccurrenceId);
+}
+
+/** A scope or occurrence ordinal map whose list view is `entries`, `undefined` when they are not in key order: the decode. */
+export function slotOrdinalsOf(entries: readonly (readonly [ScopeSlot, number])[]): OrderedMap<ScopeSlot, number> | undefined {
+  return orderedOfSortedChecked(entries, compareScopeSlot);
 }

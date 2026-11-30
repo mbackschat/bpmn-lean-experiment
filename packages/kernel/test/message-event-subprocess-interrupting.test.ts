@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -62,11 +62,11 @@ function run(program: Program, raws: readonly Json[]): Outcome {
 
 const open = (outcome: Outcome): string[] => {
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  return outcome.value.openItems.map((item) => item.element).sort();
+  return valuesOf(outcome.value.openItems).map((item) => item.element).sort();
 };
 const seen = (outcome: Outcome): unknown => {
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  return outcome.value.variables.flatMap(([, entries]) => entries.filter(([name]) => name === "seen").map(([, value]) => value));
+  return variablesOf(outcome.value.variables).flatMap(([, entries]) => entries.filter(([name]) => name === "seen").map(([, value]) => value));
 };
 
 test("a process-level delivery cancels the ordinary work and runs the handler over the parent's data", () => {
@@ -79,7 +79,7 @@ test("a process-level delivery cancels the ordinary work and runs the handler ov
 test("a process-level handler's completion ends the instance without resuming the cancelled work", () => {
   const finished = run(atProcess, [begin, deliver, complete("HU")]);
   assert.ok(finished.ok, JSON.stringify(finished));
-  assert.deepEqual(finished.value.openItems, []);
+  assert.deepEqual(valuesOf(finished.value.openItems), []);
   assert.deepEqual(finished.value.status, "completed");
 });
 

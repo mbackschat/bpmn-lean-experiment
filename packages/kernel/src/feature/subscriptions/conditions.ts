@@ -44,6 +44,8 @@ import {
   type WriteEvent,
   itemKeyText, itemsInOrder, sameItemKey, type OccurrenceId,
   scopeOf,
+  orderedSelect, orderedSize,
+  itemList,
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
@@ -169,7 +171,7 @@ function withdrawFrom(withdraw: Withdrawal, state: State): State {
 function region(state: State, withdraw: Withdrawal): readonly ScopeOccurrenceId[] {
   switch (withdraw.tag) {
     case WithdrawalTag.Host:
-      return state.scopes.filter((scope) => scope.occurrence === withdraw.occurrence).flatMap((scope) => inside(state, scope.id));
+      return orderedSelect(state.scopes, (scope) => scope.occurrence === withdraw.occurrence).flatMap((scope) => inside(state, scope.id));
     case WithdrawalTag.Arms:
       return [];
     case WithdrawalTag.Inside:
@@ -199,7 +201,7 @@ function withdrawal(ctx: Ctx, item: OpenItem): Withdrawal | null {
 function withdrawnBy(ctx: Ctx, state: State, item: OpenItem): readonly string[] {
   const withdraw = withdrawal(ctx, item);
   if (withdraw === null) return [];
-  const kept = withdrawFrom(withdraw, state).openItems.map((open) => itemKeyText(open.id));
+  const kept = itemList(withdrawFrom(withdraw, state).openItems).map((open) => itemKeyText(open.id));
   const own = itemKeyText(item.id);
   return itemsInOrder(ctxPositionLe(ctx, state), state.openItems).map((open) => itemKeyText(open.id))
     .filter((open) => open !== own && !kept.includes(open));
@@ -338,7 +340,7 @@ function passes(condition: ConditionTrigger, write: WriteEvent): boolean {
  */
 function inSubtree(state: State, owner: ScopeOccurrenceId, scope: ScopeOccurrenceId): boolean {
   let current: ScopeOccurrenceId | null = scope;
-  for (let fuel = state.scopes.length + 1; fuel > 0 && current !== null; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
     if (current === owner) return true;
     if (calledRoot(state, current)) return false;
     const at: ScopeOccurrenceId = current;
@@ -351,7 +353,7 @@ function inSubtree(state: State, owner: ScopeOccurrenceId, scope: ScopeOccurrenc
 function depth(state: State, item: OpenItem): number {
   let levels = item.passive ? 0 : 1;
   let current: ScopeOccurrenceId = item.scope;
-  for (let fuel = state.scopes.length; fuel > 0; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes); fuel > 0; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
     const parent = scopeOccurrenceParent(scopeOf(state, at));
     if (parent === null) break;
@@ -372,7 +374,7 @@ export function offerWrites(ctx: Ctx, writes: readonly WriteEvent[], state: Stat
   let current = state;
   const earlier: OpenItem[] = [];
   for (const write of writes) {
-    const offered = current.openItems.flatMap((item): Array<readonly [OpenItem, ConditionTrigger]> => {
+    const offered = itemList(current.openItems).flatMap((item): Array<readonly [OpenItem, ConditionTrigger]> => {
       const condition = conditionOf(ctx, item);
       return condition !== null && passes(condition, write) && inSubtree(current, write.scope, homeScope(current, item))
         ? [[item, condition]]

@@ -24,7 +24,7 @@ import {
 } from "@bpmn-lean/differential";
 import {
   FailureTag, compareScopeOccurrenceId, decodeProgram, elementHeader, failureCode, failureName, hooks, itemKeyText, observationJson,
-  insertOccurrence, occurrenceList, orderedFind, recountBusy, restoreIndexes, scopeParent, step, stimulusFromJson,
+  insertItem, insertOccurrence, insertScope, itemList, occurrenceList, orderedEntries, orderedInsert, orderedFilter, orderedFind, recountBusy, scopeList, restoreIndexes, scopeParent, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
 
@@ -120,7 +120,7 @@ async function noticed(directory: string, names: readonly string[], mutant: Muta
 }
 
 const parentOf = (state: State, scope: ScopeOccurrenceId): ScopeOccurrenceId | null =>
-  state.scopes.some((candidate) => candidate.id === scope) ? scopeParent(scope) : null;
+  scopeList(state.scopes).some((candidate) => candidate.id === scope) ? scopeParent(scope) : null;
 
 type Thrown = Parameters<Hooks["arriveThrow"]>[3];
 
@@ -140,14 +140,14 @@ async function terminateThrow(): Promise<Thrown> {
 
 /** An ordinary embedded Sub-Process's scope occurrence: one with an element, owned by an occurrence, not a called root. */
 const embedded = (state: State, scope: ScopeOccurrenceId | null): boolean => {
-  const found = state.scopes.find((candidate) => candidate.id === scope);
+  const found = scopeList(state.scopes).find((candidate) => candidate.id === scope);
   return found !== undefined && found.element !== null && found.occurrence !== null && found.calledInstance === null;
 };
 
 /** The scope occurrences an input removed whose parent it kept: the occurrences it left or interrupted. */
 function removedRoots(before: State, after: State): ScopeOccurrenceId[] {
-  const kept = new Set(after.scopes.map((scope) => scope.id));
-  return before.scopes.filter((scope) => {
+  const kept = new Set(scopeList(after.scopes).map((scope) => scope.id));
+  return scopeList(before.scopes).filter((scope) => {
     const parent = scopeParent(scope.id);
     return !kept.has(scope.id) && parent !== null && kept.has(parent);
   }).map((scope) => scope.id);
@@ -157,7 +157,7 @@ function subtreeOf(state: State, root: ScopeOccurrenceId): Set<ScopeOccurrenceId
   const inside = new Set([root]);
   for (let grown = true; grown;) {
     grown = false;
-    for (const scope of state.scopes) {
+    for (const scope of scopeList(state.scopes)) {
       const parent = scopeParent(scope.id);
       if (parent !== null && inside.has(parent) && !inside.has(scope.id)) {
         inside.add(scope.id);
@@ -174,14 +174,14 @@ function restore(before: State, after: State, scopes: ReadonlySet<ScopeOccurrenc
     [...kept, ...rows.filter((row) => scopes.has(at(row)) && !kept.includes(row))];
   return {
     ...after,
-    scopes: back(before.scopes, after.scopes, (scope) => scope.id),
-    // The occurrences are a map by key, so the rows put back take their place in it; a kept row keeps its key.
+    // The scope occurrences and the occurrences are maps by key, so the rows put back take their places in them.
+    scopes: back(scopeList(before.scopes), scopeList(after.scopes), (scope) => scope.id).reduce(insertScope, null),
     occurrences: back(occurrenceList(before.occurrences), occurrenceList(after.occurrences), (occurrence) => occurrence.scope)
       .reduce(insertOccurrence, null),
     batchTokens: back(before.batchTokens, after.batchTokens, (token) => token.scope),
-    // The variables are a map in key order (`TreeMap`), so the rows put back take their place in it.
-    variables: back(before.variables, after.variables, ([scope]) => scope).sort(([left], [right]) => compareScopeOccurrenceId(left, right)),
-    openItems: back(before.openItems, after.openItems, (item) => item.scope),
+    variables: back(orderedEntries(before.variables), orderedEntries(after.variables), ([scope]) => scope)
+      .reduce<State["variables"]>((map, [scope, entries]) => orderedInsert(map, scope, entries, compareScopeOccurrenceId), null),
+    openItems: back(itemList(before.openItems), itemList(after.openItems), (item) => item.scope).reduce(insertItem, null),
   };
 }
 
@@ -205,7 +205,7 @@ test("PC-SCOPE-01: a nested Sub-Process whose completion completes its parent is
     ...hooks,
     completeScope: (ctx, header, payload, scope, owner, state) => {
       // A Sub-Process nested in another completes the outer one's occurrence instead of its own.
-      const parent = state.scopes.find((candidate) => candidate.id === scopeParent(scope.id));
+      const parent = scopeList(state.scopes).find((candidate) => candidate.id === scopeParent(scope.id));
       const parentOwner = orderedFind(state.occurrences, (candidate) => candidate.id === parent?.occurrence);
       const nested = embedded(state, scopeParent(scope.id)) && parentOwner !== undefined;
       return hooks.completeScope(ctx, header, payload, scope, nested ? parentOwner : owner, state);
@@ -230,8 +230,8 @@ test("PC-SCOPE-07: an interruption that also deletes the host's siblings is noti
   // Every wait outside the interrupted host that was open before the input goes too.
   const broad: Surgery = (_, before, after) => {
     if (before === null || removedRoots(before, after).length === 0) return after;
-    const earlier = new Set(before.openItems.map((item) => itemKeyText(item.id)));
-    return { ...after, openItems: after.openItems.filter((item) => !earlier.has(itemKeyText(item.id))) };
+    const earlier = new Set(itemList(before.openItems).map((item) => itemKeyText(item.id)));
+    return { ...after, openItems: orderedFilter(after.openItems, (item) => !earlier.has(itemKeyText(item.id))) };
   };
   await noticed("region-interruption-subtree", interruption, { surgery: broad });
 });
@@ -258,9 +258,9 @@ test("PC-TERMINATE-01: a nested Terminate that leaves a wait of its region open 
     arriveThrow: (ctx, header, payload, thrown, occurrence, state) => {
       const outcome = hooks.arriveThrow(ctx, header, payload, thrown, occurrence, state);
       if (thrown.tag !== terminate.tag || !outcome.ok) return outcome;
-      const left = state.openItems.filter((item) => item.scope === occurrence.scope && item.id.occurrence !== occurrence.id);
+      const left = itemList(state.openItems).filter((item) => item.scope === occurrence.scope && item.id.occurrence !== occurrence.id);
       const owners = occurrenceList(state.occurrences).filter((candidate) => left.some((item) => item.id.occurrence === candidate.id));
-      return { ...outcome, value: recountBusy({ ...outcome.value, openItems: [...outcome.value.openItems, ...left],
+      return { ...outcome, value: recountBusy({ ...outcome.value, openItems: left.reduce(insertItem, outcome.value.openItems),
         occurrences: owners.reduce(insertOccurrence, outcome.value.occurrences) }) };
     },
   };
@@ -279,7 +279,7 @@ async function widenedTerminate(widen: (state: State, scope: ScopeOccurrenceId) 
 }
 
 const elementOf = (state: State, scope: ScopeOccurrenceId): string | null =>
-  state.scopes.find((candidate) => candidate.id === scope)?.element ?? null;
+  scopeList(state.scopes).find((candidate) => candidate.id === scope)?.element ?? null;
 
 test("PC-TERMINATE-02: a Terminate in a Multi-Instance instance that ends the whole Multi-Instance body is noticed", async () => {
   // An instance's Sub-Process occurrence sits below its instance scope and the body occurrence, all of one element; the
@@ -317,7 +317,7 @@ test("a restored compensation context that no run holds fails the observation ra
   assert.equal(agrees(subject, {}), true);
   const unheld: Surgery = (_, __, after) => {
     const compensation = after.slots.compensation;
-    return { ...after, slots: { ...after.slots, compensation: { ...compensation, runs: compensation.runs.filter((one) => one.running.length === 0) } } };
+    return { ...after, slots: { ...after.slots, compensation: { ...compensation, runs: orderedFilter(compensation.runs, (one) => one.running.length === 0) } } };
   };
   const result = run(subject, { surgery: unheld });
   assert.deepEqual(result.outcome, { kind: "semantic", outcome: "semanticFailure" });

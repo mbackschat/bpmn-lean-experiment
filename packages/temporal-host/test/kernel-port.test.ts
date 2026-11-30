@@ -17,6 +17,29 @@ const { EffectResultKind } = await import(new URL("../dist/port.js", import.meta
 
 const occurrence = { processInstanceId: "I", elementId: "T", activation: 1 };
 
+/**
+ * `value` with every keyed family's tree (`OrderedMap`) written as its entries in key order: a decode builds a balanced
+ * tree whose shape differs from the one inserts built, while the content is what the codec must keep.
+ */
+function entriesOf(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(entriesOf);
+  if (value === null || typeof value !== "object") return value;
+  const node = value as Record<string, unknown>;
+  if (["key", "value", "left", "right", "height", "size"].every((field) => field in node) && Object.keys(node).length === 6) {
+    const entries: unknown[] = [];
+    const walk = (at: unknown): void => {
+      if (at === null) return;
+      const tree = at as Record<string, unknown>;
+      walk(tree.left);
+      entries.push([entriesOf(tree.key), entriesOf(tree.value)]);
+      walk(tree.right);
+    };
+    walk(node);
+    return { entries };
+  }
+  return Object.fromEntries(Object.entries(node).map(([field, entry]) => [field, entriesOf(entry)]));
+}
+
 test("a stimulus's stated time reaches the kernel as its atMs", () => {
   const decoded = kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 1_700_000_000_000 });
   assert.equal(decoded.input.input.payload.atMs, 1_700_000_000_000);
@@ -71,6 +94,43 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
     if (!late.committed) assert.equal(late.rejected, true, `${commandId} is rejected`);
   }
   assert.deepEqual(kernelPort.encodeState(carried), encoded);
+  // A keyed family travels as its list view in key order, and the decode builds its tree without comparing keys, so a
+  // list out of order would build a tree whose searches miss entries it holds: the decode refuses it instead.
+  const body = (encoded as { body: Record<string, unknown> }).body;
+  const reversed = (path: readonly string[]): unknown => {
+    const copy = JSON.parse(JSON.stringify(encoded)) as { body: Record<string, unknown> };
+    let at: Record<string, unknown> = copy.body;
+    for (const key of path.slice(0, -1)) at = at[key] as Record<string, unknown>;
+    at[path.at(-1)!] = [...(at[path.at(-1)!] as unknown[])].reverse();
+    return copy;
+  };
+  let refused = 0;
+  for (const path of [["scopes"], ["occurrences"], ["variables"], ["openItems"], ["itemOrdinals"], ["scopeOrdinals"], ["occurrenceOrdinals"], ["slots", "held"], ["slots", "multiInstances"],
+    ["slots", "compensation", "runs"]]) {
+    let list: unknown = body;
+    for (const key of path) list = (list as Record<string, unknown>)[key];
+    if (!Array.isArray(list) || list.length < 2) continue;
+    assert.throws(() => kernelPort.decodeState(reversed(path) as never), new RegExp(`state-decode-unsorted: ${path.join(".")}`, "u"));
+    refused += 1;
+  }
+  assert.ok(refused >= 1, `the witness state holds a keyed family with two entries (${String(refused)})`);
+  // A variable set travels as its bindings in name order too, in the variables map and in a retained compensation
+  // record's snapshot and its kept children's; the sets are spliced into the wire state, since the witness holds no
+  // two-binding set and retains no record.
+  const bindings = [["a", { tag: "string", value: "1" }], ["b", { tag: "string", value: "2" }]];
+  const withSets = (set: unknown[], snapshot: unknown[]): unknown => {
+    const copy = JSON.parse(JSON.stringify(encoded)) as { body: { variables: [unknown, unknown[]][]; slots: { compensation: { retained: unknown[] } } } };
+    copy.body.variables[0]![1] = set;
+    copy.body.slots.compensation.retained.push({
+      subject: "A", handler: "H", scope: "", occurrence: null, completion: 0, closure: 0, snapshot,
+      children: [{ subject: "B", handler: null, occurrence: null, completion: 1, closure: 0, snapshot, group: [] }],
+    });
+    return copy;
+  };
+  assert.ok((body.variables as unknown[]).length >= 1, "the witness state holds a variable set");
+  assert.deepEqual(kernelPort.encodeState(kernelPort.decodeState(withSets(bindings, bindings) as never)), withSets(bindings, bindings));
+  assert.throws(() => kernelPort.decodeState(withSets([...bindings].reverse(), bindings) as never), /state-decode-unsorted: variables/u);
+  assert.throws(() => kernelPort.decodeState(withSets(bindings, [...bindings].reverse()) as never), /state-decode-unsorted: slots\.compensation\.snapshot/u);
 });
 
 // CIB-LIM-0053: an input the host makes states no ranking of competing Conditional items, so a contest its closure
@@ -173,7 +233,7 @@ test("a business Map keyed `$` round-trips through the interned continuation cod
     const encoded = kernelPort.encodeState(started.state);
     const carried = kernelPort.decodeState(JSON.parse(JSON.stringify(encoded)));
     assert.equal(JSON.stringify(kernelPort.encodeState(carried)), JSON.stringify(encoded), `map ${String(index)} re-encodes byte-identically`);
-    assert.deepEqual(carried, { ...started.state, journal: [], intents: [] });
+    assert.deepEqual(entriesOf(carried), entriesOf({ ...started.state, journal: [], intents: [] }));
     assert.doesNotMatch(JSON.stringify(encoded), /batchTokens|batchSignals|batchIntents/u, "a committed state's running batches, always empty, are not encoded");
     assert.throws(() => kernelPort.encodeState({ ...started.state, batchSignals: [{}] } as never), /running batch/u);
     assert.ok((encoded as { strings: string[] }).strings.includes("repeated-business-text"), "the text is interned");

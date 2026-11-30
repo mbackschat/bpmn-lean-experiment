@@ -5,7 +5,7 @@
  */
 import {
   FailureTag, SemanticCause, failed, semanticFailure, stands, type OccurrenceName, type Outcome, type ScopeOccurrenceId, type State,
-  committedOrdinal, compareIssue, compareScopeSlot, occurrenceIdParts, type OccurrenceId, scopeHead, orderedHas, treeMapGetD,
+  committedOrdinal, compareIssue, compareScopeSlot, occurrenceIdParts, type OccurrenceId, scopeHead, orderedHas, orderedGetD,
   occurrenceOf,
 } from "../state.js";
 
@@ -30,7 +30,7 @@ function scopeIssued(state: State, scope: ScopeOccurrenceId): boolean {
     const [{ element, ordinal }, parent] = head;
     const committed = committedOrdinal(ordinal);
     if (committed === null) return orderedHas(state.issued, ordinal, compareIssue);
-    if (stands(state, parent)) return committed < treeMapGetD(state.scopeOrdinals, { parent, element }, compareScopeSlot, 0);
+    if (stands(state, parent)) return committed < orderedGetD(state.scopeOrdinals, { parent, element }, compareScopeSlot, 0);
   }
   return true;
 }
@@ -46,7 +46,7 @@ function occurrenceIssued(state: State, id: OccurrenceId): boolean {
   if (!scopeIssued(state, scope)) return false;
   const committed = committedOrdinal(ordinal);
   if (committed === null) return orderedHas(state.issued, ordinal, compareIssue);
-  return !stands(state, scope) || committed < treeMapGetD(state.occurrenceOrdinals, { parent: scope, element }, compareScopeSlot, 0);
+  return !stands(state, scope) || committed < orderedGetD(state.occurrenceOrdinals, { parent: scope, element }, compareScopeSlot, 0);
 }
 
 /**

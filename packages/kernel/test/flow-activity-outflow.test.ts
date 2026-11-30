@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 type Json = Record<string, unknown>;
@@ -110,7 +110,7 @@ function afterReview(json: Json): readonly string[] | unknown {
     if (!outcome.ok) return outcome.failure;
     state = outcome.value;
   }
-  return state!.openItems.map((item) => item.element).sort();
+  return valuesOf(state!.openItems).map((item) => item.element).sort();
 }
 
 test("an Activity takes every outgoing flow whose condition holds", () => {

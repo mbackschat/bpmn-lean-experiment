@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import { activity, base, boundary, catchEvent, cycle, flow, replace, task, userWork, withFlows } from "./admission-refusal-support.ts";
@@ -38,7 +38,7 @@ function run(program: Program, state: State | null, stimulus: Json): Outcome {
 type Timer = { deadlineMs: number; recurrence: { periodMs: number | null; cron: string | null; remaining: number | null } | null };
 
 function timers(state: State, element: string): Array<{ detail: Timer }> {
-  return state.openItems
+  return valuesOf(state.openItems)
     .filter((item) => item.element === element && (item.kind as { tag: string }).tag === "timer")
     .map((item) => ({ detail: (item.kind as unknown as { detail: Timer }).detail }));
 }

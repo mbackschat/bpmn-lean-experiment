@@ -25,7 +25,7 @@ import {
 } from "@bpmn-lean/differential";
 import {
   FailureTag, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson, occurrenceList,
-  programElement, step, stimulusFromJson,
+  itemList, programElement, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, State } from "@bpmn-lean/kernel";
 
@@ -189,7 +189,7 @@ test("PC-CF-07: an Activity that absorbs an arrival while it is already open is 
   const deduplicated: Hooks = {
     ...hooks,
     arriveActivity: (ctx, header, payload, occurrence, state) =>
-      state.openItems.some((item) => item.element === header.id && item.scope === occurrence.scope)
+      itemList(state.openItems).some((item) => item.element === header.id && item.scope === occurrence.scope)
         ? hooks.outflow(ctx, occurrence, leaveFlows([]), state)
         : hooks.arriveActivity(ctx, header, payload, occurrence, state),
   };
@@ -243,7 +243,7 @@ test("PC-CF-08: a delivery to an earlier region's race that settles the current 
       const found = hooks.delivered(ctx, data, state);
       if (found.ok) return found;
       // A delivery runs against the committed state, whose activations are all numbered.
-      const activations = state.openItems.filter((item) => item.element === data.occurrence.element)
+      const activations = itemList(state.openItems).filter((item) => item.element === data.occurrence.element)
         .flatMap((item) => occurrenceList(state.occurrences).filter((occurrence) => occurrence.id === item.id.occurrence))
         .flatMap((occurrence) => typeof occurrence.activation === "number" ? [occurrence.activation] : []);
       if (activations.length === 0) return found;

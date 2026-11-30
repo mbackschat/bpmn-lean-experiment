@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 
 import {
   activity, append, base, boundary, end, errorTrigger, flow, literalValue, mapping, scope, serviceWork, start, task, userWork,
@@ -48,8 +48,8 @@ function rootAfterCatch(json: Json): Record<string, unknown> {
     outcome: { kind: "businessFailure", code: "FAIL", message: "boom", outputs: [] },
   }));
   assert.ok(caught.ok, JSON.stringify(caught));
-  assert.deepEqual(caught.value.openItems.map((item) => item.element), ["W"]);
-  return Object.fromEntries(caught.value.variables.flatMap(([, entries]) => entries));
+  assert.deepEqual(valuesOf(caught.value.openItems).map((item) => item.element), ["W"]);
+  return Object.fromEntries(variablesOf(caught.value.variables).flatMap(([, entries]) => entries));
 }
 
 const boom = { tag: "string", value: "boom" };
@@ -100,7 +100,7 @@ function rootAfterTaskCatch(json: Json): unknown {
     occurrence: { processInstanceId: "I", elementId: "T", activation: 1 },
     outcome: { kind: "businessFailure", code: "FAIL", message: "boom", outputs: [] },
   }));
-  return caught.ok ? Object.fromEntries(caught.value.variables.flatMap(([, entries]) => entries)) : caught.failure;
+  return caught.ok ? Object.fromEntries(variablesOf(caught.value.variables).flatMap(([, entries]) => entries)) : caught.failure;
 }
 
 const fail = { tag: "string", value: "FAIL" };

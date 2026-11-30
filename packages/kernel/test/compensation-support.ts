@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, State } from "@bpmn-lean/kernel";
 
 import { activity, base, end, flow, scope, start, userWork, wired } from "./admission-refusal-support.ts";
@@ -100,4 +100,4 @@ export function committedState(outcome: Outcome): State {
 }
 
 /** The elements waiting for a command, sorted. */
-export const waiting = (outcome: Outcome): string[] => committedState(outcome).openItems.map((item) => item.element).sort();
+export const waiting = (outcome: Outcome): string[] => valuesOf(committedState(outcome).openItems).map((item) => item.element).sort();

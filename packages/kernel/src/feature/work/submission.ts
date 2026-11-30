@@ -20,6 +20,7 @@ import {
   type ScopeOccurrenceId,
   type State, ownVariables,
   scopeOf,
+  orderedSize,
 } from "../../state.js";
 import { arrayBytes, entriesBytes, type Ctx } from "../../hooks.js";
 import { submissionNames } from "./call.js";
@@ -29,7 +30,7 @@ function declared(state: State, scope: ScopeOccurrenceId): readonly string[] {
   const top = instanceRoot(state, scope);
   const names: string[] = [];
   let current: ScopeOccurrenceId | null = scope;
-  for (let fuel = state.scopes.length; fuel > 0 && current !== null && current !== top; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes); fuel > 0 && current !== null && current !== top; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
     names.push(...ownVariables(state, at).map(([name]) => name));
     current = scopeOccurrenceParent(scopeOf(state, at));

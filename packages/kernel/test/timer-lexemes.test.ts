@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 type Json = Record<string, unknown>;
@@ -61,7 +61,7 @@ function run(program: Program, state: State | null, stimulus: Json): Outcome {
 
 /** The deadline of the open Timer of `element`. */
 function deadline(state: State, element: string): number | null {
-  const item = state.openItems.find((open) => open.element === element);
+  const item = valuesOf(state.openItems).find((open) => open.element === element);
   const kind = item?.kind as { tag: string; detail: { deadlineMs: number } } | undefined;
   return kind?.tag === "timer" ? kind.detail.deadlineMs : null;
 }

@@ -11,6 +11,7 @@ import type { Outcome } from "@bpmn-lean/kernel";
 
 import { activity, end, flow, mapping, scope, start, userWork, variable } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { valuesOf, variablesOf } from "./lean-paired.ts";
 import { chain, committedState, compensateAll, complete, driveFrom, handlerScope, parts, userTask } from "./compensation-support.ts";
 
 const text = (value: string): Json => ({ kind: "string", value });
@@ -30,7 +31,7 @@ const program = chain([
 
 /** The inputs the handler's User Task captured. */
 function handlerInputs(outcome: Outcome): Record<string, unknown> {
-  const scoped = committedState(outcome).variables.find(([, entries]) => entries.some(([name]) => name === "seenOwn"));
+  const scoped = variablesOf(committedState(outcome).variables).find(([, entries]) => entries.some(([name]) => name === "seenOwn"));
   assert.ok(scoped !== undefined, "the handler's User Task holds its inputs");
   return Object.fromEntries(scoped[1]);
 }
@@ -52,7 +53,7 @@ test("a boundary handler of a Sub-Process restores no context", () => {
     flows: [flow("p0", "PS", "PT"), flow("p1", "PT", "PE")],
   }), { submission: "installsVariables", undeclaredWrite: "atInstanceRoot" });
   const state = committedState(driveFrom(boundaried, [{ name: "x", value: text("early") }], complete("PT"), complete("U", 1, [["x", text("late")]])));
-  const context = state.scopes.find((scoped) => scoped.element === "HB" && scoped.occurrence === null);
+  const context = valuesOf(state.scopes).find((scoped) => scoped.element === "HB" && scoped.occurrence === null);
   assert.ok(context !== undefined, "the handler runs in a context scope occurrence");
-  assert.deepEqual(new Map(state.variables).get(context.id), []);
+  assert.deepEqual(new Map(variablesOf(state.variables)).get(context.id), []);
 });

@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import { admit, decodeProgram, hooks, rootScope, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import { admit, decodeProgram, hooks, itemList, rootScope, variablesList, step, stimulusFromJson } from "@bpmn-lean/kernel";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import { readCaseSource } from "./kernel-program.ts";
@@ -81,7 +81,7 @@ const complete = (elementId: string) => ({
 const deliver = (elementId: string, trigger: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
   kind: "deliver", occurrence: { processInstanceId: "Instance_1", elementId, activation: 1 }, trigger, ...extra,
 });
-const waiting = (state: State | null): string[] => (state?.openItems ?? []).map((item) => item.element).sort();
+const waiting = (state: State | null): string[] => itemList(state?.openItems ?? null).map((item) => item.element).sort();
 
 test("a throw reaches the catch of its own Signal by QName under the standards reading, and leaves one intent", async () => {
   const { state, last } = run(await program(withPayload(""), {}), [start, complete("Dispatch")]);
@@ -124,7 +124,7 @@ test("a throw's camunda:in copies install where the catch writes, and travel wit
   const { state, last } = run(target, [start, complete("Dispatch")]);
   assert.ok(last.ok, JSON.stringify(last));
   assert.deepEqual(waiting(state), ["Catch_Other", "Notify"]);
-  const root = new Map(state!.variables).get(rootScope) ?? [];
+  const root = new Map(variablesList(state!.variables)).get(rootScope) ?? [];
   assert.deepEqual(root.find(([name]) => name === "notified"), ["notified", { tag: "string", value: "ACME" }]);
   assert.deepEqual(state!.intents.map((intent) => [intent.address, intent.variables]), [
     [{ tag: "named", name: "order-shipped" }, [["notified", { tag: "string", value: "ACME" }]]],

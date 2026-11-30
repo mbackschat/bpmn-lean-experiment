@@ -68,6 +68,7 @@ import {
   type SignalAddress,
   SignalAddressTag,
   type State,
+  orderedSelect,
 } from "../../state.js";
 import {
   EvaluationTag, clearInside, ctxNameText, ctxPositionLe, ctxRequireMappings, evalContext, lastWrites, type Ctx,
@@ -233,7 +234,7 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
  * exact there, under `orderInvariant` by its name (KD1's structural key, P09), which no schedule changes.
  */
 function ownReceivers(ctx: Ctx, state: State, address: SignalAddress): readonly OpenItem[] {
-  const reached = state.openItems.filter((item) => {
+  const reached = orderedSelect(state.openItems, (item) => {
     const detail = openKindView(item.kind).signal;
     return detail !== null && signalAddressMatches(address, detail.address);
   });

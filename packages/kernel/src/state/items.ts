@@ -8,6 +8,7 @@ import {
   compareIssue, compareOccurrenceId, type Issue, issueText, type OccurrenceId, orientKeyOrder, type ScopeOccurrenceId,
 } from "./slots.js";
 import { type OpenKind } from "./wait.js";
+import { type OrderedMap, orderedGet, orderedInsert, orderedOfSortedChecked, orderedValues } from "./map.js";
 
 /** The role an open item plays for its occurrence (KD1's item role). */
 export enum ItemRole {
@@ -62,35 +63,33 @@ export interface OpenItem {
   readonly passive: boolean;
 }
 
-/** Lean's `OpenItems`: the open items in key order, one per key, each under its own `id`. */
-export type OpenItems = readonly OpenItem[];
+/** Lean's `OpenItems`: the open items, each under its own `id` (DC21), an AVL tree; the state codec writes `itemList`. */
+export type OpenItems = OrderedMap<ItemKey, OpenItem>;
+
+/** Lean's `itemList`: the open items in key order, the form the state codec writes. */
+export function itemList(items: OpenItems): OpenItem[] {
+  return orderedValues(items);
+}
+
+/** The open-item map whose list view is `items`, `undefined` when they are not in key order: the state decode. */
+export function openItemsOf(items: readonly OpenItem[]): OpenItems | undefined {
+  return orderedOfSortedChecked(items.map((item) => [item.id, item] as const), compareItemKey);
+}
 
 /**
  * Lean's `itemsInOrder`: the open items of `items` in the order they opened, by `OpenItem.position` under the position
  * order `notAfter` (`issueNotAfter`): for every reading that depends on order. A stable sort, as Lean's `mergeSort`.
  */
 export function itemsInOrder(notAfter: (left: Issue, right: Issue) => boolean, items: OpenItems): readonly OpenItem[] {
-  return [...items].sort((left, right) => notAfter(left.position, right.position) ? (notAfter(right.position, left.position) ? 0 : -1) : 1);
+  return itemList(items).sort((left, right) => notAfter(left.position, right.position) ? (notAfter(right.position, left.position) ? 0 : -1) : 1);
 }
 
 /** The open item keyed `key`: Lean's `items[key]?`. */
 export function itemAt(items: OpenItems, key: ItemKey): OpenItem | undefined {
-  return items.find((item) => sameItemKey(item.id, key));
+  return orderedGet(items, key, compareItemKey);
 }
 
-/**
- * `items` with `item` under its own key, replacing an item with that key: `TreeMap.insert`. It places the item by
- * binary search, since a filter and full sort at every insert dominated a closure that opens an item at every pass
- * (`closure-work-bound.test.ts`, measured 2026-11-17).
- */
+/** `items` with `item` under its own key, replacing an item with that key: `TreeMap.insert`. */
 export function insertItem(items: OpenItems, item: OpenItem): OpenItems {
-  let low = 0;
-  let high = items.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (compareItemKey(items[middle]!.id, item.id) < 0) low = middle + 1;
-    else high = middle;
-  }
-  const replaces = low < items.length && sameItemKey(items[low]!.id, item.id);
-  return [...items.slice(0, low), item, ...items.slice(replaces ? low + 1 : low)];
+  return orderedInsert(items, item.id, item, compareItemKey);
 }

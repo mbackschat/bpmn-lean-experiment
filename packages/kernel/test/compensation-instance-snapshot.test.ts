@@ -13,6 +13,7 @@ import type { Outcome } from "@bpmn-lean/kernel";
 
 import { activity, end, eventSubProcess, flow, juel, literalValue, loop, mapping, scope, start, userWork, variable } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { entriesOf, variablesOf } from "./lean-paired.ts";
 import { chain, committedState, compensateAll, complete, driveFrom, parts, userTask } from "./compensation-support.ts";
 
 const text = (value: string): Json => ({ kind: "string", value });
@@ -68,7 +69,7 @@ const ran: Json[] = [complete("T", 1), complete("T", 2), complete("U", 1, [["ite
 
 /** The inputs the waiting handler Task captured. */
 function seen(outcome: Outcome, input: string): unknown {
-  const scoped = committedState(outcome).variables.find(([, entries]) => entries.some(([name]) => name === input));
+  const scoped = variablesOf(committedState(outcome).variables).find(([, entries]) => entries.some(([name]) => name === input));
   assert.ok(scoped !== undefined, `the handler Task holds ${input}: ${JSON.stringify(outcome)}`);
   return Object.fromEntries(scoped[1])[input];
 }
@@ -87,7 +88,7 @@ function snapshotNames(json: Json): string[][] {
   const body = state.slots.compensation.retained.find((record) => record.subject === "A" && record.handler === null);
   assert.ok(body !== undefined, "the body retains its instance records");
   // The body keeps its instance records directly (an empty group key) and their own records one group deeper.
-  return body.children.filter((record) => record.group.length === 0).map((record) => record.snapshot.map(([name]) => name).sort());
+  return body.children.filter((record) => record.group.length === 0).map((record) => entriesOf(record.snapshot).map(([name]) => name).sort());
 }
 
 for (const mode of ["parallel", "sequential"]) {
@@ -116,7 +117,7 @@ for (const mode of ["parallel", "sequential"]) {
     assert.deepEqual(readsOf(json, "seenItem"), [held("late"), held("late")]);
     const state = committedState(driveFrom(json, items, complete("T", 1), complete("T", 2)));
     const body = state.slots.compensation.retained.find((record) => record.subject === "A" && record.handler === null);
-    assert.deepEqual(body?.children.filter((record) => record.group.length === 0).map((record) => record.snapshot), [[], []]);
+    assert.deepEqual(body?.children.filter((record) => record.group.length === 0).map((record) => entriesOf(record.snapshot)), [[], []]);
   });
 }
 

@@ -7,7 +7,7 @@
 import {
   busyUnmark, closeOwnItems, compareOccurrenceId, compareUnitKey, idle, type Issue, keyOf, type OccurrenceId, occurrenceBusy, occurrenceOf,
   type Occurrence, type OpenItem, openItemBusy, scopeOccurrenceParent, type State, orderedErase, orderedFilter, orderedGet, orderedSelect,
-  idleReport, issuerUnit, tokensTake,
+  idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId,
 } from "../state.js";
 import { inside, subtree } from "./tree.js";
 import { Terminal } from "./journal.js";
@@ -18,21 +18,18 @@ type PositionLe = (left: Issue, right: Issue) => boolean;
 
 /** Remove the items attached to the occurrence `host`, with the reservations they hold, listed once (`State.disarm`). */
 export function disarm(state: State, host: OccurrenceId): State {
-  // One pass over the items finds what is attached, what stays and what the busy index loses; with nothing attached the
-  // state is unchanged, so the occurrences and counters are not filtered at all.
-  const attached = new Set<OccurrenceId>(), kept: OpenItem[] = [], closed: ScopeOccurrenceId[] = [];
-  for (const item of state.openItems) {
-    if (item.attachedTo !== host) kept.push(item);
-    else { attached.add(item.id.occurrence); closed.push(...openItemBusy(item)); }
-  }
-  if (attached.size === 0) return state;
+  // With nothing attached the state is unchanged, so the occurrences and counters are not filtered at all.
+  const items = orderedSelect(state.openItems, (item) => item.attachedTo === host);
+  if (items.length === 0) return state;
+  const attached = new Set(items.map((item) => item.id.occurrence));
+  const closed = items.flatMap(openItemBusy);
   const dropped = new Set(orderedSelect(state.occurrences, (occurrence) => !occurrence.begun && attached.has(occurrence.id))
     .map((occurrence) => occurrence.id));
   return {
     ...state,
-    openItems: kept,
+    openItems: orderedFilter(state.openItems, (item) => item.attachedTo !== host),
     occurrences: orderedFilter(state.occurrences, (occurrence) => occurrence.begun || !attached.has(occurrence.id)),
-    itemOrdinals: state.itemOrdinals.filter(([id]) => !dropped.has(id)),
+    itemOrdinals: orderedFilter(state.itemOrdinals, (_, id) => !dropped.has(id)),
     // The occurrences dropped are unbegun, so they kept nothing busy.
     busyCount: busyUnmark(state.busyCount, closed),
     idled: idleReport(state.idled, issuerUnit(state), closed),
@@ -67,10 +64,10 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
   const [tokensIn, takenUnits, takenScopes] = tokensTake(journalled.tokensIn, inside);
   const gone = [
     ...takenScopes, ...journalled.batchTokens.filter((token) => inside.includes(token.scope)).map((token) => token.scope),
-    ...journalled.openItems.filter((item) => inside.includes(item.scope) && !keep.includes(item.id.occurrence)).flatMap(openItemBusy),
+    ...orderedSelect(journalled.openItems, (item) => inside.includes(item.scope) && !keep.includes(item.id.occurrence)).flatMap(openItemBusy),
     ...orderedSelect(journalled.occurrences, (occurrence) => inside.includes(occurrence.scope) && !keep.includes(occurrence.id))
       .flatMap(occurrenceBusy),
-    ...journalled.scopes.filter((candidate) => nested.includes(candidate.id)).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
+    ...orderedSelect(journalled.scopes, (candidate) => nested.includes(candidate.id)).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
     ...featureSlotsKeptAlive(journalled.slots).filter((scope) => inside.includes(scope)),
   ];
   return {
@@ -78,14 +75,14 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     batchTokens: journalled.batchTokens.filter((token) => !inside.includes(token.scope)),
     queuedTokens: takenUnits.reduce((queued, unit) => orderedErase(queued, unit, compareUnitKey), journalled.queuedTokens),
     tokensIn,
-    openItems: journalled.openItems.filter((item) => !inside.includes(item.scope) || keep.includes(item.id.occurrence)),
-    itemOrdinals: journalled.itemOrdinals.filter(([id]) => !removed.some((occurrence) => occurrence.id === id)),
+    openItems: orderedFilter(journalled.openItems, (item) => !inside.includes(item.scope) || keep.includes(item.id.occurrence)),
+    itemOrdinals: orderedFilter(journalled.itemOrdinals, (_, id) => !removed.some((occurrence) => occurrence.id === id)),
     occurrences: orderedFilter(journalled.occurrences, (occurrence) =>
       !inside.includes(occurrence.scope) || keep.includes(occurrence.id)),
-    scopes: journalled.scopes.filter((candidate) => !nested.includes(candidate.id)),
-    scopeOrdinals: journalled.scopeOrdinals.filter(([slot]) => !nested.includes(slot.parent)),
-    occurrenceOrdinals: journalled.occurrenceOrdinals.filter(([slot]) => !nested.includes(slot.parent)),
-    variables: journalled.variables.filter(([scope]) => !nested.includes(scope)),
+    scopes: orderedFilter(journalled.scopes, (candidate) => !nested.includes(candidate.id)),
+    scopeOrdinals: orderedFilter(journalled.scopeOrdinals, (_, slot) => !nested.includes(slot.parent)),
+    occurrenceOrdinals: orderedFilter(journalled.occurrenceOrdinals, (_, slot) => !nested.includes(slot.parent)),
+    variables: orderedFilter(journalled.variables, (_, scope) => !nested.includes(scope)),
     slots: featureSlotsClear(journalled.slots, inside, nested),
     busyCount: busyUnmark(journalled.busyCount, gone),
     idled: idleReport(journalled.idled, issuerUnit(journalled), gone),
@@ -101,15 +98,15 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
  */
 export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceId): State {
   const cleared = clearInside(state, le, scope);
-  const unmarked = cleared.scopes.filter((candidate) => candidate.id === scope).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []);
+  const unmarked = orderedSelect(cleared.scopes, (candidate) => candidate.id === scope).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []);
   return {
     ...cleared,
-    scopes: cleared.scopes.filter((candidate) => candidate.id !== scope),
+    scopes: orderedFilter(cleared.scopes, (candidate) => candidate.id !== scope),
     busyCount: busyUnmark(cleared.busyCount, unmarked),
     idled: idleReport(cleared.idled, issuerUnit(cleared), unmarked),
-    scopeOrdinals: cleared.scopeOrdinals.filter(([slot]) => slot.parent !== scope),
-    occurrenceOrdinals: cleared.occurrenceOrdinals.filter(([slot]) => slot.parent !== scope),
-    variables: cleared.variables.filter(([key]) => key !== scope),
+    scopeOrdinals: orderedFilter(cleared.scopeOrdinals, (_, slot) => slot.parent !== scope),
+    occurrenceOrdinals: orderedFilter(cleared.occurrenceOrdinals, (_, slot) => slot.parent !== scope),
+    variables: orderedErase(cleared.variables, scope, compareScopeOccurrenceId),
     slots: {
       ...cleared.slots,
       compensation: {
@@ -131,7 +128,7 @@ export function withoutRecord(state: State, id: OccurrenceId): State {
   return {
     ...state,
     occurrences: orderedFilter(state.occurrences, (occurrence) => occurrence.id !== id),
-    itemOrdinals: state.itemOrdinals.filter(([occurrence]) => occurrence !== id),
+    itemOrdinals: orderedErase(state.itemOrdinals, id, compareOccurrenceId),
     busyCount: record === null ? state.busyCount : busyUnmark(state.busyCount, occurrenceBusy(record)),
     idled: record === null ? state.idled : idleReport(state.idled, issuerUnit(state), occurrenceBusy(record)),
   };
@@ -143,7 +140,7 @@ export function withoutRecord(state: State, id: OccurrenceId): State {
  */
 export function removeOccurrence(state: State, le: PositionLe, id: OccurrenceId): State {
   const removed = withoutRecord(state, id);
-  return removed.scopes.filter((scope) => scope.occurrence === id)
+  return orderedSelect(removed.scopes, (scope) => scope.occurrence === id)
     .sort((left, right) => le(left.position, right.position) ? (le(right.position, left.position) ? 0 : -1) : 1)
     .reduce((current, scope) => leaveScope(current, le, scope.id), removed);
 }
@@ -161,10 +158,10 @@ export function cancelOccurrence(state: State, le: PositionLe, id: OccurrenceId)
 /** Close the open items inside `scope`, its own included; the occurrences they reserved go when the scope is cleared. */
 export function withdrawInside(state: State, scope: ScopeOccurrenceId): State {
   const within = inside(state, scope);
-  const closed = state.openItems.filter((item) => within.includes(item.scope)).flatMap(openItemBusy);
+  const closed = orderedSelect(state.openItems, (item) => within.includes(item.scope)).flatMap(openItemBusy);
   return {
     ...state,
-    openItems: state.openItems.filter((item) => !within.includes(item.scope)),
+    openItems: orderedFilter(state.openItems, (item) => !within.includes(item.scope)),
     busyCount: busyUnmark(state.busyCount, closed),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };
@@ -177,7 +174,7 @@ export function withdrawInside(state: State, scope: ScopeOccurrenceId): State {
  */
 export function withdrawOccurrence(state: State, id: OccurrenceId): State {
   const closed = disarm(closeOwnItems(state, id), id);
-  return closed.scopes.filter((scope) => scope.occurrence === id).reduce((current, scope) => withdrawInside(current, scope.id), closed);
+  return orderedSelect(closed.scopes, (scope) => scope.occurrence === id).reduce((current, scope) => withdrawInside(current, scope.id), closed);
 }
 
 /**

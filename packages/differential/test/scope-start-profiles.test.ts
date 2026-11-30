@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import { decodeProgram, hooks, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import { decodeProgram, hooks, itemList, step, stimulusFromJson } from "@bpmn-lean/kernel";
 
 import { kernelAdmission, readCaseSource } from "./kernel-program.ts";
 
@@ -55,6 +55,6 @@ for (const tag of ["subProcess", "transaction"] as const) {
     assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
     const outcome = step(hooks, decoded.value, null, stimulus.value[1]);
     assert.ok(outcome.ok, outcome.ok ? "" : JSON.stringify(outcome.failure));
-    assert.deepEqual(outcome.value.openItems.map((item) => item.element).sort(), ["A", "B"]);
+    assert.deepEqual(itemList(outcome.value.openItems).map((item) => item.element).sort(), ["A", "B"]);
   });
 }

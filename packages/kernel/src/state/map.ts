@@ -1,84 +1,15 @@
 /**
- * Kernel maps, transcribed from `Kernel/State/Map.lean`: Lean's `TreeMap`, an ordered map, as its entries in key
- * order, one per key. Part of `state.ts`, which re-exports it.
+ * Kernel maps, transcribed from `Kernel/State/Map.lean`: Lean's `TreeMap`, an ordered map, one entry per key. Part of
+ * `state.ts`, which re-exports it.
  */
 
-/** Lean's `TreeMap α β cmp`: the entries in `cmp`'s key order, one per key. */
-export type TreeMap<K, V> = readonly (readonly [K, V])[];
-
 /**
- * The index of the first of `entries` whose key is not below `key` in `cmp`'s order, by binary search: a scan or a sort
- * at every lookup made a closure that opens an item at every pass, whose keys compare by their parsed text, take
- * seconds (`closure-work-bound.test.ts`, measured 2026-11-18).
- */
-function lowerBound<E, K>(entries: readonly E[], keyOf: (entry: E) => K, key: K, cmp: (left: K, right: K) => number): number {
-  let low = 0;
-  let high = entries.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (cmp(keyOf(entries[middle]!), key) < 0) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
-const entryKey = <K, V>(entry: readonly [K, V]): K => entry[0];
-
-/** Lean's `TreeMap.getD`: the value under `key` in `cmp`'s order, `fallback` when there is none. */
-export function treeMapGetD<K, V>(map: TreeMap<K, V>, key: K, cmp: (left: K, right: K) => number, fallback: V): V {
-  const index = lowerBound(map, entryKey, key, cmp);
-  return index < map.length && cmp(map[index]![0], key) === 0 ? map[index]![1] : fallback;
-}
-
-/** Lean's `TreeMap.insert`: `map` with `value` under `key`, replacing the value there, kept in `cmp`'s key order. */
-export function treeMapInsert<K, V>(map: TreeMap<K, V>, key: K, value: V, cmp: (left: K, right: K) => number): TreeMap<K, V> {
-  const index = lowerBound(map, entryKey, key, cmp);
-  const replaces = index < map.length && cmp(map[index]![0], key) === 0;
-  return [...map.slice(0, index), [key, value] as const, ...map.slice(replaces ? index + 1 : index)];
-}
-
-/**
- * Lean's `TreeMap.insert` on a map whose every value carries its own key (KD1), written as its values in key order (its
- * list view): `value` under `keyOf(value)`, replacing the value there.
- */
-export function keyedInsert<K, V>(values: readonly V[], value: V, keyOf: (value: V) => K, cmp: (left: K, right: K) => number): readonly V[] {
-  const key = keyOf(value);
-  const index = lowerBound(values, keyOf, key, cmp);
-  const replaces = index < values.length && cmp(keyOf(values[index]!), key) === 0;
-  return [...values.slice(0, index), value, ...values.slice(replaces ? index + 1 : index)];
-}
-
-/** Lean's `TreeMap.get?` on a map written as its values in key order (`keyedInsert`): the value carrying `key`. */
-export function keyedGet<K, V>(values: readonly V[], key: K, keyOf: (value: V) => K, cmp: (left: K, right: K) => number): V | null {
-  const index = lowerBound(values, keyOf, key, cmp);
-  return index < values.length && cmp(keyOf(values[index]!), key) === 0 ? values[index]! : null;
-}
-
-/** Lean's `TreeMap.erase` on a map written as its values in key order (`keyedInsert`): `values` without the one carrying `key`. */
-export function keyedErase<K, V>(values: readonly V[], key: K, keyOf: (value: V) => K, cmp: (left: K, right: K) => number): readonly V[] {
-  const index = lowerBound(values, keyOf, key, cmp);
-  return index < values.length && cmp(keyOf(values[index]!), key) === 0 ? [...values.slice(0, index), ...values.slice(index + 1)] : values;
-}
-
-/**
- * Lean's `TreeMap.insertIfNew` on a map written as its values in key order (`keyedInsert`): `values` unchanged when one
- * carries `keyOf(value)` already.
- */
-export function keyedInsertIfNew<K, V>(
-  values: readonly V[], value: V, keyOf: (value: V) => K, cmp: (left: K, right: K) => number,
-): readonly V[] {
-  const key = keyOf(value);
-  const index = lowerBound(values, keyOf, key, cmp);
-  if (index < values.length && cmp(keyOf(values[index]!), key) === 0) return values;
-  return [...values.slice(0, index), value, ...values.slice(index)];
-}
-
-/**
- * Lean's `TreeMap` for a closure's unit-keyed content (DC4), a persistent balanced (AVL) tree: a closure inserts one
- * transition and one run-log entry per micro-step, and the sorted array above copies itself on every insert, which made
- * a 50,000-entry map take 6.3 s (spike T60, 2026-11-18). These maps never leave a closure, so they need no wire form.
- * `orderedEntries` lists the entries in key order; a reader that takes order from it is a named reader of the guard that
- * no body reads a unit-keyed map's iteration order (KD7).
+ * Lean's `TreeMap`, a persistent balanced (AVL) tree, so that a micro-step's write costs O(log S) (DC21): a closure
+ * inserts one transition and one run-log entry per micro-step, and a sorted array copied itself on every insert, which
+ * made a 50,000-entry map take 6.3 s (spike T60, 2026-11-18). Every keyed family of the state is one; the state codec
+ * writes each as its list view in key order and rebuilds it with `orderedOfSortedChecked`. A reader that takes order
+ * from a unit-keyed map (`orderedEntries`, `orderedValues`, `orderedSelect`, `orderedFind`) is a named reader of the
+ * guard that no body reads its iteration order (KD7).
  */
 export type OrderedMap<K, V> = OrderedNode<K, V> | null;
 type OrderedNode<K, V> = Readonly<{ key: K; value: V; left: OrderedMap<K, V>; right: OrderedMap<K, V>; height: number; size: number }>;
@@ -299,11 +230,11 @@ export function orderedOfSorted<K, V>(entries: readonly (readonly [K, V])[]): Or
 }
 
 /**
- * `orderedOfSorted` after checking that `entries` are strictly increasing under `cmp`, `null` when they are not: a host
+ * `orderedOfSorted` after checking that `entries` are strictly increasing under `cmp`, `undefined` when they are not (`null` is the empty map): a host
  * decodes a persisted list view, and an unsorted one would build a tree whose searches miss keys it holds.
  */
-export function orderedOfSortedChecked<K, V>(entries: readonly (readonly [K, V])[], cmp: (left: K, right: K) => number): OrderedMap<K, V> | null {
-  for (let index = 1; index < entries.length; index += 1) if (cmp(entries[index - 1]![0], entries[index]![0]) >= 0) return null;
+export function orderedOfSortedChecked<K, V>(entries: readonly (readonly [K, V])[], cmp: (left: K, right: K) => number): OrderedMap<K, V> | undefined {
+  for (let index = 1; index < entries.length; index += 1) if (cmp(entries[index - 1]![0], entries[index]![0]) >= 0) return undefined;
   return orderedOfSorted(entries);
 }
 

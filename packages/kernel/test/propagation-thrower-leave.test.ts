@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 
 import {
   activity, append, base, boundary, callWork, definitionRef, end, errorTrigger, flow, gateway, literalValue, mapping, scope,
@@ -75,7 +75,7 @@ function nested({ hostInputs = [], hostOutputs = [], middleInputs = null, taskOu
 }
 
 const root = (state: ReturnType<typeof failed>): Record<string, unknown> =>
-  Object.fromEntries(state.variables.flatMap(([, entries]) => entries));
+  Object.fromEntries(variablesOf(state.variables).flatMap(([, entries]) => entries));
 
 test("the task's output named like an ancestor catcher's variable is written after it", () => {
   assert.deepEqual(root(failed(nested({ taskOutputs: [mapping("label", text("mapped"))] }), "PT", "FAIL")), { label: held("mapped") });
@@ -90,7 +90,7 @@ test("the interrupted host's outputs read the task's outputs", () => {
   const state = failed(nested({ taskOutputs: [mapping("label", text("mapped"))], hostOutputs: [mapping("hostSeen", variable("label"))] }),
     "PT", "FAIL");
   assert.deepEqual(root(state), { label: held("mapped"), hostSeen: held("mapped") });
-  assert.deepEqual(state.openItems.map((item) => item.element), ["W"]);
+  assert.deepEqual(valuesOf(state.openItems).map((item) => item.element), ["W"]);
 });
 
 test("the task's output reads the caught value in the event scope's own local", () => {
@@ -132,15 +132,15 @@ const toVerdict = [mapping("verdict", variable("result"))];
 
 test("an uncaught Error in a called instance passes the Call's outputs before the task's outputs run", () => {
   const state = failed(calling(false, true, toVerdict), "CA", "UNLISTED", called, seed);
-  const scopes = state.variables.map(([, entries]) => Object.fromEntries(entries));
+  const scopes = variablesOf(state.variables).map(([, entries]) => Object.fromEntries(entries));
   assert.deepEqual(scopes, [{ seed: held("pending"), checkVerdict: held("pending") }, { verdict: held("rejected") }]);
-  assert.deepEqual(state.openItems.map((item) => item.element), ["CW"]);
+  assert.deepEqual(valuesOf(state.openItems).map((item) => item.element), ["CW"]);
 });
 
 test("a Call boundary that catches a called task's Error passes the Call's outputs before the task's outputs run", () => {
   const state = failed(calling(true, false, toVerdict), "CA", "FAIL", called, seed);
   assert.deepEqual(root(state), { seed: held("pending"), checkVerdict: held("pending"), label: held("FAIL") });
-  assert.deepEqual(state.openItems.map((item) => item.element), ["W"]);
+  assert.deepEqual(valuesOf(state.openItems).map((item) => item.element), ["W"]);
 });
 
 // CIB sets the caught value on the Call's execution in the caller (`BpmnExceptionHandler.java:146-153`), which the

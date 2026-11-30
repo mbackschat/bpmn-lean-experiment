@@ -26,6 +26,7 @@ import {
   type StartInput,
   type State,
   breadthUnitKey, issueNotAfter, nameRef,
+  itemList,
 } from "../state.js";
 import { closureBound, context, step } from "../step.js";
 import {
@@ -133,7 +134,7 @@ export function signalReceiversOf(
   emitter: string | null,
 ): readonly OccurrenceRef[] {
   if (state.status !== InstanceStatus.Running || emitter === state.instanceId) return [];
-  const waiting = state.openItems.flatMap((item) => {
+  const waiting = itemList(state.openItems).flatMap((item) => {
     const signal = openKindView(item.kind).signal;
     if (signal === null || !signalAddressMatches(address, signal.address)) return [];
     return [[instanceText(instanceOf(state, item.scope)), item.position, occurrence(program, state, item)] as const];

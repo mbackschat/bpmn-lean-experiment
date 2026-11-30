@@ -13,12 +13,13 @@ import {
   committed, type Continuation, ContinuationTag, compareUnitKey, emptyDraft, type OccurrenceId,
   orderedEntries, orderedInsert, type OrderedMap, type Outcome, sameIssuerFields, sameUnitKey, seedUnit, semanticFailure,
   failed, FailureTag, type Issued, SemanticCause, type BroadcastIntent, type Cause,
-  type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type TreeMap, type UnitKey, compareIssue, compareOccurrenceId,
+  type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type UnitKey, compareIssue, compareOccurrenceId,
   compareScopeSlot, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
-  ActivationRole, IterationTag, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, treeMapGetD, treeMapInsert,
+  ActivationRole, IterationTag, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands,
-  occurrenceOf, orderedFind,
+  occurrenceOf, orderedFind, runList,
+  orderedAny, scopeList,
 } from "../state.js";
 import { instanceCallDepth } from "../state/call-depth.js";
 import { renameId, type Rename, renameScope, renameState } from "../state/rename.js";
@@ -102,11 +103,11 @@ function renameBy(assigned: Assignments, pick: (entry: Assigned) => number | nul
 function slotBase(state: State, claim: ClaimSlot): number {
   switch (claim.tag) {
     case ClaimSlotTag.Scope:
-      return scopeFresh(claim.slot.parent) ? 0 : treeMapGetD(state.scopeOrdinals, claim.slot, compareScopeSlot, 0);
+      return scopeFresh(claim.slot.parent) ? 0 : orderedGetD(state.scopeOrdinals, claim.slot, compareScopeSlot, 0);
     case ClaimSlotTag.Occurrence:
-      return scopeFresh(claim.slot.parent) ? 0 : treeMapGetD(state.occurrenceOrdinals, claim.slot, compareScopeSlot, 0);
+      return scopeFresh(claim.slot.parent) ? 0 : orderedGetD(state.occurrenceOrdinals, claim.slot, compareScopeSlot, 0);
     case ClaimSlotTag.Item:
-      return occurrenceFresh(claim.occurrence) ? 0 : treeMapGetD(state.itemOrdinals, claim.occurrence, compareOccurrenceId, 0);
+      return occurrenceFresh(claim.occurrence) ? 0 : orderedGetD(state.itemOrdinals, claim.occurrence, compareOccurrenceId, 0);
     case ClaimSlotTag.Position:
       return state.nextOrder;
     case ClaimSlotTag.Activation:
@@ -262,7 +263,7 @@ function instancePlaces(state: State, activations: readonly (readonly [Issue, Ac
  */
 function assign(
   schedule: BranchSchedule, start: State, log: RunLog, state: State, entries: readonly (readonly [Issue, Issued])[],
-): readonly [Assignments, TreeMap<ClaimSlot, number>] {
+): readonly [Assignments, readonly (readonly [ClaimSlot, number])[]] {
   const assigned: Assignments = new Map();
   const next: [ClaimSlot, number][] = [];
   let [lastIssuer, lastRow]: [string | null, Assigned[]] = [null, []];
@@ -307,8 +308,8 @@ function assign(
 }
 
 /** Lean's `raiseCounter`: a counter never decreases, so an advanced slot's next ordinal replaces it only upward. */
-function raiseCounter<K>(counters: TreeMap<K, number>, slot: K, ordinal: number, compare: (left: K, right: K) => number): TreeMap<K, number> {
-  return treeMapInsert(counters, slot, Math.max(ordinal, treeMapGetD(counters, slot, compare, 0)), compare);
+function raiseCounter<K>(counters: OrderedMap<K, number>, slot: K, ordinal: number, compare: (left: K, right: K) => number): OrderedMap<K, number> {
+  return orderedInsert(counters, slot, Math.max(ordinal, orderedGetD(counters, slot, compare, 0)), compare);
 }
 
 /**
@@ -349,7 +350,7 @@ function advanceSlot(rename: Rename, renamed: State, live: ReadonlySet<string>, 
  * each advanced slot's next ordinal under its renamed slot, where its renamed owner stands; a counter whose owner the
  * closure removed goes, as it went with its owner.
  */
-function advanceCounters(rename: Rename, next: TreeMap<ClaimSlot, number>, renamed: State): State {
+function advanceCounters(rename: Rename, next: readonly (readonly [ClaimSlot, number])[], renamed: State): State {
   const live = liveInstances(renamed);
   return next.reduce((state, [claim, ordinal]) => advanceSlot(rename, renamed, live, state, claim, ordinal), renamed);
 }
@@ -412,8 +413,8 @@ export function compact(schedule: BranchSchedule, start: State, log: RunLog, sta
 function liveInstances(state: State): ReadonlySet<string> {
   const live = new Set<string>([state.instanceId]);
   const add = (name: InstanceName | null): void => { if (typeof name === "string") live.add(name); };
-  for (const scope of state.scopes) add(scope.calledInstance);
-  for (const run of state.slots.compensation.runs) add(run.trigger.processInstanceId);
+  for (const scope of scopeList(state.scopes)) add(scope.calledInstance);
+  for (const run of runList(state.slots.compensation.runs)) add(run.trigger.processInstanceId);
   return live;
 }
 
@@ -424,7 +425,7 @@ function liveInstances(state: State): ReadonlySet<string> {
  * (`ctxProvisional`); this refuses that rest once the commit has resolved the name.
  */
 export function boundIdentities(bound: number, state: State): Outcome {
-  if (state.scopes.some((scope) => scope.calledInstance !== null && utf8ByteSize(instanceText(scope.calledInstance)) > bound)) {
+  if (orderedAny(state.scopes, (_, scope) => scope.calledInstance !== null && utf8ByteSize(instanceText(scope.calledInstance)) > bound)) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only: a Call's activation number grows with its closure
   }
   return committed(state);

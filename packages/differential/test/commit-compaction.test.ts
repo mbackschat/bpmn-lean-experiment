@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
-import { occurrenceList, type ScopeOccurrenceId, type State } from "@bpmn-lean/kernel";
+import { occurrenceList, scopeList, variablesList, type ScopeOccurrenceId, type State } from "@bpmn-lean/kernel";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 
@@ -35,7 +35,7 @@ test("two units issuing in the opposite order compact to the same committed keys
   const [first, second] = [key.tokenUnit(input, 1), key.tokenUnit(input, 0)];
   const log = [input, first, second].reduce((recorded, unit) => order.runRecord(recorded, unit), order.emptyRunLog);
   // Two Sub-Processes entered before this closure: the slot's committed counter is 2.
-  const base: State = { ...state.initial("I", []), scopeOrdinals: [[{ parent: root, element: "Sub" }, 2]] };
+  const base: State = { ...state.initial("I", []), scopeOrdinals: state.orderedInsert(null, { parent: root, element: "Sub" }, 2, key.compareScopeSlot) };
 
   /**
    * `unit` enters a `Sub` scope occurrence at the root, marked by the local `ran`, and reserves a `Task` occurrence
@@ -58,10 +58,10 @@ test("two units issuing in the opposite order compact to the same committed keys
     const after = compacted.value as State;
     assert.equal(after.issued, null, "the issue table empties");
     return {
-      scopes: after.scopes.map((scope) => scope.id).sort(),
+      scopes: scopeList(after.scopes).map((scope) => scope.id).sort(),
       occurrences: occurrenceList(after.occurrences).map((occurrence) => occurrence.id).sort(),
-      scopeOrdinals: after.scopeOrdinals,
-      occurrenceOrdinals: after.occurrenceOrdinals,
+      scopeOrdinals: state.orderedEntries(after.scopeOrdinals),
+      occurrenceOrdinals: state.orderedEntries(after.occurrenceOrdinals),
     };
   };
   const expected = {
@@ -78,7 +78,7 @@ test("two units issuing in the opposite order compact to the same committed keys
   // `second`, the token unit of index 0, comes first in breadth order. The scope map lists its keys in key order, so
   // each unit's scope occurrence is found by the local it entered with.
   const enteredBy = (schedule: unknown, written: State, ran: number): unknown =>
-    (compact(schedule, base, log, written).value as State).variables
+    variablesList((compact(schedule, base, log, written).value as State).variables)
       .find(([, bindings]) => bindings.some(([name, value]) => name === "ran" && JSON.stringify(value) === JSON.stringify({ tag: ValueTag.Int, value: ran })))?.[0];
   for (const written of [runOrder, reversed]) {
     assert.equal(enteredBy(BranchSchedule.DeclarationDepthFirst, written, 1), "3:Sub#2/",
@@ -117,7 +117,7 @@ test("a child issued under a scope occurrence the closure then leaves takes the 
   assert.ok(before.ok, before.ok ? undefined : JSON.stringify(before));
   const start = before.value as State;
   const sub = "3:Sub#0/" as ScopeOccurrenceId;
-  assert.deepEqual(start.scopeOrdinals, [[{ parent: root, element: "Sub" }, 1], [{ parent: sub, element: "Inner" }, 1]],
+  assert.deepEqual(state.orderedEntries(start.scopeOrdinals), [[{ parent: root, element: "Sub" }, 1], [{ parent: sub, element: "Inner" }, 1]],
     "`Inner#0` was published below `Sub#0`");
 
   const [issued, inner] = state.enterScope({ ...start, issuing, issueNext: 0 }, "Inner", sub, [], null);
@@ -126,7 +126,7 @@ test("a child issued under a scope occurrence the closure then leaves takes the 
   assert.ok(outcome.ok, outcome.ok ? undefined : JSON.stringify(outcome));
   const after = outcome.value as State;
   assert.deepEqual(after.journal.map((transition) => transition.owner), ["5:Inner#1/3:Sub#0/"]);
-  assert.deepEqual(after.scopeOrdinals, [[{ parent: root, element: "Sub" }, 1]]);
+  assert.deepEqual(state.orderedEntries(after.scopeOrdinals), [[{ parent: root, element: "Sub" }, 1]]);
 });
 
 /**
@@ -165,7 +165,7 @@ test("two issuing units that differ in fingerprint commit", async () => {
   for (const other of [{ tag: key.UnitStepTag.Token, index: 0 }, { tag: key.UnitStepTag.Idle, index: 0 }]) {
     const outcome = await issuing([[signal, 1], [key.pushUnit(input, other), 2]]) as { ok: boolean; value: State };
     assert.ok(outcome.ok, JSON.stringify(other));
-    assert.deepEqual(outcome.value.scopes.map((scope) => scope.id), ["", "3:Sub#0/", "3:Sub#1/"]);
+    assert.deepEqual(scopeList(outcome.value.scopes).map((scope) => scope.id), ["", "3:Sub#0/", "3:Sub#1/"]);
   }
 });
 

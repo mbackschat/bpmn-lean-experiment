@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, rootScope, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { Outcome, Program, ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
 
 import {
@@ -42,7 +42,7 @@ const twice = (name: string): Json[] =>
   [{ name, value: { kind: "string", value: "first" } }, { name, value: { kind: "string", value: "second" } }];
 const begin = (variables: Json[] = []): Json => ({ kind: "start", commandId: "start", instanceId: "I", variables });
 /** The bindings of the variable set of the scope occurrence `scope`. */
-const frame = (state: State, scope: ScopeOccurrenceId): unknown => new Map(state.variables).get(scope);
+const frame = (state: State, scope: ScopeOccurrenceId): unknown => new Map(variablesOf(state.variables)).get(scope);
 
 const reply = message({ messageRef: "M", name: text("M") });
 /** `S -> T -> E`, `T` a User Task, beside the non-interrupting Message Event Sub-Process `H`, whose start `HS` leads to
@@ -60,7 +60,7 @@ test("an Event Sub-Process start whose delivered variables bind a name twice lea
     kind: "deliver", commandId: "deliver", occurrence: { processInstanceId: "I", elementId: "HS", activation: 1 },
     trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } }, variables: twice("outcome"),
   }]);
-  const handler = state.scopes.find((entry) => entry.element === "H");
+  const handler = valuesOf(state.scopes).find((entry) => entry.element === "H");
   assert.ok(handler !== undefined, "the Event Sub-Process has begun");
   assert.deepEqual(frame(state, handler.id), []);
   assert.deepEqual(frame(state, rootScope), [["outcome", { tag: "string", value: "second" }]]);

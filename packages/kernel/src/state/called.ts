@@ -4,7 +4,9 @@
  * above `state.ts`; its one caller, `feature/work/call.ts`, imports it directly.
  */
 import { type DefinitionRef, type Program, programPublicId } from "../il/types.js";
-import { type Binding, calledBy, enterScope, instanceOf, type Occurrence, type ScopeOccurrenceId, type State } from "../state.js";
+import {
+  type Binding, calledBy, compareScopeOccurrenceId, enterScope, instanceOf, type Occurrence, orderedModify, type ScopeOccurrenceId, type State,
+} from "../state.js";
 
 /**
  * Enter the called process instance of the Call occurrence `call`, with the given variables: a scope occurrence that
@@ -25,7 +27,7 @@ export function enterCalled(
   return [
     {
       ...entered,
-      scopes: entered.scopes.map((occurrence) => (occurrence.id === id ? { ...occurrence, calledInstance } : occurrence)),
+      scopes: orderedModify(entered.scopes, id, compareScopeOccurrenceId, (occurrence) => ({ ...occurrence, calledInstance })),
       slots: { ...entered.slots, instances: [...entered.slots.instances, { root: id, businessKey: null, definition }] },
     },
     id,

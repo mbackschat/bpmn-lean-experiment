@@ -76,12 +76,13 @@ import {
   type ScopeOccurrenceId,
   type State,
   SemanticCause,
-  semanticFailure, type OccurrenceId, ownVariables, insertVariableIfNew,
+  semanticFailure, type OccurrenceId, ownVariableSet, insertVariableIfNew, variableList,
   ActivationRole,
   compareOccurrenceName,
   scopeSegments,
   scopeOf,
   compensationsGet, orderedFind,
+  orderedSize,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -91,7 +92,7 @@ import { begunChildren, keptRecords } from "./compensation/kept.js";
 function ownedScope(ctx: Ctx, occurrence: Occurrence, state: State): ScopeOccurrence | null {
   const element = programElement(ctx.program, occurrence.element);
   if (element === null || elementScope(element) === null) return null;
-  return state.scopes.find((scope) => scope.occurrence === occurrence.id) ?? null;
+  return orderedFind(state.scopes, (scope) => scope.occurrence === occurrence.id) ?? null;
 }
 
 /**
@@ -167,11 +168,10 @@ export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outco
   const [issued, completion] = takeCompletion(state);
   const handlerElement = handler === null ? null : programElement(ctx.program, handler);
   const inside = handler === null || (handlerElement !== null && elementHeader(handlerElement).parent === occurrence.element);
-  const locals = (scope: ScopeOccurrenceId): Compensable["snapshot"] =>
-    ownVariables(issued, scope);
-  const own = owned === null ? [] : locals(owned.id);
-  const iteration = isInstance(ctx, occurrence, issued) ? locals(occurrence.scope) : [];
-  const snapshot = !inside ? [] : iteration.reduce((kept, [name, value]) => insertVariableIfNew(kept, name, value), own);
+  const locals = (scope: ScopeOccurrenceId): Compensable["snapshot"] => ownVariableSet(issued, scope);
+  const own = owned === null ? null : locals(owned.id);
+  const iteration = isInstance(ctx, occurrence, issued) ? variableList(locals(occurrence.scope)) : [];
+  const snapshot = !inside ? null : iteration.reduce((kept, [name, value]) => insertVariableIfNew(kept, name, value), own);
   const record: Compensable = {
     subject: occurrence.element, handler, scope: target, occurrence: keyOf(issued, occurrence), completion, closure: issued.completionBase, snapshot,
     children: inner.flatMap(keptRecords),
@@ -323,7 +323,7 @@ function beginHandler(
   if (fuel === 0) return semanticFailure(SemanticCause.Invariant, "compensation-run-depth");
   const handler = record.handler;
   if (handler === null) {
-    const [entered, context] = enterScope(state, record.subject, scope, record.snapshot, null);
+    const [entered, context] = enterScope(state, record.subject, scope, variableList(record.snapshot), null);
     const pending = begunChildren(record, context);
     const nested: CompensationRun = {
       trigger, scope: context, pending, running: [], leave: null, resume: { tag: ResumeTag.Group, context },
@@ -337,7 +337,7 @@ function beginHandler(
   if (elementActivity(element) === null && elementScope(element) === null) {
     return semanticFailure(SemanticCause.Invariant, "compensation-handler-not-activity");
   }
-  const [entered, context] = enterScope(state, handler, scope, record.snapshot, null);
+  const [entered, context] = enterScope(state, handler, scope, variableList(record.snapshot), null);
   const children = begunChildren(record, context);
   const stored = retain(entered, [...entered.slots.compensation.retained, ...children]);
   return committed([signal(stored, {
@@ -440,7 +440,7 @@ function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeO
     if (parent === null) return [id];
     return ctx.scopeRole(state, id) !== ScopeRole.CompensationHandler && eventSubProcess ? [id, ...go(fuel - 1, parent)] : [id];
   };
-  return go(state.scopes.length + 1, scope);
+  return go(orderedSize(state.scopes) + 1, scope);
 }
 
 /**

@@ -14,7 +14,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
-import { decodeProgram, hooks, scopeParent, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import { decodeProgram, hooks, scopeList, scopeParent, step, stimulusFromJson } from "@bpmn-lean/kernel";
 import type { ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
 
 import { readCaseKernelProgram } from "./kernel-program.ts";
@@ -62,7 +62,7 @@ async function terminations(name: string, ends: readonly string[]): Promise<Term
       continue;
     }
     state = outcome.value;
-    for (const scope of state.scopes) parents.set(scope.id, scopeParent(scope.id));
+    for (const scope of scopeList(state.scopes)) parents.set(scope.id, scopeParent(scope.id));
     state.journal.forEach((transition, at) => {
       const end = transition.started.find((fact) => ends.includes(fact.occurrence.element));
       if (end !== undefined) {

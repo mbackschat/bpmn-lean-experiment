@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, hostView, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, hostView, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -58,8 +58,8 @@ const result = (outputs: [string, Json][]): Json => ({
 
 /** The variables `state` holds, by owning scope element (`null` for the instance root). */
 function holdings(state: State): Record<string, Record<string, unknown>> {
-  return Object.fromEntries(state.variables.map(([id, entries]) => {
-    const element = state.scopes.find((entry) => entry.id === id)?.element ?? null;
+  return Object.fromEntries(variablesOf(state.variables).map(([id, entries]) => {
+    const element = valuesOf(state.scopes).find((entry) => entry.id === id)?.element ?? null;
     return [String(element), Object.fromEntries(entries)];
   }));
 }

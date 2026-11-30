@@ -75,6 +75,7 @@ import {
   ownVariables,
   occurrenceOf,
   scopeOf, orderedAny,
+  orderedSize,
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRunsAsInstance, idleWithout, lastWrites,
@@ -169,7 +170,7 @@ function endsInstanceWithOutputs(ctx: Ctx, origin: Origin, state: State): boolea
  */
 function enclosingInstances(ctx: Ctx, state: State, start: ScopeOccurrenceId): Outcome {
   let current: ScopeOccurrenceId | null = start;
-  for (let fuel = state.scopes.length + 1; fuel > 0 && current !== null; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
     // The path ends at its process instance's root: a called root is the scope of its Call's occurrence, a
     // Multi-Instance instance's under a Multi-Instance Call, but that instance and all above it lie in the caller.
     if (calledRoot(state, current)) break;
@@ -290,7 +291,7 @@ function interruptedOutputs(ctx: Ctx, occurrence: ScopeOccurrence, parent: Scope
  */
 function cancelledScope(origin: Origin, occurrence: ScopeOccurrence, state: State): ScopeOccurrenceId {
   let current: ScopeOccurrenceId | null = origin.scope;
-  for (let fuel = state.scopes.length + 1; fuel > 0 && current !== null; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
     const entry = scopeOf(state, at) ?? undefined;
     if (entry === undefined) return occurrence.id;
@@ -517,5 +518,5 @@ export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin:
     const left = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);
     return left.ok ? committed(boundaryFire(caught[0], null, null, origin.scope, [], left.value)) : left;
   }
-  return searchScopes(hooks, ctx, raised, origin, state, state.scopes.length + 1, origin.scope);
+  return searchScopes(hooks, ctx, raised, origin, state, orderedSize(state.scopes) + 1, origin.scope);
 }

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, State } from "@bpmn-lean/kernel";
 
 type Json = Record<string, unknown>;
@@ -81,7 +81,7 @@ function committed(outcome: Outcome): State {
 }
 
 const deadlines = (state: State): unknown[] =>
-  state.openItems.flatMap((item) => (item.kind.tag === "timer" ? [item.kind.detail.deadlineMs] : []));
+  valuesOf(state.openItems).flatMap((item) => (item.kind.tag === "timer" ? [item.kind.detail.deadlineMs] : []));
 
 test("a Timer armed by an input counts from the input's logical time", () => {
   const started = committed(run(null, start(1_000)));

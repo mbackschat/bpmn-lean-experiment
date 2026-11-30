@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { decodeProgram, rootScope, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 type Json = Record<string, unknown>;
@@ -101,10 +101,10 @@ function afterReview(json: Json, values: Record<string, string> | ReadonlyArray<
     if (!outcome.ok) return outcome.failure;
     state = outcome.value;
   }
-  const rootEntries = new Map(state!.variables).get(rootScope) ?? [];
+  const rootEntries = new Map(variablesOf(state!.variables)).get(rootScope) ?? [];
   return {
     root: Object.fromEntries(rootEntries.map(([name, value]) => [name, (value as { value: unknown }).value])),
-    open: state!.openItems.map((item) => item.element).sort(),
+    open: valuesOf(state!.openItems).map((item) => item.element).sort(),
   };
 }
 

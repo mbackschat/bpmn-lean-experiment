@@ -12,7 +12,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
-import { decodeProgram, hooks, scopeParent, step, stimulusFromJson } from "@bpmn-lean/kernel";
+import { decodeProgram, hooks, scopeList, scopeParent, step, stimulusFromJson } from "@bpmn-lean/kernel";
 import type { State } from "@bpmn-lean/kernel";
 
 import { projectRoot } from "./pipeline-target-support.ts";
@@ -41,8 +41,8 @@ test("a raised event that reaches a called root writes its Call's outputs outwar
     state = stepped.value;
   }
   const after = state!;
-  const route = after.scopes.find((scope) => scope.calledInstance !== null && scope.element === "CallActivity_Route");
-  assert.ok(route !== undefined, JSON.stringify(after.scopes));
+  const route = scopeList(after.scopes).find((scope) => scope.calledInstance !== null && scope.element === "CallActivity_Route");
+  assert.ok(route !== undefined, JSON.stringify(scopeList(after.scopes)));
 
   const { raisedOutputs } = await kernelModule("feature/work/call.js");
   const { context } = await kernelModule("step.js");

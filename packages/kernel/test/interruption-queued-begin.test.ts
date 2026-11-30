@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -59,7 +59,7 @@ const ranked = (...elements: string[]): Json => ({ conditionChoices: elements.ma
 const interrupted = { ok: false, failure: { tag: "unsupported", code: "interrupted-before-wait" } };
 const open = (outcome: Outcome): string[] => {
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  return outcome.value.openItems.map((item) => item.element).sort();
+  return valuesOf(outcome.value.openItems).map((item) => item.element).sort();
 };
 
 /** `S -> T -> E` with the non-interrupting Event Sub-Process `HN` (`${a}`) and the interrupting `HI` (`${b}`). */

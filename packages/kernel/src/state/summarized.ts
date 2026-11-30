@@ -42,6 +42,7 @@ import {
   orderedGet,
   type Token,
   tokensReplaced,
+  orderedMapValues,
 } from "../state.js";
 
 /** Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. */
@@ -68,7 +69,7 @@ export function tokensBusy(state: State, scope: ScopeOccurrenceId): boolean {
 
 /** Replace the kind of the open item `id`, keeping its identity, its scope occurrence and its attachments. */
 export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {
-  return { ...state, openItems: state.openItems.map((item) => (sameItemKey(item.id, id) ? { ...item, kind } : item)) };
+  return { ...state, openItems: orderedMapValues(state.openItems, (item) => (sameItemKey(item.id, id) ? { ...item, kind } : item)) };
 }
 
 /**
@@ -98,7 +99,8 @@ export function unpark(state: State, consumed: readonly Parked[]): State {
 
 /** Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). */
 export function putHeld(state: State, occurrence: Occurrence): State {
-  const replaced = state.slots.held.filter((entry) => entry.occurrence === occurrence.id).map((entry) => entry.scope);
+  const held = orderedGet(state.slots.held, occurrence.id, compareOccurrenceId);
+  const replaced = held === undefined ? [] : [held.scope];
   return {
     ...state,
     slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope }) },

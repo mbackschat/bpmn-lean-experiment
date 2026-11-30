@@ -11,7 +11,7 @@ import {
   activity, base, end, flow, gateway, start, userWork, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 const literal = (value: boolean): Json => ({ simpleBoolean: { body: { literal: { value } } } });
 
@@ -44,7 +44,7 @@ function openAfterStart(json: Json): readonly string[] {
   assert.ok(stimulus.ok);
   const outcome = step(decoded.value, null, stimulus.value[1]);
   assert.ok(outcome.ok);
-  return outcome.value.openItems.map((item) => item.element).sort();
+  return valuesOf(outcome.value.openItems).map((item) => item.element).sort();
 }
 
 test("an Inclusive join fires while a loop that cannot reach its empty incoming flow holds a position", () => {

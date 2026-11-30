@@ -51,10 +51,13 @@ export type {
 } from "./il/types.js";
 export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
-  itemKeyText, leaveFlows, insertOccurrence, occurrenceList, occurrenceMapOf, orderedFind, orderedValues, parkedList, parkedMapOf, recorded, recountBusy,
+  itemKeyText, leaveFlows, insertOccurrence, occurrenceList, occurrenceMapOf, orderedFilter, orderedFind, orderedValues, parkedList, parkedMapOf, recorded, recountBusy,
+  heldList, heldMapOf, multiInstanceList, multiInstanceMapOf, runList, runMapOf, itemOrdinalsOf, slotOrdinalsOf, orderedEntries,
+  insertScope, scopeList, scopeMapOf, insertItem, itemList, openItemsOf, variablesList, variablesMapOf, orderedInsert, variableList, variableSetOf,
 } from "./state.js";
-export type { FeatureSlots, Occurrence, Parked } from "./state.js";
+export type { Compensable, CompensableChild, CompensationRun, Compensations, FeatureSlots, Held, MultiInstanceRun, Occurrence, OpenItem, Parked, ScopeOccurrence, Variables } from "./state.js";
 export { compareScopeOccurrenceId, rootScope, scopeParent } from "./state/key.js";
+export type { OccurrenceId, ScopeSlot } from "./state/key.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
 export { restoreIndexes } from "./state/rename.js";
 export type {

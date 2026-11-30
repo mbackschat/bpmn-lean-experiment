@@ -103,6 +103,7 @@ import {
   semanticFailure,
   itemAt, itemsInOrder, type OccurrenceId,
   scopeOf,
+  orderedFind,
 } from "../state.js";
 import {
   EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
@@ -406,7 +407,7 @@ function subscribeAll<T>(
  * called root, whose arming evaluates the host's boundaries with those starts as one evaluation.
  */
 function enabledWith(ctx: Ctx, state: State, host: OccurrenceId): ScopeOccurrenceId | null {
-  const opened = state.scopes.find((entry) => {
+  const opened = orderedFind(state.scopes, (entry) => {
     if (entry.occurrence !== host) return false;
     const declared = entry.element === null ? null : programElement(ctx.program, entry.element);
     return calledRoot(state, entry.id) || (declared !== null && elementScope(declared) !== null);

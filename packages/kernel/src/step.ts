@@ -39,6 +39,7 @@ import {
   breadthUnitKey, compareUnitKey, compensationsHeld, idleUnit, occurrenceIdParts, orderedAny, orderedErase, orderedHas,
   orderedSize, scopeEncloses, issuerFor, type UnitKey, unitRoot, UnitRootTag,
   scopeOf,
+  scopeList,
 } from "./state.js";
 import {
   ScopeRole, admitThen, cancelOccurrence, chooseStart, clearInside, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
@@ -254,7 +255,7 @@ function signalRun(hooks: Hooks, ctx: Ctx, next: Signal): SignalRun {
       }, [], [], [], [], (state) => [itemAt(state.openItems, next.item)?.scope ?? occurrenceIdParts(next.item.occurrence).scope]);
     case SignalTag.EndInstance:
       return other((state) => committed(endInstance(ctx, next.status, next.failure, state)), [], [], [], [],
-        (state) => state.scopes.map((scope) => scope.id));
+        (state) => scopeList(state.scopes).map((scope) => scope.id));
     case SignalTag.Compensate:
       return other((state) => hooks.compensate(ctx, next.scope, next.activity, next.trigger, next.leave, next.resume, state), [], [],
         [next.scope]);
@@ -540,7 +541,7 @@ function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
   const owner = owned === null ? null : occurrenceOf(state, owned);
   const ownedByInstance = owner !== null && continuationBody(owner.continuation) !== null;
   if (compensationsHeld(state.slots.compensation, scope)) return ScopeRole.CompensationHandler;
-  if (ownedByInstance || state.slots.multiInstances.some((run) => run.instances.some((iteration) => iterationHolds(iteration, scope)))) {
+  if (ownedByInstance || orderedAny(state.slots.multiInstances, (_, run) => run.instances.some((iteration) => iterationHolds(iteration, scope)))) {
     return ScopeRole.MultiInstanceInstance;
   }
   return ScopeRole.Ordinary;

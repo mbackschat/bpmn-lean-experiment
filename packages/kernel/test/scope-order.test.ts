@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -94,5 +94,5 @@ test("the scope occurrences a state holds are listed in key order, not in the or
   const started = run(forked("orderInvariant", true), null, begin);
   assert.deepEqual(entriesAndIdles(started)[0], ["H", "A"], "H is entered first");
   // The list view of the scope map (DC21, T75): outermost first, siblings by element name, whatever the entry order.
-  assert.deepEqual(started.scopes.map((entry) => entry.id), ["", "1:A#0/", "1:H#0/"]);
+  assert.deepEqual(valuesOf(started.scopes).map((entry) => entry.id), ["", "1:A#0/", "1:H#0/"]);
 });

@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { activity, base, end, flow, gateway, mapping, start, userWork, variable, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { compensateAll, complete, drive, handlerTask, throwing, userTask } from "./compensation-support.ts";
-import { admit, decodeProgram } from "./lean-paired.ts";
+import { admit, decodeProgram, valuesOf } from "./lean-paired.ts";
 
 /** `S -> P`, a Parallel fork whose `p1` enters `upstream` and whose `p2` goes straight to the Inclusive join `J`. */
 function forkedJoin(upstream: Json[], upstreamFlows: Json[]): Json {
@@ -33,7 +33,7 @@ function open(json: Json, ...stimuli: Json[]): readonly string[] {
   assert.equal(admit(decoded.value), null);
   const outcome = drive(json, ...stimuli);
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  return outcome.value.openItems.map((item) => item.element).sort();
+  return valuesOf(outcome.value.openItems).map((item) => item.element).sort();
 }
 
 test("an Inclusive join waits while a Compensation throw upstream of its empty flow waits for its handler", () => {

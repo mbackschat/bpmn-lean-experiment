@@ -26,20 +26,50 @@ import {
   hostViewJson,
   firingStimulusFromJson,
   observationJson,
+  heldList,
+  heldMapOf,
+  itemOrdinalsOf,
+  multiInstanceList,
+  multiInstanceMapOf,
+  itemList,
+  openItemsOf,
   occurrenceList,
   occurrenceMapOf,
+  orderedEntries,
   parkedList,
   parkedMapOf,
+  runList,
+  runMapOf,
+  scopeList,
+  scopeMapOf,
+  slotOrdinalsOf,
+  variablesList,
+  variablesMapOf,
+  variableList,
+  variableSetOf,
   restoreIndexes,
   runStep,
   stimulusFromJson,
   type EffectOutcome,
   type Input,
   type TimerFiring,
+  type Binding as KernelBinding,
+  type Compensable,
+  type CompensableChild,
+  type CompensationRun,
+  type Compensations,
+  type FeatureSlots,
+  type Held,
+  type MultiInstanceRun,
   type Occurrence,
+  type OccurrenceId as KernelOccurrenceId,
   type OccurrenceRef,
+  type OpenItem,
   type Parked,
   type Program,
+  type ScopeOccurrence,
+  type ScopeOccurrenceId,
+  type ScopeSlot,
   type State,
 } from "@bpmn-lean/kernel";
 
@@ -130,6 +160,68 @@ export type HostInput = Readonly<{ input: Input; firing: TimerFiring | null }>;
 /** The kernel's owners of what the Script evaluator must match: the JavaScript format names and the String bound. */
 export { defaultBounds, isJavascriptFormat } from "@bpmn-lean/kernel";
 
+/** A committed state as `encodeState` writes it: every keyed family as its list view. */
+type WireState = Omit<State, "scopes" | "occurrences" | "variables" | "openItems" | "itemOrdinals" | "scopeOrdinals" | "occurrenceOrdinals" | "slots"> & {
+  readonly scopes: readonly ScopeOccurrence[];
+  readonly occurrences: readonly Occurrence[];
+  readonly variables: readonly (readonly [ScopeOccurrenceId, readonly KernelBinding[]])[];
+  readonly openItems: readonly OpenItem[];
+  readonly itemOrdinals: readonly (readonly [KernelOccurrenceId, number])[];
+  readonly scopeOrdinals: readonly (readonly [ScopeSlot, number])[];
+  readonly occurrenceOrdinals: readonly (readonly [ScopeSlot, number])[];
+  readonly slots: Omit<FeatureSlots, "parked" | "held" | "multiInstances" | "compensation"> & {
+    readonly parked: readonly Parked[];
+    readonly held: readonly Held[];
+    readonly multiInstances: readonly MultiInstanceRun[];
+    readonly compensation: Omit<Compensations, "retained" | "runs" | "holders"> & {
+      readonly retained: readonly WireCompensable[];
+      readonly runs: readonly WireRun[];
+    };
+  };
+};
+
+/** A record whose variable snapshot, and each kept child's, travels as its list view in name order. */
+type WireChild = Omit<CompensableChild, "snapshot"> & { readonly snapshot: readonly KernelBinding[] };
+type WireCompensable = Omit<Compensable, "snapshot" | "children"> & { readonly snapshot: readonly KernelBinding[]; readonly children: readonly WireChild[] };
+type WireRun = Omit<CompensationRun, "pending" | "running"> & {
+  readonly pending: readonly WireCompensable[];
+  readonly running: readonly (readonly [ScopeOccurrenceId, WireCompensable])[];
+};
+
+function wireRecord(record: Compensable): WireCompensable {
+  return {
+    ...record, snapshot: variableList(record.snapshot), children: record.children.map((child) => ({ ...child, snapshot: variableList(child.snapshot) })),
+  };
+}
+
+function wireRun(run: CompensationRun): WireRun {
+  return { ...run, pending: run.pending.map(wireRecord), running: run.running.map(([context, record]) => [context, wireRecord(record)] as const) };
+}
+
+function snapshotOf(bindings: readonly KernelBinding[]): Compensable["snapshot"] {
+  return keyed("slots.compensation.snapshot", variableSetOf(bindings));
+}
+
+function stateRecord(record: WireCompensable): Compensable {
+  return {
+    ...record, snapshot: snapshotOf(record.snapshot), children: record.children.map((child) => ({ ...child, snapshot: snapshotOf(child.snapshot) })),
+  };
+}
+
+function stateRun(run: WireRun): CompensationRun {
+  return { ...run, pending: run.pending.map(stateRecord), running: run.running.map(([context, record]) => [context, stateRecord(record)] as const) };
+}
+
+/**
+ * A keyed family's map decoded from its list view, which the kernel builds without comparing keys and refuses (`undefined`)
+ * when the list is not in key order: such a list would build a tree whose searches miss entries it holds, so the decode
+ * fails closed, naming the family.
+ */
+function keyed<M>(family: string, map: M | undefined): M {
+  if (map === undefined) throw new Error(`state-decode-unsorted: ${family}`);
+  return map;
+}
+
 export const kernelPort: KernelPort<Program, State, HostInput> = {
   decodeProgram: (json) => decoded(decodeProgram(json), "program"),
   admit,
@@ -175,8 +267,8 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // every committed state holds them empty, the issuer the seed's (`orderJournal`, DC4; `queueBatch`; `compact`, DC12),
   // and a unit key is never a wire value. Nor the busy index, which `busyScopes` derives (DC21), nor the running-context
   // index, which the runs determine (DC29): decoding rebuilds both (`restoreIndexes`). Nor the idle reports and the
-  // token index, empty at commit (`orderJournal`). The occurrences and the parked arrivals travel as their list views
-  // (`occurrenceList`, `parkedList`), the decode rebuilding their maps.
+  // token index, empty at commit (`orderJournal`). Every keyed family travels as its list view in key order, the decode
+  // rebuilding its map (`keyed`).
   encodeState: (state) => {
     const {
       queuedTokens, queuedSignals, outboxes, transitions, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
@@ -188,15 +280,37 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
     if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
     const { holders, ...compensation } = committed.slots.compensation;
-    const parked = parkedList(committed.slots.parked);
+    const slots = {
+      ...committed.slots, parked: parkedList(committed.slots.parked), held: heldList(committed.slots.held),
+      multiInstances: multiInstanceList(committed.slots.multiInstances),
+      compensation: { ...compensation, retained: compensation.retained.map(wireRecord), runs: runList(compensation.runs).map(wireRun) },
+    };
     const occurrences = occurrenceList(committed.occurrences);
-    return internStrings(toWire({ ...committed, occurrences, slots: { ...committed.slots, parked, compensation }, journal: [], intents: [] }));
+    const scopes = scopeList(committed.scopes);
+    const openItems = itemList(committed.openItems);
+    const variables = variablesList(committed.variables);
+    const ordinals = {
+      itemOrdinals: orderedEntries(committed.itemOrdinals), scopeOrdinals: orderedEntries(committed.scopeOrdinals),
+      occurrenceOrdinals: orderedEntries(committed.occurrenceOrdinals),
+    };
+    return internStrings(toWire({ ...committed, scopes, occurrences, variables, openItems, ...ordinals, slots, journal: [], intents: [] }));
   },
   // The host decodes only what `encodeState` produced for this program.
   decodeState: (json): State => {
-    const wire = fromWire(expandStrings(json)) as State & { readonly occurrences: readonly Occurrence[]; readonly slots: { readonly parked: readonly Parked[] } };
+    const wire = fromWire(expandStrings(json)) as WireState;
+    const compensation = {
+      ...wire.slots.compensation, retained: wire.slots.compensation.retained.map(stateRecord),
+      runs: keyed("slots.compensation.runs", runMapOf(wire.slots.compensation.runs.map(stateRun))), holders: null,
+    };
+    const slots: FeatureSlots = {
+      ...wire.slots, parked: parkedMapOf(wire.slots.parked), held: keyed("slots.held", heldMapOf(wire.slots.held)),
+      multiInstances: keyed("slots.multiInstances", multiInstanceMapOf(wire.slots.multiInstances)), compensation,
+    };
     return restoreIndexes({
-      ...wire, occurrences: occurrenceMapOf(wire.occurrences), slots: { ...wire.slots, parked: parkedMapOf(wire.slots.parked) }, batchTokens: [], batchSignals: [], batchIntents: [],
+      ...wire, scopes: keyed("scopes", scopeMapOf(wire.scopes)), occurrences: keyed("occurrences", occurrenceMapOf(wire.occurrences)),
+      variables: keyed("variables", variablesMapOf(wire.variables)), openItems: keyed("openItems", openItemsOf(wire.openItems)), slots, batchTokens: [], batchSignals: [], batchIntents: [],
+      itemOrdinals: keyed("itemOrdinals", itemOrdinalsOf(wire.itemOrdinals)), scopeOrdinals: keyed("scopeOrdinals", slotOrdinalsOf(wire.scopeOrdinals)),
+      occurrenceOrdinals: keyed("occurrenceOrdinals", slotOrdinalsOf(wire.occurrenceOrdinals)),
       queuedTokens: null, queuedSignals: null, outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null,
       busyCount: null, idled: null, tokensIn: null,
     });

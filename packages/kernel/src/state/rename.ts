@@ -9,7 +9,10 @@ import {
   type HeldMap, insertHeld, insertRun, type MultiInstanceRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
-  compareScopeOccurrenceId, parkedList, parkedMapOf, recountBusy, treeMapInsert, occurrenceList,
+  compareScopeOccurrenceId, parkedList, parkedMapOf, recountBusy, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
+  type RunMap, runList,
+  scopeList,
+  insertItem, itemList, type OpenItems,
 } from "../state.js";
 import { assertNever } from "../il/types.js";
 
@@ -83,21 +86,21 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
   // Renamed runs are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
-  const runs = slots.compensation.runs.reduce<readonly CompensationRun[]>((renamed, run) => putRun(renamed, {
+  const runs = runList(slots.compensation.runs).reduce<RunMap>((renamed, run) => putRun(renamed, {
     ...run, scope: scope(run.scope), trigger: renameName(rename, run.trigger), pending: run.pending.map((record) => renameCompensable(rename, record)),
     running: run.running.map(([context, record]) => [scope(context), renameCompensable(rename, record)] as const),
     leave: run.leave === null ? null : id(run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
-  }), []);
+  }), null);
   return {
     // Renamed arrivals are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
     parked: parkedMapOf(parkedList(slots.parked).map((waiting) => ({ ...waiting, occurrence: id(waiting.occurrence), scope: scope(waiting.scope) }))),
     // Renamed held occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
-    held: slots.held.reduce<HeldMap>((renamed, held) =>
-      insertHeld(renamed, { ...held, occurrence: id(held.occurrence), scope: scope(held.scope) }), []),
+    held: heldList(slots.held).reduce<HeldMap>((renamed, held) =>
+      insertHeld(renamed, { ...held, occurrence: id(held.occurrence), scope: scope(held.scope) }), null),
     // Renamed runs are inserted afresh under their renamed body occurrences, as Lean's fold into an empty map inserts them.
-    multiInstances: slots.multiInstances.reduce<readonly MultiInstanceRun[]>((renamed, run) => insertRun(renamed, {
+    multiInstances: multiInstanceList(slots.multiInstances).reduce<MultiInstanceMap>((renamed, run) => insertRun(renamed, {
       ...run, scope: scope(run.scope), occurrence: id(run.occurrence), instances: run.instances.map((iteration) => renameIteration(rename, iteration)),
-    }), []),
+    }), null),
     // Every key and context may be renamed: the index is built afresh, as the renaming walks every run anyway.
     compensation: { retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs) },
     instances: slots.instances.map((data) => ({ ...data, root: scope(data.root) })),
@@ -152,23 +155,23 @@ export function renameState(
   return recountBusy({
     ...state,
     // Renamed scope occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
-    scopes: state.scopes.reduce<ScopeMap>((renamed, entry) => insertScope(renamed, {
+    scopes: scopeList(state.scopes).reduce<ScopeMap>((renamed, entry) => insertScope(renamed, {
       ...entry, id: scope(entry.id), position: rename(entry.position), occurrence: entry.occurrence === null ? null : id(entry.occurrence),
       calledInstance: entry.calledInstance === null ? null : renameInstanceName(entry.calledInstance, rename),
-    }), []),
+    }), null),
     // Renamed occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
     occurrences: occurrenceList(state.occurrences).reduce<OccurrenceMap>((renamed, occurrence) => insertOccurrence(renamed, {
       ...occurrence, id: id(occurrence.id), scope: scope(occurrence.scope), position: position(occurrence.position),
       continuation: continuation(occurrence.continuation), activation: rename(occurrence.activation),
     }), null),
     // Renamed keys are inserted afresh, in the renamed key order, as Lean's fold into an empty map inserts them.
-    variables: state.variables.reduce<State["variables"]>((renamed, [key, entries]) =>
-      treeMapInsert(renamed, scope(key), entries, compareScopeOccurrenceId), []),
+    variables: orderedEntries(state.variables).reduce<State["variables"]>((renamed, [key, entries]) =>
+      orderedInsert(renamed, scope(key), entries, compareScopeOccurrenceId), null),
     // Renamed keys are inserted afresh, in the renamed key order, as Lean's fold into an empty map inserts them.
-    openItems: state.openItems.map((item) => ({
+    openItems: itemList(state.openItems).reduce<OpenItems>((renamed, item) => insertItem(renamed, {
       ...item, id: renameItemKey(rename, item.id), position: rename(item.position), scope: scope(item.scope),
       attachedTo: item.attachedTo === null ? null : id(item.attachedTo),
-    })).sort((left, right) => compareItemKey(left.id, right.id)),
+    }), null),
     slots: renameSlots(rename, state.slots),
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),

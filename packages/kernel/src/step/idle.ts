@@ -7,9 +7,10 @@
  */
 import { type BranchSchedule } from "../il/types.js";
 import {
-  breadthUnitKey, compareScopeOccurrenceId, freshIssue, idle, keyedGet, orderedEntries, orderedErase, orderedGet, orderedInsert,
+  breadthUnitKey, compareScopeOccurrenceId, freshIssue, idle, orderedEntries, orderedErase, orderedGet, orderedInsert,
   orderedMinKey, type OrderedMap, positionUnit, root, type ScopeOccurrence, type ScopeOccurrenceId, seedUnit, type State, type UnitKey,
   compareUnitKey,
+  scopeList,
 } from "../state.js";
 import { type RunLog } from "./order.js";
 import { issueRank } from "./commit.js";
@@ -39,7 +40,7 @@ function idlePlace(schedule: BranchSchedule, log: RunLog, state: State, entry: S
 export type IdleRanked = Readonly<{ places: OrderedMap<IdlePlace, true> }>;
 
 function scopeAt(state: State, scope: ScopeOccurrenceId): ScopeOccurrence | null {
-  return keyedGet(state.scopes, scope, (entry) => entry.id, compareScopeOccurrenceId);
+  return orderedGet(state.scopes, scope, compareScopeOccurrenceId) ?? null;
 }
 
 /** Lean's `IdleRanked.addPlace`: `places` with the place of the scope occurrence `scope`, when `state` holds it idle. */
@@ -50,7 +51,7 @@ function idleAddPlace(schedule: BranchSchedule, log: RunLog, state: State, place
 
 /** Lean's `IdleRanked.ofState`: the index of the idle scope occurrences `state` holds, under `log`, at a closure's start. */
 export function idleRankedOf(schedule: BranchSchedule, log: RunLog, state: State): IdleRanked {
-  return { places: state.scopes.reduce<OrderedMap<IdlePlace, true>>((places, entry) => idleAddPlace(schedule, log, state, places, entry.id), null) };
+  return { places: scopeList(state.scopes).reduce<OrderedMap<IdlePlace, true>>((places, entry) => idleAddPlace(schedule, log, state, places, entry.id), null) };
 }
 
 /**

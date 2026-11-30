@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 import {
   activity, append, base, boundary, end, errorTrigger, escalationTrigger, eventSubProcess, flow, literalValue, loop, scope, start, task,
@@ -74,13 +74,13 @@ function openAfterCompleting(json: Json, completions: ReadonlyArray<readonly [st
     }));
   }
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  return outcome.value.openItems.map((item) => item.element).sort();
+  return valuesOf(outcome.value.openItems).map((item) => item.element).sort();
 }
 
 function openAfter(json: Json): string[] {
   const outcome = run(json);
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  return outcome.value.openItems.map((item) => item.element);
+  return valuesOf(outcome.value.openItems).map((item) => item.element);
 }
 
 function refusedWith(json: Json): string {

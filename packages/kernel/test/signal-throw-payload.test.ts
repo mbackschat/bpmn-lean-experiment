@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, variablesOf } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -47,7 +47,7 @@ function delivered(program: Program, names: readonly string[]): Record<string, u
   const outcome = step(program, null, input.value[1]);
   assert.ok(outcome.ok, JSON.stringify(outcome));
   const state: State = outcome.value;
-  const root = state.variables.find(([scopeId]) => scopeId === "")?.[1] ?? [];
+  const root = variablesOf(state.variables).find(([scopeId]) => scopeId === "")?.[1] ?? [];
   return Object.fromEntries(root.filter(([name]) => names.includes(name)));
 }
 

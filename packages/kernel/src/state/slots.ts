@@ -4,7 +4,10 @@
  */
 import { assertNever, compareStrings, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { type OccurrenceRef } from "./input.js";
-import { keyedErase, keyedGet, keyedInsert, type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert } from "./map.js";
+import {
+  type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
+  orderedOfSortedChecked, orderedSize, orderedValues,
+} from "./map.js";
 import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
@@ -20,10 +23,37 @@ export {
 };
 
 /**
- * Lean's `Variables`, one variable set keyed by name (DC21), written as its list view: its bindings in name order
- * (`compareStrings`, Lean's `String` order), the form the state codec writes (T75); no reader takes another order from it.
+ * Lean's `Variables`, one variable set keyed by name (DC21) in `compareStrings` order (Lean's `String` order), an AVL
+ * tree; the state codec writes its list view (`variableList`, T75), and no reader takes another order from it.
  */
-export type Variables = readonly Binding[];
+export type Variables = OrderedMap<string, Value>;
+
+/** Lean's `Variables.toList`: the bindings in name order, the form the state codec writes. */
+export function variableList(variables: Variables): Binding[] {
+  return orderedEntries(variables);
+}
+
+/** The variable set whose list view is `bindings`, `undefined` when they are not in name order: the state decode. */
+export function variableSetOf(bindings: readonly Binding[]): Variables | undefined {
+  return orderedOfSortedChecked(bindings, compareStrings);
+}
+
+/** The variables map's list view, each set's too: the form the state codec writes. */
+export function variablesList(variables: OrderedMap<ScopeOccurrenceId, Variables>): (readonly [ScopeOccurrenceId, Binding[]])[] {
+  return orderedEntries(variables).map(([scope, set]) => [scope, variableList(set)] as const);
+}
+
+/**
+ * The variables map whose list view is `entries` (`variablesList`), `undefined` when they or one set's bindings are not
+ * in key order: the state decode.
+ */
+export function variablesMapOf(
+  entries: readonly (readonly [ScopeOccurrenceId, readonly Binding[]])[],
+): OrderedMap<ScopeOccurrenceId, Variables> | undefined {
+  const sets = entries.map(([scope, bindings]) => [scope, variableSetOf(bindings)] as const);
+  return sets.some(([, set]) => set === undefined) ? undefined
+    : orderedOfSortedChecked(sets as readonly (readonly [ScopeOccurrenceId, Variables])[], compareScopeOccurrenceId);
+}
 
 /**
  * How an occurrence leaves: its element's own outgoing selection, the flows given (`flows []` consumes the token), or
@@ -189,56 +219,69 @@ export function compareRunKey(left: RunKey, right: RunKey): number {
 
 /**
  * Lean's `Holders`, the running-context index (DC21, DC29): under each handler or group context, the keys of the runs
- * whose `running` holds it, in key order (Lean's inner `TreeMap RunKey Unit` through its list view). It summarizes the
- * runs and is no wire content: the host strips it and rebuilds it on decode (`holdersOf`).
+ * whose `running` holds it (Lean's inner `TreeMap RunKey Unit`). It summarizes the runs and is no wire content: the
+ * host strips it and rebuilds it on decode (`holdersOf`).
  */
-export type Holders = OrderedMap<ScopeOccurrenceId, readonly RunKey[]>;
+export type Holders = OrderedMap<ScopeOccurrenceId, OrderedMap<RunKey, true>>;
 
 /** Lean's `holdersMark`: `holders` with the run `key` holding each of `contexts`. */
 function holdersMark(holders: Holders, key: RunKey, contexts: readonly ScopeOccurrenceId[]): Holders {
   return contexts.reduce<Holders>((marked, context) => orderedInsert(marked, context,
-    keyedInsert(orderedGet(marked, context, compareScopeOccurrenceId) ?? [], key, sameKey, compareRunKey), compareScopeOccurrenceId), holders);
+    orderedInsert(orderedGet(marked, context, compareScopeOccurrenceId) ?? null, key, true, compareRunKey), compareScopeOccurrenceId), holders);
 }
 
 /** Lean's `holdersUnmark`: `holders` with the run `key` holding none of `contexts`, a bucket left empty erased. */
 function holdersUnmark(holders: Holders, key: RunKey, contexts: readonly ScopeOccurrenceId[]): Holders {
   return contexts.reduce<Holders>((unmarked, context) => {
-    const rest = keyedErase(orderedGet(unmarked, context, compareScopeOccurrenceId) ?? [], key, sameKey, compareRunKey);
-    return rest.length === 0 ? orderedErase(unmarked, context, compareScopeOccurrenceId) : orderedInsert(unmarked, context, rest, compareScopeOccurrenceId);
+    const rest = orderedErase(orderedGet(unmarked, context, compareScopeOccurrenceId) ?? null, key, compareRunKey);
+    return orderedSize(rest) === 0 ? orderedErase(unmarked, context, compareScopeOccurrenceId) : orderedInsert(unmarked, context, rest, compareScopeOccurrenceId);
   }, holders);
 }
-
-const sameKey = (key: RunKey): RunKey => key;
 
 const runKeyOf = (run: CompensationRun): RunKey => ({ scope: run.scope, trigger: run.trigger });
 
 const runContexts = (run: CompensationRun): readonly ScopeOccurrenceId[] => run.running.map(([context]) => context);
 
+/**
+ * Lean's `RunMap`, the compensation runs keyed by scope occurrence and trigger (DC21), an AVL tree; the state codec
+ * writes its list view (`runList`). No reader takes an order from it.
+ */
+export type RunMap = OrderedMap<RunKey, CompensationRun>;
+
+/** Lean's `runList`: the runs in key order, the form the state codec writes. */
+export function runList(runs: RunMap): CompensationRun[] {
+  return orderedValues(runs);
+}
+
+/** The run map whose list view is `runs`, `undefined` when they are not in key order: the state decode. */
+export function runMapOf(runs: readonly CompensationRun[]): RunMap | undefined {
+  return orderedOfSortedChecked(runs.map((run) => [runKeyOf(run), run] as const), compareRunKey);
+}
+
 /** Lean's `holdersOf`: the running-context index of `runs`, built afresh. */
-export function holdersOf(runs: readonly CompensationRun[]): Holders {
-  return runs.reduce<Holders>((holders, run) => holdersMark(holders, runKeyOf(run), runContexts(run)), null);
+export function holdersOf(runs: RunMap): Holders {
+  return runList(runs).reduce<Holders>((holders, run) => holdersMark(holders, runKeyOf(run), runContexts(run)), null);
 }
 
 /**
- * `feature/compensation.ts`'s data: the retained records and the triggers in progress, `runs` Lean's `runMap` through
- * its list view `Compensations.runs`, in key order (`putRun`), the form the state codec writes (T75); no reader takes an
- * order from it. `holders` is the running-context index of `runs`.
+ * `feature/compensation.ts`'s data: the retained records and the triggers in progress, `runs` Lean's `runMap`;
+ * `holders` is the running-context index of `runs`.
  */
 export interface Compensations {
   readonly retained: readonly Compensable[];
-  readonly runs: readonly CompensationRun[];
+  readonly runs: RunMap;
   readonly holders: Holders;
 }
 
 /** Lean's `runMap.get?`: the run of key `key`, found by its key. */
 export function compensationsGet(compensation: Compensations, key: RunKey): CompensationRun | null {
-  return keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
+  return orderedGet(compensation.runs, key, compareRunKey) ?? null;
 }
 
 /** Lean's `Compensations.putRun`: `run` in place of the run under its key, the index moved with it. */
 export function compensationsPutRun(compensation: Compensations, run: CompensationRun): Compensations {
   const key = runKeyOf(run);
-  const replaced = keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
+  const replaced = orderedGet(compensation.runs, key, compareRunKey) ?? null;
   return {
     ...compensation,
     runs: putRun(compensation.runs, run),
@@ -248,28 +291,27 @@ export function compensationsPutRun(compensation: Compensations, run: Compensati
 
 /** Lean's `Compensations.removeRun`: the run of key `key` gone, with the contexts it held. */
 export function compensationsRemoveRun(compensation: Compensations, key: RunKey): Compensations {
-  const erased = keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
-  if (erased === null) return compensation;
+  const erased = orderedGet(compensation.runs, key, compareRunKey);
+  if (erased === undefined) return compensation;
   return {
     ...compensation,
-    runs: keyedErase(compensation.runs, key, runKeyOf, compareRunKey),
+    runs: orderedErase(compensation.runs, key, compareRunKey),
     holders: holdersUnmark(compensation.holders, key, runContexts(erased)),
   };
 }
 
 /** Lean's `Compensations.unholdContext`: the context `context` no longer running in the run of key `key`, found by its key. */
 export function compensationsUnholdContext(compensation: Compensations, key: RunKey, context: ScopeOccurrenceId): Compensations {
-  const run = keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
   return {
     ...compensation,
-    runs: run === null ? compensation.runs : putRun(compensation.runs, { ...run, running: run.running.filter(([held]) => held !== context) }),
+    runs: orderedModify(compensation.runs, key, compareRunKey, (run) => ({ ...run, running: run.running.filter(([held]) => held !== context) })),
     holders: holdersUnmark(compensation.holders, key, [context]),
   };
 }
 
 /** Lean's `Compensations.dropScopes`: the runs whose scope occurrence lies in `inside` gone, the index built afresh. */
 export function compensationsDropScopes(compensation: Compensations, inside: readonly ScopeOccurrenceId[]): Compensations {
-  const runs = compensation.runs.filter((run) => !inside.includes(run.scope));
+  const runs = orderedFilter(compensation.runs, (run) => !inside.includes(run.scope));
   return { ...compensation, runs, holders: holdersOf(runs) };
 }
 
@@ -279,9 +321,9 @@ export function compensationsDropScopes(compensation: Compensations, inside: rea
  * wrong one.
  */
 export function compensationsHolder(compensation: Compensations, context: ScopeOccurrenceId): CompensationRun | null {
-  const key = (orderedGet(compensation.holders, context, compareScopeOccurrenceId) ?? [])[0];
+  const key = orderedMinKey(orderedGet(compensation.holders, context, compareScopeOccurrenceId) ?? null);
   if (key === undefined) return null;
-  const run = keyedGet(compensation.runs, key, runKeyOf, compareRunKey);
+  const run = orderedGet(compensation.runs, key, compareRunKey) ?? null;
   return run !== null && run.running.some(([held]) => held === context) ? run : null;
 }
 
@@ -331,11 +373,36 @@ export function parkedMapOf(parked: readonly Parked[]): ParkedMap {
 export interface Held { readonly occurrence: OccurrenceId; readonly scope: ScopeOccurrenceId; }
 
 /**
- * Lean's `HeldMap`, the held occurrences keyed by occurrence (DC21), written as its list view (`heldList`): a value's
- * `occurrence` is its key, so the map is its values in key order, the form the state codec writes (T75). No reader
- * takes an order from it.
+ * Lean's `HeldMap`, the held occurrences keyed by occurrence (DC21), an AVL tree; the state codec writes its list view
+ * (`heldList`). No reader takes an order from it.
  */
-export type HeldMap = readonly Held[];
+export type HeldMap = OrderedMap<OccurrenceId, Held>;
+
+/** Lean's `heldList`: the held occurrences in key order, the form the state codec writes. */
+export function heldList(held: HeldMap): Held[] {
+  return orderedValues(held);
+}
+
+/** The held map whose list view is `held`, `undefined` when it is not in key order: the state decode. */
+export function heldMapOf(held: readonly Held[]): HeldMap | undefined {
+  return orderedOfSortedChecked(held.map((entry) => [entry.occurrence, entry] as const), compareOccurrenceId);
+}
+
+/**
+ * Lean's `MultiInstanceMap`, the running Multi-Instance Activities keyed by body occurrence (DC21), an AVL tree; the
+ * state codec writes its list view (`multiInstanceList`). No reader takes an order from it.
+ */
+export type MultiInstanceMap = OrderedMap<OccurrenceId, MultiInstanceRun>;
+
+/** Lean's `multiInstanceList`: the runs in key order, the form the state codec writes. */
+export function multiInstanceList(runs: MultiInstanceMap): MultiInstanceRun[] {
+  return orderedValues(runs);
+}
+
+/** The run map whose list view is `runs`, `undefined` when they are not in key order: the state decode. */
+export function multiInstanceMapOf(runs: readonly MultiInstanceRun[]): MultiInstanceMap | undefined {
+  return orderedOfSortedChecked(runs.map((run) => [run.occurrence, run] as const), compareOccurrenceId);
+}
 
 /**
  * Lean's `Parked.leastBy`: the parked arrival of `entries` whose occurrence's issue comes first under `le`, the first of
@@ -368,15 +435,13 @@ export interface InstanceData {
 /**
  * Feature-owned data. `parked` holds the occurrences that reached a join and wait for its other incoming flows
  * (`feature/flow.ts`), by occurrence: Lean's `parkedMap`, whose list view is `parkedList`; `held` holds those at an Activity whose InputSet is unavailable (BPMN 2.0.2 §10.4.2,
- * `feature/work.ts`), by occurrence: Lean's `heldMap` through its list view `FeatureSlots.held`. `multiInstances` holds
- * the running Multi-Instance Activities keyed by body occurrence: Lean's `multiInstanceMap` through its list view
- * `FeatureSlots.multiInstances`, the runs in key order (`insertRun`), the form the state codec writes (T75); no reader
- * takes an order from it.
+ * `feature/work.ts`), by occurrence: Lean's `heldMap`. `multiInstances` holds the running Multi-Instance Activities keyed
+ * by body occurrence: Lean's `multiInstanceMap`.
  */
 export interface FeatureSlots {
   readonly parked: ParkedMap;
   readonly held: HeldMap;
-  readonly multiInstances: readonly MultiInstanceRun[];
+  readonly multiInstances: MultiInstanceMap;
   readonly compensation: Compensations;
   readonly instances: readonly InstanceData[];
 }
@@ -386,7 +451,7 @@ export interface FeatureSlots {
  * so only the join and held waits count here. One of the three places that enumerate the slots.
  */
 export function featureSlotsKeptAlive(slots: FeatureSlots): readonly ScopeOccurrenceId[] {
-  return [...parkedList(slots.parked).map((entry) => entry.scope), ...slots.held.map((entry) => entry.scope)];
+  return [...parkedList(slots.parked).map((entry) => entry.scope), ...heldList(slots.held).map((entry) => entry.scope)];
 }
 
 /**
@@ -400,8 +465,8 @@ export function featureSlotsClear(
 ): FeatureSlots {
   return {
     parked: orderedFilter(slots.parked, (entry) => !inside.includes(entry.scope)),
-    held: slots.held.filter((entry) => !inside.includes(entry.scope)),
-    multiInstances: slots.multiInstances.filter((run) => !inside.includes(run.scope)),
+    held: orderedFilter(slots.held, (entry) => !inside.includes(entry.scope)),
+    multiInstances: orderedFilter(slots.multiInstances, (run) => !inside.includes(run.scope)),
     compensation: {
       ...compensationsDropScopes(slots.compensation, inside),
       retained: slots.compensation.retained.filter((record) => !nested.includes(record.scope)),
@@ -422,7 +487,7 @@ export interface Suspended { readonly element: ElementId; readonly scope: ScopeO
  * the run holding it, whose own resume counts. The third place that enumerates the slots.
  */
 export function featureSlotsSuspended(slots: FeatureSlots): readonly Suspended[] {
-  const resumed = slots.compensation.runs.flatMap((run): Suspended[] => {
+  const resumed = runList(slots.compensation.runs).flatMap((run): Suspended[] => {
     const resume = run.resume;
     if (resume === null) return [];
     switch (resume.tag) {
@@ -437,48 +502,42 @@ export function featureSlotsSuspended(slots: FeatureSlots): readonly Suspended[]
     }
     return assertNever(resume);
   });
-  const held = slots.held.map((entry): Suspended =>
+  const held = heldList(slots.held).map((entry): Suspended =>
     ({ element: occurrenceIdParts(entry.occurrence).element, scope: entry.scope, leave: leaveOutgoing }));
   return [...held, ...resumed];
 }
 
-/** Lean's `HeldMap.insert` under the held occurrence's own key: it replaces the one there and keeps key order. */
+/** Lean's `HeldMap.insert` under the held occurrence's own key: it replaces the one there. */
 export function insertHeld(held: HeldMap, entry: Held): HeldMap {
-  return keyedInsert(held, entry, heldKey, compareOccurrenceId);
+  return orderedInsert(held, entry.occurrence, entry, compareOccurrenceId);
 }
 
-const heldKey = (entry: Held): OccurrenceId => entry.occurrence;
-
-/** Lean's `MultiInstanceMap.insert` under the body occurrence's key: it replaces the run there and keeps key order. */
-export function insertRun(runs: readonly MultiInstanceRun[], run: MultiInstanceRun): readonly MultiInstanceRun[] {
-  return keyedInsert(runs, run, runKey, compareOccurrenceId);
+/** Lean's `MultiInstanceMap.insert` under the body occurrence's key: it replaces the run there. */
+export function insertRun(runs: MultiInstanceMap, run: MultiInstanceRun): MultiInstanceMap {
+  return orderedInsert(runs, run.occurrence, run, compareOccurrenceId);
 }
 
-const runKey = (run: MultiInstanceRun): OccurrenceId => run.occurrence;
-
-/** Lean's `RunMap.put`: `run` in place of the compensation run under its key, the runs kept in key order. */
-export function putRun(runs: readonly CompensationRun[], run: CompensationRun): readonly CompensationRun[] {
-  return keyedInsert(runs, run, (keyed) => keyed, compareRunKey);
+/** Lean's `RunMap.put`: `run` in place of the compensation run under its key. */
+export function putRun(runs: RunMap, run: CompensationRun): RunMap {
+  return orderedInsert(runs, runKeyOf(run), run, compareRunKey);
 }
 
 /** Lean's `MultiInstanceMap` lookup `runs[body]?`: the run under the body occurrence's key. */
-export function lookupRun(runs: readonly MultiInstanceRun[], body: OccurrenceId): MultiInstanceRun | null {
-  return keyedGet(runs, body, runKey, compareOccurrenceId);
+export function lookupRun(runs: MultiInstanceMap, body: OccurrenceId): MultiInstanceRun | null {
+  return orderedGet(runs, body, compareOccurrenceId) ?? null;
 }
 
 /** Lean's `TreeMap.insert` on a variable set: `value` under `name`, replacing the value there, kept in name order. */
 export function insertVariable(variables: Variables, name: string, value: Value): Variables {
-  return keyedInsert(variables, [name, value] as const, bindingName, compareStrings);
+  return orderedInsert(variables, name, value, compareStrings);
 }
 
 /** Lean's `TreeMap.insertIfNew` on a variable set: `value` under `name` unless the set binds `name` already. */
 export function insertVariableIfNew(variables: Variables, name: string, value: Value): Variables {
-  return variables.some(([held]) => held === name) ? variables : insertVariable(variables, name, value);
+  return orderedInsertIfNew(variables, name, value, compareStrings);
 }
 
 /** Lean's `Variables.ofBindings`: `bindings` as a variable set, a name bound twice keeping the value bound last (#147). */
 export function variablesOfBindings(bindings: readonly Binding[]): Variables {
-  return bindings.reduce<Variables>((set, [name, value]) => insertVariable(set, name, value), []);
+  return bindings.reduce<Variables>((set, [name, value]) => insertVariable(set, name, value), null);
 }
-
-const bindingName = (binding: Binding): string => binding[0];

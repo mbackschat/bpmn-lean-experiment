@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, rootScope, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 import {
@@ -48,10 +48,10 @@ function committed(json: Json): State {
   return outcome.value;
 }
 
-const open = (state: State): string[] => state.openItems.map((item) => item.element);
+const open = (state: State): string[] => valuesOf(state.openItems).map((item) => item.element);
 const rootVariables = (state: State): Record<string, unknown> => {
-  const root = state.scopes.find((entry) => entry.id === rootScope);
-  return Object.fromEntries((root === undefined ? undefined : new Map(state.variables).get(root.id)) ?? []);
+  const root = valuesOf(state.scopes).find((entry) => entry.id === rootScope);
+  return Object.fromEntries((root === undefined ? undefined : new Map(variablesOf(state.variables)).get(root.id)) ?? []);
 };
 const code = { tag: "string", value: "X" };
 
