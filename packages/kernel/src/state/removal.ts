@@ -112,11 +112,11 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
   const unmarked = orderedSelect(cleared.scopes, (candidate) => candidate.id === scope).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []);
   return {
     ...cleared,
-    scopes: orderedFilter(cleared.scopes, (candidate) => candidate.id !== scope),
+    scopes: orderedErase(cleared.scopes, scope, compareScopeOccurrenceId),
     busyCount: busyUnmark(cleared.busyCount, unmarked),
     idled: idleReport(cleared.idled, issuerUnit(cleared), unmarked),
-    scopeOrdinals: orderedFilter(cleared.scopeOrdinals, (_, slot) => slot.parent !== scope),
-    occurrenceOrdinals: orderedFilter(cleared.occurrenceOrdinals, (_, slot) => slot.parent !== scope),
+    scopeOrdinals: eraseCounters(cleared.scopeOrdinals, scope),
+    occurrenceOrdinals: eraseCounters(cleared.occurrenceOrdinals, scope),
     variables: orderedErase(cleared.variables, scope, compareScopeOccurrenceId),
     slots: {
       ...cleared.slots,

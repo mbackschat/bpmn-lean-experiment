@@ -290,7 +290,7 @@ theorem parents_append {s : State} (parents : ParentsStand s) {scopes : List Sco
     exact kept (this ▸ stands)
 
 theorem left_scopes (s : State) (context : ScopeOccurrenceId) : (s.leaveScope le context).scopes.Sublist s.scopes := by
-  rw [Laws.State.leaveScope_scopes]; exact List.filter_sublist.trans (Laws.State.clearInside_shrinks s context []).1
+  exact (Laws.State.leaveScope_scopes_sublist s context).trans (Laws.State.clearInside_shrinks s context []).1
 
 /-- A scope occurrence stays when a scope occurrence is left exactly when it is neither that one nor below it. -/
 theorem left_mem {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) {context : ScopeOccurrenceId}
@@ -597,10 +597,8 @@ theorem left_runs (s : State) (context : ScopeOccurrenceId) :
   rw [(Laws.State.leaveScope_slots s context).2.2, Laws.State.clearInside_runs]; exact List.filter_sublist
 
 theorem left_keyed {s : State} (keyed : Laws.State.ScopesKeyed s.scopeMap) (context : ScopeOccurrenceId) :
-    Laws.State.ScopesKeyed (s.leaveScope le context).scopeMap := by
-  obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s context []
-  rw [(Laws.State.leaveScope_eq (le := le) s context).1, made]
-  exact Laws.State.scopesKeyed_filter (Laws.State.scopesKeyed_filter keyed _) _
+    Laws.State.ScopesKeyed (s.leaveScope le context).scopeMap :=
+  Laws.State.leaveScope_keyed keyed context
 
 theorem left_retained (s : State) (context : ScopeOccurrenceId) :
     (s.leaveScope le context).slots.compensation.retained.Sublist s.slots.compensation.retained := by

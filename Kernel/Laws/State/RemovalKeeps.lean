@@ -29,9 +29,9 @@ theorem leaveScope_grows {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : S
     ScopeGrows s (s.leaveScope le scope) := by
   have shape := (leaveScope_eq (le := le) s scope).1
   refine (clearInside_grows keyed scope []).trans (.shrink
-    (fun _ member => by rw [standingKeys, leaveScope_scopes] at member; exact (List.filter_sublist.map _).subset member) (fun _ standing _ => ?_)
-    (.of_eq (by rw [leaveScope_issued, clearInside_issued])))
-  rw [standingKeys, leaveScope_scopes] at standing
+    (fun _ member => by rw [standingKeys, leaveScope_scopes keyed] at member; exact (List.filter_sublist.map _).subset member)
+    (fun _ standing _ => ?_) (.of_eq (by rw [leaveScope_issued, clearInside_issued])))
+  rw [standingKeys, leaveScope_scopes keyed] at standing
   rw [shape]
   obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp standing
   exact getD_filter_keep fun _ => (List.mem_filter.mp inside).2
@@ -48,14 +48,16 @@ theorem leaveScope_occurrenceGrows {s : State} (keyed : ScopesKeyed s.scopeMap) 
   have table : TableGrows (s.clearInside le scope) (s.leaveScope le scope) :=
     .of_eq (by rw [leaveScope_issued, clearInside_issued])
   have grows : ScopeGrows (s.clearInside le scope) (s.leaveScope le scope) := .shrink
-    (fun _ member => by rw [standingKeys, leaveScope_scopes] at member; exact (List.filter_sublist.map _).subset member) (fun _ standing _ => by
-      rw [standingKeys, leaveScope_scopes] at standing
+    (fun _ member => by rw [standingKeys, leaveScope_scopes keyed] at member; exact (List.filter_sublist.map _).subset member)
+    (fun _ standing _ => by
+      rw [standingKeys, leaveScope_scopes keyed] at standing
       rw [shape]
       obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp standing
       exact getD_filter_keep fun _ => (List.mem_filter.mp inside).2) table
   refine cleared.trans (.of_scopes grows (fun _ member _ => by
-    rw [standingKeys, leaveScope_scopes] at member; exact (List.filter_sublist.map _).subset member) (fun _ standing _ => ?_) table)
-  rw [standingKeys, leaveScope_scopes] at standing
+    rw [standingKeys, leaveScope_scopes keyed] at member; exact (List.filter_sublist.map _).subset member)
+    (fun _ standing _ => ?_) table)
+  rw [standingKeys, leaveScope_scopes keyed] at standing
   rw [shape]
   obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp standing
   exact Nat.le_of_eq (getD_filter_keep fun _ => (List.mem_filter.mp inside).2).symm
@@ -67,14 +69,14 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
   have shape := (leaveScope_eq (le := le) s scope).1
   have scopes : ∀ entry, entry ∈ (s.leaveScope le scope).scopes ↔ entry ∈ s.scopes ∧ ¬ Within s entry.id scope := by
     intro entry
-    rw [leaveScope_scopes]
+    rw [leaveScope_scopes formed.distinct.scopesKeyed]
     simp only [List.mem_filter, cleared.scopes entry, bne_iff_ne, ne_eq, StrictlyWithin]
     by_cases same : entry.id = scope
     · simp [same, Within.refl]
     · simp [same]
   have fewer : ScopesSub (s.leaveScope le scope).scopeMap s.scopeMap := by
     rw [shape]
-    exact cleared.scopesSub.trans (ScopesSub.filter _ _)
+    exact cleared.scopesSub.trans (ScopesSub.erase _ _)
   refine {
       scopes := scopes, occurrences := fun occurrence => ?_, items := fun item => ?_, tokens := fun token => ?_,
       variables := fun x entries => ?_, scopesSub := fewer,
@@ -375,7 +377,7 @@ theorem cancel_wellFormed {s : State} (formed : WellFormed program s) (id : Occu
 private theorem leaveScope_shrinks (s : State) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).scopes.Sublist s.scopes ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion := by
   obtain ⟨fewer, same⟩ := clearInside_shrinks s scope []
-  exact ⟨by rw [leaveScope_scopes]; exact List.filter_sublist.trans fewer, by rw [(leaveScope_eq s scope).1]; exact same⟩
+  exact ⟨(leaveScope_scopes_sublist s scope).trans fewer, by rw [(leaveScope_eq s scope).1]; exact same⟩
 
 private theorem leaveAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : State), ScopesKeyed t.scopeMap →
     (scopes.foldl (fun t entry => t.leaveScope le entry.id) t).scopes.Sublist t.scopes ∧

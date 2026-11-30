@@ -590,7 +590,7 @@ theorem leaveScope_busy {s : State} (counted : BusyCounted s) (indexed : TokensI
   refine cleared.shift [] (((s.clearInside le scope).scopes.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap
     (·.parent)) (by rw [made]; rfl) fun x => ?_
   have split := count_flatMap_filter (s.clearInside le scope).scopes (·.id == scope) (·.parent.toList) x
-  rw [busyScopes_count, busyScopes_count, tokens, items, occurrences, kept, leaveScope_scopes]
+  rw [busyScopes_count, busyScopes_count, tokens, items, occurrences, kept, leaveScope_scopes keyed]
   simp only [filterMap_parent, List.count_nil, bne] at *
   omega
 

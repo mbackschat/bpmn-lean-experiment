@@ -92,13 +92,13 @@ instance's root takes its instance entry with it, which every reader finds only 
 def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) : State :=
   let cleared := state.clearInside le scope
   { cleared with
-      scopeMap := cleared.scopeMap.filter fun _ entry => entry.id != scope
+      scopeMap := cleared.scopeMap.erase scope
       busyCount := busyUnmark cleared.busyCount
         ((scopeList cleared.scopeMap |>.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap (·.parent))
       idled := idleReport cleared.idled cleared.issuing
         ((scopeList cleared.scopeMap |>.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap (·.parent))
-      scopeOrdinals := cleared.scopeOrdinals.filter fun slot _ => slot.parent != scope
-      occurrenceOrdinals := cleared.occurrenceOrdinals.filter fun slot _ => slot.parent != scope
+      scopeOrdinals := eraseCounters cleared.scopeOrdinals scope
+      occurrenceOrdinals := eraseCounters cleared.occurrenceOrdinals scope
       variables := cleared.variables.erase scope
       slots := { cleared.slots with
         compensation := { cleared.slots.compensation with

@@ -73,8 +73,7 @@ private theorem leaveAll_kept : ∀ (scopes : List ScopeOccurrence) (t : State),
     obtain ⟨draft, cleared⟩ := Laws.State.clearInside_eq (le := le) t entry.id []
     refine ⟨fun found member => ?_, fun found member => ?_⟩
     · have inLeft := scopes found member
-      rw [Laws.State.leaveScope_scopes] at inLeft
-      exact (Laws.State.clearInside_shrinks t entry.id []).1.subset (List.mem_filter.mp inLeft).1
+      exact (Laws.State.clearInside_shrinks t entry.id []).1.subset ((Laws.State.leaveScope_scopes_sublist t entry.id).subset inLeft)
     · have inLeft := instances found member
       rw [Laws.State.leaveScope_slots_eq, cleared] at inLeft
       exact (List.mem_filter.mp (List.mem_filter.mp inLeft).1).1

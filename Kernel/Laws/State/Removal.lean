@@ -416,7 +416,7 @@ theorem leaveScope_indexed (s : State) (scope : ScopeOccurrenceId) :
 /-- `State.leaveScope` clears the scope occurrence, then removes it and its variable set, and keeps the instance. -/
 theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
     s.leaveScope le scope = { s.clearInside le scope with
-      scopeMap := (s.clearInside le scope).scopeMap.filter fun _ entry => entry.id != scope
+      scopeMap := (s.clearInside le scope).scopeMap.erase scope
       scopeOrdinals := (s.clearInside le scope).scopeOrdinals.filter fun slot _ => slot.parent != scope
       occurrenceOrdinals := (s.clearInside le scope).occurrenceOrdinals.filter fun slot _ => slot.parent != scope
       variables := (s.clearInside le scope).variables.erase scope
@@ -431,13 +431,13 @@ theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
         ((scopeList (s.clearInside le scope).scopeMap |>.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap
           (·.parent)) } ∧
     (s.leaveScope le scope).instanceId = s.instanceId := by
-  simp [State.leaveScope, State.clearInside, State.recordCancelled]
+  simp [State.leaveScope, State.clearInside, State.recordCancelled, eraseCounters_eq]
 
 /-- Leaving keeps the scope occurrences keyed. -/
 theorem leaveScope_keyed {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
     ScopesKeyed (s.leaveScope le scope).scopeMap := by
   rw [(leaveScope_eq s scope).1]
-  exact Keyed.keyedOn_filter (clearInside_keyed keyed scope []) _
+  exact Keyed.keyedOn_erase (clearInside_keyed keyed scope []) _
 
 theorem leaveScope_tokensIn {s : State} (indexed : TokensIndexed s) (scope : ScopeOccurrenceId) :
     TokensIndexed (s.leaveScope le scope) := by
@@ -449,11 +449,18 @@ theorem leaveAll_tokensIn : ∀ (scopes : List ScopeOccurrence) (t : State), Tok
   | [], _, indexed => indexed
   | entry :: rest, _, indexed => leaveAll_tokensIn rest _ (leaveScope_tokensIn indexed entry.id)
 
-/-- Leaving filters the cleared list view: a filter that reads only the value keeps the key order. -/
-theorem leaveScope_scopes (s : State) (scope : ScopeOccurrenceId) :
+/-- Leaving keeps a sublist of the cleared list view, whatever the state. -/
+theorem leaveScope_scopes_sublist (s : State) (scope : ScopeOccurrenceId) :
+    (s.leaveScope le scope).scopes.Sublist (s.clearInside le scope).scopes := by
+  rw [(leaveScope_eq s scope).1, scopes_eq, scopes_eq, scopeList_eq, scopeList_eq]
+  exact Keyed.values_erase_sublist _ _
+
+/-- **Leaving cuts its own scope occurrence by key** (`erase`), which under the keyed invariant filters the cleared list
+view: a filter that reads only the value keeps the key order. -/
+theorem leaveScope_scopes {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).scopes = (s.clearInside le scope).scopes.filter (·.id != scope) := by
-  rw [(leaveScope_eq s scope).1]
-  simp only [scopes_eq, scopeList_filter_val]
+  rw [(leaveScope_eq s scope).1, scopes_eq, scopes_eq, Keyed.erase_eq_filter_val (clearInside_keyed keyed scope []),
+    scopeList_filter_val]
 
 /-- What clearing keeps of each family the busy list reads: the queued tokens, open items, occurrences, scope
 occurrences and slot waits outside the subtree, and the items and occurrences `keep` names. -/
@@ -673,7 +680,7 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
       exact key_congr (instanceOf_congr (s := s) (t := State.withoutRecord s id) (by rw [withoutRecord_eq])
         (by rw [withoutRecord_eq]) _)
     simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, keyOf, foldl_eraseCounters,
-      Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter]
+      eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter]
     simp only [withoutRecord_eq, occurrences_eq, occurrenceList_filter_val]
     simp only [occurrences_eq] at removed
     rw [removed]
@@ -763,8 +770,8 @@ theorem clearInside_countersFrom {start s : State} (counted : CountersFrom start
 theorem leaveScope_countersFrom {start s : State} (counted : CountersFrom start s) (scope : ScopeOccurrenceId) :
     CountersFrom start (s.leaveScope le scope) :=
   (clearInside_countersFrom counted scope []).lower
-    (fun _ => by simp only [State.leaveScope]; exact getD_filter_le _ _ _)
-    (fun _ => by simp only [State.leaveScope]; exact getD_filter_le _ _ _)
+    (fun _ => by simp only [State.leaveScope, eraseCounters_eq]; exact getD_filter_le _ _ _)
+    (fun _ => by simp only [State.leaveScope, eraseCounters_eq]; exact getD_filter_le _ _ _)
     fun _ => by simp only [State.leaveScope]; exact Nat.le_refl _
 
 /-- Leaving scope occurrences one after another prunes counters only. -/

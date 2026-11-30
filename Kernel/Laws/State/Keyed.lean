@@ -202,6 +202,31 @@ theorem mem_values_erase {m : TreeMap κ ν compare} (keyed : KeyedOn key m) {k 
     have hc : ¬ compare k (key value) = .eq := fun e => ne (Std.LawfulEqCmp.eq_of_compare e).symm
     simp [hc, h]
 
+/-- Erasing a key is the filter by key, whatever the map. -/
+theorem erase_eq_filter_key (m : TreeMap κ ν compare) (k : κ) : m.erase k = m.filter fun x _ => !(compare k x == .eq) := by
+  refine Std.ExtTreeMap.ext_getElem? fun x => ?_
+  rw [Std.ExtTreeMap.getElem?_erase, Std.ExtTreeMap.getElem?_filter']
+  cases m[x]? <;> by_cases same : compare k x = .eq <;> simp [same, Option.filter]
+
+/-- The values a map keeps when a key is erased are a sublist of its values, whatever the map. -/
+theorem values_erase_sublist (m : TreeMap κ ν compare) (k : κ) : (values (m.erase k)).Sublist (values m) := by
+  rw [erase_eq_filter_key, values, values, Std.ExtTreeMap.toList_filter]
+  exact List.filter_sublist.map _
+
+/-- In a keyed map, erasing a key is the filter by the key each value carries. -/
+theorem erase_eq_filter_val [DecidableEq κ] {m : TreeMap κ ν compare} (keyed : KeyedOn key m) (k : κ) :
+    m.erase k = m.filter fun _ value => key value != k := by
+  refine Std.ExtTreeMap.ext_getElem? fun x => ?_
+  rw [Std.ExtTreeMap.getElem?_erase, Std.ExtTreeMap.getElem?_filter']
+  cases found : m[x]? with
+  | none => simp
+  | some value =>
+    have own : key value = x := keyed x value found
+    by_cases same : x = k
+    · subst same; simp [Option.filter, own]
+    · have apart : ¬ compare k x = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h).symm
+      simp [apart, same, own, Option.filter]
+
 /-- A map of one entry holds that entry's value alone. -/
 @[simp] theorem mem_values_single {k : κ} {new value : ν} : value ∈ values ((∅ : TreeMap κ ν compare).insert k new) ↔ value = new := by
   simp only [mem_values, Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_empty]

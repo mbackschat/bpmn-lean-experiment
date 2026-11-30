@@ -136,15 +136,17 @@ theorem leaveScope_compensation {s : State} (keyed : ScopesKeyed s.scopeMap) (sc
     (s.leaveScope le scope).scopes = (s.scopes.filter fun entry =>
       !((s.subtree le scope).filter (· != scope)).contains entry.id).filter (·.id != scope) ∧
     (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion := by
-  have scopes := clearInside_scopes (le := le) keyed scope []
-  obtain ⟨_, made⟩ := clearInside_eq s scope []
-  rw [leaveScope_slots_eq, (leaveScope_eq s scope).1, made]
-  refine ⟨rfl, ?_, ?_, rfl, rfl⟩
-  · show runList (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) = _
+  have rest : (s.leaveScope le scope).slots.compensation.retained =
+      (s.slots.compensation.retained.filter fun record =>
+        !((s.subtree le scope).filter (· != scope)).contains record.scope).filter (·.scope != scope) ∧
+      (s.leaveScope le scope).slots.compensation.runs = s.slots.compensation.runs.filter (!(s.subtree le scope).contains ·.scope) ∧
+      (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion := by
+    obtain ⟨_, made⟩ := clearInside_eq s scope []
+    rw [leaveScope_slots_eq, (leaveScope_eq s scope).1, made]
+    refine ⟨rfl, ?_, rfl, rfl⟩
+    show runList (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) = _
     simp only [runList_filter, key_scope]
-  rw [made] at scopes
-  simp only [scopes_eq, scopeList_filter_val] at scopes ⊢
-  rw [scopes]
+  exact ⟨rest.1, rest.2.1, by rw [leaveScope_scopes keyed, clearInside_scopes keyed], rest.2.2⟩
 
 /-! ## The elements a scope occurrence declares -/
 

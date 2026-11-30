@@ -433,7 +433,7 @@ theorem idleReported_leave {s : State} (le : Issue → Issue → Bool) (held : I
     (by rw [Laws.State.leaveScope_issuing, Laws.State.clearInside_issuing])
     (.unmark (marked := []) (by rw [Laws.State.leaveScope_busyCount]; rfl)
       (by rw [Laws.State.leaveScope_idled, Laws.State.leaveScope_issuing]) fun _ inside => inside)
-    fun entry member _ => .inl (by rw [Laws.State.leaveScope_scopes] at member; exact (List.mem_filter.mp member).1)
+    fun entry member _ => .inl ((Laws.State.leaveScope_scopes_sublist s scope).subset member)
 
 variable {b} in
 theorem idleReported_withoutRecord {t : State} (id : OccurrenceId) (held : IdleReported b t) :
