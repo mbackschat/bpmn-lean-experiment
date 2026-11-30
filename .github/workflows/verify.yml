@@ -237,6 +237,46 @@ jobs:
           path: .lake
           key: verify-lean-checks-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+  # Guard 22's growth probe builds a fresh clone of HEAD, so it needs no library output and runs beside the Lean
+  # library job; beside guard 15's builds it held the Lean checks job within 90 s of its limit (2026-11-30).
+  verify_lean_growth:
+    name: verify Lean growth probe
+    needs:
+      - changes
+    if: needs.changes.outputs.product1 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve pinned Node version
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+
+      - name: Set up Lean
+        uses: leanprover/lean-action@38fbc41a8c28c4cbaec22d7f7de508ec2e7c0dd9 # v1.5.0
+        with:
+          auto-config: false
+          build: false
+          test: false
+          use-mathlib-cache: false
+
+      - name: Require clean committed HEAD
+        run: node scripts/clean-committed-head.ts
+
+      - name: Verify Lean growth probe
+        run: ./scripts/verify.sh lean-growth
+
   # The retained-evidence replay ran every scenario in one job and outgrew its 20-minute limit as scenarios were retained
   # (Verify run 43375697737 was cancelled at that limit; the replay step alone took 15.5 minutes in run 43370273960), so
   # each shard replays its own deterministic part (`scripts/cib-evidence-shards.ts`) in a job of its own, and
@@ -582,6 +622,7 @@ jobs:
       - changes
       - verify_lean
       - verify_lean_checks
+      - verify_lean_growth
       - verify_runtime
       - verify_temporal
       - verify_pipeline
@@ -595,6 +636,7 @@ jobs:
           echo "Product 1 selected: ${{ needs.changes.outputs.product1 }}"
           echo "Lean library result: ${{ needs.verify_lean.result }}"
           echo "Lean executable checks result: ${{ needs.verify_lean_checks.result }}"
+          echo "Lean growth probe result: ${{ needs.verify_lean_growth.result }}"
           echo "runtime verification result: ${{ needs.verify_runtime.result }}"
           echo "Temporal verification result: ${{ needs.verify_temporal.result }}"
           echo "integration verification result: ${{ needs.verify_pipeline.result }}"
@@ -602,6 +644,7 @@ jobs:
           test "${{ needs.changes.outputs.product1 }}" = "false" || {
             test "${{ needs.verify_lean.result }}" = "success"
             test "${{ needs.verify_lean_checks.result }}" = "success"
+            test "${{ needs.verify_lean_growth.result }}" = "success"
             test "${{ needs.verify_runtime.result }}" = "success"
             test "${{ needs.verify_temporal.result }}" = "success"
             test "${{ needs.verify_pipeline.result }}" = "success"

@@ -39,11 +39,19 @@ verify_lean_library() {
 # The integration lane restores this stage's output, so it builds every native driver a package test runs.
 verify_lean_checks() {
   ./scripts/lake.sh build kernelRun
-  # Guards 15 and 22: each builds a fresh clone of HEAD, so neither touches this checkout. One reference build, timed
-  # first on the same runner, turns both lanes' timings into seconds on the reference runner.
+  # Guard 15 builds a fresh clone of HEAD, so it never touches this checkout. A reference build timed first on the same
+  # runner turns its timings into seconds on the reference runner.
   KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
   export KERNEL_BUILD_REFERENCE_CPU
   node scripts/kernel-build-budget.ts lean
+}
+
+# Guard 22's growth probe has a job of its own: beside guard 15's builds it held the Lean checks job within 90 s of its
+# 10 minutes on the slowest runner (2026-11-30), where the job's limit would fail before the guards' bounds. It builds a
+# fresh clone, so it needs no library output, and it calibrates on its own runner.
+verify_lean_growth() {
+  KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
+  export KERNEL_BUILD_REFERENCE_CPU
   node scripts/kernel-build-budget.ts growth
 }
 
@@ -80,14 +88,16 @@ case "${1:-all}" in
     verify_common
     verify_lean_library
     verify_lean_checks
+    verify_lean_growth
     verify_runtime
     verify_temporal
     verify_pipeline
     ;;
   lean-library) verify_lean_library ;;
   lean-checks) verify_lean_checks ;;
+  lean-growth) verify_lean_growth ;;
   runtime) verify_common; verify_runtime ;;
   temporal) verify_temporal ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|runtime|temporal|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-growth|runtime|temporal|pipeline]" >&2; exit 2 ;;
 esac

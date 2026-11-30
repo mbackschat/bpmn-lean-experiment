@@ -285,6 +285,20 @@ test("hosted Lean checks consume the completed library output in a separate boun
   );
 });
 
+test("the growth probe runs in a bounded job of its own that verify-complete requires", async () => {
+  const workflow = await readFile(verificationWorkflowPath, "utf8");
+  const source = await readFile(verifyScriptPath, "utf8");
+  assert.match(workflow, /verify_lean_growth:[\s\S]*?needs:\n      - changes\n[\s\S]*?timeout-minutes: 10[\s\S]*?run: \.\/scripts\/verify\.sh lean-growth/u);
+  assert.match(workflow, /verify-complete:[\s\S]*?- verify_lean_growth\n[\s\S]*?test "\$\{\{ needs\.verify_lean_growth\.result \}\}" = "success"/u);
+  const checks = source.match(/^verify_lean_checks\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  const growth = source.match(/^verify_lean_growth\(\) \{\n([\s\S]*?)^\}/mu)?.[1] ?? "";
+  assert.doesNotMatch(checks, /kernel-build-budget\.ts growth/u);
+  // Each job calibrates on its own runner before it times a build.
+  for (const [body, mode] of [[checks, "lean"], [growth, "growth"]] as const) {
+    assert.match(body, new RegExp(`kernel-build-budget\\.ts calibrate\\)[\\s\\S]*?kernel-build-budget\\.ts ${mode}$`, "mu"));
+  }
+});
+
 // Re-running a failed job raises github.run_attempt while the producing job keeps
 // its earlier key, so an exact-attempt restore misses on every partial rerun. A
 // run builds one commit, so any attempt's staged output is valid input.
