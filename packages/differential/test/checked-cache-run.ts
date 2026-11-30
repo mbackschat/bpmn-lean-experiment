@@ -3,6 +3,8 @@
  * `--import ./checked-cache.ts`, the checked one (and with `--import ./checked-cache-mutant.ts`, a mutant of it):
  * - `checked-cache-run.ts answers <cases.json> <out.json> [<scenario>...]` runs the cases of `key-order-cases.ts` (the
  *   named scenarios' only, when given) through the TypeScript kernel and writes a `CheckedRun`;
+ * - `checked-cache-run.ts shard <cases.json> <out.json> <index> <count>` does the same for the `index`th of `count`
+ *   contiguous shards of the cases, so the corpus test holds one shard's run in a process at a time;
  * - `checked-cache-run.ts compensation-witness` removes the one compensation run of a hand-built state that holds a
  *   running context and prints the violations the whole check finds, as the corpus never removes a run that holds one.
  */
@@ -15,8 +17,10 @@ import { state as kernel } from "./checked-cache-kernel.ts";
 import { takeReport } from "./checked-cache-observe.ts";
 import { type KeyOrderCase, typeScriptAnswer } from "./key-order-cases.ts";
 
-/** What `answers` writes: each case's scenario and its answer's sha256, in case order, and what the checked build saw. */
+/** What `answers` and `shard` write: each case's scenario and its answer's sha256, in case order, and what the checked build saw. */
 export type CheckedRun = Readonly<{
+  /** The number of cases in the file, of which `scenarios` are the ones this run took. */
+  total: number;
   scenarios: readonly string[];
   digests: readonly string[];
   /** The cases with a violation, and the index rows and check points that found one in each. */
@@ -27,10 +31,32 @@ export type CheckedRun = Readonly<{
   commits: number;
 }>;
 
-async function answers(casesPath: string, outPath: string, only: readonly string[]): Promise<void> {
+/** The cases of the file a run takes. */
+type Selection = (all: readonly KeyOrderCase[]) => readonly KeyOrderCase[];
+
+/** The named scenarios' cases, every case when none is named. */
+function named(only: readonly string[]): Selection {
+  return (all) => {
+    const cases = only.length === 0 ? all : all.filter((one) => only.includes(one.scenario));
+    if (cases.length !== (only.length === 0 ? all.length : only.length)) throw new Error("a named scenario is not a case");
+    return cases;
+  };
+}
+
+/** The `index`th of `count` contiguous shards, which together take each case once, in case order. */
+function shardOf(index: number, count: number): Selection {
+  if (!Number.isInteger(index) || !Number.isInteger(count) || index < 0 || index >= count) throw new RangeError(`shard ${String(index)} of ${String(count)}`);
+  return (all) => all.slice(Math.floor(index * all.length / count), Math.floor((index + 1) * all.length / count));
+}
+
+/** The selected cases and the file's case count, the other cases left for the collector rather than held through the run. */
+async function load(casesPath: string, select: Selection): Promise<{ total: number; cases: readonly KeyOrderCase[] }> {
   const all = JSON.parse(await readFile(casesPath, "utf8")) as KeyOrderCase[];
-  const cases = only.length === 0 ? all : all.filter((one) => only.includes(one.scenario));
-  if (cases.length !== (only.length === 0 ? all.length : only.length)) throw new Error("a named scenario is not a case");
+  return { total: all.length, cases: [...select(all)] };
+}
+
+async function answers(casesPath: string, outPath: string, select: Selection): Promise<void> {
+  const { total, cases } = await load(casesPath, select);
   const scenarios: string[] = [], digests: string[] = [], flagged: Array<CheckedRun["flagged"][number]> = [];
   let [violations, steps, starts, commits] = [0, 0, 0, 0];
   for (const one of cases) {
@@ -47,7 +73,7 @@ async function answers(casesPath: string, outPath: string, only: readonly string
       flagged.push({ scenario: one.scenario, found: [...found.values()] });
     }
   }
-  const written: CheckedRun = { scenarios, digests, flagged, violations, steps, starts, commits };
+  const written: CheckedRun = { total, scenarios, digests, flagged, violations, steps, starts, commits };
   await writeFile(outPath, JSON.stringify(written), "utf8");
 }
 
@@ -74,8 +100,16 @@ if (import.meta.main) {
   switch (command) {
     case "answers":
       if (casesPath === undefined || outPath === undefined) throw new TypeError("usage: checked-cache-run.ts answers <cases.json> <out.json> [<scenario>...]");
-      await answers(casesPath, outPath, only);
+      await answers(casesPath, outPath, named(only));
       break;
+    case "shard": {
+      const [index, count] = only;
+      if (casesPath === undefined || outPath === undefined || index === undefined || count === undefined) {
+        throw new TypeError("usage: checked-cache-run.ts shard <cases.json> <out.json> <index> <count>");
+      }
+      await answers(casesPath, outPath, shardOf(Number(index), Number(count)));
+      break;
+    }
     case "compensation-witness":
       console.log(JSON.stringify(compensationWitness()));
       break;

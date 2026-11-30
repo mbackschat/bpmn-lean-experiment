@@ -8,6 +8,9 @@
  * no violation, and the checked answers byte-identical, compared by sha256, as a check that changes an answer is not an
  * observer. A violation here is a kernel defect, never a check to adjust. The build observes only what it runs, so a
  * normal run must report no observation and a checked one some, as a loader that did not take would otherwise agree.
+ * The corpus runs in contiguous shards, each build in its own short-lived process per shard, and its processes run under
+ * an old-space cap: one process over the whole corpus let V8's old space grow to about 1 GB before it compacted, which
+ * with the test runner's processes passed the lane's 2,048 MiB memory brake (2026-11-30).
  *
  * Every index row has a hand-built mutant (`checked-cache-mutant.ts`) that drops one writer's erase from it, and a
  * witness that reaches the writer: the same build must run the witness clean and flag the mutant on that index, at the
@@ -34,42 +37,79 @@ import { projectRoot } from "./pipeline-target-support.ts";
 const here = (file: string): string => fileURLToPath(new URL(file, import.meta.url));
 const fieldsLeanPath = path.join(projectRoot, "Kernel", "Laws", "State", "Fields.lean");
 
-/** A program of this folder in its own process, after the loaders `imports` (`--import`). */
-async function program(imports: readonly string[], file: string, args: readonly string[], env: NodeJS.ProcessEnv = {}): Promise<string> {
-  const { stdout } = await runCommand(process.execPath, [...imports.flatMap((loader) => ["--import", here(loader)]), here(file), ...args], {
+/** How a program of this folder runs: its Node `flags`, the loaders it `imports` (`--import`) and its extra `env`. */
+interface Launch { readonly imports?: readonly string[]; readonly env?: NodeJS.ProcessEnv; readonly flags?: readonly string[] }
+
+/** A program of this folder in its own process, launched as `launch` says. */
+async function program(file: string, args: readonly string[], { imports = [], env = {}, flags = [] }: Launch = {}): Promise<string> {
+  const { stdout } = await runCommand(process.execPath, [...flags, ...imports.flatMap((loader) => ["--import", here(loader)]), here(file), ...args], {
     cwd: projectRoot, env: { ...process.env, ...env }, timeoutMs: pipelineTestTimeoutMs(),
   });
   return stdout;
 }
+
+/**
+ * The old-space cap of the corpus processes, in MiB, so V8 compacts at it rather than growing its old space on past
+ * 1 GB. The automatic-loop cases (`open-rows/cycle-compositions`) run 100,000 micro-steps each and sit in one shard
+ * whatever the shard count. Measured on 2026-11-30, the checked build's process on that shard peaked at 0.71 GiB under
+ * this cap and at 1.23 GiB without it, at no more CPU time, and discovery's at 0.60 GiB against 0.95 GiB, at 2 s more.
+ * The corpus's live data after compaction was 0.23-0.44 GB (`--trace-gc`, same day), so a case that outgrows the cap ends
+ * its process with an out-of-memory failure, never a wrong answer.
+ */
+const oldSpaceMiB = 768;
+const capped = [`--max-old-space-size=${String(oldSpaceMiB)}`];
 
 let directory = "";
 const file = (name: string): string => path.join(directory, name);
 
 before(async () => {
   directory = await mkdtemp(path.join(tmpdir(), "bpmn-checked-cache-"));
-  await program([], "./key-order-cases.ts", ["cases", file("cases.json")]);
+  await program("./key-order-cases.ts", ["cases", file("cases.json")], { flags: capped });
 }, { timeout: pipelineTestTimeoutMs() });
 
 after(async () => { await rm(directory, { recursive: true, force: true }); });
 
 /** The cases (the named scenarios' only, when given) through the TypeScript kernel, in the build `imports` loads. */
 async function answers(imports: readonly string[], name: string, scenarios: readonly string[] = [], env: NodeJS.ProcessEnv = {}): Promise<CheckedRun> {
-  await program(imports, "./checked-cache-run.ts", ["answers", file("cases.json"), file(name), ...scenarios], env);
+  await program("./checked-cache-run.ts", ["answers", file("cases.json"), file(name), ...scenarios], { imports, env });
   return JSON.parse(await readFile(file(name), "utf8")) as CheckedRun;
 }
 
 const checkedBuild = ["./checked-cache.ts"];
 
+/** The shards of the corpus, each run in the normal and then the checked build before the next. */
+const corpusShards = 4;
+
+/** The `index`th of the corpus's shards through the TypeScript kernel, in the build `imports` loads. */
+async function shardAnswers(imports: readonly string[], name: string, index: number): Promise<CheckedRun> {
+  await program("./checked-cache-run.ts", ["shard", file("cases.json"), file(name), String(index), String(corpusShards)], { imports, flags: capped });
+  return JSON.parse(await readFile(file(name), "utf8")) as CheckedRun;
+}
+
 test("the checked build finds no violation in the corpus and answers every case byte-identically to the normal build", {
   timeout: pipelineTestTimeoutMs(),
 }, async () => {
-  const normal = await answers([], "normal.json");
-  const checked = await answers(checkedBuild, "checked.json");
-  assert.deepEqual([normal.steps, normal.starts, normal.commits], [0, 0, 0], "the normal build observed a run");
-  assert.ok(checked.steps >= checked.scenarios.length && checked.starts > 0 && checked.commits > 0, "the checked build did not take");
-  assert.deepEqual(checked.flagged, [], `${String(checked.violations)} violations in the corpus`);
-  assert.deepEqual(checked.scenarios, normal.scenarios, "the builds ran different case lists");
-  const differing = normal.digests.flatMap((digest, index) => digest === checked.digests[index] ? [] : [normal.scenarios[index]]);
+  const taken = { scenarios: 0, steps: 0, starts: 0, commits: 0, violations: 0 };
+  const flagged: CheckedRun["flagged"][number][] = [], differing: string[] = [];
+  let total = -1;
+  for (let index = 0; index < corpusShards; index += 1) {
+    const normal = await shardAnswers([], `normal-${String(index)}.json`, index);
+    const checked = await shardAnswers(checkedBuild, `checked-${String(index)}.json`, index);
+    assert.deepEqual([normal.steps, normal.starts, normal.commits], [0, 0, 0], "the normal build observed a run");
+    assert.deepEqual(checked.scenarios, normal.scenarios, "the builds ran different case lists");
+    assert.ok(total === -1 || total === checked.total, "the shards ran different case files");
+    total = checked.total;
+    differing.push(...normal.digests.flatMap((digest, at) => digest === checked.digests[at] ? [] : [normal.scenarios[at]!]));
+    flagged.push(...checked.flagged);
+    taken.scenarios += checked.scenarios.length;
+    taken.steps += checked.steps;
+    taken.starts += checked.starts;
+    taken.commits += checked.commits;
+    taken.violations += checked.violations;
+  }
+  assert.equal(taken.scenarios, total, "the shards did not take every case once");
+  assert.ok(taken.steps >= taken.scenarios && taken.starts > 0 && taken.commits > 0, "the checked build did not take");
+  assert.deepEqual(flagged, [], `${String(taken.violations)} violations in the corpus`);
   assert.deepEqual(differing, [], "the check changed an answer");
 });
 
@@ -124,8 +164,8 @@ for (const row of indexRows) {
     const mutant = { CHECKED_CACHE_MUTANT: row.lean };
     if (witness === null) {
       const read = (stdout: string): { afterPut: number; afterRemove: { row: string }[] } => JSON.parse(stdout) as never;
-      assert.deepEqual(read(await program([], "./checked-cache-run.ts", ["compensation-witness"])), { afterPut: 0, afterRemove: [] });
-      const mutated = read(await program(["./checked-cache-mutant.ts"], "./checked-cache-run.ts", ["compensation-witness"], mutant));
+      assert.deepEqual(read(await program("./checked-cache-run.ts", ["compensation-witness"])), { afterPut: 0, afterRemove: [] });
+      const mutated = read(await program("./checked-cache-run.ts", ["compensation-witness"], { imports: ["./checked-cache-mutant.ts"], env: mutant }));
       assert.deepEqual(mutated.afterRemove.map((violation) => violation.row), [row.lean]);
       return;
     }
