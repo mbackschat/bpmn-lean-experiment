@@ -134,6 +134,7 @@ theorem SlotsSettled.transport {before after : State} (settled : SlotsSettled be
   queued scope activity trigger leave occurrence resume member :=
     (settled.queued scope activity trigger leave occurrence resume (signals _ member)).transport issued occurrences queued
   placed run member := (settled.placed run (slots.bodies run member)).transport grows scopes
+  coherent run member := settled.coherent run (slots.bodies run member)
   runsPlaced run member := (settled.runsPlaced run (slots.runs run member)).transport grows scopes
   grouped scope activity trigger leave context member :=
     settled.grouped scope activity trigger leave context (signals _ member)

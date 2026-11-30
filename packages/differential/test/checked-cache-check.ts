@@ -9,7 +9,7 @@
  * and how its entries flatten to weighted tuples; the structural delta reads no family list, only each ordered map's key
  * order by its field path (`keyOrders`).
  */
-import type { State, UnitKey } from "../../kernel/src/state.ts";
+import type { MultiInstanceRun, State, UnitKey } from "../../kernel/src/state.ts";
 import { state as kernel, slots, types } from "./checked-cache-kernel.ts";
 
 type Weights = Map<string, number>;
@@ -226,6 +226,17 @@ const pairWeights = (outer: unknown): Weights => {
   return weights;
 };
 
+/** The weighted tuples `tuples` reads off each Multi-Instance run of `runs`. */
+const runWeights = (runs: unknown, tuples: (run: MultiInstanceRun) => readonly (readonly [string, number])[]): Weights => {
+  const weights: Weights = new Map();
+  for (const [, run] of entriesOf(runs)) for (const [key, weight] of tuples(run as MultiInstanceRun)) add(weights, key, weight);
+  return weights;
+};
+
+/** A run's running-scope index as tuples of its body occurrence, scope occurrence and item. */
+const activeTuples = (body: unknown, active: unknown): (readonly [string, number])[] =>
+  entriesOf(active).map(([scope, item]) => [`${keyText(body)}|${keyText(scope)}|${keyText(item)}`, 1] as const);
+
 /**
  * The rows, by the Lean field of each `.index` row of `Kernel/Laws/State/Fields.lean`. `fieldTableGaps` fails a Lean
  * index row without one here.
@@ -253,6 +264,21 @@ export const indexRows: readonly IndexRow[] = [
       }
       return weights;
     },
+  },
+  {
+    lean: "Kernel.MultiInstanceRecord.begun", read: (state) => state.slots.multiInstances,
+    index: (runs) => runWeights(runs, (run) => [[keyText(run.occurrence), run.begun]]),
+    law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), slots.runIndexes(slots.iterationList(run)).begun]]),
+  },
+  {
+    lean: "Kernel.MultiInstanceRecord.completed", read: (state) => state.slots.multiInstances,
+    index: (runs) => runWeights(runs, (run) => [[keyText(run.occurrence), run.completed]]),
+    law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), slots.runIndexes(slots.iterationList(run)).completed]]),
+  },
+  {
+    lean: "Kernel.MultiInstanceRecord.active", read: (state) => state.slots.multiInstances,
+    index: (runs) => runWeights(runs, (run) => activeTuples(run.occurrence, run.active)),
+    law: (state) => runWeights(state.slots.multiInstances, (run) => activeTuples(run.occurrence, slots.runIndexes(slots.iterationList(run)).active)),
   },
   {
     lean: "Kernel.Compensations.holders", read: (state) => state.slots.compensation.holders, index: pairWeights,

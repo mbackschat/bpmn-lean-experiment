@@ -65,7 +65,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
     by simp [Precedes, initial_eq], by simp [initial_eq], by simp [Queued, initial_eq],
     by simp [Queued, initial_eq], by simp [Queued, initial_eq]⟩
   settled := ⟨by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq],
-    by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
+    by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
   attachedReserved := by simp [AttachedReserved, initial_eq, itemList_empty]
   typed := by simp [Typed, initial_eq, itemList_empty]
   worked := by simp [Worked, initial_eq, itemList_empty]

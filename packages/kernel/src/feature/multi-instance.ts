@@ -69,7 +69,8 @@ import {
   type ScopeOccurrenceId,
   type State,
   SemanticCause,
-  semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun,
+  semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedGet, orderedSize,
+  compareScopeOccurrenceId, runFill, runBeginAt, waitingFor,
 } from "../state.js";
 import {
   EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, leaveScope, type Ctx,
@@ -98,8 +99,8 @@ function output(slot: Iteration): Value | null {
   return assertNever(slot);
 }
 
-function completedOutputs(run: MultiInstanceRun): readonly Value[] {
-  return run.instances.flatMap((slot) => {
+function completedOutputs(instances: readonly Iteration[]): readonly Value[] {
+  return instances.flatMap((slot) => {
     const value = output(slot);
     return value === null ? [] : [value];
   });
@@ -152,9 +153,7 @@ type Counts = ReadonlyArray<readonly [string, number]>;
  * instances, which CIB never lowers below 1 in sequential mode (`SequentialMultiInstanceActivityBehavior:38-45`,
  * `:47-61`); the completed ones (`ParallelMultiInstanceActivityBehavior:64-68`, `:84-87`).
  */
-function bodyCounts(loop: MultiInstance, instances: readonly Iteration[]): Counts {
-  const total = instances.length;
-  const completed = instances.filter(slotFilled).length;
+function bodyCounts(loop: MultiInstance, total: number, completed: number): Counts {
   const active = sequential(loop.mode) ? 1 : total - completed;
   const [, instancesName, activeName, completedName] = multiInstanceCounterNames;
   return [[instancesName!, total], [activeName!, active], [completedName!, completed]];
@@ -243,18 +242,18 @@ function queueInstances(ctx: Ctx, mode: MultiInstanceMode, requests: readonly Be
  */
 function beginInstances(ctx: Ctx, loop: MultiInstance, items: readonly Value[], run: MultiInstanceRun, state: State): State {
   let current = state;
-  const instances = [...run.instances];
+  let begun = run;
   const name = itemName(ctx, loop);
   const requests: BeginRequest[] = [];
-  for (const index of opening(loop.mode, run.instances)) {
+  for (const index of opening(loop.mode, run)) {
     const value = items[index];
     const locals: readonly Binding[] = [...counterLocals(ctx, instanceCounts(index)), ...(name !== null && value !== undefined ? [[name, value] as Binding] : [])];
     const [entered, scope] = enterScope(current, run.element, run.scope, locals, null);
     current = entered;
     requests.push(beginRequest({ element: run.element, scope, continuation: { tag: ContinuationTag.MultiInstance, body: run.occurrence } }));
-    if (index < instances.length) instances[index] = { tag: IterationTag.Active, scope };
+    begun = runBeginAt(begun, index, scope);
   }
-  return setRun(queueInstances(ctx, loop.mode, requests, current), { ...run, instances });
+  return setRun(queueInstances(ctx, loop.mode, requests, current), begun);
 }
 
 /** Lean's `stringsOf`: whether an input collection is a String List (`MultiInstanceRun.strings`). */
@@ -456,13 +455,13 @@ export function arriveMultiInstance(
   if (count === 0) {
     return committed(signal(state, completeSignal(occurrence.id, leaveOutgoing, written(ctx, loop, strings, []), WriteRule.Outward)));
   }
-  const waiting: Iteration = { tag: IterationTag.Waiting };
-  const instances = Array.from({ length: count }, () => waiting);
-  const [entered, scope] = enterScope(state, header.id, occurrence.scope, counterLocals(ctx, bodyCounts(loop, instances)), occurrence.id);
+  const [entered, scope] = enterScope(state, header.id, occurrence.scope, counterLocals(ctx, bodyCounts(loop, count, 0)), occurrence.id);
   const armed = envelope.boundaries.length === 0
     ? entered
     : signal(entered, { tag: SignalTag.Arm, host: occurrence.id, element: header.id, scope: occurrence.scope });
-  const run: MultiInstanceRun = { scope, element: header.id, occurrence: occurrence.id, members: items, strings, instances };
+  const run: MultiInstanceRun = {
+    scope, element: header.id, occurrence: occurrence.id, members: items, strings, iterations: waitingFor(count), begun: 0, completed: 0, active: null,
+  };
   return committed(beginInstances(ctx, loop, items, run, armed));
 }
 
@@ -497,7 +496,8 @@ function submitted(loop: MultiInstance, run: MultiInstanceRun, writes: readonly 
 
 /** The body is done: complete it, writing the output collection when every slot is filled. */
 function finish(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, state: State): State {
-  const writes = run.instances.every(slotFilled) ? written(ctx, loop, run.strings, completedOutputs(run)) : [];
+  const instances = iterationList(run);
+  const writes = instances.every(slotFilled) ? written(ctx, loop, run.strings, completedOutputs(instances)) : [];
   return signal(state, completeSignal(run.occurrence, leaveOutgoing, writes, WriteRule.Outward));
 }
 
@@ -543,17 +543,6 @@ function evaluatesFinalCondition(ctx: Ctx, loop: MultiInstance): boolean {
   return !sequential(loop.mode);
 }
 
-function activeIn(slot: Iteration, scope: ScopeOccurrenceId): boolean {
-  switch (slot.tag) {
-    case IterationTag.Active:
-      return slot.scope === scope;
-    case IterationTag.Waiting:
-    case IterationTag.Completed:
-      return false;
-  }
-  return assertNever(slot);
-}
-
 /**
  * What a completion condition reads: the completing instance's scope occurrence, before it is left, so the item and the
  * instance's result locals are visible (BPMN 2.0.2 §13.3.7), and under `cibLocals` CIB's counters (CIB-INT-0018): the
@@ -562,7 +551,7 @@ function activeIn(slot: Iteration, scope: ScopeOccurrenceId): boolean {
  */
 function conditionContext(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId, state: State): EvalContext {
   const context = evalContext(state, ctx.program, scope);
-  const counters = counterLocals(ctx, [...instanceCounts(index), ...bodyCounts(loop, run.instances)]);
+  const counters = counterLocals(ctx, [...instanceCounts(index), ...bodyCounts(loop, orderedSize(run.iterations), run.completed)]);
   return { ...context, variables: [...counters, ...context.variables] };
 }
 
@@ -679,22 +668,20 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
   if (found === null) return semanticFailure(SemanticCause.Invariant, "instance-without-multi-instance");
   const loop = loopOf(ctx, found);
   if (loop === null) return semanticFailure(SemanticCause.Invariant, "instance-without-loop");
-  const index = found.instances.findIndex((slot) => activeIn(slot, occurrence.scope));
+  const index = orderedGet(found.active, occurrence.scope, compareScopeOccurrenceId) ?? -1;
   if (index < 0) return semanticFailure(SemanticCause.Invariant, "instance-without-slot");
   const value = submitted(loop, found, writes);
   if (!value.ok) return value;
   const results = resultNames(ctx, loop, found, writes);
   const item = itemName(ctx, loop);
   const shadows = results.some((name) => multiInstanceCounterNames.includes(name) || name === item);
-  const intact = holdsCounts(ctx, ownVariables(state, found.scope), bodyCounts(loop, found.instances)) &&
+  const intact = holdsCounts(ctx, ownVariables(state, found.scope), bodyCounts(loop, orderedSize(found.iterations), found.completed)) &&
     holdsCounts(ctx, ownVariables(state, occurrence.scope), instanceCounts(index));
   // Dynamic-only: an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
   // read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if (shadows || !intact) return failed(FailureTag.Unsupported, "multiInstance.resultShadowsInstance");
-  const instances = [...found.instances];
-  instances[index] = { tag: IterationTag.Completed, output: value.value };
-  const completed: MultiInstanceRun = { ...found, instances };
-  const exhausted = completed.instances.every(slotFilled);
+  const completed = runFill(found, index, value.value);
+  const exhausted = completed.completed === orderedSize(completed.iterations);
   const stop = exhausted && !evaluatesFinalCondition(ctx, loop) ? committed(false) : stops(ctx, loop, completed, index, occurrence.scope, results, state);
   if (!stop.ok) return stop;
   const kept = sequential(loop.mode) ? [...new Set([...(found.results ?? []), ...results])] : [];
@@ -704,7 +691,7 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
   // stand (`MultiInstanceActivityBehavior.java:172-175`), so every path writes them (#106); without counter locals
   // there is no write.
   const left = setRun(leaveScope(state, ctxPositionLe(ctx, state), occurrence.scope), run);
-  const counts = counterLocals(ctx, bodyCounts(loop, run.instances));
+  const counts = counterLocals(ctx, bodyCounts(loop, orderedSize(run.iterations), run.completed));
   const counted = counts.length === 0 ? left : signal(left, { tag: SignalTag.Write, scope: run.scope, writes: counts, rule: WriteRule.Own });
   if (stop.value || exhausted) return committed(finish(ctx, loop, run, counted));
   const items = nextItems(ctx, loop, run, index + 1, occurrence.scope, results, state);

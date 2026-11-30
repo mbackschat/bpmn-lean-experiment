@@ -64,9 +64,7 @@ def setRun (state : State) (run : MultiInstanceRun) : State :=
 /-- CIB's counts on the body (CIB-INT-0018): the count, from entry in sequential mode (CIB-INT-0002); the active
 instances, which CIB never lowers below 1 in sequential mode (`SequentialMultiInstanceActivityBehavior:38-45`,
 `:47-61`); the completed ones (`ParallelMultiInstanceActivityBehavior:64-68`, `:84-87`). -/
-def bodyCounts (loop : MultiInstance) (instances : List Iteration) : List (String × Nat) :=
-  let total := instances.length
-  let completed := (instances.filter slotFilled).length
+def bodyCounts (loop : MultiInstance) (total completed : Nat) : List (String × Nat) :=
   let active := if loop.mode == .sequential then 1 else total - completed
   (multiInstanceCounterNames.drop 1).zip [total, active, completed]
 
@@ -109,16 +107,16 @@ def queueInstances (ctx : Ctx) (mode : MultiInstanceMode) (requests : List Begin
 `cibLocals`, its `loopCounter`. -/
 def beginInstances (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (run : MultiInstanceRun) (state : State) :
     State :=
-  let (state, instances, requests) := (opening loop.mode run.instances).foldl
-    (fun (state, instances, requests) index =>
+  let (state, begun, requests) := (opening loop.mode run).foldl
+    (fun (state, begun, requests) index =>
       let locals := counterLocals ctx (instanceCounts index) ++ match itemName ctx loop, items[index]? with
         | some name, some value => [(name, value)]
         | _, _ => []
       let (state, scope) := state.enterScope run.element run.scope locals none
       let request : BeginRequest := { element := run.element, scope, continuation := .multiInstance run.occurrence }
-      (state, instances.set index (.active scope), requests ++ [request]))
-    (state, run.instances, [])
-  setRun (queueInstances ctx loop.mode requests state) { run with instances }
+      (state, begun.beginAt index scope, request :: requests))
+    (state, run, [])
+  setRun (queueInstances ctx loop.mode requests.reverse state) begun
 
 /-- Whether an input collection is a String List (`MultiInstanceRun.strings`). -/
 def stringsOf : Value → Bool
@@ -224,13 +222,13 @@ def arriveMultiInstance (ctx : Ctx) (header : Header) (envelope : Envelope) (loo
   | some (strings, _, 0) =>
     .ok (state.signal (.complete occurrence.id .outgoing (written ctx loop strings []) .outward))
   | some (strings, items, count) =>
-    let instances := List.replicate count Iteration.waiting
     let (state, scope) :=
-      state.enterScope header.id occurrence.scope (counterLocals ctx (bodyCounts loop instances)) (some occurrence.id)
+      state.enterScope header.id occurrence.scope (counterLocals ctx (bodyCounts loop count 0)) (some occurrence.id)
     let state := if envelope.boundaries.isEmpty then state
       else state.signal (.arm occurrence.id header.id occurrence.scope)
     let run : MultiInstanceRun :=
-      { scope, element := header.id, occurrence := occurrence.id, members := items, strings, instances }
+      { scope, element := header.id, occurrence := occurrence.id, members := items, strings,
+        iterations := Iteration.waitingFor count }
     .ok (beginInstances ctx loop items run state)
 
 /-- An instance's output, kept as a String when the input collection is a String List, whose output collection holds
@@ -293,7 +291,7 @@ the instance's zero-based index; the count; the active instances, which CIB neve
 def conditionContext (ctx : Ctx) (loop : MultiInstance) (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId)
     (state : State) : EvalContext :=
   let context := state.evalContext ctx.program scope
-  let counters := counterLocals ctx (instanceCounts index ++ bodyCounts loop run.instances)
+  let counters := counterLocals ctx (instanceCounts index ++ bodyCounts loop run.iterations.size run.completed)
   { context with variables := counters ++ context.variables }
 
 /-- Whether the completion condition holds, read in the instance's scope occurrence before it is left. A result named
@@ -366,21 +364,18 @@ def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence
     (state : State) : Outcome := do
   let some run := runOf? state body | .error (.semanticFailure .invariant "instance-without-multi-instance")
   let some loop := loopOf? ctx run | .error (.semanticFailure .invariant "instance-without-loop")
-  let some index := run.instances.findIdx? (fun
-      | .active scope => scope == occurrence.scope
-      | .waiting => false
-      | .completed _ => false)
+  let some index := run.active[occurrence.scope]?
     | .error (.semanticFailure .invariant "instance-without-slot")
   let output ← submitted loop run writes
   let results := resultNames ctx loop run writes
   let shadows := results.any fun name => multiInstanceCounterNames.contains name || some name == itemName ctx loop
-  let intact := holdsCounts ctx (state.ownVariables run.scope) (bodyCounts loop run.instances) &&
+  let intact := holdsCounts ctx (state.ownVariables run.scope) (bodyCounts loop run.iterations.size run.completed) &&
     holdsCounts ctx (state.ownVariables occurrence.scope) (instanceCounts index)
   -- Dynamic-only: an effect result's names, and a write that reached a counter local, are the run's data. CIB's next
   -- read of a counter is typed (`MultiInstanceActivityBehavior:200-204`); the kernel decides no other value there.
   if shadows || !intact then .error (.unsupported "multiInstance.resultShadowsInstance")
-  let run := { run with instances := run.instances.set index (.completed output) }
-  let exhausted := run.instances.all slotFilled
+  let run := run.fill index output
+  let exhausted := run.completed == run.iterations.size
   let stop ← if exhausted && !evaluatesFinalCondition ctx loop then .ok false
     else stops ctx loop run index occurrence.scope results state
   let run := { run with results := if loop.mode == .sequential then (run.results ++ results).eraseDups else [] }
@@ -389,7 +384,7 @@ def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence
   -- then stand (`MultiInstanceActivityBehavior.java:172-175`), so every path writes them (#106); without counter
   -- locals there is no write.
   let left := setRun (state.leaveScope ctx.positionLe occurrence.scope) run
-  let counted := match counterLocals ctx (bodyCounts loop run.instances) with
+  let counted := match counterLocals ctx (bodyCounts loop run.iterations.size run.completed) with
     | [] => left
     | counts => left.signal (.write run.scope counts .own)
   if stop || exhausted then .ok (finish ctx loop run counted)

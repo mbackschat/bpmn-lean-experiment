@@ -220,7 +220,8 @@ theorem orderJournal_shaped
     refine ⟨filled.map (renameIteration (commitRenaming schedule start log (ordered log state))),
       current.map (renameIteration (commitRenaming schedule start log (ordered log state))),
       waiting.map (renameIteration (commitRenaming schedule start log (ordered log state))),
-      by simp [split], fun slot slotIn => ?_, by simpa using single, fun slot slotIn => ?_, fun slot slotIn => ?_⟩
+      by rw [renamedBody_instances, split]; simp, fun slot slotIn => ?_, by simpa using single, fun slot slotIn => ?_,
+      fun slot slotIn => ?_⟩
     · obtain ⟨original, originalIn, rfl⟩ := List.mem_map.mp slotIn
       obtain ⟨output, rfl⟩ := done original originalIn
       exact ⟨output, by simp⟩
@@ -230,9 +231,11 @@ theorem orderJournal_shaped
     · obtain ⟨original, originalIn, rfl⟩ := List.mem_map.mp slotIn
       rw [pending original originalIn]
       simp
-  · obtain ⟨original, originalIn, rfl⟩ := List.mem_map.mp slotIn
+  · rw [renamedBody_instances] at slotIn
+    obtain ⟨original, originalIn, rfl⟩ := List.mem_map.mp slotIn
     exact parallel mode original originalIn (renameIteration_waiting.mp waiting)
-  · obtain ⟨original, originalIn, same⟩ := List.mem_map.mp completed
+  · rw [renamedBody_instances] at completed
+    obtain ⟨original, originalIn, same⟩ := List.mem_map.mp completed
     rw [renameIteration_completed] at same
     exact outputs output (same ▸ originalIn)
 
@@ -319,8 +322,7 @@ theorem orderJournal_snapshots {programBefore : Program} {b : State} (formedBefo
         (bodyScopes earlier member)) (renameBy_fixes _)
     refine ⟨kept.1, by simpa using kept.2.1, by change renameScope _ old.scope = _; rw [kept.2.2.1, scopeFixed], kept.2.2.2.1,
       named, fun index output filled => ?_⟩
-    change (old.instances.map _)[index]? = _
-    rw [List.getElem?_map, stays index output filled]
+    rw [renamedBody_instances, List.getElem?_map, stays index output filled]
     simp
   · obtain ⟨old, oldIn, rfl⟩ := compact_bodies ran runIn
     have count := generated old oldIn fun earlier member same => fresh earlier member (by

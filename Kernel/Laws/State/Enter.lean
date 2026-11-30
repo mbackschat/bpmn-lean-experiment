@@ -544,6 +544,7 @@ theorem SlotsSettled.bare {s t : State} (settled : SlotsSettled s) (slots : t.sl
       (compensations scope activity trigger leave _ member)).bare issued occurrences queued
   placed run member := (settled.placed run (slots ▸ member)).transport
     (.of_same (congrArg (List.map ScopeOccurrence.id) scopes) ordinals table) fun _ inside => .inl (scopes ▸ inside)
+  coherent run member := settled.coherent run (slots ▸ member)
   runsPlaced run member := (settled.runsPlaced run (slots ▸ member)).transport
     (.of_same (congrArg (List.map ScopeOccurrence.id) scopes) ordinals table) fun _ inside => .inl (scopes ▸ inside)
   grouped scope activity trigger leave context member :=

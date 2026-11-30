@@ -253,6 +253,7 @@ theorem parked_begun_settled (kind : OpenKind) :
   resumed := by simp
   queued := by simp [armedState, sample]
   placed := by simp [multiInstances_eq]
+  coherent := by simp [multiInstances_eq]
   runsPlaced := by simp
   grouped := by simp [armedState, sample]
   raised := by simp [armedState, sample]
@@ -260,12 +261,12 @@ theorem parked_begun_settled (kind : OpenKind) :
 /-- A body's run, in `body`, whose one instance is active in `subScope`. -/
 def instanceRun (body : ScopeOccurrenceId) : MultiInstanceRun :=
   { scope := body, element := ⟨"Sub"⟩, occurrence := subKey, members := #[], strings := false,
-    instances := [.active subScope] }
+    iterations := Iteration.slotsOf [.active subScope], active := (∅ : TreeMap ScopeOccurrenceId Nat compare).insert subScope 0 }
 
 /-- An instance entered below the body's scope occurrence is placed. -/
 theorem nested_instance_placed (kind : OpenKind) : Placed (sample kind) (instanceRun processRoot) := by
   intro scope active
-  simp only [instanceRun, List.mem_singleton, Iteration.active.injEq] at active
+  simp only [instanceRun, instances_mk_slotsOf, List.mem_singleton, Iteration.active.injEq] at active
   subst active
   refine ⟨(sample_historic kind).issued_key (by simp [sample] <;> simp [childScope]), fun entry member named => ?_⟩
   simp only [sample, scopes_eq, mem_sampleScopes] at member

@@ -3,7 +3,7 @@ module
 public import Kernel.State.Rename
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Occurrence
-public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.Owners
 import all Kernel.State.Rename
 
@@ -302,7 +302,9 @@ theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
     cases iteration <;> simp [renameIteration, renameScope_id same]
   cases slots with | mk parked heldMap multiInstanceMap compensation instances =>
   cases compensation with | mk retained runMap holders =>
-  simp [renameSlots, ids, compensable, resume, iteration, names, renameScope_id same, Keyed.rebuild_self]
+  have mapId : ∀ m : TreeMap Nat Iteration compare, m.map (fun _ => (id : Iteration → Iteration)) = m :=
+    fun _ => Std.ExtTreeMap.map_id
+  simp [renameSlots, ids, compensable, resume, iteration, names, renameScope_id same, Keyed.rebuild_self, mapId]
   have runs := Keyed.rebuild_self runMap
   exact ⟨Keyed.rebuild_self _, runs, by rw [runs]⟩
 
@@ -377,7 +379,8 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
     { parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
       heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
       multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
-        { record with scope := renameScope r record.scope, instances := record.instances.map (renameIteration r) }) ∅
+        { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r
+                      active := record.active.foldl (fun renamed scope index => renamed.insert (renameScope r scope) index) ∅ }) ∅
       compensation := {
         retained := slots.compensation.retained.map (renameCompensable r)
         runMap := slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
@@ -415,12 +418,44 @@ theorem renameSlots_held_of {r : Issue → Issue} {slots : FeatureSlots} {entry 
   obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? member
   exact ⟨{ occurrence := k, scope := v }, mem_heldList.mpr found, by cases entry; simp_all⟩
 
+/-- A running Multi-Instance body renamed by a commit. -/
+abbrev renamedBody (r : Issue → Issue) (run : MultiInstanceRun) : MultiInstanceRun :=
+  { run with scope := renameScope r run.scope, occurrence := renameId r run.occurrence,
+             iterations := run.iterations.map fun _ => renameIteration r
+             active := run.active.foldl (fun renamed scope index => renamed.insert (renameScope r scope) index) ∅ }
+
+/-- A renamed body lists its instances renamed. -/
+@[simp] theorem renamedBody_instances (r : Issue → Issue) (run : MultiInstanceRun) :
+    (renamedBody r run).instances = run.instances.map (renameIteration r) :=
+  instances_map _ (renameIteration_waiting r) rfl
+
+/-- A renamed slot is active only where the slot was, in its scope occurrence renamed. -/
+theorem renameIteration_activeOf {r : Issue → Issue} {iteration : Iteration} {scope : ScopeOccurrenceId}
+    (same : renameIteration r iteration = .active scope) : ∃ old, iteration = .active old ∧ scope = renameScope r old := by
+  cases iteration <;> simp_all
+
+/-- An active slot of a renamed body is an active slot of the body, renamed. -/
+theorem renamed_slot {r : Issue → Issue} {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
+    (active : (renamedBody r run).instances[index]? = some (.active scope)) :
+    ∃ old, run.instances[index]? = some (.active old) ∧ scope = renameScope r old := by
+  rw [renamedBody_instances, List.getElem?_map] at active
+  obtain ⟨iteration, held, same⟩ := Option.map_eq_some_iff.mp active
+  obtain ⟨old, rfl, rfl⟩ := renameIteration_activeOf same
+  exact ⟨old, held, rfl⟩
+
+/-- An active slot's scope occurrence of a renamed body is one of the body's active slots', renamed. -/
+theorem renamed_active {r : Issue → Issue} {run : MultiInstanceRun} {scope : ScopeOccurrenceId}
+    (active : Iteration.active scope ∈ (renamedBody r run).instances) :
+    ∃ old, Iteration.active old ∈ run.instances ∧ scope = renameScope r old := by
+  rw [renamedBody_instances] at active
+  obtain ⟨iteration, held, same⟩ := List.mem_map.mp active
+  obtain ⟨old, rfl, rfl⟩ := renameIteration_activeOf same
+  exact ⟨old, held, rfl⟩
+
 /-- Every running body of the renamed slots is one of `slots`, renamed. -/
 theorem renameSlots_bodies_of {r : Issue → Issue} {slots : FeatureSlots} {run : MultiInstanceRun}
     (member : run ∈ (renameSlots r slots).multiInstances) :
-    ∃ old, old ∈ slots.multiInstances ∧
-      { old with scope := renameScope r old.scope, occurrence := renameId r old.occurrence
-                 instances := old.instances.map (renameIteration r) } = run := by
+    ∃ old, old ∈ slots.multiInstances ∧ renamedBody r old = run := by
   rw [multiInstances_eq, renameSlots_eq, mem_multiInstanceList] at member
   obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? member
   refine ⟨v.toRun k, mem_multiInstanceList.mpr (by simpa using found), ?_⟩

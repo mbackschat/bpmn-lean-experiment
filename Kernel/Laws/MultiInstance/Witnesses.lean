@@ -31,7 +31,7 @@ def secondScope : ScopeOccurrenceId := .ofSegments [{ element := review, ordinal
 
 def running : MultiInstanceRun :=
   { scope := bodyScope, element := review, occurrence := bodyKey, members := #[.string "x", .string "x"]
-    strings := true, instances := [.active firstScope, .active secondScope] }
+    strings := true, iterations := Iteration.slotsOf [.active firstScope, .active secondScope] }
 
 def bodyOccurrence : Occurrence := { id := bodyKey, element := review, scope := root, activation := 1, position := 1, role := .multiInstanceBody }
 def firstInstance : Occurrence :=
@@ -102,7 +102,7 @@ theorem entered_first : entered.variables[firstScope]? = some (Variables.ofBindi
 
 theorem two_generated : Generated running 2 := ⟨rfl, by omega⟩
 
-theorem empty_run_rejected : ¬ Generated { running with instances := [] } 0 := fun ⟨_, positive⟩ => by
+theorem empty_run_rejected : ¬ Generated { running with iterations := Iteration.slotsOf [] } 0 := fun ⟨_, positive⟩ => by
   simp at positive
 
 theorem entered_owned : Owned entered running where
@@ -123,7 +123,7 @@ theorem entered_owned : Owned entered running where
 
 /-- Two slots in one scope occurrence break `Owned`. -/
 theorem shared_scope_rejected :
-    ¬ Owned entered { running with instances := [.active firstScope, .active firstScope] } := fun owned => by
+    ¬ Owned entered { running with iterations := Iteration.slotsOf [.active firstScope, .active firstScope] } := fun owned => by
   have := owned.ownScopes 0 1 firstScope (by simp) (by simp)
   simp at this
 
@@ -142,7 +142,7 @@ theorem unowned_body_rejected :
 theorem instances_unowned : InstancesUnowned entered running := by
   intro scope active entry member named
   simp only [entered, Laws.State.scopes_eq, mem_enteredScopes] at member
-  simp only [running, List.mem_cons, List.not_mem_nil, or_false] at active
+  simp only [running, Laws.State.instances_mk_slotsOf, List.mem_cons, List.not_mem_nil, or_false] at active
   rcases member with rfl | rfl | rfl | rfl <;> rcases active with ⟨⟩ | ⟨⟩ <;>
     simp_all [root, bodyScope, rootEntry, bodyEntry, firstOwned, secondOwned, firstScope, secondScope]
 
@@ -202,7 +202,7 @@ theorem gapped_numbered :
 
 /-- Instance activations in reverse slot order break `NumberedInOrder`. -/
 theorem reversed_numbering_rejected :
-    ¬ NumberedInOrder entered { running with instances := [.active secondScope, .active firstScope] } := fun numbered => by
+    ¬ NumberedInOrder entered { running with iterations := Iteration.slotsOf [.active secondScope, .active firstScope] } := fun numbered => by
   have := numbered 0 1 secondScope firstScope (by omega) (by simp) (by simp) secondInstance (by simp [entered])
     firstInstance (by simp [entered]) rfl rfl rfl rfl
   simp [secondInstance, firstInstance, CommittedBelow, Laws.State.Issue.ofNat_eq] at this
@@ -210,7 +210,7 @@ theorem reversed_numbering_rejected :
 theorem instances_placed : InstancesPlaced entered running := by
   intro scope active o member at_ _ _
   simp only [entered, Laws.State.occurrences_eq, mem_enteredOccurrences] at member
-  simp only [running, List.mem_cons, List.not_mem_nil, or_false] at active
+  simp only [running, Laws.State.instances_mk_slotsOf, List.mem_cons, List.not_mem_nil, or_false] at active
   rcases member with rfl | rfl | rfl
   · rcases active with same | same <;> obtain rfl := Iteration.active.inj same
     · simp [bodyOccurrence, root, firstScope] at at_
@@ -301,7 +301,7 @@ theorem later_item_first_rejected : ¬ BeginsInOrder [startOf 2, startOf 1] (.na
   simp [BeginsInOrder, startOf, Nat.compare_eq_lt]
 
 theorem sequential_shape :
-    SequentialSlots { running with instances := [.completed (some (.string "a")), .active secondScope, .waiting] } :=
+    SequentialSlots { running with iterations := Iteration.slotsOf [.completed (some (.string "a")), .active secondScope, .waiting] } :=
   ⟨[.completed (some (.string "a"))], [.active secondScope], [.waiting], rfl, by simp, by simp, by simp, by simp⟩
 
 /-- Two running instances break the sequential shape. -/
@@ -325,36 +325,36 @@ theorem two_running_rejected : ¬ SequentialSlots running := by
 theorem parallel_shape : ParallelSlots running := by
   simp [ParallelSlots, running]
 
-theorem waiting_parallel_rejected : ¬ ParallelSlots { running with instances := [.active firstScope, .waiting] } :=
+theorem waiting_parallel_rejected : ¬ ParallelSlots { running with iterations := Iteration.slotsOf [.active firstScope, .waiting] } :=
   fun shape => shape .waiting (by simp) rfl
 def withOutput (output : Option String) : MultiInstance :=
   { mode := .parallel, count := .collection (.variable "items"), outputDataItem := output }
 
 theorem outputs_fit :
-    OutputsFit { running with instances := [.completed (some (.string "a")), .active secondScope] } (withOutput (some "out")) := by
+    OutputsFit { running with iterations := Iteration.slotsOf [.completed (some (.string "a")), .active secondScope] } (withOutput (some "out")) := by
   intro output member
   simp at member
   subst member
   exact ⟨fun _ => rfl, fun value same _ => ⟨"a", (Option.some.inj same).symm⟩⟩
 
 /-- A filled slot without the output data item's value breaks `OutputsFit`. -/
-theorem missing_output_rejected : ¬ OutputsFit { running with instances := [.completed none] } (withOutput (some "out")) :=
+theorem missing_output_rejected : ¬ OutputsFit { running with iterations := Iteration.slotsOf [.completed none] } (withOutput (some "out")) :=
   fun fit => by simpa using (fit none (by simp)).1 rfl
 
 /-- A non-String output of a String List body breaks `OutputsFit`. -/
 theorem foreign_output_rejected :
-    ¬ OutputsFit { running with instances := [.completed (some (.int 1))] } (withOutput none) := fun fit => by
+    ¬ OutputsFit { running with iterations := Iteration.slotsOf [.completed (some (.int 1))] } (withOutput none) := fun fit => by
   obtain ⟨_, wrong⟩ := (fit (some (.int 1)) (by simp)).2 (.int 1) rfl rfl
   cases wrong
 
 
 theorem collects_in_order :
-    Collects { running with instances := [.completed (some (.string "b")), .completed (some (.string "a")),
+    Collects { running with iterations := Iteration.slotsOf [.completed (some (.string "b")), .completed (some (.string "a")),
       .completed (some (.string "b"))] } (some [.string "b", .string "a", .string "b"]) := rfl
 
 /-- A collection with the duplicate dropped, or reordered, is not the output collection. -/
 theorem dropped_duplicate_rejected :
-    ¬ Collects { running with instances := [.completed (some (.string "b")), .completed (some (.string "b"))] }
+    ¬ Collects { running with iterations := Iteration.slotsOf [.completed (some (.string "b")), .completed (some (.string "b"))] }
       (some [.string "b"]) := by
   simp [Collects]
 

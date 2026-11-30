@@ -8,7 +8,10 @@ import { registerHooks } from "node:module";
 
 type Mutant = Readonly<{ module: RegExp; writer: string; from: string; to: string }>;
 
-/** Each mutant drops one erase of a removal writer: the writer still changes the content, no longer its index. */
+/**
+ * Each mutant drops one writer's upkeep of the index, an erase or, for a count, its increment: the writer still changes
+ * the content, no longer its index.
+ */
 const mutants: Readonly<Record<string, Mutant>> = {
   "Kernel.State.tokensIn": {
     module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "clearInside",
@@ -24,6 +27,18 @@ const mutants: Readonly<Record<string, Mutant>> = {
     module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "leaveScope",
     from: "owners: ownersDrop(cleared.owners, scope, entry?.occurrence ?? null),",
     to: "owners: cleared.owners,",
+  },
+  "Kernel.MultiInstanceRecord.begun": {
+    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runBeginAt",
+    from: "begun: run.begun + 1,", to: "begun: run.begun,",
+  },
+  "Kernel.MultiInstanceRecord.completed": {
+    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runFill",
+    from: "completed: run.completed + 1,", to: "completed: run.completed,",
+  },
+  "Kernel.MultiInstanceRecord.active": {
+    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runFill",
+    from: "active: scope === null ? run.active : orderedErase(run.active, scope, compareScopeOccurrenceId),", to: "active: run.active,",
   },
   "Kernel.Compensations.holders": {
     module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "compensationsRemoveRun",

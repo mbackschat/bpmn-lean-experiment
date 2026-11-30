@@ -1,13 +1,16 @@
 module
 
 public import Kernel.Feature.MultiInstance.Opening
+public import Kernel.Laws.State.Iterations
 import all Kernel.Feature.MultiInstance.Opening
 
 /-! # Laws of Multi-Instance Activities: the instances to begin
 
 What `Kernel.Feature.MultiInstance.Opening` names, read from its body: the waiting slots in index order, all of them for
 a parallel body (`opening_parallel`) and for a sequential one none while an instance runs (`opening_running`), else the
-first (`opening_idle`). `Kernel.Laws.MultiInstance` re-exports these facts. Nothing executable imports this module.
+first (`opening_idle`), for a run whose indexes agree with its instances, as a coherent one's do (`Coherent.indexed`),
+from the begun count on (`opening_range`). `Kernel.Laws.MultiInstance` re-exports these facts. Nothing executable imports
+this module.
 -/
 
 @[expose] public section
@@ -15,6 +18,7 @@ first (`opening_idle`). `Kernel.Laws.MultiInstance` re-exports these facts. Noth
 namespace Kernel.Laws.MultiInstance
 
 open Kernel
+open Kernel.Laws.State (Coherent)
 
 /-- The slots of `instances` whose index the waiting-slot list `MultiInstance.opening` picks from lists are the waiting
 ones. -/
@@ -75,76 +79,128 @@ theorem take_one_ordered {l : List Nat} (ordered : l.Pairwise (· < ·)) {x : Na
 /-! ### Opening instances
 
 `MultiInstance.opening` names the waiting slots in index order, all of them for a parallel body (`opening_parallel`)
-and for a sequential one none while an instance runs (`opening_running`), else the first (`opening_idle`). -/
+and for a sequential one none while an instance runs (`opening_running`), else the first (`opening_idle`), for a run
+whose indexes agree with its instances (`MultiInstanceRun.Indexed`). -/
+
+/-- What `MultiInstance.opening` reads of a run's indexes, stated over its instances' list view: the waiting instances
+are those from the begun count on, and an instance runs exactly when fewer completed than began. A coherent run has them
+(`Laws.MultiInstance.Coherent.indexed`). -/
+structure _root_.Kernel.MultiInstanceRun.Indexed (run : MultiInstanceRun) : Prop where
+  waiting : ∀ index, run.instances[index]? = some .waiting ↔ run.begun ≤ index ∧ index < run.iterations.size
+  running : run.completed < run.begun ↔ ∃ scope, Iteration.active scope ∈ run.instances
 
 /-- The instances `MultiInstance.opening` names, in increasing index order. -/
-theorem opening_ordered (mode : MultiInstanceMode) (instances : List Iteration) :
-    (Feature.MultiInstance.opening mode instances).Pairwise (· < ·) := by
+theorem opening_ordered (mode : MultiInstanceMode) (run : MultiInstanceRun) :
+    (Feature.MultiInstance.opening mode run).Pairwise (· < ·) := by
   unfold Feature.MultiInstance.opening
   cases mode with
-  | parallel => exact waiting_ordered instances
+  | parallel =>
+    exact (List.pairwise_map (R := (· < ·))).mpr (List.pairwise_lt_range.imp fun lower => by omega)
   | sequential =>
     dsimp only
     split
     · exact List.Pairwise.nil
-    · exact (waiting_ordered instances).sublist (List.take_sublist _ _)
+    · exact List.pairwise_singleton _ _
 
 /-- `MultiInstance.opening` names each slot once. -/
-theorem opening_nodup (mode : MultiInstanceMode) (instances : List Iteration) :
-    (Feature.MultiInstance.opening mode instances).Nodup :=
-  (opening_ordered mode instances).imp Nat.ne_of_lt
-
-/-- The instances `MultiInstance.opening` names wait. -/
-theorem opening_waiting {mode : MultiInstanceMode} {instances : List Iteration} {index : Nat}
-    (named : index ∈ Feature.MultiInstance.opening mode instances) : instances[index]? = some .waiting := by
-  unfold Feature.MultiInstance.opening at named
-  cases mode with
-  | parallel => exact waiting_mem.mp named
-  | sequential =>
-    dsimp only at named
-    split at named
-    · simp at named
-    · exact waiting_mem.mp (List.mem_of_mem_take named)
+theorem opening_nodup (mode : MultiInstanceMode) (run : MultiInstanceRun) :
+    (Feature.MultiInstance.opening mode run).Nodup :=
+  (opening_ordered mode run).imp Nat.ne_of_lt
 
 /-- A parallel body opens every waiting slot. -/
-theorem opening_parallel {instances : List Iteration} {index : Nat} :
-    index ∈ Feature.MultiInstance.opening .parallel instances ↔ instances[index]? = some .waiting := by
+theorem opening_parallel {run : MultiInstanceRun} (indexed : run.Indexed) {index : Nat} :
+    index ∈ Feature.MultiInstance.opening .parallel run ↔ run.instances[index]? = some .waiting := by
   unfold Feature.MultiInstance.opening
-  exact waiting_mem
+  rw [indexed.waiting]
+  simp only [List.mem_map, List.mem_range]
+  constructor
+  · rintro ⟨offset, lower, rfl⟩; omega
+  · rintro ⟨from_, below⟩; exact ⟨index - run.begun, by omega, by omega⟩
 
 /-- A sequential body opens no slot while an instance runs. -/
-theorem opening_running {instances : List Iteration} (running : ∃ scope, Iteration.active scope ∈ instances) :
-    Feature.MultiInstance.opening .sequential instances = [] := by
-  obtain ⟨scope, active⟩ := running
+theorem opening_running {run : MultiInstanceRun} (indexed : run.Indexed)
+    (running : ∃ scope, Iteration.active scope ∈ run.instances) :
+    Feature.MultiInstance.opening .sequential run = [] := by
   unfold Feature.MultiInstance.opening
   dsimp only
-  split
-  · rfl
-  · rename_i quiet
-    exact absurd (List.any_eq_true.mpr ⟨_, active, rfl⟩) quiet
+  rw [ite_eq_left (by simp only [decide_eq_true_eq, Bool.or_eq_true]; exact .inl (indexed.running.mpr running))]
 
 /-- A body that opens a slot runs in parallel or has no running instance. -/
-theorem opening_quiet {mode : MultiInstanceMode} {instances : List Iteration}
-    (opened : Feature.MultiInstance.opening mode instances ≠ []) :
-    mode = .parallel ∨ ∀ scope, Iteration.active scope ∉ instances := by
+theorem opening_quiet {mode : MultiInstanceMode} {run : MultiInstanceRun} (indexed : run.Indexed)
+    (opened : Feature.MultiInstance.opening mode run ≠ []) :
+    mode = .parallel ∨ ∀ scope, Iteration.active scope ∉ run.instances := by
   cases mode with
   | parallel => exact .inl rfl
-  | sequential => exact .inr fun scope active => opened (opening_running ⟨scope, active⟩)
+  | sequential => exact .inr fun scope active => opened (opening_running indexed ⟨scope, active⟩)
 
 /-- A sequential body with no running instance opens its first waiting slot. -/
-theorem opening_idle {instances : List Iteration} (idle : ∀ scope, Iteration.active scope ∉ instances) {index : Nat} :
-    index ∈ Feature.MultiInstance.opening .sequential instances ↔
-      instances[index]? = some .waiting ∧ ∀ earlier < index, instances[earlier]? ≠ some .waiting := by
+theorem opening_idle {run : MultiInstanceRun} (indexed : run.Indexed)
+    (idle : ∀ scope, Iteration.active scope ∉ run.instances) {index : Nat} :
+    index ∈ Feature.MultiInstance.opening .sequential run ↔
+      run.instances[index]? = some .waiting ∧ ∀ earlier < index, run.instances[earlier]? ≠ some .waiting := by
+  have quiet : ¬ run.completed < run.begun := fun busy =>
+    let ⟨scope, active⟩ := indexed.running.mp busy; idle scope active
   unfold Feature.MultiInstance.opening
   dsimp only
-  split
-  · rename_i running
-    obtain ⟨slot, inside, picked⟩ := List.any_eq_true.mp running
-    cases slot with
-    | active scope => exact absurd inside (idle scope)
-    | waiting => simp at picked
-    | completed _ => simp at picked
-  · exact (take_one_ordered (waiting_ordered instances)).trans
-      (and_congr waiting_mem (forall_congr' fun _ => imp_congr_right fun _ => not_congr waiting_mem))
+  constructor
+  · intro named
+    split at named
+    · cases named
+    · rename_i open_
+      have same := List.mem_singleton.mp named
+      simp at open_
+      refine ⟨(indexed.waiting index).mpr ⟨by omega, by omega⟩, fun earlier lower found => ?_⟩
+      have := ((indexed.waiting earlier).mp found).1
+      omega
+  · rintro ⟨found, least⟩
+    obtain ⟨from_, below⟩ := (indexed.waiting index).mp found
+    split
+    · rename_i full; simp at full; omega
+    · apply List.mem_singleton.mpr
+      by_cases equal : index = run.begun
+      · exact equal
+      · exact absurd ((indexed.waiting run.begun).mpr ⟨by omega, by omega⟩) (least _ (by omega))
+
+/-- The instances `MultiInstance.opening` names wait. -/
+theorem opening_waiting {mode : MultiInstanceMode} {run : MultiInstanceRun} (indexed : run.Indexed) {index : Nat}
+    (named : index ∈ Feature.MultiInstance.opening mode run) : run.instances[index]? = some .waiting := by
+  cases mode with
+  | parallel => exact (opening_parallel indexed).mp named
+  | sequential =>
+    have quiet : ∀ scope, Iteration.active scope ∉ run.instances := fun scope active =>
+      by rw [opening_running indexed ⟨scope, active⟩] at named; cases named
+    exact ((opening_idle indexed quiet).mp named).1
+
+/-- A coherent run gives `MultiInstance.opening` what it reads. -/
+theorem Coherent.indexed {run : MultiInstanceRun} (coherent : Coherent run) : run.Indexed where
+  waiting index := by rw [coherent.getElem?]; exact coherent.waiting index
+  running := by
+    have counted := coherent.begun
+    constructor
+    · intro busy
+      apply Classical.byContradiction
+      intro none
+      have := coherent.idle.mpr fun scope member => none ⟨scope, member⟩
+      omega
+    · rintro ⟨scope, member⟩
+      have : run.begun ≠ run.completed := fun same => coherent.idle.mp same scope member
+      omega
+
+/-- `MultiInstance.opening` names a run of instances from the begun count on, within the instances. -/
+theorem opening_range (mode : MultiInstanceMode) {run : MultiInstanceRun} (begun : run.begun ≤ run.iterations.size) :
+    ∃ k, Feature.MultiInstance.opening mode run = List.range' run.begun k ∧ run.begun + k ≤ run.iterations.size := by
+  unfold Feature.MultiInstance.opening
+  cases mode with
+  | parallel =>
+    refine ⟨run.iterations.size - run.begun, ?_, by omega⟩
+    dsimp only
+    rw [List.range'_eq_map_range]
+  | sequential =>
+    dsimp only
+    split
+    · exact ⟨0, rfl, by omega⟩
+    · rename_i open_
+      simp at open_
+      exact ⟨1, rfl, by omega⟩
 
 end Kernel.Laws.MultiInstance

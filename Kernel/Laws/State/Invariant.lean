@@ -4,7 +4,7 @@ public import Kernel.State.Tree
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Map
-public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.TokenIndex
 public import Kernel.Laws.State.Owned
 
@@ -542,7 +542,7 @@ def Resumable (s : State) (scope : ScopeOccurrenceId) (resume : Resume) : Prop :
 the occurrence a compensation run, or a queued one, completes once it ends (`Compensation.advance`), and the Activity a
 queued raise leaves once its search has decided (`Propagation.hostLeaves`), whose effect failed while it waited for it
 (`Worked`). Each arrived, entered, threw or worked while begun, and an identity is never issued again (`IssuedBelow`). A
-body's instances are `Placed`, a compensation run's handler contexts `RunPlaced`. -/
+body's instances are `Placed` and its indexes `Coherent` with them, a compensation run's handler contexts `RunPlaced`. -/
 structure SlotsSettled (s : State) : Prop where
   parked : ∀ waiting ∈ s.slots.parked, Settled s waiting.occurrence
   bodies : ∀ run ∈ s.slots.multiInstances, Settled s run.occurrence
@@ -551,6 +551,7 @@ structure SlotsSettled (s : State) : Prop where
   queued : ∀ scope activity trigger leave occurrence resume,
     Signal.compensate scope activity trigger leave (some (.complete occurrence resume)) ∈ allSignals s → Settled s occurrence
   placed : ∀ run ∈ s.slots.multiInstances, Placed s run
+  coherent : ∀ run ∈ s.slots.multiInstances, Coherent run
   runsPlaced : ∀ run ∈ s.slots.compensation.runs, RunPlaced s run
   /-- A queued compensation releases no group context but its own scope occurrence: `Propagation` queues none that
   resumes a group. -/

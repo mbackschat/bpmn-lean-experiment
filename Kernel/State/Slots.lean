@@ -46,16 +46,13 @@ inductive Iteration where
   | active (scope : ScopeOccurrenceId)
   | completed (output : Option Value)
 
-/-- Whether this instance runs in the scope occurrence `scope`. -/
-def Iteration.holds (iteration : Iteration) (scope : ScopeOccurrenceId) : Bool :=
-  match iteration with
-  | .active held => held == scope
-  | .waiting => false
-  | .completed _ => false
-
 /-- A running Multi-Instance Activity (`Kernel.Feature.MultiInstance`): the scope occurrence it holds its instances
 in, its element and body occurrence, the input collection's members as evaluated once on entry and its form, and one
-instance per item in collection order. -/
+instance per item, keyed by the item's index, with three indexes over them (DC21): how many began, how many completed and
+the item each running instance's scope occurrence holds. Instances begin in item order and never wait again, so the
+waiting ones are those from the begun count on. The counts, not the size of the running-scope index, count the running
+instances: the commit renames scope occurrences, and only standing ones apart. Only `MultiInstanceRun.beginAt`,
+`MultiInstanceRun.fill` and the commit's renaming write the instances and their indexes. -/
 structure MultiInstanceRun where
   scope : ScopeOccurrenceId
   element : ElementId
@@ -67,7 +64,14 @@ structure MultiInstanceRun where
   /-- Whether the input collection is a String List, whose instances submit Strings and whose output collection is
   one. -/
   strings : Bool
-  instances : List Iteration
+  /-- One instance per item, keyed by the item's index from `0`; its list view is `instances`. -/
+  iterations : TreeMap Nat Iteration compare
+  /-- Index of `iterations`: how many instances began, the ones below it in item order. -/
+  begun : Nat := 0
+  /-- Index of `iterations`: how many instances completed. -/
+  completed : Nat := 0
+  /-- Index of `iterations`: the item each running instance's scope occurrence holds. -/
+  active : TreeMap ScopeOccurrenceId Nat compare := ∅
   /-- The effect-result names earlier sequential instances left, which CIB keeps on the body until it ends
   (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals). -/
   results : List String := []
@@ -80,19 +84,58 @@ structure MultiInstanceRecord where
   element : ElementId
   members : Array Value
   strings : Bool
-  instances : List Iteration
+  /-- The instances by item (`MultiInstanceRun.iterations`). -/
+  iterations : TreeMap Nat Iteration compare
+  /-- Index of `iterations` (`MultiInstanceRun.begun`). -/
+  begun : Nat := 0
+  /-- Index of `iterations` (`MultiInstanceRun.completed`). -/
+  completed : Nat := 0
+  /-- Index of `iterations` (`MultiInstanceRun.active`). -/
+  active : TreeMap ScopeOccurrenceId Nat compare := ∅
   /-- The effect-result names earlier sequential instances left (`MultiInstanceRun.results`). -/
   results : List String := []
+
+/-- The instances in item order, the list view of `iterations`: the body's output collection reads its outputs in it. -/
+@[expose] def MultiInstanceRun.instances (run : MultiInstanceRun) : List Iteration :=
+  (List.range run.iterations.size).map fun index => run.iterations[index]?.getD .waiting
+
+/-- A record's instances in item order (`MultiInstanceRun.instances`). -/
+@[expose] def MultiInstanceRecord.instances (record : MultiInstanceRecord) : List Iteration :=
+  (List.range record.iterations.size).map fun index => record.iterations[index]?.getD .waiting
+
+/-- `count` instances, every one waiting: a run's instances when its body is entered. -/
+@[expose] def Iteration.waitingFor (count : Nat) : TreeMap Nat Iteration compare :=
+  (List.range count).foldl (fun iterations index => iterations.insert index .waiting) ∅
+
+/-- The run with its instance `index`, the next in item order, begun in the scope occurrence `scope`, counted, which the
+running-scope index then names. -/
+@[expose] def MultiInstanceRun.beginAt (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) :
+    MultiInstanceRun :=
+  { run with
+    iterations := run.iterations.insert index (.active scope), begun := run.begun + 1
+    active := run.active.insert scope index }
+
+/-- The run with its instance `index` completed with `output`, counted, and the scope occurrence it ran in no longer
+named by the running-scope index. -/
+@[expose] def MultiInstanceRun.fill (run : MultiInstanceRun) (index : Nat) (output : Option Value) :
+    MultiInstanceRun :=
+  { run with
+    iterations := run.iterations.insert index (.completed output), completed := run.completed + 1
+    active := match run.iterations[index]? with
+      | some (.active scope) => run.active.erase scope
+      | some .waiting | some (.completed _) | none => run.active }
 
 /-- The run of the body occurrence `occurrence` whose record is `record`. -/
 def MultiInstanceRecord.toRun (record : MultiInstanceRecord) (occurrence : OccurrenceId) : MultiInstanceRun :=
   { scope := record.scope, element := record.element, occurrence, members := record.members, strings := record.strings
-    instances := record.instances, results := record.results }
+    iterations := record.iterations, begun := record.begun, completed := record.completed, active := record.active
+    results := record.results }
 
 /-- A run's record under its body occurrence's key. -/
 def MultiInstanceRun.toRecord (run : MultiInstanceRun) : MultiInstanceRecord :=
   { scope := run.scope, element := run.element, members := run.members, strings := run.strings
-    instances := run.instances, results := run.results }
+    iterations := run.iterations, begun := run.begun, completed := run.completed, active := run.active
+    results := run.results }
 
 /-- A record a completed Sub-Process's record keeps (`Compensable.children`), flat: the `Compensable` it was, without a
 scope occurrence, which it takes only when its holder's handler or group begins, and its group key `group`, the

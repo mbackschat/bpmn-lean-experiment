@@ -99,11 +99,12 @@ theorem requested_mem {run : MultiInstanceRun} {opened : List Nat} {instances : 
   exact ⟨slot.1, indices ▸ List.mem_map_of_mem inside, rfl, active slot inside⟩
 
 /-- A body's slot record with other slots keeps the body. -/
-theorem withInstances_fields (base : MultiInstanceRun) (instances : List Iteration) :
-    ({ base with instances } : MultiInstanceRun).occurrence = base.occurrence ∧
-      ({ base with instances } : MultiInstanceRun).element = base.element ∧
-      ({ base with instances } : MultiInstanceRun).instances = instances :=
-  ⟨rfl, rfl, rfl⟩
+theorem withInstances_fields (base : MultiInstanceRun) (instances : List Iteration) (count : Nat)
+    (running : TreeMap ScopeOccurrenceId Nat compare) :
+    (Laws.MultiInstance.begunRun base instances count running).occurrence = base.occurrence ∧
+      (Laws.MultiInstance.begunRun base instances count running).element = base.element ∧
+      (Laws.MultiInstance.begunRun base instances count running).instances = instances :=
+  ⟨rfl, rfl, Laws.MultiInstance.begunRun_instances base instances count running⟩
 
 /-! ## Beginning a body's instances -/
 
@@ -112,45 +113,46 @@ slots active, it opens a slot only while none of its slots is active, and its el
 scope occurrence issued before, so in none of the slots it opens, and every begin queued before targets a slot it does
 not open, so the begins it queues, of the slots it opens in increasing order, follow every other of their body's. -/
 theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx} {loop : MultiInstance}
-    {state queued : State} {base : MultiInstanceRun} {instances : List Iteration}
+    {state queued : State} {base : MultiInstanceRun} {instances : List Iteration} {count : Nat}
+    {running : TreeMap ScopeOccurrenceId Nat compare}
     (formed : WellFormed ctx.program state) (owns : SlotsOwned state) (held : NumberedBy below ctx.program state)
-    (begun : Begun inv settled ctx loop state base queued instances)
+    (begun : Begun inv settled ctx loop state base queued instances count running)
     (based : base ∈ state.slots.multiInstances ∨ (∀ run ∈ state.slots.multiInstances, run.occurrence ≠ base.occurrence) ∧
       ∀ scope, Iteration.active scope ∉ base.instances)
-    (quiet : Feature.MultiInstance.opening loop.mode base.instances ≠ [] →
+    (quiet : Feature.MultiInstance.opening loop.mode base ≠ [] →
       ∀ scope, Iteration.active scope ∉ base.instances)
     (looped : LoopOf ctx.program base.element loop) :
-    NumberedBy below ctx.program (Feature.MultiInstance.setRun queued { base with instances }) := by
+    NumberedBy below ctx.program (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)) := by
   obtain ⟨each, qs⟩ := held
   obtain ⟨requests, requested, queuedAs⟩ := begun.queues
-  have fields := withInstances_fields base instances
+  have fields := withInstances_fields base instances count running
   have opens := begun.opens
-  have aRuns : ∀ r ∈ (Feature.MultiInstance.setRun queued { base with instances }).slots.multiInstances,
-      (r ∈ state.slots.multiInstances ∧ r.occurrence ≠ base.occurrence) ∨ r = { base with instances } :=
+  have aRuns : ∀ r ∈ (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).slots.multiInstances,
+      (r ∈ state.slots.multiInstances ∧ r.occurrence ≠ base.occurrence) ∨ r = (Laws.MultiInstance.begunRun base instances count running) :=
     fun r member => (mem_setRun member).imp_left fun old => ⟨begun.slots ▸ old.1, fields.1 ▸ old.2⟩
-  have aNext := setRun_mem queued { base with instances }
+  have aNext := setRun_mem queued (Laws.MultiInstance.begunRun base instances count running)
   have aKeep : ∀ r ∈ state.slots.multiInstances, r.occurrence ≠ base.occurrence →
-      r ∈ (Feature.MultiInstance.setRun queued { base with instances }).slots.multiInstances := fun r member differs =>
+      r ∈ (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).slots.multiInstances := fun r member differs =>
     setRun_keeps (begun.slots ▸ member) (fields.1 ▸ differs)
-  have aSame := Laws.MultiInstance.setRun_eq queued { base with instances }
-  have aScopes : (Feature.MultiInstance.setRun queued { base with instances }).scopes = queued.scopes := by rw [aSame]
-  have aOccs : (Feature.MultiInstance.setRun queued { base with instances }).occurrences = state.occurrences := by
+  have aSame := Laws.MultiInstance.setRun_eq queued (Laws.MultiInstance.begunRun base instances count running)
+  have aScopes : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).scopes = queued.scopes := by rw [aSame]
+  have aOccs : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).occurrences = state.occurrences := by
     rw [aSame]; exact begun.occurrences
-  have aSignals : (Feature.MultiInstance.setRun queued { base with instances }).batchSignals = queued.batchSignals := by
+  have aSignals : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).batchSignals = queued.batchSignals := by
     rw [aSame]
-  have aTokens : (Feature.MultiInstance.setRun queued { base with instances }).batchTokens = queued.batchTokens := by rw [aSame]
-  have aKeyed : (Feature.MultiInstance.setRun queued { base with instances }).queuedSignals = state.queuedSignals ∧
-      (Feature.MultiInstance.setRun queued { base with instances }).queuedTokens = state.queuedTokens := by
+  have aTokens : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).batchTokens = queued.batchTokens := by rw [aSame]
+  have aKeyed : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).queuedSignals = state.queuedSignals ∧
+      (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).queuedTokens = state.queuedTokens := by
     rw [aSame]; exact begun.keyed
-  have aComp : (Feature.MultiInstance.setRun queued { base with instances }).slots.compensation.runs =
+  have aComp : (Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running)).slots.compensation.runs =
       state.slots.compensation.runs := by
     rw [aSame]; exact congrArg (·.compensation.runs) begun.slots
   clear aSame
   revert aRuns aNext aKeep aScopes aOccs aSignals aTokens aKeyed aComp
-  generalize Feature.MultiInstance.setRun queued { base with instances } = after
+  generalize Feature.MultiInstance.setRun queued (Laws.MultiInstance.begunRun base instances count running) = after
   intro aRuns aNext aKeep aScopes aOccs aSignals aTokens aKeyed aComp
   revert aRuns aNext fields opens
-  generalize ({ base with instances } : MultiInstanceRun) = next
+  generalize (Laws.MultiInstance.begunRun base instances count running) = next
   intro fields opens aRuns aNext
   -- What lies below the counter of `state`.
   have occBelow : ∀ o ∈ state.occurrences, Laws.State.ScopeIssued state o.scope := fun o member => by
@@ -169,7 +171,7 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
     fun entry inside below => (begun.scopes entry inside).resolve_right fun fresh => fresh below
   have newReq : ∀ request ∈ requests, request.continuation = .multiInstance base.occurrence ∧
       request.element = base.element ∧ request.reserved = none ∧
-      (∃ i ∈ Feature.MultiInstance.opening loop.mode base.instances,
+      (∃ i ∈ Feature.MultiInstance.opening loop.mode base,
         next.instances[i]? = some (.active request.scope)) ∧ ∀ scope, Iteration.active scope ∉ base.instances :=
     fun request member => by
       obtain ⟨i, opened, same, slot⟩ := requested_mem requested member
@@ -249,7 +251,7 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
     intro r member i j first second one two precedes
     obtain ⟨rfl, _⟩ := newFor r member j second two (precedes.subset (List.mem_cons_of_mem _ (List.mem_singleton_self _)))
     obtain ⟨i', j', ordered⟩ := requested_ordered requested
-      (Laws.MultiInstance.opening_ordered loop.mode base.instances) precedes
+      (Laws.MultiInstance.opening_ordered loop.mode base) precedes
     obtain ⟨lower, iIn, jIn, rest⟩ := ordered
     have iSame := opens.apart i' i first.scope iIn (fields.2.2 ▸ rest.1) one.2
     have jSame := opens.apart j' j second.scope jIn (fields.2.2 ▸ rest.2) two.2
@@ -310,7 +312,7 @@ theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : Stat
           obtain rfl := Laws.State.nodup_map_eq owns.keyed mine baseMember differs
           obtain ⟨element, unreserved, active⟩ := rest
           obtain ⟨j, slot⟩ := List.mem_iff_getElem?.mp active
-          have unopened : j ∉ Feature.MultiInstance.opening loop.mode r.instances := fun opened =>
+          have unopened : j ∉ Feature.MultiInstance.opening loop.mode r := fun opened =>
             quiet (List.ne_nil_of_mem opened) _ active
           refine ⟨next, aNext, fields.1.trans owner, element.trans fields.2.1.symm, unreserved, ?_⟩
           exact List.mem_of_getElem? (by rw [opens.unopened j unopened]; exact slot)
@@ -590,13 +592,13 @@ theorem NumberedBy.narrow {below : Issue → Issue → Prop} {program : Program}
     deferred := qs.deferred }
 
 /-- A body opens a slot only while none of its slots is active when, run in parallel, none of them waits. -/
-theorem quiet_of_parallel {mode : MultiInstanceMode} {instances : List Iteration}
-    (parallel : mode = .parallel → ∀ slot ∈ instances, slot ≠ .waiting) :
-    Feature.MultiInstance.opening mode instances ≠ [] → ∀ scope, Iteration.active scope ∉ instances := by
+theorem quiet_of_parallel {mode : MultiInstanceMode} {run : MultiInstanceRun} (indexed : run.Indexed)
+    (parallel : mode = .parallel → ∀ slot ∈ run.instances, slot ≠ .waiting) :
+    Feature.MultiInstance.opening mode run ≠ [] → ∀ scope, Iteration.active scope ∉ run.instances := by
   intro opened scope active
-  rcases Laws.MultiInstance.opening_quiet opened with running | idle
+  rcases Laws.MultiInstance.opening_quiet indexed opened with running | idle
   · obtain ⟨index, inside⟩ := List.exists_mem_of_ne_nil _ opened
-    exact parallel running _ (List.mem_of_getElem? (Laws.MultiInstance.opening_waiting inside)) rfl
+    exact parallel running _ (List.mem_of_getElem? (Laws.MultiInstance.opening_waiting indexed inside)) rfl
   · exact idle scope active
 
 /-- A running body stays through leaving one of its instances' scope occurrences, which lies below the body's. -/
@@ -659,10 +661,13 @@ theorem numbered_arrive {below : Issue → Issue → Prop} {ctx : Ctx} {header :
       · exact base
     have idle : ∀ scope, Iteration.active scope ∉ List.replicate count Iteration.waiting := fun _ active => by
       cases List.eq_of_mem_replicate active
-    obtain ⟨queued, instances, made, begunAt⟩ := Laws.MultiInstance.beginInstances_spec ops entering
+    obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec ops
+      (Laws.State.waiting_coherent waiting rfl rfl rfl rfl) (entering.view Laws.State.instances_mk_slotsOf)
+    obtain ⟨begunCount, running, made, begunAt⟩ := begunWith
     rw [made]
     exact NumberedBy.beginInstances entering.1 (ownsEntered locals unarmed) enteredHeld begunAt
-      (.inr ⟨fun run inside => unrun run (slots ▸ inside), idle⟩) (fun _ => idle) looped
+      (.inr ⟨fun run inside => unrun run (slots ▸ inside), by simpa only [Laws.State.instances_mk_slotsOf] using idle⟩)
+      (fun _ => by simpa only [Laws.State.instances_mk_slotsOf] using idle) looped
 
 /-- `Hooks.instanceCompleted` keeps `Numbered` for an instance in a scope occurrence that stands: it records the
 instance's slot, leaving its scope occurrence, which takes nothing else of the numbering, writes the body's counters or
@@ -682,18 +687,18 @@ theorem numbered_instanceCompleted {below : Issue → Issue → Prop} {ctx : Ctx
   obtain ⟨output, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   have member := Laws.MultiInstance.found_mem done.found
+  have coherent := formed.settled.coherent run member
+  have slotAt := done.slot coherent
+  have view := done.recorded_instances coherent results
   have leaves := Laws.State.leaveScope_left (le := ctx.positionLe) formed stands
   have recordedSlot : ∀ (i : Nat) (scope : ScopeOccurrenceId),
       (Laws.MultiInstance.recorded run index output results).instances[i]? = some (.active scope) →
         i ≠ index ∧ run.instances[i]? = some (.active scope) := fun i scope slot => by
     have differs : i ≠ index := fun same => by
-      rw [same, show (Laws.MultiInstance.recorded run index output results).instances =
-        run.instances.set index (.completed output) from rfl,
-        List.getElem?_set_self (List.getElem?_eq_some_iff.mp done.slot).1] at slot
+      rw [same, view, List.getElem?_set_self (List.getElem?_eq_some_iff.mp slotAt).1] at slot
       cases slot
     exact ⟨differs, by
-      rw [show (Laws.MultiInstance.recorded run index output results).instances =
-        run.instances.set index (.completed output) from rfl, List.getElem?_set_ne (Ne.symm differs)] at slot
+      rw [view, List.getElem?_set_ne (Ne.symm differs)] at slot
       exact slot⟩
   have leftHeld : NumberedBy below ctx.program
       (Laws.MultiInstance.leftWith ctx.positionLe state occurrence.scope (Laws.MultiInstance.recorded run index output results)) := by
@@ -702,17 +707,16 @@ theorem numbered_instanceCompleted {below : Issue → Issue → Prop} {ctx : Ctx
       rw [(Laws.State.leaveScope_slots state occurrence.scope).2.1,
         (Laws.State.clearInside_cleared formed stands []).bodies]
       exact owns.keyed.sublist (List.filter_sublist.map _)
-    refine (held.leaveScope ctx.positionLe formed owns stands).narrow keyedLeft (leaveScope_keeps_body formed owns member done.slot)
+    refine (held.leaveScope ctx.positionLe formed owns stands).narrow keyedLeft (leaveScope_keeps_body formed owns member slotAt)
       rfl rfl (fun i scope slot => (recordedSlot i scope slot).2) fun i scope slot present => ?_
     have differs : i ≠ index := fun same => by
-      rw [same, done.slot] at slot
+      rw [same, slotAt] at slot
       obtain rfl := Iteration.active.inj (Option.some.inj slot)
       obtain ⟨entry, inside, entryNamed⟩ := List.mem_map.mp present
       exact ((leaves.scopes entry).mp inside).2 (entryNamed ▸ .refl _)
-    rw [show (Laws.MultiInstance.recorded run index output results).instances =
-      run.instances.set index (.completed output) from rfl, List.getElem?_set_ne (Ne.symm differs)]
+    rw [view, List.getElem?_set_ne (Ne.symm differs)]
     exact slot
-  have leftOwned := ownsLeft run index output results member done.slot done.fits
+  have leftOwned := ownsLeft run index output results member slotAt done.fits
   have countedHeld : NumberedBy below ctx.program counted ∧ SlotsOwned counted := by
     rcases left with rfl | ⟨target, counts, rule, rfl⟩
     · exact ⟨leftHeld, leftOwned⟩
@@ -727,15 +731,17 @@ theorem numbered_instanceCompleted {below : Issue → Issue → Prop} {ctx : Ctx
     rw [same]
     exact countedHeld.1.signalOther Laws.Step.complete_apart
   · obtain ⟨entering, _, present⟩ := counted_entering ops formed stands done left
-    obtain ⟨queued, instances, made, begunAt⟩ := Laws.MultiInstance.beginInstances_spec ops entering
+    have recordedCoherent := done.recorded_coherent coherent results
+    obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec ops
+      recordedCoherent entering
+    obtain ⟨begunCount, running, made, begunAt⟩ := begunWith
     rw [made]
     refine NumberedBy.beginInstances entering.1 countedHeld.2 countedHeld.1 begunAt (.inl present)
-      (quiet_of_parallel fun mode slot inside => ?_) done.looped
-    rw [show (Laws.MultiInstance.recorded run index output results).instances =
-      run.instances.set index (.completed output) from rfl] at inside
+      (quiet_of_parallel (Laws.MultiInstance.Coherent.indexed recordedCoherent) fun mode slot inside => ?_) done.looped
+    rw [view] at inside
     obtain ⟨i, at_⟩ := List.mem_iff_getElem?.mp inside
     by_cases same : i = index
-    · rw [same, List.getElem?_set_self (List.getElem?_eq_some_iff.mp done.slot).1] at at_
+    · rw [same, List.getElem?_set_self (List.getElem?_eq_some_iff.mp slotAt).1] at at_
       obtain rfl := Option.some.inj at_
       exact nofun
     · rw [List.getElem?_set_ne (Ne.symm same)] at at_

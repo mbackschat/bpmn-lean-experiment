@@ -39,7 +39,7 @@ occurrence was entered for its element and calls no instance. -/
 def Entering (inv : State → Prop) (settled : State → OccurrenceId → Prop) (run : MultiInstanceRun) (state : State)
     (instances : List Iteration) (requests : List BeginRequest) : Prop :=
   inv state ∧ settled state run.occurrence ∧ run.scope ∈ Laws.State.scopeIds state ∧
-    Laws.State.Placed state { run with instances } ∧
+    Laws.State.Placed state { run with iterations := Iteration.slotsOf instances } ∧
     (∀ request ∈ requests, Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds state ∧
       request.incoming = none ∧ ∃ entry ∈ state.scopes, entry.id = request.scope ∧
         entry.element = some request.element ∧ entry.calledInstance = none) ∧
@@ -85,7 +85,7 @@ theorem Entering.begins {program : Program} {run : MultiInstanceRun} {state : St
 completion sets (`MultiInstance.instanceCompleted`). -/
 def recorded (run : MultiInstanceRun) (index : Nat) (output : Option Value) (results : List String) :
     MultiInstanceRun :=
-  { run with instances := run.instances.set index (.completed output), results }
+  { run.fill index output with results }
 
 /-- What an instance's completion fills its slot with fits the loop of the body's element and the input collection:
 an output when the loop names an output data item, a String in a String List body (`MultiInstance.submitted`). -/

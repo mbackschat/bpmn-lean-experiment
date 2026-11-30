@@ -13,19 +13,13 @@ public section
 
 namespace Kernel.Feature.MultiInstance
 
-/-- The instances to begin now: every waiting one in parallel, else the first waiting one once none runs. -/
-def opening (mode : MultiInstanceMode) (instances : List Iteration) : List Nat :=
-  let waiting := (instances.zipIdx.filterMap fun (slot, index) =>
-    match slot with
-    | .waiting => some index
-    | .active _ => none
-    | .completed _ => none)
-  let running := instances.any fun
-    | .active _ => true
-    | .waiting => false
-    | .completed _ => false
+/-- The instances to begin now: every waiting one in parallel, else the first waiting one once none runs. Instances
+begin in item order and never wait again, so the waiting ones are those from the begun count on, and the running ones
+are the begun ones not completed. -/
+def opening (mode : MultiInstanceMode) (run : MultiInstanceRun) : List Nat :=
+  let total := run.iterations.size
   match mode with
-  | .parallel => waiting
-  | .sequential => if running then [] else waiting.take 1
+  | .parallel => (List.range (total - run.begun)).map (run.begun + ·)
+  | .sequential => if run.completed < run.begun || run.begun ≥ total then [] else [run.begun]
 
 end Kernel.Feature.MultiInstance

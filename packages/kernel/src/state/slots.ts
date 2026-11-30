@@ -6,7 +6,7 @@ import { assertNever, compareStrings, type DefinitionRef, type ElementId, type F
 import { type OccurrenceRef } from "./input.js";
 import {
   type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
-  orderedOfSortedChecked, orderedSize, orderedValues,
+  orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
 } from "./map.js";
 import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
@@ -95,23 +95,14 @@ export type Iteration =
   | { readonly tag: IterationTag.Active; readonly scope: ScopeOccurrenceId }
   | { readonly tag: IterationTag.Completed; readonly output: Value | null };
 
-/** `Iteration.holds`: whether this instance runs in the scope occurrence `scope`. */
-export function iterationHolds(iteration: Iteration, scope: ScopeOccurrenceId): boolean {
-  switch (iteration.tag) {
-    case IterationTag.Active:
-      return iteration.scope === scope;
-    case IterationTag.Waiting:
-    case IterationTag.Completed:
-      return false;
-  }
-  return assertNever(iteration);
-}
-
 /**
  * A running Multi-Instance Activity: the scope occurrence it holds its instances in, its element and body occurrence,
  * the input collection's members as evaluated once on entry, indexed by item (probe P11), and whether it is a String
- * List, whose instances submit Strings and whose output collection is one, and one instance per item in collection
- * order.
+ * List, whose instances submit Strings and whose output collection is one, and one instance per item, keyed by the
+ * item's index, with three indexes over them (DC21): how many began, how many completed and the item each running
+ * instance's scope occurrence holds. The counts, not the size of the running-scope index, count the running instances,
+ * as in Lean, whose commit renames scope occurrences and only standing ones apart. Only `runBeginAt`, `runFill` and the
+ * commit's renaming write the instances and their indexes.
  */
 export interface MultiInstanceRun {
   readonly scope: ScopeOccurrenceId;
@@ -119,7 +110,14 @@ export interface MultiInstanceRun {
   readonly occurrence: OccurrenceId;
   readonly members: readonly Value[];
   readonly strings: boolean;
-  readonly instances: readonly Iteration[];
+  /** One instance per item, keyed by the item's index from `0`; its list view (`iterationList`) is the form the state codec writes. */
+  readonly iterations: OrderedMap<number, Iteration>;
+  /** Index of `iterations`: how many instances began, the ones below it in item order. */
+  readonly begun: number;
+  /** Index of `iterations`: how many instances completed. */
+  readonly completed: number;
+  /** Index of `iterations`: the item each running instance's scope occurrence holds. */
+  readonly active: OrderedMap<ScopeOccurrenceId, number>;
   /**
    * The effect-result names earlier sequential instances left, which CIB keeps on the body until it ends
    * (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals); absent is none.
@@ -524,6 +522,97 @@ export function insertRun(runs: MultiInstanceMap, run: MultiInstanceRun): MultiI
 /** Lean's `RunMap.put`: `run` in place of the compensation run under its key. */
 export function putRun(runs: RunMap, run: CompensationRun): RunMap {
   return orderedInsert(runs, runKeyOf(run), run, compareRunKey);
+}
+
+/** Item indexes in order. */
+function compareItem(left: number, right: number): number {
+  return left - right;
+}
+
+/** Lean's `MultiInstanceRun.instances`: the instances in item order, the form the state codec writes. */
+export function iterationList(run: Pick<MultiInstanceRun, "iterations">): Iteration[] {
+  return orderedValues(run.iterations);
+}
+
+/** Lean's `Iteration.waitingFor`: `count` instances, every one waiting, a run's instances when its body is entered. */
+export function waitingFor(count: number): OrderedMap<number, Iteration> {
+  return orderedOfSorted(Array.from({ length: count }, (_, index) => [index, { tag: IterationTag.Waiting }] as const));
+}
+
+/**
+ * Lean's `MultiInstanceRun.beginAt`: the run with its instance `index`, the next in item order, begun in `scope`, counted,
+ * which the running-scope index then names.
+ */
+export function runBeginAt(run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId): MultiInstanceRun {
+  return {
+    ...run, iterations: orderedInsert(run.iterations, index, { tag: IterationTag.Active, scope }, compareItem),
+    begun: run.begun + 1, active: orderedInsert(run.active, scope, index, compareScopeOccurrenceId),
+  };
+}
+
+/** The scope occurrence an instance runs in, `null` for one waiting or completed. */
+function runningIn(slot: Iteration): ScopeOccurrenceId | null {
+  switch (slot.tag) {
+    case IterationTag.Active:
+      return slot.scope;
+    case IterationTag.Waiting:
+    case IterationTag.Completed:
+      return null;
+  }
+  return assertNever(slot);
+}
+
+/** Whether an instance completed. */
+function isFilled(slot: Iteration): boolean {
+  switch (slot.tag) {
+    case IterationTag.Completed:
+      return true;
+    case IterationTag.Waiting:
+    case IterationTag.Active:
+      return false;
+  }
+  return assertNever(slot);
+}
+
+/** Whether an instance began. */
+function started(slot: Iteration): boolean {
+  switch (slot.tag) {
+    case IterationTag.Active:
+    case IterationTag.Completed:
+      return true;
+    case IterationTag.Waiting:
+      return false;
+  }
+  return assertNever(slot);
+}
+
+/**
+ * Lean's `MultiInstanceRun.fill`: the run with its instance `index` completed with `output`, counted, and the scope
+ * occurrence it ran in no longer named by the running-scope index.
+ */
+export function runFill(run: MultiInstanceRun, index: number, output: Value | null): MultiInstanceRun {
+  const slot = orderedGet(run.iterations, index, compareItem);
+  const scope = slot === undefined ? null : runningIn(slot);
+  return {
+    ...run, iterations: orderedInsert(run.iterations, index, { tag: IterationTag.Completed, output }, compareItem),
+    completed: run.completed + 1, active: scope === null ? run.active : orderedErase(run.active, scope, compareScopeOccurrenceId),
+  };
+}
+
+/**
+ * The instances `iterations` in item order with the run's indexes rebuilt over them, as the state decode reads a run:
+ * the codec writes the list view alone, as it writes no other index.
+ */
+export function runIndexes(iterations: readonly Iteration[]): Pick<MultiInstanceRun, "iterations" | "begun" | "completed" | "active"> {
+  let active: OrderedMap<ScopeOccurrenceId, number> = null;
+  iterations.forEach((iteration, index) => {
+    const scope = runningIn(iteration);
+    if (scope !== null) active = orderedInsert(active, scope, index, compareScopeOccurrenceId);
+  });
+  return {
+    iterations: orderedOfSorted(iterations.map((iteration, index) => [index, iteration] as const)),
+    begun: iterations.filter(started).length, completed: iterations.filter(isFilled).length, active,
+  };
 }
 
 /** Lean's `MultiInstanceMap` lookup `runs[body]?`: the run under the body occurrence's key. */

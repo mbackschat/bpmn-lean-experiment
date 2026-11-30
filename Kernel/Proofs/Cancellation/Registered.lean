@@ -166,6 +166,7 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
       (List.mem_of_getElem? slot) stands holds.2)
   bodies s run holds member := ops.bodies s run holds.1 member
   placed s run holds member := ops.placed s run holds.1 member
+  coherent s run holds member := ops.coherent s run holds.1 member
   complete s id leave writes rule holds settled unnamed :=
     ⟨ops.complete s id leave writes rule holds.1 settled unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   begun s occurrence holds member begun := ops.begun s occurrence holds.1 member begun
@@ -184,8 +185,8 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
     have deferred := ops.defer s requests holds.1 bare fun request member => (anchored request member).mono
       fun _ => And.left
     ⟨⟨deferred.1, side.defer s requests holds.1 anchored holds.2⟩, deferred.2⟩
-  runs s base next loop holds settledNext placedNext opens anchored linked :=
-    have ran := ops.runs s base next loop holds.1 settledNext placedNext opens (anchored.mono fun _ => And.left) linked
+  runs s base next loop holds settled placed coherent opens anchored linked :=
+    have ran := ops.runs s base next loop holds.1 settled placed coherent opens (anchored.mono fun _ => And.left) linked
     ⟨⟨ran.1, by
       rw [Laws.MultiInstance.setRun_eq]
       exact side.runs _ _ holds.1 (setRun_anchored anchored) holds.2⟩, ran.2⟩

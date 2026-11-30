@@ -30,6 +30,9 @@ import {
   heldMapOf,
   itemOrdinalsOf,
   multiInstanceList,
+  iterationList,
+  runIndexes,
+  type Iteration,
   multiInstanceMapOf,
   itemList,
   openItemsOf,
@@ -172,7 +175,7 @@ type WireState = Omit<State, "scopes" | "occurrences" | "variables" | "openItems
   readonly slots: Omit<FeatureSlots, "parked" | "held" | "multiInstances" | "compensation"> & {
     readonly parked: readonly Parked[];
     readonly held: readonly Held[];
-    readonly multiInstances: readonly MultiInstanceRun[];
+    readonly multiInstances: readonly WireMultiInstanceRun[];
     readonly compensation: Omit<Compensations, "retained" | "runs" | "holders"> & {
       readonly retained: readonly WireCompensable[];
       readonly runs: readonly WireRun[];
@@ -182,6 +185,8 @@ type WireState = Omit<State, "scopes" | "occurrences" | "variables" | "openItems
 
 /** A record whose variable snapshot, and each kept child's, travels as its list view in name order. */
 type WireChild = Omit<CompensableChild, "snapshot"> & { readonly snapshot: readonly KernelBinding[] };
+/** A Multi-Instance run as the codec writes it: its instances as their list view, without the indexes over them. */
+type WireMultiInstanceRun = Omit<MultiInstanceRun, "iterations" | "begun" | "completed" | "active"> & { readonly instances: readonly Iteration[] };
 type WireCompensable = Omit<Compensable, "snapshot" | "children"> & { readonly snapshot: readonly KernelBinding[]; readonly children: readonly WireChild[] };
 type WireRun = Omit<CompensationRun, "pending" | "running"> & {
   readonly pending: readonly WireCompensable[];
@@ -196,6 +201,11 @@ function wireRecord(record: Compensable): WireCompensable {
 
 function wireRun(run: CompensationRun): WireRun {
   return { ...run, pending: run.pending.map(wireRecord), running: run.running.map(([context, record]) => [context, wireRecord(record)] as const) };
+}
+
+/** A Multi-Instance run as the codec writes it: its instances' list view in the place the instances held, no index. */
+function wireMultiInstanceRun({ iterations, begun: _begun, completed: _completed, active: _active, results, ...run }: MultiInstanceRun): WireMultiInstanceRun {
+  return { ...run, instances: iterationList({ iterations }), ...(results === undefined ? {} : { results }) };
 }
 
 function snapshotOf(bindings: readonly KernelBinding[]): Compensable["snapshot"] {
@@ -283,7 +293,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     const { holders, ...compensation } = committed.slots.compensation;
     const slots = {
       ...committed.slots, parked: parkedList(committed.slots.parked), held: heldList(committed.slots.held),
-      multiInstances: multiInstanceList(committed.slots.multiInstances),
+      multiInstances: multiInstanceList(committed.slots.multiInstances).map(wireMultiInstanceRun),
       compensation: { ...compensation, retained: compensation.retained.map(wireRecord), runs: runList(compensation.runs).map(wireRun) },
     };
     const occurrences = occurrenceList(committed.occurrences);
@@ -305,7 +315,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     };
     const slots: FeatureSlots = {
       ...wire.slots, parked: parkedMapOf(wire.slots.parked), held: keyed("slots.held", heldMapOf(wire.slots.held)),
-      multiInstances: keyed("slots.multiInstances", multiInstanceMapOf(wire.slots.multiInstances)), compensation,
+      multiInstances: keyed("slots.multiInstances", multiInstanceMapOf(wire.slots.multiInstances.map(({ instances, ...run }) => ({ ...run, ...runIndexes(instances) })))), compensation,
     };
     return restoreIndexes({
       ...wire, scopes: keyed("scopes", scopeMapOf(wire.scopes)), occurrences: keyed("occurrences", occurrenceMapOf(wire.occurrences)),

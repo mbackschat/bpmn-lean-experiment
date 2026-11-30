@@ -12,7 +12,7 @@
  * an old-space cap: one process over the whole corpus let V8's old space grow to about 1 GB before it compacted, which
  * with the test runner's processes passed the lane's 2,048 MiB memory brake (2026-11-30).
  *
- * Every index row has a hand-built mutant (`checked-cache-mutant.ts`) that drops one writer's erase from it, and a
+ * Every index row has a hand-built mutant (`checked-cache-mutant.ts`) that drops one writer's upkeep of it, and a
  * witness that reaches the writer: the same build must run the witness clean and flag the mutant on that index, at the
  * micro-step that made the change. The corpus never removes a compensation run that holds a running context, so
  * `holders`' witness is a hand-built state checked in full. The dropped erases of `tokensIn` and `holders` change no
@@ -153,11 +153,14 @@ const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.State.tokensIn": "scenarios/open-rows/signal-throw-literal/throw-interrupts-own-region.scenario.json",
   "Kernel.State.busyCount": "scenarios/activity-boundary-message/message-wins.scenario.json",
   "Kernel.State.owners": "scenarios/embedded-subprocess-completion/a-then-b.scenario.json",
+  "Kernel.MultiInstanceRecord.begun": "scenarios/parallel-multi-instance/all.scenario.json",
+  "Kernel.MultiInstanceRecord.completed": "scenarios/parallel-multi-instance/all.scenario.json",
+  "Kernel.MultiInstanceRecord.active": "scenarios/parallel-multi-instance/all.scenario.json",
   "Kernel.Compensations.holders": null,
 };
 
 for (const row of indexRows) {
-  test(`the checked build flags a mutant that drops an erase of ${row.lean} and runs its witness clean otherwise`, {
+  test(`the checked build flags a mutant that drops a writer's upkeep of ${row.lean} and runs its witness clean otherwise`, {
     timeout: pipelineTestTimeoutMs(),
   }, async () => {
     const witness = witnesses[row.lean];

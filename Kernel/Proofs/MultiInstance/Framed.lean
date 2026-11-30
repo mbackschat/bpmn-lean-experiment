@@ -87,7 +87,7 @@ theorem RunsFramed.formed {program : Program} {s : State} (well : WellFormed pro
     have each := framed.framed run member
     ⟨each.owned, fun loop looped => ⟨(each.shaped loop looped).1, (each.shaped loop looped).2.1,
       (each.shaped loop looped).2.2, (numbered.1 run member).1⟩, owned_apart well each.owned, each.bodyOwns, each.unowned,
-      each.unheld, (numbered.1 run member).2⟩, numbered.2, unbegun, continued⟩
+      each.unheld, (numbered.1 run member).2, well.settled.coherent run member⟩, numbered.2, unbegun, continued⟩
 
 /-! ## Carrying the invariant -/
 
@@ -467,12 +467,14 @@ open Kernel.Laws.MultiInstance (SnapshotFixed Opens) in
 /-- Entering instances keeps the body's snapshot: they open waiting slots only. -/
 theorem opens_fixed {s : State} {base next : MultiInstanceRun} {loop : MultiInstance} (opens : Opens s base next loop) :
     SnapshotFixed base next := by
-  have field : ∀ {α : Type} (read : MultiInstanceRun → α), (∀ instances, read { base with instances } = read base) →
-      read next = read base := fun read keeps => by rw [opens.kept]; exact keeps _
-  refine ⟨field (fun run => (run.members, run.strings)) fun _ => rfl, opens.length, field (·.scope) fun _ => rfl, field (·.element) fun _ => rfl,
-    field (·.occurrence) fun _ => rfl, fun index output filled => ?_⟩
-  by_cases named : index ∈ Feature.MultiInstance.opening loop.mode base.instances
-  · rw [Laws.MultiInstance.opening_waiting named] at filled
+  have field : ∀ {α : Type} (read : MultiInstanceRun → α),
+      (∀ iterations begun active, read { base with iterations, begun, active } = read base) →
+      read next = read base := fun read keeps => by rw [opens.kept]; exact keeps _ _ _
+  refine ⟨field (fun run => (run.members, run.strings)) fun _ _ _ => rfl, opens.length, field (·.scope) fun _ _ _ => rfl,
+    field (·.element) fun _ _ _ => rfl,
+    field (·.occurrence) fun _ _ _ => rfl, fun index output filled => ?_⟩
+  by_cases named : index ∈ Feature.MultiInstance.opening loop.mode base
+  · rw [opens.waits index named] at filled
     cases filled
   · rw [opens.unopened index named]
     exact filled

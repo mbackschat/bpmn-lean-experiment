@@ -35,7 +35,7 @@ import {
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
   type Token,
   SemanticCause, semanticFailure,
-  itemAt, iterationHolds, type OccurrenceId,
+  itemAt, compareScopeOccurrenceId, type OccurrenceId,
   breadthUnitKey, compareUnitKey, compensationsHeld, idleUnit, occurrenceIdParts, orderedAny, orderedErase, orderedHas,
   orderedSize, scopeEncloses, issuerFor, type UnitKey, unitRoot, UnitRootTag,
   scopeOf,
@@ -542,7 +542,7 @@ function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
   const owner = owned === null ? null : occurrenceOf(state, owned);
   const ownedByInstance = owner !== null && continuationBody(owner.continuation) !== null;
   if (compensationsHeld(state.slots.compensation, scope)) return ScopeRole.CompensationHandler;
-  if (ownedByInstance || orderedAny(state.slots.multiInstances, (_, run) => run.instances.some((iteration) => iterationHolds(iteration, scope)))) {
+  if (ownedByInstance || orderedAny(state.slots.multiInstances, (_, run) => orderedHas(run.active, scope, compareScopeOccurrenceId))) {
     return ScopeRole.MultiInstanceInstance;
   }
   return ScopeRole.Ordinary;

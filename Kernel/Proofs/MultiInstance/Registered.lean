@@ -45,20 +45,21 @@ open Kernel.Proofs.Frame (phases_alongside closurePhases_alongside bodyPhases_al
 /-- A body's instances, entered and queued from a state that keeps the invariant and places the body, its loop the one
 its element carries and its slots of a sequential body's shape, keep the invariant once their slot record is set. -/
 theorem beginInstances_framed {ctx : Ctx} {loop : MultiInstance} {items : Array Value} {state : State}
-    {base : MultiInstanceRun}
+    {base : MultiInstanceRun} (coherent : Laws.State.Coherent base)
     (entering : Laws.MultiInstance.Entering (WellFormed ctx.program) Laws.State.Settled base state base.instances [])
     (framed : RunsFramed ctx.program state) (placed : RunPlaced state base)
     (sequential : loop.mode = .sequential → SequentialSlots base) (fits : OutputsFit base loop)
     (looped : LoopOf ctx.program base.element loop) :
     RunsFramed ctx.program (Feature.MultiInstance.beginInstances ctx loop items base state) := by
-  obtain ⟨queued, instances, ran, begun⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx) (loop := loop)
-    (items := items) (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program) entering
+  obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx)
+    (loop := loop) (items := items) (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program) coherent entering
+  obtain ⟨count, running, ran, begun⟩ := begunWith
   rw [ran]
   have queuedFramed := begun_framed entering.1 framed begun
   refine setRun_framed queuedFramed.keyed (fun run inside _ => queuedFramed.framed run inside)
     ((begun_placed entering.1 begun placed).framed fun other otherLooped => ?_)
   obtain rfl : other = loop := Option.some.inj (otherLooped.symm.trans looped)
-  exact opens_shaped begun.opens sequential fits
+  exact opens_shaped begun.opens (Laws.MultiInstance.Coherent.indexed coherent) sequential fits
 
 /-- Entering a body's scope occurrence below its begun occurrence's own, which it owns, and arming its boundaries or not,
 keeps the invariant and places the body, every slot waiting. -/
@@ -73,21 +74,28 @@ theorem enterBody_placed {program : Program} {occurrence : Occurrence} {state : 
         else (state.enterScope element occurrence.scope locals (some occurrence.id)).1.signal
           (.arm occurrence.id element occurrence.scope))
         { scope := (state.enterScope element occurrence.scope locals (some occurrence.id)).2, element,
-          occurrence := occurrence.id, members, strings, instances := List.replicate count .waiting } := by
+          occurrence := occurrence.id, members, strings,
+          iterations := Iteration.slotsOf (List.replicate count .waiting) } := by
   have entered := (runsFramed_frameAlongside program).enterScope state element occurrence.scope locals
     (some occurrence.id) formed (formed.owned.occurrenceScopes occurrence member)
     (named ▸ Laws.Flow.Anchored.occurrence member) framed
-  have none : ∀ scope, Iteration.active scope ∉ List.replicate count Iteration.waiting := fun _ active => by
+  have none : ∀ (run : MultiInstanceRun), run.iterations = Iteration.slotsOf (List.replicate count .waiting) →
+      ∀ scope, Iteration.active scope ∉ run.instances := fun run keyed _ active => by
+    cases run
+    simp only at keyed
+    subst keyed
+    rw [Laws.State.instances_mk_slotsOf] at active
     cases List.eq_of_mem_replicate active
   have placed : RunPlaced (state.enterScope element occurrence.scope locals (some occurrence.id)).1
       { scope := (state.enterScope element occurrence.scope locals (some occurrence.id)).2, element,
-        occurrence := occurrence.id, members, strings, instances := List.replicate count .waiting } := by
+        occurrence := occurrence.id, members, strings,
+        iterations := Iteration.slotsOf (List.replicate count .waiting) } := by
     rw [Laws.State.enterScope_eq]
     refine ⟨⟨⟨occurrence, member, rfl, named, body⟩, List.mem_map.mpr ⟨_, Laws.State.mem_scopeList_insert_self, rfl⟩,
       fun _ scope slot =>
-      absurd (List.mem_of_getElem? slot) (none scope), fun _ _ scope one _ =>
-      absurd (List.mem_of_getElem? one) (none scope)⟩, fun entry inside same => ?_,
-      fun scope active => absurd active (none scope), fun scope active => absurd active (none scope)⟩
+      absurd (List.mem_of_getElem? slot) (none _ rfl scope), fun _ _ scope one _ =>
+      absurd (List.mem_of_getElem? one) (none _ rfl scope)⟩, fun entry inside same => ?_,
+      fun scope active => absurd active (none _ rfl scope), fun scope active => absurd active (none _ rfl scope)⟩
     rcases Laws.State.mem_scopeList_insert_cases inside with old | rfl
     · exact absurd same (Laws.State.scopes_fresh formed entry old)
     · rfl
@@ -119,14 +127,15 @@ theorem arriveMultiInstance_framed {ctx : Ctx} {header : Header} {envelope : Env
       List.eq_of_mem_replicate inside
     obtain ⟨enteredFramed, placed⟩ := enterBody_placed formed framed member body header.id named.symm locals unarmed
       items strings count
-    exact beginInstances_framed (enterBody_entering (Proofs.Step.registeredOps_wellFormed.multiInstance
+    exact beginInstances_framed (Laws.State.waiting_coherent waiting rfl rfl rfl rfl)
+      ((enterBody_entering (Proofs.Step.registeredOps_wellFormed.multiInstance
       ctx.program) formed member begun header.id
       (enterBody_enters (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program) formed member begun named)
       (fun current kept present =>
         (Proofs.Step.registeredOps_wellFormed.multiInstance ctx.program).arm current occurrence _ kept present begun named)
-      locals unarmed items strings _ waiting).1 enteredFramed placed
+      locals unarmed items strings _ waiting).1.view Laws.State.instances_mk_slotsOf) enteredFramed placed
       (fun _ => ⟨[], [], List.replicate count .waiting, by simp, by simp, by simp, by simp, waiting⟩)
-      (fun _ inside => by cases waiting _ inside) looped
+      (fun _ inside => by simp only [Laws.State.instances_mk_slotsOf] at inside; cases waiting _ inside) looped
 
 /-- `Hooks.completeBody` keeps the invariant: it queues the body's completion. -/
 theorem completeBody_framed {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
@@ -152,9 +161,11 @@ theorem instanceCompleted_framed {ctx : Ctx} {body : OccurrenceId} {occurrence :
   obtain ⟨output, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   have member := Laws.MultiInstance.found_mem done.found
+  have coherent := formed.settled.coherent run member
   obtain ⟨entering, _, present⟩ := counted_entering ops formed stands done left
   have countedFramed : RunsFramed ctx.program counted := by
-    have leftFramed := leftWith_framed (le := ctx.positionLe) (results := results) formed framed member done.slot done.fits
+    have leftFramed := leftWith_framed (le := ctx.positionLe) (results := results) formed framed member
+      (done.slot coherent) done.fits
     rcases left with rfl | ⟨target, counts, rule, rfl⟩
     · exact leftFramed
     · have same := Laws.State.signal_eq (Laws.MultiInstance.leftWith ctx.positionLe state occurrence.scope
@@ -168,7 +179,8 @@ theorem instanceCompleted_framed {ctx : Ctx} {body : OccurrenceId} {occurrence :
     exact countedFramed.carry (.equal (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq])
       (by rw [Laws.State.signal_eq]) (by rw [Laws.State.signal_eq]))
   · have shaped := recordedFramed.shaped loop done.looped
-    exact beginInstances_framed entering countedFramed recordedFramed.placed shaped.1 shaped.2.2 done.looped
+    exact beginInstances_framed (done.recorded_coherent coherent results) entering countedFramed recordedFramed.placed
+      shaped.1 shaped.2.2 done.looped
 
 /-! ## Under the registered hooks -/
 

@@ -151,6 +151,7 @@ theorem signal_settled_named {s : State} {request : BeginRequest} (formed : Well
       (.inr (.inr (.inl ⟨run, member, leave, resume⟩))),
     fun scope activity trigger leave occurrence resume member => ?_,
     fun run member => (formed.settled.placed run member).transport (.refl _) fun _ inside => .inl inside,
+    formed.settled.coherent,
     fun run member => (formed.settled.runsPlaced run member).transport (.refl _) fun _ inside => .inl inside,
     fun scope activity trigger leave context member => ?_, fun raised origin host member named => ?_⟩
   · rcases List.mem_append.mp (allSignals_append s _ ▸ member) with old | new

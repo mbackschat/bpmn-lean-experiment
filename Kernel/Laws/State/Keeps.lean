@@ -384,7 +384,7 @@ theorem signal_settled {s : State} {signal : Signal} (formed : WellFormed progra
     fun run member => carry _ (formed.settled.bodies run member),
     fun run member occurrence leave resume => carry _ (formed.settled.resumed run member occurrence leave resume),
     fun scope activity trigger leave occurrence resume member => carry _ ?_, formed.settled.placed,
-    formed.settled.runsPlaced, fun scope activity trigger leave context member => ?_,
+    formed.settled.coherent, formed.settled.runsPlaced, fun scope activity trigger leave context member => ?_,
     fun raised' origin host member named => carry _ ?_⟩
   · rcases List.mem_append.mp (allSignals_append s _ ▸ member) with old | new
     · exact formed.settled.queued scope activity trigger leave occurrence resume old
@@ -772,7 +772,8 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurren
     WellFormed program (s.putHeld occurrence) := by
   rw [putHeld_eq]
   exact slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed, formed.settled.queued,
-    formed.settled.placed, formed.settled.runsPlaced, formed.settled.grouped, formed.settled.raised⟩
+    formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced, formed.settled.grouped,
+    formed.settled.raised⟩
     (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b) formed.holders formed.owned.parkedScopes
 
 /-- A pair of a list with entries appended lies in the list when neither of its entries is appended. -/

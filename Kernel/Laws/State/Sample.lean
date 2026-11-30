@@ -96,7 +96,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     by simp [Precedes, sample], by simp [sample], by simp [Queued, sample], by simp [Queued, sample],
     by simp [Queued, sample]⟩
   settled := ⟨by simp [sample], by simp [sample], by simp [sample], by simp [sample], by simp [sample],
-    by simp [sample], by simp [sample], by simp [sample]⟩
+    by simp [sample], by simp [sample], by simp [sample], by simp [sample]⟩
   attachedReserved := by simp [AttachedReserved, sample, innerItem, outerItem]
   typed := fun item member started => by simp [unstarted item member] at started
   worked := by

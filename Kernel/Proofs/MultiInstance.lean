@@ -55,7 +55,8 @@ def Apart (s : State) (run : MultiInstanceRun) : Prop :=
 `Apart`, its scope occurrence is its body occurrence's (`BodyOwns`), and each active instance's scope occurrence belongs to
 no occurrence (`InstancesUnowned`), is no compensation handler's context (`InstancesUnheld`) and holds no occurrence of
 the Activity but its instance (`InstancesPlaced`), so that `Shaped`'s numbering of the instances numbers every
-occurrence of the Activity in them (`Laws.MultiInstance.numbered_of_placed`; root decision, 2026-11-14). -/
+occurrence of the Activity in them (`Laws.MultiInstance.numbered_of_placed`; root decision, 2026-11-14), and its
+indexes agree with its instances (`Laws.State.Coherent`), which every well-formed state gives, as it gives `Apart`. -/
 structure RunFormed (program : Program) (s : State) (run : MultiInstanceRun) : Prop where
   owned : Owned s run
   shaped : ∀ loop, LoopOf program run.element loop → Shaped s run loop
@@ -64,6 +65,7 @@ structure RunFormed (program : Program) (s : State) (run : MultiInstanceRun) : P
   unowned : InstancesUnowned s run
   unheld : InstancesUnheld s run
   placed : InstancesPlaced s run
+  coherent : Laws.State.Coherent run
 
 /-- Every occurrence and every queued begin that continues into a Multi-Instance body names a body occurrence key that
 was issued (`Laws.State.OccurrenceIssued`, which reads issue histories, counters and the issue table, not the occurrences

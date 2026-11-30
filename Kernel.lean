@@ -110,6 +110,7 @@ public import Kernel.Laws.State.Invariant
 public import Kernel.Laws.State.Issue
 public import Kernel.Laws.State.Issuer
 public import Kernel.Laws.State.Items
+public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.Keeps
 public import Kernel.Laws.State.Key
 public import Kernel.Laws.State.KeyOrder

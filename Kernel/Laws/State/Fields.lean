@@ -177,7 +177,13 @@ def slotRows : List Field := [
   content ``Kernel.MultiInstanceRecord.element,
   content ``Kernel.MultiInstanceRecord.members,
   content ``Kernel.MultiInstanceRecord.strings,
-  ordered ``Kernel.MultiInstanceRecord.instances "one instance per item in collection order (BPMN 2.0.2 §10.2.8, `loopCounter`)",
+  content ``Kernel.MultiInstanceRecord.iterations,
+  ⟨``Kernel.MultiInstanceRecord.begun, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
+    slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with begun := 0 } } }⟩,
+  ⟨``Kernel.MultiInstanceRecord.completed, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
+    slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with completed := 0 } } }⟩,
+  ⟨``Kernel.MultiInstanceRecord.active, .index [``Kernel.MultiInstanceRecord.iterations] fun state => { state with
+    slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.map fun _ record => { record with active := ∅ } } }⟩,
   ordered ``Kernel.MultiInstanceRecord.results "the result names one sequential body's instances left, one instance after another",
   -- `Compensations`
   keyedLater ``Kernel.Compensations.retained "K0.12 group 3b: compensation records keyed",

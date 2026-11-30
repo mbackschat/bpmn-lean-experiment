@@ -480,7 +480,7 @@ def scopeRole (state : State) (scope : ScopeOccurrenceId) : ScopeRole :=
   let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
     owner.continuation.body?.isSome
   if state.slots.compensation.held scope then .compensationHandler
-  else if ownedByInstance || state.slots.multiInstances.any (·.instances.any (·.holds scope)) then .multiInstanceInstance
+  else if ownedByInstance || state.slots.multiInstances.any (·.active.contains scope) then .multiInstanceInstance
   else .ordinary
 
 /-- The context every hook of `program` reads, its queries filled from `hooks`. -/

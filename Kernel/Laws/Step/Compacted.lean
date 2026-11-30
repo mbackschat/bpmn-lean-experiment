@@ -175,11 +175,6 @@ abbrev renamedItem (r : Issue → Issue) (item : OpenItem) : OpenItem :=
   { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
               attachedTo := item.attachedTo.map (renameId r) }
 
-/-- A running Multi-Instance body renamed by a commit. -/
-abbrev renamedBody (r : Issue → Issue) (run : MultiInstanceRun) : MultiInstanceRun :=
-  { run with scope := renameScope r run.scope, occurrence := renameId r run.occurrence,
-             instances := run.instances.map (renameIteration r) }
-
 /-- An item a commit leaves is an item of the settled state, renamed. -/
 theorem compact_item (ran : compact schedule start log s = .ok t) {item : OpenItem} (member : item ∈ itemList t.openItems) :
     ∃ old ∈ itemList s.openItems, item = renamedItem (commitRenaming schedule start log s) old := by
@@ -433,28 +428,6 @@ theorem compact_runs_perm (ran : compact schedule start log s = .ok t)
     t.slots.compensation.runs.Perm (s.slots.compensation.runs.map (renamedRun (commitRenaming schedule start log s))) := by
   rw [compact_slots ran]
   exact renameSlots_runs_perm apart
-
-/-- A renamed slot is active only where the slot was, in its scope occurrence renamed. -/
-theorem renameIteration_activeOf {r : Issue → Issue} {iteration : Iteration} {scope : ScopeOccurrenceId}
-    (same : renameIteration r iteration = .active scope) : ∃ old, iteration = .active old ∧ scope = renameScope r old := by
-  cases iteration <;> simp_all
-
-/-- An active slot of a renamed body is an active slot of the body, renamed. -/
-theorem renamed_slot {r : Issue → Issue} {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
-    (active : (run.instances.map (renameIteration r))[index]? = some (.active scope)) :
-    ∃ old, run.instances[index]? = some (.active old) ∧ scope = renameScope r old := by
-  rw [List.getElem?_map] at active
-  obtain ⟨iteration, held, same⟩ := Option.map_eq_some_iff.mp active
-  obtain ⟨old, rfl, rfl⟩ := renameIteration_activeOf same
-  exact ⟨old, held, rfl⟩
-
-/-- An active slot's scope occurrence of a renamed body is one of the body's active slots', renamed. -/
-theorem renamed_active {r : Issue → Issue} {run : MultiInstanceRun} {scope : ScopeOccurrenceId}
-    (active : Iteration.active scope ∈ run.instances.map (renameIteration r)) :
-    ∃ old, Iteration.active old ∈ run.instances ∧ scope = renameScope r old := by
-  obtain ⟨iteration, held, same⟩ := List.mem_map.mp active
-  obtain ⟨old, rfl, rfl⟩ := renameIteration_activeOf same
-  exact ⟨old, held, rfl⟩
 
 /-- A scope occurrence key issued before the commit is issued after it, renamed. -/
 theorem compact_scopeIssued (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
@@ -737,7 +710,7 @@ theorem compact_claimed (ran : compact schedule start log s = .ok t) (counted : 
   scopesIssued _ queued := absurd queued (quiet_queued quiet)
   innerPlaced _ queued := absurd queued (quiet_queued quiet)
 
-/-- **`SlotsSettled` across the commit** (`settled`, eight fields): what a slot completes is renamed with it, its
+/-- **`SlotsSettled` across the commit** (`settled`, nine fields): what a slot completes is renamed with it, its
 instances and handler contexts are renamed with their parents, and nothing is queued. -/
 theorem compact_slotsSettled (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s)
     (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
@@ -780,6 +753,7 @@ theorem compact_slotsSettled (ran : compact schedule start log s = .ok t) (count
     queued := fun _ _ _ _ _ _ queued => by rw [quiet.1] at queued; cases queued
     placed := fun run member scope active => by
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
+      rw [renamedBody_instances] at active
       obtain ⟨iteration, was, same⟩ := List.mem_map.mp active
       cases iteration with
       | active original =>
@@ -789,6 +763,10 @@ theorem compact_slotsSettled (ran : compact schedule start log s = .ok t) (count
         exact placedBelow xi below
       | waiting => simp at same
       | completed => simp at same
+    coherent := fun run member => by
+      obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
+      exact rename_coherent (settled.coherent old inside) _ _ (renameIteration_waiting _) (renameIteration_active _)
+        (renameIteration_completed _) rfl rfl rfl rfl
     runsPlaced := ?runsPlaced
     grouped := fun _ _ _ _ _ queued => by rw [quiet.1] at queued; cases queued
     raised := fun _ _ _ queued => by rw [quiet.1] at queued; cases queued }

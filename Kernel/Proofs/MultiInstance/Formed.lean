@@ -85,18 +85,20 @@ theorem issued_fresh {program : Program} {s : State} (formed : WellFormed progra
 /-- Entering and queuing a body's instances keeps the invariant: they add only fresh scope occurrences and keep every
 occurrence, scope occurrence and slot. -/
 theorem begun_framed {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
-    {loop : MultiInstance} {state queued : State} {run : MultiInstanceRun} {instances : List Iteration}
-    (formed : WellFormed program state) (framed : RunsFramed program state)
-    (begun : Laws.MultiInstance.Begun inv settled ctx loop state run queued instances) : RunsFramed program queued :=
+    {loop : MultiInstance} {state queued : State} {run : MultiInstanceRun} {instances : List Iteration} {count : Nat}
+    {running : TreeMap ScopeOccurrenceId Nat compare} (formed : WellFormed program state) (framed : RunsFramed program state)
+    (begun : Laws.MultiInstance.Begun inv settled ctx loop state run queued instances count running) :
+    RunsFramed program queued :=
   framed.carry (.grow (fun entry inside => (begun.scopes entry inside).imp_right (issued_fresh formed)) begun.kept
     (congrArg (·.multiInstances) begun.slots) (congrArg (·.compensation.runs) begun.slots)
     fun _ present => begun.occurrences ▸ present)
 
 /-- The slot record entering and queuing a body's instances sets keeps what `RunPlaced` asks of the one it opens. -/
 theorem begun_placed {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
-    {loop : MultiInstance} {state queued : State} {run : MultiInstanceRun} {instances : List Iteration}
-    (formed : WellFormed program state) (begun : Laws.MultiInstance.Begun inv settled ctx loop state run queued instances)
-    (placed : RunPlaced state run) : RunPlaced queued { run with instances } := by
+    {loop : MultiInstance} {state queued : State} {run : MultiInstanceRun} {instances : List Iteration} {count : Nat}
+    {running : TreeMap ScopeOccurrenceId Nat compare} (formed : WellFormed program state)
+    (begun : Laws.MultiInstance.Begun inv settled ctx loop state run queued instances count running)
+    (placed : RunPlaced state run) : RunPlaced queued (Laws.MultiInstance.begunRun run instances count running) := by
   have opens := begun.opens
   have old : ∀ scope, scope ∈ scopeIds state → ∀ entry ∈ queued.scopes, entry.id = scope → entry ∈ state.scopes :=
     fun _ known entry inside named =>
@@ -108,13 +110,13 @@ theorem begun_placed {program : Program} {inv : State → Prop} {settled : State
   have slotOf : ∀ (index : Nat) (scope : ScopeOccurrenceId), instances[index]? = some (.active scope) →
       Laws.MultiInstance.EnteredFor queued run scope ∨ run.instances[index]? = some (.active scope) := by
     intro index scope slot
-    by_cases inside : index ∈ Feature.MultiInstance.opening loop.mode run.instances
+    by_cases inside : index ∈ Feature.MultiInstance.opening loop.mode run
     · obtain ⟨found, slot', entered⟩ := opens.opened index inside
-      have same : instances[index]? = some (.active found) := slot'
+      have same : instances[index]? = some (.active found) := by simpa using slot'
       rw [slot] at same
       obtain rfl := Iteration.active.inj (Option.some.inj same)
       exact .inl entered
-    · exact .inr ((opens.unopened index inside).symm.trans slot)
+    · exact .inr ((opens.unopened index inside).symm.trans (by simpa using slot))
   refine ⟨⟨?_, ?_, fun index scope slot => ?_, fun first second scope one two => ?_⟩, fun entry inside named =>
     placed.bodyOwns entry (old run.scope placed.owned.bodyScope entry inside named) named,
     fun scope active entry inside named => ?_, fun scope active other held => ?_⟩
@@ -122,24 +124,24 @@ theorem begun_placed {program : Program} {inv : State → Prop} {settled : State
     exact ⟨o, begun.occurrences ▸ present, named, rest⟩
   · obtain ⟨entry, inside, named⟩ := List.mem_map.mp placed.owned.bodyScope
     exact List.mem_map.mpr ⟨entry, begun.kept entry inside, named⟩
-  · rcases slotOf index scope slot with entered | earlier
+  · rcases slotOf index scope (by simpa using slot) with entered | earlier
     · obtain ⟨entry, inside, named⟩ := List.mem_map.mp entered.1
       exact ⟨entry, inside, named, (entered.2.1 entry inside named).1⟩
     · obtain ⟨entry, inside, named, link⟩ := placed.owned.instanceScopes index scope earlier
       exact ⟨entry, begun.kept entry inside, named, link⟩
-  · by_cases opened : first ∈ Feature.MultiInstance.opening loop.mode run.instances
+  · by_cases opened : first ∈ Feature.MultiInstance.opening loop.mode run
     · exact opens.apart first second scope opened one two
-    · by_cases other : second ∈ Feature.MultiInstance.opening loop.mode run.instances
+    · by_cases other : second ∈ Feature.MultiInstance.opening loop.mode run
       · exact (opens.apart second first scope other two one).symm
       · exact placed.owned.ownScopes first second scope ((opens.unopened first opened).symm.trans one)
           ((opens.unopened second other).symm.trans two)
   · obtain ⟨index, slot⟩ := List.mem_iff_getElem?.mp active
-    rcases slotOf index scope slot with entered | earlier
+    rcases slotOf index scope (by simpa using slot) with entered | earlier
     · exact (entered.2.1 entry inside named).2
     · have was := List.mem_of_getElem? earlier
       exact placed.unowned scope was entry (old scope (activeOld scope was) entry inside named) named
   · obtain ⟨index, slot⟩ := List.mem_iff_getElem?.mp active
-    rcases slotOf index scope slot with entered | earlier
+    rcases slotOf index scope (by simpa using slot) with entered | earlier
     · exact entered.2.2.1 other held
     · exact placed.unheld scope (List.mem_of_getElem? earlier) other (begun.slots ▸ held)
 
@@ -174,13 +176,13 @@ theorem sequential_split {run : MultiInstanceRun} {index : Nat} {scope : ScopeOc
 /-- The slot record an opening sets has the slot shapes of its loop's mode, from a record that had a sequential body's
 shape, and keeps the filled slots' outputs. -/
 theorem opens_shaped {s : State} {base next : MultiInstanceRun} {loop : MultiInstance}
-    (opens : Laws.MultiInstance.Opens s base next loop) (sequential : loop.mode = .sequential → SequentialSlots base)
-    (fits : OutputsFit base loop) : SlotsShaped next loop := by
+    (opens : Laws.MultiInstance.Opens s base next loop) (indexed : base.Indexed)
+    (sequential : loop.mode = .sequential → SequentialSlots base) (fits : OutputsFit base loop) : SlotsShaped next loop := by
   have slotOf : ∀ (index : Nat) (slot : Iteration), next.instances[index]? = some slot →
       (∃ scope, slot = .active scope) ∨
-        (index ∉ Feature.MultiInstance.opening loop.mode base.instances ∧ base.instances[index]? = some slot) := by
+        (index ∉ Feature.MultiInstance.opening loop.mode base ∧ base.instances[index]? = some slot) := by
     intro index slot found
-    by_cases inside : index ∈ Feature.MultiInstance.opening loop.mode base.instances
+    by_cases inside : index ∈ Feature.MultiInstance.opening loop.mode base
     · obtain ⟨scope, slot', _⟩ := opens.opened index inside
       rw [found] at slot'
       exact .inl ⟨scope, Option.some.inj slot'⟩
@@ -188,10 +190,10 @@ theorem opens_shaped {s : State} {base next : MultiInstanceRun} {loop : MultiIns
   refine ⟨fun mode => ?_, fun mode slot member => ?_, fun output member => ?_⟩
   · have unopened := opens.unopened
     rw [mode] at unopened
-    have same : (∀ index, index ∉ Feature.MultiInstance.opening .sequential base.instances) →
+    have same : (∀ index, index ∉ Feature.MultiInstance.opening .sequential base) →
         next.instances = base.instances := fun none => List.ext_getElem? fun index => unopened index (none index)
     by_cases running : ∃ scope, Iteration.active scope ∈ base.instances
-    · have equal := same fun index inside => by simp [Laws.MultiInstance.opening_running running] at inside
+    · have equal := same fun index inside => by simp [Laws.MultiInstance.opening_running indexed running] at inside
       obtain ⟨filled, current, ⟨waiting, split, rest⟩⟩ := sequential mode
       exact ⟨filled, current, waiting, equal.trans split, rest⟩
     · have idle : ∀ scope, Iteration.active scope ∉ base.instances := fun scope active => running ⟨scope, active⟩
@@ -207,19 +209,19 @@ theorem opens_shaped {s : State} {base next : MultiInstanceRun} {loop : MultiIns
         cases same
       rcases waiting with _ | ⟨first, rest⟩
       · have equal := same fun index inside => by
-          have waiting := ((Laws.MultiInstance.opening_idle idle).mp inside).1
+          have waiting := ((Laws.MultiInstance.opening_idle indexed idle).mp inside).1
           rw [split, List.append_nil] at waiting
           exact notWaiting index _ waiting rfl
         exact ⟨filled, [], [], equal.trans (by rw [split]; simp), done, by simp, by simp, by simp⟩
       · have first_eq : first = .waiting := waits first (List.mem_cons_self ..)
         subst first_eq
-        have opened : filled.length ∈ Feature.MultiInstance.opening .sequential base.instances :=
-          (Laws.MultiInstance.opening_idle idle).mpr ⟨by rw [split]; simp, fun earlier lower found => by
+        have opened : filled.length ∈ Feature.MultiInstance.opening .sequential base :=
+          (Laws.MultiInstance.opening_idle indexed idle).mpr ⟨by rw [split]; simp, fun earlier lower found => by
             rw [split, List.getElem?_append_left lower] at found
             exact notWaiting earlier _ found rfl⟩
-        have onlyOne : ∀ index ∈ Feature.MultiInstance.opening .sequential base.instances, index = filled.length := by
+        have onlyOne : ∀ index ∈ Feature.MultiInstance.opening .sequential base, index = filled.length := by
           intro index inside
-          obtain ⟨waiting, least⟩ := (Laws.MultiInstance.opening_idle idle).mp inside
+          obtain ⟨waiting, least⟩ := (Laws.MultiInstance.opening_idle indexed idle).mp inside
           rcases Nat.lt_trichotomy index filled.length with lower | equal | upper
           · rw [split, List.getElem?_append_left lower] at waiting
             exact (notWaiting index _ waiting rfl).elim
@@ -245,7 +247,7 @@ theorem opens_shaped {s : State} {base next : MultiInstanceRun} {loop : MultiIns
     · intro same
       subst same
       rw [mode] at outside
-      exact outside (Laws.MultiInstance.opening_parallel.mpr earlier)
+      exact outside ((Laws.MultiInstance.opening_parallel indexed).mpr earlier)
   · obtain ⟨index, found⟩ := List.mem_iff_getElem?.mp member
     rcases slotOf index _ found with ⟨scope, same⟩ | ⟨_, earlier⟩
     · cases same
@@ -259,16 +261,18 @@ theorem recorded_shaped {program : Program} {run : MultiInstanceRun} {loop : Mul
     (slot : run.instances[index]? = some (.active scope)) (fresh : Laws.MultiInstance.OutputFits program run output)
     (looped : LoopOf program run.element loop) :
     SlotsShaped (Laws.MultiInstance.recorded run index output results) loop := by
-  refine ⟨fun mode => ?_, fun mode slot member same => ?_, recorded_fits shaped.2.2 fresh looped⟩
+  have view : (Laws.MultiInstance.recorded run index output results).instances =
+      run.instances.set index (.completed output) := Laws.State.fill_instances_of slot output
+  refine ⟨fun mode => ?_, fun mode slot member same => ?_, recorded_fits shaped.2.2 fresh looped view⟩
   · obtain ⟨filled, waiting, ⟨split, at_, ⟨done, waits⟩⟩⟩ := sequential_split (shaped.1 mode) slot
     refine ⟨filled ++ [.completed output], [], waiting, ?_, fun slot inside => ?_, by simp, by simp, waits⟩
-    · show run.instances.set index (.completed output) = _
-      rw [split, at_]
+    · rw [view, split, at_]
       simp
     · rcases List.mem_append.mp inside with old | new
       · exact done slot old
       · exact ⟨output, List.mem_singleton.mp new⟩
   · subst same
+    rw [view] at member
     rcases List.mem_or_eq_of_mem_set member with old | new
     · exact shaped.2.1 mode _ old rfl
     · cases new
@@ -312,12 +316,12 @@ theorem leftWith_framed {program : Program} {s : State} {run : MultiInstanceRun}
       other ≠ index ∧ run.instances[other]? = some (.active found) := fun other found active => by
     have differs : other ≠ index := fun same => by
       rw [same, show (Laws.MultiInstance.recorded run index output results).instances =
-        run.instances.set index (.completed output) from rfl,
+        run.instances.set index (.completed output) from Laws.State.fill_instances_of slot output,
         List.getElem?_set_self (List.getElem?_eq_some_iff.mp slot).1] at active
       cases active
     exact ⟨differs, by
       rw [show (Laws.MultiInstance.recorded run index output results).instances =
-        run.instances.set index (.completed output) from rfl, List.getElem?_set_ne (Ne.symm differs)] at active
+        run.instances.set index (.completed output) from Laws.State.fill_instances_of slot output, List.getElem?_set_ne (Ne.symm differs)] at active
       exact active⟩
   have activeOf : ∀ found, Iteration.active found ∈ (Laws.MultiInstance.recorded run index output results).instances →
       Iteration.active found ∈ run.instances := fun found active => by
@@ -372,14 +376,15 @@ open Kernel.Laws.MultiInstance (SnapshotFixed recorded)
 /-- Entering instances from a record that keeps `Snapshots` sets one that keeps its snapshot and slot count. -/
 theorem beginInstances_snapshots (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
     {ctx : Ctx} {loop : MultiInstance} {items : Array Value} {b state : State}
-    {base : MultiInstanceRun}
+    {base : MultiInstanceRun} (coherent : Laws.State.Coherent base)
     (entering : Laws.MultiInstance.Entering (WellFormed ctx.program) Laws.State.Settled base state base.instances [])
     (kept : Snapshots b state)
     (fixed : ∀ earlier ∈ b.slots.multiInstances, earlier.occurrence = base.occurrence → SnapshotFixed earlier base)
     (generated : (∀ earlier ∈ b.slots.multiInstances, earlier.occurrence ≠ base.occurrence) → 0 < base.instances.length) :
     Snapshots b (Feature.MultiInstance.beginInstances ctx loop items base state) := by
-  obtain ⟨queued, instances, ran, begun⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx) (loop := loop)
-    (items := items) (mi ctx.program) entering
+  obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx)
+    (loop := loop) (items := items) (mi ctx.program) coherent entering
+  obtain ⟨count, running, ran, begun⟩ := begunWith
   have opened := opens_fixed begun.opens
   rw [ran]
   refine (kept.shrink fun _ inside => begun.slots ▸ inside).setRun (fun earlier member same => ?_) fun apart => ?_
@@ -412,12 +417,14 @@ theorem arriveMultiInstance_snapshots (mi : ∀ program, Laws.MultiInstance.Mult
           (.arm occurrence.id header.id occurrence.scope)) := by
       cases unarmed <;> simp only [Bool.false_eq_true, ↓reduceIte, Laws.State.signal_eq, Laws.State.enterScope_eq] <;>
         exact kept.same rfl
-    refine beginInstances_snapshots mi (enterBody_entering (mi ctx.program)
-      formed member begun header.id
+    have waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting := fun _ inside =>
+      List.eq_of_mem_replicate inside
+    refine beginInstances_snapshots mi (Laws.State.waiting_coherent waiting rfl rfl rfl rfl)
+      ((enterBody_entering (mi ctx.program) formed member begun header.id
       (enterBody_enters (mi ctx.program) formed member begun named)
       (fun current kept present =>
         (mi ctx.program).arm current occurrence _ kept present begun named)
-      locals unarmed items strings _ fun _ inside => List.eq_of_mem_replicate inside).1
+      locals unarmed items strings _ waiting).1.view Laws.State.instances_mk_slotsOf)
       enteredKept (fun earlier inside same => absurd same (fresh earlier inside)) fun _ => ?_
     simpa using positive
 
@@ -443,7 +450,8 @@ theorem instanceCompleted_snapshots (mi : ∀ program, Laws.MultiInstance.MultiI
   obtain ⟨output, done⟩ := found
   obtain ⟨results, counted, left, ended⟩ := done.ends
   have member := Laws.MultiInstance.found_mem done.found
-  have filled := recorded_fixed (output := output) results done.slot
+  have coherent := formed.settled.coherent run member
+  have filled := recorded_fixed (output := output) results (done.slot coherent)
   have fixed : ∀ earlier ∈ b.slots.multiInstances, earlier.occurrence = (recorded run index output results).occurrence →
       SnapshotFixed earlier (recorded run index output results) := fun earlier inside same =>
     snapshotFixed_trans (kept.fixed earlier inside run member (filled.occurrence.symm.trans same.symm)) filled
@@ -464,7 +472,7 @@ theorem instanceCompleted_snapshots (mi : ∀ program, Laws.MultiInstance.MultiI
     exact countedKept.same rfl
   · obtain ⟨entering, _, present⟩ := counted_entering (mi ctx.program)
       formed stands done left
-    exact beginInstances_snapshots mi entering countedKept (fun earlier inside same => countedKept.fixed earlier inside _
+    exact beginInstances_snapshots mi (done.recorded_coherent coherent results) entering countedKept (fun earlier inside same => countedKept.fixed earlier inside _
       present same.symm) fun apart => countedKept.generated _ present apart
 
 end Snapshots
@@ -485,10 +493,12 @@ settled. -/
 theorem beginInstances_continuedFrame
     (mi : ∀ program, Laws.MultiInstance.MultiInstanceOps program (WellFormed program) Laws.State.Settled)
     {ctx : Ctx} {loop : MultiInstance} {items : Array Value} {state : State} {base : MultiInstanceRun}
+    (coherent : Laws.State.Coherent base)
     (entering : Laws.MultiInstance.Entering (WellFormed ctx.program) Laws.State.Settled base state base.instances []) :
     ContinuedFrame state (Feature.MultiInstance.beginInstances ctx loop items base state) := by
-  obtain ⟨queued, instances, ran, begun⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx) (loop := loop)
-    (items := items) (mi ctx.program) entering
+  obtain ⟨queued, instances, begunWith⟩ := Laws.MultiInstance.beginInstances_spec (ctx := ctx)
+    (loop := loop) (items := items) (mi ctx.program) coherent entering
+  obtain ⟨count, running, ran, begun⟩ := begunWith
   obtain ⟨requests, requested, asQueued⟩ := begun.queues
   have fromRequests : ∀ request ∈ requests, ∀ body, request.continuation = .multiInstance body →
       OccurrenceIssued queued body := by
@@ -541,10 +551,13 @@ theorem arriveMultiInstance_continued
     exact kept.same (fun _ issued => issued) rfl rfl rfl
   · exact kept.signal _
   obtain ⟨strings, count, items, ⟨_, rfl⟩⟩ := entered
-  have frame := beginInstances_continuedFrame mi (loop := loop) (items := items) (enterBody_entering (mi ctx.program)
+  have waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting := fun _ inside =>
+    List.eq_of_mem_replicate inside
+  have frame := beginInstances_continuedFrame mi (loop := loop) (items := items)
+    (Laws.State.waiting_coherent waiting rfl rfl rfl rfl) ((enterBody_entering (mi ctx.program)
     formed member begun header.id (enterBody_enters (mi ctx.program) formed member begun named)
     (fun current kept present => (mi ctx.program).arm current occurrence _ kept present begun named)
-    locals unarmed items strings (List.replicate count .waiting) fun _ inside => List.eq_of_mem_replicate inside).1
+    locals unarmed items strings (List.replicate count .waiting) waiting).1.view Laws.State.instances_mk_slotsOf)
   refine kept.hooked grows ⟨fun o inside => ?_, fun request inside body on => ?_⟩
   · have held := frame.occurrences o inside
     cases unarmed <;> simpa [Laws.State.signal_eq, Laws.State.enterScope_eq] using held
@@ -601,7 +614,8 @@ theorem instanceCompleted_continued
   · obtain ⟨entering, _, _⟩ := counted_entering (mi ctx.program) formed stands done left
     have frame : ContinuedFrame counted
         (Feature.MultiInstance.beginInstances ctx loop items (recorded run index output results) counted) :=
-      beginInstances_continuedFrame mi entering
+      beginInstances_continuedFrame mi
+        (done.recorded_coherent (formed.settled.coherent run (Laws.MultiInstance.found_mem done.found)) results) entering
     exact kept.hooked grows ⟨fun o inside => countedBack.1 o (frame.occurrences o inside), fun request inside body on =>
       (frame.queued request inside body on).imp_left (countedBack.2 request)⟩
 

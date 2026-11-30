@@ -36,6 +36,21 @@ theorem setRun_keeps {state : State} {next other : MultiInstanceRun} (member : o
   rw [Laws.State.multiInstances_eq, Laws.MultiInstance.setRun_runs, Laws.State.mem_multiInstanceList_insert]
   exact .inr ⟨member, differs⟩
 
+/-- Setting a body's slot record keeps the slots settled when the record set is settled, placed and coherent. -/
+theorem settled_setRun {state : State} {next : MultiInstanceRun} (settled : Laws.State.SlotsSettled state)
+    (body : Laws.State.Settled state next.occurrence) (placed : Laws.State.Placed state next)
+    (coherent : Laws.State.Coherent next) : Laws.State.SlotsSettled (Feature.MultiInstance.setRun state next) := by
+  rw [Laws.MultiInstance.setRun_eq]
+  refine ⟨settled.parked, fun other present => ?_, settled.resumed, settled.queued, fun other present => ?_,
+    fun other present => ?_, settled.runsPlaced, settled.grouped, settled.raised⟩ <;>
+    rcases mem_setRun present with ⟨old, _⟩ | rfl
+  · exact settled.bodies other old
+  · exact body
+  · exact settled.placed other old
+  · exact placed
+  · exact settled.coherent other old
+  · exact coherent
+
 /-- Setting a body's slot record keeps one record per body occurrence. -/
 theorem setRun_keyed {state : State} (_keyed : RunsKeyed state) (next : MultiInstanceRun) :
     RunsKeyed (Feature.MultiInstance.setRun state next) :=

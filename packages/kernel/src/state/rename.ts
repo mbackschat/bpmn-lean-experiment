@@ -10,7 +10,7 @@ import {
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
   busyEntries, busyMark, compareScopeOccurrenceId, parkedList, parkedMapOf, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
-  type RunMap, runList,
+  type RunMap, runList, orderedMapValues,
   scopeList,
   insertItem, itemList, type OpenItems,
 } from "../state.js";
@@ -100,7 +100,9 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
       insertHeld(renamed, { ...held, occurrence: id(held.occurrence), scope: scope(held.scope) }), null),
     // Renamed runs are inserted afresh under their renamed body occurrences, as Lean's fold into an empty map inserts them.
     multiInstances: multiInstanceList(slots.multiInstances).reduce<MultiInstanceMap>((renamed, run) => insertRun(renamed, {
-      ...run, scope: scope(run.scope), occurrence: id(run.occurrence), instances: run.instances.map((iteration) => renameIteration(rename, iteration)),
+      ...run, scope: scope(run.scope), occurrence: id(run.occurrence), iterations: orderedMapValues(run.iterations, (iteration) => renameIteration(rename, iteration)),
+      active: orderedEntries(run.active).reduce<MultiInstanceRun["active"]>((renamed, [key, index]) =>
+        orderedInsert(renamed, scope(key), index, compareScopeOccurrenceId), null),
     }), null),
     // Every key and context may be renamed: the index is built afresh, as the renaming walks every run anyway.
     compensation: { retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs) },

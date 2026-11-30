@@ -165,12 +165,14 @@ theorem snapshotFixed_trans {first second third : MultiInstanceRun} (one : Snaps
 theorem recorded_fixed {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId} {output : Option Value}
     (results : List String) (slot : run.instances[index]? = some (.active scope)) :
     SnapshotFixed run (recorded run index output results) := by
-  refine ⟨rfl, List.length_set .., rfl, rfl, rfl, fun other filled completed => ?_⟩
+  have view : (recorded run index output results).instances = run.instances.set index (.completed output) :=
+    Laws.State.fill_instances_of slot output
+  refine ⟨rfl, by rw [view, List.length_set], rfl, rfl, rfl, fun other filled completed => ?_⟩
   by_cases same : index = other
   · subst same
     rw [slot] at completed
     cases completed
-  · simp only [recorded, List.getElem?_set_ne same]
+  · rw [view, List.getElem?_set_ne same]
     exact completed
 
 /-! ### The state operations -/
