@@ -91,24 +91,22 @@ const alphaInstance = {
 
 const alphaPublicationIdentity = publicationIdentityOf(alphaDefinition);
 
-/** The record of one kernel micro-step: its cause, the element it acted on and the scope occurrence that owns it. */
+/** The record of one kernel micro-step: its cause and the element it acted on. */
 function arrival(
   revision: number,
   flow: string,
   element: string,
   sourceType: string,
-  owner: number,
 ) {
   return {
     revision,
     role: { kind: "arrive", flow },
     element,
     sourceType,
-    owner,
   } as const;
 }
 
-// The repeated element arrives under two distinct scope occurrences, so only its owner tells the arrivals apart.
+// The repeated element arrives under two scope occurrences; History tells the arrivals apart by revision, since the kernel's scope-occurrence ordinal is not published (PD2).
 const batch = {
   commandId: "command-start-enterprise-parallel-compliance-review-000001",
   fromRevision: 0,
@@ -118,12 +116,11 @@ const batch = {
     role: { kind: "input", input: "start" },
     element: "StartEvent_1",
     sourceType: "startEvent",
-    owner: 0,
   },
-  arrival(2, "Flow_Pre", "Gateway_Parallel", "parallelGateway", 0),
-  arrival(3, "Flow_1", "Task_Left", "userTask", 0),
-  arrival(4, "Flow_Repeat", executionPublicationLabels.repeatedElementId, "userTask", 1),
-  arrival(5, "Flow_Repeat", executionPublicationLabels.repeatedElementId, "userTask", 2)],
+  arrival(2, "Flow_Pre", "Gateway_Parallel", "parallelGateway"),
+  arrival(3, "Flow_1", "Task_Left", "userTask"),
+  arrival(4, "Flow_Repeat", executionPublicationLabels.repeatedElementId, "userTask"),
+  arrival(5, "Flow_Repeat", executionPublicationLabels.repeatedElementId, "userTask")],
 } as const;
 
 /** One open wait of the root instance, in the engine's typed form (`canonical-result.schema.json#/$defs/openWait`). */

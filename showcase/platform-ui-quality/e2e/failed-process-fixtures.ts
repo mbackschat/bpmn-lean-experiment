@@ -77,7 +77,6 @@ function publication(message: string | null, status: FailedProcessFixtureStatus)
       role: { kind: "input", input: "start" },
       element: "StartEvent_1",
       sourceType: "startEvent",
-      owner: 0,
     }],
   }, {
     commandId: "complete-effect-wire-example",
@@ -88,7 +87,6 @@ function publication(message: string | null, status: FailedProcessFixtureStatus)
       role: { kind: "input", input: "effectResult" },
       element: failedProcessLabels.elementId,
       sourceType: "serviceTask",
-      owner: 0,
     }],
   }];
   return {
