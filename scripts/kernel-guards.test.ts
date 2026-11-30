@@ -629,6 +629,9 @@ test("the run-log guard (KD7) holds the log to its one reader and a unit-keyed m
     ["step/peek", "export function size(log) { return log.positions; }", /KD7 run log packages\/kernel\/src\/step\/peek\.ts:1: reads the run log's positions outside runRecord and runPosition/u],
     ["step/first", "export function first(state) { return orderedEntries(state.queuedSignals)[0]; }", /KD7 run log packages\/kernel\/src\/step\/first\.ts:1: reads the iteration order of a unit-keyed map/u],
     ["step/last", "export const last = (q: OrderedMap<UnitKey, T>) => orderedEntries(q);", /last\.ts:1: reads the iteration order of a unit-keyed map/u],
+    ["step/values", "export function all(state) { return orderedValues(state.queuedSignals); }", /values\.ts:1: reads the iteration order of a unit-keyed map/u],
+    ["step/select", "export function some(state) { return orderedSelect(state.queuedTokens, () => true); }", /select\.ts:1: reads the iteration order of a unit-keyed map/u],
+    ["step/find", "export function first(state) { return orderedFind(state.transitions, () => true); }", /find\.ts:1: reads the iteration order of a unit-keyed map/u],
     ["step/alias", "type Queue = OrderedMap<UnitKey, T>;\ntype Keyed<K, V> = OrderedMap<K, V>;", /alias\.ts:1: aliases a map keyed by unit \(Queue\)[^]*alias\.ts:2: aliases a map keyed by unit \(Keyed\)/u],
   ] as const) seeded(runLogFindings, { ...real, [`packages/kernel/src/${module}.ts`]: `${text}\n` }, pattern);
   assert.notDeepEqual(runLogFindings(emptyFixture()), [], "an empty tree must fail");

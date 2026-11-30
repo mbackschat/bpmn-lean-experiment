@@ -424,13 +424,22 @@ type OwnedUse = Readonly<{
   at: (tokens: readonly Token[], index: number, unitKeyed: ReadonlySet<string>) => boolean;
 }>;
 
-/** The last identifier of the call argument opening at token `open`, the map an `orderedEntries` call reads. */
+/**
+ * The map primitives that hand out entries in key order (`state/map.ts`): on a map keyed by unit each reads its
+ * iteration order, so each is held to the order owners alike.
+ */
+const orderReaders: ReadonlySet<string> = new Set(["orderedEntries", "orderedValues", "orderedSelect", "orderedFind"]);
+
+/**
+ * The last identifier of the first argument of the call opening at token `open`, the map an order reader's call reads
+ * (`orderedSelect` and `orderedFind` take a test after it).
+ */
 function argumentName(tokens: readonly Token[], open: number): string {
   let name = "";
   for (let depth = 0, k = open; k < tokens.length; k += 1) {
     const text = tokens[k]?.text ?? "";
     if (text === "(") depth += 1;
-    else if (text === ")" && --depth === 0) return name;
+    else if ((text === ")" && --depth === 0) || (text === "," && depth === 1)) return name;
     else if (tokens[k]?.kind === TokenKind.Word) name = text;
   }
   return name;
@@ -464,7 +473,7 @@ const ownedUses: readonly OwnedUse[] = [
   {
     what: "reads the iteration order of a unit-keyed map outside the choices, the commit and allTokens",
     owners: { "step/order": ["tokenQueueOf", "firstBreadth"], "step/commit": ["byRun"], state: ["allTokens"] },
-    at: (tokens, index, unitKeyed) => tokens[index]?.text === "orderedEntries" && tokens[index + 1]?.text === "(" &&
+    at: (tokens, index, unitKeyed) => orderReaders.has(tokens[index]?.text ?? "") && tokens[index + 1]?.text === "(" &&
       tokens[index - 1]?.text !== "function" && unitKeyed.has(argumentName(tokens, index + 1)),
   },
 ];
