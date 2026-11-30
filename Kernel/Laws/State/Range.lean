@@ -10,7 +10,8 @@ under equivalence, so this module reads them through the tree model (`Impl.toLis
 `k` is the first key of `toList` above it, the key before `k` the last below it (`getKeyGT?_eq`, `getKeyLT?_eq`), and
 from that each names the nearest key on its side (`getKeyGT?_some`, `getKeyLT?_some`). The range removal of
 `Kernel.State.Range` then equals the filter it replaces whenever the anchor and the removed keys form an interval of the
-key order (`eraseRange_eq_filter`), an order of either orientation. Nothing executable imports this module.
+key order (`eraseRange_eq_filter`), an order of either orientation, and reading such an interval by the same walk is the filter of
+the list view (`rangeKeys_eq_filter`, `rangeValues_eq_filter`). Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -313,6 +314,238 @@ theorem eraseRange_eq_filter (m : ExtTreeMap κ ν compare) {anchor : κ} {insid
   by_cases ix : inside x = true
   · simp [ix]
   · cases m[x]? <;> simp [ix, Option.filter]
+
+/-! ## Reading a key range is the filter of the list view -/
+
+section Read
+
+omit [Ord κ] [TransOrd κ] [LawfulEqOrd κ] in
+/-- In a list sorted by `R`, the elements past `c` under `q` are the first one `find?` meets and those past it: what a
+successor or predecessor walk reads. -/
+theorem filter_past {R : κ → κ → Prop} {q : κ → κ → Bool} (trans : ∀ a b c, q a b = true → R b c → q a c = true)
+    (back : ∀ a b, R a b → q b a = false) (irrefl : ∀ a, q a a = false) (forward : ∀ a b, R a b → q a b = true) :
+    ∀ {l : List κ} {c k : κ}, l.Pairwise R → l.find? (q c) = some k → l.filter (q c) = k :: l.filter (q k) := by
+  intro l c k sorted found
+  obtain ⟨ck, split⟩ := List.find?_eq_some_iff_append.mp found
+  obtain ⟨as, bs, rfl, before⟩ := split
+  have after : ∀ b ∈ bs, R k b := fun b hb => List.rel_of_pairwise_cons (List.pairwise_append.mp sorted).2.1 hb
+  have first : ∀ a ∈ as, R a k := fun a ha => (List.pairwise_append.mp sorted).2.2 a ha k (List.mem_cons_self ..)
+  have pastC : bs.filter (q c) = bs := List.filter_eq_self.mpr fun b hb => trans c k b ck (after b hb)
+  have pastK : bs.filter (q k) = bs := List.filter_eq_self.mpr fun b hb => forward k b (after b hb)
+  have noneC : as.filter (q c) = [] := List.filter_eq_nil_iff.mpr fun a ha => by simpa using before a ha
+  have noneK : as.filter (q k) = [] := List.filter_eq_nil_iff.mpr fun a ha => by simp [back a k (first a ha)]
+  simp [List.filter_append, ck, irrefl, pastC, pastK, noneC, noneK]
+
+omit [Ord κ] [TransOrd κ] [LawfulEqOrd κ] in
+/-- A list whose `p`-elements are each preceded only by `p`-elements is read by `takeWhile p` as by `filter p`. -/
+theorem takeWhile_eq_filter {p : κ → Bool} :
+    ∀ {l : List κ}, l.Pairwise (fun a b => p b = true → p a = true) → l.takeWhile p = l.filter p
+  | [], _ => rfl
+  | y :: rest, closed => by
+    obtain ⟨earlier, closed⟩ := List.pairwise_cons.mp closed
+    by_cases py : p y = true
+    · simp [py, takeWhile_eq_filter closed]
+    · have none : rest.filter p = [] := List.filter_eq_nil_iff.mpr fun z hz pz => py (earlier z hz pz)
+      simp [py, none]
+
+omit [LawfulEqOrd κ] in
+theorem length_keys (m : ExtTreeMap κ ν compare) : (m.toList.map (·.1)).length = m.size := by
+  rw [List.length_map, ExtTreeMap.length_toList]
+
+omit [LawfulEqOrd κ] in
+/-- The walk above `cursor` reads the keys above it while `inside` holds. -/
+theorem keysAbove_eq (m : ExtTreeMap κ ν compare) (inside : κ → Bool) :
+    ∀ (fuel : Nat) (cursor : κ), ((m.toList.map (·.1)).filter fun x => compare cursor x == .lt).length ≤ fuel →
+      keysAbove m inside fuel cursor = ((m.toList.map (·.1)).filter fun x => compare cursor x == .lt).takeWhile inside := by
+  have past : ∀ {c k : κ}, (m.toList.map (·.1)).find? (fun x => compare c x == .lt) = some k →
+      (m.toList.map (·.1)).filter (fun x => compare c x == .lt) =
+        k :: (m.toList.map (·.1)).filter (fun x => compare k x == .lt) := fun found =>
+    filter_past (R := fun a b => compare a b = .lt) (q := fun a b => compare a b == .lt)
+      (fun a b c ab bc => by simpa using TransCmp.lt_trans (by simpa using ab) bc)
+      (fun a b ab => by simp [OrientedCmp.gt_of_lt ab]) (fun a => by simp [ReflCmp.compare_self])
+      (fun a b ab => by simp [ab]) (keys_sorted m) found
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro cursor size
+    rw [List.eq_nil_of_length_eq_zero (Nat.le_zero.mp size)]; rfl
+  | succ fuel ih =>
+    intro cursor size
+    simp only [keysAbove, getKeyGT?_eq]
+    split
+    · next k found =>
+      rw [past found] at size ⊢
+      rw [List.takeWhile_cons]
+      split
+      · rw [ih k (by rw [List.length_cons] at size; omega)]
+      · rfl
+    · next found =>
+      rw [List.filter_eq_nil_iff.mpr fun x hx px => by simp [List.find?_eq_none.mp found x hx] at px]; rfl
+
+omit [LawfulEqOrd κ] in
+/-- The walk below `cursor` reads the keys below it while `inside` holds, the nearest first. -/
+theorem keysBelow_eq (m : ExtTreeMap κ ν compare) (inside : κ → Bool) :
+    ∀ (fuel : Nat) (cursor : κ), ((m.toList.map (·.1)).reverse.filter fun x => compare cursor x == .gt).length ≤ fuel →
+      keysBelow m inside fuel cursor =
+        ((m.toList.map (·.1)).reverse.filter fun x => compare cursor x == .gt).takeWhile inside := by
+  have sorted : (m.toList.map (·.1)).reverse.Pairwise (fun a b => compare b a = .lt) :=
+    List.pairwise_reverse.mpr (keys_sorted m)
+  have past : ∀ {c k : κ}, (m.toList.map (·.1)).reverse.find? (fun x => compare c x == .gt) = some k →
+      (m.toList.map (·.1)).reverse.filter (fun x => compare c x == .gt) =
+        k :: (m.toList.map (·.1)).reverse.filter (fun x => compare k x == .gt) := fun found =>
+    filter_past (R := fun a b => compare b a = .lt) (q := fun a b => compare a b == .gt)
+      (fun a b c ab cb => by
+        have ab : compare b a = .lt := OrientedCmp.lt_of_gt (by simpa using ab)
+        simpa using OrientedCmp.gt_of_lt (TransCmp.lt_trans cb ab))
+      (fun a b ba => by simp [ba]) (fun a => by simp [ReflCmp.compare_self])
+      (fun a b ba => by simp [OrientedCmp.gt_of_lt ba]) sorted found
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro cursor size
+    rw [List.eq_nil_of_length_eq_zero (Nat.le_zero.mp size)]; rfl
+  | succ fuel ih =>
+    intro cursor size
+    simp only [keysBelow, getKeyLT?_eq]
+    split
+    · next k found =>
+      rw [past found] at size ⊢
+      rw [List.takeWhile_cons]
+      split
+      · rw [ih k (by rw [List.length_cons] at size; omega)]
+      · rfl
+    · next found =>
+      rw [List.filter_eq_nil_iff.mpr fun x hx px => by simp [List.find?_eq_none.mp found x hx] at px]; rfl
+
+omit [LawfulEqOrd κ] in
+/-- A strictly sorted list is its elements below `a`, `a` itself and those above, each filtered. -/
+theorem filter_around (p : κ → Bool) (a : κ) :
+    ∀ {l : List κ}, l.Pairwise (fun x y => compare x y = .lt) →
+      l.filter p = l.filter (fun x => p x && compare a x == .gt) ++ l.filter (fun x => p x && compare a x == .eq) ++
+        l.filter (fun x => p x && compare a x == .lt)
+  | [], _ => rfl
+  | y :: rest, sorted => by
+    obtain ⟨above, sorted⟩ := List.pairwise_cons.mp sorted
+    cases ay : compare a y with
+    | gt =>
+      rw [List.filter_cons, List.filter_cons, List.filter_cons, List.filter_cons, filter_around p a sorted]
+      cases p y <;> simp [ay]
+    | eq =>
+      have later : ∀ z ∈ rest, compare a z = .lt := fun z hz =>
+        TransCmp.lt_of_eq_of_lt ay (above z hz)
+      have none : ∀ c : Ordering, c ≠ .lt → rest.filter (fun x => p x && compare a x == c) = [] := fun c ne =>
+        List.filter_eq_nil_iff.mpr fun z hz => by simp [later z hz, Ne.symm ne]
+      have all : rest.filter (fun x => p x && compare a x == .lt) = rest.filter p :=
+        List.filter_congr fun z hz => by simp [later z hz]
+      rw [List.filter_cons, List.filter_cons, List.filter_cons, List.filter_cons, none .gt (by simp),
+        none .eq (by simp), all]
+      cases p y <;> simp [ay]
+    | lt =>
+      have later : ∀ z ∈ rest, compare a z = .lt := fun z hz => TransCmp.lt_trans ay (above z hz)
+      have none : ∀ c : Ordering, c ≠ .lt → (y :: rest).filter (fun x => p x && compare a x == c) = [] := fun c ne =>
+        List.filter_eq_nil_iff.mpr fun z hz => by
+          rcases List.mem_cons.mp hz with rfl | hz
+          · simp [ay, Ne.symm ne]
+          · simp [later z hz, Ne.symm ne]
+      rw [none .gt (by simp), none .eq (by simp), List.nil_append, List.nil_append]
+      exact List.filter_congr fun z hz => by
+        rcases List.mem_cons.mp hz with rfl | hz
+        · simp [ay]
+        · simp [later z hz]
+
+omit [TransOrd κ] in
+/-- In a strictly sorted list, the elements equal to `a` that `p` selects are `a`, if present and selected. -/
+theorem filter_eq_anchor (p : κ → Bool) (a : κ) :
+    ∀ {l : List κ}, l.Pairwise (fun x y => compare x y = .lt) →
+      l.filter (fun x => p x && compare a x == .eq) = if p a && l.any (fun x => compare a x == .eq) then [a] else []
+  | [], _ => by simp
+  | y :: rest, sorted => by
+    obtain ⟨above, sorted⟩ := List.pairwise_cons.mp sorted
+    rw [List.filter_cons, List.any_cons, filter_eq_anchor p a sorted]
+    by_cases ay : compare a y = .eq
+    · obtain rfl := LawfulEqCmp.eq_of_compare ay
+      have none : rest.any (fun x => compare a x == .eq) = false :=
+        List.any_eq_false.mpr fun z hz => by simp [above z hz]
+      cases p a <;> simp [ReflCmp.compare_self, none]
+    · have differs : (compare a y == .eq) = false := by simp [ay]
+      rw [differs, Bool.false_or]
+      simp
+
+/-- **`rangeKeys_eq_filter`**: reading a key range is the filter of the keys in key order, given that the anchor and
+the selected keys form an interval. -/
+theorem rangeKeys_eq_filter (m : ExtTreeMap κ ν compare) {anchor : κ} {inside : κ → Bool}
+    (interval : Interval anchor inside) : rangeKeys m anchor inside = (m.toList.map (·.1)).filter inside := by
+  have sorted := keys_sorted m
+  have above : ((m.toList.map (·.1)).filter fun x => compare anchor x == .lt).Pairwise
+      (fun a b => inside b = true → inside a = true) := by
+    refine (List.pairwise_filter.mpr (sorted.imp fun h _ _ => h)).imp_of_mem fun {x y} hx _ xy iy => ?_
+    have ax : compare anchor x = .lt := by simpa using (List.mem_filter.mp hx).2
+    rcases interval anchor x y (.inl rfl) (.inr iy) (by simp [ax]) (by simp [xy]) with same | ix
+    · subst same; simp [ReflCmp.compare_self] at ax
+    · exact ix
+  have below : ((m.toList.map (·.1)).reverse.filter fun x => compare anchor x == .gt).Pairwise
+      (fun a b => inside b = true → inside a = true) := by
+    refine (List.pairwise_filter.mpr ((List.pairwise_reverse.mpr sorted).imp fun h _ _ => h)).imp_of_mem
+      fun {x y} hx _ yx iy => ?_
+    have ax : compare anchor x = .gt := by simpa using (List.mem_filter.mp hx).2
+    rcases interval y x anchor (.inr iy) (.inl rfl) (by simp [yx]) (by
+        rw [OrientedCmp.eq_swap (cmp := (compare : κ → κ → Ordering)), ax]; simp) with same | ix
+    · subst same; simp [ReflCmp.compare_self] at ax
+    · exact ix
+  have contains : m.contains anchor = (m.toList.map (·.1)).any (fun x => compare anchor x == .eq) := by
+    rw [Bool.eq_iff_iff, List.any_eq_true, ExtTreeMap.contains_eq_isSome_getElem?, ← mem_keys]
+    constructor
+    · intro member; exact ⟨anchor, member, by simp [ReflCmp.compare_self]⟩
+    · rintro ⟨x, member, same⟩
+      obtain rfl : anchor = x := by simpa using same
+      exact member
+  unfold rangeKeys
+  rw [keysAbove_eq m inside _ anchor (Nat.le_trans (List.length_filter_le _ _) (Nat.le_of_eq (length_keys m))),
+    keysBelow_eq m inside _ anchor (Nat.le_trans (List.length_filter_le _ _) (by rw [List.length_reverse, length_keys]; exact Nat.le_refl _)),
+    takeWhile_eq_filter above, takeWhile_eq_filter below, filter_around inside anchor sorted,
+    filter_eq_anchor inside anchor sorted, contains]
+  simp only [List.filter_reverse, List.reverse_reverse, List.filter_filter]
+
+/-- **`rangeValues_eq_filter`**: reading the values of a key range is the filter of the list view, in key order. -/
+theorem rangeValues_eq_filter (m : ExtTreeMap κ ν compare) {anchor : κ} {inside : κ → Bool}
+    (interval : Interval anchor inside) : rangeValues m anchor inside = (m.toList.filter (inside ·.1)).map (·.2) := by
+  unfold rangeValues
+  rw [rangeKeys_eq_filter m interval]
+  suffices read : ∀ l : List (κ × ν), (∀ e ∈ l, e ∈ m.toList) →
+      ((l.map (·.1)).filter inside).filterMap (m[·]?) = (l.filter (inside ·.1)).map (·.2) from read _ fun _ h => h
+  intro l
+  induction l with
+  | nil => intro _; rfl
+  | cons e rest ih =>
+    intro listed
+    have here : m[e.1]? = some e.2 := ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (listed e (List.mem_cons_self ..))
+    rw [List.map_cons, List.filter_cons, List.filter_cons]
+    cases ie : inside e.1 <;> simp [ih fun x hx => listed x (List.mem_cons_of_mem _ hx), here]
+
+/-- A key range's values filtered by a value predicate are the filter of all values, when every value it selects lies
+under a key in the range. -/
+theorem filter_range_values (m : ExtTreeMap κ ν compare) {r : κ → Bool} {p : ν → Bool}
+    (covers : ∀ k v, m[k]? = some v → p v = true → r k = true) :
+    ((m.toList.filter (r ·.1)).map (·.2)).filter p = (m.toList.map (·.2)).filter p := by
+  rw [List.filter_map, List.filter_map, List.filter_filter]
+  congr 1
+  refine List.filter_congr fun e member => ?_
+  have found : m[e.1]? = some e.2 := ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp member
+  simp only [Function.comp_apply]
+  cases pe : p e.2
+  · simp
+  · simp [covers e.1 e.2 found pe]
+
+/-- Two filters of a map agree when their predicates agree on its entries. -/
+theorem filter_congr_entries (m : ExtTreeMap κ ν compare) {p q : κ → ν → Bool}
+    (same : ∀ k v, m[k]? = some v → p k v = q k v) : m.filter p = m.filter q := by
+  refine ExtTreeMap.ext_getElem? fun k => ?_
+  rw [ExtTreeMap.getElem?_filter', ExtTreeMap.getElem?_filter']
+  cases found : m[k]? with
+  | none => rfl
+  | some v => simp [Option.filter, same k v found]
+
+end Read
 
 /-! ## Removal of listed keys -/
 

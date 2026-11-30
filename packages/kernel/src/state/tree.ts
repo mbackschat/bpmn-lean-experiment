@@ -2,9 +2,17 @@
  * The scope tree, transcribed from `Kernel/State/Tree.lean`: what lies inside a scope occurrence, read from the
  * structural keys (KD1), a key lying below another when that one is a proper tail of it. `inside` is the set the
  * membership readers ask; `subtree` the same scope occurrences in the order a clearing journals them, by their order
- * positions (DC25). Part of the State layer, above `state.ts`; `hooks.ts` re-exports it to the features.
+ * positions (DC25). Both read the scope occurrences below as one key range (`nestedKeys`, DC21), never by a pass over the
+ * map. What stands within a scope occurrence, its occurrences, open items and nested scope entries, is read the same way,
+ * as the key range anchored at it (`occurrencesWithin`, `itemsWithin`, `scopesBelow`), and so is what a clearing removes
+ * (`clearedOccurrences`, `clearedItems`). Part of the State layer, above `state.ts` and `range.ts`; `hooks.ts` re-exports
+ * it to the features.
  */
-import { type Issue, orderedSelect, root, type ScopeOccurrenceId, scopeOf, scopeParent, type State } from "../state.js";
+import {
+  compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, ItemRole, type Occurrence, type OccurrenceId, occurrenceId,
+  occurrenceIdParts, type OpenItem, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeOf, scopeParent, type State,
+} from "../state.js";
+import { rangeKeys, rangeValues } from "./range.js";
 
 /** Whether the key `inner` lies strictly below the key `outer`: `outer` is a proper tail of it. */
 export function below(outer: ScopeOccurrenceId, inner: ScopeOccurrenceId): boolean {
@@ -13,11 +21,19 @@ export function below(outer: ScopeOccurrenceId, inner: ScopeOccurrenceId): boole
 }
 
 /**
+ * The keys of the standing scope occurrences strictly below `scope`, in key order: one key range anchored at `scope`,
+ * since keys order outermost first (KD1).
+ */
+export function nestedKeys(state: State, scope: ScopeOccurrenceId): ScopeOccurrenceId[] {
+  return rangeKeys(state.scopes, scope, (key) => below(scope, key), compareScopeOccurrenceId);
+}
+
+/**
  * The scope occurrences inside `scope`, transitively, including `scope`, in no order a reader may rely on: the readers
  * that only ask whether a scope occurrence lies inside read this.
  */
 export function inside(state: State, scope: ScopeOccurrenceId): readonly ScopeOccurrenceId[] {
-  return [scope, ...orderedSelect(state.scopes, (entry) => below(scope, entry.id)).map((entry) => entry.id)];
+  return [scope, ...nestedKeys(state, scope)];
 }
 
 /**
@@ -53,10 +69,67 @@ function ranksNotAfter(le: (left: Issue, right: Issue) => boolean, left: readonl
  * clearing reads this order (`clearInside`). Lean's `mergeSort` is stable, as `Array.prototype.sort` is.
  */
 export function subtree(state: State, le: (left: Issue, right: Issue) => boolean, scope: ScopeOccurrenceId): readonly ScopeOccurrenceId[] {
-  const nested = orderedSelect(state.scopes, (entry) => below(scope, entry.id))
-    .map((entry) => [ranks(state, scope, entry.id), entry.id] as const);
+  const nested = nestedKeys(state, scope).map((key) => [ranks(state, scope, key), key] as const);
   const notAfter = (a: readonly Issue[], b: readonly Issue[]): boolean =>
     a.length < b.length || (a.length === b.length && ranksNotAfter(le, a, b));
   return [scope, ...nested.sort((left, right) => notAfter(left[0], right[0]) ? (notAfter(right[0], left[0]) ? 0 : -1) : 1)
     .map(([, id]) => id)];
+}
+
+/** Whether the key `key` lies within `scope`: `scope` itself or strictly below it (`State.atOrBelow`). */
+function atOrBelow(scope: ScopeOccurrenceId, key: ScopeOccurrenceId): boolean {
+  return key === scope || below(scope, key);
+}
+
+/** A key of the occurrences keyed in `scope`, which anchors their key range (`State.occurrenceAnchor`). */
+function occurrenceAnchor(scope: ScopeOccurrenceId): OccurrenceId {
+  return occurrenceId(scope, "", 0);
+}
+
+/** The occurrences keyed in `scope`, in key order: one key range (`State.occurrencesAt`, DC21). */
+function occurrencesAt(state: State, scope: ScopeOccurrenceId): Occurrence[] {
+  return rangeValues(state.occurrences, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId);
+}
+
+/** The occurrences keyed within `scope`, its own and those below it, in key order (`State.occurrencesWithin`). */
+export function occurrencesWithin(state: State, scope: ScopeOccurrenceId): Occurrence[] {
+  return rangeValues(state.occurrences, occurrenceAnchor(scope), (key) => atOrBelow(scope, occurrenceIdParts(key).scope), compareOccurrenceId);
+}
+
+/** The open items keyed within `scope`, in key order: one key range (`State.itemsWithin`). */
+function itemsWithin(state: State, scope: ScopeOccurrenceId): OpenItem[] {
+  return rangeValues(state.openItems, { occurrence: occurrenceAnchor(scope), role: ItemRole.Wait, ordinal: 0 },
+    (key) => atOrBelow(scope, occurrenceIdParts(key.occurrence).scope), compareItemKey);
+}
+
+/** The open items inside `scope`, in key order: the key range within it (`State.itemsInside`). */
+export function itemsInside(state: State, scope: ScopeOccurrenceId): OpenItem[] {
+  const within = inside(state, scope);
+  return itemsWithin(state, scope).filter((item) => within.includes(item.scope));
+}
+
+/** The scope occurrences strictly below `scope`, in key order: one key range (`State.scopesBelow`). */
+export function scopesBelow(state: State, scope: ScopeOccurrenceId): ScopeOccurrence[] {
+  return rangeValues(state.scopes, scope, (key) => below(scope, key), compareScopeOccurrenceId);
+}
+
+/** Lean's stable sort by the order positions under `le`. */
+function byPosition<T extends { readonly position: Issue }>(le: (left: Issue, right: Issue) => boolean, entries: T[]): T[] {
+  return entries.sort((left, right) => le(left.position, right.position) ? (le(right.position, left.position) ? 0 : -1) : 1);
+}
+
+/**
+ * The occurrences a clearing of `scope` removes, all but those `keep` names, deepest scope occurrence first, each level by
+ * the order positions of its scope occurrences under `le` (`subtree`), then by the order positions of its occurrences
+ * under `le`; each level is the key range of its scope occurrence (`State.clearedOccurrences`).
+ */
+export function clearedOccurrences(state: State, le: (left: Issue, right: Issue) => boolean, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[]): Occurrence[] {
+  return [...subtree(state, le, scope)].reverse().flatMap((current) =>
+    byPosition(le, occurrencesAt(state, current).filter((occurrence) => occurrence.scope === current && !keep.includes(occurrence.id))));
+}
+
+/** The open items a clearing of `scope` closes, all but those of the occurrences `keep` names (`State.clearedItems`). */
+export function clearedItems(state: State, le: (left: Issue, right: Issue) => boolean, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[]): OpenItem[] {
+  const within = subtree(state, le, scope);
+  return itemsWithin(state, scope).filter((item) => within.includes(item.scope) && !keep.includes(item.id.occurrence));
 }

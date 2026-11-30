@@ -402,12 +402,12 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
           · exact absurd (.refl _) away
           · exact later
       obtain ⟨commutes, kept, none⟩ := ih (t.leaveScope le first.id)
-        (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy formed.tokensIn formed.distinct.scopesKeyed first.id) (Laws.State.leaveScope_indexed t first.id)
+        (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (Laws.State.leaveScope_indexed t first.id)
         (Laws.State.leaveScope_tokensIn formed.tokensIn first.id))
         ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2 restPlaced restUnowned
         (side.leaveScope le t first.id formed present (.inl ⟨first, firstMember, rfl, record.id, firstOwned⟩) kept)
       simp only [List.foldl_cons]
-      rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.distinct.occurrencesKeyed]
+      rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.rangeKeyed]
       exact ⟨commutes, kept, none⟩
   have scopesNodup : s.scopes.Nodup :=
     List.Pairwise.of_map (R := (· ≠ ·)) (S := (· ≠ ·)) (·.id) (fun _ _ apart same => apart (congrArg _ same))

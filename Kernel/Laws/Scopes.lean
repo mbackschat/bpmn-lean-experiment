@@ -367,7 +367,7 @@ theorem arriveScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : ScopesOps ct
           refine enter_keeps ops cleared stays begun named clearedReady (fun found inside reserved => ?_) ran
           obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := ctx.positionLe) state occurrence.scope (occurrence.id :: entry.inner.toList)
           rw [shape] at inside
-          exact lies found (Laws.State.mem_occurrenceList_filter_val.mp inside).1 reserved
+          exact lies found ((Laws.State.occurrenceList_filter_sublist _ _).subset inside) reserved
 
 /-! ## Cancellation
 

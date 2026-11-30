@@ -45,37 +45,32 @@ def disarm (state : State) (host : OccurrenceId) : State :=
 
 /-- Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
 ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
-names; its queued tokens are read off the token index (`tokensTake`), never by a pass over the queue, and its nested
-scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21), their variable sets, ordinal
-counters and the removed occurrences' item counters by key, never by a pass over the map. Each begun
-occurrence is journalled cancelled, deepest scope first, each level by the order positions of its
-scope occurrences under `le` (`subtree`), then by the order positions of its occurrences under `le`, which follow their
-issue ([publication](../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md)), never their key
-order; `Hooks.cancelled` tells the owning features afterwards. -/
+names; its queued tokens are read off the token index (`tokensTake`), never by a pass over the queue, its nested
+scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21), and the occurrences and items it
+removes are read as key ranges (`clearedOccurrences`, `clearedItems`) and cut by key, with their variable sets,
+ordinal counters and item counters, never by a pass over the map. Each begun occurrence is journalled cancelled in the
+order `clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features afterwards. -/
 def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (keep : List OccurrenceId := []) :
     State :=
   let inside := state.subtree le scope
   let nested := inside.filter (· != scope)
-  let removed := inside.reverse.flatMap fun current =>
-    (state.occurrences.filter fun occurrence => occurrence.scope == current && !keep.contains occurrence.id).mergeSort
-      fun a b => le a.position b.position
+  let removed := state.clearedOccurrences le scope keep
+  let items := state.clearedItems le scope keep
   let journalled := recordCancelled state removed
   let taken := tokensTake journalled.tokensIn inside
   let gone := taken.2.2 ++ (journalled.batchTokens.filter (inside.contains ·.busyScope)).map (·.busyScope) ++
-    ((itemList journalled.openItems).filter fun item => inside.contains item.scope && !keep.contains item.id.occurrence).flatMap
-      OpenItem.busy ++
-    (journalled.occurrences.filter fun occurrence => inside.contains occurrence.scope && !keep.contains occurrence.id).flatMap
-      Occurrence.busy ++
-    (journalled.scopes.filter (nested.contains ·.id)).filterMap (·.parent) ++
+    items.flatMap OpenItem.busy ++
+    ((state.occurrencesWithin scope).filter fun occurrence =>
+      inside.contains occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
+    ((state.scopesBelow scope).filter (nested.contains ·.id)).filterMap (·.parent) ++
     (journalled.slots.keptAlive.filter inside.contains)
   { journalled with
       batchTokens := journalled.batchTokens.filter (!inside.contains ·.busyScope)
       queuedTokens := taken.2.1.foldl (·.erase ·) journalled.queuedTokens
       tokensIn := taken.1
-      openItems := journalled.openItems.filter fun _ item => !inside.contains item.scope || keep.contains item.id.occurrence
+      openItems := items.foldl (fun cut item => cut.erase item.id) journalled.openItems
       itemOrdinals := removed.foldl (fun ordinals occurrence => ordinals.erase occurrence.id) journalled.itemOrdinals
-      occurrenceMap := journalled.occurrenceMap.filter fun _ occurrence =>
-        !inside.contains occurrence.scope || keep.contains occurrence.id
+      occurrenceMap := removed.foldl (fun occurrences occurrence => occurrences.erase occurrence.id) journalled.occurrenceMap
       scopeMap := eraseRange journalled.scopeMap scope fun key => below scope.segments key.segments
       scopeOrdinals := nested.foldl eraseCounters journalled.scopeOrdinals
       occurrenceOrdinals := nested.foldl eraseCounters journalled.occurrenceOrdinals
@@ -93,10 +88,8 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
   let cleared := state.clearInside le scope
   { cleared with
       scopeMap := cleared.scopeMap.erase scope
-      busyCount := busyUnmark cleared.busyCount
-        ((scopeList cleared.scopeMap |>.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap (·.parent))
-      idled := idleReport cleared.idled cleared.issuing
-        ((scopeList cleared.scopeMap |>.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap (·.parent))
+      busyCount := busyUnmark cleared.busyCount ((cleared.scopeMap[scope]?).toList.filterMap (·.parent))
+      idled := idleReport cleared.idled cleared.issuing ((cleared.scopeMap[scope]?).toList.filterMap (·.parent))
       scopeOrdinals := eraseCounters cleared.scopeOrdinals scope
       occurrenceOrdinals := eraseCounters cleared.occurrenceOrdinals scope
       variables := cleared.variables.erase scope
@@ -110,10 +103,8 @@ def withoutRecord (state : State) (id : OccurrenceId) : State :=
   { state with
     occurrenceMap := state.occurrenceMap.erase id
     itemOrdinals := state.itemOrdinals.erase id
-    busyCount := busyUnmark state.busyCount
-      ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
-    idled := idleReport state.idled state.issuing
-      ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) }
+    busyCount := busyUnmark state.busyCount ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy)
+    idled := idleReport state.idled state.issuing ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy) }
 
 /-- Remove the occurrence record `id` and the scope occurrences it owns, if any, in the order of their positions under
 `le`. The record goes first, so that leaving a scope does not cancel the occurrence that owns it. -/
@@ -122,16 +113,14 @@ def removeOccurrence (state : State) (le : Issue → Issue → Bool) (id : Occur
   ((removed.scopes.filter (·.occurrence == some id)).mergeSort fun a b => le a.position b.position).foldl
     (fun state scope => state.leaveScope le scope.id) removed
 
-/-- Close the open items inside `scope`, its own included; the occurrences they reserved go when the scope is
-cleared. -/
+/-- Close the open items inside `scope`, its own included, read as the key range within it (`itemsWithin`) and cut by
+key; the occurrences they reserved go when the scope is cleared. -/
 def withdrawInside (state : State) (scope : ScopeOccurrenceId) : State :=
-  let inside := state.inside scope
+  let items := state.itemsInside scope
   { state with
-      openItems := state.openItems.filter fun _ item => !inside.contains item.scope
-      busyCount := busyUnmark state.busyCount
-        ((itemList state.openItems |>.filter fun (item : OpenItem) => inside.contains item.scope).flatMap OpenItem.busy)
-      idled := idleReport state.idled state.issuing
-        ((itemList state.openItems |>.filter fun (item : OpenItem) => inside.contains item.scope).flatMap OpenItem.busy) }
+      openItems := items.foldl (fun cut item => cut.erase item.id) state.openItems
+      busyCount := busyUnmark state.busyCount (items.flatMap OpenItem.busy)
+      idled := idleReport state.idled state.issuing (items.flatMap OpenItem.busy) }
 
 /-- Close the open items `cancelOccurrence` removes with the occurrence `id`: its own, those attached to it with
 their reservations, and those inside the scope occurrences it owns. A firing that interrupts withdraws them at once,

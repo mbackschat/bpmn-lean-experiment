@@ -299,7 +299,7 @@ theorem left_mem {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) {
     entry ∈ (s.leaveScope le context).scopes ↔ entry.id ≠ context ∧ State.below context.segments entry.id.segments = false := by
   have contains : ((s.subtree le context).filter (· != context)).contains entry.id = true ↔
       entry.id ≠ context ∧ State.below context.segments entry.id.segments = true := by
-    rw [List.contains_iff_mem, List.mem_filter, Laws.State.mem_subtree, bne_iff_ne]
+    rw [List.contains_iff_mem, List.mem_filter, Laws.State.mem_subtree_scopes scopesKeyed, bne_iff_ne]
     constructor
     · rintro ⟨same | ⟨_, _, _, below⟩, other⟩
       · exact absurd same other
@@ -315,7 +315,7 @@ theorem left_mem {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) {
     · rfl
     · simp at outside
       rcases outside with out | same
-      · exact absurd ((Laws.State.mem_subtree s le context entry.id).mpr (.inr ⟨entry, member, rfl, below⟩)) out
+      · exact absurd ((Laws.State.mem_subtree_scopes scopesKeyed le context entry.id).mpr (.inr ⟨entry, member, rfl, below⟩)) out
       · exact absurd same other'
   · rintro ⟨other, below⟩
     refine ⟨⟨member, ?_⟩, by simpa using other⟩

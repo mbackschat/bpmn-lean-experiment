@@ -494,13 +494,13 @@ private theorem leaveOwned_frame {record : Occurrence} :
         exact ⟨(left.scopes entry).mpr ⟨entryMember,
           Laws.State.sibling_outside formed firstMember entryMember firstLink entryLink other⟩, entryLink⟩
     obtain ⟨commutes, frame, rest⟩ := leaveOwned_frame rest (t.leaveScope le first.id)
-      (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy formed.tokensIn formed.distinct.scopesKeyed first.id) (Laws.State.leaveScope_indexed t first.id)
+      (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (Laws.State.leaveScope_indexed t first.id)
         (Laws.State.leaveScope_tokensIn formed.tokensIn first.id)) ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
       restPlaced
     obtain ⟨within, recorded, fewer, rest⟩ := rest
     obtain ⟨stands, instances⟩ := rest
     simp only [leaveAll, List.foldl_cons] at commutes frame within recorded fewer stands instances ⊢
-    rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.distinct.occurrencesKeyed]
+    rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.rangeKeyed]
     exact ⟨commutes, (leaveScope_frame formed present).trans formed left.occurrencesSublist.subset frame
       (fun _ none => by cases none), fun o inside => left.occurrencesSublist.subset (within o inside), recorded,
       List.Subset.trans fewer left.scopesSubset, stands, fun x inside => (instances x inside).trans (left.instances x

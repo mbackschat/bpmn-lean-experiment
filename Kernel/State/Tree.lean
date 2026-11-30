@@ -1,13 +1,16 @@
 module
 
-public import Kernel.State
+public import Kernel.State.Range
 
 /-! # The scope tree
 
 What lies inside a scope occurrence, read from the structural keys (KD1): a key lies below another when that one is a
 proper tail of it. `State.inside` is the set the membership readers ask; `State.subtree` the same scope occurrences in
-the order a clearing journals them, by their order positions (DC25). Part of the State layer, above `Kernel.State`; `Kernel.State.Removal` re-exports it
-to `Kernel.Hooks`.
+the order a clearing journals them, by their order positions (DC25). Both read the scope occurrences below as one key
+range (`nestedKeys`, DC21), never by a pass over the map. What stands within a scope occurrence, its occurrences, open
+items and nested scope entries, is read the same way, as the key range anchored at it (`occurrencesWithin`,
+`itemsWithin`, `scopesBelow`), and so is what a clearing removes (`clearedOccurrences`, `clearedItems`). Part of the State
+layer, above `Kernel.State.Range`; `Kernel.State.Removal` re-exports it to `Kernel.Hooks`.
 -/
 
 public section
@@ -21,10 +24,15 @@ def below (outer : List ScopeSegment) : List ScopeSegment → Bool
   | [] => false
   | _ :: rest => rest == outer || below outer rest
 
+/-- The keys of the standing scope occurrences strictly below `scope`, in key order: one key range anchored at
+`scope`, since keys order outermost first (KD1). -/
+def nestedKeys (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
+  rangeKeys state.scopeMap scope fun key => below scope.segments key.segments
+
 /-- The scope occurrences inside `scope`, transitively, including `scope`, in no order a reader may rely on: the
 readers that only ask whether a scope occurrence lies inside read this. -/
 def inside (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
-  scope :: (state.scopes.filter fun entry => below scope.segments entry.id.segments).map (·.id)
+  scope :: state.nestedKeys scope
 
 /-- The order positions of the scope occurrences on `inner`'s key below the key `outer`, outermost first. A key no
 standing scope occurrence holds ranks as the root does; in a well-formed state every key between two standing ones
@@ -46,10 +54,54 @@ def ranksNotAfter (le : Issue → Issue → Bool) : List Issue → List Issue �
 in the order of its parents and then of its own order positions under `le` (`ranks`), shorter first. The journal of a
 clearing reads this order (`clearInside`). -/
 def subtree (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
-  let inside := (state.scopes.filter fun entry => below scope.segments entry.id.segments).map
-    fun entry => (state.ranks scope.segments entry.id.segments, entry.id)
+  let inside := (state.nestedKeys scope).map fun key => (state.ranks scope.segments key.segments, key)
   scope :: (inside.mergeSort fun a b =>
     a.1.length < b.1.length || (a.1.length == b.1.length && ranksNotAfter le a.1 b.1)).map (·.2)
+
+/-- Whether the key `key` lies within `scope`: `scope` itself or strictly below it. -/
+def atOrBelow (scope key : ScopeOccurrenceId) : Bool := key == scope || below scope.segments key.segments
+
+/-- A key of the occurrences keyed in `scope`, which anchors their key range: an occurrence key leads with its scope
+occurrence's (`Ord OccurrenceId`). -/
+def occurrenceAnchor (scope : ScopeOccurrenceId) : OccurrenceId := { scope, element := ⟨""⟩, ordinal := default }
+
+/-- The occurrences keyed in `scope`, in key order: one key range (DC21). -/
+def occurrencesAt (state : State) (scope : ScopeOccurrenceId) : List Occurrence :=
+  rangeValues state.occurrenceMap (occurrenceAnchor scope) (·.scope == scope)
+
+/-- The occurrences keyed within `scope`, its own and those below it, in key order: one key range (DC21). -/
+def occurrencesWithin (state : State) (scope : ScopeOccurrenceId) : List Occurrence :=
+  rangeValues state.occurrenceMap (occurrenceAnchor scope) (atOrBelow scope ·.scope)
+
+/-- The open items keyed within `scope`, in key order: one key range, since an item key leads with its occurrence's
+(`Ord ItemKey`). -/
+def itemsWithin (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=
+  rangeValues state.openItems ⟨occurrenceAnchor scope, .wait, default⟩ (atOrBelow scope ·.occurrence.scope)
+
+/-- The open items inside `scope`, in key order: the key range within it (`itemsWithin`). -/
+def itemsInside (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=
+  (state.itemsWithin scope).filter fun item => (state.inside scope).contains item.scope
+
+/-- The scope occurrences strictly below `scope`, in key order: one key range (`State.nestedKeys`' walk). -/
+def scopesBelow (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrence :=
+  rangeValues state.scopeMap scope fun key => below scope.segments key.segments
+
+/-- The occurrences a clearing of `scope` removes, all but those `keep` names, deepest scope occurrence first, each
+level by the order positions of its scope occurrences under `le` (`subtree`), then by the order positions of its
+occurrences under `le`, which follow their issue
+([publication](../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md)), never their key order;
+each level is the key range of its scope occurrence (`occurrencesAt`). -/
+def clearedOccurrences (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    List Occurrence :=
+  (state.subtree le scope).reverse.flatMap fun current =>
+    ((state.occurrencesAt current).filter fun occurrence => occurrence.scope == current && !keep.contains occurrence.id).mergeSort
+      fun a b => le a.position b.position
+
+/-- The open items a clearing of `scope` closes, all but those of the occurrences `keep` names, in key order: the key
+range within `scope` (`itemsWithin`). -/
+def clearedItems (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    List OpenItem :=
+  (state.itemsWithin scope).filter fun item => (state.subtree le scope).contains item.scope && !keep.contains item.id.occurrence
 
 end State
 

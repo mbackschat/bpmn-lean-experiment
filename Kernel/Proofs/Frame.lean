@@ -423,8 +423,8 @@ variable {b} in
 theorem idleReported_clear {s : State} (le : Issue → Issue → Bool) (held : IdleReported b s) (scope : ScopeOccurrenceId)
     (keep : List OccurrenceId) : IdleReported b (s.clearInside le scope keep) :=
   held.step (Laws.State.clearInside_issuing s scope keep)
-    (.unmark (marked := []) (by rw [Laws.State.clearInside_busyCount]; rfl)
-      (by rw [Laws.State.clearInside_idled, Laws.State.clearInside_issuing]) fun _ inside => inside)
+    (.unmark (marked := []) (by obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s scope keep; rw [made]; rfl)
+      (by obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s scope keep; rw [made]) fun _ inside => inside)
     fun entry member _ => .inl ((Laws.State.clearInside_shrinks s scope keep).1.subset member)
 
 variable {b} in
@@ -432,8 +432,8 @@ theorem idleReported_leave {s : State} (le : Issue → Issue → Bool) (held : I
     IdleReported b (s.leaveScope le scope) :=
   (idleReported_clear le held scope []).step
     (by rw [Laws.State.leaveScope_issuing, Laws.State.clearInside_issuing])
-    (.unmark (marked := []) (by rw [Laws.State.leaveScope_busyCount]; rfl)
-      (by rw [Laws.State.leaveScope_idled, Laws.State.leaveScope_issuing]) fun _ inside => inside)
+    (.unmark (marked := []) (by rw [(Laws.State.leaveScope_eq (le := le) s scope).1]; rfl)
+      (by rw [(Laws.State.leaveScope_eq (le := le) s scope).1]) fun _ inside => inside)
     fun entry member _ => .inl ((Laws.State.leaveScope_scopes_sublist s scope).subset member)
 
 variable {b} in

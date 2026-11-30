@@ -208,6 +208,12 @@ theorem erase_eq_filter_key (m : TreeMap κ ν compare) (k : κ) : m.erase k = m
   rw [Std.ExtTreeMap.getElem?_erase, Std.ExtTreeMap.getElem?_filter']
   cases m[x]? <;> by_cases same : compare k x = .eq <;> simp [same, Option.filter]
 
+omit [Std.LawfulEqOrd κ] in
+/-- The values a filter keeps are a sublist of the map's values, whatever the map. -/
+theorem values_filter_sublist (m : TreeMap κ ν compare) (f : κ → ν → Bool) : (values (m.filter f)).Sublist (values m) := by
+  rw [values, values, Std.ExtTreeMap.toList_filter]
+  exact List.filter_sublist.map _
+
 /-- The values a map keeps when a key is erased are a sublist of its values, whatever the map. -/
 theorem values_erase_sublist (m : TreeMap κ ν compare) (k : κ) : (values (m.erase k)).Sublist (values m) := by
   rw [erase_eq_filter_key, values, values, Std.ExtTreeMap.toList_filter]
@@ -246,6 +252,35 @@ theorem values_single {k : κ} {new : ν} : values ((∅ : TreeMap κ ν compare
   | [value], _ =>
     have member : value ∈ values ((∅ : TreeMap κ ν compare).insert k new) := listed ▸ List.mem_singleton_self value
     rw [mem_values_single.mp member]
+
+/-- In a keyed map, the values carrying the key `k` are the one under `k`, if any: a lookup by key is the filter by the
+key each value carries. -/
+theorem values_filter_key [DecidableEq κ] {m : TreeMap κ ν compare} (keyed : KeyedOn key m) (k : κ) :
+    (values m).filter (fun value => key value == k) = (m[k]?).toList := by
+  rw [← values_filter_val]
+  cases found : m[k]? with
+  | none =>
+    have empty : (m.filter fun _ value => key value == k) = ∅ := by
+      refine Std.ExtTreeMap.ext_getElem? fun x => ?_
+      rw [Std.ExtTreeMap.getElem?_filter', Std.ExtTreeMap.getElem?_empty]
+      cases hx : m[x]? with
+      | none => rfl
+      | some v =>
+        have own := keyed x v hx
+        have apart : key v ≠ k := fun same => by rw [own] at same; subst same; rw [hx] at found; cases found
+        simp [Option.filter, apart]
+    rw [empty, values_empty]; rfl
+  | some v =>
+    have single : (m.filter fun _ value => key value == k) = (∅ : TreeMap κ ν compare).insert k v := by
+      refine Std.ExtTreeMap.ext_getElem? fun x => ?_
+      rw [Std.ExtTreeMap.getElem?_filter', Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_empty]
+      by_cases same : x = k
+      · subst same; simp [found, Option.filter, keyed x v found]
+      · have apart : ¬ compare k x = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h).symm
+        cases hx : m[x]? with
+        | none => simp [apart]
+        | some w => simp [Option.filter, keyed x w hx, same, apart]
+    rw [single, values_single]; rfl
 
 /-- Modifying the entry just inserted inserts the modified entry. -/
 theorem modify_insert_self (m : TreeMap κ ν compare) (k : κ) (v : ν) (f : ν → ν) :

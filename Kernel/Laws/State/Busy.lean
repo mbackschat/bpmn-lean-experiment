@@ -418,13 +418,13 @@ theorem disarm_busy {s : State} (counted : BusyCounted s) (host : OccurrenceId) 
   omega
 
 /-- Withdrawing the items inside `scope` moves the index by their busy entries. -/
-theorem withdrawInside_busy {s : State} (counted : BusyCounted s) (scope : ScopeOccurrenceId) :
+theorem withdrawInside_busy {s : State} (counted : BusyCounted s) (ready : RangeKeyed s) (scope : ScopeOccurrenceId) :
     BusyCounted (s.withdrawInside scope) := by
   refine counted.shift [] (((itemList s.openItems).filter fun item => (s.inside scope).contains item.scope).flatMap OpenItem.busy)
-    (by rw [withdrawInside_eq]; rfl) fun x => ?_
+    (by rw [withdrawInside_eq_of ready]; rfl) fun x => ?_
   have kept := values_filter_val s.openItems fun item => !(s.inside scope).contains item.scope
   have items := count_flatMap_filter (itemList s.openItems) (fun item => (s.inside scope).contains item.scope) OpenItem.busy x
-  rw [busyScopes_count, busyScopes_count, withdrawInside_eq]
+  rw [busyScopes_count, busyScopes_count, withdrawInside_eq_of ready]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, values, List.map_append,
     List.count_append, List.count_nil] at *
   rw [kept]
@@ -434,7 +434,7 @@ theorem withdrawInside_busy {s : State} (counted : BusyCounted s) (scope : Scope
 theorem withoutRecord_busy {s : State} (counted : BusyCounted s) (keyed : OccurrencesKeyed s.occurrenceMap) (id : OccurrenceId) :
     BusyCounted (s.withoutRecord id) := by
   refine counted.shift [] ((s.occurrences.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
-    (by rw [withoutRecord_eq]; rfl) fun x => ?_
+    (by rw [withoutRecord_eq_filter keyed]; rfl) fun x => ?_
   have kept := values_filter_val s.occurrenceMap fun occurrence => occurrence.id != id
   have occurrences := count_flatMap_filter s.occurrences (fun (other : Occurrence) => other.id == id) Occurrence.busy x
   rw [busyScopes_count, busyScopes_count, withoutRecord_eq_filter keyed]
@@ -560,9 +560,9 @@ variable {le : Issue → Issue → Bool}
 
 /-- Clearing the subtree of `scope` moves the index by every busy entry inside it: its tokens, the items and
 occurrences it does not keep, the parents of its nested scope occurrences, and the slots' waits there. -/
-theorem clearInside_busy {s : State} (counted : BusyCounted s) (indexed : TokensIndexed s) (keyed : ScopesKeyed s.scopeMap)
+theorem clearInside_busy {s : State} (counted : BusyCounted s) (indexed : TokensIndexed s) (ready : RangeKeyed s)
     (scope : ScopeOccurrenceId) (keep : List OccurrenceId) : BusyCounted (s.clearInside le scope keep) := by
-  refine counted.shift [] _ (clearInside_busyCount (le := le) s scope keep) fun x => ?_
+  refine counted.shift [] _ (clearInside_busyCount (le := le) ready scope keep) fun x => ?_
   have taken := indexed.taken_count (s.subtree le scope) x
   have queued := count_map_filter (s.queuedTokens.toList.map (·.2)) ((s.subtree le scope).contains ·.busyScope) (·.busyScope) x
   have batch := count_map_filter s.batchTokens ((s.subtree le scope).contains ·.busyScope) (·.busyScope) x
@@ -572,16 +572,17 @@ theorem clearInside_busy {s : State} (counted : BusyCounted s) (indexed : Tokens
     (fun occurrence => (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id) Occurrence.busy x
   have scopes := count_flatMap_filter s.scopes (((s.subtree le scope).filter (· != scope)).contains ·.id) (·.parent.toList) x
   have kept := count_map_filter s.slots.keptAlive (s.subtree le scope).contains id x
-  rw [busyScopes_count, busyScopes_count, clearInside_queued indexed, clearInside_items, clearInside_occurrences, clearInside_scopes keyed,
+  rw [busyScopes_count, busyScopes_count, clearInside_queued indexed, clearInside_items ready, clearInside_occurrences ready,
+    clearInside_scopes ready.scopes,
     clearInside_keptAlive]
   simp only [allQueuedTokens, List.filter_append, List.map_append, filterMap_parent, List.count_append, List.count_nil,
     List.map_id, Bool.not_and, Bool.not_not] at *
   omega
 
 /-- Leaving `scope` moves the index by what clearing it does, and by its own entry's parent. -/
-theorem leaveScope_busy {s : State} (counted : BusyCounted s) (indexed : TokensIndexed s) (keyed : ScopesKeyed s.scopeMap)
+theorem leaveScope_busy {s : State} (counted : BusyCounted s) (indexed : TokensIndexed s) (ready : RangeKeyed s)
     (scope : ScopeOccurrenceId) : BusyCounted (s.leaveScope le scope) := by
-  have cleared := clearInside_busy (le := le) counted indexed keyed scope []
+  have cleared := clearInside_busy (le := le) counted indexed ready scope []
   have made := (leaveScope_eq (le := le) s scope).1
   have tokens : allQueuedTokens (s.leaveScope le scope) = allQueuedTokens (s.clearInside le scope) := by rw [made]; rfl
   have items : (s.leaveScope le scope).openItems = (s.clearInside le scope).openItems := by rw [made]
@@ -589,27 +590,27 @@ theorem leaveScope_busy {s : State} (counted : BusyCounted s) (indexed : TokensI
   have kept : (s.leaveScope le scope).slots.keptAlive = (s.clearInside le scope).slots.keptAlive := by
     rw [made]; simp only [keptAlive_eq]
   refine cleared.shift [] (((s.clearInside le scope).scopes.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap
-    (·.parent)) (by rw [made]; rfl) fun x => ?_
+    (·.parent)) (leaveScope_busyCount ready.scopes scope) fun x => ?_
   have split := count_flatMap_filter (s.clearInside le scope).scopes (·.id == scope) (·.parent.toList) x
-  rw [busyScopes_count, busyScopes_count, tokens, items, occurrences, kept, leaveScope_scopes keyed]
+  rw [busyScopes_count, busyScopes_count, tokens, items, occurrences, kept, leaveScope_scopes ready.scopes]
   simp only [filterMap_parent, List.count_nil, bne] at *
   omega
 
 /-- Leaving scope occurrences one after another keeps the index counted. -/
 theorem leaveAll_busy : ∀ (scopes : List ScopeOccurrence) (t : State), BusyCounted t → TokensIndexed t →
-    ScopesKeyed t.scopeMap → BusyCounted (scopes.foldl (fun state entry => state.leaveScope le entry.id) t)
+    RangeKeyed t → BusyCounted (scopes.foldl (fun state entry => state.leaveScope le entry.id) t)
   | [], _, counted, _, _ => counted
-  | entry :: rest, _, counted, indexed, keyed =>
-    leaveAll_busy rest _ (leaveScope_busy counted indexed keyed entry.id) (leaveScope_tokensIn indexed entry.id)
-      (leaveScope_keyed keyed entry.id)
+  | entry :: rest, _, counted, indexed, ready =>
+    leaveAll_busy rest _ (leaveScope_busy counted indexed ready entry.id) (leaveScope_tokensIn indexed entry.id)
+      (leaveScope_rangeKeyed ready entry.id)
 
 /-- Removing an occurrence moves the index by its record's busy entries, then by what leaving its scope occurrences
 does. -/
-theorem removeOccurrence_busy {s : State} (counted : BusyCounted s) (indexed : TokensIndexed s) (keyed : ScopesKeyed s.scopeMap)
-    (occurrencesKeyed : OccurrencesKeyed s.occurrenceMap) (id : OccurrenceId) : BusyCounted (s.removeOccurrence le id) := by
+theorem removeOccurrence_busy {s : State} (counted : BusyCounted s) (indexed : TokensIndexed s) (ready : RangeKeyed s)
+    (id : OccurrenceId) : BusyCounted (s.removeOccurrence le id) := by
   rw [removeOccurrence_eq]
-  exact leaveAll_busy _ _ (withoutRecord_busy counted occurrencesKeyed id) (by rw [withoutRecord_eq]; exact indexed)
-    (by rw [withoutRecord_scopeMap]; exact keyed)
+  exact leaveAll_busy _ _ (withoutRecord_busy counted ready.occurrences id) (by rw [withoutRecord_eq]; exact indexed)
+    (withoutRecord_rangeKeyed ready id)
 
 end Clearing
 

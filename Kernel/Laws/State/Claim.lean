@@ -228,7 +228,7 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
       Claimable (s.clearInside le occurrence.scope (occurrence.id :: inner.toList)) occurrence.scope inner := by
   have present := formed.owned.occurrenceScopes occurrence member
   have cleared := clearInside_cleared (le := le) formed present (occurrence.id :: inner.toList)
-  have busy := clearInside_busy (le := le) formed.busy formed.tokensIn formed.distinct.scopesKeyed occurrence.scope (occurrence.id :: inner.toList)
+  have busy := clearInside_busy (le := le) formed.busy formed.tokensIn formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have holders := clearInside_indexed (le := le) s occurrence.scope (occurrence.id :: inner.toList)
   have tokensIn := clearInside_tokensIn (le := le) formed.tokensIn occurrence.scope (occurrence.id :: inner.toList)
   generalize s.clearInside le occurrence.scope (occurrence.id :: inner.toList) = after at cleared busy holders tokensIn ⊢

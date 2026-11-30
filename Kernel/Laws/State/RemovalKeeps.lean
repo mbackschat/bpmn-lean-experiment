@@ -138,7 +138,7 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
   obtain ⟨n, depth⟩ := (formed.rooted.2.2 child member).depth
   obtain ⟨_, _, parentDepth⟩ := Depth.parent formed member link depth
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (parentDepth.present formed)
-  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.distinct.scopesKeyed child.id) (leaveScope_indexed s child.id)
+  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_indexed s child.id)
         (leaveScope_tokensIn formed.tokensIn child.id), List.mem_map.mpr ⟨entry, (left.scopes entry).mpr
     ⟨inside, fun within => parent_not_within formed member link (named ▸ within)⟩, named⟩, left⟩
 
@@ -231,14 +231,14 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         · exact absurd (.refl _) away
         · exact later
     obtain ⟨commutes, kept, stands, rest⟩ := ih (t.leaveScope le first.id)
-      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.distinct.scopesKeyed first.id) (leaveScope_indexed t first.id)
+      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_indexed t first.id)
         (leaveScope_tokensIn formed.tokensIn first.id))
       ((left.occurrences record).mpr ⟨member, outside⟩)
       (fun occurrence inside same => only occurrence (left.occurrencesSublist.subset inside) same)
       (List.nodup_cons.mp nodup).2 restPlaced restUnowned
     obtain ⟨fewer, none⟩ := rest
     simp only [List.foldl_cons]
-    rw [leaveScope_withoutRecord t id first.id apart formed.distinct.occurrencesKeyed]
+    rw [leaveScope_withoutRecord t id first.id apart formed.rangeKeyed]
     exact ⟨commutes, kept, stands, left.openItemsSub.trans fewer, none⟩
 
 /-- Removing an occurrence on which no item waits or hangs keeps a state well-formed and leaves its scope occurrence
@@ -321,7 +321,7 @@ theorem withdrawAll : ∀ (scopes : List ScopeOccurrence) (t : State), WellForme
           scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
           instances := instanceOf_congr rfl rfl, recorded := id, items := .filter _, tokens := .refl _,
           signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce
-        (by have b := withdrawInside_busy formed.busy first.id; rw [withdrawInside_eq] at b; exact b)
+        (by have b := withdrawInside_busy formed.busy formed.rangeKeyed first.id; rw [withdrawInside_eq] at b; exact b)
     obtain ⟨kept, fewer, same⟩ := withdrawAll rest _ step
     refine ⟨kept, ItemsSub.trans ?_ fewer, same.trans ?_⟩
     · rw [withdrawInside_eq]
@@ -473,8 +473,9 @@ theorem ItemsWithdrawn.allQueuedTokens {before after : State} (kept : ItemsWithd
 
 theorem withdrawInside_withdrawn (t : State) (scope : ScopeOccurrenceId) : ItemsWithdrawn t (t.withdrawInside scope) := by
   rw [withdrawInside_eq]
-  exact ⟨fun _ inside => (mem_itemList_filter_val.mp inside).1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun _ inside => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  obtain ⟨k, found⟩ := mem_itemList.mp inside
+  exact mem_itemList.mpr ⟨k, ItemsSub.filter _ _ k _ found⟩
 
 /-- Withdrawing the items inside scope occurrences keeps what `ItemsWithdrawn` names. -/
 theorem withdrawAll_kept : ∀ (scopes : List ScopeOccurrence) (t : State),

@@ -2,16 +2,18 @@ module
 
 public import Kernel.Laws.State.Range
 public import Kernel.Laws.State.Issue
-public import Kernel.Laws.State.Subtree
+public import Kernel.Laws.State.Tree
 
 /-! # Laws of removal by key range: the scope tree
 
 The keys within a scope occurrence `P` (those whose segments end in `P`'s: `InRange`) form one interval of the key order
 of every scope-led family (KD1), in either orientation of that order (`Kernel.State.KeyOrder`): every lemma here cases on
 `keyOrderOpposite` rather than reading its value (`range_convex`, `range_end`). Spike T66's characterization, ported to
-the oriented orders. Over it, the standing scope occurrences strictly below `P` are, under the keyed invariant, the
-keys strictly below `P` (`nested_contains`), which `Kernel.Laws.State.Removal` reads as one range removal anchored at
-`P`; the ordinal counters of one parent are one range as well (`slot_interval`). Nothing executable imports this module.
+the oriented orders. Over it, the scope tree's read of the keys below `P` (`State.nestedKeys`) is the filter of the keys
+(`mem_nestedKeys`); `Kernel.Laws.State.Subtree` reads it, under the keyed invariant, as the standing scope occurrences
+strictly below `P` (`mem_subtree_scopes`, `RangeScopes.nested_contains`), which `Kernel.Laws.State.Removal` reads as one
+range removal anchored at `P`; the ordinal counters of one parent are one range as well (`slot_interval`). Nothing
+executable imports this module.
 -/
 
 @[expose] public section
@@ -153,34 +155,30 @@ theorem below_interval (P : ScopeOccurrenceId) :
   exact (region_iff P b).mpr
     (range_convex P a b c ((region_iff P a).mp ha) ((region_iff P c).mp hc) hab hbc)
 
-/-- A scope occurrence in the subtree other than its root is a standing one strictly below the root. -/
-theorem mem_nested (s : State) (le : Issue → Issue → Bool) (P x : ScopeOccurrenceId) :
-    x ∈ (s.subtree le P).filter (· != P) ↔
-      x ≠ P ∧ ∃ entry ∈ s.scopes, entry.id = x ∧ State.below P.segments x.segments = true := by
-  simp only [List.mem_filter, mem_subtree, bne_iff_ne, ne_eq]
-  constructor
-  · rintro ⟨rfl | found, ne⟩
-    · exact absurd rfl ne
-    · exact ⟨ne, found⟩
-  · rintro ⟨ne, found⟩
-    exact ⟨.inr found, ne⟩
-
-/-- Under the keyed invariant, a standing scope occurrence is nested in `P`'s subtree exactly when its key lies
-strictly below `P`. -/
-theorem nested_contains (s : State) (le : Issue → Issue → Bool) (P k : ScopeOccurrenceId) (entry : ScopeOccurrence)
-    (keyed : ScopesKeyed s.scopeMap) (found : s.scopeMap[k]? = some entry) :
-    ((s.subtree le P).filter (· != P)).contains entry.id = State.below P.segments k.segments := by
-  have own : entry.id = k := keyed k entry found
-  apply Bool.eq_iff_iff.mpr
-  rw [List.contains_iff_mem, mem_nested, own]
-  constructor
-  · rintro ⟨_, found'⟩
-    obtain ⟨_, _, _, hb⟩ := found'
-    exact hb
-  · intro hb
-    refine ⟨fun same => ?_, entry, mem_scopeList.mpr ⟨k, found⟩, own, hb⟩
-    subst same
-    have := ((below_iff _ _).mp hb).2
-    omega
-
 end Kernel.Laws.State.RangeScopes
+
+namespace Kernel.Laws.State
+
+open Kernel
+
+/-- **The keys below `P` the scope tree reads by key range** (`State.nestedKeys`) are the keys of the map strictly below
+`P`, in key order. -/
+theorem nestedKeys_eq_filter (s : State) (P : ScopeOccurrenceId) :
+    s.nestedKeys P = (s.scopeMap.toList.map (·.1)).filter fun key => State.below P.segments key.segments := by
+  rw [nestedKeys_eq, Range.rangeKeys_eq_filter _ (RangeScopes.below_interval P)]
+
+theorem mem_nestedKeys (s : State) (P x : ScopeOccurrenceId) :
+    x ∈ s.nestedKeys P ↔ (s.scopeMap[x]?).isSome = true ∧ State.below P.segments x.segments = true := by
+  rw [nestedKeys_eq_filter, List.mem_filter, Range.mem_keys]
+
+/-- The keys below `P` meet each scope occurrence once, and lie below `P`. -/
+theorem nestedKeys_nodup (s : State) (P : ScopeOccurrenceId) : (s.nestedKeys P).Nodup := by
+  rw [nestedKeys_eq_filter]
+  exact (List.Pairwise.imp (fun h same => by subst same; simp [Std.ReflCmp.compare_self] at h)
+    (Range.keys_sorted s.scopeMap)).filter _
+
+/-- `State.subtree` meets each scope occurrence once. -/
+theorem subtree_nodup (s : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) : (s.subtree le scope).Nodup :=
+  subtree_nodup_of s le scope (nestedKeys_nodup s scope) fun x member => ((mem_nestedKeys s scope x).mp member).2
+
+end Kernel.Laws.State

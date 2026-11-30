@@ -330,6 +330,11 @@ theorem occurrenceList_filter_val_sublist (m : OccurrenceMap) (p : Occurrence �
     (occurrenceList (m.filter fun _ v => p v)).Sublist (occurrenceList m) := by
   rw [occurrenceList_filter_val]; exact List.filter_sublist
 
+/-- Any filter keeps a sublist of the list view. -/
+theorem occurrenceList_filter_sublist (m : OccurrenceMap) (f : OccurrenceId → Occurrence → Bool) :
+    (occurrenceList (m.filter f)).Sublist (occurrenceList m) := by
+  rw [occurrenceList_eq, occurrenceList_eq]; exact Keyed.values_filter_sublist _ _
+
 /-! ### The checked lookups
 
 `State.scopeOf?` and `State.occurrence?` find one record by one lookup in its map (DC21). -/

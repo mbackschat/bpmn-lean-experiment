@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Proofs.Frame.Keys
+public import Kernel.Laws.State.RemovalIssuer
 
 /-! # Proofs: two properties carried beside `WellFormed` together
 
