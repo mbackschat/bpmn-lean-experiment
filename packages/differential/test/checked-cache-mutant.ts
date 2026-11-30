@@ -12,8 +12,8 @@ type Mutant = Readonly<{ module: RegExp; writer: string; from: string; to: strin
 const mutants: Readonly<Record<string, Mutant>> = {
   "Kernel.State.tokensIn": {
     module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "clearInside",
-    from: "        tokensIn,\n        openItems: journalled.openItems.filter(",
-    to: "        tokensIn: journalled.tokensIn,\n        openItems: journalled.openItems.filter(",
+    from: "        tokensIn,\n        openItems: orderedFilter(journalled.openItems,",
+    to: "        tokensIn: journalled.tokensIn,\n        openItems: orderedFilter(journalled.openItems,",
   },
   "Kernel.State.busyCount": {
     module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "withoutRecord",

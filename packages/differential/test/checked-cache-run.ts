@@ -54,10 +54,10 @@ async function answers(casesPath: string, outPath: string, only: readonly string
 /** A run that holds a running context, put into the compensation data of a fresh state and removed again. */
 function compensationWitness(): { afterPut: number; afterRemove: unknown } {
   const fresh = kernel.initial("i", []);
-  const scope = fresh.scopes[0]!.id;
+  const scope = kernel.scopeList(fresh.scopes)[0]!.id;
   const handler: Compensable = {
     subject: "Task", handler: "Undo", scope, occurrence: { processInstanceId: "i", element: "Task", activation: 1, role: kernel.ActivationRole.Element },
-    completion: 1, closure: 0, snapshot: [], children: [],
+    completion: 1, closure: 0, snapshot: null, children: [],
   };
   const run: CompensationRun = {
     trigger: { processInstanceId: "i", element: "Throw", activation: 1 }, scope, pending: [], running: [["1:a#0/" as ScopeOccurrenceId, handler]],

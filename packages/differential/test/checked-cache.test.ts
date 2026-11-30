@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import { pipelineTestTimeoutMs } from "../../../scripts/pipeline-budget.ts";
 import { runCommand } from "../../../scripts/run-command.ts";
 import type { State } from "../../kernel/src/state.ts";
-import { fieldTableGaps, indexRows } from "./checked-cache-check.ts";
+import { checkStep, fieldTableGaps, indexRows } from "./checked-cache-check.ts";
 import { state as kernel } from "./checked-cache-kernel.ts";
 import type { CheckedRun } from "./checked-cache-run.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
@@ -88,6 +88,24 @@ test("the field table names a state field no Lean row classifies and a Lean inde
     ["no Lean row: Kernel.Compensations.shadow"]);
   const extraIndex = "⟨``Kernel.State.shadow, .index [``Kernel.State.queuedTokens] fun state => state⟩";
   assert.deepEqual(fieldTableGaps(state, `${fieldsLean}\n${extraIndex}`), ["no check: Kernel.State.shadow"]);
+});
+
+test("the field table names an ordered map without a key order, a map its entries hold, and a key order of no field", async () => {
+  const fieldsLean = await readFile(fieldsLeanPath, "utf8");
+  const state = freshState();
+  // A one-entry map: an insert into the empty map compares no keys.
+  const tree = (key: unknown, value: unknown): unknown => kernel.orderedInsert(null, key, value, () => 0);
+  assert.deepEqual(fieldTableGaps({ ...state, shadow: tree("k", 1) } as State, fieldsLean),
+    ["no Lean row: Kernel.State.shadow", "no key order: shadow"]);
+  assert.deepEqual(fieldTableGaps({ ...state, slots: { ...state.slots, compensation: { ...state.slots.compensation, shadow: tree("k", 1) } } } as State, fieldsLean),
+    ["no Lean row: Kernel.Compensations.shadow", "no key order: slots.compensation.shadow"]);
+  assert.deepEqual(fieldTableGaps({ ...state, scopeOrdinals: tree({ parent: "", element: "S" }, tree("k", 1)) } as State, fieldsLean),
+    ["no key order: scopeOrdinals[]"]);
+  const { idled: _idled, ...withoutIdled } = state;
+  assert.deepEqual(fieldTableGaps(withoutIdled as State, fieldsLean), ["key order of no field: idled", "key order of no field: idled[]"]);
+  // The delta refuses a changed map whose key order it has no entry for, rather than guessing one from its keys.
+  assert.throws(() => checkStep({ ...state, shadow: null } as State, { ...state, shadow: tree("k", 1) } as State),
+    /no key order for the ordered map at shadow/u);
 });
 
 /** The input that reaches each index's writer: a corpus scenario, or the hand-built run of `checked-cache-run.ts`. */
