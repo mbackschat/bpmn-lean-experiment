@@ -10,15 +10,18 @@
  */
 import {
   compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, ItemRole, type Occurrence, type OccurrenceId,
-  occurrenceAnchor, occurrenceIdParts, type OpenItem, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeOf, scopeParent,
-  type State,
+  occurrenceAnchor, occurrenceIdParts, type OpenItem, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeEncloses, scopeOf,
+  scopeParent, type State,
 } from "../state.js";
 import { rangeKeys, rangeValues } from "./range.js";
 
-/** Whether the key `inner` lies strictly below the key `outer`: `outer` is a proper tail of it. */
+/**
+ * Whether the key `inner` lies strictly below the key `outer`: `outer` is a proper tail of it. A key's text ends with its
+ * parent's and each segment adds text, so that holds exactly when `inner`'s text is the longer and `outer`'s ends it at a
+ * segment boundary (`scopeEncloses`): one pass over `inner`'s text, as Lean compares only the tail as long as `outer`.
+ */
 export function below(outer: ScopeOccurrenceId, inner: ScopeOccurrenceId): boolean {
-  for (let current = scopeParent(inner); current !== null; current = scopeParent(current)) if (current === outer) return true;
-  return false;
+  return inner.length > outer.length && scopeEncloses(outer, inner);
 }
 
 /**

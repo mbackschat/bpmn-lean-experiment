@@ -16,25 +16,35 @@ namespace Kernel.Laws.State
 
 open Kernel
 
+/-- `State.below` holds of the proper tails: the tail of `inner` as long as `outer` is `outer` exactly when `outer` is
+a tail of it (`List.suffix_iff_eq_drop`). `below_length` and `below_cons` read the definition through this. -/
+private theorem below_eq_true (outer inner : List ScopeSegment) :
+    State.below outer inner = true ↔ outer <:+ inner ∧ outer.length < inner.length := by
+  simp only [State.below, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.suffix_iff_eq_drop (l₁ := outer)]
+  exact ⟨fun ⟨lt, tail⟩ => ⟨tail.symm, lt⟩, fun ⟨tail, lt⟩ => ⟨lt, tail.symm⟩⟩
+
 /-- A key lies strictly below a proper tail of itself only. -/
-theorem below_length {outer : List ScopeSegment} :
-    ∀ {inner : List ScopeSegment}, State.below outer inner = true → outer.length < inner.length
-  | [], below => by simp [State.below] at below
-  | _ :: rest, below => by
-    simp only [State.below, Bool.or_eq_true, beq_iff_eq] at below
-    rcases below with rfl | deeper
-    · simp
-    · have := below_length deeper
-      simp; omega
+theorem below_length {outer inner : List ScopeSegment} (below : State.below outer inner = true) :
+    outer.length < inner.length :=
+  ((below_eq_true outer inner).mp below).2
 
 /-- A key lies strictly below its parent's key, and below whatever its parent's key lies below. -/
 theorem below_cons (outer rest : List ScopeSegment) (segment : ScopeSegment) :
     State.below outer (segment :: rest) = (rest == outer || State.below outer rest) := by
-  simp only [State.below]
+  rw [Bool.eq_iff_iff, Bool.or_eq_true, beq_iff_eq, below_eq_true, below_eq_true, List.suffix_cons_iff, List.length_cons]
+  constructor
+  · rintro ⟨rfl | tail, lt⟩
+    · simp at lt
+    · by_cases same : rest = outer
+      · exact .inl same
+      · exact .inr ⟨tail, Nat.lt_of_le_of_ne tail.length_le fun length => same (tail.eq_of_length length).symm⟩
+  · rintro (rfl | ⟨tail, lt⟩)
+    · exact ⟨.inr (List.suffix_refl _), by omega⟩
+    · exact ⟨.inr tail, by omega⟩
 
 /-- No key lies below another as the root's empty key. -/
 theorem below_nil (outer : List ScopeSegment) : State.below outer [] = false := by
-  simp only [State.below]
+  simp only [State.below, List.length_nil, Nat.not_lt_zero, decide_false, Bool.false_and]
 
 /-- `State.nestedKeys` is the key range below `scope` (`rangeKeys`); `Kernel.Laws.State.RangeScopes` reads it as the
 filter of the keys. -/

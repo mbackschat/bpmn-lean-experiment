@@ -20,10 +20,11 @@ namespace Kernel
 
 namespace State
 
-/-- Whether the key `inner` lies strictly below the key `outer`: `outer` is a proper tail of it. -/
-def below (outer : List ScopeSegment) : List ScopeSegment → Bool
-  | [] => false
-  | _ :: rest => rest == outer || below outer rest
+/-- Whether the key `inner` lies strictly below the key `outer`: `outer` is a proper tail of it. Only the tail of
+`inner` as long as `outer` can be `outer`, so one pass compares that tail alone; this runs once per key of every range
+walk below a scope occurrence (`nestedKeys`). -/
+def below (outer inner : List ScopeSegment) : Bool :=
+  outer.length < inner.length && inner.drop (inner.length - outer.length) == outer
 
 /-- The keys of the standing scope occurrences strictly below `scope`, in key order: one key range anchored at
 `scope`, since keys order outermost first (KD1). -/
