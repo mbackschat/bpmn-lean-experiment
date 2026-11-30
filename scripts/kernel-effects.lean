@@ -1,10 +1,11 @@
 import Lean
 
 /-!
-Guards 17, 18 and 19 of the [kernel architecture](../docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation),
-read from the built environment because who calls what, which state field a structure update writes and which field a
-pattern reads are only visible after elaboration. The dispatch guards see matches and miss effects: nine completers
-passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes rather than matches.
+Guards 17 and 18 of the [kernel architecture](../docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation),
+read from the built environment because who calls what and which state field a structure update writes are only
+visible after elaboration; guard 19, field liveness, is [its own scan](kernel-liveness.lean). The dispatch guards see
+matches and miss effects: nine completers passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes
+rather than matches.
 
 - One writer per effect (17): one writer per `Token` case, flow tokens emitted only by `Feature.Flow` and deferred begins
   stacked only by `Feature.MultiInstance`; variables are written only by `Feature.Data`; occurrences and activations are created and removed only by `Step` and `State`; the completion pipeline's hooks are
@@ -15,11 +16,9 @@ passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes rath
   ones features change), so a feature inherits each index's coherence and adds no coherence proof. A structure update of
   `State`, `FeatureSlots` or `Compensations` writes a field it does not re-project; replacing a field that holds one of
   those structures by anything but an update of it writes every field below.
-- Field liveness (19): every field of a structure in `Kernel.IL.Types` is read by a non-codec declaration or refused by
-  `Kernel.Admission`, which reads it. A matcher over a structure counts as reading all of its fields, because the
-  binder cap of guard 9 keeps such patterns exhaustive.
 - Fan-out (18): match sites per guarded type, codecs excluded, against `budgets` below; a new mechanism that needs
-  another site changes the seam, not the budget, and the budget moves only by owner decision.
+  another site changes the seam, not the budget, and the budget moves only by owner decision. A derived instance's
+  match is a site (the JUEL budgets count their derived `Repr`).
 - The spine (KD7 and DC20 of [the rewrite-2 proposal](../docs/REWRITE-2-PROPOSAL.md)): a `Spine` node is built only by
   `Spine.push`, so its cached depth and fingerprint are its path's by the laws of `push` alone; and the key-order
   contract: each comparator in `orderContracts` reads its key's fixed-size cached fields, in the listed order, before any
@@ -190,8 +189,9 @@ def matcherTypes (matcher : Name) (info : Match.MatcherInfo) : MetaM (List Name)
     discriminants.filterMapM fun discriminant => do
       pure (← whnf (← inferType discriminant)).getAppFn.constName?
 
-/-- Compiler-generated declarations (derived instances, recursors and their helpers, match helpers) are not readers: a derived `Repr`
-touches every field, so counting one would mark every field live. -/
+/-- Compiler-generated declarations (recursors and their helpers, match helpers), exempt from the spine, run-log and
+keyed-map rules. The names miss a derived instance's functions (`instReprX.repr`), which the
+[liveness scan](kernel-liveness.lean) tells by their declaration range. -/
 def isGenerated (env : Environment) (declaration : Name) : Bool :=
   declaration.isInternal || declaration.hasMacroScopes || isAuxRecursor env declaration ||
     isAuxRecursor env declaration.getPrefix ||
@@ -327,8 +327,7 @@ def allowedFor (config : Config) (module : Name) (writers : List Name) (primitiv
   config.moduleOf primitive == some module || writers.any (·.isPrefixOf module)
 
 /-- Every executable kernel declaration with a value, across imported and local constants. `Kernel.Laws` and
-`Kernel.Proofs` are not executable: a law's example state is no effect, and a law reading a field must not make a field
-the executable kernel never reads look live (guard 19). -/
+`Kernel.Proofs` are not executable: a law's example state is no effect. -/
 def kernelDeclarations (env : Environment) (config : Config) : Array (Name × Name × ConstantInfo) :=
   env.constants.fold (init := #[]) fun acc declaration info =>
     match config.moduleOf declaration with
@@ -357,8 +356,6 @@ def scan (config : Config) : MetaM Report := do
   let mut sawCaller : NameSet := {}
   let mut sawHookCaller : NameSet := {}
   let mut sawFieldWriter : NameSet := {}
-  let mut readFields : Std.HashSet (Name × Name) := {}
-  let mut matched : NameSet := {}
   let mut matcherCache : Std.HashMap Name (List Name) := {}
   let mut siteCounts : Std.HashMap Name Nat := {}
   let mut sawSpineBuilder := false
@@ -409,13 +406,7 @@ def scan (config : Config) : MetaM Report := do
           findings := findings.push
             s!"G17 {module} {declaration}: writes {field}, a summarized field, outside its owner, the State layer and Step"
         else findings := findings.push s!"G17 {module} {declaration}: writes {field} through a structure update"
-    let reader := !(`Kernel.IL.Codec).isPrefixOf module && !isGenerated env declaration &&
-      (info matches .defnInfo _ || info matches .opaqueInfo _) && !(← isInstance declaration)
     for used in uses.constants do
-      if reader then
-        if let some projection := env.getProjectionFnInfo? used then
-          if isStructure env projection.ctorName.getPrefix then
-            readFields := readFields.insert (projection.ctorName.getPrefix, used.componentsRev.head!)
       if let some matcherInfo := Match.Extension.getMatcherInfo? env used then
         let types ← match matcherCache.get? used with
           | some types => pure types
@@ -424,16 +415,8 @@ def scan (config : Config) : MetaM Report := do
             matcherCache := matcherCache.insert used types
             pure types
         for type in types.eraseDups do
-          if reader then matched := matched.insert type
           if config.budgets.any (·.1 == type) && !(`Kernel.IL.Codec).isPrefixOf module then
             siteCounts := siteCounts.insert type ((siteCounts.getD type 0) + 1)
-      if reader then
-        if let .str inductName suffix := used then
-          if ["casesOn", "rec", "recOn"].contains suffix then matched := matched.insert inductName
-    if reader then
-      for (owner, index) in uses.projections.toList do
-        let fields := getStructureFields env owner
-        if h : index < fields.size then readFields := readFields.insert (owner, fields[index])
   for rule in callRules do
     unless sawCaller.contains rule.primitive do
       findings := findings.push s!"G17: {rule.primitive} has no permitted caller, so its rule read nothing"
@@ -478,17 +461,6 @@ def scan (config : Config) : MetaM Report := do
         if config.moduleOf used == some module then pending := used :: pending
     unless contracted.any reached.contains do
       findings := findings.push s!"KD7 {module} {declaration}: an instance on the spine key {key} reaches no key-order contract"
-  let mut structures : Array Name := #[]
-  for (declaration, module, info) in declarations do
-    if (`Kernel.IL.Types).isPrefixOf module && isStructure env declaration && (info matches .inductInfo _) then
-      structures := structures.push declaration
-  if structures.isEmpty then
-    findings := findings.push "G19: read no structure in Kernel.IL.Types, so no field was checked"
-  for owner in structures do
-    unless matched.contains owner do
-      for field in getStructureFields env owner do
-        unless readFields.contains (owner, field) do
-          findings := findings.push s!"G19 {owner}.{field}: read by no non-codec declaration and refused by no admission"
   let mut sites : Array (Name × Nat) := #[]
   for (type, budget) in config.budgets do
     let count := siteCounts.getD type 0
@@ -648,18 +620,8 @@ end Feature.Work
 inductive Element where
   | task
   | gateway
-structure Used where
-  read : Nat
-  unread : Nat
-namespace IL.Types
-def consume (used : Used) : Nat := used.read
-end IL.Types
-namespace IL.Codec
-def codecOnly (used : Used) : Nat := used.unread
-end IL.Codec
 namespace Laws.State
 def lawWrite (state : State) : State := { state with batchTokens := [], occurrenceMap := [] }
-def lawRead (used : Used) : Nat := used.unread
 def lawLifecycle (state : State) : State := state.emit.beginOccurrence
 end Laws.State
 inductive QueuingMechanism where
@@ -716,7 +678,7 @@ end Kernel
 /-- Which fixture namespace is a module: the longest prefix among the fixture's stand-in modules. -/
 def fixtureModuleOf (declaration : Name) : Option Name :=
   let modules := [`Kernel.Step, `Kernel.Feature.Flow, `Kernel.Feature.Data, `Kernel.Feature.MultiInstance,
-    `Kernel.Feature.Work, `Kernel.IL.Codec, `Kernel.IL.Types, `Kernel.Hooks, `Kernel.State, `Kernel.Laws.State]
+    `Kernel.Feature.Work, `Kernel.IL.Types, `Kernel.Hooks, `Kernel.State, `Kernel.Laws.State]
   match modules.filter (·.isPrefixOf declaration) with
   | [] => if (`Kernel).isPrefixOf declaration then some `Kernel.IL.Types else none
   | head :: tail => some (tail.foldl (fun best module => if best.isPrefixOf module then module else best) head)
@@ -730,7 +692,6 @@ def expectedInFixture : List String := [
   "Kernel.Feature.Work.seededSlots: writes Kernel.Compensations.runMap, a summarized field, outside its owner",
   "calls pipeline hook Kernel.Hooks.outflow outside Step",
   "calls Kernel.InstanceName.textWith (a called instance's identifier is spelled only at commit",
-  "Kernel.Used.unread: read by no non-codec declaration",
   "2 match sites on Kernel.Element, above its budget of 1",
   "Kernel.Spine.seededNode: builds a Kernel.Spine.node outside Kernel.Spine.push",
   "KD7 Kernel.Spine.seededPathFirst: reads [Kernel.Spine.path, Kernel.Spine.depth, Kernel.Spine.fingerprint]",
@@ -777,7 +738,7 @@ def selfTest : IO UInt32 := do
     if (joined.splitOn (clean ++ ":")).length > 1 then
       IO.eprintln s!"self-test: {clean}, which keeps the spine, run-log and writer rules, was reported"
       failed := true
-  -- A law builds states and reads fields without being an executable effect or reader (`lawWrite`, `lawRead`).
+  -- A law builds states without being an executable effect (`lawWrite`, `lawLifecycle`).
   if (joined.splitOn "Kernel.Laws").length > 1 then
     IO.eprintln "self-test: a Laws declaration was scanned as executable"
     failed := true

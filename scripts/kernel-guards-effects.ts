@@ -1,6 +1,7 @@
 /**
  * TypeScript halves of one writer per effect (guard 17) and field liveness (guard 19) of
- * docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation; `scripts/kernel-effects.lean` is the Lean half.
+ * docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation; `scripts/kernel-effects.lean` and
+ * `scripts/kernel-liveness.lean` are the Lean halves.
  * Also the hook-defaults guard of KD7 (docs/REWRITE-2-PROPOSAL.md), in both languages.
  *
  * Dispatch guards see matches and miss effects: nine completers passed guards 1 and 2. So this scan reads who calls the

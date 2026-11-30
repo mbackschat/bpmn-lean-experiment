@@ -26,9 +26,11 @@ verify_lean_library() {
   ./scripts/lake.sh build Kernel kernelRun
   # Guards 1 and 2 of the kernel rewrite proposal read the built kernel's environment.
   ./scripts/lake.sh run scripts/kernel-dispatch.lean
-  # Guards 17, 18 and 19 read it too; the self-test first shows the scan rejects its seeded violations (guard 23).
+  # Guards 17, 18 and 19 read it too; each self-test first shows its scan rejects its seeded violations (guard 23).
   ./scripts/lake.sh run scripts/kernel-effects.lean --self-test
   ./scripts/lake.sh run scripts/kernel-effects.lean
+  ./scripts/lake.sh run scripts/kernel-liveness.lean --self-test
+  ./scripts/lake.sh run scripts/kernel-liveness.lean
   # DC29's field table against the state's structures, after its self-test.
   ./scripts/lake.sh run scripts/kernel-fields.lean --self-test
   ./scripts/lake.sh run scripts/kernel-fields.lean

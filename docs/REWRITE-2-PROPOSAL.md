@@ -786,7 +786,7 @@ Sixteen calibration probes (P01–P16, 11:10–17:08, about 9.7 agent hours of a
 This register lists every promise of the [kernel architecture](kernel/ARCHITECTURE-SPEC.md) and the architecture promises of [PROJECT-DESIGN](PROJECT-DESIGN.md) and the [platform proposal](BPM-PLATFORM-PROPOSAL.md). Each one names what enforces it in the rewrite-2 design.
 
 The root checked, on 2026-11-17 at `87d27def2`:
-- **The 24 guardrails:** each has an enforcing script, found by grepping its number across `scripts/`, plus the self-test of guard 23. The Lean side of guards 1, 2 and 17 is in `scripts/kernel-dispatch.lean` and `scripts/kernel-effects.lean`.
+- **The 24 guardrails:** each has an enforcing script, found by grepping its number across `scripts/`, plus the self-test of guard 23. The Lean side of guards 1, 2 and 17 is in `scripts/kernel-dispatch.lean` and `scripts/kernel-effects.lean`, and of guard 19 in `scripts/kernel-liveness.lean`.
 - **The "Missing" rows:** each was confirmed by a grep that found no enforcing artifact.
 
 | Promise | Source | Enforced by | State at `87d27def2` | In the design |
