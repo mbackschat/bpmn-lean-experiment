@@ -6,7 +6,7 @@
  */
 import { compareStrings, type ElementId, type Value, VariableEvent } from "../il/types.js";
 import {
-  calledRoot, compareScopeOccurrenceId, insertVariable, type ScopeOccurrenceId, scopeParent, ownVariables, type State, stands,
+  calledRoot, compareScopeOccurrenceId, insertVariable, type ScopeOccurrenceId, scopeParent, type State, stands,
   orderedErase, orderedHas, orderedInsert, orderedModify, ownVariableSet,
   scopeOf,
 } from "../state.js";
@@ -26,7 +26,7 @@ export function declaring(state: State, scope: ScopeOccurrenceId, element: Eleme
 
 /** Whether the own variables of `scope` bind `name`. */
 export function bindsOwn(state: State, scope: ScopeOccurrenceId, name: string): boolean {
-  return ownVariables(state, scope).some(([key]) => key === name);
+  return orderedHas(ownVariableSet(state, scope), name, compareStrings);
 }
 
 /** The innermost scope visible from `scope` that declares `name`, up to the root of its process instance. */
