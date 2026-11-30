@@ -162,13 +162,13 @@ theorem childrenOf_mem {s : State} {program : Program} {scope : ScopeOccurrenceI
 definition, the top level of the first process of that definition, else the children of its first entry's element. -/
 theorem childrenOf_cases {s : State} {program : Program} {scope : ScopeOccurrenceId} {child : Element}
     (member : child ∈ s.childrenOf program scope) :
-    (∃ entry, s.scopes.find? (·.id == scope) = some entry ∧ entry.calledInstance.isSome ∧
+    (∃ entry, s.scopeOf? scope = some entry ∧ entry.calledInstance.isSome ∧
       ∃ bound, s.slots.instances.find? (·.root == scope) = some bound ∧ ∃ definition, bound.definition = some definition ∧
         ∃ process, program.processes.find? (·.definition == definition) = some process ∧
           child ∈ program.processChildren process) ∨
-      (∀ entry, s.scopes.find? (·.id == scope) = some entry → entry.calledInstance.isSome →
+      (∀ entry, s.scopeOf? scope = some entry → entry.calledInstance.isSome →
         ∀ bound, s.slots.instances.find? (·.root == scope) = some bound → bound.definition = none) ∧
-      child ∈ program.children ((s.scopes.find? (·.id == scope)).bind (·.element)) := by
+      child ∈ program.children ((s.scopeOf? scope).bind (·.element)) := by
   rw [childrenOf_eq] at member
   split at member
   · rename_i _ definition called defined

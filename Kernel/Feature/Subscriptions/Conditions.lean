@@ -205,18 +205,18 @@ def inSubtree (state : State) (owner scope : ScopeOccurrenceId) : Bool :=
     | fuel + 1 =>
       if current == owner then true
       else if state.calledRoot current then false
-      else match (state.scopes.find? (·.id == current)).bind (·.parent) with
+      else match (state.scopeOf? current).bind (·.parent) with
         | some parent => go fuel parent
         | none => false
-  go (state.scopes.length + 1) scope
+  go (state.scopeMap.size + 1) scope
 
 /-- How deep an item's subscription sits: an Event Sub-Process start on its scope, any other item one level below. -/
 def depth (state : State) (item : OpenItem) : Nat :=
   let rec go (fuel : Nat) (current : ScopeOccurrenceId) (levels : Nat) : Nat :=
-    match fuel, (state.scopes.find? (·.id == current)).bind (·.parent) with
+    match fuel, (state.scopeOf? current).bind (·.parent) with
     | 0, _ | _, none => levels
     | fuel + 1, some parent => go fuel parent (levels + 1)
-  go state.scopes.length item.scope (if item.passive then 0 else 1)
+  go state.scopeMap.size item.scope (if item.passive then 0 else 1)
 
 /-- `Hooks.written`: offer each write, in order, to the open Conditional items in the subtree of the scope that owns
 the variable whose filters it passes, outermost first and then in opening order, CIB's top-down walk

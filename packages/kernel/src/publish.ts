@@ -22,6 +22,7 @@ import {
   type ScopeOccurrenceId,
   type State, ownVariables,
   issueNumber,
+  scopeOf,
 } from "./state.js";
 
 export function statusName(status: InstanceStatus): string {
@@ -138,7 +139,7 @@ function sameIdentity(a: PublishedScope, b: PublishedScope): boolean {
 }
 
 function ownedByBody(state: State, scope: ScopeOccurrenceId): boolean {
-  const owner = state.scopes.find((candidate) => candidate.id === scope)?.occurrence ?? null;
+  const owner = scopeOf(state, scope)?.occurrence ?? null;
   return owner !== null && occurrenceOf(state, owner)?.role === ActivationRole.MultiInstanceBody;
 }
 

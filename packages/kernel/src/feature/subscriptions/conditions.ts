@@ -43,6 +43,7 @@ import {
   type State,
   type WriteEvent,
   itemKeyText, itemsInOrder, sameItemKey, type OccurrenceId,
+  scopeOf,
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
@@ -341,7 +342,7 @@ function inSubtree(state: State, owner: ScopeOccurrenceId, scope: ScopeOccurrenc
     if (current === owner) return true;
     if (calledRoot(state, current)) return false;
     const at: ScopeOccurrenceId = current;
-    current = scopeOccurrenceParent(state.scopes.find((entry) => entry.id === at));
+    current = scopeOccurrenceParent(scopeOf(state, at));
   }
   return false;
 }
@@ -352,7 +353,7 @@ function depth(state: State, item: OpenItem): number {
   let current: ScopeOccurrenceId = item.scope;
   for (let fuel = state.scopes.length; fuel > 0; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
-    const parent = scopeOccurrenceParent(state.scopes.find((entry) => entry.id === at));
+    const parent = scopeOccurrenceParent(scopeOf(state, at));
     if (parent === null) break;
     current = parent;
     levels += 1;

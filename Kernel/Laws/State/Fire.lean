@@ -123,12 +123,12 @@ theorem Fired.transport {s t : State} {item : OpenItem} (fired : Fired program s
       exact .inr (.inr (.inr (.inr ⟨raised, origin, raises raised origin queued, host⟩)))
 
 /-- A change that only drops open items and occurrences keeps what a fired item leaves. -/
-theorem Fired.shrink {s t : State} {item : OpenItem} (fired : Fired program s item) (scopes : t.scopes = s.scopes)
+theorem Fired.shrink {s t : State} {item : OpenItem} (fired : Fired program s item) (scopes : t.scopeMap = s.scopeMap)
     (named : t.instanceId = s.instanceId) (signals : allSignals t = allSignals s)
     (tokens : allQueuedTokens t = allQueuedTokens s)
     (issued : OccurrenceGrows s t) (slots : t.slots = s.slots) (items : ∀ other ∈ itemList t.openItems, other ∈ itemList s.openItems)
     (occurrences : ∀ found ∈ t.occurrences, found ∈ s.occurrences) : Fired program t item :=
-  fired.transport issued scopes (instanceOf_congr scopes named)
+  fired.transport issued (scopes_congr scopes) (instanceOf_congr scopes named)
     (fun found inside => .inl (occurrences found inside)) (fun other inside => .inl (items other inside))
     (fun _ queued => by simpa [Queued, signals, tokens] using queued) (fun _ _ _ queued => signals ▸ queued)
     (.same slots) (fun _ _ _ _ _ _ queued => signals ▸ queued) fun _ _ queued => signals ▸ queued
@@ -140,11 +140,11 @@ theorem withdrawOccurrence_fired {s : State} (formed : WellFormed program s) {it
   have kept := withdrawAll_kept (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id))
     ((s.closeOwnItems id).disarm id)
   rw [← withdrawOccurrence_eq] at withdrawn fewer same kept
-  have scopes : (s.withdrawOccurrence id).scopes = s.scopes := by
-    rw [kept.scopes, disarm_eq, closeOwnItems_eq]; try rfl
+  have scopes : (s.withdrawOccurrence id).scopeMap = s.scopeMap := by
+    rw [kept.scopeMap, disarm_eq, closeOwnItems_eq]; try rfl
   refine ⟨withdrawn, fired.shrink scopes (by rw [kept.instanceId, disarm_eq, closeOwnItems_eq]; try rfl)
     (by rw [kept.allSignals, disarm_eq, closeOwnItems_eq]; try rfl) (by rw [kept.allQueuedTokens, disarm_eq, closeOwnItems_eq]; try rfl)
-    (.of_same (congrArg (List.map ScopeOccurrence.id) scopes) (by rw [kept.scopeOrdinals, disarm_eq, closeOwnItems_eq]; try rfl)
+    (.of_same (congrArg (List.map ScopeOccurrence.id) (scopes_congr scopes)) (by rw [kept.scopeOrdinals, disarm_eq, closeOwnItems_eq]; try rfl)
       (by rw [kept.occurrenceOrdinals, disarm_eq, closeOwnItems_eq]; try rfl) (.of_eq (by rw [kept.issued, disarm_eq, closeOwnItems_eq]; try rfl)))
     (by rw [kept.slots, disarm_eq, closeOwnItems_eq]; try rfl) (fun other inside => ?_) fun found inside => ?_⟩
   · have := fewer.items inside

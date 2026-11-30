@@ -17,6 +17,8 @@ import {
   compareScopeSlot, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
   ActivationRole, IterationTag, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, treeMapGetD, treeMapInsert,
+  stands,
+  occurrenceOf,
 } from "../state.js";
 import { instanceCallDepth } from "../state/call-depth.js";
 import { renameId, type Rename, renameScope, renameState } from "../state/rename.js";
@@ -319,14 +321,14 @@ function advanceSlot(rename: Rename, renamed: State, live: ReadonlySet<string>, 
     case ClaimSlotTag.Scope:
     case ClaimSlotTag.Occurrence: {
       const slot = { ...claim.slot, parent: renameScope(rename, claim.slot.parent) };
-      if (!renamed.scopes.some((scope) => scope.id === slot.parent)) return state;
+      if (!stands(renamed, slot.parent)) return state;
       return claim.tag === ClaimSlotTag.Scope
         ? { ...state, scopeOrdinals: raiseCounter(state.scopeOrdinals, slot, ordinal, compareScopeSlot) }
         : { ...state, occurrenceOrdinals: raiseCounter(state.occurrenceOrdinals, slot, ordinal, compareScopeSlot) };
     }
     case ClaimSlotTag.Item: {
       const occurrence = renameId(rename, claim.occurrence);
-      return renamed.occurrences.some((entry) => entry.id === occurrence)
+      return occurrenceOf(renamed, occurrence) !== null
         ? { ...state, itemOrdinals: raiseCounter(state.itemOrdinals, occurrence, ordinal, compareOccurrenceId) } : state;
     }
     case ClaimSlotTag.Position:

@@ -30,10 +30,10 @@ def declared (state : State) (scope : ScopeOccurrenceId) : List String :=
       if current == top then []
       else
         let own := (state.ownVariables current).map (·.1)
-        match (state.scopes.find? (·.id == current)).bind (·.parent) with
+        match (state.scopeOf? current).bind (·.parent) with
         | some parent => own ++ go fuel parent
         | none => own
-  go state.scopes.length scope
+  go state.scopeMap.size scope
 
 /-- Check a submission to the User Task whose item runs in `scope` against `NSD-TASK-01` with the byte limit
 `limit`. -/

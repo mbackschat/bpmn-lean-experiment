@@ -96,13 +96,14 @@ theorem inside_congr {s t : State} (scopes : t.scopes = s.scopes) (scope : Scope
   simp only [State.inside, scopes]
 
 /-- `State.subtree` reads only the scope occurrences. -/
-theorem subtree_congr {s t : State} (scopes : t.scopes = s.scopes) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) :
+theorem subtree_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) :
     t.subtree le scope = s.subtree le scope := by
   have ranks : ∀ outer inner, t.ranks outer inner = s.ranks outer inner := by
     intro outer inner
     induction inner with
     | nil => simp [State.ranks]
-    | cons segment rest ih => simp [State.ranks, ih, scopes]
-  simp [State.subtree, ranks, scopes]
+    | cons segment rest ih => simp [State.ranks, ih, State.scopeOf?, scopes]
+  have list : t.scopes = s.scopes := by simp only [State.scopes, scopes]
+  simp [State.subtree, ranks, list]
 
 end Kernel.Laws.State

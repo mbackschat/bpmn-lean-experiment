@@ -33,12 +33,13 @@ def InstanceRoot (s : State) (scope root : ScopeOccurrenceId) : Prop :=
 /-! ## Congruence -/
 
 /-- What a scope occurrence sees reads only the scope occurrences and the variable sets. -/
-theorem visible_congr {s t : State} (scopes : t.scopes = s.scopes) (variables : t.variables = s.variables)
+theorem visible_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (variables : t.variables = s.variables)
     (program : Program) (scope : ScopeOccurrenceId) : t.visible program scope = s.visible program scope := by
+  have found : t.scopeOf? = s.scopeOf? := by funext id; simp only [State.scopeOf?, scopes]
   have shows : t.shows program = s.shows program := by
-    funext id name; simp only [shows_eq, scopes]
+    funext id name; simp only [shows_eq, found]
   have called : t.calledRoot = s.calledRoot := by
-    funext id; simp only [calledRoot_eq, scopes]
+    funext id; simp only [calledRoot_eq, found]
   obtain ⟨later, laterStart, laterSteps⟩ := visible_go t program
   obtain ⟨laterZero, laterNone, laterStep⟩ := laterSteps
   obtain ⟨earlier, earlierStart, earlierSteps⟩ := visible_go s program
@@ -51,14 +52,14 @@ theorem visible_congr {s t : State} (scopes : t.scopes = s.scopes) (variables : 
       intro current
       cases current with
       | none => rw [laterNone, earlierNone]
-      | some id => rw [laterStep, earlierStep]; simp only [ownVariables_eq]; rw [shows, called, scopes, variables, ih]
+      | some id => rw [laterStep, earlierStep]; simp only [ownVariables_eq]; rw [shows, called, found, variables, ih]
   rw [laterStart, earlierStart, go]
 
 /-! ## What a search finds stands -/
 
 private theorem find?_stands {state : State} {current : ScopeOccurrenceId} {entry : ScopeOccurrence}
-    (found : state.scopes.find? (·.id == current) = some entry) : ∃ scope ∈ state.scopes, scope.id = current :=
-  ⟨entry, List.mem_of_find?_eq_some found, by simpa using List.find?_some found⟩
+    (found : state.scopeOf? current = some entry) : ∃ scope ∈ state.scopes, scope.id = current :=
+  ⟨entry, (scopeOf?_some found).1, (scopeOf?_some found).2⟩
 
 /-- The declaring occurrence `State.declaring?` finds stands. -/
 theorem declaring?_stands {state : State} {scope found : ScopeOccurrenceId} {element : ElementId}
@@ -70,7 +71,7 @@ theorem declaring?_stands {state : State} {scope found : ScopeOccurrenceId} {ele
   | zero => simp [zero] at ran
   | succ fuel ih =>
     rw [step] at ran
-    cases search : state.scopes.find? (·.id == scope) with
+    cases search : state.scopeOf? scope with
     | none => simp [search] at ran
     | some entry =>
       simp only [search, Option.bind_some] at ran
@@ -115,10 +116,10 @@ theorem instanceRoot_stands (state : State) (scope : ScopeOccurrenceId) :
     · rename_i called
       right
       rw [calledRoot_eq] at called
-      cases search : state.scopes.find? (·.id == scope) with
+      cases search : state.scopeOf? scope with
       | none => simp [search] at called
       | some entry => exact find?_stands search
-    · cases (state.scopes.find? (·.id == scope)).bind (·.parent) with
+    · cases (state.scopeOf? scope).bind (·.parent) with
       | none => exact .inl rfl
       | some parent => exact ih parent
 
@@ -133,40 +134,36 @@ section Tree
 variable {program : Program} {s : State}
 
 /-- With distinct scope identifiers, a search by a scope occurrence's identifier finds its own record. -/
-theorem find?_record (distinct : (scopeIds s).Nodup) {entry : ScopeOccurrence} (member : entry ∈ s.scopes) :
-    s.scopes.find? (·.id == entry.id) = some entry := by
-  cases search : s.scopes.find? (·.id == entry.id) with
-  | none => exact absurd (List.find?_eq_none.mp search entry member) (by simp)
-  | some found =>
-    exact congrArg some (nodup_map_eq (f := ScopeOccurrence.id) distinct (List.mem_of_find?_eq_some search) member
-      (by simpa using List.find?_some search))
+theorem find?_record (keyed : ScopesKeyed s.scopeMap) {entry : ScopeOccurrence} (member : entry ∈ s.scopes) :
+    s.scopeOf? entry.id = some entry :=
+  scopeOf?_of_mem keyed member
 
 /-- The parent a search reads is the record's own. -/
-theorem parent_found (distinct : (scopeIds s).Nodup) {entry : ScopeOccurrence} (member : entry ∈ s.scopes) :
-    (s.scopes.find? (·.id == entry.id)).bind (·.parent) = entry.parent := by
-  rw [find?_record distinct member]; rfl
+theorem parent_found (keyed : ScopesKeyed s.scopeMap) {entry : ScopeOccurrence} (member : entry ∈ s.scopes) :
+    (s.scopeOf? entry.id).bind (·.parent) = entry.parent := by
+  rw [find?_record keyed member]; rfl
 
 /-- `State.calledRoot` decides `CalledRoot` when scope identifiers are distinct. -/
-theorem calledRoot_iff (distinct : (scopeIds s).Nodup) (scope : ScopeOccurrenceId) :
+theorem calledRoot_iff (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
     s.calledRoot scope = true ↔ CalledRoot s scope := by
   rw [calledRoot_eq]
   constructor
   · intro called
-    cases search : s.scopes.find? (·.id == scope) with
+    cases search : s.scopeOf? scope with
     | none => simp [search] at called
     | some entry =>
       simp only [search, Option.bind_some] at called
-      exact ⟨entry, List.mem_of_find?_eq_some search, by simpa using List.find?_some search, called⟩
+      exact ⟨entry, (scopeOf?_some search).1, (scopeOf?_some search).2, called⟩
   · rintro ⟨entry, member, rfl, called⟩
-    rw [find?_record distinct member]; exact called
+    rw [find?_record keyed member]; exact called
 
 /-- The parent a search reads lies above the scope occurrence searched from. -/
 theorem within_parent {current parent : ScopeOccurrenceId}
-    (link : (s.scopes.find? (·.id == current)).bind (·.parent) = some parent) : Within s current parent := by
+    (link : (s.scopeOf? current).bind (·.parent) = some parent) : Within s current parent := by
   obtain ⟨entry, search, linked⟩ := Option.bind_eq_some_iff.mp link
-  have named : entry.id = current := by simpa using List.find?_some search
+  have named : entry.id = current := (scopeOf?_some search).2
   rw [← named]
-  exact .parent entry parent parent (List.mem_of_find?_eq_some search) linked (.refl _)
+  exact .parent entry parent parent ((scopeOf?_some search).1) linked (.refl _)
 
 /-- A scope occurrence within another and distinct from it is a record whose parent lies within the other. -/
 theorem Within.step {inner outer : ScopeOccurrenceId} (within : Within s inner outer) (other : inner ≠ outer) :
@@ -279,24 +276,24 @@ theorem instanceRoot_spec (formed : WellFormed program s) {scope : ScopeOccurren
     rw [step]
     by_cases called : s.calledRoot current = true
     · simp only [called, ↓reduceIte]
-      exact ⟨down, .inl ((calledRoot_iff formed.distinct.scopes current).mp called), fun nearer inner outer isCalled =>
+      exact ⟨down, .inl ((calledRoot_iff formed.distinct.scopesKeyed current).mp called), fun nearer inner outer isCalled =>
         Classical.byContradiction fun other => below nearer inner outer other isCalled⟩
     · simp only [Bool.not_eq_true] at called
       simp only [called, Bool.false_eq_true, ↓reduceIte]
       cases depth with
       | root =>
         obtain ⟨entry, member, named⟩ := List.mem_map.mp formed.rooted.1
-        have parentless : (s.scopes.find? (·.id == State.root)).bind (·.parent) = none := by
-          rw [← named, parent_found formed.distinct.scopes member, (formed.rooted.2.1 entry member).mpr named]
+        have parentless : (s.scopeOf? State.root).bind (·.parent) = none := by
+          rw [← named, parent_found formed.distinct.scopesKeyed member, (formed.rooted.2.1 entry member).mpr named]
         rw [parentless]
         exact ⟨down, .inr rfl, fun nearer inner outer isCalled =>
           Classical.byContradiction fun other => below nearer inner outer other isCalled⟩
       | child child parent m member link parentDepth =>
-        rw [parent_found formed.distinct.scopes member, link]
+        rw [parent_found formed.distinct.scopesKeyed member, link]
         refine ih parent m parentDepth (by omega) (down.trans (.parent child parent parent member link (.refl _)))
           fun nearer inner outer other isCalled => ?_
         by_cases same : nearer = child.id
-        · subst same; simp [(calledRoot_iff formed.distinct.scopes _).mpr isCalled] at called
+        · subst same; simp [(calledRoot_iff formed.distinct.scopesKeyed _).mpr isCalled] at called
         · rcases Within.comparable formed.distinct.scopes inner down with up | up
           · exact below nearer inner up same isCalled
           · have := Within.through formed.distinct.scopes member link up (Ne.symm same)
@@ -320,7 +317,7 @@ private def Searches (s : State) (found : ScopeOccurrenceId → Bool)
     (go : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId) : Prop :=
   (∀ current, go 0 current = none) ∧ ∀ fuel current, go (fuel + 1) current =
     if found current then some current else if s.calledRoot current then none
-    else ((s.scopes.find? (·.id == current)).bind (·.parent)).bind (go fuel)
+    else ((s.scopeOf? current).bind (·.parent)).bind (go fuel)
 
 private theorem search_sound (formed : WellFormed program s) {found : ScopeOccurrenceId → Bool}
     {go : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId} (steps : Searches s found go) :
@@ -344,7 +341,7 @@ private theorem search_sound (formed : WellFormed program s) {found : ScopeOccur
       · simp only [here, called, Bool.false_eq_true, ↓reduceIte] at ran; cases ran
       · simp only [Bool.not_eq_true] at called
         simp only [here, called, Bool.false_eq_true, ↓reduceIte] at ran
-        cases link : (s.scopes.find? (·.id == scope)).bind (·.parent) with
+        cases link : (s.scopeOf? scope).bind (·.parent) with
         | none => rw [link] at ran; cases ran
         | some parent =>
           rw [link, Option.bind_some] at ran
@@ -353,9 +350,9 @@ private theorem search_sound (formed : WellFormed program s) {found : ScopeOccur
           by_cases same : nearer = scope
           · subst same; exact ⟨here, called⟩
           · obtain ⟨entry, search, linked⟩ := Option.bind_eq_some_iff.mp link
-            have named : entry.id = scope := by simpa using List.find?_some search
+            have named : entry.id = scope := (scopeOf?_some search).2
             subst named
-            exact between nearer (Within.through formed.distinct.scopes (List.mem_of_find?_eq_some search) linked down
+            exact between nearer (Within.through formed.distinct.scopes ((scopeOf?_some search).1) linked down
               (Ne.symm same)) above other
 
 private theorem search_complete (formed : WellFormed program s) {found : ScopeOccurrenceId → Bool}
@@ -377,7 +374,7 @@ private theorem search_complete (formed : WellFormed program s) {found : ScopeOc
     · subst same; simp [hit]
     · obtain ⟨skip, opened⟩ := between child.id (.refl _) (.parent child parent outer member link above) same
       simp only [skip, opened, Bool.false_eq_true, ↓reduceIte]
-      rw [parent_found formed.distinct.scopes member, link, Option.bind_some]
+      rw [parent_found formed.distinct.scopesKeyed member, link, Option.bind_some]
       obtain ⟨m, rfl, parentDepth⟩ := Depth.parent formed member link depth
       exact ih hit (fun nearer down up other =>
         between nearer ((Within.parent child parent parent member link (.refl _)).trans down) up other)
@@ -401,7 +398,7 @@ private theorem search_spec (formed : WellFormed program s) {found : ScopeOccurr
       · rw [same]; exact .refl _
       · have opened := (between root inInstance.1 up same).2
         rcases inInstance.2.1 with called | isRoot
-        · simp [(calledRoot_iff formed.distinct.scopes root).mpr called] at opened
+        · simp [(calledRoot_iff formed.distinct.scopesKeyed root).mpr called] at opened
         · subst isRoot; exact absurd (root_within formed up) same
   · rintro ⟨within, inside, hit, nearest⟩
     have present := (within.trans inside).present (inInstance.present formed)
@@ -410,7 +407,7 @@ private theorem search_spec (formed : WellFormed program s) {found : ScopeOccurr
     refine ⟨Bool.eq_false_iff.mpr fun selected => other (nearest nearer down up selected), ?_⟩
     rw [Bool.eq_false_iff]
     intro called
-    have same := inInstance.2.2 nearer down (up.trans inside) ((calledRoot_iff formed.distinct.scopes nearer).mp called)
+    have same := inInstance.2.2 nearer down (up.trans inside) ((calledRoot_iff formed.distinct.scopesKeyed nearer).mp called)
     subst same
     obtain ⟨entry, member, named, _⟩ := up.step other
     exact other (Within.antisymm formed (named ▸ List.mem_map.mpr ⟨entry, member, rfl⟩) up inside)
@@ -443,18 +440,18 @@ theorem declaring?_spec (formed : WellFormed program s) {scope root : ScopeOccur
       ∀ nearer, Within s scope nearer → Within s nearer target →
         (∃ entry ∈ s.scopes, entry.id = nearer ∧ entry.element = some element) → nearer = target := by
   obtain ⟨go, start, zero, step⟩ := declaring?_go s element
-  have occurs : ∀ current, (((s.scopes.find? (·.id == current)).bind (·.element)) == some element) = true ↔
+  have occurs : ∀ current, (((s.scopeOf? current).bind (·.element)) == some element) = true ↔
       ∃ entry ∈ s.scopes, entry.id = current ∧ entry.element = some element := by
     intro current
     constructor
     · intro occurring
-      cases search : s.scopes.find? (·.id == current) with
+      cases search : s.scopeOf? current with
       | none => simp [search] at occurring
       | some entry =>
         simp only [search, Option.bind_some, beq_iff_eq] at occurring
-        exact ⟨entry, List.mem_of_find?_eq_some search, by simpa using List.find?_some search, occurring⟩
+        exact ⟨entry, (scopeOf?_some search).1, (scopeOf?_some search).2, occurring⟩
     · rintro ⟨entry, member, rfl, occurring⟩
-      rw [find?_record formed.distinct.scopes member]
+      rw [find?_record formed.distinct.scopesKeyed member]
       simp [occurring]
   rw [start, search_spec formed ⟨zero, step⟩ inInstance target, occurs]
   simp only [occurs]
@@ -469,15 +466,15 @@ theorem visible_spec (formed : WellFormed program s) {scope root : ScopeOccurren
   obtain ⟨go, start, ⟨zero, ended, step⟩⟩ := visible_go s reading
   have absent : ∀ fuel, go fuel none = [] := fun fuel => by cases fuel <;> simp [zero, ended]
   have onward : ∀ current, Within s current root → s.calledRoot current = false → ∀ parent,
-      (s.scopes.find? (·.id == current)).bind (·.parent) = some parent → Within s parent root := by
+      (s.scopeOf? current).bind (·.parent) = some parent → Within s parent root := by
     intro current within opened parent link
     obtain ⟨entry, search, linked⟩ := Option.bind_eq_some_iff.mp link
-    have named : entry.id = current := by simpa using List.find?_some search
+    have named : entry.id = current := (scopeOf?_some search).2
     subst named
-    have member := List.mem_of_find?_eq_some search
+    have member := (scopeOf?_some search).1
     refine Within.through formed.distinct.scopes member linked within fun same => ?_
     rcases inInstance.2.1 with called | isRoot
-    · rw [same, (calledRoot_iff formed.distinct.scopes root).mpr called] at opened; cases opened
+    · rw [same, (calledRoot_iff formed.distinct.scopesKeyed root).mpr called] at opened; cases opened
     · simp [(formed.rooted.2.1 entry member).mpr (same.trans isRoot)] at linked
   rw [start] at seen
   suffices walk : ∀ fuel current, Within s scope current → Within s current root → binding ∈ go fuel (some current) →
@@ -501,7 +498,7 @@ theorem visible_spec (formed : WellFormed program s) {scope root : ScopeOccurren
       · simp [called] at further
       · simp only [Bool.not_eq_true] at called
         simp only [called, Bool.false_eq_true, ↓reduceIte] at further
-        cases link : (s.scopes.find? (·.id == current)).bind (·.parent) with
+        cases link : (s.scopeOf? current).bind (·.parent) with
         | none => rw [link, absent] at further; cases further
         | some parent =>
           rw [link] at further
@@ -521,7 +518,7 @@ theorem visible_enterScope (formed : WellFormed program s) {scope : ScopeOccurre
     rw [← entered, enterScope_eq]
   have keyedT : ScopesKeyed t.scopeMap := by
     rw [scopes]; exact scopesKeyed_insert_at formed.distinct.scopesKeyed rfl
-  have record : ∀ entry ∈ s.scopes, t.scopes.find? (·.id == entry.id) = s.scopes.find? (·.id == entry.id) := by
+  have record : ∀ entry ∈ s.scopes, t.scopeOf? entry.id = s.scopeOf? entry.id := by
     intro entry member
     have apart : entry.id ≠ parent.child element (.fresh s.issuing s.issueNext) := fun same =>
       entered_unissued parent element formed.issuer.next (same ▸ formed.issued.scopes entry member)
@@ -529,8 +526,8 @@ theorem visible_enterScope (formed : WellFormed program s) {scope : ScopeOccurre
       rw [scopes_eq, scopes]
       exact (mem_scopeList_insert_at formed.distinct.scopesKeyed (k := parent.child element (.fresh s.issuing s.issueNext))
         rfl).mpr (.inr ⟨(scopes_eq s) ▸ member, apart⟩)
-    rw [find?_record (by rw [scopeIds, scopes_eq]; exact scopeList_nodup keyedT) kept,
-      find?_record formed.distinct.scopes member]
+    rw [find?_record keyedT kept,
+      find?_record formed.distinct.scopesKeyed member]
   have frame : ∀ entry ∈ s.scopes, t.ownVariables entry.id = s.ownVariables entry.id := by
     intro entry member
     have apart : parent.child element (.fresh s.issuing s.issueNext) ≠ entry.id := fun same =>
@@ -555,7 +552,7 @@ theorem visible_enterScope (formed : WellFormed program s) {scope : ScopeOccurre
       rw [laterStep, earlierStep, ← named, calledRoot_eq, calledRoot_eq, record entry member, frame entry member]
       have shows : t.shows reading entry.id = s.shows reading entry.id := by
         funext name; rw [shows_eq, shows_eq, record entry member]
-      rw [shows, find?_record formed.distinct.scopes member]
+      rw [shows, find?_record formed.distinct.scopesKeyed member]
       simp [parentless, laterAbsent, earlierAbsent]
     | child child parent m member link _ ih =>
       intro first second lt lt'
@@ -564,7 +561,7 @@ theorem visible_enterScope (formed : WellFormed program s) {scope : ScopeOccurre
       rw [laterStep, earlierStep, calledRoot_eq, calledRoot_eq, record child member, frame child member]
       have shows : t.shows reading child.id = s.shows reading child.id := by
         funext name; rw [shows_eq, shows_eq, record child member]
-      rw [shows, find?_record formed.distinct.scopes member]
+      rw [shows, find?_record formed.distinct.scopesKeyed member]
       simp only [Option.bind_some, link, ih first second (by omega) (by omega)]
   obtain ⟨n, depth, lt⟩ := depth_of formed present
   rw [laterStart, earlierStart]

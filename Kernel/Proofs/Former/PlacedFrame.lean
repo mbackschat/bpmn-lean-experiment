@@ -45,16 +45,17 @@ theorem occurAt_placed (lane : PlacedLane program s) {element : ElementId} {x : 
 /-- A placed reservation stays placed in a state with the same scope occurrences and instance entries that issued no
 less. -/
 theorem OccurPlaced.same {t : State} {element : ElementId} {x : ScopeOccurrenceId} {leave : Leave}
-    (placed : OccurPlaced program s element x leave) (scopes : t.scopes = s.scopes)
+    (placed : OccurPlaced program s element x leave) (scopeMap : t.scopeMap = s.scopeMap)
     (instances : t.slots.instances = s.slots.instances) (ordinals : t.scopeOrdinals = s.scopeOrdinals)
     (table : Laws.State.TableGrows s t := by exact .of_eq rfl) :
     OccurPlaced program t element x leave :=
-  ⟨⟨fun stands => (placed.1.1 (scopeIds_congr scopes ▸ stands)).same scopes fun _ inside => instances ▸ inside,
+  have scopes := Laws.State.scopes_congr scopeMap
+  ⟨⟨fun stands => (placed.1.1 (scopeIds_congr scopes ▸ stands)).same scopeMap fun _ inside => instances ▸ inside,
     placed.1.2⟩, (Laws.State.ScopeGrows.of_same (scopeIds_congr scopes) ordinals table).issued placed.2⟩
 
 /-- A placed begin stays placed in a state with the same scope occurrences, instance entries and occurrences. -/
 theorem BeginPlaced.same {t : State} {request : BeginRequest} (placed : BeginPlaced program s request)
-    (scopes : t.scopes = s.scopes) (instances : t.slots.instances = s.slots.instances)
+    (scopes : t.scopeMap = s.scopeMap) (instances : t.slots.instances = s.slots.instances)
     (occurrences : t.occurrences = s.occurrences) : BeginPlaced program t request :=
   ⟨placed.element.same scopes fun _ inside => instances ▸ inside, fun o member named =>
     (placed.reserved o (occurrences ▸ member) named).same scopes fun _ inside => instances ▸ inside, placed.incoming⟩
@@ -62,7 +63,7 @@ theorem BeginPlaced.same {t : State} {request : BeginRequest} (placed : BeginPla
 /-- A change of the variable sets alone keeps the lane. -/
 theorem PlacedLane.sameBut {t : State} (lane : PlacedLane program s) (same : Laws.State.SameButVariables s t) :
     PlacedLane program t :=
-  lane.queue same.scopes (by rw [same.slots]) same.scopeOrdinals (.of_eq same.issued) (fun _ member => same.occurrences ▸ member)
+  lane.queue same.scopeMap (by rw [same.slots]) same.scopeOrdinals (.of_eq same.issued) (fun _ member => same.occurrences ▸ member)
     same.tokens same.slots fun _ member => .inl (same.signals ▸ member)
 
 /-- Flow tokens queued where a continuation says keep the lane (`Laws.Flow.LeavesFrom`). -/
@@ -104,11 +105,12 @@ theorem popped_placed (refs : ReferencesPlaced program) {element : ElementId} {s
   obtain ⟨leave, writes, rule, popped⟩ := popped
   obtain ⟨queue, _, held, rest₁⟩ := popped
   obtain ⟨found, same⟩ := rest₁
-  have scopes : s.scopes = queue.scopes := by rw [same]
+  have scopes : s.scopeMap = queue.scopeMap := by rw [same]
   have instances : s.slots.instances = queue.slots.instances := by rw [same]
   have queued : Signal.occur element scope leave writes rule ∈ (Laws.State.allSignals queue) :=
     Laws.State.mem_allSignals_of found
-  exact (((held.2 refs).occurs element scope leave (.inl ⟨writes, rule, queued⟩)).1 (scopeIds_congr scopes ▸ stands)).same
+  exact (((held.2 refs).occurs element scope leave (.inl ⟨writes, rule, queued⟩)).1
+    (scopeIds_congr (Laws.State.scopes_congr scopes) ▸ stands)).same
     scopes fun _ inside => instances ▸ inside
 
 /-- A reservation of an element placed where it reserves, in a standing scope occurrence, keeps the lane: its record
@@ -118,7 +120,7 @@ theorem PlacedLane.reserved (formed : WellFormed program s) (lane : PlacedLane p
     PlacedLane program (s.reserve element scope).1 := by
   have reserves := Laws.State.reserve_reserves s element scope
   have instances : (s.reserve element scope).1.slots.instances = s.slots.instances := by rw [reserves.slots]
-  refine lane.within formed reserves.scopes instances reserves.scopeOrdinals (reserves.table formed.issuer)
+  refine lane.within formed reserves.scopeMap instances reserves.scopeOrdinals (reserves.table formed.issuer)
     (fun o member => ?_) (fun _ member => .inl (reserves.signals ▸ member)) (fun _ member => .inl (reserves.tokens ▸ member))
     (fun _ member => .inl (reserves.slots ▸ member)) (fun _ member => .inl (reserves.slots ▸ member))
     (fun _ member => .inl (reserves.slots ▸ member)) (fun _ member => .inl (reserves.slots ▸ member))
@@ -127,7 +129,7 @@ theorem PlacedLane.reserved (formed : WellFormed program s) (lane : PlacedLane p
   subst new
   refine .inr ⟨?_, by rw [reserves.placed]; exact stands, fun _ _ named => ?_, .inr (.inr (reserves.fresh formed.issuer (by rw [reserves.placed]; exact stands)))⟩
   · rw [reserves.kind, reserves.placed]
-    exact placed.same reserves.scopes fun _ inside => instances ▸ inside
+    exact placed.same reserves.scopeMap fun _ inside => instances ▸ inside
   · rw [Laws.State.reserve_incoming] at named
     cases named
 
@@ -316,7 +318,8 @@ theorem PlacedLane.stored (refs : ReferencesPlaced program) (formed : WellFormed
     · exact Resume.noConfusion same
     · obtain ⟨queued, scopes, instances⟩ := rest
       obtain ⟨⟨there, listed⟩, below⟩ := occurAt_placed (holds.2 refs) (.inr (.inl queued))
-      exact ⟨⟨fun stands => move ((there (scopeIds_congr scopes.symm ▸ stands)).same scopes.symm
+      exact ⟨⟨fun stands => move ((there (scopeIds_congr scopes.symm ▸ stands)).same
+        (Laws.State.scopeMap_of_scopes formed.distinct.scopesKeyed holds.1.distinct.scopesKeyed scopes.symm)
         fun _ inside => instances ▸ inside), listed⟩, issued.issued below⟩
   · rcases resumes _ resumed with ⟨held, kept, same⟩ | ⟨_, same⟩ | ⟨queue, holds, -, rest⟩
     · exact lane.resumes held kept _ _ same
@@ -340,7 +343,7 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
       have member : Token.flow flow request.scope ∈ (Laws.State.allQueuedTokens queue) :=
         Laws.State.mem_allQueuedTokens_of found
       have placed := (held.2 refs).tokens flow request.scope request.element member ends
-      have scopes : s.scopes = queue.scopes := by rw [same, Laws.State.takeToken_eq]
+      have scopes : s.scopeMap = queue.scopeMap := by rw [same, Laws.State.takeToken_eq]
       have instances : s.slots.instances = queue.slots.instances := by rw [same, Laws.State.takeToken_eq]
       refine ⟨placed.same scopes fun _ inside => instances ▸ inside, unreserved, fun _ _ named ends' => ?_⟩
       rw [arrived] at named
@@ -353,7 +356,7 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
       rw [root, instanceRoot_root formed] at rooted
       rw [← named, refs.rootChildren element member]
       exact ((lane.rootDefinition entry inside).mp rooted).symm
-  · have taken : Laws.State.Queued queue request ∧ s.scopes = queue.scopes ∧ s.slots.instances = queue.slots.instances ∧
+  · have taken : Laws.State.Queued queue request ∧ s.scopeMap = queue.scopeMap ∧ s.slots.instances = queue.slots.instances ∧
         s.occurrences = queue.occurrences := by
       rcases dequeued.queued with ⟨_, found, same⟩ | ⟨_, found, same⟩
       · subst same
@@ -362,7 +365,8 @@ theorem beginOrigin_placed (refs : ReferencesPlaced program) (formed : WellForme
         subst same
         exact ⟨.inr (Laws.State.mem_allQueuedTokens_of found), rfl, rfl, rfl⟩
     obtain ⟨queued, scopes, instances, occurrences⟩ := taken
-    exact ((held.2 refs).begins request queued (scopeIds_congr scopes ▸ stands)).same scopes instances occurrences
+    exact ((held.2 refs).begins request queued (scopeIds_congr (Laws.State.scopes_congr scopes) ▸ stands)).same scopes
+      instances occurrences
 
 /-- A begin of an admitted request, from where `Laws.Step.BeginOrigin` says, keeps the lane: the begun record is placed
 where it begins, arrives by a flow of its element's process, and takes a reservation's identity nothing claims or the
@@ -380,7 +384,7 @@ theorem PlacedLane.begun (refs : ReferencesPlaced program) (formed : WellFormed 
     rw [begins.slots]
   have move : ∀ {element}, PlacedIn program s element request.scope →
       PlacedIn program (s.beginOccurrence request role sourceType).1 element request.scope :=
-    fun placed => placed.same begins.scopes fun _ inside => instances ▸ inside
+    fun placed => placed.same begins.scopeMap fun _ inside => instances ▸ inside
   have fits : OccurrenceFits program s (s.beginOccurrence request role sourceType).1
       (s.beginOccurrence request role sourceType).2 := by
     rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, reservation⟩ | issued
@@ -400,7 +404,7 @@ theorem PlacedLane.begun (refs : ReferencesPlaced program) (formed : WellFormed 
         fun flow target named ends => ?_, .inr (.inr (issued.fresh formed.issuer present))⟩
       rw [issued.element]
       exact placed.incoming flow target (incoming.symm.trans named) ends
-  refine lane.within formed begins.scopes instances ?_ (begins.table formed.issuer) (fun o member => ?_)
+  refine lane.within formed begins.scopeMap instances ?_ (begins.table formed.issuer) (fun o member => ?_)
     (fun _ member => .inl (begins.signals ▸ member)) (fun _ member => .inl (begins.tokens ▸ member))
     (fun _ member => .inl (begins.slots ▸ member)) (fun _ member => .inl (begins.slots ▸ member))
     (fun _ member => .inl (begins.slots ▸ member)) (fun _ member => .inl (begins.slots ▸ member))
@@ -420,14 +424,14 @@ theorem PlacedLane.started (formed : WellFormed program s) (lane : PlacedLane pr
     have starts := Laws.State.startReserved_starts s sourceType begun
     have instances : (s.startReserved occurrence sourceType).1.slots.instances = s.slots.instances := by
       rw [starts.slots]
-    refine lane.within formed starts.scopes instances starts.scopeOrdinals (.of_eq starts.issued) (fun o inside => ?_)
+    refine lane.within formed starts.scopeMap instances starts.scopeOrdinals (.of_eq starts.issued) (fun o inside => ?_)
       (fun _ member => .inl (starts.signals ▸ member)) (fun _ member => .inl (starts.tokens ▸ member))
       (fun _ member => .inl (starts.slots ▸ member)) (fun _ member => .inl (starts.slots ▸ member))
       (fun _ member => .inl (starts.slots ▸ member)) (fun _ member => .inl (starts.slots ▸ member))
     rcases starts.mem_occurrences inside with present | made
     · exact .inl present
     · subst made
-      exact .inr ⟨(occurrence_placed lane member).same starts.scopes fun _ inside => instances ▸ inside,
+      exact .inr ⟨(occurrence_placed lane member).same starts.scopeMap fun _ inside => instances ▸ inside,
         formed.owned.occurrenceScopes occurrence member, lane.incoming occurrence member,
         .inl ⟨occurrence, member, rfl, rfl, rfl⟩⟩
 

@@ -90,7 +90,7 @@ theorem stateFacts : Laws.Step.StateFacts where
     exact ⟨inside, begun, id, scope, Laws.State.scopes_congr scopes, element, by rw [slots]⟩
   closeOwnItems state id := by
     obtain ⟨scopes, occurrences, fewer, free⟩ := Laws.State.closeOwnItems_facts state id
-    exact ⟨⟨scopes, fun occurrence member _ => occurrences ▸ member, fewer, fun _ kept => by
+    exact ⟨⟨Laws.State.scopes_congr scopes, fun occurrence member _ => occurrences ▸ member, fewer, fun _ kept => by
       rwa [Laws.State.closeOwnItems_eq] at kept⟩, free⟩
   recordEnd state key terminal := ⟨Laws.State.recordEnd_scopes state key terminal, by rw [Laws.State.recordEnd_eq]⟩
   reserve state element scope := by

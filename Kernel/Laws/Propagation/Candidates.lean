@@ -207,8 +207,8 @@ theorem contextCatcher_some {ctx : Ctx} {raised : Raised} {state : State} {recor
             simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at interrupts
             simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true, List.any_eq_true, beq_iff_eq]
               at placed
-            obtain ⟨⟨entry, entryIn, named⟩, child, childIn, childNamed⟩ := placed
-            exact ⟨inside, interrupts.1, interrupts.2, ⟨entry, entryIn, named⟩, child, childIn, childNamed⟩
+            obtain ⟨standing, child, childIn, childNamed⟩ := placed
+            exact ⟨inside, interrupts.1, interrupts.2, Laws.State.mem_of_stands standing, child, childIn, childNamed⟩
 
 /-- A compensation handler's context offers nothing of a subject that does not enclose the handler the raise runs in,
 `raising` (R1 of the #159 review): the search goes on from the scope occurrence holding the record. -/

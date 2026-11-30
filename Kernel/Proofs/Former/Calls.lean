@@ -169,18 +169,18 @@ theorem instanceOf_home {program : Program} {s : State} (formed : WellFormed pro
   · obtain ⟨root, member, named, isCalled⟩ := called
     obtain ⟨name, carried⟩ := Option.isSome_iff_exists.mp isCalled
     refine .inr ⟨root, member, named, ?_⟩
-    rw [← named, Laws.State.find?_record formed.distinct.scopes member]
+    rw [← named, Laws.State.find?_record formed.distinct.scopesKeyed member]
     simp [carried]
   · have rooted := inInstance.2.1.resolve_left called
     refine .inl ⟨?_, rooted⟩
-    cases found : s.scopes.find? (·.id == s.instanceRoot x) with
+    cases found : s.scopeOf? (s.instanceRoot x) with
     | none => rfl
     | some entry =>
-      have named : entry.id = s.instanceRoot x := by simpa using List.find?_some found
+      obtain ⟨member, named⟩ := Laws.State.scopeOf?_some found
       cases carried : entry.calledInstance with
       | none => simp [carried]
       | some name =>
-        exact absurd ⟨entry, List.mem_of_find?_eq_some found, named, by simp [carried]⟩ called
+        exact absurd ⟨entry, member, named, by simp [carried]⟩ called
 
 /-- Every called root's identifier is longer than the process instance's, so none is the instance's own. -/
 theorem instanceId_shorter {program : Program} {s : State} (formed : WellFormed program s) (named : Named program s) :
@@ -529,11 +529,11 @@ theorem CallsFormed.carry (kept : CallsFormed program s)
 
 /-- A change that keeps the scope occurrences and the instance identifier and adds no occurrence keeps the lane
 invariant. -/
-theorem CallsFormed.same (kept : CallsFormed program s) (scopes : t.scopes = s.scopes)
+theorem CallsFormed.same (kept : CallsFormed program s) (scopeMap : t.scopeMap = s.scopeMap)
     (occurrences : ∀ occurrence ∈ t.occurrences, occurrence ∈ s.occurrences) (named : t.instanceId = s.instanceId) :
     CallsFormed program t :=
-  kept.carry (fun _ member _ => scopes ▸ member) fun _ _ _ call inside _ =>
-    .same (occurrences call inside) (Laws.State.instanceOf_congr scopes named _)
+  kept.carry (fun _ member _ => Laws.State.scopes_congr scopeMap ▸ member) fun _ _ _ call inside _ =>
+    .same (occurrences call inside) (Laws.State.instanceOf_congr scopeMap named _)
 
 /-- Queuing a signal keeps the lane invariant. -/
 theorem CallsFormed.signal (kept : CallsFormed program s) (signal : Signal) : CallsFormed program (s.signal signal) :=
@@ -581,10 +581,9 @@ theorem instanceOf_grown {entry : ScopeOccurrence} (formed : WellFormed under s)
   have members : ∀ found, found ∈ t.scopes ↔ found ∈ s.scopes ∨ found = entry := fun _ => by
     rw [Laws.State.scopes_eq t, scopeMap]
     exact Laws.State.mem_scopeList_insert_fresh formed.distinct.scopesKeyed fresh
-  have nodup : (scopeIds t).Nodup := by
-    rw [scopeIds, Laws.State.scopes_eq, scopeMap]
-    exact Laws.State.scopeList_nodup (Laws.State.scopesKeyed_insert formed.distinct.scopesKeyed entry)
-  refine Laws.State.instanceOf_kept formed nodup (fun other member orphan => ?_) named present
+  have keyedT : Laws.State.ScopesKeyed t.scopeMap := by
+    rw [scopeMap]; exact Laws.State.scopesKeyed_insert formed.distinct.scopesKeyed entry
+  refine Laws.State.instanceOf_kept formed keyedT (fun other member orphan => ?_) named present
     fun above upper _ => (members above).mpr (.inl upper)
   rcases (members other).mp member with old | rfl
   · exact (formed.rooted.2.1 other old).mp orphan
@@ -705,7 +704,7 @@ end Carry
 
 /-- The state operations the hooks apply keep the lane invariant. -/
 theorem callsFormed_alongside (program : Program) : Alongside program (CallsFormed program) where
-  frame _ _ moved held := held.same moved.scopes (fun _ member => moved.occurrences ▸ member) moved.instanceId
+  frame _ _ moved held := held.same moved.scopeMap (fun _ member => moved.occurrences ▸ member) moved.instanceId
   emit _ _ _ _ _ _ held := held.same (by rw [Laws.State.emit_eq])
     (by rw [Laws.State.emit_eq]; exact fun _ member => member) (by rw [Laws.State.emit_eq])
   complete _ id leave writes rule _ held := held.signal (.complete id leave writes rule)
@@ -725,10 +724,10 @@ theorem callsFormed_alongside (program : Program) : Alongside program (CallsForm
     (by rw [Laws.State.disarm_eq]; exact fun _ member => (Laws.State.mem_occurrenceList_filter_val.mp member).1) (by rw [Laws.State.disarm_eq])
   setVariable s target name value _ held :=
     have same := Laws.State.setVariable_same s target name value
-    held.same same.scopes (fun _ member => same.occurrences ▸ member) same.instanceId
+    held.same same.scopeMap (fun _ member => same.occurrences ▸ member) same.instanceId
   removeVariable s target name _ held :=
     have same := Laws.State.removeVariable_same s target name
-    held.same same.scopes (fun _ member => same.occurrences ▸ member) same.instanceId
+    held.same same.scopeMap (fun _ member => same.occurrences ▸ member) same.instanceId
   instanceBegin _ request _ _ held := held.signal (.begin request)
   defer _ requests _ _ held := held.same (by rw [Laws.State.deferBegins_eq]) (by rw [Laws.State.deferBegins_eq]; exact fun _ member => member)
     (by rw [Laws.State.deferBegins_eq])

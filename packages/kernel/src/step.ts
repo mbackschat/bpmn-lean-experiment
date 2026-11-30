@@ -38,6 +38,7 @@ import {
   itemAt, iterationHolds, type OccurrenceId,
   breadthUnitKey, compareUnitKey, compensationsHeld, idleUnit, occurrenceIdParts, orderedAny, orderedErase, orderedHas,
   orderedSize, scopeEncloses, issuerFor, type UnitKey, unitRoot, UnitRootTag,
+  scopeOf,
 } from "./state.js";
 import {
   ScopeRole, admitThen, cancelOccurrence, chooseStart, clearInside, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
@@ -535,7 +536,7 @@ function onRunning(
 
 /** `Ctx.scopeRole`: read from the slots, since the occurrences that ended there may be gone when an event arrives. */
 function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
-  const owned = state.scopes.find((candidate) => candidate.id === scope)?.occurrence ?? null;
+  const owned = scopeOf(state, scope)?.occurrence ?? null;
   const owner = owned === null ? null : occurrenceOf(state, owned);
   const ownedByInstance = owner !== null && continuationBody(owner.continuation) !== null;
   if (compensationsHeld(state.slots.compensation, scope)) return ScopeRole.CompensationHandler;

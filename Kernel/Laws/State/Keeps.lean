@@ -150,7 +150,7 @@ theorem closeOwnItems_wellFormed {s : State} (formed : WellFormed program s) (oc
 /-- `closeOwnItems` keeps the scope occurrences and the occurrences, and leaves only items that wait for another
 occurrence. -/
 theorem closeOwnItems_facts (state : State) (id : OccurrenceId) :
-    (state.closeOwnItems id).scopes = state.scopes ∧ (state.closeOwnItems id).occurrences = state.occurrences ∧
+    (state.closeOwnItems id).scopeMap = state.scopeMap ∧ (state.closeOwnItems id).occurrences = state.occurrences ∧
       (∀ item ∈ itemList (state.closeOwnItems id).openItems, item ∈ itemList state.openItems) ∧
       ∀ item ∈ itemList (state.closeOwnItems id).openItems, item.id.occurrence ≠ id := by
   rw [closeOwnItems_eq]

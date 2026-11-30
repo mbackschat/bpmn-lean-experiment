@@ -186,7 +186,7 @@ def PassesHandlerContext (hooks : Hooks) (ctx : Ctx) (raised : Raised) (origin :
   ∀ propagation, hooks.raise = Feature.Propagation.raise propagation →
     ∀ (state : State) (fuel : Nat) (jumped : Option (Option ElementId)) (current : ScopeOccurrenceId)
       (occurrence : ScopeOccurrence) (record : Compensable),
-      state.scopes.find? (·.id == current) = some occurrence →
+      state.scopeOf? current = some occurrence →
       ctx.scopeRole state occurrence.id = .compensationHandler →
       propagation.handlerRecord ctx occurrence.id state = some record →
       Feature.Propagation.contextCatcher ctx raised state record (record.handler.orElse fun _ => jumped.join) =
@@ -202,7 +202,7 @@ def StopsAtHandlerContext (hooks : Hooks) (ctx : Ctx) (raised : Raised) (origin 
   ∀ propagation, hooks.raise = Feature.Propagation.raise propagation →
     ∀ (state : State) (fuel : Nat) (jumped : Option (Option ElementId)) (current : ScopeOccurrenceId)
       (occurrence : ScopeOccurrence),
-      state.scopes.find? (·.id == current) = some occurrence →
+      state.scopeOf? current = some occurrence →
       ctx.scopeRole state occurrence.id = .compensationHandler →
       Feature.Propagation.searchScopes propagation ctx raised origin state (fuel + 1) jumped (some current) =
         Feature.Propagation.exhausted propagation ctx raised origin (some occurrence.id) state

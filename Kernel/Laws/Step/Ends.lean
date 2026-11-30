@@ -205,7 +205,7 @@ theorem EndsKept.record {b s : State} {id : OccurrenceId} {k : OccurrenceKey} (k
     rw [Laws.State.recordEnd_eq]
     simp [endKeys]
   have same : ∀ o, key (s.recordEnd k terminal) o = key s o := fun o =>
-    Laws.State.key_congr (Laws.State.instanceOf_congr (Laws.State.recordEnd_scopes s k terminal)
+    Laws.State.key_congr (Laws.State.instanceOf_congr (Laws.State.recordEnd_scopeMap s k terminal)
       (by rw [Laws.State.recordEnd_eq]) o.scope)
   have occurrences : (s.recordEnd k terminal).occurrences = s.occurrences := by rw [Laws.State.recordEnd_eq]
   have counters : (s.recordEnd k terminal).activations = s.activations := by rw [Laws.State.recordEnd_eq]
@@ -241,7 +241,7 @@ it: journalling the draft (`Step.conclude`) and ordering the journal (`Step.orde
 permute them. -/
 theorem EndsKept.unmoved {b s t : State} {x : Option (OccurrenceId × OccurrenceKey)} (kept : EndsKept b x s)
     (occurrences : t.occurrences = s.occurrences) (counters : t.activations = s.activations)
-    (tree : t.scopes = s.scopes ∧ t.instanceId = s.instanceId) (issued : Laws.State.OccurrenceGrows s t)
+    (tree : t.scopeMap = s.scopeMap ∧ t.instanceId = s.instanceId) (issued : Laws.State.OccurrenceGrows s t)
     (ends : (endKeys t).Perm (endKeys s)) (table : Laws.State.TableGrows s t := by exact fun _ _ held => held) :
     EndsKept b x t := by
   have same : ∀ o, key t o = key s o := fun o =>
@@ -350,7 +350,8 @@ theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → P
         (fun entry member => retainedFrame.scopes ▸ removedScopes entry member)) continuing
     have keyed : key retained (state.startReserved occurrence sourceType).2 =
         key written (state.startReserved occurrence sourceType).2 :=
-      Laws.State.key_congr (Laws.State.instanceOf_congr retainedFrame.scopes
+      Laws.State.key_congr (Laws.State.instanceOf_congr
+        (Laws.State.scopeMap_of_scopes retainedHolds.1.distinct.scopesKeyed writtenHolds.1.distinct.scopesKeyed retainedFrame.scopes)
         (retainedHolds.2.instanceId.trans writtenHolds.2.instanceId.symm) _)
     rw [Laws.State.keyOf_eq, ← keyed]
     exact ⟨pipeline.recordEnd _ _ _ _ continuedFormed, continuedKept.record .completed⟩

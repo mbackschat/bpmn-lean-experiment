@@ -33,7 +33,7 @@ def ranks (state : State) (outer : List ScopeSegment) : List ScopeSegment → Li
   | [] => []
   | segment :: rest =>
     if segment :: rest == outer then []
-    else ranks state outer rest ++ [((state.scopes.find? (·.id.segments == segment :: rest)).map (·.position)).getD 0]
+    else ranks state outer rest ++ [((state.scopeOf? (.ofSegments (segment :: rest))).map (·.position)).getD 0]
 
 /-- Whether the ranks `a` come no later than the ranks `b` of the same length under the position order `le`: position
 by position, the first that differs deciding. -/

@@ -35,7 +35,7 @@ theorem instanceOf_moved {program : Program} {base t : State} (before : WellForm
     (below : Laws.State.ScopeIssued base x) : t.instanceOf x = base.instanceOf x := by
   obtain ⟨entry, member, same⟩ := List.mem_map.mp present
   have old := kept_entry scopes member (same ▸ below)
-  refine Laws.State.instanceOf_kept before after.distinct.scopes
+  refine Laws.State.instanceOf_kept before after.distinct.scopesKeyed
     (fun entry inside orphan => (after.rooted.2.1 entry inside).mp orphan) named (List.mem_map.mpr ⟨entry, old, same⟩) ?_
   suffices up : ∀ inner outer, Within base inner outer → inner ∈ scopeIds t →
       ∀ above ∈ base.scopes, above.id = outer → above ∈ t.scopes from
@@ -59,7 +59,7 @@ theorem instanceOf_moved {program : Program} {base t : State} (before : WellForm
 
 /-- What a hook's state `s` holds of a well-formed `base`'s scope occurrences, instance and issues. -/
 structure Twin (base s : State) : Prop where
-  scopes : s.scopes = base.scopes
+  scopeMap : s.scopeMap = base.scopeMap
   named : s.instanceId = base.instanceId
   next : s.nextCompletion = base.nextCompletion
   ordinals : s.scopeOrdinals = base.scopeOrdinals
@@ -67,6 +67,8 @@ structure Twin (base s : State) : Prop where
   table : s.issued = base.issued
 
 theorem Twin.refl (s : State) : Twin s s := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem Twin.scopes {base s : State} (twin : Twin base s) : s.scopes = base.scopes := Laws.State.scopes_congr twin.scopeMap
 
 /-- Twins issued the same scope keys: issue reads only the scope occurrences, their counters and the issue table. -/
 theorem Twin.issued {base s : State} (twin : Twin base s) {x : ScopeOccurrenceId} :
@@ -101,7 +103,7 @@ theorem queuedTriggers_sublist {program : Program} {base s t : State} (before : 
         rw [scopeIds, twin.scopes]
         exact List.mem_map.mpr ⟨entry, kept_entry scopes member (same ▸ below), same⟩
       have instances : s.instanceOf origin.scope = base.instanceOf origin.scope :=
-        Laws.State.instanceOf_congr twin.scopes twin.named _
+        Laws.State.instanceOf_congr twin.scopeMap twin.named _
       refine .inl ?_
       simp [queuedTrigger, standing, old, instanceOf_moved before after scopes (moves.named.trans twin.named) standing
         below, instances]
@@ -148,7 +150,7 @@ theorem triggers_moved {program : Program} {base s t : State} (before : WellForm
     have below : Laws.State.ScopeIssued base o.scope := by rw [← named]; exact before.issued.scopes entry entered
     have keyed : Laws.State.key t o = Laws.State.key s o := by
       simp [Laws.State.key, instanceOf_moved before after scopes (moves.named.trans twin.named)
-        (after.owned.occurrenceScopes o inside) below, Laws.State.instanceOf_congr twin.scopes twin.named]
+        (after.owned.occurrenceScopes o inside) below, Laws.State.instanceOf_congr twin.scopeMap twin.named]
     rw [keyed]
     rcases List.mem_append.mp member with ran | queuedIn
     · obtain ⟨run, runMember, rfl⟩ := List.mem_map.mp ran
@@ -281,13 +283,14 @@ theorem triggers_opened {queue s : State} {scope : ScopeOccurrenceId} {activity 
     (fresh : ∀ other ∈ s.slots.compensation.runs, other.scope = run.scope → other.trigger ≠ run.trigger) :
     TriggersApart (opened s others run) ∧ QueuedUngrouped (opened s others run) := by
   have slots : s.slots = queue.slots := by rw [shape]
-  have scopes : s.scopes = queue.scopes := by rw [shape]
+  have scopeMap : s.scopeMap = queue.scopeMap := by rw [shape]
+  have scopes : s.scopes = queue.scopes := Laws.State.scopes_congr scopeMap
   have instance_ : s.instanceId = queue.instanceId := by rw [shape]
   have next : s.nextCompletion = queue.nextCompletion := by rw [shape]
   have activations : s.activations = queue.activations := by rw [shape]
   have queuedEq : (queuedTriggers queue).Perm (trigger :: queuedTriggers (opened s others run)) := by
     refine (queuedTriggers_pop found).trans ?_
-    rw [queuedTriggers, queuedTrigger_congr (t := opened s others run) (s := queue) scopes instance_, shape]
+    rw [queuedTriggers, queuedTrigger_congr (t := opened s others run) (s := queue) scopeMap instance_, shape]
     rfl
   have ungroupedEq : (ungroupedTriggers (opened s others run)).Perm (ungroupedTriggers queue ++ [trigger]) := by
     refine (((opened_runs fresh).filter _).map _).trans (.of_eq ?_)
@@ -329,7 +332,7 @@ theorem triggers_opened {queue s : State} {scope : ScopeOccurrenceId} {activity 
   · have occurrences : s.occurrences = queue.occurrences := by rw [shape]
     have was : o ∈ queue.occurrences := by rw [← occurrences]; exact inside
     have keyed : Laws.State.key (opened s others run) o = Laws.State.key queue o := by
-      simp [Laws.State.key, Laws.State.instanceOf_congr (s := queue) (t := opened s others run) scopes instance_]
+      simp [Laws.State.key, Laws.State.instanceOf_congr (s := queue) (t := opened s others run) scopeMap instance_]
     rw [keyed]
     refine apart.unreserved o was unbegun held ?_
     replace member := ((opened_runs fresh).map (·.trigger)).append_right _ |>.mem_iff.mp member

@@ -37,6 +37,8 @@ import {
   type ScopeOccurrence,
   type ScopeOccurrenceId,
   type State,
+  scopeOf,
+  stands,
 } from "../../state.js";
 import { type Ctx } from "../../hooks.js";
 
@@ -106,7 +108,7 @@ function heldOnChain(state: State, visited: ScopeOccurrenceId, start: ScopeOccur
   let current: ScopeOccurrenceId | null = start;
   for (let fuel = state.scopes.length + 1; fuel > 0 && current !== null; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
-    const occurrence = state.scopes.find((scope) => scope.id === at);
+    const occurrence = scopeOf(state, at) ?? undefined;
     if (occurrence === undefined) return null;
     if (scopeOccurrenceParent(occurrence) === visited) return occurrence;
     current = scopeOccurrenceParent(occurrence);
@@ -171,7 +173,7 @@ function contextCandidates(ctx: Ctx, state: State, record: Compensable, raising:
   const encloses = raising !== null && within(ctx, record.subject, raising);
   const subject = programElement(ctx.program, record.subject);
   const looping = ((subject === null ? null : elementEnvelope(subject))?.multiInstance ?? null) !== null;
-  const perInstance = state.scopes.find((scope) => scope.id === record.scope)?.element === record.subject;
+  const perInstance = scopeOf(state, record.scope)?.element === record.subject;
   const handlers = encloses && (!looping || perInstance)
     ? startsOf(ctx, programChildren(ctx.program, record.subject))
       .filter(([element]) => !(raising !== null && within(ctx, element, raising)))
@@ -201,7 +203,7 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
   if (writes.length > 0) {
     return failed(FailureTag.Unsupported, "compensation-context-catch-variables"); // dynamic-only: what a running handler raises
   }
-  if (!(state.scopes.some((scope) => scope.id === record.scope) &&
+  if (!(stands(state, record.scope) &&
     childrenOf(state, ctx.program, record.scope).some((child) => child.header.id === record.subject))) {
     return failed(FailureTag.Unsupported, "compensation-context-boundary-unplaced"); // dynamic-only: where the record was retained
   }

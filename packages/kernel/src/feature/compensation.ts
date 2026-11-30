@@ -80,6 +80,8 @@ import {
   ActivationRole,
   compareOccurrenceName,
   scopeSegments,
+  scopeOf,
+  compensationsGet,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -117,7 +119,7 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
   const isScope = element !== null && elementScope(element) !== null;
   if (isInstance(ctx, occurrence, state)) {
     if (!isScope) return null;
-    return [handler, scopeOccurrenceParent(state.scopes.find((scope) => scope.id === occurrence.scope)) ?? occurrence.scope];
+    return [handler, scopeOccurrenceParent(scopeOf(state, occurrence.scope)) ?? occurrence.scope];
   }
   if (looping && isScope) return [null, occurrence.scope];
   return [handler, occurrence.scope];
@@ -375,9 +377,8 @@ function resumeRun(ctx: Ctx, state: State, resume: Resume | null, fuel: number):
 function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, state: State, fuel: number): Outcome {
   if (fuel === 0) return semanticFailure(SemanticCause.Invariant, "compensation-run-depth");
   const compensation = state.slots.compensation;
-  const matches = isRun(scope, trigger);
-  const found = compensation.runs.find(matches);
-  if (found === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
+  const found = compensationsGet(compensation, { scope, trigger });
+  if (found === null) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
   const run = marked(ctx, found);
   // Lean's `newlyReady ctx found`, which `marked` appended.
   const newly = run.readied.slice(found.readied.length);
@@ -431,7 +432,7 @@ function release(ctx: Ctx, context: ScopeOccurrenceId, state: State, fuel: numbe
 function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeOccurrenceId[] {
   const go = (fuel: number, id: ScopeOccurrenceId): ScopeOccurrenceId[] => {
     if (fuel === 0) return [];
-    const entry = state.scopes.find((candidate) => candidate.id === id) ?? null;
+    const entry = scopeOf(state, id);
     const element = entry?.element == null ? null : programElement(ctx.program, entry.element);
     const payload = element === null ? null : elementScope(element);
     const eventSubProcess = payload !== null && ctx.eventStart(payload[1]) !== null;
@@ -487,8 +488,8 @@ export function handlerCompleted(ctx: Ctx, occurrence: Occurrence, state: State)
  * interrupts `scope` (`dropWithin`), begins nothing.
  */
 export function ready(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, ordinal: number, state: State): Outcome {
-  const owner = state.slots.compensation.runs.find(isRun(scope, trigger));
-  if (owner === undefined) return committed(state);
+  const owner = compensationsGet(state.slots.compensation, { scope, trigger });
+  if (owner === null) return committed(state);
   const completion = owner.joins[ordinal];
   if (completion === undefined) {
     const [held, ...others] = owner.running;
@@ -567,7 +568,7 @@ export function failCompensation(
   origin: Origin,
   state: State,
 ): Outcome {
-  const context = state.scopes.find((scope) => scope.id === handler);
+  const context = scopeOf(state, handler) ?? undefined;
   if (context === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-gone");
   const run = compensationsHolder(state.slots.compensation, handler);
   if (run === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-run");

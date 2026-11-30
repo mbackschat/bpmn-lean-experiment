@@ -73,6 +73,8 @@ import {
   SemanticCause,
   semanticFailure,
   ownVariables,
+  occurrenceOf,
+  scopeOf,
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRunsAsInstance, idleWithout, lastWrites,
@@ -90,7 +92,7 @@ export { arriveThrow } from "./propagation/throws.js";
  * `arriveThrow` leaves an Error or a Cancel throw before raising it.
  */
 function throwerLeaves(ctx: Ctx, origin: Origin, state: State): State {
-  const standing = state.occurrences.find((occurrence) => occurrence.id === origin.thrower);
+  const standing = occurrenceOf(state, origin.thrower) ?? undefined;
   const element = programElement(ctx.program, origin.element);
   const event = element === null ? null : elementEvent(element);
   return standing === undefined || event === null
@@ -175,7 +177,7 @@ function enclosingInstances(ctx: Ctx, state: State, start: ScopeOccurrenceId): O
       return failed(FailureTag.Unsupported, "unhandled-error-leaves-multi-instance-instance"); // dynamic-only: where its thrower runs
     }
     const id: ScopeOccurrenceId = current;
-    current = scopeOccurrenceParent(state.scopes.find((scope) => scope.id === id));
+    current = scopeOccurrenceParent(scopeOf(state, id));
   }
   return committed(state);
 }
@@ -290,7 +292,7 @@ function cancelledScope(origin: Origin, occurrence: ScopeOccurrence, state: Stat
   let current: ScopeOccurrenceId | null = origin.scope;
   for (let fuel = state.scopes.length + 1; fuel > 0 && current !== null; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
-    const entry = state.scopes.find((scope) => scope.id === at);
+    const entry = scopeOf(state, at) ?? undefined;
     if (entry === undefined) return occurrence.id;
     if (entry.element === occurrence.element) return entry.id;
     current = scopeOccurrenceParent(entry);
@@ -457,7 +459,7 @@ function searchScopes(
   let carried: ElementId | null = null;
   for (let fuel = bound; fuel > 0 && current !== null; fuel -= 1) {
     const at = current;
-    const occurrence = state.scopes.find((scope) => scope.id === at);
+    const occurrence = scopeOf(state, at) ?? undefined;
     if (occurrence === undefined) return semanticFailure(SemanticCause.Invariant, "raise-from-missing-scope");
     const role = ctx.scopeRole(state, occurrence.id);
     if (role === ScopeRole.CompensationHandler) {

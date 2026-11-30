@@ -97,9 +97,9 @@ theorem orderJournal_instanceRoot (formed : WellFormed program state) (counted :
   have reading' : InstanceIn (ordered log state) x name chain := reading.transport (fun entry inside => reading.mem entry inside) rfl
   have renamed := compact_instanceIn ran counted' issued rooted formed.distinct.scopes reading'
   have distinct := compact_scopesNodup ran formed.distinct.scopes
-  have before := instanceRoot_chain reading formed.distinct.scopes reading.mem
+  have before := instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem
   refine ⟨?_, ?_⟩
-  · rw [instanceRoot_chain renamed distinct renamed.mem, before, chainRoot_renamed rooted]
+  · rw [instanceRoot_chain renamed (compact_scopesKeyed ran formed.distinct.scopesKeyed) renamed.mem, before, chainRoot_renamed rooted]
   · rw [before]
     unfold chainRoot
     rcases last : chain.getLast? with _ | last'

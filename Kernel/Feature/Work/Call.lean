@@ -93,7 +93,7 @@ Empty outside a called instance. -/
 def submissionNames (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List String :=
   let root := state.instanceRoot scope
   let work : Option CallWork :=
-    (state.scopes.find? fun occurrence => occurrence.id == root && occurrence.calledInstance.isSome).bind
+    ((state.scopeOf? root).filter (·.calledInstance.isSome)).bind
       fun occurrence => ((occurrence.element.bind ctx.program.element?).bind (·.activity?)).bind
         fun (_, payload) => payload.work.call?
   match work with

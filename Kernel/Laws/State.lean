@@ -95,15 +95,16 @@ theorem isCancel_cancel : Raised.cancel.isCancel = true := by
   simp [Raised.isCancel]
 
 /-- `State.instanceOf` reads only the scope occurrences and the instance identifier. -/
-theorem instanceOf_congr {s t : State} (scopes : t.scopes = s.scopes) (named : t.instanceId = s.instanceId)
+theorem instanceOf_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (named : t.instanceId = s.instanceId)
     (x : ScopeOccurrenceId) : t.instanceOf x = s.instanceOf x := by
-  have called : t.calledRoot = s.calledRoot := by funext id; simp [State.calledRoot, scopes]
+  have found : t.scopeOf? = s.scopeOf? := by funext id; simp [State.scopeOf?, scopes]
+  have called : t.calledRoot = s.calledRoot := by funext id; simp [State.calledRoot, found]
   have go : ∀ segments, State.instanceRoot.go t segments = State.instanceRoot.go s segments := by
     intro segments
     induction segments with
     | nil => simp [State.instanceRoot.go]
-    | cons segment rest ih => simp [State.instanceRoot.go, called, State.stands, scopes, ih]
-  simp [State.instanceOf, State.instanceRoot, go, scopes, named]
+    | cons segment rest ih => simp [State.instanceRoot.go, called, State.stands, found, ih]
+  simp [State.instanceOf, State.instanceRoot, go, found, named]
 
 /-- `setVariable` changes only the variable sets and the write log. -/
 theorem setVariable_same (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
@@ -182,6 +183,10 @@ theorem startReserved_facts {state : State} {occurrence : Occurrence} (sourceTyp
 theorem recordEnd_scopes (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     (state.recordEnd key terminal).scopes = state.scopes := by
   simp only [State.recordEnd, State.scopes]
+
+theorem recordEnd_scopeMap (state : State) (key : OccurrenceKey) (terminal : Terminal) :
+    (state.recordEnd key terminal).scopeMap = state.scopeMap := by
+  simp only [State.recordEnd]
 
 /-- The operations that only append to or filter one field. -/
 theorem signal_eq (state : State) (signal : Signal) : state.signal signal = { state with batchSignals := state.batchSignals ++ [signal] } := by
@@ -342,7 +347,7 @@ what they find without opening a body. -/
 
 /-- Whether a scope occurrence is a called instance's root reads its own record alone. -/
 theorem calledRoot_eq (state : State) (scope : ScopeOccurrenceId) :
-    state.calledRoot scope = ((state.scopes.find? (·.id == scope)).bind (·.calledInstance)).isSome := by
+    state.calledRoot scope = ((state.scopeOf? scope).bind (·.calledInstance)).isSome := by
   simp only [State.calledRoot]
 
 /-- The scope occurrence an occurrence owns stands. -/
@@ -354,25 +359,18 @@ theorem localScope?_stands {state : State} {host : OccurrenceId} {scope : ScopeO
 /-- A frame shows every name but an item of a Scope other than its own element. -/
 theorem shows_eq (state : State) (program : Program) (scope : ScopeOccurrenceId) (name : String) :
     state.shows program scope name =
-      (program.itemScope? name).all fun declaring => ((state.scopes.find? (·.id == scope)).bind (·.element)) == some declaring := by
+      (program.itemScope? name).all fun declaring => ((state.scopeOf? scope).bind (·.element)) == some declaring := by
   unfold State.shows
   cases program.itemScope? name <;> rfl
 
 /-- A search's parent step: the parent of the record it finds, which is its key's parent when the record stands. -/
 theorem find_parent (state : State) (x : ScopeOccurrenceId) :
-    (state.scopes.find? (·.id == x)).bind (·.parent) = if state.stands x then x.parent? else none := by
-  cases found : state.scopes.find? (·.id == x) with
-  | none =>
-    have : state.stands x = false := by
-      simp only [State.stands, List.any_eq_false]
-      intro entry member same
-      have := List.find?_eq_none.mp found entry member
-      simp_all
-    simp [this]
+    (state.scopeOf? x).bind (·.parent) = if state.stands x then x.parent? else none := by
+  cases found : state.scopeOf? x with
+  | none => simp [State.stands, found]
   | some entry =>
-    have same : entry.id = x := by simpa using List.find?_some found
-    have : state.stands x = true := List.any_eq_true.mpr ⟨entry, List.mem_of_find?_eq_some found, by simp [same]⟩
-    simp [this, ScopeOccurrence.parent, same]
+    have same : entry.id = x := (scopeOf?_some found).2
+    simp [State.stands, found, ScopeOccurrence.parent, same]
 
 /-- A search by key, given fuel one step at a time: the shape `Kernel.Laws.State.Chain` reasons over. The executable
 searches climb the key itself, so each needs exactly one step per segment and one more; a run with that much fuel is
@@ -381,27 +379,27 @@ private def visibleWalk (state : State) (program : Program) : Nat → Option Sco
   | 0, _ => []
   | _ + 1, none => []
   | fuel + 1, some id => state.frame program id ++
-      if state.calledRoot id then [] else visibleWalk state program fuel ((state.scopes.find? (·.id == id)).bind (·.parent))
+      if state.calledRoot id then [] else visibleWalk state program fuel ((state.scopeOf? id).bind (·.parent))
 
 private def ownerWalk (state : State) (name : String) : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId
   | 0, _ => none
   | fuel + 1, current =>
     if state.bindsOwn current name then some current
     else if state.calledRoot current then none
-    else ((state.scopes.find? (·.id == current)).bind (·.parent)).bind (ownerWalk state name fuel)
+    else ((state.scopeOf? current).bind (·.parent)).bind (ownerWalk state name fuel)
 
 private def declaringWalk (state : State) (element : ElementId) : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId
   | 0, _ => none
   | fuel + 1, current =>
-    if ((state.scopes.find? (·.id == current)).bind (·.element)) == some element then some current
+    if ((state.scopeOf? current).bind (·.element)) == some element then some current
     else if state.calledRoot current then none
-    else ((state.scopes.find? (·.id == current)).bind (·.parent)).bind (declaringWalk state element fuel)
+    else ((state.scopeOf? current).bind (·.parent)).bind (declaringWalk state element fuel)
 
 private def rootWalk (state : State) : Nat → ScopeOccurrenceId → ScopeOccurrenceId
   | 0, _ => State.root
   | fuel + 1, current =>
     if state.calledRoot current then current
-    else ((state.scopes.find? (·.id == current)).bind (·.parent)).elim State.root (rootWalk state fuel)
+    else ((state.scopeOf? current).bind (·.parent)).elim State.root (rootWalk state fuel)
 
 private theorem visibleWalk_none (state : State) (program : Program) (fuel : Nat) : visibleWalk state program fuel none = [] := by
   cases fuel <;> simp [visibleWalk]
@@ -463,7 +461,7 @@ theorem visible_go (state : State) (program : Program) :
       (∀ scope, state.visible program scope = go (scope.segments.length + 1) (some scope)) ∧ (∀ current, go 0 current = []) ∧
       (∀ fuel, go (fuel + 1) none = []) ∧ ∀ fuel id, go (fuel + 1) (some id) =
         (state.ownVariables id).filter (state.shows program id ·.1) ++
-          if state.calledRoot id then [] else go fuel ((state.scopes.find? (·.id == id)).bind (·.parent)) :=
+          if state.calledRoot id then [] else go fuel ((state.scopeOf? id).bind (·.parent)) :=
   ⟨visibleWalk state program, fun scope => visible_walk state program scope.segments scope rfl _ (by omega),
     fun _ => by simp [visibleWalk], fun _ => rfl, fun _ _ => by simp only [visibleWalk, State.frame]⟩
 
@@ -474,7 +472,7 @@ theorem owner?_go (state : State) (name : String) :
       ∀ fuel current, go (fuel + 1) current =
         if (state.variables.getD current ∅).contains name then some current
         else if state.calledRoot current then none
-        else ((state.scopes.find? (·.id == current)).bind (·.parent)).bind (go fuel) :=
+        else ((state.scopeOf? current).bind (·.parent)).bind (go fuel) :=
   ⟨ownerWalk state name, fun scope => owner_walk state name scope.segments scope rfl _ (by omega), fun _ => rfl,
     fun _ _ => rfl⟩
 
@@ -483,28 +481,28 @@ theorem declaring?_go (state : State) (element : ElementId) :
     ∃ go : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId,
       (∀ scope, state.declaring? scope element = go (scope.segments.length + 1) scope) ∧ (∀ current, go 0 current = none) ∧
       ∀ fuel current, go (fuel + 1) current =
-        if ((state.scopes.find? (·.id == current)).bind (·.element)) == some element then some current
+        if ((state.scopeOf? current).bind (·.element)) == some element then some current
         else if state.calledRoot current then none
-        else ((state.scopes.find? (·.id == current)).bind (·.parent)).bind (go fuel) :=
+        else ((state.scopeOf? current).bind (·.parent)).bind (go fuel) :=
   ⟨declaringWalk state element, fun scope => declaring_walk state element scope.segments scope rfl _ (by omega), fun _ => rfl,
     fun _ _ => rfl⟩
 
 /-- `State.instanceOf`: the identifier its instance root's record calls, else the instance's own. -/
 theorem instanceOf_root (state : State) (scope : ScopeOccurrenceId) : state.instanceOf scope =
-    ((state.scopes.find? (·.id == state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId) := by
+    ((state.scopeOf? (state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId) := by
   simp only [State.instanceOf]
 
 /-- A scope occurrence's process instance is tabled: it is the instance's own name or a called root's. -/
 theorem instanceOf_tabled {s : State} (issued : IssuedBelow s) (x : ScopeOccurrenceId) : NameTabled s (s.instanceOf x) := by
   rw [instanceOf_root]
-  cases found : s.scopes.find? (·.id == s.instanceRoot x) with
+  cases found : s.scopeOf? (s.instanceRoot x) with
   | none => exact trivial
   | some y =>
     cases called : y.calledInstance with
     | none => simp only [Option.bind_some, called, Option.getD_none]; exact trivial
     | some name =>
       simp only [Option.bind_some, called, Option.getD_some]
-      exact issued.names y (List.mem_of_find?_eq_some found) name called
+      exact issued.names y (scopeOf?_some found).1 name called
 
 /-- `State.instanceRoot`: the first called root, else the process root. -/
 theorem instanceRoot_go (state : State) :
@@ -512,7 +510,7 @@ theorem instanceRoot_go (state : State) :
       (∀ scope, state.instanceRoot scope = go (scope.segments.length + 1) scope) ∧ (∀ current, go 0 current = State.root) ∧
       ∀ fuel current, go (fuel + 1) current =
         if state.calledRoot current then current
-        else ((state.scopes.find? (·.id == current)).bind (·.parent)).elim State.root (go fuel) :=
+        else ((state.scopeOf? current).bind (·.parent)).elim State.root (go fuel) :=
   ⟨rootWalk state, fun scope => root_walk state scope.segments scope rfl _ (by omega), fun _ => rfl, fun _ _ => rfl⟩
 
 /-- A start's fresh instance, which `Kernel.Laws.State.Keeps` reads through this lemma alone. -/
@@ -530,18 +528,11 @@ theorem initial_eq (instanceId : String) (variables : List (String × Value)) (b
 theorem keyOf_eq (state : State) (occurrence : Occurrence) : state.keyOf occurrence = key state occurrence := by
   simp only [State.keyOf, key]
 
-private theorem find_entry {s : State} (nodup : (scopeIds s).Nodup) {entry : ScopeOccurrence} (member : entry ∈ s.scopes) :
-    s.scopes.find? (·.id == entry.id) = some entry := by
-  cases found : s.scopes.find? (·.id == entry.id) with
-  | none => have := List.find?_eq_none.mp found entry member; simp at this
-  | some other =>
-    have same : other.id = entry.id := by simpa using List.find?_some found
-    exact congrArg some (nodup_map_eq nodup (List.mem_of_find?_eq_some found) member same)
 
 /-- `State.instanceOf` reads the process instance `InstanceIn` states, in a state whose scope identifiers are distinct
 and whose parentless scope occurrences are the root: its search takes one step per segment of the key and one more, and
 the chain climbs one segment per step. -/
-theorem instanceOf_eq {s : State} (nodup : (scopeIds s).Nodup)
+theorem instanceOf_eq {s : State} (keyed : ScopesKeyed s.scopeMap)
     (parentless : ∀ entry ∈ s.scopes, entry.parent = none → entry.id = State.root) {x : ScopeOccurrenceId}
     {name : InstanceName} {chain : List ScopeOccurrence} (reading : InstanceIn s x name chain)
     (_distinct : (chain.map (·.id)).Nodup) : s.instanceOf x = name := by
@@ -554,26 +545,26 @@ theorem instanceOf_eq {s : State} (nodup : (scopeIds s).Nodup)
       simp [keyed]; omega
     | root => simp
   have go : ∀ fuel, chain.length ≤ fuel →
-      ((s.scopes.find? (·.id == rootWalk s fuel x)).bind (·.calledInstance)).getD (.named s.instanceId) = name := by
+      ((s.scopeOf? (rootWalk s fuel x)).bind (·.calledInstance)).getD (.named s.instanceId) = name := by
     clear _distinct
     induction reading with
     | called entry name member called =>
       intro fuel enough
       obtain ⟨fuel, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by simp at enough; omega⟩
-      simp [rootWalk, State.calledRoot, find_entry nodup member, called]
+      simp [rootWalk, State.calledRoot, scopeOf?_of_mem keyed member, called]
     | up entry parent name chain member uncalled link _ ih =>
       intro fuel enough
       obtain ⟨fuel, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by simp at enough; omega⟩
-      simp only [rootWalk, State.calledRoot, find_entry nodup member, Option.bind_some, uncalled,
+      simp only [rootWalk, State.calledRoot, scopeOf?_of_mem keyed member, Option.bind_some, uncalled,
         Option.isSome_none, Bool.false_eq_true, ite_false, link]
       exact ih fuel (by simp at enough; omega)
     | root entry member uncalled orphan =>
       intro fuel enough
       obtain ⟨fuel, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by simp at enough; omega⟩
       have named := parentless entry member orphan
-      simp only [rootWalk, State.calledRoot, find_entry nodup member, Option.bind_some, uncalled,
+      simp only [rootWalk, State.calledRoot, scopeOf?_of_mem keyed member, Option.bind_some, uncalled,
         Option.isSome_none, Bool.false_eq_true, ite_false, orphan, ← named]
-      simp [find_entry nodup member, uncalled]
+      simp [scopeOf?_of_mem keyed member, uncalled]
   simp only [State.instanceOf]
   rw [show State.instanceRoot s x = rootWalk s (x.segments.length + 1) x from root_walk s x.segments x rfl _ (by omega)]
   exact go _ (bound reading)
@@ -589,7 +580,7 @@ theorem reserve_slots (state : State) (element : ElementId) (scope : ScopeOccurr
 theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
     Reserves state (state.reserve element scope).1 element scope (state.reserve element scope).2 := by
   have instances : ∀ x, (state.reserve element scope).1.instanceOf x = state.instanceOf x :=
-    instanceOf_congr (by simp [State.scopes, State.reserve, State.activate, State.issueOccurrence, State.issue])
+    instanceOf_congr (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue])
       (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue])
   have id : (state.reserve element scope).2.id = { scope, element, ordinal := .fresh state.issuing state.issueNext } := by
     simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
@@ -643,7 +634,7 @@ private theorem recordStart_started (state : State) (occurrence : Occurrence) (s
     (State.recordStart state occurrence sourceType).draft.started = state.draft.started ++ [{
       occurrence := key (State.recordStart state occurrence sourceType) occurrence, owner := occurrence.scope, sourceType }] := by
   have same : key (State.recordStart state occurrence sourceType) occurrence = key state occurrence :=
-    key_congr (instanceOf_congr (by simp [State.scopes, State.recordStart]) (by simp [State.recordStart]) _)
+    key_congr (instanceOf_congr (by simp [State.recordStart]) (by simp [State.recordStart]) _)
   rw [same]
   simp only [State.recordStart, keyOf_eq]
 
@@ -652,7 +643,7 @@ theorem startReserved_starts (state : State) {occurrence : Occurrence} (sourceTy
     (unbegun : occurrence.begun = false) :
     StartsReserved state (state.startReserved occurrence sourceType).1 occurrence sourceType := by
   have instances : ∀ x, (state.startReserved occurrence sourceType).1.instanceOf x = state.instanceOf x :=
-    instanceOf_congr (by simp [State.scopes, State.startReserved, unbegun, State.recordStart])
+    instanceOf_congr (by simp [State.startReserved, unbegun, State.recordStart])
       (by simp [State.startReserved, unbegun, State.recordStart])
   revert instances
   simp only [State.startReserved, unbegun, Bool.false_eq_true, ite_false]
@@ -685,7 +676,7 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
     Begins state (state.beginOccurrence request role sourceType).1 request role sourceType
       (state.beginOccurrence request role sourceType).2 := by
   have instances : ∀ x, (state.beginOccurrence request role sourceType).1.instanceOf x = state.instanceOf x :=
-    instanceOf_congr (scopes_congr (beginOccurrence_keeps state request role sourceType).1) (by
+    instanceOf_congr (beginOccurrence_keeps state request role sourceType).1 (by
       simp only [State.beginOccurrence, State.recordStart]
       (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue])
   have keeps := beginOccurrence_keeps state request role sourceType
@@ -872,10 +863,10 @@ theorem orders_kept (state : State) :
 /-- `State.childrenOf` restated: a called root that binds a definition declares that definition's first process's top
 level, any other scope occurrence the children of its element. -/
 theorem childrenOf_eq (s : State) (program : Program) (scope : ScopeOccurrenceId) : s.childrenOf program scope =
-    match (s.scopes.find? (·.id == scope)).bind (·.calledInstance),
+    match (s.scopeOf? scope).bind (·.calledInstance),
         (s.slots.instances.find? (·.root == scope)).bind (·.definition) with
     | some _, some definition => ((program.processes.find? (·.definition == definition)).map program.processChildren).getD []
-    | _, _ => program.children ((s.scopes.find? (·.id == scope)).bind (·.element)) := by
+    | _, _ => program.children ((s.scopeOf? scope).bind (·.element)) := by
   unfold State.childrenOf; rfl
 
 end Kernel.Laws.State

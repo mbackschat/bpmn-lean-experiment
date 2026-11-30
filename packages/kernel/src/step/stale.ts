@@ -6,6 +6,7 @@
 import {
   FailureTag, SemanticCause, failed, semanticFailure, stands, type OccurrenceName, type Outcome, type ScopeOccurrenceId, type State,
   committedOrdinal, compareIssue, compareScopeSlot, occurrenceIdParts, type OccurrenceId, scopeHead, orderedHas, treeMapGetD,
+  occurrenceOf,
 } from "../state.js";
 
 /**
@@ -14,7 +15,7 @@ import {
  * interrupting catcher removes, `Compensation.dropWithin`; a queued signal, `stale`). `null` when it stands.
  */
 export function requireScope(state: State, scope: ScopeOccurrenceId): Outcome | null {
-  return state.scopes.some((entry) => entry.id === scope) ? null : semanticFailure(SemanticCause.Invariant, "begin-into-missing-scope");
+  return stands(state, scope) ? null : semanticFailure(SemanticCause.Invariant, "begin-into-missing-scope");
 }
 
 /**
@@ -76,8 +77,8 @@ export function queuedNames(work: SignalRun, state: State): readonly ScopeOccurr
  * has not reached fails as never issued (`gone`, `requireScope`).
  */
 function stale(state: State, work: SignalRun): boolean {
-  return work.scopes.some((scope) => scopeIssued(state, scope) && !state.scopes.some((entry) => entry.id === scope)) ||
-    work.occurrences.some((id) => occurrenceIssued(state, id) && !state.occurrences.some((occurrence) => occurrence.id === id));
+  return work.scopes.some((scope) => scopeIssued(state, scope) && !stands(state, scope)) ||
+    work.occurrences.some((id) => occurrenceIssued(state, id) && occurrenceOf(state, id) === null);
 }
 
 /**
@@ -90,8 +91,8 @@ function stale(state: State, work: SignalRun): boolean {
  * claim CIB-LIM-0055. `null` when every target stands.
  */
 function gone(state: State, work: SignalRun): string | null {
-  if (work.requires.some((scope) => !state.scopes.some((entry) => entry.id === scope))) return "queued-work-scope-gone";
-  return work.acts.some((id) => !state.occurrences.some((occurrence) => occurrence.id === id)) ? "queued-work-occurrence-gone" : null;
+  if (work.requires.some((scope) => !stands(state, scope))) return "queued-work-scope-gone";
+  return work.acts.some((id) => occurrenceOf(state, id) === null) ? "queued-work-occurrence-gone" : null;
 }
 
 /**

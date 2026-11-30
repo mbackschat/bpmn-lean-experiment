@@ -8,6 +8,7 @@ import { type ElementId, type Value, VariableEvent } from "../il/types.js";
 import {
   calledRoot, compareScopeOccurrenceId, insertVariable, type ScopeOccurrenceId, scopeParent, ownVariables, type State, stands,
   treeMapInsert,
+  scopeOf,
 } from "../state.js";
 
 /**
@@ -17,7 +18,7 @@ import {
 export function declaring(state: State, scope: ScopeOccurrenceId, element: ElementId): ScopeOccurrenceId | null {
   for (let current: ScopeOccurrenceId | null = scope; current !== null; current = scopeParent(current)) {
     const frame = current;
-    if (state.scopes.find((candidate) => candidate.id === frame)?.element === element) return frame;
+    if (scopeOf(state, frame)?.element === element) return frame;
     if (calledRoot(state, frame) || !stands(state, frame)) return null;
   }
   return null;

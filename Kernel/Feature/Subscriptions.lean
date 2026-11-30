@@ -194,7 +194,7 @@ def arm (ctx : Ctx) (host : OccurrenceId) (element : ElementId) (scope : ScopeOc
 /-- The Conditional boundaries of the occurrence that opened `scope`, evaluated at `scope`'s arming when they are
 enabled with its Event Sub-Process starts (`enabledWith`); the ones that hold come back in declaration order. -/
 def enabledBoundaries (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) : Except Failure (State × List OpenItem) :=
-  match (state.scopes.find? (·.id == scope)).bind (·.occurrence) with
+  match (state.scopeOf? scope).bind (·.occurrence) with
   | some host =>
     if enabledWith ctx state host != some scope then .ok (state, []) else
     ((itemsInOrder ctx.positionLe state.openItems).filter fun item => item.attachedTo == some host && (ctx.program.boundary? item.element).isSome).foldlM
@@ -225,7 +225,7 @@ def armGateway (ctx : Ctx) (occurrence : OccurrenceId) (gateway : ElementId) (sc
 /-- What the variables visible from `scope`'s parent read, without `scope`'s own: none at a root or a called root,
 whose start or call variables CIB sets after it subscribes (`PvmExecutionImpl.java:278-286`). -/
 def enclosingContext (program : Program) (state : State) (scope : ScopeOccurrenceId) : EvalContext :=
-  let parent := if state.calledRoot scope then none else (state.scopes.find? (·.id == scope)).bind (·.parent)
+  let parent := if state.calledRoot scope then none else (state.scopeOf? scope).bind (·.parent)
   { variables := (parent.map (state.visible program)).getD [], nowMs := state.logicalTimeMs,
     bounds := program.options.bounds }
 

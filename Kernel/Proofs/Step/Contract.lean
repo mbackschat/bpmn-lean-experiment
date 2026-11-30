@@ -201,8 +201,8 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
   have linked : Laws.Compensation.InstanceLinked ctx.program state occurrence.scope target := by
     rcases (Laws.Compensation.placement_from placed).1 with same | ⟨entry, found, link, rest⟩
     · exact same ▸ .refl _
-    have named : entry.id = occurrence.scope := by simpa using List.find?_some found
-    exact named ▸ .parent entry target (List.mem_of_find?_eq_some found) link (.inr (.inl ⟨_, rest.1, rest.2⟩))
+    have named : entry.id = occurrence.scope := (Laws.State.scopeOf?_some found).2
+    exact named ▸ .parent entry target (Laws.State.scopeOf?_some found).1 link (.inr (.inl ⟨_, rest.1, rest.2⟩))
   have moved : ∀ record ∈ inner, Laws.Compensation.RecordHeld ctx.program state
       (Laws.Compensation.recordElements record) target := fun record held => by
     obtain ⟨owned, found, named⟩ := inside record held

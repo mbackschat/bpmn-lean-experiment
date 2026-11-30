@@ -239,7 +239,7 @@ Multi-Instance Sub-Process, or inside a called instance of a Multi-Instance Call
 (#116). -/
 def Ctx.runsAsInstance (ctx : Ctx) (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : Bool :=
   ctx.scopeRole state scope == .multiInstanceInstance &&
-    (state.scopes.find? (·.id == scope)).bind (·.element) == some element
+    (state.scopeOf? scope).bind (·.element) == some element
 
 /-- `bindings` with only the last binding of each target, by target name: a target bound twice keeps the value written
 last, as CIB's sequential writes do, and the bindings, one per target, then commute, so they are kept in the name order

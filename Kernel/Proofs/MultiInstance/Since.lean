@@ -80,7 +80,7 @@ theorem Moves.ofEnds {s t : State} {spare : Option OccurrenceId} (step : EndsSte
   ⟨step.issued, fun o' inside => (step.held o' inside).imp_right
     (Or.elim · (·.1) fun ⟨_, _, takes⟩ => takes.fresh), started⟩
 
-theorem Moves.same {s t : State} (occurrences : t.occurrences = s.occurrences) (scopes : t.scopes = s.scopes)
+theorem Moves.same {s t : State} (occurrences : t.occurrences = s.occurrences) (scopes : t.scopeMap = s.scopeMap)
     (named : t.instanceId = s.instanceId) (issued : Laws.State.OccurrenceGrows s t)
     (started : t.draft.started = s.draft.started) : Moves s t :=
   ⟨issued, fun o' inside => .inl ⟨o', occurrences ▸ inside, rfl,
@@ -190,7 +190,7 @@ theorem Snapshots.reserve {b s : State} (kept : Snapshots b s) (element : Elemen
 /-- The state operations keep `Unstarted`: each moves the occurrences and keys as `Laws.Step.EndsStep` says and keeps
 the draft's starts; the Multi-Instance ones as well, since it reads no body's record. -/
 theorem unstarted_alongside (b : State) (program : Program) : Alongside program (Unstarted b) where
-  frame s _ moved kept := kept.move (.same moved.occurrences moved.scopes moved.instanceId
+  frame s _ moved kept := kept.move (.same moved.occurrences moved.scopeMap moved.instanceId
     (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals moved.occurrenceOrdinals moved.table)
     (by rw [moved.started]))
   emit s _ _ _ _ _ kept := by

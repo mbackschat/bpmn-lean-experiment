@@ -111,7 +111,7 @@ theorem PlacedLane.standing {program : Program} {s : State} (lane : PlacedLane p
 theorem instanceRoot_issued {program : Program} {s : State} (formed : WellFormed program s) {x : ScopeOccurrenceId}
     (present : x ∈ scopeIds s) : Laws.State.ScopeIssued s (s.instanceRoot x) := by
   obtain ⟨name, chain, reading, rest⟩ := Laws.State.instanceIn_exists formed present
-  rw [instanceRoot_chain reading formed.distinct.scopes reading.mem]
+  rw [instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem]
   have root : Laws.State.ScopeIssued s State.root := by
     obtain ⟨entry, member, named⟩ := List.mem_map.mp formed.rooted.1
     exact named ▸ formed.issued.scopes entry member
@@ -316,7 +316,7 @@ theorem listKept {α : Type} {P : α → Prop} {list : List α} : ∀ x ∈ list
 
 /-- The lane carries to a state with `s`'s scope occurrences and instance entries that issued no less, whose occurrence
 records and work `s` holds or `t` places. -/
-theorem PlacedLane.within (formed : WellFormed program s) (lane : PlacedLane program s) (scopes : t.scopes = s.scopes)
+theorem PlacedLane.within (formed : WellFormed program s) (lane : PlacedLane program s) (scopeMap : t.scopeMap = s.scopeMap)
     (instances : t.slots.instances = s.slots.instances) (ordinals : t.scopeOrdinals = s.scopeOrdinals)
     (table : Laws.State.TableGrows s t)
     (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences ∨ OccurrenceFits program s t o)
@@ -328,6 +328,7 @@ theorem PlacedLane.within (formed : WellFormed program s) (lane : PlacedLane pro
     (bodies : ∀ run ∈ t.slots.multiInstances, run ∈ s.slots.multiInstances ∨ BodyPlaced program t run)
     (parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked ∨ WaitPlaced program t waiting) :
     PlacedLane program t := by
+  have scopes := Laws.State.scopes_congr scopeMap
   have ids : scopeIds t = scopeIds s := by unfold scopeIds; rw [scopes]
   have grows : Laws.State.ScopeGrows s t := .of_same ids ordinals table
   have owners : ∀ o ∈ t.occurrences, ∀ entry ∈ s.scopes, entry.occurrence = some o.id →
@@ -341,10 +342,10 @@ theorem PlacedLane.within (formed : WellFormed program s) (lane : PlacedLane pro
     · exact absurd (named ▸ formed.issued.occurrences owner present) fresh
   refine lane.carry formed ⟨?_, ?_, ?_, fun entry member => grows.issued (lane.rootsIssued entry
     (instances ▸ member)), ?_, fun entry member element parent named link stands =>
-    (lane.scopes entry (scopes ▸ member) element parent named link (ids ▸ stands)).same scopes
+    (lane.scopes entry (scopes ▸ member) element parent named link (ids ▸ stands)).same scopeMap
       (fun _ inside => instances ▸ inside), fun entry member called => ?_, ?_,
     fun entry member => ids ▸ lane.rootsStanding entry (instances ▸ member)⟩ grows
-    (fun _ member => .inl (ids ▸ member)) (fun x _ _ => instanceRoot_congr scopes x)
+    (fun _ member => .inl (ids ▸ member)) (fun x _ _ => instanceRoot_congr scopeMap x)
     (fun _ member => .inl (instances ▸ member)) occurrences (fun o member => ?_)
     (fun _ _ _ old => ids ▸ flow_present formed old) signals tokens runs retained bodies parked
   · rw [instances]; exact lane.placed.rooted
@@ -384,9 +385,9 @@ theorem PlacedLane.shrink (formed : WellFormed program s) (lane : PlacedLane pro
   have stays : ∀ {x}, x ∈ scopeIds s → ¬ out x → x ∈ scopeIds t := fun member free => by
     obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp member
     exact List.mem_map.mpr ⟨entry, (scopes entry).mpr ⟨inside, free⟩, rfl⟩
-  have nodup : (scopeIds t).Nodup := Laws.State.scopeList_nodup (fewer.keyed formed.distinct.scopesKeyed)
+  have keyedT : Laws.State.ScopesKeyed t.scopeMap := fewer.keyed formed.distinct.scopesKeyed
   have roots : ∀ x ∈ scopeIds t, x ∈ scopeIds s → t.instanceRoot x = s.instanceRoot x := fun x member old =>
-    instanceRoot_transport formed old nodup fun entry inside within => (scopes entry).mpr
+    instanceRoot_transport formed old keyedT fun entry inside within => (scopes entry).mpr
       ⟨inside, fun outside => (present member).2 (upward x entry.id (List.mem_map.mpr ⟨entry, inside, rfl⟩) within
         outside)⟩
   have move : ∀ {element x}, x ∈ scopeIds t → PlacedIn program s element x → PlacedIn program t element x :=
@@ -452,12 +453,9 @@ theorem PlacedLane.grown (formed : WellFormed program s) (lane : PlacedLane prog
       · exact ⟨entry, .inr rfl, rfl⟩
   have held : ∀ {x}, x ∈ scopeIds s → x ∈ scopeIds t := fun old => (ids _).mpr (.inl old)
   have rootIssued : Laws.State.ScopeIssued s State.root := present_issued formed formed.rooted.1
-  have nodup : (scopeIds t).Nodup := by
-    unfold scopeIds
-    rw [Laws.State.scopes_eq t, scopeMap]
-    exact Laws.State.scopeList_nodup (Laws.State.scopesKeyed_insert formed.distinct.scopesKeyed entry)
   have roots : ∀ x ∈ scopeIds t, x ∈ scopeIds s → t.instanceRoot x = s.instanceRoot x := fun x _ old =>
-    instanceRoot_wider formed old nodup fun other inside => (scopes other).mpr (.inl inside)
+    instanceRoot_wider formed old (by rw [scopeMap]; exact Laws.State.scopesKeyed_insert formed.distinct.scopesKeyed entry)
+      fun other inside => (scopes other).mpr (.inl inside)
   have newRoot : ∀ data ∈ t.slots.instances, data ∈ s.slots.instances ∨ data.root = entry.id ∧ data.definition.isSome :=
     fun data member => by
       rw [instances] at member
@@ -599,13 +597,14 @@ theorem SignalPlaced.ofComplete {id : OccurrenceId} {leave : Leave} {writes : Li
 /-- The lane carries to a state with `s`'s scope occurrences, instance entries, work stack and slots that issued no
 less, holds some of its occurrence records, and queues `s`'s signals or ones it places: what queuing a signal, issuing
 an identifier and dropping a record do, read without `WellFormed`. -/
-theorem PlacedLane.queue (lane : PlacedLane program s) (scopes : t.scopes = s.scopes)
+theorem PlacedLane.queue (lane : PlacedLane program s) (scopeMap : t.scopeMap = s.scopeMap)
     (instances : t.slots.instances = s.slots.instances) (ordinals : t.scopeOrdinals = s.scopeOrdinals)
     (table : Laws.State.TableGrows s t)
     (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences) (tokens : Laws.State.allQueuedTokens t = Laws.State.allQueuedTokens s) (slots : t.slots = s.slots)
     (signals : ∀ signal ∈ (Laws.State.allSignals t), signal ∈ (Laws.State.allSignals s) ∨ SignalPlaced program t signal) : PlacedLane program t := by
+  have scopes := Laws.State.scopes_congr scopeMap
   have place : ∀ {element x}, PlacedIn program s element x → PlacedIn program t element x :=
-    fun placed => placed.same scopes fun _ inside => instances ▸ inside
+    fun placed => placed.same scopeMap fun _ inside => instances ▸ inside
   have ids : scopeIds t = scopeIds s := by unfold scopeIds; rw [scopes]
   have begins : ∀ request, Queued s request → request.scope ∈ scopeIds t → BeginPlaced program t request :=
     fun request queued stands => have placed := lane.begins request queued (ids ▸ stands)
@@ -670,11 +669,12 @@ theorem PlacedLane.queue (lane : PlacedLane program s) (scopes : t.scopes = s.sc
 
 /-- A signal placed in `s` is placed in a state with its scope occurrences, instance entries, occurrence records and
 counter. -/
-theorem SignalPlaced.same {signal : Signal} (placed : SignalPlaced program s signal) (scopes : t.scopes = s.scopes)
+theorem SignalPlaced.same {signal : Signal} (placed : SignalPlaced program s signal) (scopeMap : t.scopeMap = s.scopeMap)
     (instances : t.slots.instances = s.slots.instances) (occurrences : t.occurrences = s.occurrences)
     (ordinals : t.scopeOrdinals = s.scopeOrdinals) (table : Laws.State.TableGrows s t) : SignalPlaced program t signal := by
+  have scopes := Laws.State.scopes_congr scopeMap
   have place : ∀ {element x}, PlacedIn program s element x → PlacedIn program t element x :=
-    fun placed => placed.same scopes fun _ inside => instances ▸ inside
+    fun placed => placed.same scopeMap fun _ inside => instances ▸ inside
   have ids : scopeIds t = scopeIds s := by unfold scopeIds; rw [scopes]
   have issued : ∀ {y}, Laws.State.ScopeIssued s y → Laws.State.ScopeIssued t y :=
     (Laws.State.ScopeGrows.of_same ids ordinals table).issued

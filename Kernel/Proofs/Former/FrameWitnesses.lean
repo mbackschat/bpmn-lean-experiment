@@ -111,11 +111,16 @@ theorem issued_of_count {s : State} (historic : Laws.State.Historic s) {parent :
       exact ⟨fun _ => committed, history.layered parent (history.standing_key standing)⟩
 
 /-- The process root is its own instance root in every state holding only it. -/
-theorem rootOnly_root {s : State} (scopes : s.scopes = [{ id := State.root, element := none, position := 0 }]) :
+theorem rootOnly_root {s : State}
+    (scopeMap : s.scopeMap = (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }) :
     s.instanceRoot State.root = State.root := by
+  have scopes : s.scopes = [{ id := State.root, element := none, position := 0 }] := by
+    rw [Laws.State.scopes_eq, scopeMap, Laws.State.scopeList_single]
+  have keyed : Laws.State.ScopesKeyed s.scopeMap := by
+    rw [scopeMap]; exact Laws.State.scopesKeyed_insert Laws.State.scopesKeyed_empty { id := State.root, element := none, position := 0 }
   have reading : Laws.State.InstanceIn s State.root (.named s.instanceId) [{ id := State.root, element := none, position := 0 }] :=
     .root { id := State.root, element := none, position := 0 } (by simp [scopes]) rfl (by simp [Laws.State.root_eq])
-  rw [instanceRoot_chain reading (by simp [Laws.State.scopeIds, scopes]) reading.mem]
+  rw [instanceRoot_chain reading keyed reading.mem]
   simp [chainRoot]
 
 /-- What runs the called process is misplaced where a scope occurrence's instance root is the process root. -/
@@ -153,7 +158,7 @@ theorem unpaired_emit_rejected (f : FlowId) (ends : (topCalled program definitio
   rw [Laws.State.emit_eq] at lane
   exact rootOnly_misplaced program definition
     (lane.tokens f State.root ⟨"T"⟩ (by simp [Laws.State.allQueuedTokens, staleComplete, staleOccurrence]) ends)
-    (rootOnly_root (by simp [staleComplete, Laws.State.scopeList_single])) (by simp [staleComplete]) (topCalled_placed program definition)
+    (rootOnly_root rfl) (by simp [staleComplete]) (topCalled_placed program definition)
 
 /-- The key a first scope occurrence of `Y` takes below the process root. -/
 abbrev freshKey : ScopeOccurrenceId := State.root.child ⟨"Y"⟩ (.fresh (.ofRoot .seed) 0)
@@ -201,7 +206,7 @@ theorem unissued_enter_rejected :
       [freshEntry, { id := State.root, element := none, position := 0 }] :=
     .up freshEntry State.root _ _ freshHeld rfl (by simp [freshEntry])
       (.root { id := State.root, element := none, position := 0 } rootHeld rfl (by simp [Laws.State.root_eq]))
-  have root := instanceRoot_chain reading (Laws.State.scopeList_nodup keyed) reading.mem
+  have root := instanceRoot_chain reading keyed reading.mem
   exact rootOnly_misplaced program definition placed (by rw [root]; simp [chainRoot])
     (by rw [entered]; simp [pendingFresh]) (topCalled_placed program definition)
 
@@ -337,7 +342,8 @@ theorem unstood_reserve_rejected :
       obtain ⟨go, start, _, step⟩ :=
         Laws.State.instanceRoot_go (leftTaken.reserve ⟨"T"⟩ leftKey).1
       rw [start, show leftKey.segments.length + 1 = 0 + 1 + 1 by simp [Laws.State.root_eq], step,
-        Laws.State.calledRoot_eq, reserves.scopes]
+        Laws.State.calledRoot_eq, Laws.State.scopeOf?_find
+          (by rw [reserves.scopeMap]; exact Laws.State.scopesKeyed_insert Laws.State.scopesKeyed_empty { id := State.root, element := none, position := 0 }), reserves.scopes]
       simp [leftTaken, leftReservation, Laws.State.scopeList_single, Laws.State.root_eq, Laws.State.child_eq]
     exact rootOnly_misplaced program definition
       (reserves.placed ▸ reserves.kind ▸ after.placed.occurrences _ (reserves.reserved_mem_of_empty rfl))
@@ -376,7 +382,8 @@ theorem unstood_subscription_rejected :
     have root : (leftRun.reserve sharedX.id leftKey).1.instanceRoot leftKey = State.root := by
       obtain ⟨go, start, _, step⟩ := Laws.State.instanceRoot_go (leftRun.reserve sharedX.id leftKey).1
       rw [start, show leftKey.segments.length + 1 = 0 + 1 + 1 by simp [Laws.State.root_eq], step,
-        Laws.State.calledRoot_eq, reserves.scopes]
+        Laws.State.calledRoot_eq, Laws.State.scopeOf?_find
+          (by rw [reserves.scopeMap]; exact Laws.State.scopesKeyed_insert Laws.State.scopesKeyed_empty { id := State.root, element := none, position := 0 }), reserves.scopes]
       simp [leftRun, Laws.State.scopeList_single, Laws.State.root_eq, Laws.State.child_eq]
     exact rootOnly_misplaced program definition
       (reserves.placed ▸ reserves.kind ▸ after.placed.occurrences _ (reserves.reserved_mem_of_empty rfl))

@@ -290,7 +290,7 @@ theorem compact_reach {start : State} {log : RunLog} {s t : State} (ran : compac
   change _ ∈ (advanceCounters _ _ _).scopes.map (·.id) at stands
   rw [(advance_raised _ _ _).scopes] at stands
   obtain ⟨z, member, same⟩ := List.mem_map.mp stands
-  exact advance_scope advanced (List.any_eq_true.mpr ⟨z, member, by simp [same]⟩)
+  exact advance_scope advanced (same ▸ Laws.State.stands_of_mem (Laws.State.renameState_scopesKeyed _ _ _ _) member)
 
 /-- Every next ordinal the fold holds is strictly above its slot's base: it counts one past an ordinal it took (K12g:
 an activation counter written back as the next ordinal less one stays positive). -/
@@ -467,7 +467,7 @@ theorem compact_reach_occurrence {start : State} {log : RunLog} {s t : State} (r
   change _ ∈ (advanceCounters _ _ _).scopes.map (·.id) at stands
   rw [(advance_raised _ _ _).scopes] at stands
   obtain ⟨z, member, same⟩ := List.mem_map.mp stands
-  exact advance_occurrence advanced (List.any_eq_true.mpr ⟨z, member, by simp [same]⟩)
+  exact advance_occurrence advanced (same ▸ Laws.State.stands_of_mem (Laws.State.renameState_scopesKeyed _ _ _ _) member)
 
 theorem compact_reach_item {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) {occurrence : OccurrenceId}
     {ordinal : Nat} (advanced : (assign schedule start log s).2[ClaimSlot.item occurrence]? = some ordinal)
@@ -478,7 +478,8 @@ theorem compact_reach_item {start : State} {log : RunLog} {s t : State} (ran : c
   · simp [assign_empty empty] at advanced
   change other ∈ (advanceCounters _ _ _).occurrences at member
   rw [(advance_raised _ _ _).occurrences] at member
-  exact advance_item advanced (List.any_eq_true.mpr ⟨other, member, by simp [same]⟩)
+  exact advance_item advanced (by
+    rw [← same, Laws.State.occurrence?_of_mem (Laws.State.renameState_occurrencesKeyed _ _ _ _) member]; rfl)
 
 /-- An item the commit leaves is an item of the settled state renamed. -/
 theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) {item : OpenItem}

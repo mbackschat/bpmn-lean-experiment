@@ -55,10 +55,12 @@ theorem compact_instanceIn (ran : compact schedule start log s = .ok t) (counted
 /-- **A standing scope occurrence keeps its process instance across the commit, resolved** (KD5). `u` is any well-formed
 state with the settled state's scope occurrences and instance, through which `Laws.State.instanceIn_exists` reads it. -/
 theorem compact_instanceOf {program : Program} {u : State} (ran : compact schedule start log s = .ok t)
-    (counted : CountersFrom start s) (formed : WellFormed program u) (scopes : s.scopes = u.scopes)
+    (counted : CountersFrom start s) (formed : WellFormed program u) (scopeMap : s.scopeMap = u.scopeMap)
     (named : s.instanceId = u.instanceId) (issued : IssuedBelow s) (rooted : Rooted s) (distinct : (scopeIds s).Nodup)
     {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) :
     t.instanceOf (renameScope (commitRenaming schedule start log s) x) = (s.instanceOf x).rename (commitRenaming schedule start log s) := by
+  have scopes : s.scopes = u.scopes := scopes_congr scopeMap
+  have keyedS : ScopesKeyed s.scopeMap := scopeMap ▸ formed.distinct.scopesKeyed
   obtain ⟨name, chain, reading, rest⟩ := instanceIn_exists formed (by rw [scopeIds, ← scopes]; exact present)
   have nodup := rest.1
   have reading : InstanceIn s x name chain :=
@@ -71,15 +73,15 @@ theorem compact_instanceOf {program : Program} {u : State} (ran : compact schedu
     exact renameScope_apart counted rooted ((historic_of issued rooted).issued (reading.mem a am))
       (List.mem_map_of_mem (reading.mem b bm)) same
   have rootedAfter := compact_rooted ran issued rooted
-  rw [instanceOf_eq distinct (fun entry member orphan => (rooted.2.1 entry member).mp orphan) reading nodup]
+  rw [instanceOf_eq keyedS (fun entry member orphan => (rooted.2.1 entry member).mp orphan) reading nodup]
   exact instanceOf_eq
-    (compact_scopesNodup ran distinct)
+    (compact_scopesKeyed ran keyedS)
     (fun entry member orphan => (rootedAfter.2.1 entry member).mp orphan) (compact_instanceIn ran counted issued rooted distinct reading)
     renamedNodup
 
 /-- An occurrence keeps its public key across the commit. -/
 theorem compact_key {program : Program} {u : State} (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s)
-    (formed : WellFormed program u) (scopes : s.scopes = u.scopes) (named : s.instanceId = u.instanceId)
+    (formed : WellFormed program u) (scopeMap : s.scopeMap = u.scopeMap) (named : s.instanceId = u.instanceId)
     (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s) (distinct : (scopeIds s).Nodup)
     {occurrence : Occurrence} (member : occurrence ∈ t.occurrences) :
     ∃ old ∈ s.occurrences, key t occurrence = renameKey (commitRenaming schedule start log s) (key s old) ∧
@@ -92,7 +94,7 @@ theorem compact_key {program : Program} {u : State} (ran : compact schedule star
   have activation := mapped.activation
   refine ⟨old, inside, ?_, begun⟩
   simp only [key, scope, element, role, activation, renameKey_eq,
-    compact_instanceOf ran counted formed scopes named issued rooted distinct (owned.occurrenceScopes old inside)]
+    compact_instanceOf ran counted formed scopeMap named issued rooted distinct (owned.occurrenceScopes old inside)]
 
 /-- A standing scope occurrence's process instance is live (`Step.countLive`): the process instance, or the one its
 instance root calls, so the commit keeps the counters it activates under (DC24). -/
@@ -100,14 +102,14 @@ theorem countLive_instanceOf (state : State) (scope : ScopeOccurrenceId) {count 
     (named : count.processInstance = state.instanceOf scope) : countLive state count = true := by
   rw [instanceOf_root] at named
   simp only [countLive, instanceLive, Bool.or_eq_true, beq_iff_eq, List.any_eq_true]
-  cases found : state.scopes.find? (·.id == state.instanceRoot scope) with
+  cases found : state.scopeOf? (state.instanceRoot scope) with
   | none => simp only [found, Option.bind_none, Option.getD_none] at named; exact .inl (.inl named)
   | some y =>
     cases called : y.calledInstance with
     | none => simp only [found, called, Option.bind_some, Option.getD_none] at named; exact .inl (.inl named)
     | some q =>
       simp only [found, called, Option.bind_some, Option.getD_some] at named
-      exact .inl (.inr ⟨y, List.mem_of_find?_eq_some found, by rw [called, named]⟩)
+      exact .inl (.inr ⟨y, (Laws.State.scopeOf?_some found).1, by rw [called, named]⟩)
 
 /-- A scope occurrence's process instance is live. -/
 theorem instanceLive_instanceOf (state : State) (scope : ScopeOccurrenceId) :
@@ -317,7 +319,7 @@ theorem compact_counted (ran : compact schedule start log s = .ok t) (keyed : Ac
 
 /-- **`Distinct.keys` across the commit.** -/
 theorem compact_keysDistinct {program : Program} {u : State} (ran : compact schedule start log s = .ok t)
-    (counted : CountersFrom start s) (formed : WellFormed program u) (scopes : s.scopes = u.scopes)
+    (counted : CountersFrom start s) (formed : WellFormed program u) (scopeMap : s.scopeMap = u.scopeMap)
     (named : s.instanceId = u.instanceId) (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
     (distinct : Distinct s) (keyed : ActivationsKeyed s) (occurrences : OccurrencesCounted s) :
     (t.occurrences.map (key t)).Nodup := by
@@ -326,7 +328,7 @@ theorem compact_keysDistinct {program : Program} {u : State} (ran : compact sche
         renameKey (commitRenaming schedule start log s) (key s old) :=
     fun old inside => by
       simp only [key, renameKey_eq,
-        compact_instanceOf ran counted formed scopes named issued rooted distinct.scopes (owned.occurrenceScopes old inside)]
+        compact_instanceOf ran counted formed scopeMap named issued rooted distinct.scopes (owned.occurrenceScopes old inside)]
   have nodup : t.occurrences.Nodup :=
     Keyed.nodup_of_map (key := Occurrence.id) (occurrenceList_nodup (compact_occurrencesKeyed ran distinct.occurrencesKeyed))
   unfold List.Nodup
@@ -341,12 +343,12 @@ theorem compact_keysDistinct {program : Program} {u : State} (ran : compact sche
 
 /-- **`OccurrencesCounted` across the commit** (`occurrencesCounted`). -/
 theorem compact_occurrencesCounted {program : Program} {u : State} (ran : compact schedule start log s = .ok t)
-    (counted : CountersFrom start s) (formed : WellFormed program u) (scopes : s.scopes = u.scopes)
+    (counted : CountersFrom start s) (formed : WellFormed program u) (scopeMap : s.scopeMap = u.scopeMap)
     (named : s.instanceId = u.instanceId) (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
     (distinct : (scopeIds s).Nodup) (keyed : ActivationsKeyed s) (occurrences : OccurrencesCounted s) :
     OccurrencesCounted t := by
   intro occurrence member
-  obtain ⟨old, inside, same, -⟩ := compact_key ran counted formed scopes named issued owned rooted distinct member
+  obtain ⟨old, inside, same, -⟩ := compact_key ran counted formed scopeMap named issued owned rooted distinct member
   rw [same]
   exact compact_counted ran keyed issued.slots (by rw [← same]; exact instanceLive_instanceOf t occurrence.scope)
     (occurrences old inside)

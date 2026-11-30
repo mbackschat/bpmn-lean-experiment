@@ -4,7 +4,7 @@
  * membership readers ask; `subtree` the same scope occurrences in the order a clearing journals them, by their order
  * positions (DC25). Part of the State layer, above `state.ts`; `hooks.ts` re-exports it to the features.
  */
-import { type Issue, root, type ScopeOccurrenceId, scopeParent, type State } from "../state.js";
+import { type Issue, root, type ScopeOccurrenceId, scopeOf, scopeParent, type State } from "../state.js";
 
 /** Whether the key `inner` lies strictly below the key `outer`: `outer` is a proper tail of it. */
 export function below(outer: ScopeOccurrenceId, inner: ScopeOccurrenceId): boolean {
@@ -28,7 +28,7 @@ export function inside(state: State, scope: ScopeOccurrenceId): readonly ScopeOc
 export function ranks(state: State, outer: ScopeOccurrenceId, inner: ScopeOccurrenceId): readonly Issue[] {
   const positions: Issue[] = [];
   for (let current = inner; current !== outer && current !== root; current = scopeParent(current) ?? root) {
-    positions.unshift(state.scopes.find((entry) => entry.id === current)?.position ?? 0);
+    positions.unshift(scopeOf(state, current)?.position ?? 0);
   }
   return positions;
 }

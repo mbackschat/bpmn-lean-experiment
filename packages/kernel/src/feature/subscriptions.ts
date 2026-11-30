@@ -102,6 +102,7 @@ import {
   SemanticCause,
   semanticFailure,
   itemAt, itemsInOrder, type OccurrenceId,
+  scopeOf,
 } from "../state.js";
 import {
   EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
@@ -237,7 +238,7 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
  * start or call variables CIB sets after it subscribes (`PvmExecutionImpl.java:278-286`).
  */
 function enclosingContext(program: Program, state: State, scope: ScopeOccurrenceId): EvalContext {
-  const parent = calledRoot(state, scope) ? null : scopeOccurrenceParent(state.scopes.find((entry) => entry.id === scope));
+  const parent = calledRoot(state, scope) ? null : scopeOccurrenceParent(scopeOf(state, scope));
   return { variables: parent === null ? [] : visible(state, program, parent), nowMs: state.logicalTimeMs, bounds: program.options.bounds };
 }
 
@@ -436,7 +437,7 @@ export function arm(ctx: Ctx, host: OccurrenceId, element: ElementId, scope: Sco
  * with its Event Sub-Process starts (`enabledWith`); the ones that hold come back in declaration order.
  */
 function enabledBoundaries(ctx: Ctx, scope: ScopeOccurrenceId, state: State): Result<readonly [State, readonly OpenItem[]]> {
-  const host = state.scopes.find((entry) => entry.id === scope)?.occurrence ?? null;
+  const host = scopeOf(state, scope)?.occurrence ?? null;
   if (host === null || enabledWith(ctx, state, host) !== scope) return committed([state, []]);
   let current = state;
   const fired: OpenItem[] = [];

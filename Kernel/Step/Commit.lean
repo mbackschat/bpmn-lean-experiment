@@ -209,16 +209,16 @@ def advanceCounters (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare)
     match slot with
     | .scope slot =>
       let slot := { slot with parent := renameScope r slot.parent }
-      if renamed.scopes.any (·.id == slot.parent) then { state with scopeOrdinals := raiseCounter state.scopeOrdinals slot ordinal }
+      if renamed.stands slot.parent then { state with scopeOrdinals := raiseCounter state.scopeOrdinals slot ordinal }
       else state
     | .occurrence slot =>
       let slot := { slot with parent := renameScope r slot.parent }
-      if renamed.scopes.any (·.id == slot.parent) then
+      if renamed.stands slot.parent then
         { state with occurrenceOrdinals := raiseCounter state.occurrenceOrdinals slot ordinal }
       else state
     | .item occurrence =>
       let occurrence := renameId r occurrence
-      if renamed.occurrences.any (·.id == occurrence) then
+      if (renamed.occurrence? occurrence).isSome then
         { state with itemOrdinals := raiseCounter state.itemOrdinals occurrence ordinal }
       else state
     | .position => { state with nextOrder := max ordinal state.nextOrder }

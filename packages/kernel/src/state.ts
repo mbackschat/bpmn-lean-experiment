@@ -566,7 +566,7 @@ export function ownScope(state: State, host: OccurrenceId, scope: ScopeOccurrenc
 
 /** Whether the scope occurrence `scope` stands. */
 export function stands(state: State, scope: ScopeOccurrenceId): boolean {
-  return state.scopes.some((entry) => entry.id === scope);
+  return scopeOf(state, scope) !== null;
 }
 
 /**
@@ -810,7 +810,7 @@ export function enterScope(
   const [issued, ordinal] = issue(state, { tag: ClaimSlotTag.Scope, slot: { parent, element } });
   const id = childScope(parent, element, ordinal);
   const [positioned, position] = issuePosition(issued);
-  const unmarked = state.scopes.filter((candidate) => candidate.id === id).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []);
+  const unmarked = [scopeOccurrenceParent(scopeOf(state, id))].flatMap((parent) => parent ?? []);
   return [
     {
       ...positioned,
@@ -829,9 +829,9 @@ export function enterScope(
  * (BPMN 2.0.2 §13.3.4); otherwise the children of its element.
  */
 export function childrenOf(state: State, program: Program, scope: ScopeOccurrenceId): readonly Element[] {
-  const occurrence = state.scopes.find((candidate) => candidate.id === scope);
+  const occurrence = scopeOf(state, scope);
   const bound = state.slots.instances.find((entry) => entry.root === scope)?.definition ?? null;
-  if (occurrence !== undefined && occurrence.calledInstance !== null && bound !== null) {
+  if (occurrence !== null && occurrence.calledInstance !== null && bound !== null) {
     const process = program.processes.find((candidate) => definitionRefEquals(candidate.definition, bound));
     return process === undefined ? [] : programProcessChildren(program, process);
   }

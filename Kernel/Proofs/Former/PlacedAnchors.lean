@@ -89,7 +89,7 @@ theorem instanceRoot_called {program : Program} {s : State} (formed : WellFormed
     (member : root ∈ s.scopes) {name : InstanceName} (called : root.calledInstance = some name) :
     s.instanceRoot root.id = root.id := by
   have reading := InstanceIn.called root name member called
-  rw [instanceRoot_chain reading formed.distinct.scopes reading.mem]
+  rw [instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem]
   simp [chainRoot, called]
 
 /-- The process root is its own instance root. -/
@@ -102,7 +102,7 @@ theorem instanceRoot_root {program : Program} {s : State} (formed : WellFormed p
   | some name => exact instanceRoot_called formed member called
   | none =>
     have reading := InstanceIn.root entry member called parentless
-    rw [instanceRoot_chain reading formed.distinct.scopes reading.mem]
+    rw [instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem]
     simp [chainRoot, called, named]
 
 /-- Two members of a list whose images are pairwise distinct are one when their images are. -/
@@ -175,11 +175,8 @@ theorem childrenOf_placed {program : Program} {s : State} (refs : ReferencesPlac
     (formed : WellFormed program s) (lane : PlacedLane program s) {scope : ScopeOccurrenceId} {child : Element}
     (inside : child ∈ s.childrenOf program scope) (stands : scope ∈ scopeIds s) :
     PlacedIn program s child.header.id scope := by
-  obtain ⟨entry, found⟩ : ∃ entry, s.scopes.find? (·.id == scope) = some entry := by
-    obtain ⟨present, member, named⟩ := List.mem_map.mp stands
-    exact Option.isSome_iff_exists.mp (List.find?_isSome.mpr ⟨present, member, by simp [named]⟩)
-  have member := List.mem_of_find?_eq_some found
-  have named : entry.id = scope := by simpa using List.find?_some found
+  obtain ⟨entry, member, named⟩ := List.mem_map.mp stands
+  have found := Laws.State.scopeOf?_of_mem formed.distinct.scopesKeyed member
   subst named
   rcases Laws.State.childrenOf_cases inside with ⟨entry', found', called, rest⟩ | ⟨unbound, children⟩
   · rw [found] at found'
@@ -289,7 +286,7 @@ theorem anchored_placed {program : Program} {s : State} (refs : ReferencesPlaced
     · exact holds.2.gateways occurrence anchor scope armed present
     · obtain ⟨rfl, rfl⟩ := rest
       exact holds.2.raises raised origin queued present
-  exact placed.transport instances (instanceRoot_wider formed stands holds.1.distinct.scopes scopes).symm
+  exact placed.transport instances (instanceRoot_wider formed stands holds.1.distinct.scopesKeyed scopes).symm
 
 /-! ## Stored records -/
 

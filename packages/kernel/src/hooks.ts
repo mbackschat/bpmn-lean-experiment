@@ -91,6 +91,7 @@ import {
   semanticFailure,
   issueNotAfter, type Issue, itemsInOrder, type OccurrenceId, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
+  scopeOf,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -449,7 +450,7 @@ export function ctxNameText(ctx: Ctx, state: State, name: InstanceName): string 
  */
 export function ctxRunsAsInstance(ctx: Ctx, state: State, element: ElementId, scope: ScopeOccurrenceId): boolean {
   return ctx.scopeRole(state, scope) === ScopeRole.MultiInstanceInstance &&
-    state.scopes.find((entry) => entry.id === scope)?.element === element;
+    scopeOf(state, scope)?.element === element;
 }
 
 /**

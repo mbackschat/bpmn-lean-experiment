@@ -82,7 +82,7 @@ the compensation slot, the instance entries, the queued begins in queue order (`
 (`Laws.Step.resumesOf`), and `t` has no reservation pending (`Laws.Step.OccurPending`), flow token
 (`Laws.Step.flowsOf`), join wait or queued signal that places work (`Laws.Step.placing`) that `s` lacks. -/
 structure Unmoved (s t : State) : Prop where
-  scopes : t.scopes = s.scopes
+  scopeMap : t.scopeMap = s.scopeMap
   scopeOrdinals : t.scopeOrdinals = s.scopeOrdinals
   occurrences : t.occurrences = s.occurrences
   occurrenceOrdinals : t.occurrenceOrdinals = s.occurrenceOrdinals
@@ -114,7 +114,7 @@ structure Unmoved (s t : State) : Prop where
 
 /-- `Unmoved` stating only the fields a change moves: every other field holds by definition, so a field added to
 `Unmoved` is one edit here. -/
-theorem Unmoved.same {s t : State} (scopes : t.scopes = s.scopes := by exact rfl)
+theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exact rfl)
     (scopeOrdinals : t.scopeOrdinals = s.scopeOrdinals := by exact rfl)
     (occurrences : t.occurrences = s.occurrences := by exact rfl)
     (occurrenceOrdinals : t.occurrenceOrdinals = s.occurrenceOrdinals := by exact rfl)
@@ -140,8 +140,10 @@ theorem Unmoved.same {s t : State} (scopes : t.scopes = s.scopes := by exact rfl
     (parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked := by exact fun _ held => held)
     (placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s :=
       by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl) : Unmoved s t :=
-  ⟨scopes, scopeOrdinals, occurrences, occurrenceOrdinals, itemOrdinals, table, nextCompletion, nextOrder, activations, journal, transitions, issuing, started, ended, instanceId, multiInstances, compensation, begins,
+  ⟨scopeMap, scopeOrdinals, occurrences, occurrenceOrdinals, itemOrdinals, table, nextCompletion, nextOrder, activations, journal, transitions, issuing, started, ended, instanceId, multiInstances, compensation, begins,
     triggers, resumes, deferred, queuedSignals, queuedTokens, pending, instances, flows, parked, placings, idle⟩
+
+theorem Unmoved.scopes {s t : State} (moved : Unmoved s t) : t.scopes = s.scopes := Laws.State.scopes_congr moved.scopeMap
 
 /-- What `Unmoved` keeps of the queued begins, in both queues. -/
 theorem Unmoved.allBegins {s t : State} (moved : Unmoved s t) :

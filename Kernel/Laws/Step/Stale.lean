@@ -22,7 +22,7 @@ open Kernel Kernel.Step
 
 /-- `Step.stale` restated. -/
 theorem stale_eq {state : State} {work : SignalWork} : stale state work =
-    (work.scopes.any (fun scope => scopeIssued state scope && !state.scopes.any (·.id == scope)) ||
+    (work.scopes.any (fun scope => scopeIssued state scope && !state.stands scope) ||
       work.occurrences.any fun id => occurrenceIssued state id && (state.occurrence? id).isNone) := by
   unfold stale; rfl
 
@@ -49,9 +49,9 @@ theorem scopeIssued_of_issued {state : State} {scope : ScopeOccurrenceId} (issue
     · rename_i unit index ordinal
       simp [Std.ExtTreeMap.contains_eq_isSome_getElem?, ordinal, history.tabled segment rest unit index held ordinal]
     · rename_i n ordinal
-      by_cases stands : state.scopes.any (·.id == .ofSegments rest) = true
+      by_cases stands : state.stands (.ofSegments rest) = true
       · simp only [stands, ite_true, decide_eq_true_eq]
-        exact history.below segment rest n held ordinal (by simpa using stands)
+        exact history.below segment rest n held ordinal (List.mem_map.mpr (Laws.State.mem_of_stands stands))
       · simp only [stands, Bool.false_eq_true, ite_false]
         exact ih _ (Laws.State.ScopeOccurrenceId.ofSegments_segments rest) (history.closed segment rest held)
 
@@ -65,20 +65,20 @@ theorem occurrenceIssued_of_issued {state : State} {id : OccurrenceId} (issued :
   · rename_i unit index ordinal
     simp [Std.ExtTreeMap.contains_eq_isSome_getElem?, ordinal, tabled unit index ordinal]
   · rename_i n ordinal
-    cases standing : state.scopes.any (·.id == id.scope) with
+    cases standing : state.stands id.scope with
     | false => rfl
     | true =>
       simp only [Bool.not_true, Bool.false_or, decide_eq_true_eq]
-      exact below n ordinal (by simpa [Laws.State.standingKeys] using standing)
+      exact below n ordinal (by simpa [Laws.State.standingKeys] using Laws.State.mem_of_stands standing)
 
 /-- The designated KD1 change: a committed key below a removed scope occurrence `segment` entered in `⟨outer⟩`, which
 stands and counted it, reads as issued whether or not some history holds it, since the counters that would tell went
 with the removed subtree; work naming it is stale (`stale_below_removed`), never the invariant failure of a key never
 issued. A fresh key is read from the issue table instead (DC12), so the change concerns committed keys alone. -/
 theorem scopeIssued_below_removed {state : State} {outer : List ScopeSegment} {segment : ScopeSegment} {n : Nat}
-    (stands : state.scopes.any (·.id == .ofSegments outer) = true) (committed : segment.ordinal = .committed n)
+    (stands : state.stands (.ofSegments outer) = true) (committed : segment.ordinal = .committed n)
     (counted : n < state.scopeOrdinals.getD { parent := .ofSegments outer, element := segment.element } 0)
-    (removed : ∀ rest, state.scopes.any (·.id == .ofSegments (rest ++ segment :: outer)) = false) (rest : List ScopeSegment)
+    (removed : ∀ rest, state.stands (.ofSegments (rest ++ segment :: outer)) = false) (rest : List ScopeSegment)
     (settled : ∀ inner ∈ rest, ∃ k, inner.ordinal = .committed k) :
     scopeIssued state (.ofSegments (rest ++ segment :: outer)) = true := by
   simp only [scopeIssued]
@@ -106,7 +106,7 @@ theorem scopeIssued_below_removed {state : State} {outer : List ScopeSegment} {s
 
 /-- `Step.gone` restated. -/
 theorem gone_eq {state : State} {work : SignalWork} : gone state work =
-    if work.requires.any (fun scope => !state.scopes.any (·.id == scope)) then some "queued-work-scope-gone"
+    if work.requires.any (fun scope => !state.stands scope) then some "queued-work-scope-gone"
     else if work.acts.any (fun id => (state.occurrence? id).isNone) then some "queued-work-occurrence-gone"
     else none := by
   unfold gone; rfl
@@ -128,7 +128,7 @@ theorem perform_stale {work : SignalWork} {state : State} (refused : stale state
 /-- Work naming a key below a removed scope occurrence that its standing parent counted fails the input as stale
 (`scopeIssued_below_removed`). -/
 theorem stale_below_removed {work : SignalWork} {state : State} {outer rest : List ScopeSegment} {segment : ScopeSegment}
-    {n : Nat} (stands : state.scopes.any (·.id == (.ofSegments outer)) = true) (committed : segment.ordinal = .committed n)
+    {n : Nat} (stands : state.stands (.ofSegments outer) = true) (committed : segment.ordinal = .committed n)
     (counted : n < state.scopeOrdinals.getD { parent := (.ofSegments outer), element := segment.element } 0)
     (removed : ∀ rest, state.scopes.any (·.id == (.ofSegments (rest ++ segment :: outer))) = false)
     (settled : ∀ inner ∈ rest, ∃ k, inner.ordinal = .committed k)
@@ -136,7 +136,7 @@ theorem stale_below_removed {work : SignalWork} {state : State} {outer rest : Li
     work.perform state = .error (.unsupported "interrupted-before-wait") := by
   apply perform_stale
   rw [stale_eq, Bool.or_eq_true, List.any_eq_true]
-  exact .inl ⟨_, named, by simp [scopeIssued_below_removed stands committed counted removed rest settled, removed rest]⟩
+  exact .inl ⟨_, named, by simp [scopeIssued_below_removed stands committed counted (fun rest => Laws.State.stands_false_of (removed rest)) rest settled, Laws.State.stands_false_of (removed rest)]⟩
 
 /-- K0.7's designated change: an occurrence key issued in a scope occurrence below a removed one that its standing
 parent counted reads as issued whatever its committed ordinal, even one never issued, since the counter that would tell went
@@ -144,7 +144,7 @@ with the removed subtree; work naming it while it is absent fails the input as s
 of a key never issued (`queued-work-occurrence-gone`). -/
 theorem stale_occurrence_below_removed {work : SignalWork} {state : State} {outer rest : List ScopeSegment}
     {segment : ScopeSegment} {id : OccurrenceId} {n : Nat}
-    (stands : state.scopes.any (·.id == (.ofSegments outer)) = true) (committed : segment.ordinal = .committed n)
+    (stands : state.stands (.ofSegments outer) = true) (committed : segment.ordinal = .committed n)
     (counted : n < state.scopeOrdinals.getD { parent := (.ofSegments outer), element := segment.element } 0)
     (removed : ∀ rest, state.scopes.any (·.id == (.ofSegments (rest ++ segment :: outer))) = false)
     (settled : ∀ inner ∈ rest, ∃ k, inner.ordinal = .committed k) (ordinal : ∃ k, id.ordinal = .committed k)
@@ -155,8 +155,8 @@ theorem stale_occurrence_below_removed {work : SignalWork} {state : State} {oute
   rw [stale_eq, Bool.or_eq_true, List.any_eq_true, List.any_eq_true]
   refine .inr ⟨id, named, ?_⟩
   obtain ⟨k, ordinal⟩ := ordinal
-  simp [occurrenceIssued, issuing, ordinal, scopeIssued_below_removed stands committed counted removed rest settled,
-    removed rest, absent]
+  simp [occurrenceIssued, issuing, ordinal, scopeIssued_below_removed stands committed counted (fun rest => Laws.State.stands_false_of (removed rest)) rest settled,
+    Laws.State.stands_false_of (removed rest), absent]
 
 theorem perform_gone {work : SignalWork} {state : State} {code : String} (fresh : stale state work = false)
     (absent : gone state work = some code) : work.perform state = .error (.semanticFailure .invariant code) := by
@@ -170,8 +170,8 @@ theorem perform_absent {work : SignalWork} {state : State} {scope : ScopeOccurre
     (absent : ∀ entry ∈ state.scopes, entry.id ≠ scope) :
     work.perform state = .error (.unsupported "interrupted-before-wait") ∨
       work.perform state = .error (.semanticFailure .invariant "queued-work-scope-gone") := by
-  have none : state.scopes.any (·.id == scope) = false :=
-    List.any_eq_false.mpr fun entry member same => absent entry member (by simpa using same)
+  have none : state.stands scope = false := by
+    rw [Laws.State.stands_eq, Laws.State.scopeOf?_none_of absent]; rfl
   cases fresh : stale state work with
   | true => exact .inl (perform_stale fresh)
   | false =>
@@ -182,7 +182,7 @@ theorem perform_absent {work : SignalWork} {state : State} {scope : ScopeOccurre
         simp only [Bool.or_eq_true, List.any_eq_true]
         exact .inl ⟨scope, named, by simp [scopeIssued_of_issued issued, none]⟩
       simp [refused] at fresh
-    · have scopeGone : work.requires.any (fun scope => !state.scopes.any (·.id == scope)) = true :=
+    · have scopeGone : work.requires.any (fun scope => !state.stands scope) = true :=
         List.any_eq_true.mpr ⟨scope, named, by simp [none]⟩
       simp [gone, scopeGone]
 
@@ -193,17 +193,15 @@ theorem requireScope_stands {state : State} {scope : ScopeOccurrenceId} {done : 
   unfold requireScope at ran
   split at ran
   · rename_i present
-    obtain ⟨entry, member, same⟩ := List.any_eq_true.mp present
-    exact ⟨entry, member, by simpa using same⟩
+    exact Laws.State.mem_of_stands present
   · simp at ran
 
 theorem scope_of_fresh {state : State} {work : SignalWork} {scope : ScopeOccurrenceId}
     (fresh : stale state work = false) (named : scope ∈ work.scopes) (issued : Laws.State.ScopeIssued state scope) :
     ScopeStands state scope := by
-  cases present : state.scopes.any (·.id == scope) with
+  cases present : state.stands scope with
   | true =>
-    obtain ⟨entry, member, same⟩ := List.any_eq_true.mp present
-    exact ⟨entry, member, by simpa using same⟩
+    exact Laws.State.mem_of_stands present
   | false =>
     have refused : stale state work = true := by
       unfold stale
@@ -225,12 +223,11 @@ theorem occurrence_of_fresh {state : State} {work : SignalWork} {id : Occurrence
 
 theorem scope_of_present {state : State} {work : SignalWork} {scope : ScopeOccurrenceId}
     (present : gone state work = none) (named : scope ∈ work.requires) : ScopeStands state scope := by
-  cases standing : state.scopes.any (·.id == scope) with
+  cases standing : state.stands scope with
   | true =>
-    obtain ⟨entry, member, same⟩ := List.any_eq_true.mp standing
-    exact ⟨entry, member, by simpa using same⟩
+    exact Laws.State.mem_of_stands standing
   | false =>
-    have scopeGone : work.requires.any (fun scope => !state.scopes.any (·.id == scope)) = true :=
+    have scopeGone : work.requires.any (fun scope => !state.stands scope) = true :=
       List.any_eq_true.mpr ⟨scope, named, by simp [standing]⟩
     simp [gone, scopeGone] at present
 

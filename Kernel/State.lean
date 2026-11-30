@@ -339,7 +339,7 @@ key it is the list view's search (`Laws.State.scopeOf?_find`). -/
 
 /-- Whether `scope` is the root of a called process instance, which hides its caller's variables. -/
 def calledRoot (state : State) (scope : ScopeOccurrenceId) : Bool :=
-  ((state.scopes.find? (·.id == scope)).bind (·.calledInstance)).isSome
+  ((state.scopeOf? scope).bind (·.calledInstance)).isSome
 
 /-- The local or child scope occurrence an occurrence `host` owns, when its inputs or its Scope gave it one. A called
 instance's root belongs to the callee and is never the host's own. -/
@@ -352,8 +352,8 @@ def ownScope (state : State) (host : OccurrenceId) (scope : ScopeOccurrenceId) :
   (state.localScope? host).getD scope
 
 /-- Whether the scope occurrence `scope` stands. -/
-def stands (state : State) (scope : ScopeOccurrenceId) : Bool :=
-  state.scopes.any (·.id == scope)
+@[expose] def stands (state : State) (scope : ScopeOccurrenceId) : Bool :=
+  (state.scopeOf? scope).isSome
 
 /-- The root of the process instance `scope` belongs to: the nearest called-instance root, else the process root. The
 search climbs `scope`'s key while its scope occurrences stand. -/
@@ -388,7 +388,7 @@ def entryCount (state : State) : Nat :=
 
 /-- The name of the process instance of `scope`. -/
 def instanceOf (state : State) (scope : ScopeOccurrenceId) : InstanceName :=
-  ((state.scopes.find? (·.id == state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId)
+  ((state.scopeOf? (state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId)
 
 /-- The last activation `slot`'s counter in `state` issued, 0 if it has none. -/
 @[expose] def activationCount (state : State) (slot : ActivationSlot) : Nat :=
@@ -548,7 +548,7 @@ def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId
 Call bound (its `slots.instances` entry), not the Call Activity's, since a called Process behaves as a normal Process
 (BPMN 2.0.2 §13.3.4); otherwise the children of its element. -/
 def childrenOf (state : State) (program : Program) (scope : ScopeOccurrenceId) : List Element :=
-  let occurrence := state.scopes.find? (·.id == scope)
+  let occurrence := state.scopeOf? scope
   let bound := (state.slots.instances.find? (·.root == scope)).bind (·.definition)
   match occurrence.bind (·.calledInstance), bound with
   | some _, some definition =>
@@ -561,7 +561,7 @@ binding of an item's identifier neither shadows the item nor stands in for it wh
 def shows (state : State) (program : Program) (scope : ScopeOccurrenceId) (name : String) : Bool :=
   match program.itemScope? name with
   | none => true
-  | some declaring => ((state.scopes.find? (·.id == scope)).bind (·.element)) == some declaring
+  | some declaring => ((state.scopeOf? scope).bind (·.element)) == some declaring
 
 /-- The variables `scope` itself holds, without the chain behind it, in name order. -/
 def ownVariables (state : State) (scope : ScopeOccurrenceId) : List (String × Value) :=

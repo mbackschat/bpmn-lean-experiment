@@ -20,9 +20,9 @@ occurrence whose frame holds the items `element` declares for a site in `scope`.
 def declaring? (state : State) (scope : ScopeOccurrenceId) (element : ElementId) : Option ScopeOccurrenceId :=
   let rec go : (segments : List ScopeSegment) → (scope : ScopeOccurrenceId) → scope.segments = segments →
       Option ScopeOccurrenceId
-    | [], _, _ => if ((state.scopes.find? (·.id == root)).bind (·.element)) == some element then some root else none
+    | [], _, _ => if ((state.scopeOf? root).bind (·.element)) == some element then some root else none
     | _ :: rest, scope, segments =>
-      if ((state.scopes.find? (·.id == scope)).bind (·.element)) == some element then some scope
+      if ((state.scopeOf? scope).bind (·.element)) == some element then some scope
       else if state.calledRoot scope then none
       else if state.stands scope then go rest (scope.up segments) rfl else none
   go scope.segments scope rfl

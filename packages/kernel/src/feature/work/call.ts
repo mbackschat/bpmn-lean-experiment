@@ -51,6 +51,7 @@ import {
   type State,
   SemanticCause,
   semanticFailure,
+  scopeOf,
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
 import { ctxEvaluateMappings, ctxNameText, evalContext, type Ctx } from "../../hooks.js";
@@ -162,7 +163,8 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
  */
 export function submissionNames(ctx: Ctx, state: State, scope: ScopeOccurrenceId): readonly string[] {
   const top = instanceRoot(state, scope);
-  const occurrence = state.scopes.find((candidate) => candidate.id === top && candidate.calledInstance !== null);
+  const found = scopeOf(state, top);
+  const occurrence = found !== null && found.calledInstance !== null ? found : undefined;
   const element = occurrence?.element == null ? null : programElement(ctx.program, occurrence.element);
   const activity = element === null ? null : elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);

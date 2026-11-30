@@ -109,16 +109,14 @@ theorem throwerLeaves_keeps {inv : State → Prop} {ctx : Ctx} (ops : Propagatio
     inv (Feature.Propagation.throwerLeaves ctx origin state) := by
   unfold Feature.Propagation.throwerLeaves
   dsimp only
-  cases found : state.occurrences.find? (·.id == origin.thrower) with
+  cases found : state.occurrence? origin.thrower with
   | none => exact holds
   | some occurrence =>
     cases event : (ctx.program.element? origin.element).bind (·.event?) with
     | none => exact holds
     | some pair =>
-      have same := List.find?_some found
-      simp only [beq_iff_eq] at same
-      exact ops.complete _ _ _ _ _ holds (List.mem_of_find?_eq_some found)
-        (thrown (by rw [event]; rfl) occurrence (List.mem_of_find?_eq_some found) same) (throwLeave_unnamed _)
+      obtain ⟨member, same⟩ := Laws.State.occurrence?_some found
+      exact ops.complete _ _ _ _ _ holds member (thrown (by rw [event]; rfl) occurrence member same) (throwLeave_unnamed _)
 
 theorem hostLeaves_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (search : SearchHooks ctx inv hooks) {origin : Origin} {state after : State} (holds : inv state)
@@ -207,7 +205,7 @@ theorem cancelledScope_stands {origin : Origin} {occurrence : ScopeOccurrence} {
     · exact ⟨occurrence, present, rfl⟩
     · rename_i entry found
       split
-      · exact ⟨entry, List.mem_of_find?_eq_some found, rfl⟩
+      · exact ⟨entry, (Laws.State.scopeOf?_some found).1, rfl⟩
       · cases parent : entry.parent with
         | none => exact ⟨occurrence, present, rfl⟩
         | some outer => simpa using ih outer
@@ -302,10 +300,10 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
     split at ran
     · simp at ran
     · rename_i occurrence found
-      have present := List.mem_of_find?_eq_some found
+      have present := (Laws.State.scopeOf?_some found).1
       have standing : origin.scope ∈ Laws.State.scopeIds base := by
         rcases reached with same | standing
-        · have named : occurrence.id = current := by simpa using List.find?_some found
+        · have named : occurrence.id = current := (Laws.State.scopeOf?_some found).2
           rw [← Option.some.inj same, ← named]
           exact List.mem_map.mpr ⟨occurrence, walked.scopes ▸ present, rfl⟩
         · exact standing
@@ -364,7 +362,7 @@ theorem raise_spec {hooks : Feature.Propagation.PropagationHooks} {ctx : Ctx} {r
     (∃ boundary writes left, (origin.host.isSome ∧ boundary ∈ Feature.Propagation.boundariesOf ctx origin.element) ∧
       hooks.mappedErrorOutputs ctx origin (lastWrites writes) state = .ok left ∧
       after = boundary.fire none none origin.scope [] left) ∨
-    Feature.Propagation.searchScopes hooks ctx raised origin state (state.scopes.length + 1) none (some origin.scope) =
+    Feature.Propagation.searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none (some origin.scope) =
       .ok after := by
   unfold Feature.Propagation.raise at ran
   dsimp only at ran
@@ -471,7 +469,7 @@ theorem searchScopes_cancel {ctx : Ctx} {hooks : Feature.Propagation.Propagation
     split at ran
     · simp at ran
     · rename_i occurrence found
-      have present := List.mem_of_find?_eq_some found
+      have present := (Laws.State.scopeOf?_some found).1
       dsimp only at ran
       split at ran
       · split at ran
@@ -518,7 +516,7 @@ theorem searchScopes_cancel {ctx : Ctx} {hooks : Feature.Propagation.Propagation
 exhausted there, naming the context (COMPH-FAIL-01). -/
 theorem searchScopes_stops {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} {raised : Raised}
     {origin : Origin} {state : State} {fuel : Nat} {jumped : Option (Option ElementId)} {current : ScopeOccurrenceId}
-    {occurrence : ScopeOccurrence} (found : state.scopes.find? (·.id == current) = some occurrence)
+    {occurrence : ScopeOccurrence} (found : state.scopeOf? current = some occurrence)
     (handler : ctx.scopeRole state occurrence.id = .compensationHandler)
     (stopping : ctx.program.options.compensationHandlerFailure ≠ .propagatesFromHandler) :
     Feature.Propagation.searchScopes hooks ctx raised origin state (fuel + 1) jumped (some current) =
@@ -533,7 +531,7 @@ occurrence's Call outputs and goes on from its parent. -/
 theorem searchScopes_onward {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} {raised : Raised}
     {origin : Origin} {state passed : State} {fuel : Nat} {jumped : Option (Option ElementId)}
     {current : ScopeOccurrenceId} {occurrence : ScopeOccurrence} {handlers : List (ElementId × Subscription × Bool)}
-    (found : state.scopes.find? (·.id == current) = some occurrence)
+    (found : state.scopeOf? current = some occurrence)
     (ordinary : ctx.scopeRole state occurrence.id ≠ .compensationHandler)
     (offered : Feature.Propagation.levelCandidates ctx raised origin state occurrence jumped = .ok handlers)
     (unhandled : Feature.Propagation.best? ctx raised (·.2.1.trigger) handlers = none)
@@ -565,7 +563,7 @@ search reached it from (#159, CIB-INT-0038). -/
 theorem searchScopes_context {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks} {raised : Raised}
     {origin : Origin} {state : State} {fuel : Nat} {jumped : Option (Option ElementId)} {current : ScopeOccurrenceId}
     {occurrence : ScopeOccurrence} {record : Compensable}
-    (found : state.scopes.find? (·.id == current) = some occurrence)
+    (found : state.scopeOf? current = some occurrence)
     (context : ctx.scopeRole state occurrence.id = .compensationHandler)
     (selected : Feature.Propagation.propagatesFromHandler ctx = true)
     (read : hooks.handlerRecord ctx occurrence.id state = some record)

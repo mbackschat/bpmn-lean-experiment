@@ -362,6 +362,74 @@ theorem scopeOf?_find {state : State} (keyed : ScopesKeyed state.scopeMap) (id :
     state.scopeOf? id = state.scopes.find? (·.id == id) := by
   unfold State.scopeOf?; rw [scopes_eq, scopeList_eq]; exact Keyed.checked_find keyed id
 
+/-- A keyed map's lookup finds each of its scope occurrences under its own key. -/
+theorem scopeOf?_of_mem {state : State} (keyed : ScopesKeyed state.scopeMap) {scope : ScopeOccurrence}
+    (member : scope ∈ state.scopes) : state.scopeOf? scope.id = some scope := by
+  unfold State.scopeOf?; rw [scopes_eq, scopeList_eq] at member; exact Keyed.checked_of_mem keyed member
+
+/-- The lookup finds nothing where no scope occurrence carries the key. -/
+theorem scopeOf?_none_of {state : State} {id : ScopeOccurrenceId} (absent : ∀ scope ∈ state.scopes, scope.id ≠ id) :
+    state.scopeOf? id = none := by
+  unfold State.scopeOf?; rw [scopes_eq, scopeList_eq] at absent; exact Keyed.checked_none_of absent
+
+/-- Two keyed scope maps with the same list view are the same map: a frame stated on the list view carries to the
+lookups wherever both sides are keyed. -/
+theorem scopeMap_of_scopes {s t : State} (keyedT : ScopesKeyed t.scopeMap) (keyedS : ScopesKeyed s.scopeMap)
+    (scopes : t.scopes = s.scopes) : t.scopeMap = s.scopeMap := by
+  have side : ∀ {a b : State}, ScopesKeyed a.scopeMap → ScopesKeyed b.scopeMap → a.scopes = b.scopes →
+      ∀ (k : ScopeOccurrenceId) (v : ScopeOccurrence), a.scopeMap[k]? = some v → b.scopeMap[k]? = some v := by
+    intro a b keyedA keyedB same k v found
+    have member : v ∈ scopeList b.scopeMap := by
+      rw [← scopes_eq, ← same, scopes_eq]; exact mem_scopeList.mpr ⟨k, found⟩
+    obtain ⟨k', found'⟩ := mem_scopeList.mp member
+    rw [← keyedA k v found, keyedB k' v found']; exact found'
+  apply Std.ExtTreeMap.ext_getElem?; intro k
+  cases found : t.scopeMap[k]? with
+  | some v => exact (side keyedT keyedS scopes k v found).symm
+  | none =>
+    cases other : s.scopeMap[k]? with
+    | none => rfl
+    | some v => rw [side keyedS keyedT scopes.symm k v other] at found; cases found
+
+/-- A scope occurrence stands exactly when the lookup finds one. -/
+theorem stands_eq (state : State) (id : ScopeOccurrenceId) : state.stands id = (state.scopeOf? id).isSome := rfl
+
+/-- What stands is a scope occurrence under its key. -/
+theorem mem_of_stands {state : State} {id : ScopeOccurrenceId} (stands : state.stands id = true) :
+    ∃ scope ∈ state.scopes, scope.id = id := by
+  obtain ⟨scope, found⟩ := Option.isSome_iff_exists.mp stands
+  exact ⟨scope, scopeOf?_some found⟩
+
+/-- A key no scope occurrence of the list view carries does not stand. -/
+theorem stands_false_of {state : State} {id : ScopeOccurrenceId} (absent : state.scopes.any (·.id == id) = false) :
+    state.stands id = false := by
+  rw [stands_eq, scopeOf?_none_of fun scope member same => by simp at absent; exact absent scope member same]; rfl
+
+/-- A scope occurrence of a keyed map stands. -/
+theorem stands_of_mem {state : State} (keyed : ScopesKeyed state.scopeMap) {scope : ScopeOccurrence}
+    (member : scope ∈ state.scopes) : state.stands scope.id = true := by
+  rw [stands_eq, scopeOf?_of_mem keyed member]; rfl
+
+/-- In a keyed map a scope occurrence stands exactly when the list view holds one under its key. -/
+theorem stands_any {state : State} (keyed : ScopesKeyed state.scopeMap) (id : ScopeOccurrenceId) :
+    state.stands id = state.scopes.any (·.id == id) := by
+  rw [stands_eq, scopeOf?_find keyed]
+  cases search : state.scopes.find? (·.id == id) with
+  | none => simpa using List.find?_eq_none.mp search
+  | some scope =>
+    simp only [Option.isSome_some]
+    exact (List.any_eq_true.mpr ⟨scope, List.mem_of_find?_eq_some search, List.find?_some search⟩).symm
+
+/-- A keyed map's lookup finds each of its occurrences under its own key. -/
+theorem occurrence?_of_mem {state : State} (keyed : OccurrencesKeyed state.occurrenceMap) {occurrence : Occurrence}
+    (member : occurrence ∈ state.occurrences) : state.occurrence? occurrence.id = some occurrence := by
+  unfold State.occurrence?; rw [occurrences_eq, occurrenceList_eq] at member; exact Keyed.checked_of_mem keyed member
+
+/-- The occurrence lookup finds nothing where no occurrence carries the key. -/
+theorem occurrence?_none_of {state : State} {id : OccurrenceId} (absent : ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id) :
+    state.occurrence? id = none := by
+  unfold State.occurrence?; rw [occurrences_eq, occurrenceList_eq] at absent; exact Keyed.checked_none_of absent
+
 /-- The occurrence list is the map's values in key order (`Keyed.values`). -/
 theorem occurrenceList_toList (m : OccurrenceMap) : occurrenceList m = m.toList.map (·.2) := by
   unfold occurrenceList; rfl

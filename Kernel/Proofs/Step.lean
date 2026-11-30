@@ -87,7 +87,7 @@ theorem exclusiveArrival : ExclusiveArrival := by
   obtain ⟨scopes, variables, time⟩ := keeps
   rw [Laws.Step.dispatch_gateway (isGateway ▸ element), Laws.Registry.hooks_arriveGateway] at dispatched
   obtain ⟨taken, evaluated, signalled, takes⟩ := Laws.Flow.arriveGateway_exclusive kind dispatched
-  rw [inScope, Laws.Hooks.evalContext_eq, Laws.State.visible_congr (s := state) (Laws.State.scopes_congr scopes) variables,
+  rw [inScope, Laws.Hooks.evalContext_eq, Laws.State.visible_congr (s := state) scopes variables,
     time] at takes
   exact ⟨next, sourceType, begun, occurrence, taken, evaluated, arrived, made, isGateway, inScope, onFlow, signalled,
     takes⟩

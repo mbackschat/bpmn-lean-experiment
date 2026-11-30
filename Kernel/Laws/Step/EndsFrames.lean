@@ -94,7 +94,7 @@ theorem EndsStep.quiet (instanceId : t.instanceId = s.instanceId) (issued : Laws
   ends := ⟨[], by rw [ends]; simp, .nil, by simp, fun o member begun absent _ => absurd (stays o member begun) absent⟩
 
 /-- An operation that changes nothing `EndsStep` reads but drops unbegun occurrences frames the end facts. -/
-theorem EndsStep.prune (tree : t.scopes = s.scopes ∧ t.instanceId = s.instanceId) (issued : Laws.State.OccurrenceGrows s t)
+theorem EndsStep.prune (tree : t.scopeMap = s.scopeMap ∧ t.instanceId = s.instanceId) (issued : Laws.State.OccurrenceGrows s t)
     (counters : t.activations = s.activations) (table : Laws.State.TableGrows s t) (ends : endKeys t = endKeys s)
     (within : ∀ o ∈ t.occurrences, o ∈ s.occurrences) (stays : ∀ o ∈ s.occurrences, o.begun = true → o ∈ t.occurrences) :
     EndsStep s t none :=
@@ -198,7 +198,7 @@ theorem enters_frame (formed : WellFormed program s) {entry : ScopeOccurrence} {
   have nodup : (scopeIds t).Nodup := Laws.State.scopeList_nodup keyedAfter
   have members := fun found => enters.mem_scopes (found := found) formed.distinct.scopesKeyed apart
   have keyed : ∀ o ∈ s.occurrences, key t o = key s o := fun o member =>
-    Laws.State.key_congr (Laws.State.instanceOf_kept formed nodup (fun e inside orphan => by
+    Laws.State.key_congr (Laws.State.instanceOf_kept formed keyedAfter (fun e inside orphan => by
         rcases (members e).mp inside with old | rfl
         · exact (formed.rooted.2.1 e old).mp orphan
         · exact absurd orphan parented)
@@ -307,7 +307,7 @@ theorem disarm_frame (s : State) (host : OccurrenceId) : EndsStep s (s.disarm ho
 theorem setVariable_frame (s : State) (target : ScopeOccurrenceId) (name : String)
     (value : Value) : EndsStep s (s.setVariable target name value) none :=
   have same := Laws.State.setVariable_same s target name value
-  .prune ⟨same.scopes, same.instanceId⟩
+  .prune ⟨same.scopeMap, same.instanceId⟩
     (.of_same (congrArg (List.map ScopeOccurrence.id) same.scopes) same.scopeOrdinals same.occurrenceOrdinals
       (.of_eq same.issued)) same.activations (.of_eq same.issued)
     (by simp [endKeys, same.transitions, same.draft]) (fun _ inside => same.occurrences ▸ inside)
@@ -316,7 +316,7 @@ theorem setVariable_frame (s : State) (target : ScopeOccurrenceId) (name : Strin
 theorem removeVariable_frame (s : State) (target : ScopeOccurrenceId) (name : String) :
     EndsStep s (s.removeVariable target name) none :=
   have same := Laws.State.removeVariable_same s target name
-  .prune ⟨same.scopes, same.instanceId⟩
+  .prune ⟨same.scopeMap, same.instanceId⟩
     (.of_same (congrArg (List.map ScopeOccurrence.id) same.scopes) same.scopeOrdinals same.occurrenceOrdinals
       (.of_eq same.issued)) same.activations (.of_eq same.issued)
     (by simp [endKeys, same.transitions, same.draft]) (fun _ inside => same.occurrences ▸ inside)
@@ -425,7 +425,7 @@ variable {program : Program} {s u : State}
 
 private theorem withoutRecord_instanceOf (u : State) (id : OccurrenceId) (x : ScopeOccurrenceId) :
     (State.withoutRecord u id).instanceOf x = u.instanceOf x :=
-  Laws.State.instanceOf_congr (s := u) (t := State.withoutRecord u id) (Laws.State.withoutRecord_scopes u id)
+  Laws.State.instanceOf_congr (s := u) (t := State.withoutRecord u id) (Laws.State.withoutRecord_scopeMap u id)
     (Laws.State.withoutRecord_instanceId u id) x
 
 private theorem draft_key (r : State) (draft : Draft) (o : Occurrence) : key { r with draft } o = key r o :=
@@ -598,7 +598,7 @@ theorem cancelOccurrence_frame (formed : WellFormed program s) (id : OccurrenceI
       rw [occurrences]
       exact Laws.State.mem_occurrenceList_filter_val.mpr ⟨member, by simp [flag]⟩
     have pruned : EndsStep s (s.withdrawOccurrence occurrence.id) none :=
-      .prune ⟨kept.scopes, kept.instanceId⟩
+      .prune ⟨kept.scopeMap, kept.instanceId⟩
         (.of_same (by simp only [Laws.State.standingKeys, kept.scopes]) kept.scopeOrdinals kept.occurrenceOrdinals
           (.of_eq kept.issued))
         kept.activations (.of_eq kept.issued) (by simp only [endKeys, kept.transitions, kept.draft]) within

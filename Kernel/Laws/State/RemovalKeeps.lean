@@ -106,7 +106,7 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
     · rw [ite_eq_right (Ne.symm same), cleared.variables x entries]; simp [StrictlyWithin, same]
   · obtain ⟨entry, inside, named⟩ := List.mem_map.mp member
     obtain ⟨old, outside⟩ := (scopes entry).mp inside
-    refine named ▸ instanceOf_kept formed (by rw [scopeIds, scopes_eq]; exact scopeList_nodup (fewer.keyed formed.distinct.scopesKeyed))
+    refine named ▸ instanceOf_kept formed (fewer.keyed formed.distinct.scopesKeyed)
       (fun entry member orphan => (formed.rooted.2.1 entry ((scopes entry).mp member).1).mp orphan) (leaveScope_eq s scope).2
       (List.mem_map.mpr ⟨entry, old, rfl⟩) fun above upper within => (scopes above).mpr ⟨upper, fun inner => ?_⟩
     exact outside (within.trans inner)
@@ -410,7 +410,7 @@ occurrences, the occurrences, the instance, the counters, the issue table, the q
 the draft stay. -/
 structure ItemsWithdrawn (before after : State) : Prop where
   items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems
-  scopes : after.scopes = before.scopes
+  scopeMap : after.scopeMap = before.scopeMap
   occurrenceMap : after.occurrenceMap = before.occurrenceMap
   instanceId : after.instanceId = before.instanceId
   activations : after.activations = before.activations
@@ -428,7 +428,7 @@ structure ItemsWithdrawn (before after : State) : Prop where
 theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (second : ItemsWithdrawn b c) :
     ItemsWithdrawn a c where
   items item inside := first.items item (second.items item inside)
-  scopes := second.scopes.trans first.scopes
+  scopeMap := second.scopeMap.trans first.scopeMap
   occurrenceMap := second.occurrenceMap.trans first.occurrenceMap
   instanceId := second.instanceId.trans first.instanceId
   activations := second.activations.trans first.activations
@@ -446,6 +446,9 @@ theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (secon
 theorem ItemsWithdrawn.refl (t : State) : ItemsWithdrawn t t :=
   ⟨fun _ inside => inside, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
+theorem ItemsWithdrawn.scopes {before after : State} (kept : ItemsWithdrawn before after) : after.scopes = before.scopes :=
+  scopes_congr kept.scopeMap
+
 theorem ItemsWithdrawn.occurrences {before after : State} (kept : ItemsWithdrawn before after) :
     after.occurrences = before.occurrences :=
   occurrences_congr kept.occurrenceMap
@@ -460,7 +463,7 @@ theorem ItemsWithdrawn.allQueuedTokens {before after : State} (kept : ItemsWithd
 
 theorem withdrawInside_withdrawn (t : State) (scope : ScopeOccurrenceId) : ItemsWithdrawn t (t.withdrawInside scope) := by
   rw [withdrawInside_eq]
-  exact ⟨fun _ inside => (mem_itemList_filter_val.mp inside).1, by simp [State.scopes], rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+  exact ⟨fun _ inside => (mem_itemList_filter_val.mp inside).1, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
     rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Withdrawing the items inside scope occurrences keeps what `ItemsWithdrawn` names. -/

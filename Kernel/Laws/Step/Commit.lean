@@ -496,16 +496,16 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
     Raised state (match slot with
       | .scope slot =>
         let slot := { slot with parent := renameScope r slot.parent }
-        if renamed.scopes.any (·.id == slot.parent) then { state with scopeOrdinals := raiseCounter state.scopeOrdinals slot ordinal }
+        if renamed.stands slot.parent then { state with scopeOrdinals := raiseCounter state.scopeOrdinals slot ordinal }
         else state
       | .occurrence slot =>
         let slot := { slot with parent := renameScope r slot.parent }
-        if renamed.scopes.any (·.id == slot.parent) then
+        if renamed.stands slot.parent then
           { state with occurrenceOrdinals := raiseCounter state.occurrenceOrdinals slot ordinal }
         else state
       | .item occurrence =>
         let occurrence := renameId r occurrence
-        if renamed.occurrences.any (·.id == occurrence) then
+        if (renamed.occurrence? occurrence).isSome then
           { state with itemOrdinals := raiseCounter state.itemOrdinals occurrence ordinal }
         else state
       | .position => { state with nextOrder := max ordinal state.nextOrder }
@@ -546,7 +546,7 @@ theorem foldl_reaches {β : Type} {g : State → β → State} (step : ∀ state
 /-- An advanced scope slot whose renamed parent stands counts past its next ordinal after the commit. -/
 theorem advance_scope {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare} {renamed : State} {slot : ScopeSlot}
     {ordinal : Nat} (advanced : next[ClaimSlot.scope slot]? = some ordinal)
-    (stands : renamed.scopes.any (·.id == renameScope r slot.parent) = true) :
+    (stands : renamed.stands (renameScope r slot.parent) = true) :
     ordinal ≤ (advanceCounters r next renamed).scopeOrdinals.getD { slot with parent := renameScope r slot.parent } 0 := by
   unfold advanceCounters
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
@@ -575,7 +575,7 @@ theorem advance_activation {r : Issue → Issue} {next : TreeMap ClaimSlot Nat c
 
 theorem advance_occurrence {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare} {renamed : State}
     {slot : ScopeSlot} {ordinal : Nat} (advanced : next[ClaimSlot.occurrence slot]? = some ordinal)
-    (stands : renamed.scopes.any (·.id == renameScope r slot.parent) = true) :
+    (stands : renamed.stands (renameScope r slot.parent) = true) :
     ordinal ≤ (advanceCounters r next renamed).occurrenceOrdinals.getD { slot with parent := renameScope r slot.parent } 0 := by
   unfold advanceCounters
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
@@ -588,7 +588,7 @@ theorem advance_occurrence {r : Issue → Issue} {next : TreeMap ClaimSlot Nat c
 
 theorem advance_item {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare} {renamed : State}
     {occurrence : OccurrenceId} {ordinal : Nat} (advanced : next[ClaimSlot.item occurrence]? = some ordinal)
-    (present : renamed.occurrences.any (·.id == renameId r occurrence) = true) :
+    (present : (renamed.occurrence? (renameId r occurrence)).isSome = true) :
     ordinal ≤ (advanceCounters r next renamed).itemOrdinals.getD (renameId r occurrence) 0 := by
   unfold advanceCounters
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]

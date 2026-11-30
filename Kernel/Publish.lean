@@ -88,7 +88,7 @@ def PublishedScope.sameIdentity (a b : PublishedScope) : Bool :=
 /-- Whether the scope occurrence `scope` belongs to a Multi-Instance body occurrence, as a Multi-Instance instance's
 parent does. -/
 def ownedByBody (state : State) (scope : ScopeOccurrenceId) : Bool :=
-  (((state.scopes.find? (·.id == scope)).bind (·.occurrence)).bind state.occurrence?).any
+  (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any
     (·.role == .multiInstanceBody)
 
 /-- `scope` as published, `none` for the instance root, which `variables` publishes, or the invariant code that says its

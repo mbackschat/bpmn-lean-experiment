@@ -64,7 +64,7 @@ def placement (ctx : Ctx) (occurrence : Occurrence) (state : State) : Option (Op
   let looping := ((element.bind (·.envelope?)).bind (·.multiInstance)).isSome
   let isScope := (element.bind (·.scope?)).isSome
   if isInstance ctx occurrence state then
-    if isScope then some (handler, ((state.scopes.find? (·.id == occurrence.scope)).bind (·.parent)).getD occurrence.scope)
+    if isScope then some (handler, ((state.scopeOf? occurrence.scope).bind (·.parent)).getD occurrence.scope)
     else none
   else if looping && isScope then some (none, occurrence.scope)
   else some (handler, occurrence.scope)
@@ -245,7 +245,7 @@ def advance (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (
   | 0 => .error (.semanticFailure .invariant "compensation-run-depth")
   | fuel + 1 => do
     let compensation := state.slots.compensation
-    let found ← match compensation.runs.find? (isRun scope trigger) with
+    let found ← match (compensation.runMap[({ scope, trigger } : RunKey)]?).map (·.toRun { scope, trigger }) with
       | some run => .ok run
       | none => .error (.semanticFailure .invariant "compensation-run-missing")
     let run := marked ctx found
@@ -298,14 +298,14 @@ def visibleScopes (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : List
   let rec go : Nat → ScopeOccurrenceId → List ScopeOccurrenceId
     | 0, _ => []
     | fuel + 1, id =>
-      let entry := state.scopes.find? (·.id == id)
+      let entry := state.scopeOf? id
       let eventSubProcess := ((entry.bind (·.element)).bind ctx.program.element?).bind (·.scope?) |>.any
         fun (_, payload) => (ctx.eventStart payload).isSome
       match entry.bind (·.parent) with
       | some parent =>
         if ctx.scopeRole state id != .compensationHandler && eventSubProcess then id :: go fuel parent else [id]
       | none => [id]
-  go (state.scopes.length + 1) scope
+  go (state.scopeMap.size + 1) scope
 
 /-- `Signal.compensate`: take into a new run in `scope` every record the throw sees (`visibleScopes`), or only
 `activity`'s when one is named (I3). A run in progress does not hold it back: the records that run claimed, pending ones
@@ -336,7 +336,7 @@ invariant failure: none starts after the join was readied. A run that went meanw
 `scope` (`dropWithin`), begins nothing. -/
 def ready (ctx : Ctx) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat) (state : State) :
     Outcome :=
-  match state.slots.compensation.runs.find? (isRun scope trigger) with
+  match (state.slots.compensation.runMap[({ scope, trigger } : RunKey)]?).map (·.toRun { scope, trigger }) with
   | none => .ok state
   | some owner =>
     match owner.joins[ordinal]? with
@@ -389,7 +389,7 @@ handler Sub-Process, left the handler context `handler` uncaught (COMPH-FAIL-01)
 raising Activity itself or, for a Sub-Process handler, its occurrence in that context. -/
 def failCompensation (_ : Ctx) (handler : ScopeOccurrenceId) (code : String) (message : Option String)
     (origin : Origin) (state : State) : Outcome := do
-  let context ← match state.scopes.find? (·.id == handler) with
+  let context ← match state.scopeOf? handler with
     | some context => .ok context
     | none => .error (.semanticFailure .invariant "compensation-handler-gone")
   let run ← match state.slots.compensation.holder? handler with

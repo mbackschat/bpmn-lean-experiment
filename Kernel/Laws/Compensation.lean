@@ -104,6 +104,12 @@ theorem find?_isRun (m : RunMap) (key : RunKey) :
     rw [keyed, present] at stored
     rw [found, Option.map_some, Option.some.inj stored, ← keyed, Laws.State.toRun_toRecord]
 
+/-- `find?_isRun` at the key of a scope occurrence and a trigger, as `advance` and `ready` look the run up. -/
+theorem find?_isRun_mk (m : RunMap) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) :
+    (runList m).find? (Feature.Compensation.isRun scope trigger) =
+      (m[({ scope, trigger } : RunKey)]?).map (RunRecord.toRun · { scope, trigger }) :=
+  find?_isRun m { scope, trigger }
+
 /-- Erasing a key's run leaves the list view's other runs, in order. -/
 theorem runList_erase_isRun (m : RunMap) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) :
     runList (m.erase { scope, trigger }) = (runList m).filter (!Feature.Compensation.isRun scope trigger ·) := by
@@ -201,6 +207,7 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
   simp only [Feature.Compensation.advance, bind, Except.bind] at ran
   split at ran
   · rename_i run found
+    rw [← find?_isRun_mk] at found
     have own := (isRun_iff scope trigger run).1 (List.find?_some found)
     refine ⟨less, run, rfl, FirstOf.of_find (isRun_iff scope trigger) found, ?_⟩
     split at ran
@@ -444,6 +451,7 @@ theorem ready_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurrence
   split at ran
   · exact .inl (Except.ok.inj ran).symm
   · rename_i owner found
+    rw [← find?_isRun_mk] at found
     split at ran
     · rename_i completion _
       split at ran
@@ -480,6 +488,7 @@ theorem ready_blocked {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
     (blocked : (owner.pending ++ owner.running.map (·.2)).any (Feature.Compensation.precedes ctx record ·) = true) :
     Feature.Compensation.ready ctx scope trigger ordinal state =
       .error (.semanticFailure .invariant "compensation-join-blocked") := by
+  rw [find?_isRun_mk] at found
   simp only [Feature.Compensation.ready, found, joined, pending, List.elem_eq_mem, decide_eq_true readied, blocked,
     Bool.not_true, Bool.false_eq_true, ite_false, ite_true]
 
@@ -512,10 +521,10 @@ theorem dropWithin_spec (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) 
 theorem visibleScopes_mem {ctx : Ctx} {state : State} {scope x : ScopeOccurrenceId}
     (seen : x ∈ Feature.Compensation.visibleScopes ctx state scope) :
     x = scope ∨ ∃ entry ∈ state.scopes, entry.id = scope := by
-  rcases found : state.scopes.find? (·.id == scope) with _ | entry
+  rcases found : state.scopeOf? scope with _ | entry
   · simp [Feature.Compensation.visibleScopes, Feature.Compensation.visibleScopes.go, found] at seen
     exact .inl seen
-  · exact .inr ⟨entry, List.mem_of_find?_eq_some found, by simpa using List.find?_some found⟩
+  · exact .inr ⟨entry, (Laws.State.scopeOf?_some found).1, (Laws.State.scopeOf?_some found).2⟩
 
 /-- Every scope occurrence a throw in `scope` sees lies in its process instance: it climbs only out of Event
 Sub-Processes, whose scope occurrences call no instance. -/
@@ -530,7 +539,7 @@ theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccur
   | succ fuel climbs =>
     intro id seen
     simp only [Feature.Compensation.visibleScopes.go] at seen
-    generalize found : state.scopes.find? (·.id == id) = entry at seen
+    generalize found : state.scopeOf? id = entry at seen
     rcases entry with _ | entry
     · simp only [Option.bind_none, List.mem_singleton] at seen
       rw [seen]
@@ -545,8 +554,8 @@ theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccur
       rcases List.mem_cons.mp seen with same | deeper
       · rw [same]
         exact .refl _
-      have member := List.mem_of_find?_eq_some found
-      have named : entry.id = id := by simpa using List.find?_some found
+      have member := (Laws.State.scopeOf?_some found).1
+      have named : entry.id = id := (Laws.State.scopeOf?_some found).2
       simp only [Bool.and_eq_true, Option.any_eq_true] at climbing
       obtain ⟨-, payload, scopeOf, -⟩ := climbing
       rcases elementOf : entry.element with _ | element
@@ -563,7 +572,7 @@ or the parent of that one, the first of its identifier, of a Multi-Instance Sub-
 handler of the occurrence's element, if any. -/
 theorem placement_from {ctx : Ctx} {occurrence : Occurrence} {state : State} {handler : Option ElementId}
     {target : ScopeOccurrenceId} (placed : Feature.Compensation.placement ctx occurrence state = some (handler, target)) :
-    (target = occurrence.scope ∨ ∃ entry, state.scopes.find? (·.id == occurrence.scope) = some entry ∧
+    (target = occurrence.scope ∨ ∃ entry, state.scopeOf? occurrence.scope = some entry ∧
       entry.parent = some target ∧ entry.element = some occurrence.element ∧
         ((ctx.program.element? occurrence.element).bind (·.scope?)).isSome) ∧
     ∀ chosen, handler = some chosen → ∃ element envelope, ctx.program.element? occurrence.element = some element ∧
@@ -600,7 +609,7 @@ theorem placement_target {ctx : Ctx} {occurrence : Occurrence} {state : State} {
     {target : ScopeOccurrenceId} (placed : Feature.Compensation.placement ctx occurrence state = some (handler, target)) :
     target = occurrence.scope ∨ ∃ entry ∈ state.scopes, entry.id = occurrence.scope ∧ entry.parent = some target :=
   (placement_from placed).1.imp_right fun ⟨entry, found, link, _⟩ =>
-    ⟨entry, List.mem_of_find?_eq_some found, by simpa using List.find?_some found, link⟩
+    ⟨entry, (Laws.State.scopeOf?_some found).1, (Laws.State.scopeOf?_some found).2, link⟩
 
 /-- The owned scope occurrence `completed` reads is a present one the occurrence, of a Scope element, owns. -/
 theorem ownedScope_spec {ctx : Ctx} {occurrence : Occurrence} {state : State} :
@@ -691,7 +700,7 @@ theorem failCompensation_spec {ctx : Ctx} {handler : ScopeOccurrenceId} {code : 
         repeat' split at ran
         all_goals cases ran
         all_goals exact ⟨owner, context, element, _, foundRun,
-          List.mem_of_find?_eq_some foundContext, by simpa using List.find?_some foundContext, elementOf, rfl⟩
+          (Laws.State.scopeOf?_some foundContext).1, (Laws.State.scopeOf?_some foundContext).2, elementOf, rfl⟩
       · cases ran
     · cases ran
   · cases ran
@@ -905,6 +914,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
       simp only [Feature.Compensation.advance, bind, Except.bind, Laws.State.eraseRun_eq, Laws.State.storeRun_eq] at ran
       split at ran
       · rename_i run found
+        rw [← find?_isRun_mk] at found
         have member := List.mem_of_find?_eq_some found
         have own : run.scope = scope := by
           have := List.find?_some found

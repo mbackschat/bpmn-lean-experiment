@@ -17,7 +17,7 @@ namespace Kernel.Step
 never a silent begin, since whatever removes a scope occurrence also drops what would begin in it (a run an
 interrupting catcher removes, `Compensation.dropWithin`; a queued signal, `stale`). -/
 def requireScope (state : State) (scope : ScopeOccurrenceId) : Except Failure Unit :=
-  if state.scopes.any (·.id == scope) then .ok () else .error (.semanticFailure .invariant "begin-into-missing-scope")
+  if state.stands scope then .ok () else .error (.semanticFailure .invariant "begin-into-missing-scope")
 
 /-- Whether the scope occurrence key `scope` was issued, as far as the counters that remain can tell: the ordinal
 below its deepest standing ancestor is below that ancestor's counter for its element. A counter goes with its scope
@@ -32,7 +32,7 @@ def scopeIssued (state : State) (scope : ScopeOccurrenceId) : Bool :=
       match segment.ordinal with
       | .fresh _ _ => state.issued.contains segment.ordinal
       | .committed ordinal =>
-        if state.scopes.any (·.id == parent) then ordinal < state.scopeOrdinals.getD { parent, element := segment.element } 0
+        if state.stands parent then ordinal < state.scopeOrdinals.getD { parent, element := segment.element } 0
         else go rest parent rfl
   go scope.segments scope rfl
 
@@ -43,7 +43,7 @@ issued in the closure in progress was issued exactly when the issue table holds 
 def occurrenceIssued (state : State) (id : OccurrenceId) : Bool :=
   scopeIssued state id.scope && match id.ordinal with
     | .fresh _ _ => state.issued.contains id.ordinal
-    | .committed ordinal => !state.scopes.any (·.id == id.scope) ||
+    | .committed ordinal => !state.stands id.scope ||
       decide (ordinal < state.occurrenceOrdinals.getD { parent := id.scope, element := id.element } 0)
 
 /-- What a queued signal does, whether it is a completion, the one kind `absorb` runs inside the micro-step, the scope
@@ -81,7 +81,7 @@ write, a removal, a compensation and a compensation's failure the scope occurren
 no item (`Signal.fire`); a `raise` names its origin only as provenance and runs at the head of a queue a token emptied;
 `endInstance` names nothing. -/
 def stale (state : State) (work : SignalWork) : Bool :=
-  work.scopes.any (fun scope => scopeIssued state scope && !state.scopes.any (·.id == scope)) ||
+  work.scopes.any (fun scope => scopeIssued state scope && !state.stands scope) ||
     work.occurrences.any fun id => occurrenceIssued state id && (state.occurrence? id).isNone
 
 /-- The invariant failure's code when a target `work` acts from or on is absent: a scope occurrence it acts from
@@ -95,7 +95,7 @@ issued, is a kernel defect: never a write that lands at the instance root or in 
 occurrence, never dropped, which would commit without a write or a continuation CIB makes, and never `unsupported`,
 which would claim CIB-LIM-0055. -/
 def gone (state : State) (work : SignalWork) : Option String :=
-  if work.requires.any (fun scope => !state.scopes.any (·.id == scope)) then some "queued-work-scope-gone"
+  if work.requires.any (fun scope => !state.stands scope) then some "queued-work-scope-gone"
   else if work.acts.any (fun id => (state.occurrence? id).isNone) then some "queued-work-occurrence-gone"
   else none
 

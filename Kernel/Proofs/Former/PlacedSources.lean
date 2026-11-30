@@ -35,13 +35,13 @@ theorem PlacedIn.ofHeld {held : State} {element : ElementId} {x : ScopeOccurrenc
     (placed : PlacedIn program held element x) (formed : WellFormed program s) (present : x ∈ scopeIds s)
     (heldFormed : WellFormed program held) (scopes : ∀ entry ∈ s.scopes, entry ∈ held.scopes)
     (instances : ∀ entry ∈ s.slots.instances, entry ∈ held.slots.instances) : PlacedIn program s element x :=
-  placed.transport instances (instanceRoot_wider formed present heldFormed.distinct.scopes scopes).symm
+  placed.transport instances (instanceRoot_wider formed present heldFormed.distinct.scopesKeyed scopes).symm
 
 /-- The instance root of a standing scope occurrence of a lane state has an instance entry. -/
 theorem instanceRoot_entered (formed : WellFormed program s) (lane : PlacedLane program s) {x : ScopeOccurrenceId}
     (present : x ∈ scopeIds s) : ∃ entry ∈ s.slots.instances, entry.root = s.instanceRoot x := by
   obtain ⟨name, chain, reading, rest⟩ := Laws.State.instanceIn_exists formed present
-  rw [instanceRoot_chain reading formed.distinct.scopes reading.mem]
+  rw [instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem]
   unfold chainRoot
   split
   · rename_i last found

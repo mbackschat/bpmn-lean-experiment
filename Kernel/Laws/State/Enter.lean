@@ -130,7 +130,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     · exact (formed.rooted.2.1 found old).mp orphan
     · simp [entryParent] at orphan
   have instances : ∀ x ∈ scopeIds s, after.instanceOf x = s.instanceOf x := fun x present =>
-    instanceOf_kept formed nodup parentless enters.instanceId present fun found inside _ => grows found inside
+    instanceOf_kept formed keyedAfter parentless enters.instanceId present fun found inside _ => grows found inside
   have keys : ∀ occurrence ∈ s.occurrences, key after occurrence = key s occurrence := fun occurrence member =>
     key_congr (instances _ (formed.owned.occurrenceScopes occurrence member))
   have parentWithin : Within s parent State.root := by

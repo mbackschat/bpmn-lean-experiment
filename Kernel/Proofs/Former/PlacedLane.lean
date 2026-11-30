@@ -123,7 +123,7 @@ theorem PlacedLane.frame {program : Program} {s t : State} (moved : Proofs.Frame
   have grows : Laws.State.ScopeGrows s t :=
     .of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals moved.table
   have place : ∀ {element scope}, PlacedIn program s element scope → PlacedIn program t element scope :=
-    fun placed => placed.same moved.scopes instances
+    fun placed => placed.same moved.scopeMap instances
   have present : ∀ {scope}, scope ∈ scopeIds t → scope ∈ scopeIds s := fun inside => by
     simpa [scopeIds, moved.scopes] using inside
   have signal : ∀ signal ∈ (Laws.State.allSignals t), Laws.Step.placing signal = true → signal ∈ (Laws.State.allSignals s) := moved.placings
@@ -327,8 +327,8 @@ variable {program definition}
 
 /-- What lies below the witnesses' called root, `s` holding that root as the witnesses do, has it as instance root. -/
 theorem placed_root {s : State} {x : ScopeOccurrenceId} {chain : List ScopeOccurrence}
-    (reading : Laws.State.InstanceIn s x (.named "I-call") chain) (nodup : (scopeIds s).Nodup) (last : chain.getLast? = some placedCalled) : s.instanceRoot x = calledKey := by
-  rw [instanceRoot_chain reading nodup reading.mem]
+    (reading : Laws.State.InstanceIn s x (.named "I-call") chain) (keyed : Laws.State.ScopesKeyed s.scopeMap) (last : chain.getLast? = some placedCalled) : s.instanceRoot x = calledKey := by
+  rw [instanceRoot_chain reading keyed reading.mem]
   simp [chainRoot, last, placedCalled]
 
 /-- Nothing of a program without elements is placed in the witnesses' called root. -/
@@ -340,9 +340,9 @@ theorem placed_misplaced {s : State} {element : ElementId} {x : ScopeOccurrenceI
   cases this
 
 /-- The witnesses' called root is its own instance root. -/
-theorem placed_calledRoot {s : State} (scopes : s.scopes = (placedState definition).scopes) : s.instanceRoot calledKey = calledKey :=
-  placed_root (.called placedCalled (.named "I-call") (by simp [scopes, placedState]) rfl)
-    (by rw [scopeIds, scopes]; exact Laws.State.scopeList_nodup (Laws.State.scopesKeyed_ofScopes _)) rfl
+theorem placed_calledRoot {s : State} (scopes : s.scopeMap = (placedState definition).scopeMap) : s.instanceRoot calledKey = calledKey :=
+  placed_root (.called placedCalled (.named "I-call") (by simp [Laws.State.scopes_congr scopes, placedState]) rfl)
+    (by rw [scopes]; exact Laws.State.scopesKeyed_ofScopes _) rfl
 
 variable (program definition)
 
@@ -399,7 +399,7 @@ theorem misplaced_scope_rejected :
       (Laws.State.ScopeOccurrenceId.parent?_child _ _ _)
       (by simp [scopeIds, placedState, placedCalled]))
     (placed_root (.called placedCalled (.named "I-call") (by simp [placedState]) rfl)
-      (Laws.State.scopeList_nodup (Laws.State.scopesKeyed_ofScopes _)) rfl)
+      (Laws.State.scopesKeyed_ofScopes _) rfl)
     (by simp [placedState])
 
 /-- A flow token of the root process inside a called instance breaks `PlacedLane.tokens`. -/
@@ -717,7 +717,7 @@ theorem placed_rootRoot : (placedState definition).instanceRoot State.root = Sta
   have reading : Laws.State.InstanceIn (placedState definition) State.root (.named (placedState definition).instanceId)
       [{ id := State.root, element := none, position := 0 }] :=
     .root { id := State.root, element := none, position := 0 } (by simp [placedState]) rfl (by simp)
-  rw [instanceRoot_chain reading (Laws.State.scopeList_nodup (Laws.State.scopesKeyed_ofScopes _)) reading.mem]
+  rw [instanceRoot_chain reading (Laws.State.scopesKeyed_ofScopes _) reading.mem]
   simp [chainRoot]
 
 /-- An `InstanceLinked` edge through a called root breaks instance-root equality: under `calledScope`, `placedCalled`

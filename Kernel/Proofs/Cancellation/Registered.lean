@@ -630,7 +630,7 @@ them (`Kernel.Laws.Step.EndsFrames`): the hooks then keep `Laws.Step.EndsInv` by
 (`endsInv_contract`). -/
 theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) {srel : State → Prop} :
     Alongside program (Laws.Step.EndsKept b x) srel where
-  frame _ _ moved kept := kept.unmoved moved.occurrences moved.activations ⟨moved.scopes, moved.instanceId⟩
+  frame _ _ moved kept := kept.unmoved moved.occurrences moved.activations ⟨moved.scopeMap, moved.instanceId⟩
     (.of_same (congrArg (List.map ScopeOccurrence.id) moved.scopes) moved.scopeOrdinals moved.occurrenceOrdinals moved.table)
     (.of_eq (by simp only [Laws.Step.endKeys, moved.transitions, moved.ended])) moved.table
   emit s _ _ _ _ _ kept := by

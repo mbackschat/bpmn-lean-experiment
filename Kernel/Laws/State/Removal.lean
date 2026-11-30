@@ -111,7 +111,7 @@ theorem cancelOccurrence_absent {state : State} {id : OccurrenceId} (absent : st
 /-- A scope occurrence keeps its process instance through a change that keeps the instance identifier and the scope
 occurrences it lies within, into a state whose scope identifiers are distinct and whose parentless scope occurrences
 are the root. -/
-theorem instanceOf_kept {s t : State} (formed : WellFormed program s) (nodup : (scopeIds t).Nodup)
+theorem instanceOf_kept {s t : State} (formed : WellFormed program s) (keyed : ScopesKeyed t.scopeMap)
     (parentless : ∀ entry ∈ t.scopes, entry.parent = none → entry.id = State.root) (same : t.instanceId = s.instanceId)
     {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) (above : ∀ entry ∈ s.scopes, Within s x entry.id → entry ∈ t.scopes) :
     t.instanceOf x = s.instanceOf x := by
@@ -119,8 +119,8 @@ theorem instanceOf_kept {s t : State} (formed : WellFormed program s) (nodup : (
   obtain ⟨distinct, within⟩ := rest
   have parentlessBefore : ∀ entry ∈ s.scopes, entry.parent = none → entry.id = State.root := fun entry member orphan =>
     (formed.rooted.2.1 entry member).mp orphan
-  rw [instanceOf_eq formed.distinct.scopes parentlessBefore reading distinct,
-    instanceOf_eq nodup parentless (reading.transport (fun entry inside => above entry (reading.mem entry inside)
+  rw [instanceOf_eq formed.distinct.scopesKeyed parentlessBefore reading distinct,
+    instanceOf_eq keyed parentless (reading.transport (fun entry inside => above entry (reading.mem entry inside)
       (within entry inside)) same) distinct]
 
 /-- Clearing keeps the scope occurrences outside the subtree below `scope`: the first clause of `Cleared`. -/
@@ -212,7 +212,7 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
     exact (List.filter_sublist.map _).append List.filter_sublist
   · obtain ⟨entry, inside, named⟩ := List.mem_map.mp member
     obtain ⟨old, outside⟩ := (scopes entry).mp inside
-    refine named ▸ instanceOf_kept formed (by rw [scopeIds, scopes_eq]; exact scopeList_nodup (fewer.keyed formed.distinct.scopesKeyed))
+    refine named ▸ instanceOf_kept formed (fewer.keyed formed.distinct.scopesKeyed)
       (fun entry member orphan => (formed.rooted.2.1 entry ((scopes entry).mp member).1).mp orphan) rfl
       (List.mem_map.mpr ⟨entry, old, rfl⟩) fun above upper within => (scopes above).mpr ⟨upper, fun ⟨inner, other⟩ => ?_⟩
     have entryInside : Within s entry.id scope := within.trans inner
@@ -487,6 +487,9 @@ theorem withoutRecord_eq (s : State) (id : OccurrenceId) : s.withoutRecord id =
 
 /-- Removing a record keeps the scope occurrences and the instance identifier. -/
 @[simp] theorem withoutRecord_scopes (s : State) (id : OccurrenceId) : (s.withoutRecord id).scopes = s.scopes := by
+  rw [withoutRecord_eq]
+
+@[simp] theorem withoutRecord_scopeMap (s : State) (id : OccurrenceId) : (s.withoutRecord id).scopeMap = s.scopeMap := by
   rw [withoutRecord_eq]
 
 @[simp] theorem withoutRecord_instanceId (s : State) (id : OccurrenceId) : (s.withoutRecord id).instanceId = s.instanceId := by

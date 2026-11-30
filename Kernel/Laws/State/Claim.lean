@@ -65,9 +65,9 @@ theorem instanceOf_child {s : State} (formed : WellFormed program s) {entry : Sc
   have fresh : entry.id ∉ chain.map (·.id) := fun inside => by
     obtain ⟨other, otherIn, same⟩ := List.mem_map.mp inside
     exact parent_not_within formed member link (same ▸ within other otherIn)
-  rw [instanceOf_eq formed.distinct.scopes parentless (.up entry parent name chain member uncalled link reading)
+  rw [instanceOf_eq formed.distinct.scopesKeyed parentless (.up entry parent name chain member uncalled link reading)
       (by rw [List.map_cons]; exact List.nodup_cons.mpr ⟨fresh, distinct⟩),
-    instanceOf_eq formed.distinct.scopes parentless reading distinct]
+    instanceOf_eq formed.distinct.scopesKeyed parentless reading distinct]
 
 /-! ## Queuing a begin that names reservations -/
 
@@ -316,7 +316,7 @@ theorem enterScope_inner {s : State} (formed : WellFormed program s) (element : 
   have entryMember : entry ∈ t.scopes := by
     rw [scopes_eq t, scopeMapEq]; exact mem_scopeList.mpr ⟨key, Std.ExtTreeMap.getElem?_insert_self⟩
   have kept : ∀ x ∈ scopeIds s, t.instanceOf x = s.instanceOf x := fun x stands =>
-    instanceOf_kept formed formedAfter.distinct.scopes
+    instanceOf_kept formed formedAfter.distinct.scopesKeyed
       (fun found inside orphan => (formedAfter.rooted.2.1 found inside).mp orphan) named stands
       fun found inside _ => grown found inside
   have presentAfter : occurrence.scope ∈ scopeIds t := by
