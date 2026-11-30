@@ -335,7 +335,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         (fun _ present _ => .inl (frame.occurrencesSublist.subset present))
         (fun _ queued => queued.shrink (fun _ member => frame.signals ▸ member) (fun _ member => frame.tokensSublist.subset member))
     have placed : Laws.State.Placed (state.leaveScope le entry.id) (Laws.MultiInstance.recorded run index output results) :=
-      fun inner active => (formed.settled.placed run member).transport (Laws.State.leaveScope_grows state entry.id)
+      fun inner active => (formed.settled.placed run member).transport (Laws.State.leaveScope_grows formed.distinct.scopesKeyed entry.id)
         (fun _ present => .inl (frame.scopesSubset present)) inner
         ((List.mem_or_eq_of_mem_set active).resolve_right (by simp))
     rw [Laws.MultiInstance.leftWith, Laws.MultiInstance.setRun_eq]

@@ -283,11 +283,11 @@ theorem Formed.leaveScope (le : Issue → Issue → Bool) {precedes : Compensabl
     {scope : ScopeOccurrenceId} (formed : Formed precedes s) (well : WellFormed program s)
     (present : scope ∈ scopeIds s) : Formed precedes (s.leaveScope le scope) := by
   have left := Laws.State.leaveScope_left (le := le) well present
-  obtain ⟨retained, runs, -⟩ := Laws.State.leaveScope_compensation s scope
+  obtain ⟨retained, runs, -⟩ := Laws.State.leaveScope_compensation well.distinct.scopesKeyed scope
   have kept : ∀ x ∈ scopeIds (s.leaveScope le scope), x ∈ scopeIds s := fun x inside => by
     obtain ⟨entry, member, rfl⟩ := List.mem_map.mp inside
     exact List.mem_map.mpr ⟨entry, ((left.scopes entry).mp member).1, rfl⟩
-  refine formed.shrink (fun x inside _ => ⟨kept x inside, left.instances x inside⟩) (Nat.le_of_eq (Laws.State.leaveScope_compensation s scope).2.2.2.2.symm) left.scopeGrows
+  refine formed.shrink (fun x inside _ => ⟨kept x inside, left.instances x inside⟩) (Nat.le_of_eq (Laws.State.leaveScope_compensation well.distinct.scopesKeyed scope).2.2.2.2.symm) left.scopeGrows
     (fun _ held => Laws.State.Counted.congr left.activations (.of_eq left.issued) held)
     (by rw [retained]; exact List.filter_sublist.trans List.filter_sublist) (by rw [runs]; exact List.filter_sublist)
     (fun record member => ?_) (by rw [left.signals]; exact .refl _) (fun _ inside => left.signals ▸ inside)

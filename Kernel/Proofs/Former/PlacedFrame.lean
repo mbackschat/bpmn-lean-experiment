@@ -193,7 +193,7 @@ theorem PlacedLane.left (formed : WellFormed program s) (lane : PlacedLane progr
       rw [slots] at member
       obtain ⟨inside, other⟩ := List.mem_filter.mp member
       exact entries.2.2 entry inside ⟨within, by simpa using other⟩)
-    (Laws.State.leaveScope_grows s scope)
+    (Laws.State.leaveScope_grows formed.distinct.scopesKeyed scope)
     (fun o member => (left.occurrences o).mp member) (fun token member => (left.tokens token).mp member)
     (fun _ member => left.signals ▸ member) left.slots.runs (fun record member => ?_) left.slots.bodies
     left.slots.parked
@@ -213,7 +213,7 @@ theorem PlacedLane.cleared (formed : WellFormed program s) (lane : PlacedLane pr
       ⟨within.trans up, fun same => other (Laws.State.Within.antisymm formed stands up (same ▸ within))⟩)
     (fun within => within.2 (Laws.State.root_within formed within.1)) cleared.scopesSub cleared.scopes entries.1
     entries.2.1 entries.2.2
-    (Laws.State.clearInside_grows s scope keep)
+    (Laws.State.clearInside_grows formed.distinct.scopesKeyed scope keep)
     (fun o member => ?_) (fun token member => ?_) (fun _ member => cleared.signals ▸ member) cleared.slots.runs
     (fun record member => ?_) cleared.slots.bodies cleared.slots.parked
   · obtain ⟨old, how⟩ := (cleared.occurrences o).mp member

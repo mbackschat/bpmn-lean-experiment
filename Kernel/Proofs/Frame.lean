@@ -424,7 +424,7 @@ theorem idleReported_clear {s : State} (le : Issue → Issue → Bool) (held : I
   held.step (Laws.State.clearInside_issuing s scope keep)
     (.unmark (marked := []) (by rw [Laws.State.clearInside_busyCount]; rfl)
       (by rw [Laws.State.clearInside_idled, Laws.State.clearInside_issuing]) fun _ inside => inside)
-    fun entry member _ => .inl ((Laws.State.clearInside_mem_scopes s scope keep entry).mp member).1
+    fun entry member _ => .inl ((Laws.State.clearInside_shrinks s scope keep).1.subset member)
 
 variable {b} in
 theorem idleReported_leave {s : State} (le : Issue → Issue → Bool) (held : IdleReported b s) (scope : ScopeOccurrenceId) :

@@ -58,7 +58,7 @@ theorem handlerCompleted_formed (hooks : Hooks) {ctx : Ctx} {occurrence : Occurr
         (Feature.Compensation.holdEnd ctx occurrence.scope owner s) :=
       .inr ⟨_, ⟨fun _ _ _ _ _ same => Signal.noConfusion same, fun _ _ same => Signal.noConfusion same⟩,
         Laws.Compensation.holdEnd_eq⟩
-    have moves := (moves_left s occurrence.scope).trans quieted.moves
+    have moves := (moves_left before.distinct.scopesKeyed occurrence.scope).trans quieted.moves
     have post := quieted.tame tame
     exact formed_of formed post.retained post.keyed post.runsIssued
       (apart_of_counts (fun n => by rw [quieted.slots]; exact counted_left s occurrence.scope n) formed.completions

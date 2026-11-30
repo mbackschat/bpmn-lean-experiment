@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State.Tree
+public import Kernel.State.Range
 
 /-! # Removing occurrences
 
@@ -38,7 +39,8 @@ def disarm (state : State) (host : OccurrenceId) : State :=
 
 /-- Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
 ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
-names; its queued tokens are read off the token index (`tokensTake`), never by a pass over the queue. Each begun
+names; its queued tokens are read off the token index (`tokensTake`), never by a pass over the queue, and its nested
+scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21). Each begun
 occurrence is journalled cancelled, deepest scope first, each level by the order positions of its
 scope occurrences under `le` (`subtree`), then by the order positions of its occurrences under `le`, which follow their
 issue ([publication](../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md)), never their key
@@ -67,7 +69,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       itemOrdinals := journalled.itemOrdinals.filter fun id _ => !removed.any (·.id == id)
       occurrenceMap := journalled.occurrenceMap.filter fun _ occurrence =>
         !inside.contains occurrence.scope || keep.contains occurrence.id
-      scopeMap := journalled.scopeMap.filter fun _ entry => !nested.contains entry.id
+      scopeMap := eraseRange journalled.scopeMap scope fun key => below scope.segments key.segments
       scopeOrdinals := journalled.scopeOrdinals.filter fun slot _ => !nested.contains slot.parent
       occurrenceOrdinals := journalled.occurrenceOrdinals.filter fun slot _ => !nested.contains slot.parent
       variables := journalled.variables.filter fun scope _ => !nested.contains scope

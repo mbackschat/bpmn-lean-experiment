@@ -65,8 +65,8 @@ theorem clearInside_shrinks (s : State) (scope : ScopeOccurrenceId) (keep : List
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made]
   refine ⟨?_, rfl⟩
-  simp only [scopes_eq, scopeList_filter_val]
-  exact List.filter_sublist
+  simp only [scopeList_toList, Std.ExtTreeMap.toList_filter]
+  exact List.filter_sublist.map _
 
 /-- Clearing a scope occurrence drops the compensation records retained strictly inside it and the runs inside it, its
 own included, and keeps the others in order, the running-context index built afresh from the runs it keeps. -/
@@ -126,8 +126,9 @@ theorem allSignals_leaveScope (s : State) (scope : ScopeOccurrenceId) :
   exact allSignals_clearInside s scope []
 
 /-- Leaving a scope occurrence removes it and the scope occurrences below it, with the records they retain and the runs
-in its subtree, and keeps the counters: what a compensation run's release changes, read without a well-formed state. -/
-theorem leaveScope_compensation (s : State) (scope : ScopeOccurrenceId) :
+in its subtree, and keeps the counters: what a compensation run's release changes, read under the scope occurrences'
+keyed invariant alone. -/
+theorem leaveScope_compensation {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).slots.compensation.retained =
       (s.slots.compensation.retained.filter fun record =>
         !((s.subtree le scope).filter (· != scope)).contains record.scope).filter (·.scope != scope) ∧
@@ -135,11 +136,15 @@ theorem leaveScope_compensation (s : State) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).scopes = (s.scopes.filter fun entry =>
       !((s.subtree le scope).filter (· != scope)).contains entry.id).filter (·.id != scope) ∧
     (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion := by
+  have scopes := clearInside_scopes (le := le) keyed scope []
   obtain ⟨_, made⟩ := clearInside_eq s scope []
   rw [leaveScope_slots_eq, (leaveScope_eq s scope).1, made]
-  refine ⟨rfl, ?_, by simp only [scopes_eq, scopeList_filter_val], rfl, rfl⟩
-  show runList (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) = _
-  simp only [runList_filter, key_scope]
+  refine ⟨rfl, ?_, ?_, rfl, rfl⟩
+  · show runList (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) = _
+    simp only [runList_filter, key_scope]
+  rw [made] at scopes
+  simp only [scopes_eq, scopeList_filter_val] at scopes ⊢
+  rw [scopes]
 
 /-! ## The elements a scope occurrence declares -/
 

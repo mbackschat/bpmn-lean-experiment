@@ -609,7 +609,7 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
         have sub : ∀ other ∈ (Feature.Compensation.holdEnd ctx context owner ended).slots.compensation.runs,
             other ∈ ended.slots.compensation.runs := fun other inside =>
           (left_runs (le := ctx.positionLe) ended context).subset (by rw [quieted.slots] at inside; exact inside)
-        refine ⟨quieted.tame (tame_left tameEnded context), (movesEnded.trans (moves_left ended context)).trans quieted.moves,
+        refine ⟨quieted.tame (tame_left tameEnded context), (movesEnded.trans (moves_left tameEnded.scopesKeyed context)).trans quieted.moves,
           fun n => ?_, fun other inside => .inl (left other (sub other inside)), fun unheld => absurd unheld never,
           fun next inside keyed => absurd keyed (left next (sub next inside)).2,
           fun next inside _ => .inr ⟨next, (left next (sub next inside)).1, rfl, rfl, .inl rfl⟩,
@@ -743,12 +743,12 @@ theorem release_formed {precedes : Compensable → Compensable → Prop} {ctx : 
   have advanced := rest.2
   obtain ⟨entry, entered, named⟩ := List.mem_map.mp stands
   have ownerStands : owner.scope ∈ scopeIds (s.leaveScope ctx.positionLe context) :=
-    left_parent tame.parents entered named (tame.runningIn owner (Laws.Compensation.Holds.of_holder? rest.1).1 context
+    left_parent tame.scopesKeyed tame.parents entered named (tame.runningIn owner (Laws.Compensation.Holds.of_holder? rest.1).1 context
       (Laws.Compensation.Holds.of_holder? rest.1).2 entry entered named)
   obtain rfl : less' = less := (Nat.succ.inj same).symm
   rw [unholdRun_stored, unhold_mapped] at advanced
   exact mapped_formed advances (tame_left tame context)
-    (fun run inside => readied run ((left_runs (le := ctx.positionLe) s context).subset inside)) (moves_left s context) (counted_left s context)
+    (fun run inside => readied run ((left_runs (le := ctx.positionLe) s context).subset inside)) (moves_left tame.scopesKeyed context) (counted_left s context)
     (left_runs s context) ownerStands advanced
 
 /-- What every advance, release and begin keeps, at every fuel. -/

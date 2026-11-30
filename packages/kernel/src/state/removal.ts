@@ -9,7 +9,8 @@ import {
   type Occurrence, type OpenItem, openItemBusy, scopeOccurrenceParent, type State, orderedErase, orderedFilter, orderedGet, orderedSelect,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId,
 } from "../state.js";
-import { inside, subtree } from "./tree.js";
+import { below, inside, subtree } from "./tree.js";
+import { eraseRange } from "./range.js";
 import { Terminal } from "./journal.js";
 import { featureSlotsClear, featureSlotsKeptAlive, type ScopeOccurrenceId } from "./slots.js";
 
@@ -49,8 +50,9 @@ function recordCancelled(state: State, occurrences: readonly Occurrence[]): Stat
 /**
  * Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
  * ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
- * names. Each begun occurrence is journalled cancelled, deepest scope first, each level by the order positions of its
- * scope occurrences under `le` (`subtree`), then by the order positions of its occurrences under `le`, which follow their
+ * names; its nested scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21). Each begun
+ * occurrence is journalled cancelled, deepest scope first, each level by the order positions of its scope occurrences
+ * under `le` (`subtree`), then by the order positions of its occurrences under `le`, which follow their
  * issue ([publication](../../../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md)), never their key
  * order; `Hooks.cancelled` tells the owning features afterwards.
  */
@@ -79,7 +81,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     itemOrdinals: orderedFilter(journalled.itemOrdinals, (_, id) => !removed.some((occurrence) => occurrence.id === id)),
     occurrences: orderedFilter(journalled.occurrences, (occurrence) =>
       !inside.includes(occurrence.scope) || keep.includes(occurrence.id)),
-    scopes: orderedFilter(journalled.scopes, (candidate) => !nested.includes(candidate.id)),
+    scopes: eraseRange(journalled.scopes, scope, (key) => below(scope, key), compareScopeOccurrenceId),
     scopeOrdinals: orderedFilter(journalled.scopeOrdinals, (_, slot) => !nested.includes(slot.parent)),
     occurrenceOrdinals: orderedFilter(journalled.occurrenceOrdinals, (_, slot) => !nested.includes(slot.parent)),
     variables: orderedFilter(journalled.variables, (_, scope) => !nested.includes(scope)),

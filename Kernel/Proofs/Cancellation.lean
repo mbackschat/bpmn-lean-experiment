@@ -346,10 +346,12 @@ theorem scopesKept_alongside (before : State) (program : Program) : Alongside pr
   reserve s element scope formed _ _ _ kept :=
     have reserves := Laws.State.reserve_reserves s element scope
     kept.same reserves.scopes reserves.scopeOrdinals (reserves.table formed.issuer)
-  leaveScope le s scope _ _ _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks s).2.1 scope).1 ((Laws.State.removal_shrinks s).2.1 scope).2.2
-  clearInside le s scope keep _ _ _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks s).1 scope keep).1 ((Laws.State.removal_shrinks s).1 scope keep).2.2
+  leaveScope le s scope formed _ _ kept :=
+    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).1
+      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).2.2
+  clearInside le s scope keep formed _ _ kept :=
+    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).1 scope keep).1
+      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).1 scope keep).2.2
   disarm s host _ kept := by
     rw [Laws.State.disarm_eq]
     exact kept
@@ -365,8 +367,9 @@ theorem scopesKept_alongside (before : State) (program : Program) : Alongside pr
   defer s _ _ _ kept := by
     rw [Laws.State.deferBegins_eq]
     exact kept
-  leaveInstance le s _ scope _ _ _ _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks s).2.1 scope).1 ((Laws.State.removal_shrinks s).2.1 scope).2.2
+  leaveInstance le s _ scope formed _ _ _ kept :=
+    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).1
+      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).2.2
   runs _ _ _ _ kept := kept.shrink (.refl _) (.refl _)
 
 /-- Storing compensation runs keeps the scope occurrences of any before-state. -/
@@ -390,8 +393,9 @@ theorem scopesKept_stepAlongside {programBefore : Program} (before : State) (for
   begin s request role sourceType formed _ _ _ _ kept :=
     have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
     kept.same begins.scopes begins.scopeOrdinals (begins.table formed.issuer)
-  cancel le s id _ kept :=
-    kept.shrink ((Laws.State.removal_shrinks s).2.2.2 id).1 ((Laws.State.removal_shrinks s).2.2.2 id).2.2
+  cancel le s id formed kept :=
+    kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.2.2 id).1
+      ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.2.2 id).2.2
 
 /-- `Step`'s phases keep `KeepsScopes before` where they keep `WellFormed`. -/
 theorem keepsScopes_phases {programBefore : Program} (phases : Laws.Step.Phases WellFormed) (before : State)
@@ -415,8 +419,8 @@ theorem keepsScopes_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForm
       exact holds.2
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
-    ⟨⟨removed.1, holds.2.shrink ((Laws.State.removal_shrinks s).2.2.1 occurrence.id).1
-      ((Laws.State.removal_shrinks s).2.2.1 occurrence.id).2.2⟩, removed.2⟩
+    ⟨⟨removed.1, holds.2.shrink ((Laws.State.removal_shrinks holds.1.distinct.scopesKeyed).2.2.1 occurrence.id).1
+      ((Laws.State.removal_shrinks holds.1.distinct.scopesKeyed).2.2.1 occurrence.id).2.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]
     exact holds.2⟩

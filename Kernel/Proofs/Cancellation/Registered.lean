@@ -158,7 +158,7 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
     have held : Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program (s.leaveScope le entry.id)
         run.element run.scope :=
       Laws.Flow.Anchored.weaken holds ⟨run.element, .inl rfl, .inl (.inr (.inr (.inr (.inr (.inl ⟨run, member, rfl,
-        rfl⟩)))))⟩ (Laws.State.leaveScope_grows s entry.id)
+        rfl⟩)))))⟩ (Laws.State.leaveScope_grows holds.1.distinct.scopesKeyed entry.id)
         (fun _ present => frame.scopesSubset present) (leaveScope_entries s entry.id)
     refine ⟨⟨recorded.1, ?_⟩, recorded.2⟩
     rw [Laws.MultiInstance.leftWith, Laws.MultiInstance.setRun_eq]
@@ -236,8 +236,8 @@ private theorem cleared_within (s : State) (scope : ScopeOccurrenceId) (keep : L
     (∀ entry ∈ (s.clearInside le scope keep).scopes, entry ∈ s.scopes) ∧
       ∀ entry ∈ (s.clearInside le scope keep).slots.instances, entry ∈ s.slots.instances := by
   obtain ⟨_, shape⟩ := Laws.State.clearInside_eq (le := le) s scope keep
-  rw [shape]
-  exact ⟨fun _ inside => (Laws.State.mem_scopeList_filter_val.mp inside).1, fun _ inside => (List.mem_filter.mp inside).1⟩
+  exact ⟨fun _ inside => (Laws.State.clearInside_shrinks s scope keep).1.subset inside, fun _ inside => by
+    rw [shape] at inside; exact (List.mem_filter.mp inside).1⟩
 
 theorem propagationOps_alongside {program : Program} (side : FrameAlongside program rel)
     (occurs : OccursAlongside program rel)
@@ -282,7 +282,7 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     ⟨ops.rollBack le s scope trigger leave element parent flows holds.1 stands bounded (rolls.imp fun _ => And.left)
       (anchored.mono fun _ => And.left) listed,
       occurs.compensate _ _ _ _ _ _ _ _ (.inl bounded) ⟨s, le, rfl, holds.1, List.mem_map.mpr stands, rolls⟩
-        (.inl ⟨anchored.weaken holds (Laws.State.clearInside_grows s scope [])
+        (.inl ⟨anchored.weaken holds (Laws.State.clearInside_grows holds.1.distinct.scopesKeyed scope [])
           (cleared_within s scope []).1 (cleared_within s scope []).2, listed⟩)
         (side.clearInside le s scope [] holds.1 (List.mem_map.mpr stands) (fun _ _ none => by simp at none) holds.2)⟩
 

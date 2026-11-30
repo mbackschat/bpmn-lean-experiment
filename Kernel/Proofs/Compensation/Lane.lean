@@ -289,8 +289,12 @@ theorem parents_append {s : State} (parents : ParentsStand s) {scopes : List Sco
       exact Option.some.inj link
     exact kept (this ▸ stands)
 
+theorem left_scopes (s : State) (context : ScopeOccurrenceId) : (s.leaveScope le context).scopes.Sublist s.scopes := by
+  rw [Laws.State.leaveScope_scopes]; exact List.filter_sublist.trans (Laws.State.clearInside_shrinks s context []).1
+
 /-- A scope occurrence stays when a scope occurrence is left exactly when it is neither that one nor below it. -/
-theorem left_mem {s : State} {context : ScopeOccurrenceId} {entry : ScopeOccurrence} (member : entry ∈ s.scopes) :
+theorem left_mem {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) {context : ScopeOccurrenceId}
+    {entry : ScopeOccurrence} (member : entry ∈ s.scopes) :
     entry ∈ (s.leaveScope le context).scopes ↔ entry.id ≠ context ∧ State.below context.segments entry.id.segments = false := by
   have contains : ((s.subtree le context).filter (· != context)).contains entry.id = true ↔
       entry.id ≠ context ∧ State.below context.segments entry.id.segments = true := by
@@ -301,7 +305,7 @@ theorem left_mem {s : State} {context : ScopeOccurrenceId} {entry : ScopeOccurre
       · exact ⟨other, below⟩
     · rintro ⟨other, below⟩
       exact ⟨.inr ⟨entry, member, rfl, below⟩, other⟩
-  rw [(Laws.State.leaveScope_compensation s context).2.2.1, List.mem_filter, List.mem_filter]
+  rw [(Laws.State.leaveScope_compensation scopesKeyed context).2.2.1, List.mem_filter, List.mem_filter]
   constructor
   · rintro ⟨⟨-, outside⟩, other⟩
     have other' : entry.id ≠ context := by simpa using other
@@ -320,14 +324,13 @@ theorem left_mem {s : State} {context : ScopeOccurrenceId} {entry : ScopeOccurre
       rw [below] at this; cases this
 
 /-- Leaving a scope occurrence keeps the parents standing: a scope occurrence below a removed one is removed. -/
-theorem parents_left {s : State} (parents : ParentsStand s) (context : ScopeOccurrenceId) :
-    ParentsStand (s.leaveScope le context) := by
+theorem parents_left {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) (parents : ParentsStand s)
+    (context : ScopeOccurrenceId) : ParentsStand (s.leaveScope le context) := by
   intro entry inside segment rest keyed
-  have old : entry ∈ s.scopes := by
-    rw [(Laws.State.leaveScope_compensation s context).2.2.1] at inside; exact (List.mem_filter.mp (List.mem_filter.mp inside).1).1
+  have old : entry ∈ s.scopes := (left_scopes s context).subset inside
   obtain ⟨other, member, named⟩ := List.mem_map.mp (parents entry old segment rest keyed)
-  have kept := (left_mem old).mp inside
-  refine List.mem_map.mpr ⟨other, (left_mem member).mpr ⟨fun same => ?_, ?_⟩, named⟩
+  have kept := (left_mem scopesKeyed old).mp inside
+  refine List.mem_map.mpr ⟨other, (left_mem scopesKeyed member).mpr ⟨fun same => ?_, ?_⟩, named⟩
   · rw [named] at same
     have : State.below context.segments entry.id.segments = true := by
       rw [keyed, Laws.State.below_cons, ← same]; simp
@@ -341,7 +344,8 @@ theorem parents_left {s : State} (parents : ParentsStand s) (context : ScopeOccu
       rw [kept.2] at this; cases this
 
 /-- Leaving a standing scope occurrence keeps its parent standing. -/
-theorem left_parent {s : State} (parents : ParentsStand s) {context : ScopeOccurrenceId}
+theorem left_parent {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) (parents : ParentsStand s)
+    {context : ScopeOccurrenceId}
     {entry : ScopeOccurrence} (member : entry ∈ s.scopes) (named : entry.id = context) {outer : ScopeOccurrenceId}
     (link : entry.parent = some outer) : outer ∈ scopeIds (s.leaveScope le context) := by
   obtain ⟨segment, rest, keyed, rfl⟩ : ∃ segment rest, entry.id.segments = segment :: rest ∧ outer = .ofSegments rest := by
@@ -349,7 +353,7 @@ theorem left_parent {s : State} (parents : ParentsStand s) {context : ScopeOccur
     obtain ⟨segment, keyed⟩ := Laws.State.ScopeOccurrenceId.parent?_eq_some.mp link
     exact ⟨segment, outer.segments, keyed, (Laws.State.ScopeOccurrenceId.ofSegments_eta outer).symm⟩
   obtain ⟨other, inside, same⟩ := List.mem_map.mp (parents entry member segment rest keyed)
-  refine List.mem_map.mpr ⟨other, (left_mem inside).mpr ⟨fun equal => ?_, ?_⟩, same⟩
+  refine List.mem_map.mpr ⟨other, (left_mem scopesKeyed inside).mpr ⟨fun equal => ?_, ?_⟩, same⟩
   · have := congrArg (fun x : ScopeOccurrenceId => x.segments.length) (same.symm.trans (equal.trans named.symm))
     simp [keyed] at this
   · cases deeper : State.below context.segments other.id.segments
@@ -590,10 +594,7 @@ def trimmed (le : Issue → Issue → Bool) (s : State) (context : ScopeOccurren
 
 theorem left_runs (s : State) (context : ScopeOccurrenceId) :
     (s.leaveScope le context).slots.compensation.runs.Sublist s.slots.compensation.runs := by
-  rw [(Laws.State.leaveScope_compensation s context).2.1]; exact List.filter_sublist
-
-theorem left_scopes (s : State) (context : ScopeOccurrenceId) : (s.leaveScope le context).scopes.Sublist s.scopes := by
-  rw [(Laws.State.leaveScope_compensation s context).2.2.1]; exact List.filter_sublist.trans List.filter_sublist
+  rw [(Laws.State.leaveScope_slots s context).2.2, Laws.State.clearInside_runs]; exact List.filter_sublist
 
 theorem left_keyed {s : State} (keyed : Laws.State.ScopesKeyed s.scopeMap) (context : ScopeOccurrenceId) :
     Laws.State.ScopesKeyed (s.leaveScope le context).scopeMap := by
@@ -603,7 +604,8 @@ theorem left_keyed {s : State} (keyed : Laws.State.ScopesKeyed s.scopeMap) (cont
 
 theorem left_retained (s : State) (context : ScopeOccurrenceId) :
     (s.leaveScope le context).slots.compensation.retained.Sublist s.slots.compensation.retained := by
-  rw [(Laws.State.leaveScope_compensation s context).1]; exact List.filter_sublist.trans List.filter_sublist
+  rw [Laws.State.leaveScope_slots_eq]
+  exact List.filter_sublist.trans (by rw [Laws.State.clearInside_retained]; exact List.filter_sublist)
 
 theorem trims_ungrouped {f : CompensationRun → CompensationRun} (trims : Trims f) (runs : List CompensationRun) :
     ((runs.map f).filter (!resumesGroup ·.resume)).map (·.trigger) =
@@ -616,15 +618,15 @@ theorem trims_ungrouped {f : CompensationRun → CompensationRun} (trims : Trims
 /-- Leaving a scope occurrence keeps what a hook keeps: a run holding the context left as running keeps it issued, and
 lies in its run's scope occurrence only while it stands. -/
 theorem tame_left {s : State} (tame : Tame s) (context : ScopeOccurrenceId) : Tame (s.leaveScope le context) := by
-  have retainedEq := (Laws.State.leaveScope_compensation (le := le) s context).1
-  have scopesEq := (Laws.State.leaveScope_compensation (le := le) s context).2.2.1
-  have grows := Laws.State.leaveScope_grows (le := le) s context
+  have retainedEq := (Laws.State.leaveScope_compensation (le := le) tame.scopesKeyed context).1
+  have scopesEq := (Laws.State.leaveScope_compensation (le := le) tame.scopesKeyed context).2.2.1
+  have grows := Laws.State.leaveScope_grows (le := le) tame.scopesKeyed context
   have runsSub := left_runs (le := le) s context
   refine ⟨fun record inside => ?_, runsKeyed _,
     fun run inside => grows.issued (tame.runsIssued run (runsSub.subset inside)),
     fun run inside held running => grows.issued (tame.running run (runsSub.subset inside) held running),
     fun entry inside => grows.issued (tame.scopes entry ((left_scopes s context).subset inside)),
-    fun run inside held resumed => tame.grouped run (runsSub.subset inside) held resumed, parents_left tame.parents context,
+    fun run inside held resumed => tame.grouped run (runsSub.subset inside) held resumed, parents_left tame.scopesKeyed tame.parents context,
     fun run inside held running entry member named =>
       tame.runningIn run (runsSub.subset inside) held running entry ((left_scopes s context).subset member) named,
     Laws.State.leaveScope_issuerFresh tame.issuer context, fun run inside grouped => ?_,
@@ -637,7 +639,7 @@ theorem tame_left {s : State} (tame : Tame s) (context : ScopeOccurrenceId) : Ta
     · simpa only [named] using outside
     · simpa only [named] using other
   · have kept := inside
-    rw [(Laws.State.leaveScope_compensation s context).2.1, List.mem_filter] at kept
+    rw [(Laws.State.leaveScope_compensation tame.scopesKeyed context).2.1, List.mem_filter] at kept
     obtain ⟨old, outside⟩ := kept
     have out : run.scope ∉ s.subtree le context := by simpa using outside
     obtain ⟨entry, present, named⟩ := List.mem_map.mp (tame.groupsStanding run old grouped)
@@ -673,10 +675,12 @@ theorem tame_trimmed {holders : Holders} {s : State} (tame : Tame s) (context : 
     (trims : Trims f) : Tame (trimmed le s context f holders) :=
   tame_mapped (tame_left tame context) trims
 
-theorem moves_left (s : State) (context : ScopeOccurrenceId) : Moves s (s.leaveScope le context) := by
+theorem moves_left {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) (context : ScopeOccurrenceId) :
+    Moves s (s.leaveScope le context) := by
   have runsSub := left_runs (le := le) s context
-  refine ⟨Nat.le_of_eq (Laws.State.leaveScope_compensation s context).2.2.2.2.symm, Laws.State.leaveScope_grows s context,
-    fun entry inside => .inl ((left_scopes s context).subset inside), (Laws.State.leaveScope_compensation s context).2.2.2.1,
+  refine ⟨Nat.le_of_eq (Laws.State.leaveScope_compensation scopesKeyed context).2.2.2.2.symm,
+    Laws.State.leaveScope_grows scopesKeyed context, fun entry inside => .inl ((left_scopes s context).subset inside),
+    (Laws.State.leaveScope_compensation scopesKeyed context).2.2.2.1,
     (Laws.State.leaveScope_eq s context).2, ⟨[], ?_, by simp⟩, fun trigger => ((runsSub.filter _).map _).count_le _,
     fun run inside => ⟨run, runsSub.subset inside, rfl⟩,
     fun _ inside => (Laws.State.leaveScope_occurrences s context).subset inside,
@@ -695,9 +699,9 @@ theorem moves_mapped {holders : Holders} (s : State) {f : CompensationRun → Co
     obtain ⟨source, member, rfl⟩ := inside
     exact ⟨source, member, (trims.sameTrigger source).symm⟩
 
-theorem moves_trimmed {holders : Holders} (s : State) (context : ScopeOccurrenceId) {f : CompensationRun → CompensationRun}
-    (trims : Trims f) : Moves s (trimmed le s context f holders) :=
-  (moves_left s context).trans (moves_mapped _ trims)
+theorem moves_trimmed {holders : Holders} {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) (context : ScopeOccurrenceId)
+    {f : CompensationRun → CompensationRun} (trims : Trims f) : Moves s (trimmed le s context f holders) :=
+  (moves_left scopesKeyed context).trans (moves_mapped _ trims)
 
 theorem counted_left (s : State) (context : ScopeOccurrenceId) (n : Nat) :
     (completions (s.leaveScope le context).slots.compensation).count n ≤ (completions s.slots.compensation).count n :=

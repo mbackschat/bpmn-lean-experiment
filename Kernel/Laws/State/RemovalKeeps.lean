@@ -25,9 +25,10 @@ open Kernel
 /-! ## Leaving a scope occurrence -/
 
 /-- Leaving a scope occurrence keeps the counters of the scope occurrences that remain, so every history grows. -/
-theorem leaveScope_grows (s : State) (scope : ScopeOccurrenceId) : ScopeGrows s (s.leaveScope le scope) := by
+theorem leaveScope_grows {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
+    ScopeGrows s (s.leaveScope le scope) := by
   have shape := (leaveScope_eq (le := le) s scope).1
-  refine (clearInside_grows s scope []).trans (.shrink
+  refine (clearInside_grows keyed scope []).trans (.shrink
     (fun _ member => by rw [standingKeys, leaveScope_scopes] at member; exact (List.filter_sublist.map _).subset member) (fun _ standing _ => ?_)
     (.of_eq (by rw [leaveScope_issued, clearInside_issued])))
   rw [standingKeys, leaveScope_scopes] at standing
@@ -37,11 +38,12 @@ theorem leaveScope_grows (s : State) (scope : ScopeOccurrenceId) : ScopeGrows s 
 
 /-- Leaving a scope occurrence keeps the occurrence counters of the scope occurrences that remain, so every occurrence
 key issued stays issued. -/
-theorem leaveScope_occurrenceGrows (s : State) (scope : ScopeOccurrenceId) : OccurrenceGrows s (s.leaveScope le scope) := by
+theorem leaveScope_occurrenceGrows {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) :
+    OccurrenceGrows s (s.leaveScope le scope) := by
   have shape := (leaveScope_eq (le := le) s scope).1
   have cleared : OccurrenceGrows s (s.clearInside le scope) :=
-    .of_scopes (clearInside_grows s scope []) (fun _ member _ => ((clearInside_shrinks s scope []).1.map _).subset member)
-      (fun x member element => Nat.le_of_eq (clearInside_counters s scope [] x member element).symm)
+    .of_scopes (clearInside_grows keyed scope []) (fun _ member _ => ((clearInside_shrinks s scope []).1.map _).subset member)
+      (fun x member element => Nat.le_of_eq (clearInside_counters keyed scope [] x member element).symm)
       (.of_eq (clearInside_issued s scope []))
   have table : TableGrows (s.clearInside le scope) (s.leaveScope le scope) :=
     .of_eq (by rw [leaveScope_issued, clearInside_issued])
@@ -83,7 +85,8 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       instances := fun x member => ?_, activations := by rw [shape]; exact cleared.activations,
       issued := by rw [shape]; exact cleared.issued, issuing := by rw [shape]; exact cleared.issuing,
       issueNext := by rw [shape]; exact cleared.issueNext,
-      occurrenceGrows := leaveScope_occurrenceGrows s scope, scopeGrows := leaveScope_grows s scope,
+      occurrenceGrows := leaveScope_occurrenceGrows formed.distinct.scopesKeyed scope,
+      scopeGrows := leaveScope_grows formed.distinct.scopesKeyed scope,
       signals := by rw [shape]; exact cleared.signals, queues := by
         rw [shape]
         exact ⟨cleared.queues.signals, cleared.queues.tokens, cleared.queues.queuedSignals, cleared.queues.queuedTokens⟩,
@@ -133,7 +136,7 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
   obtain ⟨n, depth⟩ := (formed.rooted.2.2 child member).depth
   obtain ⟨_, _, parentDepth⟩ := Depth.parent formed member link depth
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (parentDepth.present formed)
-  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn child.id) (leaveScope_indexed s child.id)
+  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.distinct.scopesKeyed child.id) (leaveScope_indexed s child.id)
         (leaveScope_tokensIn formed.tokensIn child.id), List.mem_map.mpr ⟨entry, (left.scopes entry).mpr
     ⟨inside, fun within => parent_not_within formed member link (named ▸ within)⟩, named⟩, left⟩
 
@@ -224,7 +227,7 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         · exact absurd (.refl _) away
         · exact later
     obtain ⟨commutes, kept, stands, rest⟩ := ih (t.leaveScope le first.id)
-      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn first.id) (leaveScope_indexed t first.id)
+      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.distinct.scopesKeyed first.id) (leaveScope_indexed t first.id)
         (leaveScope_tokensIn formed.tokensIn first.id))
       ((left.occurrences record).mpr ⟨member, outside⟩)
       (fun occurrence inside same => only occurrence (left.occurrencesSublist.subset inside) same)
@@ -374,22 +377,23 @@ private theorem leaveScope_shrinks (s : State) (scope : ScopeOccurrenceId) :
   obtain ⟨fewer, same⟩ := clearInside_shrinks s scope []
   exact ⟨by rw [leaveScope_scopes]; exact List.filter_sublist.trans fewer, by rw [(leaveScope_eq s scope).1]; exact same⟩
 
-private theorem leaveAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : State),
+private theorem leaveAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : State), ScopesKeyed t.scopeMap →
     (scopes.foldl (fun t entry => t.leaveScope le entry.id) t).scopes.Sublist t.scopes ∧
       (scopes.foldl (fun t entry => t.leaveScope le entry.id) t).nextCompletion = t.nextCompletion ∧
       ScopeGrows t (scopes.foldl (fun t entry => t.leaveScope le entry.id) t)
-  | [], _ => ⟨.refl _, rfl, .refl _⟩
-  | entry :: rest, t => by
-    obtain ⟨fewer, same, grows⟩ := leaveAll_shrinks rest (t.leaveScope le entry.id)
+  | [], _, _ => ⟨.refl _, rfl, .refl _⟩
+  | entry :: rest, t, keyed => by
+    obtain ⟨fewer, same, grows⟩ := leaveAll_shrinks rest (t.leaveScope le entry.id) (leaveScope_keyed keyed entry.id)
     obtain ⟨fewer', same'⟩ := leaveScope_shrinks t entry.id
-    exact ⟨fewer.trans fewer', same.trans same', (leaveScope_grows t entry.id).trans grows⟩
+    exact ⟨fewer.trans fewer', same.trans same', (leaveScope_grows keyed entry.id).trans grows⟩
 
-private theorem removeOccurrence_shrinks (s : State) (id : OccurrenceId) :
+private theorem removeOccurrence_shrinks {s : State} (keyed : ScopesKeyed s.scopeMap) (id : OccurrenceId) :
     (s.removeOccurrence le id).scopes.Sublist s.scopes ∧ (s.removeOccurrence le id).nextCompletion = s.nextCompletion ∧
       ScopeGrows s (s.removeOccurrence le id) := by
   rw [removeOccurrence_eq]
   obtain ⟨fewer, same, grows⟩ := leaveAll_shrinks (le := le)
     ((s.scopes.filter (·.occurrence == some id)).mergeSort fun a b => le a.position b.position) (State.withoutRecord s id)
+    (by rw [withoutRecord_scopeMap]; exact keyed)
   have scopes : (State.withoutRecord s id).scopes = s.scopes := by rw [withoutRecord_eq]
   have completion : (State.withoutRecord s id).nextCompletion = s.nextCompletion := by rw [withoutRecord_eq]
   rw [scopes] at fewer
@@ -475,7 +479,7 @@ theorem withdrawAll_kept : ∀ (scopes : List ScopeOccurrence) (t : State),
   | entry :: rest, t => (withdrawInside_withdrawn t entry.id).trans (withdrawAll_kept rest (t.withdrawInside entry.id))
 
 /-- The removal operations drop scope occurrences, take no position and keep every scope occurrence key issued. -/
-theorem removal_shrinks (s : State) :
+theorem removal_shrinks {s : State} (keyed : ScopesKeyed s.scopeMap) :
     (∀ scope keep, (s.clearInside le scope keep).scopes.Sublist s.scopes ∧
       (s.clearInside le scope keep).nextCompletion = s.nextCompletion ∧ ScopeGrows s (s.clearInside le scope keep)) ∧
     (∀ scope, (s.leaveScope le scope).scopes.Sublist s.scopes ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion ∧
@@ -485,14 +489,15 @@ theorem removal_shrinks (s : State) :
     ∀ id, (s.cancelOccurrence le id).scopes.Sublist s.scopes ∧ (s.cancelOccurrence le id).nextCompletion = s.nextCompletion ∧
       ScopeGrows s (s.cancelOccurrence le id) := by
   refine ⟨fun scope keep => ⟨(clearInside_shrinks s scope keep).1, (clearInside_shrinks s scope keep).2,
-      clearInside_grows s scope keep⟩,
-    fun scope => ⟨(leaveScope_shrinks s scope).1, (leaveScope_shrinks s scope).2, leaveScope_grows s scope⟩,
-    removeOccurrence_shrinks s, fun id => ?_⟩
+      clearInside_grows keyed scope keep⟩,
+    fun scope => ⟨(leaveScope_shrinks s scope).1, (leaveScope_shrinks s scope).2, leaveScope_grows keyed scope⟩,
+    removeOccurrence_shrinks keyed, fun id => ?_⟩
   cases found : s.occurrence? id with
   | none => rw [cancelOccurrence_absent found]; exact ⟨.refl _, rfl, .refl _⟩
   | some occurrence =>
     obtain ⟨_, _, cancels⟩ := cancelOccurrence_some found
-    obtain ⟨fewer, same, grows⟩ := removeOccurrence_shrinks (s.withdrawOccurrence id) id
+    obtain ⟨fewer, same, grows⟩ := removeOccurrence_shrinks (s := s.withdrawOccurrence id) (by
+      rw [withdrawOccurrence_eq, (withdrawAll_kept _ _).scopeMap, disarm_eq, closeOwnItems_eq]; exact keyed) id
     obtain ⟨scopes, position, ordinals, table⟩ := withdrawAll_shrinks _ ((s.closeOwnItems id).disarm id)
     rw [← withdrawOccurrence_eq, disarm_eq, closeOwnItems_eq] at scopes position ordinals table
     rw [cancels]
