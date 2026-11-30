@@ -10,7 +10,8 @@ import {
   BranchSchedule, assertNever, compareStrings, elementGateway, mergeSort, programElement, programTarget, type ElementId,
 } from "../il/types.js";
 import {
-  SemanticCause, committed, compareScopeOccurrenceId, issuerFor, occurrenceIdParts, occurrenceOf, offersOccurrence, offerUnit,
+  SemanticCause, committed, compareOccurrenceId, compareScopeOccurrenceId, issuerFor, keyedGet, occurrenceIdParts, occurrenceOf,
+  offersOccurrence, offerUnit,
   orderedCount, parkedLeastBy, parkedList, semanticFailure, type Issue, type OccurrenceId, type Parked, type Result,
   type ScopeOccurrenceId, type State, type UnitKey,
 } from "../state.js";
@@ -60,9 +61,13 @@ function offerParked(hooks: Hooks, ctx: Ctx, state: State, waiting: Parked, slot
     : { gateway: gateway[0].id, scope: waiting.scope, occurrence: occurrence.id, unit, state: offered.value });
 }
 
-/** Lean's `parkedPosition`: the order position of the parked arrival `waiting`, its key's issue for one whose occurrence is gone. */
+/**
+ * Lean's `parkedPosition`: the order position of the parked arrival `waiting`, its key's issue for one whose occurrence
+ * is gone; read by key, so a sort over the parked arrivals reads each once and in O(log S).
+ */
 function parkedPosition(state: State, waiting: Parked): Issue {
-  return occurrenceOf(state, waiting.occurrence)?.position ?? occurrenceIdParts(waiting.occurrence).ordinal;
+  return keyedGet(state.occurrences, waiting.occurrence, (occurrence) => occurrence.id, compareOccurrenceId)?.position
+    ?? occurrenceIdParts(waiting.occurrence).ordinal;
 }
 
 /** Lean's `slotCompare`: the join slot order, by scope occurrence, then by gateway. */
@@ -71,14 +76,14 @@ function slotCompare(ctx: Ctx, left: Parked, right: Parked): number {
   return compareScopeOccurrenceId(left.scope, right.scope) || compareStrings(gateway(left), gateway(right));
 }
 
-/** Lean's `List.splitBy` on `slotCompare` ties: `parked` cut into runs of adjacent arrivals of one join slot. */
-function splitSlots(ctx: Ctx, parked: readonly Parked[]): readonly (readonly Parked[])[] {
-  const slots: Parked[][] = [];
-  for (const waiting of parked) {
+/** Lean's `List.splitBy` on `slotCompare` ties: `parked` cut into runs of adjacent entries of one join slot. */
+function splitSlots<T>(ctx: Ctx, parked: readonly T[], arrival: (entry: T) => Parked): readonly (readonly T[])[] {
+  const slots: T[][] = [];
+  for (const entry of parked) {
     const last = slots.at(-1);
     const previous = last?.at(-1);
-    if (last !== undefined && previous !== undefined && slotCompare(ctx, previous, waiting) === 0) last.push(waiting);
-    else slots.push([waiting]);
+    if (last !== undefined && previous !== undefined && slotCompare(ctx, arrival(previous), arrival(entry)) === 0) last.push(entry);
+    else slots.push([entry]);
   }
   return slots;
 }
@@ -92,19 +97,26 @@ function splitSlots(ctx: Ctx, parked: readonly Parked[]): readonly (readonly Par
  * offered alike, so a slot is offered once.
  */
 function offerSlots(ctx: Ctx, state: State, parked: readonly Parked[]): readonly (readonly Parked[])[] {
-  const le = ctxPositionLe(ctx, state);
-  const before = (left: Parked, right: Parked): boolean => le(parkedPosition(state, left), parkedPosition(state, right));
-  const bySlot = (left: Parked, right: Parked): boolean => slotCompare(ctx, left, right) <= 0;
   const schedule = ctx.program.options.branchSchedule;
   switch (schedule) {
-    case BranchSchedule.DeclarationDepthFirst:
-      return mergeSort(splitSlots(ctx, mergeSort(mergeSort(parked, before), bySlot)), (slot, other) => {
+    case BranchSchedule.DeclarationDepthFirst: {
+      // each position is read once, then one sort by (slot, position) where two stable sorts did the same
+      const le = ctxPositionLe(ctx, state);
+      type Positioned = readonly [Parked, Issue];
+      const positioned: readonly Positioned[] = parked.map((waiting) => [waiting, parkedPosition(state, waiting)]);
+      const ordered = mergeSort(positioned, (left, right) => {
+        const bySlot = slotCompare(ctx, left[0], right[0]);
+        return bySlot === 0 ? le(left[1], right[1]) : bySlot < 0;
+      });
+      const slots = mergeSort(splitSlots(ctx, ordered, (entry) => entry[0]), (slot, other) => {
         const first = slot[0];
         const firstOther = other[0];
-        return first === undefined || firstOther === undefined || before(first, firstOther);
+        return first === undefined || firstOther === undefined || le(first[1], firstOther[1]);
       });
+      return slots.map((slot) => slot.map((entry) => entry[0]));
+    }
     case BranchSchedule.OrderInvariant:
-      return splitSlots(ctx, mergeSort(parked, bySlot));
+      return splitSlots(ctx, mergeSort(parked, (left, right) => slotCompare(ctx, left, right) <= 0), (waiting) => waiting);
   }
   return assertNever(schedule);
 }

@@ -46,9 +46,9 @@ def offerParked (hooks : Hooks) (ctx : Ctx) (state : State) (waiting : Parked) (
     | _, _ => .error (.semanticFailure .invariant "parked-without-gateway")
 
 /-- The order position of the parked arrival `waiting` (`Occurrence.position`), its key's issue for one whose occurrence
-is gone. -/
+is gone; read by key, so a sort over the parked arrivals reads each once and in O(log S). -/
 def parkedPosition (state : State) (waiting : Parked) : Issue :=
-  ((state.occurrence? waiting.occurrence).map (·.position)).getD waiting.occurrence.ordinal
+  (state.occurrenceMap[waiting.occurrence]?.map (·.position)).getD waiting.occurrence.ordinal
 
 /-- The join slot order: by scope occurrence, then by gateway. -/
 def slotCompare (ctx : Ctx) (a b : Parked) : Ordering :=
@@ -62,13 +62,18 @@ arrival parks in the unit that issued its occurrence and the commit numbers posi
 which ready join fires first decides what the next firing sees (DC16). Two arrivals of one slot are offered alike, so a
 slot is offered once. -/
 def offerSlots (ctx : Ctx) (state : State) (parked : List Parked) : List (List Parked) :=
-  let before (a b : Parked) : Bool := ctx.positionLe (parkedPosition state a) (parkedPosition state b)
   match ctx.program.options.branchSchedule with
   | .declarationDepthFirst =>
-    (((parked.mergeSort before).mergeSort (slotCompare ctx · · != .gt)).splitBy (slotCompare ctx · · == .eq)).mergeSort
-      fun slot other => match slot, other with
-        | first :: _, first' :: _ => before first first'
-        | _, _ => true
+    -- each position is read once, then one sort by (slot, position) where two stable sorts did the same
+    let positioned := parked.map fun waiting => (waiting, parkedPosition state waiting)
+    let ordered := positioned.mergeSort fun a b => match slotCompare ctx a.1 b.1 with
+      | .lt => true
+      | .gt => false
+      | .eq => ctx.positionLe a.2 b.2
+    let slots := (ordered.splitBy (slotCompare ctx ·.1 ·.1 == .eq)).mergeSort fun slot other => match slot, other with
+      | first :: _, first' :: _ => ctx.positionLe first.2 first'.2
+      | _, _ => true
+    slots.map (·.map (·.1))
   | .orderInvariant => (parked.mergeSort (slotCompare ctx · · != .gt)).splitBy (slotCompare ctx · · == .eq)
 
 /-- The first parked join that fires when it is offered again, as the gateway, its scope occurrence and the state it
