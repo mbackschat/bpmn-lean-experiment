@@ -6,7 +6,8 @@
  * the largest feature or admission module above 30 seconds, or any single module above 30 seconds. It also proves
  * `scripts/kernel-dispatch.lean` against a seeded violation (guard 23), which only a built kernel can show.
  * `growth` copies every feature and admission module three times under renamed namespaces and holds the fourfold kernel
- * to the same bounds: build cost that grows with the code fails here, while the code is still small.
+ * to the same edit and module bounds and to its own clean-build bound (`budgetSeconds.fourfoldBuild`, 3.5 minutes): build
+ * cost that grows with the code fails here, while the code is still small.
  * `typescript` needs `node_modules`, which the hosted Lean lane does not install, so the runtime lane runs it.
  *
  * Scope: reads the repository and writes only inside one temporary clone, removed on exit; never a repository file.
@@ -22,7 +23,12 @@ import { fileURLToPath } from "node:url";
 import { loadTree, repositoryRoot } from "./kernel-guard-scan.ts";
 import { branchCommits, reportLines } from "./kernel-guard-report.ts";
 
-export const budgetSeconds = { cleanBuild: 180, edit: 30, singleModule: 30, typeCheck: 10, tests: 60 } as const;
+/**
+ * Guard 15's bounds, and guard 22's fourfold clean build (`fourfoldBuild`). The owner set the fourfold bound apart on
+ * 2026-11-30: on the slowest hosted CPU seen (AMD EPYC 7763) the fourfold kernel built in 188-194 s against 143-145 s on
+ * an EPYC 9V74, identical code, so 180 s failed on about half the runners while the single kernel built in 162.5 s.
+ */
+export const budgetSeconds = { cleanBuild: 180, fourfoldBuild: 210, edit: 30, singleModule: 30, typeCheck: 10, tests: 60 } as const;
 
 export type ModuleTime = Readonly<{ module: string; seconds: number }>;
 
@@ -105,11 +111,11 @@ function measureEdits(lean: Lean, directory: string, label: string): string[] {
   return findings;
 }
 
-function cleanBuild(lean: Lean, label: string): string[] {
+function cleanBuild(lean: Lean, label: string, bound: number): string[] {
   const build = lean(kernelTargets);
   console.log(`${label} clean build: ${build.seconds.toFixed(1)} s, ${moduleTimes(build.output).length} modules`);
   if (build.status !== 0) return [`G15 ${label}: clean build failed\n${build.output}`];
-  return buildFindings(`${label} clean build`, build.seconds, budgetSeconds.cleanBuild, moduleTimes(build.output));
+  return buildFindings(`${label} clean build`, build.seconds, bound, moduleTimes(build.output));
 }
 
 /** Guard 23: the dispatch scan rejects a match on a guarded type in a module that does not own it, a `Laws` module
@@ -231,7 +237,7 @@ function inClone(body: (lean: Lean, directory: string) => string[]): string[] {
 function measureLean(): string[] {
   console.log(reportLines(loadTree(), branchCommits()).join("\n"));
   return inClone((lean, directory) => {
-    const findings = [...cleanBuild(lean, "kernel"), ...measureEdits(lean, directory, "kernel")];
+    const findings = [...cleanBuild(lean, "kernel", budgetSeconds.cleanBuild), ...measureEdits(lean, directory, "kernel")];
     return [...findings, ...proveDispatchScan(lean, directory)];
   });
 }
@@ -268,7 +274,7 @@ function growthProbe(): string[] {
     const rootFile = path.join(directory, "Kernel.lean");
     const root = readFileSync(rootFile, "utf8");
     writeFileSync(rootFile, root.replace("module\n", `module\n\n${created.map((module) => `public import ${module}`).join("\n")}`));
-    return [...cleanBuild(lean, "fourfold kernel"), ...measureEdits(lean, directory, "fourfold kernel")];
+    return [...cleanBuild(lean, "fourfold kernel", budgetSeconds.fourfoldBuild), ...measureEdits(lean, directory, "fourfold kernel")];
   });
 }
 

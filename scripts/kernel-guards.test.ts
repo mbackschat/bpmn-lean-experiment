@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { buildFindings, buildHost, inflateLayer, moduleTimes, worstModule } from "./kernel-build-budget.ts";
+import { budgetSeconds, buildFindings, buildHost, inflateLayer, moduleTimes, worstModule } from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
 import { loadTree, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
 import {
@@ -492,6 +492,15 @@ test("the measured lane parses module timings, enforces its bounds and rejects a
     "G15 clean: Kernel.Step took 45.0 s, above 30 s",
   ]);
   assert.match(buildFindings("clean", 1, 180, [])[0] ?? "", /read no module timings/u);
+});
+
+test("the growth probe holds the fourfold kernel to its own clean-build bound, the single kernel to guard 15's", () => {
+  // The slowest hosted runner's fourfold build of 2026-11-30 (AMD EPYC 7763, 194.0 s) passes the probe's bound and
+  // would fail the single kernel's.
+  const timings = [{ module: "Kernel.Step", seconds: 4 }];
+  assert.deepEqual(buildFindings("fourfold kernel clean build", 194, budgetSeconds.fourfoldBuild, timings), []);
+  assert.equal(buildFindings("kernel clean build", 194, budgetSeconds.cleanBuild, timings).length, 1);
+  assert.equal(buildFindings("fourfold kernel clean build", 211, budgetSeconds.fourfoldBuild, timings).length, 1);
 });
 
 test("the measured lane names the CPU it timed on, so a hosted bound breach can be attributed to the runner", () => {
