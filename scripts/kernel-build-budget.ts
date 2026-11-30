@@ -9,6 +9,8 @@
  * to the same edit and module bounds and to its own clean-build bound (`budgetSeconds.fourfoldBuild`, 3.5 minutes): build
  * cost that grows with the code fails here, while the code is still small.
  * `typescript` needs `node_modules`, which the hosted Lean lane does not install, so the runtime lane runs it.
+ * `calibrate` builds a pinned reference and prints its CPU seconds, so `lean` and `growth` hold their Lean timings to
+ * the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by up to 1.7x.
  *
  * Scope: reads the repository and writes only inside one temporary clone, removed on exit; never a repository file.
  * Effect: none on the working tree. Bounds change only by owner decision.
@@ -30,6 +32,40 @@ import { branchCommits, reportLines } from "./kernel-guard-report.ts";
  */
 export const budgetSeconds = { cleanBuild: 180, fourfoldBuild: 210, edit: 30, singleModule: 30, typeCheck: 10, tests: 60 } as const;
 
+/**
+ * The reference build that turns a hosted Lean timing into seconds on the reference runner, the AMD EPYC 7763 on which
+ * the owner set the bounds: main's `Kernel.Proofs.Frame` at a pinned commit, built clean in the same job, whose CPU time
+ * there is `referenceCpuSeconds` (median of five 7763 runners). Hosted runners differ in CPU speed, not load (host steal 0
+ * on every sampled run): on eight runners of four CPU models (2026-11-30, study run 46434819688) one kernel built in
+ * 94.7-162.3 s, a coefficient of variation of 18.9%, and in 151.5-161.8 s calibrated, 2.0%. The reference adds 18-33 s;
+ * main's whole kernel calibrated to 1.6% but added 60-107 s, beyond the Lean job's 10 minutes. The reference pins the
+ * toolchain's speed too, so `referenceCpuSeconds` is measured again with every toolchain change.
+ */
+export const calibration = {
+  commit: "c1c4eccfc22e01ab586547788985dfadb9d8292e",
+  targets: ["Kernel.Proofs.Frame"],
+  referenceCpuSeconds: 55.2,
+} as const;
+
+/** The environment variable through which the `calibrate` mode's reference CPU seconds reach `lean` and `growth`. */
+export const referenceCpuVariable = "KERNEL_BUILD_REFERENCE_CPU";
+
+/**
+ * The factor that turns this runner's seconds into reference-runner seconds, read from the reference build's CPU time.
+ * The hosted lane must be calibrated; elsewhere (no `/proc` on macOS) timings stay this machine's, and say so.
+ */
+export function runnerScale(env: Readonly<Record<string, string | undefined>>): { factor: number; findings: string[] } {
+  const referenceCpu = Number(env[referenceCpuVariable] ?? "");
+  if (Number.isFinite(referenceCpu) && referenceCpu > 0) return { factor: calibration.referenceCpuSeconds / referenceCpu, findings: [] };
+  if (env.GITHUB_ACTIONS === "true") return { factor: 1, findings: [`G15: no reference build CPU time in ${referenceCpuVariable}; the hosted lane runs \`calibrate\` first`] };
+  return { factor: 1, findings: [] };
+}
+
+/** A timing as the guard reads it: on the reference runner when calibrated, with this runner's own seconds beside it. */
+function timing(seconds: number, factor: number): string {
+  return factor === 1 ? `${seconds.toFixed(1)} s` : `${(seconds * factor).toFixed(1)} s on the reference runner (${seconds.toFixed(1)} s here)`;
+}
+
 export type ModuleTime = Readonly<{ module: string; seconds: number }>;
 
 /** Per-module durations from Lake's `Built <module> (<time>)` lines. */
@@ -40,13 +76,16 @@ export function moduleTimes(output: string): ModuleTime[] {
   }));
 }
 
-/** Guard 15: the findings of one build's wall clock and module times. A build that printed no timing fails (guard 23). */
-export function buildFindings(label: string, seconds: number, limit: number, modules: readonly ModuleTime[]): string[] {
+/**
+ * Guard 15: the findings of one build's wall clock and module times, each scaled by `factor` to the reference runner
+ * (`runnerScale`) before it meets its bound. A build that printed no timing fails (guard 23).
+ */
+export function buildFindings(label: string, seconds: number, limit: number, modules: readonly ModuleTime[], factor = 1): string[] {
   const findings: string[] = [];
-  if (seconds > limit) findings.push(`G15 ${label}: ${seconds.toFixed(1)} s, above the ${limit} s bound`);
+  if (seconds * factor > limit) findings.push(`G15 ${label}: ${timing(seconds, factor)}, above the ${limit} s bound`);
   if (modules.length === 0) findings.push(`G23 ${label}: read no module timings from the build output`);
   for (const { module, seconds: moduleSeconds } of modules) {
-    if (moduleSeconds > budgetSeconds.singleModule) findings.push(`G15 ${label}: ${module} took ${moduleSeconds.toFixed(1)} s, above ${budgetSeconds.singleModule} s`);
+    if (moduleSeconds * factor > budgetSeconds.singleModule) findings.push(`G15 ${label}: ${module} took ${timing(moduleSeconds, factor)}, above ${budgetSeconds.singleModule} s`);
   }
   return findings;
 }
@@ -131,26 +170,26 @@ const kernelTargets = ["build", "Kernel", "kernelRun"] as const;
 const bodyEdit = "private def kernelBudgetProbeBody : Nat := 1";
 const interfaceEdit = "def kernelBudgetProbeInterface : Nat := 1";
 
-function measureEdits(lean: Lean, directory: string, label: string): string[] {
+function measureEdits(lean: Lean, directory: string, label: string, factor: number): string[] {
   const file = worstModule(directory);
   const findings: string[] = [];
   for (const [kind, addition] of [["body", bodyEdit], ["interface", interfaceEdit]] as const) {
     edited(file, addition, () => {
       const build = lean(kernelTargets);
       if (build.status !== 0) findings.push(`G15 ${label}: ${kind} edit of ${path.basename(file)} failed to build\n${build.output}`);
-      console.log(`${label} ${kind} edit of ${path.relative(directory, file)}: ${build.seconds.toFixed(1)} s`);
-      findings.push(...buildFindings(`${label} ${kind} edit`, build.seconds, budgetSeconds.edit, moduleTimes(build.output)));
+      console.log(`${label} ${kind} edit of ${path.relative(directory, file)}: ${timing(build.seconds, factor)}`);
+      findings.push(...buildFindings(`${label} ${kind} edit`, build.seconds, budgetSeconds.edit, moduleTimes(build.output), factor));
     });
   }
   return findings;
 }
 
-function cleanBuild(lean: Lean, label: string, bound: number): string[] {
+function cleanBuild(lean: Lean, label: string, bound: number, factor: number): string[] {
   const build = lean(kernelTargets);
   const host = build.cpuSeconds === null ? "" : `, CPU ${build.cpuSeconds.toFixed(1)} s, host steal ${build.stealSeconds?.toFixed(1) ?? "unknown"} s`;
-  console.log(`${label} clean build: ${build.seconds.toFixed(1)} s, ${moduleTimes(build.output).length} modules${host}`);
+  console.log(`${label} clean build: ${timing(build.seconds, factor)}, ${moduleTimes(build.output).length} modules${host}`);
   if (build.status !== 0) return [`G15 ${label}: clean build failed\n${build.output}`];
-  return buildFindings(`${label} clean build`, build.seconds, bound, moduleTimes(build.output));
+  return buildFindings(`${label} clean build`, build.seconds, bound, moduleTimes(build.output), factor);
 }
 
 /** Guard 23: the dispatch scan rejects a match on a guarded type in a module that does not own it, a `Laws` module
@@ -269,12 +308,33 @@ function inClone(body: (lean: Lean, directory: string) => string[]): string[] {
   }
 }
 
+/**
+ * Build the calibration reference (`calibration`) in a fresh clone and print its CPU seconds alone on stdout, which
+ * `verify.sh` hands to `lean` and `growth` (`referenceCpuVariable`), so one reference build serves both. Without
+ * `/proc` it prints nothing; `runnerScale` then fails the hosted lane and leaves a local run uncalibrated.
+ */
+function calibrate(): string[] {
+  const directory = clone();
+  try {
+    const checkout = spawnSync("git", ["checkout", "--quiet", calibration.commit], { cwd: directory, encoding: "utf8" });
+    if (checkout.status !== 0) return [`G15 calibration: cannot check out ${calibration.commit}\n${checkout.stderr}`];
+    const build = leanIn(directory)(["build", ...calibration.targets]);
+    console.error(`calibration reference ${calibration.targets.join(" ")} at ${calibration.commit.slice(0, 9)}: ${build.seconds.toFixed(1)} s, CPU ${build.cpuSeconds?.toFixed(1) ?? "unknown"} s, host steal ${build.stealSeconds?.toFixed(1) ?? "unknown"} s`);
+    if (build.status !== 0) return [`G15 calibration: the reference build failed\n${build.output}`];
+    if (build.cpuSeconds !== null && build.cpuSeconds > 0) console.log(build.cpuSeconds.toFixed(2));
+    return [];
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 function measureLean(): string[] {
   console.log(reportLines(loadTree(), branchCommits()).join("\n"));
-  return inClone((lean, directory) => {
-    const findings = [...cleanBuild(lean, "kernel", budgetSeconds.cleanBuild), ...measureEdits(lean, directory, "kernel")];
+  const scale = runnerScale(process.env);
+  return [...scale.findings, ...inClone((lean, directory) => {
+    const findings = [...cleanBuild(lean, "kernel", budgetSeconds.cleanBuild, scale.factor), ...measureEdits(lean, directory, "kernel", scale.factor)];
     return [...findings, ...proveDispatchScan(lean, directory)];
-  });
+  })];
 }
 
 /** Copy every module of a layer `count` times under renamed module and namespace paths; returns the new module names. */
@@ -302,15 +362,16 @@ export function inflateLayer(kernelDirectory: string, layer: string, copies: rea
 }
 
 function growthProbe(): string[] {
-  return inClone((lean, directory) => {
+  const scale = runnerScale(process.env);
+  return [...scale.findings, ...inClone((lean, directory) => {
     const kernel = path.join(directory, "Kernel");
     const created = ["Feature", "Admission"].flatMap((layer) => inflateLayer(kernel, layer, [2, 3, 4]));
     if (created.length === 0) return ["G23: the growth probe copied no feature or admission module"];
     const rootFile = path.join(directory, "Kernel.lean");
     const root = readFileSync(rootFile, "utf8");
     writeFileSync(rootFile, root.replace("module\n", `module\n\n${created.map((module) => `public import ${module}`).join("\n")}`));
-    return [...cleanBuild(lean, "fourfold kernel", budgetSeconds.fourfoldBuild), ...measureEdits(lean, directory, "fourfold kernel")];
-  });
+    return [...cleanBuild(lean, "fourfold kernel", budgetSeconds.fourfoldBuild, scale.factor), ...measureEdits(lean, directory, "fourfold kernel", scale.factor)];
+  })];
 }
 
 function measureTypeScript(): string[] {
@@ -330,10 +391,10 @@ function measureTypeScript(): string[] {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const modes: Readonly<Record<string, () => string[]>> = { lean: measureLean, growth: growthProbe, typescript: measureTypeScript };
+  const modes: Readonly<Record<string, () => string[]>> = { calibrate, lean: measureLean, growth: growthProbe, typescript: measureTypeScript };
   const mode = modes[process.argv[2] ?? ""];
   if (mode === undefined) {
-    console.error("usage: node scripts/kernel-build-budget.ts lean|growth|typescript");
+    console.error("usage: node scripts/kernel-build-budget.ts calibrate|lean|growth|typescript");
     process.exit(2);
   }
   const findings = mode();

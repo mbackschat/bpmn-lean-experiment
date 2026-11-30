@@ -12,9 +12,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { budgetSeconds, buildFindings, buildHost, childCpuTicks, inflateLayer, moduleTimes, stealTicks, worstModule } from "./kernel-build-budget.ts";
+import {
+  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale, stealTicks,
+  worstModule,
+} from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
-import { loadTree, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
+import { loadTree, repositoryRoot, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
 import {
   closedDispatchFindings,
   commitScopeFindings,
@@ -501,6 +504,30 @@ test("the growth probe holds the fourfold kernel to its own clean-build bound, t
   assert.deepEqual(buildFindings("fourfold kernel clean build", 194, budgetSeconds.fourfoldBuild, timings), []);
   assert.equal(buildFindings("kernel clean build", 194, budgetSeconds.cleanBuild, timings).length, 1);
   assert.equal(buildFindings("fourfold kernel clean build", 211, budgetSeconds.fourfoldBuild, timings).length, 1);
+});
+
+test("the measured lane holds its Lean timings to the bounds in seconds on the reference runner", () => {
+  const timings = [{ module: "Kernel.Step", seconds: 4 }];
+  const at = (referenceCpu: number): number => runnerScale({ [referenceCpuVariable]: String(referenceCpu) }).factor;
+  assert.equal(at(calibration.referenceCpuSeconds), 1);
+  // A runner twice as fast as the reference: 120 s here is 240 s there, so it fails a bound its own seconds pass.
+  assert.deepEqual(buildFindings("kernel clean build", 120, budgetSeconds.cleanBuild, timings, at(calibration.referenceCpuSeconds / 2)), [
+    "G15 kernel clean build: 240.0 s on the reference runner (120.0 s here), above the 180 s bound",
+  ]);
+  // A slower runner: 190 s here is about 175 s there, within the bound its own seconds breach.
+  assert.deepEqual(buildFindings("kernel clean build", 190, budgetSeconds.cleanBuild, timings, at(60)), []);
+  assert.match(buildFindings("edit", 20, budgetSeconds.edit, [{ module: "Kernel.Step", seconds: 20 }], 2).join("\n"), /Kernel\.Step took 40\.0 s on the reference runner/u);
+});
+
+test("the hosted lane fails uncalibrated, while a run without /proc stays in its own seconds", () => {
+  assert.equal(runnerScale({ GITHUB_ACTIONS: "true" }).findings.length, 1);
+  assert.match(runnerScale({ GITHUB_ACTIONS: "true", [referenceCpuVariable]: "" }).findings.join("\n"), /no reference build CPU time/u);
+  assert.deepEqual(runnerScale({}), { factor: 1, findings: [] });
+  assert.deepEqual(runnerScale({ [referenceCpuVariable]: "garbage" }), { factor: 1, findings: [] });
+});
+
+test("the calibration reference is a commit of the checked-out history, so the lane's clone of HEAD holds it", () => {
+  execFileSync("git", ["merge-base", "--is-ancestor", calibration.commit, "HEAD"], { cwd: repositoryRoot });
 });
 
 test("the measured lane names the CPU it timed on, so a hosted bound breach can be attributed to the runner", () => {

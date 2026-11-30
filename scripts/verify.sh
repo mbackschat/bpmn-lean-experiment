@@ -39,7 +39,10 @@ verify_lean_library() {
 # The integration lane restores this stage's output, so it builds every native driver a package test runs.
 verify_lean_checks() {
   ./scripts/lake.sh build kernelRun
-  # Guards 15 and 22: each builds a fresh clone of HEAD, so neither touches this checkout.
+  # Guards 15 and 22: each builds a fresh clone of HEAD, so neither touches this checkout. One reference build, timed
+  # first on the same runner, turns both lanes' timings into seconds on the reference runner.
+  KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
+  export KERNEL_BUILD_REFERENCE_CPU
   node scripts/kernel-build-budget.ts lean
   node scripts/kernel-build-budget.ts growth
 }
