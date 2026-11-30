@@ -214,22 +214,38 @@ structure Ctx where
 open items or other positions reads this. -/
 def Ctx.positionLe (ctx : Ctx) : Issue → Issue → Bool := Issue.notAfter ctx.issuerOrder
 
-/-- The number the commit gives `activation` if no unit yet to run issues another of its counter before it: the
-counter's count, which no step of a closure writes (`Step.advanceCounters` does at commit), plus the issues of its
-counter the closure made so far that `positionLe` places no later, itself included. Exact under
-`declarationDepthFirst`, whose issue order is the run order; under `orderInvariant` a lower bound, which a unit yet to
-run may raise. A committed activation is its number; a fresh issue tabled under another slot, which no well-formed
-issuer holds as an activation (`Laws.State.IssuerFresh`), its index. -/
-def Ctx.provisional (ctx : Ctx) (state : State) : Issue → Nat
+/-- A number for `activation` in the closure in progress: a pending activation's is its counter's count, which no step
+of a closure writes (`Step.advanceCounters` does at commit), plus the issues `earlier` counts before it on its counter.
+A committed activation is its number; a fresh issue tabled under another slot, which no well-formed issuer holds as an
+activation (`Laws.State.IssuerFresh`), its index. -/
+def State.pendingNumber (state : State) (earlier : Issue → ActivationSlot → Nat) : Issue → Nat
   | .committed ordinal => ordinal
   | activation@(.fresh _ index) =>
     match state.issued[activation]? with
-    | some (.activation slot) => state.activationCount slot + state.issued.foldl (init := 0) fun count issue claimed =>
-        if claimed == .activation slot && ctx.positionLe issue activation then count + 1 else count
+    | some (.activation slot) => state.activationCount slot + earlier activation slot
     | some (.scope _) | some (.occurrence _) | some (.item _) | some .position | none => index
+
+/-- The number the commit gives `activation` if no unit yet to run issues another of its counter before it: the
+`pendingNumber` that counts the issues of its counter the closure made so far that `positionLe` places no later, itself
+included. Exact under `declarationDepthFirst`, whose issue order is the run order; under `orderInvariant` a lower
+bound, which a unit yet to run may raise. -/
+def Ctx.provisional (ctx : Ctx) (state : State) : Issue → Nat :=
+  state.pendingNumber fun activation slot => state.issued.foldl (init := 0) fun count issue claimed =>
+    if claimed == .activation slot && ctx.positionLe issue activation then count + 1 else count
+
+/-- A bound on `Ctx.provisional` read without its count: the `pendingNumber` that counts every issue of the closure
+(`Laws.Hooks.provisional_le_ceiling`). -/
+def State.numberCeiling (state : State) : Issue → Nat :=
+  state.pendingNumber fun _ _ => state.issued.size
 
 /-- The identifier `name` denotes in the closure in progress, its pending activations numbered `provisional`ly. -/
 def Ctx.nameText (ctx : Ctx) (state : State) (name : InstanceName) : String := name.textWith (ctx.provisional state)
+
+/-- Whether `ctx.nameText state name` takes at most `bound` UTF-8 bytes. An identifier grows with its numbers, so the one
+`numberCeiling` gives decides it when that one fits, and the count `provisional` makes runs only near the bound
+(`Laws.Hooks.nameFits_eq`). -/
+def Ctx.nameFits (ctx : Ctx) (state : State) (name : InstanceName) (bound : Nat) : Bool :=
+  (name.textWith state.numberCeiling).utf8ByteSize ≤ bound || (ctx.nameText state name).utf8ByteSize ≤ bound
 
 /-- Whether `element`, running in the scope occurrence `scope`, is an instance of its own Multi-Instance Activity:
 `scope` is a Multi-Instance instance's and belongs to `element`. An element inside an instance of an enclosing

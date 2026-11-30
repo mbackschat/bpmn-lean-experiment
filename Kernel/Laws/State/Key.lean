@@ -454,6 +454,9 @@ theorem calledInstanceId_eq (caller : String) (call : ElementId) (activation : N
 theorem text_named (id : String) : (InstanceName.named id).text = id := by
   simp [InstanceName.textWith]
 
+theorem textWith_named (number : Issue → Nat) (id : String) : (InstanceName.named id).textWith number = id := by
+  simp [InstanceName.textWith]
+
 theorem textWith_called (number : Issue → Nat) (caller : InstanceName) (call : ElementId) (activation : Issue) :
     (InstanceName.called caller call activation).textWith number =
       State.calledInstanceId (caller.textWith number) call (number activation) := by

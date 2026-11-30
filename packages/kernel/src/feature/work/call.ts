@@ -20,7 +20,6 @@ import {
   programElement,
   programProcessChildren,
   programPublicId,
-  utf8ByteSize,
   workCall,
   type ActivityPayload,
   type CallWork,
@@ -54,7 +53,7 @@ import {
   scopeOf,
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
-import { ctxEvaluateMappings, ctxNameText, evalContext, type Ctx } from "../../hooks.js";
+import { ctxEvaluateMappings, ctxNameFits, evalContext, type Ctx } from "../../hooks.js";
 
 /**
  * Evaluate a Call's mappings against `variables`, each by its dialect (`ctxEvaluateMappings`). A Data Association's
@@ -97,13 +96,12 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
  * starts (`Signal.armScope`, as `Scopes.enter` arms a Sub-Process), and begin its none start. A called instance's
  * identifier embeds its caller's and the Call's activation (`calledInstanceId`), so a deep enough chain of Calls
  * outgrows `Bounds.instanceIdentityBytes` (OD14) and is refused before anything is evaluated, by the identifier its
- * activation's provisional number gives (`ctxNameText`): exact under `declarationDepthFirst`; under `orderInvariant` the
- * commit refuses what a higher number adds (`boundIdentities`).
+ * activation's provisional number gives (`ctxNameText`, measured by `ctxNameFits`): exact under `declarationDepthFirst`;
+ * under `orderInvariant` the commit refuses what a higher number adds (`boundIdentities`).
  */
 export function invoke(ctx: Ctx, header: Header, payload: ActivityPayload, work: CallWork, occurrence: Occurrence, state: State): Outcome {
-  const called = ctxNameText(ctx, state, calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element),
-    occurrence.activation));
-  if (utf8ByteSize(called) > ctx.program.options.bounds.instanceIdentityBytes) {
+  const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
+  if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only: an identifier grows with its chain of Calls
   }
   const process = calledProcess(ctx, header, work);

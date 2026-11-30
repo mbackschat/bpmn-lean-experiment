@@ -91,7 +91,7 @@ import {
   semanticFailure,
   issueNotAfter, type Issue, itemsInOrder, type OccurrenceId, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
-  scopeOf,
+  scopeOf, type ActivationSlot, orderedSize,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -416,30 +416,55 @@ export function ctxPositionLe(ctx: Ctx, state: State): (left: Issue, right: Issu
 }
 
 /**
- * Lean's `Ctx.provisional`: the number the commit gives `activation` if no unit yet to run issues another of its counter
- * before it: the counter's count, which no step of a closure writes, plus the issues of its counter the closure made so
- * far that `ctxPositionLe` places no later, itself included. Exact under `declarationDepthFirst`; under
- * `orderInvariant` a lower bound. A committed activation is its number; a fresh issue tabled under another slot, which
- * no well-formed issuer holds as an activation, its index.
+ * Lean's `State.pendingNumber`: a number for `activation` in the closure in progress; a pending activation's is its
+ * counter's count, which no step of a closure writes, plus the issues `earlier` counts before it on its counter, which
+ * also reads the unit that issued it, as this kernel's issue table, not the issue, holds it. A committed activation is
+ * its number; a fresh issue tabled under another slot, which no well-formed issuer holds as an activation, its index.
  */
-export function ctxProvisional(ctx: Ctx, state: State): (activation: Issue) => number {
+function pendingNumber(state: State, earlier: (activation: Issue, slot: ActivationSlot, unit: UnitKey) => number): (activation: Issue) => number {
   return (activation) => {
     const fresh = freshIssue(activation);
     if (fresh === null) return activation as number;
     const own = orderedGet(state.issued, activation, compareIssue);
     if (own === undefined || own.slot.tag !== ClaimSlotTag.Activation) return fresh.index;
-    let count = activationCount(state, own.slot.slot);
+    return activationCount(state, own.slot.slot) + earlier(activation, own.slot.slot, own.unit);
+  };
+}
+
+/**
+ * Lean's `Ctx.provisional`: the number the commit gives `activation` if no unit yet to run issues another of its counter
+ * before it: the `pendingNumber` that counts the issues of its counter the closure made so far that `ctxPositionLe`
+ * places no later, itself included. Exact under `declarationDepthFirst`; under `orderInvariant` a lower bound.
+ */
+export function ctxProvisional(ctx: Ctx, state: State): (activation: Issue) => number {
+  return pendingNumber(state, (activation, own, ownUnit) => {
+    const claim = { tag: ClaimSlotTag.Activation, slot: own } as const;
+    let count = 0;
     for (const [issue, { slot, unit }] of orderedEntries(state.issued)) {
-      const unitOf = (key: unknown) => (key === freshIssue(issue) ? unit : own.unit);
-      if (compareClaimSlot(slot, own.slot) === 0 && compareIssuePlace(ctx.issuerOrder, unitOf, issue, activation) <= 0) count += 1;
+      const unitOf = (key: unknown) => (key === freshIssue(issue) ? unit : ownUnit);
+      if (compareClaimSlot(slot, claim) === 0 && compareIssuePlace(ctx.issuerOrder, unitOf, issue, activation) <= 0) count += 1;
     }
     return count;
-  };
+  });
+}
+
+/** Lean's `State.numberCeiling`: a bound on `ctxProvisional` read without its count, the `pendingNumber` that counts every issue of the closure. */
+function numberCeiling(state: State): (activation: Issue) => number {
+  return pendingNumber(state, () => orderedSize(state.issued));
 }
 
 /** Lean's `Ctx.nameText`: the identifier `name` denotes in the closure in progress, its pending activations numbered `ctxProvisional`ly. */
 export function ctxNameText(ctx: Ctx, state: State, name: InstanceName): string {
   return instanceTextWith(name, ctxProvisional(ctx, state));
+}
+
+/**
+ * Lean's `Ctx.nameFits`: whether `ctxNameText` takes at most `bound` UTF-8 bytes. An identifier grows with its numbers,
+ * so the one `numberCeiling` gives decides it when that one fits, and the count `ctxProvisional` makes runs only near the
+ * bound (`Laws.Hooks.nameFits_eq`).
+ */
+export function ctxNameFits(ctx: Ctx, state: State, name: InstanceName, bound: number): boolean {
+  return utf8ByteSize(instanceTextWith(name, numberCeiling(state))) <= bound || utf8ByteSize(ctxNameText(ctx, state, name)) <= bound;
 }
 
 /**

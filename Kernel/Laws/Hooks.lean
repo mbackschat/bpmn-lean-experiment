@@ -543,4 +543,74 @@ theorem runsAsInstance_entry {ctx : Ctx} {state : State} {element : ElementId} {
   | some entry' =>
     exact ⟨entry', rfl, by simpa [entry] using found⟩
 
+/-! ## The size of a pending name
+
+`Ctx.nameFits` decides from the `State.numberCeiling` numbering when its identifier fits: a counted issue is one of
+the closure's (`provisional_le_ceiling`), and an identifier takes no fewer bytes when a number grows
+(`textWith_size_mono`), so the exact identifier then fits too (`nameFits_eq`). -/
+
+private theorem foldl_le_length {α : Type} (f : Nat → α → Nat) (step : ∀ count entry, f count entry ≤ count + 1) :
+    ∀ (entries : List α) (init : Nat), entries.foldl f init ≤ init + entries.length
+  | [], init => by simp
+  | entry :: rest, init => by
+    have later := foldl_le_length f step rest (f init entry)
+    have first := step init entry
+    simp only [List.foldl_cons, List.length_cons]
+    omega
+
+/-- `Ctx.provisional` numbers no activation above `State.numberCeiling`: it counts issues of the closure, at most all. -/
+theorem provisional_le_ceiling (ctx : Ctx) (state : State) (activation : Issue) :
+    ctx.provisional state activation ≤ state.numberCeiling activation := by
+  cases activation with
+  | committed ordinal => simp only [Ctx.provisional, State.numberCeiling, State.pendingNumber, Nat.le_refl]
+  | fresh unit index =>
+    simp only [Ctx.provisional, State.numberCeiling, State.pendingNumber]
+    split
+    · apply Nat.add_le_add_left
+      rw [Std.ExtTreeMap.foldl_eq_foldl_toList, ← Std.ExtTreeMap.length_toList]
+      refine Nat.le_trans (foldl_le_length _ (fun count entry => ?_) _ 0) (by omega)
+      split <;> omega
+    all_goals exact Nat.le_refl _
+
+/-- A number's decimal spelling takes one UTF-8 byte per digit. -/
+theorem toString_nat_size (value : Nat) : (toString value).utf8ByteSize = (Nat.toDigits 10 value).length := by
+  rw [Data.toString_nat_bytes, Data.digitBytes, Data.digitsWithin_eq (Nat.le_refl _)]
+  simp
+
+/-- A larger number has no fewer decimal digits. -/
+theorem digits_mono {low high : Nat} (le : low ≤ high) :
+    (Nat.toDigits 10 low).length ≤ (Nat.toDigits 10 high).length :=
+  (Nat.length_toDigits_le_iff (by decide +kernel) Nat.length_toDigits_pos).mpr
+    (Nat.lt_of_le_of_lt le ((Nat.length_toDigits_le_iff (by decide +kernel) Nat.length_toDigits_pos).mp (Nat.le_refl _)))
+
+/-- A called identifier's bytes: its literal `call:` and four separators, then each part after its byte length. -/
+theorem calledInstanceId_size (caller : String) (call : ElementId) (activation : Nat) :
+    (State.calledInstanceId caller call activation).utf8ByteSize =
+      9 + (Nat.toDigits 10 caller.utf8ByteSize).length + caller.utf8ByteSize +
+        (Nat.toDigits 10 call.value.utf8ByteSize).length + call.value.utf8ByteSize + (Nat.toDigits 10 activation).length := by
+  rw [Laws.State.calledInstanceId_eq]
+  simp only [String.utf8ByteSize_append, toString_nat_size, show "call:".utf8ByteSize = 5 by decide +kernel,
+    show ":".utf8ByteSize = 1 by decide +kernel, show ∀ text : String, toString text = text from fun _ => rfl]
+  omega
+
+/-- An identifier takes no fewer bytes when every pending activation's number grows. -/
+theorem textWith_size_mono {low high : Issue → Nat} (le : ∀ activation, low activation ≤ high activation) :
+    ∀ name : InstanceName, (name.textWith low).utf8ByteSize ≤ (name.textWith high).utf8ByteSize
+  | .named id => by simp only [Laws.State.textWith_named, Nat.le_refl]
+  | .called caller call activation => by
+    have inner := textWith_size_mono le caller
+    rw [Laws.State.textWith_called, Laws.State.textWith_called, calledInstanceId_size, calledInstanceId_size]
+    have prefixed := digits_mono inner
+    have numbered := digits_mono (le activation)
+    omega
+
+/-- **`Ctx.nameFits` is the exact measure**: whether the identifier `Ctx.nameText` gives takes at most `bound` bytes. -/
+theorem nameFits_eq (ctx : Ctx) (state : State) (name : InstanceName) (bound : Nat) :
+    ctx.nameFits state name bound = decide ((ctx.nameText state name).utf8ByteSize ≤ bound) := by
+  have le := textWith_size_mono (provisional_le_ceiling ctx state) name
+  simp only [Ctx.nameFits, Ctx.nameText] at le ⊢
+  by_cases fits : (name.textWith state.numberCeiling).utf8ByteSize ≤ bound
+  · simp [fits, Nat.le_trans le fits]
+  · simp [fits]
+
 end Kernel.Laws.Hooks
