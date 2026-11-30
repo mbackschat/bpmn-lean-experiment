@@ -24,7 +24,7 @@ import {
 } from "@bpmn-lean/differential";
 import {
   FailureTag, compareScopeOccurrenceId, decodeProgram, elementHeader, failureCode, failureName, hooks, itemKeyText, observationJson,
-  recountBusy, restoreIndexes, scopeParent, step, stimulusFromJson,
+  insertOccurrence, occurrenceList, orderedFind, recountBusy, restoreIndexes, scopeParent, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
 
@@ -175,7 +175,9 @@ function restore(before: State, after: State, scopes: ReadonlySet<ScopeOccurrenc
   return {
     ...after,
     scopes: back(before.scopes, after.scopes, (scope) => scope.id),
-    occurrences: back(before.occurrences, after.occurrences, (occurrence) => occurrence.scope),
+    // The occurrences are a map by key, so the rows put back take their place in it; a kept row keeps its key.
+    occurrences: back(occurrenceList(before.occurrences), occurrenceList(after.occurrences), (occurrence) => occurrence.scope)
+      .reduce(insertOccurrence, null),
     batchTokens: back(before.batchTokens, after.batchTokens, (token) => token.scope),
     // The variables are a map in key order (`TreeMap`), so the rows put back take their place in it.
     variables: back(before.variables, after.variables, ([scope]) => scope).sort(([left], [right]) => compareScopeOccurrenceId(left, right)),
@@ -204,7 +206,7 @@ test("PC-SCOPE-01: a nested Sub-Process whose completion completes its parent is
     completeScope: (ctx, header, payload, scope, owner, state) => {
       // A Sub-Process nested in another completes the outer one's occurrence instead of its own.
       const parent = state.scopes.find((candidate) => candidate.id === scopeParent(scope.id));
-      const parentOwner = state.occurrences.find((candidate) => candidate.id === parent?.occurrence);
+      const parentOwner = orderedFind(state.occurrences, (candidate) => candidate.id === parent?.occurrence);
       const nested = embedded(state, scopeParent(scope.id)) && parentOwner !== undefined;
       return hooks.completeScope(ctx, header, payload, scope, nested ? parentOwner : owner, state);
     },
@@ -257,9 +259,9 @@ test("PC-TERMINATE-01: a nested Terminate that leaves a wait of its region open 
       const outcome = hooks.arriveThrow(ctx, header, payload, thrown, occurrence, state);
       if (thrown.tag !== terminate.tag || !outcome.ok) return outcome;
       const left = state.openItems.filter((item) => item.scope === occurrence.scope && item.id.occurrence !== occurrence.id);
-      const owners = state.occurrences.filter((candidate) => left.some((item) => item.id.occurrence === candidate.id));
+      const owners = occurrenceList(state.occurrences).filter((candidate) => left.some((item) => item.id.occurrence === candidate.id));
       return { ...outcome, value: recountBusy({ ...outcome.value, openItems: [...outcome.value.openItems, ...left],
-        occurrences: [...outcome.value.occurrences, ...owners] }) };
+        occurrences: owners.reduce(insertOccurrence, outcome.value.occurrences) }) };
     },
   };
   await noticed("terminate-containing-region", ["inner-scope-terminate"], { hooks: incomplete });

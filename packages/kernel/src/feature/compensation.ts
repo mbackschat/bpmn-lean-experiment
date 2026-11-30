@@ -81,7 +81,7 @@ import {
   compareOccurrenceName,
   scopeSegments,
   scopeOf,
-  compensationsGet,
+  compensationsGet, orderedFind,
 } from "../state.js";
 import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
 import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
@@ -576,7 +576,7 @@ export function failCompensation(
   if (element === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-element");
   let handlerActivation = origin.activation;
   if (origin.element !== element) {
-    const started = state.occurrences.find((candidate) => candidate.scope === handler && candidate.element === element);
+    const started = orderedFind(state.occurrences, (candidate) => candidate.scope === handler && candidate.element === element);
     if (started === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-not-started");
     handlerActivation = started.activation;
   }

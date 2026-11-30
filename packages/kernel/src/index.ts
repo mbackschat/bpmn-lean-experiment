@@ -51,9 +51,9 @@ export type {
 } from "./il/types.js";
 export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
-  itemKeyText, leaveFlows, parkedList, parkedMapOf, recorded, recountBusy,
+  itemKeyText, leaveFlows, insertOccurrence, occurrenceList, occurrenceMapOf, orderedFind, orderedValues, parkedList, parkedMapOf, recorded, recountBusy,
 } from "./state.js";
-export type { FeatureSlots, Parked } from "./state.js";
+export type { FeatureSlots, Occurrence, Parked } from "./state.js";
 export { compareScopeOccurrenceId, rootScope, scopeParent } from "./state/key.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
 export { restoreIndexes } from "./state/rename.js";

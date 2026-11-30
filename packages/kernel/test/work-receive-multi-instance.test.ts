@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, occurrencesOf, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Outcome, State } from "@bpmn-lean/kernel";
 
 import { activity, base, loop, receiveWork, task, wired } from "./admission-refusal-support.ts";
@@ -43,7 +43,7 @@ function run(mode: "parallel" | "sequential", activations: readonly number[]): u
   }));
   assert.ok(started.ok, JSON.stringify(started));
   const waiting = (state: State): unknown =>
-    state.status === "running" ? state.openItems.map((item) => state.occurrences.find((entry) => entry.id === item.id.occurrence)?.activation) : state.status;
+    state.status === "running" ? state.openItems.map((item) => occurrencesOf(state).find((entry) => entry.id === item.id.occurrence)?.activation) : state.status;
   const seen: unknown[] = [waiting(started.value)];
   let state = started.value;
   for (const activation of activations) {

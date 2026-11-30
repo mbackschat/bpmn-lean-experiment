@@ -224,14 +224,116 @@ export function orderedEntries<K, V>(map: OrderedMap<K, V>): (readonly [K, V])[]
   return entries;
 }
 
-/** Lean's `TreeMap.filter`: the entries whose value satisfies `keep`, rebuilt from the kept entries in key order. */
-export function orderedFilter<K, V>(map: OrderedMap<K, V>, keep: (value: V) => boolean): OrderedMap<K, V> {
-  const kept = orderedEntries(map).filter(([, value]) => keep(value));
+/** Lean's `TreeMap.values`: the values in key order, the list view a keyed family's codec writes. */
+export function orderedValues<K, V>(map: OrderedMap<K, V>): V[] {
+  return orderedSelect(map, () => true);
+}
+
+/**
+ * Lean's `(TreeMap.values).filter test`: the values that satisfy `test`, in key order, in one walk that copies no list
+ * view first.
+ */
+export function orderedSelect<K, V>(map: OrderedMap<K, V>, test: (value: V, key: K) => boolean): V[] {
+  const values: V[] = [];
+  const visit = (at: OrderedMap<K, V>): void => {
+    if (at === null) return;
+    visit(at.left);
+    if (test(at.value, at.key)) values.push(at.value);
+    visit(at.right);
+  };
+  visit(map);
+  return values;
+}
+
+/** Lean's `(TreeMap.values).find? test`: the first value in key order that satisfies `test`, `undefined` for none. */
+export function orderedFind<K, V>(map: OrderedMap<K, V>, test: (value: V) => boolean): V | undefined {
+  if (map === null) return undefined;
+  const left = orderedFind(map.left, test);
+  if (left !== undefined) return left;
+  return test(map.value) ? map.value : orderedFind(map.right, test);
+}
+
+/** Lean's `TreeMap.insertIfNew`: `map` itself when it holds `key` already. */
+export function orderedInsertIfNew<K, V>(map: OrderedMap<K, V>, key: K, value: V, cmp: (left: K, right: K) => number): OrderedMap<K, V> {
+  return orderedHas(map, key, cmp) ? map : orderedInsert(map, key, value, cmp);
+}
+
+/** Lean's `TreeMap.getD`: the value under `key`, `fallback` when there is none. */
+export function orderedGetD<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K, right: K) => number, fallback: V): V {
+  const value = orderedGet(map, key, cmp);
+  return value === undefined ? fallback : value;
+}
+
+/** Lean's `TreeMap.modify`: `map` with `change` applied to the value under `key`, unchanged when there is none. */
+export function orderedModify<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K, right: K) => number, change: (value: V) => V): OrderedMap<K, V> {
+  if (map === null) return null;
+  const order = cmp(key, map.key);
+  if (order === 0) return orderedNode(map.key, change(map.value), map.left, map.right);
+  const below = orderedModify(order < 0 ? map.left : map.right, key, cmp, change);
+  if (below === (order < 0 ? map.left : map.right)) return map;
+  return order < 0 ? orderedNode(map.key, map.value, below, map.right) : orderedNode(map.key, map.value, map.left, below);
+}
+
+/** Lean's `TreeMap.map`: every value changed by `change` under its own key; the tree keeps its shape. */
+export function orderedMapValues<K, V>(map: OrderedMap<K, V>, change: (value: V, key: K) => V): OrderedMap<K, V> {
+  if (map === null) return null;
+  return {
+    key: map.key, value: change(map.value, map.key), left: orderedMapValues(map.left, change),
+    right: orderedMapValues(map.right, change), height: map.height, size: map.size,
+  };
+}
+
+/**
+ * The map of `entries`, which are in strictly increasing key order (a list view this module wrote), as a perfectly
+ * balanced tree in one linear pass: the decode of a list view, which compares nothing (`orderedOfSortedChecked`
+ * checks the order first).
+ */
+export function orderedOfSorted<K, V>(entries: readonly (readonly [K, V])[]): OrderedMap<K, V> {
   const build = (from: number, to: number): OrderedMap<K, V> => {
     if (from >= to) return null;
     const middle = (from + to) >> 1;
-    const [key, value] = kept[middle]!;
+    const [key, value] = entries[middle]!;
     return orderedNode(key, value, build(from, middle), build(middle + 1, to));
   };
-  return kept.length === orderedSize(map) ? map : build(0, kept.length);
+  return build(0, entries.length);
+}
+
+/**
+ * `orderedOfSorted` after checking that `entries` are strictly increasing under `cmp`, `null` when they are not: a host
+ * decodes a persisted list view, and an unsorted one would build a tree whose searches miss keys it holds.
+ */
+export function orderedOfSortedChecked<K, V>(entries: readonly (readonly [K, V])[], cmp: (left: K, right: K) => number): OrderedMap<K, V> | null {
+  for (let index = 1; index < entries.length; index += 1) if (cmp(entries[index - 1]![0], entries[index]![0]) >= 0) return null;
+  return orderedOfSorted(entries);
+}
+
+/** `left`, the entry `key`, `value` and `right` as one balanced tree, every key of `left` below `key` below every key of `right`. */
+function orderedJoin<K, V>(left: OrderedMap<K, V>, key: K, value: V, right: OrderedMap<K, V>): OrderedNode<K, V> {
+  const leftHeight = heightOf(left);
+  const rightHeight = heightOf(right);
+  if (leftHeight > rightHeight + 1 && left !== null) return balanced(left.key, left.value, left.left, orderedJoin(left.right, key, value, right));
+  if (rightHeight > leftHeight + 1 && right !== null) return balanced(right.key, right.value, orderedJoin(left, key, value, right.left), right.right);
+  return orderedNode(key, value, left, right);
+}
+
+/** The greatest entry of a nonempty map, and the map without it. */
+function withoutGreatest<K, V>(map: OrderedNode<K, V>): readonly [OrderedNode<K, V>, OrderedMap<K, V>] {
+  if (map.right === null) return [map, map.left];
+  const [greatest, rest] = withoutGreatest(map.right);
+  return [greatest, balanced(map.key, map.value, map.left, rest)];
+}
+
+/**
+ * Lean's `TreeMap.filter`: the entries that satisfy `keep`. Every entry is tested, as Lean's filter tests it, but a
+ * subtree that keeps all its entries is shared rather than copied, so a filter that drops k of S entries allocates
+ * O(k · log S) nodes where a rebuild allocated S: the removals filter the keyed families at every clearing.
+ */
+export function orderedFilter<K, V>(map: OrderedMap<K, V>, keep: (value: V, key: K) => boolean): OrderedMap<K, V> {
+  if (map === null) return null;
+  const left = orderedFilter(map.left, keep);
+  const right = orderedFilter(map.right, keep);
+  if (keep(map.value, map.key)) return left === map.left && right === map.right ? map : orderedJoin(left, map.key, map.value, right);
+  if (left === null) return right;
+  const [greatest, rest] = withoutGreatest(left);
+  return orderedJoin(rest, greatest.key, greatest.value, right);
 }

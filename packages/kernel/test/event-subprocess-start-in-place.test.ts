@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, occurrencesOf, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -64,7 +64,7 @@ function run(program: Program, state: State | null, raw: Json, index: number): S
  */
 function deliveredStart(program: Program, instance: string) {
   const before = run(program, null, begin, 0);
-  const reserved = before.occurrences.filter((occurrence) => occurrence.element === "HS" && !occurrence.begun);
+  const reserved = occurrencesOf(before).filter((occurrence) => occurrence.element === "HS" && !occurrence.begun);
   assert.ok(reserved.length >= 1, "no reserved HS");
   const target = reserved[0]!;
   const after = run(program, before, {

@@ -9,7 +9,7 @@ import {
   type HeldMap, insertHeld, insertRun, type MultiInstanceRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
-  compareScopeOccurrenceId, parkedList, parkedMapOf, recountBusy, treeMapInsert,
+  compareScopeOccurrenceId, parkedList, parkedMapOf, recountBusy, treeMapInsert, occurrenceList,
 } from "../state.js";
 import { assertNever } from "../il/types.js";
 
@@ -157,10 +157,10 @@ export function renameState(
       calledInstance: entry.calledInstance === null ? null : renameInstanceName(entry.calledInstance, rename),
     }), []),
     // Renamed occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
-    occurrences: state.occurrences.reduce<OccurrenceMap>((renamed, occurrence) => insertOccurrence(renamed, {
+    occurrences: occurrenceList(state.occurrences).reduce<OccurrenceMap>((renamed, occurrence) => insertOccurrence(renamed, {
       ...occurrence, id: id(occurrence.id), scope: scope(occurrence.scope), position: position(occurrence.position),
       continuation: continuation(occurrence.continuation), activation: rename(occurrence.activation),
-    }), []),
+    }), null),
     // Renamed keys are inserted afresh, in the renamed key order, as Lean's fold into an empty map inserts them.
     variables: state.variables.reduce<State["variables"]>((renamed, [key, entries]) =>
       treeMapInsert(renamed, scope(key), entries, compareScopeOccurrenceId), []),

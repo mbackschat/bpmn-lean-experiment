@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 
-import type { ScopeOccurrenceId, State } from "@bpmn-lean/kernel";
+import { occurrenceList, type ScopeOccurrenceId, type State } from "@bpmn-lean/kernel";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 
@@ -59,7 +59,7 @@ test("two units issuing in the opposite order compact to the same committed keys
     assert.equal(after.issued, null, "the issue table empties");
     return {
       scopes: after.scopes.map((scope) => scope.id).sort(),
-      occurrences: after.occurrences.map((occurrence) => occurrence.id).sort(),
+      occurrences: occurrenceList(after.occurrences).map((occurrence) => occurrence.id).sort(),
       scopeOrdinals: after.scopeOrdinals,
       occurrenceOrdinals: after.occurrenceOrdinals,
     };

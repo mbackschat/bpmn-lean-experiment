@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, occurrencesOf, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Parked, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -66,7 +66,7 @@ function arrivals(map: State["slots"]["parked"]): readonly Parked[] {
 
 /** The activations of the occurrences parked at `J`. */
 function parkedAtJ(state: State): readonly number[] {
-  return arrivals(state.slots.parked).map((waiting) => state.occurrences.find((occurrence) => occurrence.id === waiting.occurrence))
+  return arrivals(state.slots.parked).map((waiting) => occurrencesOf(state).find((occurrence) => occurrence.id === waiting.occurrence))
     .map((occurrence) => typeof occurrence?.activation === "number" ? occurrence.activation : 0);
 }
 

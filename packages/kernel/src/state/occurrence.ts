@@ -8,7 +8,7 @@ import {
   type ActivationRole, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue, type OccurrenceId,
   rootScope, type ScopeOccurrenceId, scopeParent, type UnitKey,
 } from "./key.js";
-import { keyedInsert } from "./map.js";
+import { keyedInsert, type OrderedMap, orderedInsert, orderedOfSorted, orderedValues } from "./map.js";
 /** Re-exported for `busy.ts`, as Lean's `Kernel.State.Busy` sees `Kernel.State.Key` only through this module. */
 export { compareScopeOccurrenceId, compareUnitKey, rootScope, type ScopeOccurrenceId, type UnitKey };
 
@@ -87,12 +87,12 @@ export interface ScopeOccurrence {
 export type ScopeMap = readonly ScopeOccurrence[];
 
 /**
- * Lean's `OccurrenceMap`, the issued occurrences keyed by their structural key (DC21), written as its list view
- * (`occurrenceList`): a value's `id` is its key, so the map is its values in key order, the form the state codec writes
- * (T75). One reader takes this order: a clearing journals the occurrences of one scope occurrence cancelled in it
+ * Lean's `OccurrenceMap`, the issued occurrences keyed by their structural key (DC21), an AVL tree since every issue
+ * inserts and every removal erases (DC21's O(log S) write); the state codec writes its list view (`occurrenceList`, T75).
+ * One reader takes this order: a clearing journals the occurrences of one scope occurrence cancelled in it
  * (`clearInside`), an order no schedule changes.
  */
-export type OccurrenceMap = readonly Occurrence[];
+export type OccurrenceMap = OrderedMap<OccurrenceId, Occurrence>;
 
 /** Lean's `ScopeOccurrence.parent` over a search's result: the parent of a found record's key, `null` for none. */
 export function scopeOccurrenceParent(scope: ScopeOccurrence | null | undefined): ScopeOccurrenceId | null {
@@ -108,7 +108,15 @@ const scopeKey = (scope: ScopeOccurrence): ScopeOccurrenceId => scope.id;
 
 /** Lean's `OccurrenceMap.insert` under the occurrence's own key: it replaces the one there and keeps key order. */
 export function insertOccurrence(occurrences: OccurrenceMap, occurrence: Occurrence): OccurrenceMap {
-  return keyedInsert(occurrences, occurrence, occurrenceKey, compareOccurrenceId);
+  return orderedInsert(occurrences, occurrence.id, occurrence, compareOccurrenceId);
 }
 
-const occurrenceKey = (occurrence: Occurrence): OccurrenceId => occurrence.id;
+/** Lean's `occurrenceList`: the occurrences in key order, the form the state codec writes. */
+export function occurrenceList(occurrences: OccurrenceMap): Occurrence[] {
+  return orderedValues(occurrences);
+}
+
+/** The occurrence map whose list view is `occurrences`, the inverse of `occurrenceList`: the state decode. */
+export function occurrenceMapOf(occurrences: readonly Occurrence[]): OccurrenceMap {
+  return orderedOfSorted(occurrences.map((occurrence) => [occurrence.id, occurrence] as const));
+}

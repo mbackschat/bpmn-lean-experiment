@@ -19,7 +19,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, rootScope, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, occurrencesOf, rootScope, step, stimulusFromJson } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 import { activity, base, loop, task, userWork, withOptions, wired } from "./admission-refusal-support.ts";
@@ -57,7 +57,7 @@ function run(outputDataItem: string | null, completions: ReadonlyArray<readonly 
     root: Object.fromEntries((new Map(state.variables).get(rootScope) ?? [])
       .filter(([name]) => name !== "items").map(([name, value]) => [name, (value as { value: unknown }).value])),
     open: state.status === "running"
-      ? state.openItems.map((item) => state.occurrences.find((entry) => entry.id === item.id.occurrence)?.activation)
+      ? state.openItems.map((item) => occurrencesOf(state).find((entry) => entry.id === item.id.occurrence)?.activation)
       : state.status,
   });
   const trace: unknown[] = [];

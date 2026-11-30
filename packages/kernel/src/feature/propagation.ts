@@ -74,7 +74,7 @@ import {
   semanticFailure,
   ownVariables,
   occurrenceOf,
-  scopeOf,
+  scopeOf, orderedAny,
 } from "../state.js";
 import {
   ScopeRole, boundaryFire, clearInside, disarm, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRunsAsInstance, idleWithout, lastWrites,
@@ -371,7 +371,7 @@ function busyCalledRoot(ctx: Ctx, origin: Origin, occurrence: ScopeOccurrence, s
   const activity = element === null ? null : elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);
   const mapsOutputs = work !== null && (work.outputs.length > 0 || work.propagateAllOutputs);
-  const otherPath = state.occurrences.some((standing) => standing.scope === occurrence.id && standing.id !== origin.thrower) ||
+  const otherPath = orderedAny(state.occurrences, (_, standing) => standing.scope === occurrence.id && standing.id !== origin.thrower) ||
     tokensBusy(state, occurrence.id);
   return origin.scope === occurrence.id && mapsOutputs && otherPath;
 }

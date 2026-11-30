@@ -26,6 +26,8 @@ import {
   hostViewJson,
   firingStimulusFromJson,
   observationJson,
+  occurrenceList,
+  occurrenceMapOf,
   parkedList,
   parkedMapOf,
   restoreIndexes,
@@ -34,6 +36,7 @@ import {
   type EffectOutcome,
   type Input,
   type TimerFiring,
+  type Occurrence,
   type OccurrenceRef,
   type Parked,
   type Program,
@@ -172,8 +175,8 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // every committed state holds them empty, the issuer the seed's (`orderJournal`, DC4; `queueBatch`; `compact`, DC12),
   // and a unit key is never a wire value. Nor the busy index, which `busyScopes` derives (DC21), nor the running-context
   // index, which the runs determine (DC29): decoding rebuilds both (`restoreIndexes`). Nor the idle reports and the
-  // token index, empty at commit (`orderJournal`). The parked arrivals travel as their list view (`parkedList`), the
-  // decode rebuilding their map.
+  // token index, empty at commit (`orderJournal`). The occurrences and the parked arrivals travel as their list views
+  // (`occurrenceList`, `parkedList`), the decode rebuilding their maps.
   encodeState: (state) => {
     const {
       queuedTokens, queuedSignals, outboxes, transitions, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
@@ -186,13 +189,14 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
     const { holders, ...compensation } = committed.slots.compensation;
     const parked = parkedList(committed.slots.parked);
-    return internStrings(toWire({ ...committed, slots: { ...committed.slots, parked, compensation }, journal: [], intents: [] }));
+    const occurrences = occurrenceList(committed.occurrences);
+    return internStrings(toWire({ ...committed, occurrences, slots: { ...committed.slots, parked, compensation }, journal: [], intents: [] }));
   },
   // The host decodes only what `encodeState` produced for this program.
   decodeState: (json): State => {
-    const wire = fromWire(expandStrings(json)) as State & { readonly slots: { readonly parked: readonly Parked[] } };
+    const wire = fromWire(expandStrings(json)) as State & { readonly occurrences: readonly Occurrence[]; readonly slots: { readonly parked: readonly Parked[] } };
     return restoreIndexes({
-      ...wire, slots: { ...wire.slots, parked: parkedMapOf(wire.slots.parked) }, batchTokens: [], batchSignals: [], batchIntents: [],
+      ...wire, occurrences: occurrenceMapOf(wire.occurrences), slots: { ...wire.slots, parked: parkedMapOf(wire.slots.parked) }, batchTokens: [], batchSignals: [], batchIntents: [],
       queuedTokens: null, queuedSignals: null, outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null,
       busyCount: null, idled: null, tokensIn: null,
     });

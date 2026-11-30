@@ -24,7 +24,7 @@ import {
   foldSynchronousEffects,
 } from "@bpmn-lean/differential";
 import {
-  FailureTag, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson,
+  FailureTag, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson, occurrenceList,
   programElement, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, State } from "@bpmn-lean/kernel";
@@ -147,7 +147,7 @@ test("PC-CF-03: a join that loses the tokens beyond its arity is noticed", async
     arriveGateway: (ctx, header, payload, occurrence, state) => {
       const committed = state.activations.find((count) => count.processInstance === state.instanceId &&
         count.element === occurrence.element && count.role === occurrence.role)?.count ?? 0;
-      const pending = state.occurrences.filter((other) => other.element === occurrence.element && typeof other.activation !== "number");
+      const pending = occurrenceList(state.occurrences).filter((other) => other.element === occurrence.element && typeof other.activation !== "number");
       const arrival = typeof occurrence.activation === "number" ? occurrence.activation : committed + pending.length;
       return payload.incoming.length > 1 && arrival > payload.incoming.length
         ? hooks.arriveGateway(ctx, header, { ...payload, incoming: [], outgoing: [] }, occurrence, state)
@@ -244,7 +244,7 @@ test("PC-CF-08: a delivery to an earlier region's race that settles the current 
       if (found.ok) return found;
       // A delivery runs against the committed state, whose activations are all numbered.
       const activations = state.openItems.filter((item) => item.element === data.occurrence.element)
-        .flatMap((item) => state.occurrences.filter((occurrence) => occurrence.id === item.id.occurrence))
+        .flatMap((item) => occurrenceList(state.occurrences).filter((occurrence) => occurrence.id === item.id.occurrence))
         .flatMap((occurrence) => typeof occurrence.activation === "number" ? [occurrence.activation] : []);
       if (activations.length === 0) return found;
       return hooks.delivered(ctx, { ...data, occurrence: { ...data.occurrence, activation: Math.max(...activations) } }, state);

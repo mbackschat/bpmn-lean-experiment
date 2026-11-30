@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, occurrencesOf, step, stimulusFromJson } from "./lean-paired.ts";
 import type { Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -54,7 +54,7 @@ function callsBegun(state: State): readonly number[] {
 /** Each called instance's identifier with the activation of the Call occurrence that owns its root. */
 function calledInstances(state: State): readonly (readonly [unknown, number])[] {
   return state.scopes.filter((scope) => scope.calledInstance !== null).map((scope) => {
-    const call = state.occurrences.find((occurrence) => occurrence.id === scope.occurrence);
+    const call = occurrencesOf(state).find((occurrence) => occurrence.id === scope.occurrence);
     assert.ok(call !== undefined, "a called root's Call stands");
     return [scope.calledInstance, call.activation as number] as const;
   });

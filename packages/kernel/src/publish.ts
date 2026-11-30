@@ -22,7 +22,7 @@ import {
   type ScopeOccurrenceId,
   type State, ownVariables,
   issueNumber,
-  scopeOf,
+  scopeOf, orderedFind,
 } from "./state.js";
 
 export function statusName(status: InstanceStatus): string {
@@ -184,7 +184,7 @@ function publishedScope(state: State, scope: ScopeOccurrence, entries: readonly 
   }
   const parent = scopeOccurrenceParent(scope);
   if (parent === null || !ownedByBody(state, parent)) return unnamed("published-scope-unnamed");
-  const hosted = state.occurrences.find((occurrence) => occurrence.scope === scope.id && occurrence.element === element);
+  const hosted = orderedFind(state.occurrences, (occurrence) => occurrence.scope === scope.id && occurrence.element === element);
   if (hosted === undefined) return unnamed("published-instance-not-begun");
   return named({ processInstanceId, element, activation: issueNumber(hosted.activation), role: ScopeRole.MultiInstanceInstance, variables: entries });
 }

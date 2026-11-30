@@ -72,11 +72,11 @@ import {
 } from "./state/key.js";
 import {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
-  scopeOccurrenceParent, insertOccurrence, insertScope,
+  scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf,
 } from "./state/occurrence.js";
 export {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
-  scopeOccurrenceParent, insertOccurrence, insertScope,
+  scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf,
 };
 import { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensAdd, tokensReplaced, tokensTake } from "./state/busy.js";
 export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensReplaced, tokensTake };
@@ -88,10 +88,10 @@ export {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, ItemRole, itemsInOrder, type OpenItem, type OpenItems, sameItemKey,
 };
 import {
-  keyedGet, keyedInsertIfNew, type OrderedMap, orderedAny, orderedEntries, orderedGet, orderedInsert, orderedPut, orderedSize,
-  orderedFilter, orderedMaxKey, orderedMinKey, type TreeMap, treeMapGetD, treeMapInsert,
+  keyedGet, type OrderedMap, orderedAny, orderedEntries, orderedErase, orderedGet, orderedInsert, orderedInsertIfNew, orderedPut, orderedSize,
+  orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, type TreeMap, treeMapGetD, treeMapInsert,
 } from "./state/map.js";
-export { keyedGet, orderedFilter, orderedMaxKey, orderedMinKey, type TreeMap, treeMapGetD, treeMapInsert };
+export { keyedGet, orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, type TreeMap, treeMapGetD, treeMapInsert };
 // The closure's unit keys and keyed maps reach the step through this hub, as `Kernel.State` re-exports them (guard 15).
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
@@ -294,7 +294,7 @@ export interface State {
   readonly status: InstanceStatus;
   /** Lean's `scopeMap` through its list view `State.scopes`: in key order, which readers look up or filter, never order by. */
   readonly scopes: ScopeMap;
-  /** Lean's `occurrenceMap` through its list view `State.occurrences`: in key order, which readers look up or filter, never order by. */
+  /** Lean's `occurrenceMap`: read by key or filtered, its list view (`occurrenceList`) taken in key order, never ordered by. */
   readonly occurrences: OccurrenceMap;
   /**
    * The running micro-step's batch: the tokens it queued, in order; `queueBatch` moves them into `queuedTokens` (DC4).
@@ -426,7 +426,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     instanceId,
     status: InstanceStatus.Running,
     scopes: [{ id: root, element: null, position: 0, occurrence: null, calledInstance: null }],
-    occurrences: [],
+    occurrences: null,
     batchTokens: [],
     queuedTokens: null,
     variables: [[root, variablesOfBindings(variables)]],
@@ -590,7 +590,7 @@ function busyEntries(state: State): ScopeOccurrenceId[] {
   return [
     ...allTokens(state).map((token) => token.scope),
     ...state.openItems.flatMap(openItemBusy),
-    ...state.occurrences.flatMap(occurrenceBusy),
+    ...occurrenceList(state.occurrences).flatMap(occurrenceBusy),
     ...state.scopes.flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
     ...featureSlotsKeptAlive(state.slots),
   ];
@@ -609,7 +609,7 @@ export function idle(state: State, scope: ScopeOccurrenceId): boolean {
  * `Step.closureWorkBound` sums it over a closure's micro-steps.
  */
 export function entryCount(state: State): number {
-  return state.batchTokens.length + orderedSize(state.queuedTokens) + state.occurrences.length + state.openItems.length +
+  return state.batchTokens.length + orderedSize(state.queuedTokens) + orderedSize(state.occurrences) + state.openItems.length +
     state.scopes.length + state.batchSignals.length + orderedSize(state.queuedSignals);
 }
 
@@ -651,13 +651,13 @@ export function reserve(state: State, element: ElementId, scope: ScopeOccurrence
     incoming: null,
     begun: false,
   };
-  const occurrences = keyedInsertIfNew(issued.occurrences, occurrence, (entry) => entry.id, compareOccurrenceId);
+  const occurrences = orderedInsertIfNew(issued.occurrences, occurrence.id, occurrence, compareOccurrenceId);
   return [{ ...issued, occurrences }, occurrence];
 }
 
 /** Lean's `State.occurrence?`: the occurrence keyed `id`, by one lookup in the map (DC21). */
 export function occurrenceOf(state: State, id: OccurrenceId): Occurrence | null {
-  return keyedGet(state.occurrences, id, (occurrence) => occurrence.id, compareOccurrenceId);
+  return orderedGet(state.occurrences, id, compareOccurrenceId) ?? null;
 }
 
 /** The public key of an occurrence. */
@@ -696,9 +696,9 @@ export function beginOccurrence(
   let current = state;
   let occurrence: Occurrence;
   if (reserved !== null && occurrenceIdParts(reserved.id).scope === request.scope) { occurrence = reserved; } else if (reserved !== null) {
-    const occurrences = state.occurrences.filter((other) => other.id !== reserved.id);
+    const occurrences = orderedFilter(state.occurrences, (other) => other.id !== reserved.id);
     const itemOrdinals = state.itemOrdinals.filter(([owner]) => owner !== reserved.id);
-    const unmarked = state.occurrences.filter((other) => other.id === reserved.id).flatMap(occurrenceBusy);
+    const unmarked = orderedSelect(state.occurrences, (other) => other.id === reserved.id).flatMap(occurrenceBusy);
     const indexes = { busyCount: busyUnmark(state.busyCount, unmarked), idled: idleReport(state.idled, issuerUnit(state), unmarked) };
     const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, ...indexes }, request.scope, reserved.element);
     [current, occurrence] = [issued, { ...reserved, id }];
@@ -727,8 +727,8 @@ export function beginOccurrence(
  * the ones it unmarks reported, written beside the insert of every occurrence that begins.
  */
 function busyPut(state: State, occurrence: Occurrence): Pick<State, "busyCount" | "idled"> {
-  const replaced = keyedGet(state.occurrences, occurrence.id, (other) => other.id, compareOccurrenceId);
-  const unmarked = replaced === null ? [] : occurrenceBusy(replaced);
+  const replaced = orderedGet(state.occurrences, occurrence.id, compareOccurrenceId);
+  const unmarked = replaced === undefined ? [] : occurrenceBusy(replaced);
   return { busyCount: busyUnmark(busyMark(state.busyCount, occurrenceBusy(occurrence)), unmarked), idled: idleReport(state.idled, issuerUnit(state), unmarked) };
 }
 

@@ -18,7 +18,7 @@ import {
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
   ActivationRole, IterationTag, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, treeMapGetD, treeMapInsert,
   stands,
-  occurrenceOf,
+  occurrenceOf, orderedFind,
 } from "../state.js";
 import { instanceCallDepth } from "../state/call-depth.js";
 import { renameId, type Rename, renameScope, renameState } from "../state/rename.js";
@@ -205,7 +205,7 @@ function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonl
     case ActivationRole.MultiInstanceBody:
       return null;
     case ActivationRole.Element: {
-      const occurrence = state.occurrences.find((candidate) => compareIssue(candidate.activation, issue) === 0);
+      const occurrence = orderedFind(state.occurrences, (candidate) => compareIssue(candidate.activation, issue) === 0);
       if (occurrence === undefined) return null;
       const body = continuationBody(occurrence.continuation);
       if (body === null) return null;
