@@ -1,0 +1,45 @@
+/**
+ * A mutant of the checked-cache build's kernel: one writer's upkeep of one index removed, so the check must flag it.
+ * Loaded before the kernel (`node --import`) with `CHECKED_CACHE_MUTANT` naming the Lean field of the index, it serves
+ * the built module of that writer with one stretch of its text replaced. The replaced text must occur exactly once, so
+ * a kernel change that moves the writer fails the load instead of leaving a mutant that changes nothing.
+ */
+import { registerHooks } from "node:module";
+
+type Mutant = Readonly<{ module: RegExp; writer: string; from: string; to: string }>;
+
+/** Each mutant drops one erase of a removal writer: the writer still changes the content, no longer its index. */
+const mutants: Readonly<Record<string, Mutant>> = {
+  "Kernel.State.tokensIn": {
+    module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "clearInside",
+    from: "        tokensIn,\n        openItems: journalled.openItems.filter(",
+    to: "        tokensIn: journalled.tokensIn,\n        openItems: journalled.openItems.filter(",
+  },
+  "Kernel.State.busyCount": {
+    module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "withoutRecord",
+    from: "busyCount: record === null ? state.busyCount : busyUnmark(state.busyCount, occurrenceBusy(record)),",
+    to: "busyCount: state.busyCount,",
+  },
+  "Kernel.Compensations.holders": {
+    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "compensationsRemoveRun",
+    from: "holders: holdersUnmark(compensation.holders, key, runContexts(erased)),",
+    to: "holders: compensation.holders,",
+  },
+};
+
+const name = process.env["CHECKED_CACHE_MUTANT"] ?? "";
+const mutant = mutants[name];
+if (mutant === undefined) throw new Error(`no checked-cache mutant for index ${JSON.stringify(name)}`);
+
+registerHooks({
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (!mutant.module.test(url)) return loaded;
+    const text = typeof loaded.source === "string" ? loaded.source : new TextDecoder().decode(loaded.source);
+    const occurrences = text.split(mutant.from).length - 1;
+    if (occurrences !== 1) {
+      throw new Error(`the ${mutant.writer} mutant of ${name} matches ${String(occurrences)} places in ${url}, not one`);
+    }
+    return { ...loaded, source: text.replace(mutant.from, () => mutant.to) };
+  },
+});

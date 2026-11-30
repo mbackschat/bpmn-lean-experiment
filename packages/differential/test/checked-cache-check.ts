@@ -1,0 +1,267 @@
+/**
+ * The checked-cache build's check (KD7, KD8): every DC29 index row of `Kernel/Laws/State/Fields.lean`
+ * is recomputed from the content it summarizes and compared entry by entry. At every micro-step (the `written` hook,
+ * which `conclude` calls once per micro-step) the check is incremental: the index's change since the previous
+ * observation must equal the change of its content's projection, both read off a structural delta of the two states
+ * that skips every subtree and array the two share by reference, so a dropped erase in a removal writer fails at the
+ * micro-step that made it. At every commit, and at every input's starting state, the whole index is compared with the
+ * whole projection. A row names only its Lean field, its TypeScript path, the projection that states its coherence law
+ * and how its entries flatten to weighted tuples; the structural delta reads no family list.
+ */
+import type { State, UnitKey } from "../../kernel/src/state.ts";
+import { state as kernel } from "./checked-cache-kernel.ts";
+
+type Weights = Map<string, number>;
+
+/** An `OrderedMap` node of `state/map.ts`. */
+type Node = { key: unknown; value: unknown; left: Node | null; right: Node | null; height: number; size: number };
+
+const isNode = (value: unknown): value is Node => value !== null && typeof value === "object" && !Array.isArray(value) &&
+  "key" in value && "left" in value && "right" in value && "height" in value && "size" in value;
+
+const isPlain = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) && !isNode(value);
+
+/**
+ * A plain record that holds a container directly in some field: the State and its slot, compensation and draft records.
+ * Not recursive: a unit key's parent chain is as deep as its causal chain, so a recursive test cost O(depth) per field.
+ */
+const isStruct = (value: unknown): value is Record<string, unknown> =>
+  isPlain(value) && Object.values(value).some((field) => Array.isArray(field) || isNode(field));
+
+function balancedOf(entries: readonly (readonly [unknown, unknown])[], from = 0, to = entries.length): Node | null {
+  if (from >= to) return null;
+  const middle = (from + to) >> 1;
+  const left = balancedOf(entries, from, middle);
+  const right = balancedOf(entries, middle + 1, to);
+  const [key, value] = entries[middle]!;
+  return { key, value, left, right, height: Math.max(left?.height ?? 0, right?.height ?? 0) + 1, size: to - from };
+}
+
+function emptyLike(value: unknown): unknown {
+  if (Array.isArray(value)) return [];
+  if (isNode(value)) return null;
+  if (isStruct(value)) return Object.fromEntries(Object.entries(value).map(([name, field]) => [name, emptyLike(field)]));
+  return value;
+}
+
+type Item = { tree: Node } | { entry: readonly [unknown, unknown] };
+
+/**
+ * The entries of two ordered maps that differ, by an in-order merge that skips a subtree both share by reference:
+ * subtrees are expanded, the taller first, until the heads match or are single entries, which merge by key. Keys are
+ * compared by `same` (a shared key object or equal text) and order by the merge position; the maps are in one key order.
+ */
+function treeDelta(a: Node | null, b: Node | null, order: (x: unknown, y: unknown) => number):
+  { added: (readonly [unknown, unknown])[]; removed: (readonly [unknown, unknown])[]; paired: (readonly [unknown, unknown, unknown])[] } {
+  const added: (readonly [unknown, unknown])[] = [], removed: (readonly [unknown, unknown])[] = [], paired: (readonly [unknown, unknown, unknown])[] = [];
+  const left: Item[] = a === null ? [] : [{ tree: a }];
+  const right: Item[] = b === null ? [] : [{ tree: b }];
+  const expand = (stack: Item[]): void => {
+    const top = stack.pop() as { tree: Node };
+    if (top.tree.right !== null) stack.push({ tree: top.tree.right });
+    stack.push({ entry: [top.tree.key, top.tree.value] });
+    if (top.tree.left !== null) stack.push({ tree: top.tree.left });
+  };
+  for (;;) {
+    const x = left.at(-1), y = right.at(-1);
+    if (x === undefined && y === undefined) break;
+    if (x === undefined) { if ("tree" in y!) expand(right); else { added.push(y!.entry); right.pop(); } continue; }
+    if (y === undefined) { if ("tree" in x) expand(left); else { removed.push(x.entry); left.pop(); } continue; }
+    if ("tree" in x && "tree" in y) {
+      if (x.tree === y.tree) { left.pop(); right.pop(); continue; }
+      if (x.tree.height >= y.tree.height) expand(left); else expand(right);
+      continue;
+    }
+    if ("tree" in x) { expand(left); continue; }
+    if ("tree" in y) { expand(right); continue; }
+    const relation = order(x.entry[0], y.entry[0]);
+    if (relation === 0) {
+      left.pop(); right.pop();
+      if (x.entry[1] !== y.entry[1]) paired.push([y.entry[0], x.entry[1], y.entry[1]]);
+    } else if (relation < 0) { removed.push(x.entry); left.pop(); } else { added.push(y.entry); right.pop(); }
+  }
+  return { added, removed, paired };
+}
+
+/** A unit key: its depth and fingerprint, then its root and spine. */
+export const isUnitKey = (key: unknown): key is UnitKey => isPlain(key) && "fingerprint" in key && "depth" in key;
+
+/** A total text of a key, so the delta's merge and the flattened tuples compare keys by content. */
+export function keyText(key: unknown): string {
+  if (typeof key === "string" || typeof key === "number") return String(key);
+  if (isUnitKey(key)) {
+    // A unit key's path is as long as its causal chain, so its full text would make each read O(depth); its depth and
+    // 64-bit fingerprint name it up to a fingerprint collision, which the check accepts.
+    return `${JSON.stringify(key.root)}/${String(key.depth)}/${String(key.fingerprint)}`;
+  }
+  return JSON.stringify(key);
+}
+
+/**
+ * The structural delta of two values of one field: what `b` holds that `a` does not (`added`) and the reverse
+ * (`removed`), each of the field's own shape, so a row's projection reads them as states. Shared references contribute
+ * nothing; two values under one key of an ordered map that both are containers contribute their own delta.
+ */
+export function delta(a: unknown, b: unknown, order: (x: unknown, y: unknown) => number): { added: unknown; removed: unknown } {
+  if (a === b) return { added: emptyLike(b), removed: emptyLike(a) };
+  if (Array.isArray(a) && Array.isArray(b)) {
+    const counts = new Map<unknown, number>();
+    for (const element of a) counts.set(element, (counts.get(element) ?? 0) + 1);
+    const added: unknown[] = [];
+    for (const element of b) {
+      const left = counts.get(element) ?? 0;
+      if (left > 0) counts.set(element, left - 1); else added.push(element);
+    }
+    const removed: unknown[] = [];
+    for (const element of a) {
+      const left = counts.get(element) ?? 0;
+      if (left > 0) { removed.push(element); counts.set(element, left - 1); }
+    }
+    return { added, removed };
+  }
+  if ((a === null || isNode(a)) && (b === null || isNode(b))) {
+    const { added, removed, paired } = treeDelta(a, b, order);
+    const addedEntries = [...added], removedEntries = [...removed];
+    for (const [key, before, after] of paired) {
+      if ((Array.isArray(before) || isNode(before)) && (Array.isArray(after) || isNode(after))) {
+        const inner = delta(before, after, order);
+        addedEntries.push([key, inner.added]);
+        removedEntries.push([key, inner.removed]);
+      } else { addedEntries.push([key, after]); removedEntries.push([key, before]); }
+    }
+    const byKey = (x: readonly [unknown, unknown], y: readonly [unknown, unknown]): number => order(x[0], y[0]);
+    return { added: balancedOf(addedEntries.sort(byKey)), removed: balancedOf(removedEntries.sort(byKey)) };
+  }
+  if (isStruct(a) && isStruct(b)) {
+    const added: Record<string, unknown> = {}, removed: Record<string, unknown> = {};
+    for (const name of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const part = delta(a[name], b[name], order);
+      added[name] = part.added;
+      removed[name] = part.removed;
+    }
+    return { added, removed };
+  }
+  return { added: b, removed: a };
+}
+
+const entriesOf = (map: unknown): readonly (readonly [unknown, unknown])[] => kernel.orderedEntries(map as never) as never;
+
+const add = (weights: Weights, key: string, weight: number): void => {
+  const next = (weights.get(key) ?? 0) + weight;
+  if (next === 0) weights.delete(key); else weights.set(key, next);
+};
+
+/** One index row: the Lean field it pairs, its TypeScript path, its law as a projection of content, and its entries. */
+export type IndexRow = Readonly<{
+  lean: string;
+  read: (state: State) => unknown;
+  /** The weighted tuples the index holds. */
+  index: (value: unknown) => Weights;
+  /** The weighted tuples the content of `state` says the index holds: the row's coherence law. */
+  law: (state: State) => Weights;
+}>;
+
+const busyWeights = (count: unknown): Weights => {
+  const weights: Weights = new Map();
+  for (const [scope, n] of entriesOf(count)) add(weights, keyText(scope), n as number);
+  return weights;
+};
+
+const pairWeights = (outer: unknown): Weights => {
+  const weights: Weights = new Map();
+  for (const [key, inner] of entriesOf(outer)) {
+    const members = Array.isArray(inner) ? inner : entriesOf(inner).map(([member]) => member);
+    for (const member of members) add(weights, `${keyText(key)}|${keyText(member)}`, 1);
+  }
+  return weights;
+};
+
+/**
+ * The rows, by the Lean field of each `.index` row of `Kernel/Laws/State/Fields.lean`. `fieldTableGaps` fails a Lean
+ * index row without one here.
+ */
+export const indexRows: readonly IndexRow[] = [
+  {
+    lean: "Kernel.State.busyCount", read: (state) => state.busyCount, index: busyWeights,
+    law: (state) => busyWeights(kernel.recountBusy(state).busyCount),
+  },
+  {
+    lean: "Kernel.State.tokensIn", read: (state) => state.tokensIn, index: pairWeights,
+    law: (state) => {
+      const weights: Weights = new Map();
+      for (const [unit, token] of entriesOf(state.queuedTokens)) add(weights, `${keyText((token as { scope: string }).scope)}|${keyText(unit)}`, 1);
+      return weights;
+    },
+  },
+  {
+    lean: "Kernel.Compensations.holders", read: (state) => state.slots.compensation.holders, index: pairWeights,
+    law: (state) => pairWeights(kernel.holdersOf(state.slots.compensation.runs)),
+  },
+];
+
+const minus = (left: Weights, right: Weights): Weights => {
+  const out: Weights = new Map(left);
+  for (const [key, weight] of right) add(out, key, -weight);
+  return out;
+};
+
+const differing = (left: Weights, right: Weights): string[] => {
+  const diff = minus(left, right);
+  return [...diff].slice(0, 3).map(([key, weight]) => `${key}:${String(weight)}`);
+};
+
+export type Violation = Readonly<{ row: string; at: "micro-step" | "commit" | "start"; detail: readonly string[] }>;
+
+/** Every row's whole index against its whole law. */
+export function checkWhole(state: State, at: Violation["at"]): Violation[] {
+  return indexRows.flatMap((row) => {
+    const detail = differing(row.index(row.read(state)), row.law(state));
+    return detail.length === 0 ? [] : [{ row: row.lean, at, detail }];
+  });
+}
+
+/**
+ * Every row's change from `before` to `after` against the change of its law, both read off the structural delta, with
+ * keys ordered by `order` (the merge order of the ordered maps the delta walks).
+ */
+export function checkStep(before: State, after: State, order: (x: unknown, y: unknown) => number): Violation[] {
+  const { added, removed } = delta(before, after, order) as { added: State; removed: State };
+  return indexRows.flatMap((row) => {
+    const indexChange = minus(row.index(row.read(added)), row.index(row.read(removed)));
+    const lawChange = minus(row.law(added), row.law(removed));
+    const detail = differing(indexChange, lawChange);
+    return detail.length === 0 ? [] : [{ row: row.lean, at: "micro-step" as const, detail }];
+  });
+}
+
+/**
+ * The TypeScript fields whose Lean field has another name: the families the TypeScript kernel writes as list views
+ * under their Lean list view's name (T75). Every other field pairs by its own name.
+ */
+const leanNames: Readonly<Record<string, string>> = {
+  "Kernel.State.scopes": "Kernel.State.scopeMap",
+  "Kernel.State.occurrences": "Kernel.State.occurrenceMap",
+  "Kernel.FeatureSlots.parked": "Kernel.FeatureSlots.parkedMap",
+  "Kernel.FeatureSlots.held": "Kernel.FeatureSlots.heldMap",
+  "Kernel.FeatureSlots.multiInstances": "Kernel.FeatureSlots.multiInstanceMap",
+  "Kernel.Compensations.runs": "Kernel.Compensations.runMap",
+};
+
+/**
+ * The structural guard against a mirror enumeration: every field of a TypeScript state (`state`, its feature slots and
+ * its compensation data) has a row in the Lean field table `fieldsLean` (the text of `Kernel/Laws/State/Fields.lean`),
+ * and every Lean index row has a row in `indexRows`. A new index in either kernel that the check does not cover fails
+ * here, not silently.
+ */
+export function fieldTableGaps(state: State, fieldsLean: string): string[] {
+  const rows = new Set([...fieldsLean.matchAll(/``(Kernel\.[A-Za-z.]+)/gu)].map((match) => match[1]!));
+  const indexes = [...fieldsLean.matchAll(/⟨``(Kernel\.[A-Za-z.]+),\s*\.index/gu)].map((match) => match[1]!);
+  const typed: ReadonlyArray<readonly [string, object]> = [
+    ["Kernel.State", state], ["Kernel.FeatureSlots", state.slots], ["Kernel.Compensations", state.slots.compensation],
+  ];
+  const unpaired = typed.flatMap(([owner, record]) => Object.keys(record).map((field) => `${owner}.${field}`))
+    .filter((name) => !rows.has(leanNames[name] ?? name)).map((name) => `no Lean row: ${name}`);
+  const unchecked = indexes.filter((name) => !indexRows.some((row) => row.lean === name)).map((name) => `no check: ${name}`);
+  return [...unpaired, ...unchecked, ...(indexes.length === 0 ? ["no Lean index rows read"] : [])];
+}
