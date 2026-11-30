@@ -14,8 +14,8 @@ export { compareScopeOccurrenceId, compareUnitKey, rootScope, type ScopeOccurren
 /** Re-exported for `state.ts`, as Lean's `Kernel.State` sees `Kernel.State.Map` only through the modules it imports. */
 export {
   type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedFilter, orderedFind, orderedGet, orderedGetD, orderedHas,
-  orderedInsert, orderedInsertIfNew, orderedMapValues, orderedMaxKey, orderedMinKey, orderedModify, orderedPut, orderedSelect, orderedSize,
-  orderedTake, orderedValues,
+  orderedInsert, orderedInsertIfNew, orderedKeyAbove, orderedKeyBelow, orderedMapValues, orderedMaxKey, orderedMinKey, orderedModify, orderedPut,
+  orderedSelect, orderedSize, orderedTake, orderedValues,
 } from "./map.js";
 
 /** Guarded type: `step.ts` owns matching on it. Whom `Step` tells when an occurrence completes. */

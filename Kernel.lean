@@ -116,6 +116,8 @@ public import Kernel.Laws.State.KeyOrder
 public import Kernel.Laws.State.Keyed
 public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Occurrence
+public import Kernel.Laws.State.Range
+public import Kernel.Laws.State.RangeScopes
 public import Kernel.Laws.State.Removal
 public import Kernel.Laws.State.RemovalKeeps
 public import Kernel.Laws.State.Rename
@@ -244,6 +246,7 @@ public import Kernel.State.KeyOrder
 public import Kernel.State.Map
 public import Kernel.State.Occurrence
 public import Kernel.State.Raise
+public import Kernel.State.Range
 public import Kernel.State.Removal
 public import Kernel.State.Rename
 public import Kernel.State.Root

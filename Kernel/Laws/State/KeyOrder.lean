@@ -25,4 +25,15 @@ theorem keyOrderOpposite_eq : keyOrderOpposite = false := by
 theorem orientCmp_eq {α : Type} (cmp : α → α → Ordering) (a b : α) : (orientCmp cmp).val a b = cmp a b := by
   simp [orientCmp, orientKeyOrder, keyOrderOpposite_eq]
 
+/-- Orienting an order in either orientation of the build, its value unread: a law that must hold in the
+opposite-key-order build as well, such as a key range's bounds (DC21), cases on `keyOrderOpposite` through this. -/
+theorem orientKeyOrder_eq (order : Ordering) : orientKeyOrder order = bif keyOrderOpposite then order.swap else order := by
+  unfold orientKeyOrder
+  rfl
+
+/-- An oriented order is the order, oriented. -/
+theorem orientCmp_val {α : Type} (cmp : α → α → Ordering) (a b : α) : (orientCmp cmp).val a b = orientKeyOrder (cmp a b) := by
+  unfold orientCmp
+  rfl
+
 end Kernel.Laws.State

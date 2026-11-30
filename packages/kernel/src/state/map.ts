@@ -132,6 +132,30 @@ export function orderedMaxKey<K, V>(map: OrderedMap<K, V>): K | undefined {
   return at?.key;
 }
 
+/** Lean's `TreeMap.getKeyGT?`: the least key above `key`, `undefined` when there is none. */
+export function orderedKeyAbove<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K, right: K) => number): K | undefined {
+  let best: K | undefined;
+  for (let at = map; at !== null;) {
+    if (cmp(key, at.key) < 0) {
+      best = at.key;
+      at = at.left;
+    } else at = at.right;
+  }
+  return best;
+}
+
+/** Lean's `TreeMap.getKeyLT?`: the greatest key below `key`, `undefined` when there is none. */
+export function orderedKeyBelow<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K, right: K) => number): K | undefined {
+  let best: K | undefined;
+  for (let at = map; at !== null;) {
+    if (cmp(key, at.key) > 0) {
+      best = at.key;
+      at = at.right;
+    } else at = at.left;
+  }
+  return best;
+}
+
 /** Lean's `TreeMap.any`: whether some entry satisfies `test`, whatever the order. */
 export function orderedAny<K, V>(map: OrderedMap<K, V>, test: (key: K, value: V) => boolean): boolean {
   return map !== null && (test(map.key, map.value) || orderedAny(map.left, test) || orderedAny(map.right, test));

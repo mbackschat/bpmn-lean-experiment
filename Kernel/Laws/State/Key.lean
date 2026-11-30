@@ -188,6 +188,13 @@ theorem compare_eq (a b : ScopeOccurrenceId) : compare a b = compare a.segments.
   rw [ScopeOccurrenceId.outerOrder.property]
   simp only [orientCmp_eq, compareOn]
 
+/-- `compare_eq` in either orientation of the build: the segments read outermost first, oriented. -/
+theorem compare_oriented (a b : ScopeOccurrenceId) :
+    compare a b = orientKeyOrder (compare a.segments.reverse b.segments.reverse) := by
+  show (orientCmp ScopeOccurrenceId.outerOrder.val).val a b = _
+  rw [orientCmp_val, ScopeOccurrenceId.outerOrder.property]
+  rfl
+
 /-- An ancestor comes before its descendants. -/
 theorem compare_child (parent : ScopeOccurrenceId) (element : ElementId) (ordinal : Issue) :
     compare parent (parent.child element ordinal) = .lt := by
