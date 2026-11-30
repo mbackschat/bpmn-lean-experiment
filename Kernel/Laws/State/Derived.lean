@@ -56,7 +56,7 @@ theorem allQueuedTokens_clearInside (s : State) (scope : ScopeOccurrenceId) (kee
     (allQueuedTokens (s.clearInside le scope keep)).Sublist (allQueuedTokens s) := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made]
-  simp only [allQueuedTokens, foldl_erase_eq_filter, Std.ExtTreeMap.toList_filter]
+  simp only [allQueuedTokens, Range.foldl_erase_eq_filter, Std.ExtTreeMap.toList_filter]
   exact ((List.filter_sublist).map _).append List.filter_sublist
 
 /-- Clearing drops scope occurrences and takes no position, whatever it clears. -/

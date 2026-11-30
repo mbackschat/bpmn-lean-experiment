@@ -314,4 +314,37 @@ theorem eraseRange_eq_filter (m : ExtTreeMap κ ν compare) {anchor : κ} {insid
   · simp [ix]
   · cases m[x]? <;> simp [ix, Option.filter]
 
+/-! ## Removal of listed keys -/
+
+section Listed
+
+variable [DecidableEq κ]
+
+/-- Erasing the keys of a list one by one removes exactly the listed keys. -/
+theorem foldl_erase_getElem? : ∀ (l : List κ) (m : ExtTreeMap κ ν compare) (x : κ),
+    (l.foldl (·.erase ·) m)[x]? = if x ∈ l then none else m[x]?
+  | [], _, _ => by simp
+  | key :: rest, m, x => by
+    simp only [List.foldl_cons, foldl_erase_getElem? rest, ExtTreeMap.getElem?_erase, List.mem_cons]
+    by_cases same : x = key
+    · subst same; simp
+    · have apart : ¬ compare key x = .eq := fun h => same (LawfulEqCmp.eq_of_compare h).symm
+      by_cases inside : x ∈ rest <;> simp [apart, same, inside]
+
+/-- **`foldl_erase_eq_filter`**: erasing the keys of a list one by one is the filter by the list. -/
+theorem foldl_erase_eq_filter (l : List κ) (m : ExtTreeMap κ ν compare) :
+    l.foldl (·.erase ·) m = m.filter fun key _ => !l.contains key := by
+  refine ExtTreeMap.ext_getElem? fun x => ?_
+  rw [foldl_erase_getElem?, ExtTreeMap.getElem?_filter']
+  by_cases inside : x ∈ l <;> cases m[x]? <;> simp [inside, Option.filter_some]
+
+/-- Erasing the key of each element of a list is the filter by the elements' keys. -/
+theorem foldl_erase_map_eq_filter {α : Type} (f : α → κ) (l : List α) (m : ExtTreeMap κ ν compare) :
+    l.foldl (fun m a => m.erase (f a)) m = m.filter fun key _ => !l.any (f · == key) := by
+  have mapped : l.foldl (fun m a => m.erase (f a)) m = (l.map f).foldl (·.erase ·) m := by rw [List.foldl_map]
+  rw [mapped, foldl_erase_eq_filter]
+  simp only [List.contains_map, BEq.comm]
+
+end Listed
+
 end Kernel.Laws.State.Range

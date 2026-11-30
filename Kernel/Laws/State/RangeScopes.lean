@@ -11,7 +11,7 @@ of every scope-led family (KD1), in either orientation of that order (`Kernel.St
 `keyOrderOpposite` rather than reading its value (`range_convex`, `range_end`). Spike T66's characterization, ported to
 the oriented orders. Over it, the standing scope occurrences strictly below `P` are, under the keyed invariant, the
 keys strictly below `P` (`nested_contains`), which `Kernel.Laws.State.Removal` reads as one range removal anchored at
-`P`. Nothing executable imports this module.
+`P`; the ordinal counters of one parent are one range as well (`slot_interval`). Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -130,6 +130,19 @@ theorem item_convex (scope : ScopeOccurrenceId) (a b c : ItemKey) (ha : InRange 
     (hc : InRange scope c.occurrence.scope) (hab : compare a b ≠ .gt) (hbc : compare b c ≠ .gt) :
     InRange scope b.occurrence.scope :=
   occurrence_convex scope a.occurrence b.occurrence c.occurrence ha hc (then_ne_gt hab) (then_ne_gt hbc)
+
+/-- **The ordinal counters of one parent are one interval** with any slot of that parent, in either orientation: a
+slot's key leads with its parent's (`Ord ScopeSlot`), so a slot between two of the parent's has its parent too. -/
+theorem slot_interval (parent : ScopeOccurrenceId) (element : ElementId) :
+    Range.Interval (⟨parent, element⟩ : ScopeSlot) (·.parent == parent) := by
+  intro a b c ha hc hab hbc
+  have pa : a.parent = parent := by rcases ha with rfl | named <;> simp_all
+  have pc : c.parent = parent := by rcases hc with rfl | named <;> simp_all
+  have hab : compare a.parent b.parent ≠ .gt := then_ne_gt hab
+  have hbc : compare b.parent c.parent ≠ .gt := then_ne_gt hbc
+  rw [pa] at hab
+  rw [pc] at hbc
+  exact .inr (by simp [← eq_of_le_le hab hbc])
 
 /-! ## The scope occurrences a clearing removes -/
 

@@ -15,6 +15,12 @@ namespace Kernel
 
 namespace State
 
+/-- Erase the ordinal counters of the scope occurrence `parent`: one key range, since a slot's key leads with its
+parent's (`Ord ScopeSlot`), anchored at the parent with the empty element. -/
+def eraseCounters (counters : TreeMap ScopeSlot Nat compare) (parent : ScopeOccurrenceId) :
+    TreeMap ScopeSlot Nat compare :=
+  eraseRange counters ⟨parent, ⟨""⟩⟩ (·.parent == parent)
+
 /-- The journal facts of removing the begun `occurrences`, cancelled. -/
 private def recordCancelled (state : State) (occurrences : List Occurrence) : State :=
   let begun := occurrences.filter (·.begun)
@@ -40,7 +46,8 @@ def disarm (state : State) (host : OccurrenceId) : State :=
 /-- Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
 ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
 names; its queued tokens are read off the token index (`tokensTake`), never by a pass over the queue, and its nested
-scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21). Each begun
+scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21), their variable sets, ordinal
+counters and the removed occurrences' item counters by key, never by a pass over the map. Each begun
 occurrence is journalled cancelled, deepest scope first, each level by the order positions of its
 scope occurrences under `le` (`subtree`), then by the order positions of its occurrences under `le`, which follow their
 issue ([publication](../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md)), never their key
@@ -66,13 +73,13 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       queuedTokens := taken.2.1.foldl (·.erase ·) journalled.queuedTokens
       tokensIn := taken.1
       openItems := journalled.openItems.filter fun _ item => !inside.contains item.scope || keep.contains item.id.occurrence
-      itemOrdinals := journalled.itemOrdinals.filter fun id _ => !removed.any (·.id == id)
+      itemOrdinals := removed.foldl (fun ordinals occurrence => ordinals.erase occurrence.id) journalled.itemOrdinals
       occurrenceMap := journalled.occurrenceMap.filter fun _ occurrence =>
         !inside.contains occurrence.scope || keep.contains occurrence.id
       scopeMap := eraseRange journalled.scopeMap scope fun key => below scope.segments key.segments
-      scopeOrdinals := journalled.scopeOrdinals.filter fun slot _ => !nested.contains slot.parent
-      occurrenceOrdinals := journalled.occurrenceOrdinals.filter fun slot _ => !nested.contains slot.parent
-      variables := journalled.variables.filter fun scope _ => !nested.contains scope
+      scopeOrdinals := nested.foldl eraseCounters journalled.scopeOrdinals
+      occurrenceOrdinals := nested.foldl eraseCounters journalled.occurrenceOrdinals
+      variables := nested.foldl (·.erase ·) journalled.variables
       slots := journalled.slots.clear inside nested
       busyCount := busyUnmark journalled.busyCount gone
       idled := idleReport journalled.idled journalled.issuing gone }

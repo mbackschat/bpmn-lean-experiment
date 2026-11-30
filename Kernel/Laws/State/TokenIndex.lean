@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.State.Issue
+public import Kernel.Laws.State.Range
 public import Kernel.State
 
 /-! # Laws of the kernel state: the token index's upkeep
@@ -22,23 +23,6 @@ open Kernel
 busy, stated over the two fields so a writer of neither keeps it by definition (`Narrows.tokensIn`). -/
 def TokensIndexedBy (index : TokenIndex) (queued : TreeMap UnitKey Token compare) : Prop :=
   ∀ scope unit, unit ∈ index.getD scope ∅ ↔ ∃ token, queued[unit]? = some token ∧ token.busyScope = scope
-
-theorem foldl_erase_getElem? {α : Type} : ∀ (l : List UnitKey) (queued : TreeMap UnitKey α compare) (unit : UnitKey),
-    (l.foldl (·.erase ·) queued)[unit]? = if unit ∈ l then none else queued[unit]?
-  | [], _, _ => by simp
-  | key :: rest, queued, unit => by
-    simp only [List.foldl_cons, foldl_erase_getElem? rest, Std.ExtTreeMap.getElem?_erase, List.mem_cons]
-    by_cases same : unit = key
-    · subst same; simp
-    · have apart : ¬ compare key unit = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h).symm
-      by_cases inside : unit ∈ rest <;> simp [apart, same, inside]
-
-/-- Erasing the keys of a list is the filter of the map by the keys it leaves. -/
-theorem foldl_erase_eq_filter {α : Type} (l : List UnitKey) (queued : TreeMap UnitKey α compare) :
-    l.foldl (·.erase ·) queued = queued.filter fun key _ => !l.contains key := by
-  refine Std.ExtTreeMap.ext_getElem? fun unit => ?_
-  rw [foldl_erase_getElem?, Std.ExtTreeMap.getElem?_filter']
-  by_cases inside : unit ∈ l <;> cases queued[unit]? <;> simp [inside, Option.filter_some]
 
 theorem scope_eq_of_compare {x y : ScopeOccurrenceId} (h : compare x y = .eq) : x = y := Std.LawfulEqCmp.eq_of_compare h
 
@@ -258,7 +242,7 @@ theorem TokensIndexedBy.erase_taken {index : TokenIndex} {queued : TreeMap UnitK
     (indexed : TokensIndexedBy index queued) (scopes : List ScopeOccurrenceId) :
     (tokensTake index scopes).2.1.foldl (·.erase ·) queued = queued.filter fun _ token => !scopes.contains token.busyScope := by
   refine Std.ExtTreeMap.ext_getElem? fun unit => ?_
-  rw [foldl_erase_getElem?, Std.ExtTreeMap.getElem?_filter']
+  rw [Range.foldl_erase_getElem?, Std.ExtTreeMap.getElem?_filter']
   cases found : queued[unit]? with
   | none => simp
   | some token =>

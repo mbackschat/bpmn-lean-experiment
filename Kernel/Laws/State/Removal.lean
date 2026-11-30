@@ -124,6 +124,25 @@ theorem instanceOf_kept {s t : State} (formed : WellFormed program s) (keyed : S
     instanceOf_eq keyed parentless (reading.transport (fun entry inside => above entry (reading.mem entry inside)
       (within entry inside)) same) distinct]
 
+/-- **The counters of a parent cut as one key range** (`State.eraseCounters`) are the filter by parent they replace,
+whatever the map: the slots of one parent are an interval of the key order (`RangeScopes.slot_interval`). -/
+theorem eraseCounters_eq (counters : TreeMap ScopeSlot Nat compare) (parent : ScopeOccurrenceId) :
+    State.eraseCounters counters parent = counters.filter fun slot _ => slot.parent != parent := by
+  rw [State.eraseCounters, Range.eraseRange_eq_filter _ (RangeScopes.slot_interval parent _)]
+  rfl
+
+/-- Cutting the counters of each parent of a list is the filter by the list. -/
+theorem foldl_eraseCounters (parents : List ScopeOccurrenceId) (counters : TreeMap ScopeSlot Nat compare) :
+    parents.foldl State.eraseCounters counters = counters.filter fun slot _ => !parents.contains slot.parent := by
+  induction parents generalizing counters with
+  | nil => exact (Keyed.filter_eq_self fun _ _ _ => rfl).symm
+  | cons parent rest ih =>
+    rw [List.foldl_cons, ih, eraseCounters_eq]
+    refine Std.ExtTreeMap.ext_getElem? fun slot => ?_
+    simp only [Std.ExtTreeMap.getElem?_filter']
+    cases counters[slot]? <;> by_cases named : slot.parent = parent <;> by_cases later : slot.parent ∈ rest <;>
+      simp [Option.filter, named, later]
+
 /-- `State.clearInside` drops what lies inside the scope occurrence (`State.subtree`), its own record kept, and journals
 the cancellations in `draft`: the one equation of the clearing the laws above this module read. -/
 theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) : ∃ draft, s.clearInside le scope keep =
@@ -172,7 +191,8 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
           s.slots.keptAlive.filter (s.subtree le scope).contains) } :=
   ⟨_, by
     simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq,
-      Range.eraseRange_eq_filter _ (RangeScopes.below_interval scope)]
+      Range.eraseRange_eq_filter _ (RangeScopes.below_interval scope), foldl_eraseCounters, Range.foldl_erase_eq_filter,
+      Range.foldl_erase_map_eq_filter]
     rfl⟩
 
 /-- The scope occurrences a clearing keeps, by key: those whose keys lie outside the key range strictly below the cleared
@@ -217,7 +237,7 @@ theorem clearInside_grows {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : 
     exact List.mem_map.mpr ⟨entry, ((clearInside_mem_scopes keyed scope keep entry).mp inside).1, rfl⟩
   obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp standing
   have kept := ((clearInside_mem_scopes keyed scope keep entry).mp inside).2
-  simp only [State.clearInside, State.recordCancelled]
+  simp only [State.clearInside, State.recordCancelled, foldl_eraseCounters]
   exact getD_filter_keep fun _ => kept
 
 /-- Clearing keeps the occurrence counters of the scope occurrences that stay. -/
@@ -227,7 +247,7 @@ theorem clearInside_counters {s : State} (keyed : ScopesKeyed s.scopeMap) (scope
   intro x standing element
   obtain ⟨entry, inside, rfl⟩ := List.mem_map.mp standing
   have kept := ((clearInside_mem_scopes keyed scope keep entry).mp inside).2
-  simp only [occurrenceCount, State.clearInside, State.recordCancelled]
+  simp only [occurrenceCount, State.clearInside, State.recordCancelled, foldl_eraseCounters]
   exact getD_filter_keep fun _ => kept
 
 /-- `State.clearInside` drops the tokens inside the scope occurrence from both token queues and keeps the signals. -/
@@ -236,7 +256,7 @@ theorem clearInside_queues (s : State) (scope : ScopeOccurrenceId) (keep : List 
   ⟨by simp [State.clearInside, State.recordCancelled], by simp [State.clearInside, State.recordCancelled],
     fun _ _ found => by simpa [State.clearInside, State.recordCancelled] using found,
     fun _ _ found => by
-      simp only [State.clearInside, State.recordCancelled, foldl_erase_getElem?] at found
+      simp only [State.clearInside, State.recordCancelled, Range.foldl_erase_getElem?] at found
       split at found
       · cases found
       · exact found⟩
@@ -253,7 +273,8 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
   have ordinals : ∀ occurrence ∈ (s.clearInside le scope keep).occurrences,
       (s.clearInside le scope keep).itemOrdinals.getD occurrence.id 0 = s.itemOrdinals.getD occurrence.id 0 := by
     intro occurrence member
-    simp only [State.clearInside, State.recordCancelled, occurrences_eq, occurrenceList_filter_val] at member ⊢
+    simp only [State.clearInside, State.recordCancelled, occurrences_eq, occurrenceList_filter_val,
+      Range.foldl_erase_map_eq_filter] at member ⊢
     obtain ⟨old, stays⟩ := List.mem_filter.mp member
     refine getD_filter_keep fun _ => ?_
     simp only [Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_false, beq_iff_eq]
@@ -269,8 +290,8 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
   refine {
       scopes := scopes, occurrences := fun occurrence => ?_, items := fun item => ?_, tokens := fun token => ?_,
       variables := fun x entries => by
-        simp [State.clearInside, State.recordCancelled, -Std.ExtTreeMap.getElem?_filter, Std.ExtTreeMap.getElem?_filter',
-          Option.filter_eq_some_iff, mem, StrictlyWithin], scopesSub := fewer,
+        simp [State.clearInside, State.recordCancelled, Range.foldl_erase_eq_filter, -Std.ExtTreeMap.getElem?_filter,
+          Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff, mem, StrictlyWithin], scopesSub := fewer,
       occurrencesSub := by simp only [State.clearInside, State.recordCancelled]; exact OccurrencesSub.filter _ _,
       occurrencesSublist := by
         simp only [State.clearInside, State.recordCancelled, occurrences_eq]; exact occurrenceList_filter_val_sublist _ _,
@@ -290,7 +311,8 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
           multiInstanceList_filter_map, record_scope],
       issued := rfl, issuing := rfl, issueNext := rfl }
   rotate_left 3
-  · simp only [allQueuedTokens, State.clearInside, State.recordCancelled, foldl_erase_eq_filter, Std.ExtTreeMap.toList_filter]
+  · simp only [allQueuedTokens, State.clearInside, State.recordCancelled, Range.foldl_erase_eq_filter,
+      Std.ExtTreeMap.toList_filter]
     exact (List.filter_sublist.map _).append List.filter_sublist
   · obtain ⟨entry, inside, named⟩ := List.mem_map.mp member
     obtain ⟨old, outside⟩ := (scopes entry).mp inside
@@ -650,7 +672,8 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
       rw [keyOf_eq, keyOf_eq]
       exact key_congr (instanceOf_congr (s := s) (t := State.withoutRecord s id) (by rw [withoutRecord_eq])
         (by rw [withoutRecord_eq]) _)
-    simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, keyOf]
+    simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, keyOf, foldl_eraseCounters,
+      Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter]
     simp only [withoutRecord_eq, occurrences_eq, occurrenceList_filter_val]
     simp only [occurrences_eq] at removed
     rw [removed]
@@ -730,9 +753,11 @@ theorem CountersFrom.same {start s t : State} (counted : CountersFrom start s) (
 /-- `State.clearInside` prunes counters only. -/
 theorem clearInside_countersFrom {start s : State} (counted : CountersFrom start s) (scope : ScopeOccurrenceId)
     (keep : List OccurrenceId) : CountersFrom start (s.clearInside le scope keep) :=
-  counted.lower (fun _ => by simp only [State.clearInside, State.recordCancelled]; exact getD_filter_le _ _ _)
-    (fun _ => by simp only [State.clearInside, State.recordCancelled]; exact getD_filter_le _ _ _)
-    fun _ => by simp only [State.clearInside, State.recordCancelled]; exact getD_filter_le _ _ _
+  counted.lower
+    (fun _ => by simp only [State.clearInside, State.recordCancelled, foldl_eraseCounters]; exact getD_filter_le _ _ _)
+    (fun _ => by simp only [State.clearInside, State.recordCancelled, foldl_eraseCounters]; exact getD_filter_le _ _ _)
+    fun _ => by
+      simp only [State.clearInside, State.recordCancelled, Range.foldl_erase_map_eq_filter]; exact getD_filter_le _ _ _
 
 /-- `State.leaveScope` prunes counters only. -/
 theorem leaveScope_countersFrom {start s : State} (counted : CountersFrom start s) (scope : ScopeOccurrenceId) :
