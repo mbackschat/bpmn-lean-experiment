@@ -188,9 +188,10 @@ function complete(
       const retained = hooks.completed(ctx, occurrence, state);
       if (!retained.ok) return retained;
       const removed = removeOccurrence(retained.value, ctxPositionLe(ctx, retained.value), id);
-      // An `asyncAfter` boundary lies before the continuation, though the completion's fact is journalled after it.
-      const continued = deferred(ctx.program, recordEnd(removed, key, Terminal.Completed),
-        continueAfter(hooks, ctx, occurrence, leave, writes, removed));
+      // An `asyncAfter` boundary lies before the continuation, though the completion's fact is journalled after it. Only a
+      // failure reads that state, so a continuation that goes on does not build it.
+      const after = continueAfter(hooks, ctx, occurrence, leave, writes, removed);
+      const continued = after.ok ? after : deferred(ctx.program, recordEnd(removed, key, Terminal.Completed), after);
       return continued.ok ? committed(recordEnd(continued.value, key, Terminal.Completed)) : continued;
     }
   }
