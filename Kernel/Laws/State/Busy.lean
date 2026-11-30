@@ -431,12 +431,13 @@ theorem withdrawInside_busy {s : State} (counted : BusyCounted s) (scope : Scope
   omega
 
 /-- Removing the record `id` moves the index by its busy entries. -/
-theorem withoutRecord_busy {s : State} (counted : BusyCounted s) (id : OccurrenceId) : BusyCounted (s.withoutRecord id) := by
+theorem withoutRecord_busy {s : State} (counted : BusyCounted s) (keyed : OccurrencesKeyed s.occurrenceMap) (id : OccurrenceId) :
+    BusyCounted (s.withoutRecord id) := by
   refine counted.shift [] ((s.occurrences.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
     (by rw [withoutRecord_eq]; rfl) fun x => ?_
   have kept := values_filter_val s.occurrenceMap fun occurrence => occurrence.id != id
   have occurrences := count_flatMap_filter s.occurrences (fun (other : Occurrence) => other.id == id) Occurrence.busy x
-  rw [busyScopes_count, busyScopes_count, withoutRecord_eq]
+  rw [busyScopes_count, busyScopes_count, withoutRecord_eq_filter keyed]
   simp only [allQueuedTokens, scopes_eq, keptAlive_eq, occurrenceList_toList, values, List.map_append,
     List.count_append, List.count_nil] at *
   rw [kept]
@@ -482,8 +483,8 @@ theorem beginOccurrence_busy {s : State} (counted : BusyCounted s) (keyed : Occu
   have based' : BusyCounted base ∧ OccurrencesKeyed base.occurrenceMap := by
     rcases based with rfl | ⟨id, rfl⟩
     · exact ⟨counted, keyed⟩
-    · rw [← withoutRecord_eq]
-      exact ⟨withoutRecord_busy counted id, by rw [withoutRecord_eq]; exact occurrencesKeyed_filter keyed _⟩
+    · rw [← withoutRecord_eq_filter keyed]
+      exact ⟨withoutRecord_busy counted keyed id, by rw [withoutRecord_eq]; exact Keyed.keyedOn_erase keyed _⟩
   rw [made]
   exact (putOccurrence_busy based'.1 based'.2 _).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)
 
@@ -605,9 +606,9 @@ theorem leaveAll_busy : ∀ (scopes : List ScopeOccurrence) (t : State), BusyCou
 /-- Removing an occurrence moves the index by its record's busy entries, then by what leaving its scope occurrences
 does. -/
 theorem removeOccurrence_busy {s : State} (counted : BusyCounted s) (indexed : TokensIndexed s) (keyed : ScopesKeyed s.scopeMap)
-    (id : OccurrenceId) : BusyCounted (s.removeOccurrence le id) := by
+    (occurrencesKeyed : OccurrencesKeyed s.occurrenceMap) (id : OccurrenceId) : BusyCounted (s.removeOccurrence le id) := by
   rw [removeOccurrence_eq]
-  exact leaveAll_busy _ _ (withoutRecord_busy counted id) (by rw [withoutRecord_eq]; exact indexed)
+  exact leaveAll_busy _ _ (withoutRecord_busy counted occurrencesKeyed id) (by rw [withoutRecord_eq]; exact indexed)
     (by rw [withoutRecord_scopeMap]; exact keyed)
 
 end Clearing

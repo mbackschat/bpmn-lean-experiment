@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Proofs.Compensation.Formed
+public import Kernel.Laws.State.RemovalIssuer
 
 /-! # Proofs: what the states inside a compensation hook keep
 

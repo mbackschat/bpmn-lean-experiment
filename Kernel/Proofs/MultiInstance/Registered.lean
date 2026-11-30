@@ -429,9 +429,9 @@ theorem numbering_occursAlongside {below : Issue → Issue → Prop} (program : 
 
 /-- Dropping a record that owns no scope occurrence keeps the numbering beside the slot invariant. -/
 theorem numbering_withoutRecord {below : Issue → Issue → Prop} {program : Program} (t : State) (id : OccurrenceId)
-    (unowned : ∀ entry ∈ t.scopes, entry.occurrence ≠ some id) (kept : Numbering below program t) :
-    Numbering below program (State.withoutRecord t id) :=
-  ⟨withoutRecord_carries unowned kept.1, fun apart => (kept.2 apart).withoutRecord id⟩
+    (keyed : Laws.State.OccurrencesKeyed t.occurrenceMap) (unowned : ∀ entry ∈ t.scopes, entry.occurrence ≠ some id)
+    (kept : Numbering below program t) : Numbering below program (State.withoutRecord t id) :=
+  ⟨withoutRecord_carries keyed unowned kept.1, fun apart => (kept.2 apart).withoutRecord id⟩
 
 /-- A queued begin that begins no instance names no reservation of a body's element in one of its instances' scope
 occurrences, as the numbering of the queue it left holds. -/
@@ -490,9 +490,9 @@ theorem framedNumbered_occursAlongside {below : Issue → Issue → Prop} (progr
 
 /-- Dropping a record that owns no scope occurrence keeps the numbering and the continuations. -/
 theorem framedNumbered_withoutRecord {below : Issue → Issue → Prop} {program : Program} (t : State) (id : OccurrenceId)
-    (unowned : ∀ entry ∈ t.scopes, entry.occurrence ≠ some id) (kept : FramedNumbered below program t) :
-    FramedNumbered below program (State.withoutRecord t id) :=
-  ⟨numbering_withoutRecord t id unowned kept.1, kept.2.withoutRecord id⟩
+    (keyed : Laws.State.OccurrencesKeyed t.occurrenceMap) (unowned : ∀ entry ∈ t.scopes, entry.occurrence ≠ some id)
+    (kept : FramedNumbered below program t) : FramedNumbered below program (State.withoutRecord t id) :=
+  ⟨numbering_withoutRecord t id keyed unowned kept.1, kept.2.withoutRecord id⟩
 
 /-- A change that moves nothing the numbering and the continuations read keeps them. -/
 theorem framedNumbered_unmoved {below : Issue → Issue → Prop} {program : Program} {s t : State} (kept : FramedNumbered below program s)

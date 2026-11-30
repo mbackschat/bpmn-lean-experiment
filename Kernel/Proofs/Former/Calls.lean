@@ -543,8 +543,9 @@ theorem CallsFormed.signal (kept : CallsFormed program s) (signal : Signal) : Ca
 /-- Dropping an occurrence record keeps the lane invariant. -/
 theorem CallsFormed.withoutRecord (kept : CallsFormed program s) (id : OccurrenceId) :
     CallsFormed program (State.withoutRecord s id) := by
-  rw [Laws.State.withoutRecord_eq]
-  exact kept.same rfl (fun _ member => (Laws.State.mem_occurrenceList_filter_val.mp member).1) rfl
+  have fewer := (Laws.State.withoutRecord_occurrences_sublist s id).subset
+  rw [Laws.State.withoutRecord_eq] at fewer ⊢
+  exact kept.same rfl (fun _ member => fewer member) rfl
 
 /-- A change that removes what lies within the scope occurrence it leaves keeps the lane invariant: an owner that stays
 lies outside it, and so does its scope occurrence, which keeps its process instance. -/
@@ -762,7 +763,7 @@ theorem callsFormed_stepAlongside (program : Program) : StepAlongside program (C
   begin _ request role sourceType formed stands admitted _ _ held :=
     held.begun formed request role sourceType stands.mem admitted.2.1
   cancel le _ _ formed held := (callsFormed_alongside program).toFrameAlongside.cancelOccurrence le
-    (fun _ id _ kept => kept.withoutRecord id) (fun _ _ _ kept => kept.same rfl (fun _ member => member) rfl) formed held
+    (fun _ id _ _ kept => kept.withoutRecord id) (fun _ _ _ kept => kept.same rfl (fun _ member => member) rfl) formed held
   runOrder _ _ _ formed held counted batches keys _ made :=
     { named := orderJournal_named formed counted batches keys held.named made
       roled := orderJournal_roled formed counted batches keys held.roled made
@@ -787,7 +788,7 @@ theorem callsFormed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForm
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
     ⟨⟨removed.1, (callsFormed_alongside program).toFrameAlongside.removeOccurrence le
-      (fun _ id _ kept => kept.withoutRecord id) holds.1 holds.2⟩, removed.2⟩
+      (fun _ id _ _ kept => kept.withoutRecord id) holds.1 holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds :=
     ⟨pipeline.recordEnd _ _ key terminal holds.1, by
       rw [Laws.State.recordEnd_eq]

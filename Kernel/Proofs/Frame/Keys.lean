@@ -96,13 +96,12 @@ theorem keyed_occurs : OccursAlongside program Keyed where
 /-- Dropping an occurrence's record keeps the occurrences keyed. -/
 theorem keyed_withoutRecord (t : State) (id : OccurrenceId) (held : Keyed t) :
     Keyed (State.withoutRecord t id) :=
-  held.sublist (by
-    simp only [Laws.State.withoutRecord_eq, Laws.State.occurrences_eq]; exact Laws.State.occurrenceList_filter_val_sublist _ _)
+  held.sublist (Laws.State.withoutRecord_occurrences_sublist t id)
 
 /-- Cancelling an occurrence withdraws its items, drops its record and journals its end. -/
 theorem keyed_cancel {s : State} (formed : WellFormed program s) (held : Keyed s) (id : OccurrenceId) :
     Keyed (s.cancelOccurrence le id) :=
-  (keyed_frame program).cancelOccurrence le (fun t id _ kept => keyed_withoutRecord t id kept)
+  (keyed_frame program).cancelOccurrence le (fun t id _ _ kept => keyed_withoutRecord t id kept)
     (fun _ _ _ kept => kept) formed held
 
 /-- `Step`'s own phases keep the occurrences keyed: every begin does (`keyed_begin`), and taking work off the queues,
@@ -137,7 +136,7 @@ theorem keyed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     exact started
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
-    ⟨⟨removed.1, (keyed_frame _).removeOccurrence le (fun t id _ kept => keyed_withoutRecord t id kept) holds.1 holds.2⟩,
+    ⟨⟨removed.1, (keyed_frame _).removeOccurrence le (fun t id _ _ kept => keyed_withoutRecord t id kept) holds.1 holds.2⟩,
       removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]

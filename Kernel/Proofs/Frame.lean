@@ -2,6 +2,7 @@ module
 
 public import Kernel.Proofs.Frame.Alongside
 public import Kernel.Proofs.Frame.Both
+public import Kernel.Laws.State.RemovalIssuer
 
 /-! # Proofs: `Step`'s phases beside `WellFormed`
 
@@ -308,7 +309,7 @@ open Kernel.Laws.State (QueuedFrom)
 variable {b} in
 theorem queuedFrom_cancel {s : State} (le : Issue → Issue → Bool) (formed : WellFormed program s) (held : QueuedFrom b s)
     (id : OccurrenceId) (side : FrameAlongside program (QueuedFrom b)) : QueuedFrom b (s.cancelOccurrence le id) :=
-  side.cancelOccurrence le (fun t id _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept)
+  side.cancelOccurrence le (fun t id _ _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept)
     (fun _ _ _ kept => kept) formed held
 
 theorem queuedFrom_frame : FrameAlongside program (QueuedFrom b) where
@@ -374,7 +375,7 @@ theorem queuedFrom_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForme
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
     ⟨⟨removed.1, (queuedFrom_frame b _).removeOccurrence le
-      (fun t id _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept) holds.1 holds.2⟩, removed.2⟩
+      (fun t id _ _ kept => by rw [Laws.State.withoutRecord_eq]; exact kept) holds.1 holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]
     exact holds.2⟩
@@ -522,7 +523,7 @@ theorem idleReported_body : BodyAlongside program (IdleReported b) :=
       have kept := beginOccurrence_idle s request role sourceType
       held.kept kept.1 kept.2.1 kept.2.2
     cancel := fun le s id formed held => (idleReported_frame b program).cancelOccurrence le
-      (fun t id _ kept => idleReported_withoutRecord id kept)
+      (fun t id _ _ kept => idleReported_withoutRecord id kept)
       (fun _ _ _ kept => kept.kept rfl rfl (.same rfl rfl)) formed held }
 
 /-- The completion pipeline keeps `WellFormed` and the idle scope occurrences of `b` beside it. -/
@@ -537,7 +538,7 @@ theorem idleReported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFor
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
     ⟨⟨removed.1, (idleReported_frame b _).removeOccurrence le
-      (fun t id _ kept => idleReported_withoutRecord id kept) holds.1 holds.2⟩, removed.2⟩
+      (fun t id _ _ kept => idleReported_withoutRecord id kept) holds.1 holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]
     exact holds.2.kept rfl rfl (.same rfl rfl)⟩

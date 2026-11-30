@@ -431,19 +431,32 @@ private theorem withoutRecord_instanceOf (u : State) (id : OccurrenceId) (x : Sc
 private theorem draft_key (r : State) (draft : Draft) (o : Occurrence) : key { r with draft } o = key r o :=
   Laws.State.key_congr (Laws.State.instanceOf_congr (s := r) (t := { r with draft }) rfl rfl _)
 
-/-- Removing a record without journalling it spares it. -/
-theorem withoutRecord_frame (u : State) (id : OccurrenceId) : EndsStep u (State.withoutRecord u id) (some id) := by
+/-- Removing a record keeps the occurrence counters, whatever the state. -/
+theorem withoutRecord_issued (u : State) (id : OccurrenceId) : Laws.State.OccurrenceGrows u (State.withoutRecord u id) := by
   rw [Laws.State.withoutRecord_eq]
+  exact .refl _
+
+/-- Removing a record keeps every other record it holds under its key, whatever the state. -/
+theorem withoutRecord_held (u : State) (id : OccurrenceId) : ∀ o' ∈ (State.withoutRecord u id).occurrences,
+    ∃ o ∈ u.occurrences, o'.id = o.id ∧ key (State.withoutRecord u id) o' = key u o ∧ (o.begun = true → o' = o) :=
+  fun o' inside => ⟨o', (Laws.State.withoutRecord_occurrences_sublist u id).subset inside, rfl,
+    Laws.State.key_congr (withoutRecord_instanceOf u id _), fun _ => rfl⟩
+
+/-- Removing a record without journalling it spares it; that it ends nothing else reads the occurrences' keyed
+invariant, since the record goes by key. -/
+theorem withoutRecord_frame {u : State} (keyed : Laws.State.OccurrencesKeyed u.occurrenceMap) (id : OccurrenceId) :
+    EndsStep u (State.withoutRecord u id) (some id) := by
+  have held := withoutRecord_held u id
+  rw [Laws.State.withoutRecord_eq] at held ⊢
   exact {
   instanceId := rfl
   issued := .refl _
   grow := countsGrow_same rfl
   table := .refl _
-  held := fun o' inside => .inl ⟨o', (Laws.State.mem_occurrenceList_filter_val.mp inside).1, rfl,
-    Laws.State.key_congr (by rw [← Laws.State.withoutRecord_eq]; exact withoutRecord_instanceOf u id _), fun _ => rfl⟩
+  held := fun o' inside => .inl (held o' inside)
   ends := ⟨[], by simp [endKeys], .nil, by simp, fun o member _ absent other =>
-    absurd (List.mem_map.mpr ⟨o, Laws.State.mem_occurrenceList_filter_val.mpr
-      ⟨member, by simpa using fun same => other (by rw [same])⟩, rfl⟩)
+    absurd (List.mem_map.mpr ⟨o, (Laws.State.mem_occurrenceList_erase keyed).mpr
+      ⟨member, fun same => other (by rw [same])⟩, rfl⟩)
       absent⟩ }
 
 /-- Leaving the scope occurrences of `owned`. -/
@@ -487,7 +500,7 @@ private theorem leaveOwned_frame {record : Occurrence} :
     obtain ⟨within, recorded, fewer, rest⟩ := rest
     obtain ⟨stands, instances⟩ := rest
     simp only [leaveAll, List.foldl_cons] at commutes frame within recorded fewer stands instances ⊢
-    rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart]
+    rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.distinct.occurrencesKeyed]
     exact ⟨commutes, (leaveScope_frame formed present).trans formed left.occurrencesSublist.subset frame
       (fun _ none => by cases none), fun o inside => left.occurrencesSublist.subset (within o inside), recorded,
       List.Subset.trans fewer left.scopesSubset, stands, fun x inside => (instances x inside).trans (left.instances x
@@ -512,14 +525,17 @@ theorem removeOccurrence_frame (formed : WellFormed program s) {record : Occurre
   obtain ⟨stands, instances⟩ := rest
   simp only [leaveAll] at commutes frame within recorded stands instances
   rw [Laws.State.removeOccurrence_eq, commutes]
-  refine ⟨frame.trans formed within (withoutRecord_frame _ _) fun _ same => ?_, fun named => ?_,
+  have keyed := Laws.State.leaveAll_occurrencesKeyed (le := le)
+    ((s.scopes.filter (·.occurrence == some record.id)).mergeSort fun a b => le a.position b.position) s
+    formed.distinct.occurrencesKeyed
+  refine ⟨frame.trans formed within (withoutRecord_frame keyed _) fun _ same => ?_, fun named => ?_,
     by simpa only [Laws.State.scopeIds, Laws.State.withoutRecord_scopes] using stands,
     fun x inside => (withoutRecord_instanceOf _ record.id x).trans
       (instances x (by simpa only [Laws.State.scopeIds, Laws.State.withoutRecord_scopes] using inside))⟩
   · obtain rfl := Option.some.inj same
     exact List.mem_map.mpr ⟨record, recorded, rfl⟩
   · obtain ⟨o, inside, same⟩ := List.mem_map.mp named
-    simp [Laws.State.withoutRecord_eq, Laws.State.occurrences_eq, Laws.State.mem_occurrenceList_filter_val, same] at inside
+    simp [Laws.State.withoutRecord_eq, Laws.State.occurrences_eq, Laws.State.mem_occurrenceList_erase keyed, same] at inside
 
 /-- Removing the record `id` of a well-formed state that holds none removes nothing. -/
 private theorem removeOccurrence_absent (formed : WellFormed program s) {id : OccurrenceId} (absent : id ∉ occurrenceIds s) :
@@ -617,11 +633,11 @@ theorem cancelOccurrence_frame (formed : WellFormed program s) (id : OccurrenceI
         obtain ⟨frame, gone, stands, instances⟩ := removeOccurrence_frame uFormed inside
         exact ⟨frame, gone, fun _ => ⟨inside, Laws.State.key_congr (instances _ stands)⟩⟩
       · rw [removeOccurrence_absent uFormed held]
-        refine ⟨withoutRecord_frame _ _, fun named => held ?_, fun flag => absurd (List.mem_map.mpr ⟨_, stays flag, rfl⟩)
+        refine ⟨withoutRecord_frame uFormed.distinct.occurrencesKeyed _, fun named => held ?_,
+          fun flag => absurd (List.mem_map.mpr ⟨_, stays flag, rfl⟩)
           held⟩
         obtain ⟨o, inside, same⟩ := List.mem_map.mp named
-        rw [Laws.State.withoutRecord_eq] at inside
-        exact List.mem_map.mpr ⟨o, (Laws.State.mem_occurrenceList_filter_val.mp inside).1, same⟩
+        exact List.mem_map.mpr ⟨o, (Laws.State.withoutRecord_occurrences_sublist _ _).subset inside, same⟩
     obtain ⟨frame, gone, begun⟩ := removal
     rw [shape] at ended ⊢
     exact pruned.trans formed within (EndsStep.close frame gone only begun cancelled ended) fun _ none => by

@@ -108,9 +108,10 @@ theorem Continued.reserve {program : Program} (formed : WellFormed program s) (k
 
 /-- Dropping a record keeps `Continued`. -/
 theorem Continued.withoutRecord (kept : Continued t) (id : OccurrenceId) : Continued (State.withoutRecord t id) := by
-  have issued := (Laws.Step.withoutRecord_frame t id).issued
-  rw [Laws.State.withoutRecord_eq] at issued ⊢
-  exact kept.shrink issued (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1)
+  have issued := Laws.Step.withoutRecord_issued t id
+  have fewer := (Laws.State.withoutRecord_occurrences_sublist t id).subset
+  rw [Laws.State.withoutRecord_eq] at issued fewer ⊢
+  exact kept.shrink issued (fun _ inside => fewer inside)
     (fun _ held => held) fun _ held => held
 
 /-- A begin taken off a queue that kept `Continued` continues into an issued body, if into one. -/
@@ -315,7 +316,7 @@ theorem continued_stepAlongside (program : Program) : StepAlongside program Cont
       rcases origin with ⟨flows, _, _⟩ | ⟨queue, held, dequeued⟩
       · exact (Laws.Step.flow_ne_multiInstance body (flows.symm.trans on)).elim
       · exact dequeued_issued held.2 dequeued on
-  cancel le s id formed kept := (continued_stores program).cancelOccurrence le (fun _ id _ kept => kept.withoutRecord id)
+  cancel le s id formed kept := (continued_stores program).cancelOccurrence le (fun _ id _ _ kept => kept.withoutRecord id)
     (fun _ _ _ kept => kept.same (fun _ issued => issued) rfl rfl rfl) (id := id) formed kept
 
 /-- The completion pipeline's own phases keep `Continued` where they keep `WellFormed`: starting a reservation begins it
@@ -339,7 +340,7 @@ theorem continued_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed
       exact holds.2
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
-    ⟨⟨removed.1, (continued_stores program).removeOccurrence le (fun _ id _ kept => kept.withoutRecord id) holds.1 holds.2⟩,
+    ⟨⟨removed.1, (continued_stores program).removeOccurrence le (fun _ id _ _ kept => kept.withoutRecord id) holds.1 holds.2⟩,
       removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]

@@ -105,10 +105,10 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
           retained := cleared.slots.compensation.retained.filter (·.scope != scope) }
         instances := cleared.slots.instances.filter (·.root != scope) } }
 
-/-- Remove the occurrence record `id` and its item counter, what `removeOccurrence` removes first. -/
+/-- Remove the occurrence record `id` and its item counter, each by key, what `removeOccurrence` removes first. -/
 def withoutRecord (state : State) (id : OccurrenceId) : State :=
   { state with
-    occurrenceMap := state.occurrenceMap.filter fun _ occurrence => occurrence.id != id
+    occurrenceMap := state.occurrenceMap.erase id
     itemOrdinals := state.itemOrdinals.erase id
     busyCount := busyUnmark state.busyCount
       ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)

@@ -225,8 +225,9 @@ theorem BeginsKept.runs {program : Program} {s : State} (runs : MultiInstanceMap
 /-- Dropping an occurrence's record keeps `BeginsKept`. -/
 theorem BeginsKept.withoutRecord {program : Program} {s : State} (id : OccurrenceId) (held : BeginsKept program T log unit s) :
     BeginsKept program T log unit (State.withoutRecord s id) := by
-  rw [Laws.State.withoutRecord_eq]
-  exact held.frame (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1) (fun _ named => named) rfl rfl rfl
+  have fewer := (Laws.State.withoutRecord_occurrences_sublist s id).subset
+  rw [Laws.State.withoutRecord_eq] at fewer ⊢
+  exact held.frame (fun _ inside => fewer inside) (fun _ named => named) rfl rfl rfl
 
 /-- Replacing the draft by one with the same start facts keeps `BeginsKept`. -/
 theorem BeginsKept.draft {program : Program} {s : State} (draft : Draft) (started : draft.started = s.draft.started)
@@ -524,7 +525,7 @@ theorem beginsKept_bodyAlongside (program : Program) (T : TreeMap UnitKey Transi
   untoken _ unit _ _ held := held.untoken unit
   begin _ _ role sourceType formed _ admitted _ _ held := held.begin formed admitted role sourceType
   cancel le _ _ formed held := (beginsKept_alongside program T log unit).toFrameAlongside.cancelOccurrence le
-    (fun _ id _ kept => kept.withoutRecord id) (fun _ _ _ kept => kept.draft _ rfl) formed held
+    (fun _ id _ _ kept => kept.withoutRecord id) (fun _ _ _ kept => kept.draft _ rfl) formed held
 
 /-- The completion pipeline's own phases keep `BeginsKept` where they keep `WellFormed`. -/
 theorem beginsKept_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) (T : TreeMap UnitKey Transition compare)
@@ -535,7 +536,7 @@ theorem beginsKept_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForme
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
     ⟨⟨removed.1, (beginsKept_alongside program T log unit).toFrameAlongside.removeOccurrence le
-      (fun _ id _ kept => kept.withoutRecord id) holds.1 holds.2⟩, removed.2⟩
+      (fun _ id _ _ kept => kept.withoutRecord id) holds.1 holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, holds.2.recordEnd key terminal⟩
 
 end Kernel.Proofs.MultiInstance

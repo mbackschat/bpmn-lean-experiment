@@ -710,8 +710,9 @@ theorem PlacedLane.takeCompletion (lane : PlacedLane program s) : PlacedLane pro
 /-- Dropping an occurrence's record keeps the lane. -/
 theorem PlacedLane.withoutRecord (lane : PlacedLane program s) (id : OccurrenceId) :
     PlacedLane program (State.withoutRecord s id) := by
-  rw [Laws.State.withoutRecord_eq]
-  exact lane.queue rfl rfl rfl (.refl _) (fun _ member => (Laws.State.mem_occurrenceList_filter_val.mp member).1) rfl rfl listKept
+  have fewer := (Laws.State.withoutRecord_occurrences_sublist s id).subset
+  rw [Laws.State.withoutRecord_eq] at fewer ⊢
+  exact lane.queue rfl rfl rfl (.refl _) (fun _ member => fewer member) rfl rfl listKept
 
 end Carry
 

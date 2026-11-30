@@ -11,7 +11,8 @@ The lemmas about `Kernel.State.Removal`'s operations, the one module that sees t
 withdrawing and cancelling do to the fields the invariant reads (`clearInside_cleared`, `clearInside_ends`), their
 equations (`clearInside_eq`, `leaveScope_eq`, `removeOccurrence_eq`, `withdrawOccurrence_eq`), and the cancelled
 facts they journal (`removal_cancels_with_ends`). `Kernel.State`'s own operations are read through
-`Kernel.Laws.State`'s equations. Nothing executable imports this module.
+`Kernel.Laws.State`'s equations; what the removals keep of the issuer is `Kernel.Laws.State.RemovalIssuer`'s. Nothing
+executable imports this module.
 -/
 
 @[expose] public section
@@ -552,12 +553,46 @@ theorem leaveScope_issued (s : State) (scope : ScopeOccurrenceId) : (s.leaveScop
 
 theorem withoutRecord_eq (s : State) (id : OccurrenceId) : s.withoutRecord id =
     { s with
-      occurrenceMap := s.occurrenceMap.filter fun _ occurrence => occurrence.id != id
+      occurrenceMap := s.occurrenceMap.erase id
       itemOrdinals := s.itemOrdinals.erase id
       busyCount := busyUnmark s.busyCount ((occurrenceList s.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
       idled := idleReport s.idled s.issuing
         ((occurrenceList s.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) } := by
   simp only [State.withoutRecord]
+
+/-- **Removing a record cuts it by key** (`erase`), which under the occurrences' keyed invariant is the filter by
+identifier it replaces. -/
+theorem withoutRecord_eq_filter {s : State} (keyed : OccurrencesKeyed s.occurrenceMap) (id : OccurrenceId) :
+    s.withoutRecord id = { s with
+      occurrenceMap := s.occurrenceMap.filter fun _ occurrence => occurrence.id != id
+      itemOrdinals := s.itemOrdinals.erase id
+      busyCount := busyUnmark s.busyCount ((occurrenceList s.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
+      idled := idleReport s.idled s.issuing
+        ((occurrenceList s.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) } := by
+  rw [withoutRecord_eq, Keyed.erase_eq_filter_val keyed]
+
+/-- Removing a record filters the list view by identifier under the keyed invariant. -/
+theorem withoutRecord_occurrences {s : State} (keyed : OccurrencesKeyed s.occurrenceMap) (id : OccurrenceId) :
+    (s.withoutRecord id).occurrences = s.occurrences.filter (·.id != id) := by
+  rw [withoutRecord_eq, occurrences_eq, occurrences_eq, Keyed.erase_eq_filter_val keyed, occurrenceList_filter_val]
+
+/-- Removing a record keeps a sublist of the occurrences, whatever the state. -/
+theorem withoutRecord_occurrences_sublist (s : State) (id : OccurrenceId) :
+    (s.withoutRecord id).occurrences.Sublist s.occurrences := by
+  rw [withoutRecord_eq, occurrences_eq, occurrences_eq, occurrenceList_eq, occurrenceList_eq]
+  exact Keyed.values_erase_sublist _ _
+
+/-- Leaving a scope occurrence keeps the occurrences keyed. -/
+theorem leaveScope_occurrencesKeyed {s : State} (keyed : OccurrencesKeyed s.occurrenceMap) (scope : ScopeOccurrenceId) :
+    OccurrencesKeyed (s.leaveScope le scope).occurrenceMap := by
+  obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope []
+  rw [(leaveScope_eq s scope).1, made]
+  exact occurrencesKeyed_filter keyed _
+
+theorem leaveAll_occurrencesKeyed : ∀ (scopes : List ScopeOccurrence) (t : State), OccurrencesKeyed t.occurrenceMap →
+    OccurrencesKeyed (scopes.foldl (fun state entry => state.leaveScope le entry.id) t).occurrenceMap
+  | [], _, keyed => keyed
+  | entry :: rest, _, keyed => leaveAll_occurrencesKeyed rest _ (leaveScope_occurrencesKeyed keyed entry.id)
 
 /-- Removing a record keeps the scope occurrences and the instance identifier. -/
 @[simp] theorem withoutRecord_scopes (s : State) (id : OccurrenceId) : (s.withoutRecord id).scopes = s.scopes := by
@@ -585,12 +620,13 @@ theorem removeOccurrence_tokensIn {s : State} (indexed : TokensIndexed s) (id : 
 
 /-- Leaving a scope occurrence that holds no record `id` commutes with removing the record. -/
 theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeOccurrenceId)
-    (apart : ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.scope ∉ s.subtree le scope) :
+    (apart : ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.scope ∉ s.subtree le scope)
+    (keyed : OccurrencesKeyed s.occurrenceMap) :
     (State.withoutRecord s id).leaveScope le scope = State.withoutRecord (s.leaveScope le scope) id := by
   have tree : (State.withoutRecord s id).subtree le scope = s.subtree le scope :=
     subtree_congr (s := s) (t := State.withoutRecord s id) (by rw [withoutRecord_eq]) le scope
-  have recorded : (State.withoutRecord s id).occurrences = s.occurrences.filter (·.id != id) := by
-    rw [withoutRecord_eq, occurrences_eq, occurrences_eq, occurrenceList_filter_val]
+  have recorded : (State.withoutRecord s id).occurrences = s.occurrences.filter (·.id != id) :=
+    withoutRecord_occurrences keyed id
   have same : ∀ keep : List OccurrenceId, ((s.occurrences.filter (·.id != id)).filter fun occurrence =>
       (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id) =
       s.occurrences.filter fun occurrence => (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id := by
@@ -681,10 +717,10 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
         (by rw [withoutRecord_eq]) _)
     simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, keyOf, foldl_eraseCounters,
       eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter]
-    simp only [withoutRecord_eq, occurrences_eq, occurrenceList_filter_val]
-    simp only [occurrences_eq] at removed
+    rw [← recorded] at removed
+    simp only [withoutRecord_eq, occurrences_eq] at removed ⊢
     rw [removed]
-    simp only [Bool.and_comm, filter_erase_comm, Keyed.filter_filter_val]
+    simp only [filter_erase_comm]
   exact (show _ = { { (State.withoutRecord s id).leaveScope le scope with busyCount := ∅, idled := ∅ } with
       busyCount := ((State.withoutRecord s id).leaveScope le scope).busyCount
       idled := ((State.withoutRecord s id).leaveScope le scope).idled } from rfl).trans (by rw [stripped, busy, reported])
@@ -817,77 +853,9 @@ theorem cancelOccurrence_countersFrom {start s : State} (counted : CountersFrom 
     rw [cancels]
     exact (removeOccurrence_countersFrom (withdrawOccurrence_countersFrom counted id) id).same rfl rfl rfl
 
-/-! ## The issuer through the removals (DC12)
-
-A removal keeps the transitions and the issuer, which a micro-step's body and the hooks its conclusion runs keep beside
-`WellFormed` (`Laws.Step.Framed`). -/
-
-/-- `t` keeps the transitions and the issuer of `s`. -/
-structure IssuerKept (s t : State) : Prop where
-  transitions : t.transitions = s.transitions
-  issuing : t.issuing = s.issuing
-
-theorem IssuerKept.refl (s : State) : IssuerKept s s := ⟨rfl, rfl⟩
-
-theorem IssuerKept.trans {s t u : State} (first : IssuerKept s t) (second : IssuerKept t u) : IssuerKept s u :=
-  ⟨second.transitions.trans first.transitions, second.issuing.trans first.issuing⟩
-
-theorem clearInside_issuerKept (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
-    IssuerKept s (s.clearInside le scope keep) :=
-  ⟨by simp [State.clearInside, State.recordCancelled], by simp [State.clearInside, State.recordCancelled]⟩
-
-theorem leaveScope_issuerKept (s : State) (scope : ScopeOccurrenceId) : IssuerKept s (s.leaveScope le scope) := by
-  have cleared := clearInside_issuerKept (le := le) s scope []
-  rw [(leaveScope_eq s scope).1]
-  exact ⟨cleared.transitions, cleared.issuing⟩
-
-/-- Leaving a scope occurrence keeps a fresh issuer fresh: the issue table, the issuer and the transitions stay. -/
-theorem leaveScope_issuerFresh {s : State} (fresh : IssuerFresh s) (scope : ScopeOccurrenceId) :
-    IssuerFresh (s.leaveScope le scope) := by
-  have kept := leaveScope_issuerKept (le := le) s scope
-  refine fresh.same ?_ kept.issuing ?_ kept.transitions <;>
-    rw [(leaveScope_eq s scope).1] <;> simp [State.clearInside, State.recordCancelled]
-
-theorem leaveScopes_issuerKept :
-    ∀ (entries : List ScopeOccurrence) (s : State),
-      IssuerKept s (entries.foldl (fun state entry => state.leaveScope le entry.id) s)
-  | [], s => .refl s
-  | entry :: rest, s => (leaveScope_issuerKept s entry.id).trans (leaveScopes_issuerKept rest _)
-
-theorem removeOccurrence_issuerKept (s : State) (id : OccurrenceId) : IssuerKept s (s.removeOccurrence le id) := by
-  unfold State.removeOccurrence
-  refine IssuerKept.trans ?_ (leaveScopes_issuerKept _ _)
-  exact ⟨rfl, rfl⟩
-
 /-- Disarming keeps a sublist of the occurrences: it drops only reservations hanging on the host. -/
 theorem disarm_occurrences (s : State) (host : OccurrenceId) : (s.disarm host).occurrences.Sublist s.occurrences := by
   rw [disarm_eq, occurrences_eq]
   exact occurrenceList_filter_val_sublist _ _
-
-theorem disarm_issuerKept (s : State) (host : OccurrenceId) : IssuerKept s (s.disarm host) := by
-  rw [disarm_eq]
-  exact ⟨rfl, rfl⟩
-
-theorem withdrawOccurrence_issuerKept (s : State) (id : OccurrenceId) : IssuerKept s (s.withdrawOccurrence id) := by
-  rw [withdrawOccurrence_eq]
-  have disarmed : IssuerKept s ((s.closeOwnItems id).disarm id) := by
-    have closed : IssuerKept s (s.closeOwnItems id) := by rw [closeOwnItems_eq]; exact ⟨rfl, rfl⟩
-    exact closed.trans (disarm_issuerKept _ id)
-  generalize (s.closeOwnItems id).disarm id = t at disarmed ⊢
-  generalize t.scopes.filter (·.occurrence == some id) = entries
-  induction entries generalizing t with
-  | nil => exact disarmed
-  | cons entry rest ih =>
-    have step : IssuerKept t (t.withdrawInside entry.id) := by rw [withdrawInside_eq]; exact ⟨rfl, rfl⟩
-    exact ih _ (disarmed.trans step)
-
-theorem cancelOccurrence_issuerKept (s : State) (id : OccurrenceId) : IssuerKept s (s.cancelOccurrence le id) := by
-  cases found : s.occurrence? id with
-  | none => rw [cancelOccurrence_absent found]; exact .refl s
-  | some occurrence =>
-    obtain ⟨_, _, cancels⟩ := cancelOccurrence_some (le := le) found
-    have removed := (withdrawOccurrence_issuerKept s id).trans (removeOccurrence_issuerKept (le := le) _ id)
-    rw [cancels]
-    exact ⟨removed.transitions, removed.issuing⟩
 
 end Kernel.Laws.State

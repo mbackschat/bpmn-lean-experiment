@@ -233,7 +233,7 @@ theorem getD_filter_keep {α : Type} [Ord α] [Std.TransOrd α] [Std.LawfulEqOrd
   rw [Std.ExtTreeMap.getD_filter', Std.ExtTreeMap.getD_eq_getD_getElem?]
   cases m[k]? <;> simp [Option.filter, keepK]
 
-theorem filter_erase_comm (m : Std.ExtTreeMap OccurrenceId Nat compare) (f : OccurrenceId → Nat → Bool) (id : OccurrenceId) :
+theorem filter_erase_comm {ν : Type} (m : Std.ExtTreeMap OccurrenceId ν compare) (f : OccurrenceId → ν → Bool) (id : OccurrenceId) :
     (m.erase id).filter f = (m.filter f).erase id := by
   apply Std.ExtTreeMap.ext_getElem?
   intro k

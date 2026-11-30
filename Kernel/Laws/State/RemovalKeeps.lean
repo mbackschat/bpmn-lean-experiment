@@ -164,16 +164,18 @@ theorem withoutRecord_wellFormed {s : State} (formed : WellFormed program s) {id
     (unowned : ∀ entry ∈ s.scopes, entry.occurrence ≠ some id) : WellFormed program (State.withoutRecord s id) := by
   have kept : ∀ occurrence ∈ s.occurrences, occurrence.id ≠ id → occurrence ∈ (State.withoutRecord s id).occurrences :=
     fun occurrence member other => by
-      rw [withoutRecord_eq]; exact mem_occurrenceList_filter_val.mpr ⟨member, by simpa using other⟩
+      rw [withoutRecord_eq]; exact (mem_occurrenceList_erase formed.distinct.occurrencesKeyed).mpr ⟨member, other⟩
   have ordinals : ∀ occurrence ∈ (State.withoutRecord s id).occurrences,
       (State.withoutRecord s id).itemOrdinals.getD occurrence.id 0 = s.itemOrdinals.getD occurrence.id 0 :=
     fun occurrence member => by
-      rw [withoutRecord_eq] at member ⊢; exact getD_erase_ne (by simpa using (mem_occurrenceList_filter_val.mp member).2)
-  have busy := withoutRecord_busy formed.busy id
+      rw [withoutRecord_eq] at member ⊢
+      exact getD_erase_ne ((mem_occurrenceList_erase formed.distinct.occurrencesKeyed).mp member).2
+  have busy := withoutRecord_busy formed.busy formed.distinct.occurrencesKeyed id
   rw [withoutRecord_eq] at kept ordinals busy ⊢
   refine Prunes.wellFormed formed {
       scopeMap := rfl, scopeOrdinals := rfl, instances := instanceOf_congr rfl rfl,
-      occurrencesSub := OccurrencesSub.filter _ _, occurrences := occurrenceList_filter_val_sublist _ _, items := ItemsSub.refl _, ordinals := ordinals, tokens := rfl, signals := rfl, variables := rfl,
+      occurrencesSub := Keyed.Sub.erase _ _, occurrences := by
+        simpa only [withoutRecord_eq, occurrences_eq] using withoutRecord_occurrences_sublist s id, items := ItemsSub.refl _, ordinals := ordinals, tokens := rfl, signals := rfl, variables := rfl,
       activations := rfl, occurrenceGrows := .refl _, journal := rfl, transitions := rfl, started := rfl, status := rfl, failure := rfl,
       slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, waited := fun item member occurrence inside link => ?_,
       owners := fun entry member occurrence inside owned => ?_ } busy
@@ -236,7 +238,7 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
       (List.nodup_cons.mp nodup).2 restPlaced restUnowned
     obtain ⟨fewer, none⟩ := rest
     simp only [List.foldl_cons]
-    rw [leaveScope_withoutRecord t id first.id apart]
+    rw [leaveScope_withoutRecord t id first.id apart formed.distinct.occurrencesKeyed]
     exact ⟨commutes, kept, stands, left.openItemsSub.trans fewer, none⟩
 
 /-- Removing an occurrence on which no item waits or hangs keeps a state well-formed and leaves its scope occurrence

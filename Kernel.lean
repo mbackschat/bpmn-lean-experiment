@@ -119,6 +119,7 @@ public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.Range
 public import Kernel.Laws.State.RangeScopes
 public import Kernel.Laws.State.Removal
+public import Kernel.Laws.State.RemovalIssuer
 public import Kernel.Laws.State.RemovalKeeps
 public import Kernel.Laws.State.Rename
 public import Kernel.Laws.State.Reserve

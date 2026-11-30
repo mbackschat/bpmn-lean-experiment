@@ -374,12 +374,11 @@ theorem runsFramed_occursAlongside (program : Program) : OccursAlongside program
 /-- Dropping a record that owns no scope occurrence carries the invariant: it is no running body's body occurrence,
 which owns the body's scope occurrence. -/
 theorem withoutRecord_carries {program : Program} {t : State} {id : OccurrenceId}
-    (unowned : ∀ entry ∈ t.scopes, entry.occurrence ≠ some id) (framed : RunsFramed program t) :
-    RunsFramed program (State.withoutRecord t id) := by
+    (keyed : Laws.State.OccurrencesKeyed t.occurrenceMap) (unowned : ∀ entry ∈ t.scopes, entry.occurrence ≠ some id)
+    (framed : RunsFramed program t) : RunsFramed program (State.withoutRecord t id) := by
   rw [Laws.State.withoutRecord_eq]
-  exact framed.carry ⟨.refl _, fun run member o present named => ⟨o, Laws.State.mem_occurrenceList_filter_val.mpr ⟨present, by
+  exact framed.carry ⟨.refl _, fun run member o present named => ⟨o, (Laws.State.mem_occurrenceList_erase keyed).mpr ⟨present, by
     obtain ⟨entry, inside, bodyNamed⟩ := List.mem_map.mp (framed.framed run member).owned.bodyScope
-    simp only [bne_iff_ne, ne_eq]
     exact fun same => unowned entry inside (by rw [(framed.framed run member).bodyOwns entry inside bodyNamed, ← named, same])⟩,
     rfl, rfl, rfl⟩, fun _ inside => .inl inside, fun _ _ _ inside _ => inside, StoresHeldOrFresh.self t⟩
 
@@ -431,7 +430,7 @@ theorem runsFramed_stepAlongside (program : Program) : StepAlongside program (Ru
       exact ⟨o, perm.mem_iff.mpr (List.mem_append_left _ (List.mem_filter.mpr ⟨present, by simp [same, unnamed]⟩)), rfl,
         rfl, rfl⟩
   cancel le s id formed kept := (runsFramed_frameAlongside program).cancelOccurrence le
-    (fun _ _ unowned framed => withoutRecord_carries unowned framed) (fun _ _ _ kept => kept.carry (.equal rfl rfl rfl rfl))
+    (fun _ _ keyed unowned framed => withoutRecord_carries keyed unowned framed) (fun _ _ _ kept => kept.carry (.equal rfl rfl rfl rfl))
     (id := id) formed kept
 
 /-- The completion pipeline's own phases keep the lane's slot invariant but its numbering where they keep
@@ -459,7 +458,7 @@ theorem runsFramed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForme
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
     ⟨⟨removed.1, (runsFramed_frameAlongside program).removeOccurrence le
-      (fun _ _ unowned framed => withoutRecord_carries unowned framed) holds.1 holds.2⟩, removed.2⟩
+      (fun _ _ keyed unowned framed => withoutRecord_carries keyed unowned framed) holds.1 holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]
     exact holds.2.carry (.equal rfl rfl rfl rfl)⟩

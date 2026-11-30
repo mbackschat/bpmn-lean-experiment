@@ -361,7 +361,8 @@ theorem since_occursAlongside (b : State) (program : Program) :
 /-- Dropping a record keeps both: it moves no key and no body's record. -/
 theorem since_withoutRecord {b t : State} (id : OccurrenceId) (kept : Unstarted b t ∧ Snapshots b t) :
     Unstarted b (State.withoutRecord t id) ∧ Snapshots b (State.withoutRecord t id) :=
-  ⟨kept.1.move (.ofEnds (Laws.Step.withoutRecord_frame t id) (by rw [Laws.State.withoutRecord_eq])),
+  ⟨kept.1.move ⟨Laws.Step.withoutRecord_issued t id, fun o' inside => .inl (Laws.Step.withoutRecord_held t id o' inside),
+      by rw [Laws.State.withoutRecord_eq]⟩,
     kept.2.same (by rw [Laws.State.withoutRecord_eq])⟩
 
 /-- The start of a begun reservation or a fresh occurrence of a well-formed `s`, which keeps every body's record. -/
@@ -402,7 +403,7 @@ theorem since_closureAlongside (b : State) (program : Program) :
     · exact (source.fresh formed.issuer stands.mem below).elim
     · exact (fresh.fresh formed.issuer stands.mem below).elim
   cancel le s id formed kept := (since_frameAlongside b program).cancelOccurrence le
-    (fun _ id _ kept => since_withoutRecord id kept)
+    (fun _ id _ _ kept => since_withoutRecord id kept)
     (fun _ _ _ kept => ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩) (id := id) formed kept
 
 /-- The completion pipeline's own phases keep `Since` where they keep `WellFormed`: starting a reservation starts an
@@ -429,7 +430,7 @@ theorem since_pipelinePhases (b : State) (pipeline : Laws.Step.PipelinePhases We
       exact holds.2
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
-    ⟨⟨removed.1, (since_frameAlongside b program).removeOccurrence le (fun _ id _ kept => since_withoutRecord id kept) holds.1
+    ⟨⟨removed.1, (since_frameAlongside b program).removeOccurrence le (fun _ id _ _ kept => since_withoutRecord id kept) holds.1
       holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]

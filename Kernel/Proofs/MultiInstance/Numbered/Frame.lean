@@ -92,8 +92,9 @@ theorem NumberedBy.disarm {below : Issue → Issue → Prop} {program : Program}
 /-- Dropping an occurrence's record keeps `Numbered`. -/
 theorem NumberedBy.withoutRecord {below : Issue → Issue → Prop} {program : Program} {s : State} (id : OccurrenceId) (held : NumberedBy below program s) :
     NumberedBy below program (State.withoutRecord s id) := by
-  rw [Laws.State.withoutRecord_eq]
-  exact held.shrink ⟨.refl _, fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1, fun _ inside => .inl inside,
+  have fewer := (Laws.State.withoutRecord_occurrences_sublist s id).subset
+  rw [Laws.State.withoutRecord_eq] at fewer ⊢
+  exact held.shrink ⟨.refl _, fun _ inside => fewer inside, fun _ inside => .inl inside,
     fun _ _ outside => absurd ‹_› outside, .of_kept (.of_eq rfl rfl rfl rfl), fun _ pending => .inl pending⟩
 
 /-- A variable write keeps `Numbered`. -/

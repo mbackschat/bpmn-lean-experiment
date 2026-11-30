@@ -398,10 +398,9 @@ theorem formed_frameAlongside (precedes : Compensable → Compensable → Prop) 
 /-- Dropping an occurrence record keeps `Formed`: it reads no occurrence but the unbegun ones it keeps apart. -/
 theorem Formed.withoutRecord {precedes : Compensable → Compensable → Prop} {s : State} (formed : Formed precedes s)
     (id : OccurrenceId) : Formed precedes (State.withoutRecord s id) := by
-  rw [Laws.State.withoutRecord_eq]
-  exact formed.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _) fun _ inside => by
-    simp only [Laws.State.occurrences_eq, Laws.State.mem_occurrenceList_filter_val] at inside
-    exact inside.1
+  have fewer := (Laws.State.withoutRecord_occurrences_sublist s id).subset
+  rw [Laws.State.withoutRecord_eq] at fewer ⊢
+  exact formed.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _) fun _ inside => fewer inside
 
 /-- `Step`'s own phases keep `Formed`: journalling, taking signals and tokens off, beginning, cancelling and ordering
 the journal change nothing it reads but the queue, which they shorten, and a begin's counters, which grow. -/
@@ -443,7 +442,7 @@ theorem formed_stepAlongside (precedes : Compensable → Compensable → Prop) (
     rw [begins.slots] at member
     have stands := kept.retained record member
     rwa [scopeIds, ← begins.scopes] at stands
-  cancel le s id well kept := (formed_frameAlongside precedes program).cancelOccurrence le (fun _ id _ held => held.withoutRecord id)
+  cancel le s id well kept := (formed_frameAlongside precedes program).cancelOccurrence le (fun _ id _ _ held => held.withoutRecord id)
     (fun _ _ _ held => held.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)) (id := id) well kept
 
 /-- The Multi-Instance record's operations keep `Formed`: an instance's begin and the deferred begins queue no trigger,
@@ -490,7 +489,7 @@ theorem formed_pipelinePhases (precedes : Program → Compensable → Compensabl
     exact started.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
-    ⟨⟨removed.1, (formed_frameAlongside _ _).removeOccurrence le (fun _ id _ held => held.withoutRecord id) holds.1 holds.2⟩,
+    ⟨⟨removed.1, (formed_frameAlongside _ _).removeOccurrence le (fun _ id _ _ held => held.withoutRecord id) holds.1 holds.2⟩,
       removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]

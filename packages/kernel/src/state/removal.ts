@@ -130,15 +130,15 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
 }
 
 /**
- * Lean's `State.withoutRecord`: the occurrence record `id` and its item counter removed, what `removeOccurrence` removes
- * first. The record whose busy entry goes is found by key, since every record carries its key (KD1), rather than by a
+ * Lean's `State.withoutRecord`: the occurrence record `id` and its item counter removed, each by key, what
+ * `removeOccurrence` removes first. The record whose busy entry goes is found by key, since every record carries its key (KD1), rather than by a
  * second scan of the occurrences: that scan cost the host's start 24 ms of about 2 s (K13c profile, 2026-11-29).
  */
 export function withoutRecord(state: State, id: OccurrenceId): State {
   const record = orderedGet(state.occurrences, id, compareOccurrenceId) ?? null;
   return {
     ...state,
-    occurrences: orderedFilter(state.occurrences, (occurrence) => occurrence.id !== id),
+    occurrences: orderedErase(state.occurrences, id, compareOccurrenceId),
     itemOrdinals: orderedErase(state.itemOrdinals, id, compareOccurrenceId),
     busyCount: record === null ? state.busyCount : busyUnmark(state.busyCount, occurrenceBusy(record)),
     idled: record === null ? state.idled : idleReport(state.idled, issuerUnit(state), occurrenceBusy(record)),

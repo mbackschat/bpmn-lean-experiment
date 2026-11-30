@@ -351,7 +351,8 @@ no scope occurrence keeps: `State.removeOccurrence` drops the record and then le
 which ends where leaving them first, each owned and from a well-formed state, and dropping the record last ends, since
 the record lies outside each of them (`Laws.State.leaveScope_withoutRecord`); with no record, nothing owns one. -/
 theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : State → Prop} {program : Program} (side : FrameAlongside program rel)
-    (without : ∀ t id, (∀ entry ∈ t.scopes, entry.occurrence ≠ some id) → rel t → rel (State.withoutRecord t id))
+    (without : ∀ t id, Laws.State.OccurrencesKeyed t.occurrenceMap → (∀ entry ∈ t.scopes, entry.occurrence ≠ some id) → rel t →
+      rel (State.withoutRecord t id))
     {s : State} {id : OccurrenceId} (formed : WellFormed program s) (kept : rel s) :
     rel (s.removeOccurrence le id) := by
   by_cases absent : id ∉ occurrenceIds s
@@ -360,7 +361,7 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
       exact absent (List.mem_map.mpr ⟨owner, present, named⟩)
     rw [Laws.State.removeOccurrence_eq,
       List.filter_eq_nil_iff.mpr fun entry inside owns => unowned entry inside (by simpa using owns), List.mergeSort_nil]
-    exact without s id unowned kept
+    exact without s id formed.distinct.occurrencesKeyed unowned kept
   obtain ⟨record, member, rfl⟩ := List.mem_map.mp (Classical.not_not.mp absent)
   have leaves : ∀ (owned : List ScopeOccurrence) (t : State), WellFormed program t → record ∈ t.occurrences →
       owned.Nodup → (∀ entry ∈ owned, entry ∈ t.scopes ∧ entry.parent = some record.scope ∧
@@ -406,7 +407,7 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
         ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2 restPlaced restUnowned
         (side.leaveScope le t first.id formed present (.inl ⟨first, firstMember, rfl, record.id, firstOwned⟩) kept)
       simp only [List.foldl_cons]
-      rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart]
+      rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.distinct.occurrencesKeyed]
       exact ⟨commutes, kept, none⟩
   have scopesNodup : s.scopes.Nodup :=
     List.Pairwise.of_map (R := (· ≠ ·)) (S := (· ≠ ·)) (·.id) (fun _ _ apart same => apart (congrArg _ same))
@@ -419,7 +420,7 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
       exact ⟨entryMember, formed.ownedBelow entry entryMember record member owned, owned⟩)
     (fun entry inside owns => List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨inside, by simpa using owns⟩)) kept
   rw [Laws.State.removeOccurrence_eq, commutes]
-  exact without _ _ none kept
+  exact without _ _ (Laws.State.leaveAll_occurrencesKeyed _ s formed.distinct.occurrencesKeyed) none kept
 
 /-- Withdrawing the items inside a scope occurrence moves nothing `rel` reads. -/
 theorem FrameAlongside.withdrawInside {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
@@ -446,7 +447,8 @@ theorem FrameAlongside.withdrawOccurrence {rel : State → Prop} {program : Prog
 it (`FrameAlongside.removeOccurrence`, given what dropping a record that owns no scope occurrence keeps) and journals
 its end and cancellation, which `ends` keeps. -/
 theorem FrameAlongside.cancelOccurrence (le : Issue → Issue → Bool) {rel : State → Prop} {program : Program} (side : FrameAlongside program rel)
-    (without : ∀ t id, (∀ entry ∈ t.scopes, entry.occurrence ≠ some id) → rel t → rel (State.withoutRecord t id))
+    (without : ∀ t id, Laws.State.OccurrencesKeyed t.occurrenceMap → (∀ entry ∈ t.scopes, entry.occurrence ≠ some id) → rel t →
+      rel (State.withoutRecord t id))
     (ends : ∀ t ended cancelled, rel t → rel { t with draft := { t.draft with ended, cancelled } })
     {s : State} {id : OccurrenceId} (formed : WellFormed program s) (kept : rel s) :
     rel (s.cancelOccurrence le id) := by

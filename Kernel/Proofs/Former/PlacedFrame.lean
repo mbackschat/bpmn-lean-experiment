@@ -544,7 +544,7 @@ theorem placedStepAlongside (program : Program) : StepAlongside program (Placing
       listKept (fun _ member => .inl (untoken _ member)) listKept listKept listKept listKept
   begin _ _ _ _ formed stands admitted _ origin held refs := (held refs).begun refs formed stands admitted origin
   cancel le _ _ formed held := (placedAlongside program).toFrameAlongside.cancelOccurrence le
-    (fun _ id _ kept refs => (kept refs).withoutRecord id)
+    (fun _ id _ _ kept refs => (kept refs).withoutRecord id)
     (fun _ _ _ kept refs => (kept refs).queue rfl rfl rfl (.refl _) (fun _ member => member) rfl rfl listKept) formed held
   runOrder _ _ _ formed held counted batches keys _ made :=
     orderJournal_placing formed counted batches keys held made
@@ -576,7 +576,7 @@ theorem placed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
     ⟨⟨removed.1, (placedAlongside program).toFrameAlongside.removeOccurrence le
-      (fun _ id _ kept refs => (kept refs).withoutRecord id) holds.1 holds.2⟩, removed.2⟩
+      (fun _ id _ _ kept refs => (kept refs).withoutRecord id) holds.1 holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds :=
     ⟨pipeline.recordEnd _ _ key terminal holds.1, fun refs => by
       rw [Laws.State.recordEnd_eq]
