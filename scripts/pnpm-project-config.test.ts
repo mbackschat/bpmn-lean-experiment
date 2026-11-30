@@ -68,8 +68,10 @@ test("pins the repository-local virtual store in ordinary and CI execution", asy
     "false",
   );
 
+  // pnpm 12 installs missing dependencies before `run` by default, so in a clone without node_modules this guard filled
+  // the workspace from the store (2026-11-30); a test never installs, so the run skips that check.
   await runPnpm(
-    ["run", "check:source-hygiene"],
+    ["--config.verify-deps-before-run=false", "run", "check:source-hygiene"],
     pnpmEnvironment(undefined),
   );
 });
