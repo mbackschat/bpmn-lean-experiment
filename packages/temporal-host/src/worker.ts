@@ -7,6 +7,7 @@ import {
   DefaultLogger,
   Worker,
   bundleWorkflowCode,
+  type BundleOptions,
   type NativeConnection,
   type WorkflowBundleWithSourceMap,
 } from "@temporalio/worker";
@@ -35,8 +36,23 @@ let bundle: Promise<WorkflowBundleWithSourceMap> | undefined;
  */
 export function loadWorkflowBundle(): Promise<WorkflowBundleWithSourceMap> {
   // Successful Webpack progress is noise; compilation errors stay visible.
-  bundle ??= bundleWorkflowCode({ workflowsPath, logger: new DefaultLogger("ERROR") }).then(bindBuiltIns);
+  bundle ??= bundleWorkflowCode({ workflowsPath, logger: new DefaultLogger("ERROR"), webpackConfigHook: concatenateModules })
+    .then(bindBuiltIns);
   return bundle;
+}
+
+/** The Webpack configuration the SDK bundles with, as its bundler hook takes it (the host does not depend on Webpack). */
+type WebpackConfiguration = Parameters<NonNullable<BundleOptions["webpackConfigHook"]>>[0];
+
+/**
+ * The SDK's Webpack configuration with its modules hoisted into one scope. The SDK bundles in development mode, where
+ * each module's exports are getters, so every call between kernel modules ran one: hoisted, the first Workflow task of
+ * `automatic-loop-tail-at-closure-bound` took about 13% less CPU time in the sandbox (2026-11-30, four interleaved rounds
+ * of a local replay). Only the module layout changes, never the code that runs. The one bundler option the owner
+ * admitted past TD-007's no-option direction (2026-11-30).
+ */
+export function concatenateModules(config: WebpackConfiguration): WebpackConfiguration {
+  return { ...config, optimization: { ...config.optimization, concatenateModules: true } };
 }
 
 /**
