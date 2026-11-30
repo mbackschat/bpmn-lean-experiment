@@ -27,4 +27,5 @@ The owner's standing intents, priorities, concerns and working mode, in the owne
 
 - Decide autonomously in the session, but only after double-checking the premise of the decision (the findings) and the recommendation itself. Record the decision and its rationale, and report it.
 - Push back, offer alternatives, or ask for a decision when warranted; escalate only a real blocker: something the owner would not like or expect and that changes the game.
+- Every question put to the owner carries its rationale and a recommendation, each double-checked against the goal, these intents and the governing documents before it is asked: the owner usually follows the recommendation, so it must hold up (2026-11-30). A decision the governing documents leave to the root is decided, not asked.
 - When the owner says stop, stop every agent and background job, verify with the agent list that none runs, and wait.
