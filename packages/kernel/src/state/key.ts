@@ -25,8 +25,46 @@ declare const issuerBrand: unique symbol;
  */
 export type IssuerText = string & { readonly [issuerBrand]: true };
 
-/** A fresh issue (Lean's `Issue.fresh`): the `index`th issue of the unit `issuer` names, in the closure in progress. */
-export type FreshIssue = Readonly<{ issuer: IssuerText; index: number }>;
+/**
+ * An issuer's text with its fields as small integers, which every fresh issue it names carries (`FreshIssue`): the depth,
+ * the fingerprint's 16 hexadecimal digits as three integers of 6, 5 and 5 digits, below 2^24, which order as the digits
+ * do, and the run ordinal, which tells the closure's units apart.
+ */
+export type IssuerLead = Readonly<{ issuer: IssuerText; depth: number; high: number; middle: number; low: number; run: number }>;
+
+/**
+ * A fresh issue (Lean's `Issue.fresh`): the `index`th issue of the unit `issuer` names, in the closure in progress, beside
+ * its issuer's leading fields (`IssuerLead`), so issues compare without reading the issuers' texts: every insert into the
+ * issue table compares issues, and comparing the texts there took a fifth of a long closure's micro-steps
+ * (`automatic-loop-tail-at-closure-bound`, 2026-11-30). Built only by `freshIssueOf`.
+ */
+export type FreshIssue = Readonly<{
+  issuer: IssuerText; index: number; depth: number; high: number; middle: number; low: number; run: number;
+}>;
+
+/** The fresh issue `index` of the issuer `lead` names. */
+export function freshIssueOf(lead: IssuerLead, index: number): FreshIssue {
+  return { issuer: lead.issuer, index, depth: lead.depth, high: lead.high, middle: lead.middle, low: lead.low, run: lead.run };
+}
+
+/** The value of the `count` hexadecimal digits that start at `at` in `text`. */
+function hexAt(text: string, at: number, count: number): number {
+  let value = 0;
+  for (let end = at + count; at < end; at += 1) {
+    const code = text.charCodeAt(at);
+    value = value * 16 + (code <= 0x39 ? code - 0x30 : code - 0x57);
+  }
+  return value;
+}
+
+/** The leading fields of the issuer's text `issuer`, read from the text (`issueText`'s reader). */
+function leadOfText(issuer: IssuerText): IssuerLead {
+  const dot = issuer.indexOf(".");
+  return {
+    issuer, depth: decimalAt(issuer, 0), high: hexAt(issuer, dot + 1, 6), middle: hexAt(issuer, dot + 7, 5), low: hexAt(issuer, dot + 12, 5),
+    run: decimalAt(issuer, dot + 18),
+  };
+}
 
 /**
  * Lean's `Issue` (DC12): committed, its slot's ordinal itself, as Lean reads a numeral as a committed issue, so a
@@ -61,7 +99,7 @@ function readIssue(text: string, at: number): readonly [Issue, number] {
   const dot = text.indexOf(".", at);
   const colon = text.indexOf(":", dot);
   const end = colon + 1 + Number(text.slice(dot + 1, colon));
-  return [{ index: Number(text.slice(at + 1, dot)), issuer: text.slice(colon + 1, end) as IssuerText }, end];
+  return [freshIssueOf(leadOfText(text.slice(colon + 1, end) as IssuerText), Number(text.slice(at + 1, dot))), end];
 }
 
 /*
@@ -211,7 +249,8 @@ export function issueNumber(issue: Issue): number {
 export function compareIssue(left: Issue, right: Issue): number {
   const [a, b] = [freshIssue(left), freshIssue(right)];
   if (a === null || b === null) return (a === null ? 0 : 1) - (b === null ? 0 : 1) || issueNumber(left) - issueNumber(right);
-  return a.index - b.index || compareIssuer(a.issuer, b.issuer);
+  return a.index - b.index || a.depth - b.depth || a.high - b.high || a.middle - b.middle || a.low - b.low ||
+    compareIssuer(a.issuer, b.issuer);
 }
 
 /** One step down the scope tree: an element and its issue among that element's entries in the same parent. */
@@ -455,6 +494,15 @@ export const tokenUnit = (parent: UnitKey, index: number): UnitKey => pushUnit(p
 /** The text a fresh issue of the unit `unit`, the `run`th unit its closure ran, names it by (`IssuerText`). */
 export function issuerText(unit: UnitKey, run: number): IssuerText {
   return `${unit.depth}.${unit.fingerprint.toString(16).padStart(16, "0")}.${run}.${rootText(unit.root)}` as IssuerText;
+}
+
+/** The issuer's text of the unit `unit`, the `run`th unit its closure ran, with its leading fields read off the unit (`IssuerLead`). */
+export function issuerLead(unit: UnitKey, run: number): IssuerLead {
+  const fingerprint = unit.fingerprint;
+  return {
+    issuer: issuerText(unit, run), depth: unit.depth, high: Number(fingerprint >> 40n), middle: Number((fingerprint >> 20n) & 0xFFFFFn),
+    low: Number(fingerprint & 0xFFFFFn), run,
+  };
 }
 
 /** The root whose text (`rootText`) is `text`. */

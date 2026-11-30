@@ -60,7 +60,7 @@ export {
 import {
   ActivationRole, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue,
   occurrenceId, type OccurrenceId, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, rootScope, sameInstanceName, scopeParent, type ScopeSlot,
-  signalUnit, tokenUnit, type UnitKey,
+  freshIssueOf, signalUnit, tokenUnit, type UnitKey,
 } from "./state/key.js";
 import {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
@@ -479,7 +479,7 @@ export function takeCompletion(state: State): readonly [State, number] {
  */
 export function issue(state: State, slot: ClaimSlot): readonly [State, Issue] {
   const issuer = state.issuing ?? issuerFor(state, seedUnit);
-  const fresh: Issue = { issuer: issuer.text, index: state.issueNext };
+  const fresh: Issue = freshIssueOf(issuer.lead, state.issueNext);
   const issued = orderedInsert(state.issued, fresh, { slot, unit: issuer.unit }, compareIssue);
   return [{ ...state, issueNext: state.issueNext + 1, issued }, fresh];
 }
@@ -491,11 +491,12 @@ export function issuePosition(state: State): readonly [State, Issue] {
 
 /**
  * A fresh key for an occurrence of `element` issued in `scope`: the running unit's next issue, which the commit renames
- * to the next ordinal of its (scope occurrence, element) counter. The one issuer of occurrence keys (KD1, DC12).
+ * to the next ordinal of its (scope occurrence, element) counter. The one issuer of occurrence keys (KD1, DC12). The issue
+ * comes beside the key, so a caller that needs the key's ordinal does not read it back from the key's text.
  */
-export function issueOccurrence(state: State, scope: ScopeOccurrenceId, element: ElementId): readonly [State, OccurrenceId] {
+export function issueOccurrence(state: State, scope: ScopeOccurrenceId, element: ElementId): readonly [State, OccurrenceId, Issue] {
   const [issued, ordinal] = issue(state, { tag: ClaimSlotTag.Occurrence, slot: { parent: scope, element } });
-  return [issued, occurrenceId(scope, element, ordinal)];
+  return [issued, occurrenceId(scope, element, ordinal), ordinal];
 }
 
 export function signal(state: State, next: Signal): State { return { ...state, batchSignals: [...state.batchSignals, next] }; }
@@ -628,7 +629,7 @@ export function activate(state: State, processInstance: InstanceName, element: E
  * so it joins the occurrences without displacing one (`insertIfNew`, so that no state loses a record to it).
  */
 export function reserve(state: State, element: ElementId, scope: ScopeOccurrenceId): readonly [State, Occurrence] {
-  const [keyed, id] = issueOccurrence(state, scope, element);
+  const [keyed, id, ordinal] = issueOccurrence(state, scope, element);
   const [issued, activation] = activate(keyed, instanceOf(state, scope), element, ActivationRole.Element);
   const occurrence: Occurrence = {
     id,
@@ -636,7 +637,7 @@ export function reserve(state: State, element: ElementId, scope: ScopeOccurrence
     scope,
     activation,
     role: ActivationRole.Element,
-    position: occurrenceIdParts(id).ordinal,
+    position: ordinal,
     continuation: flowContinuation,
     incoming: null,
     begun: false,
@@ -693,7 +694,7 @@ export function beginOccurrence(
     const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, ...indexes }, request.scope, reserved.element);
     [current, occurrence] = [issued, { ...reserved, id }];
   } else {
-    const [keyed, id] = issueOccurrence(state, request.scope, request.element);
+    const [keyed, id, ordinal] = issueOccurrence(state, request.scope, request.element);
     const [issued, activation] = activate(keyed, instanceOf(state, request.scope), request.element, role);
     current = issued;
     occurrence = {
@@ -702,7 +703,7 @@ export function beginOccurrence(
       scope: request.scope,
       activation,
       role,
-      position: occurrenceIdParts(id).ordinal,
+      position: ordinal,
       continuation: flowContinuation,
       incoming: null,
       begun: true,

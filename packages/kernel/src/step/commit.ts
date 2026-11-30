@@ -72,17 +72,22 @@ type Assigned = readonly [ordinal: number, position: number | null];
 
 /**
  * Lean's `TreeMap Issue Nat` of `assign` and `positionsOf`, which the commit only inserts each fresh issue into once and
- * looks issues up in: held as each issuer's text's issues by index, so neither compares issues. Two fresh issues are one
- * key exactly when their indexes and issuers' texts are equal (`compareIssue`), and the map is never read in key order.
- * As an ordered map its issue comparisons were most of a long closure's commit (`automatic-loop-tail-at-closure-bound`,
- * 2026-11-25).
+ * looks issues up in: held as each issuer's issues by index, under the issuer's run ordinal, so neither compares issues.
+ * Two fresh issues are one key exactly when their indexes and issuers' texts are equal (`compareIssue`), and the map is
+ * never read in key order. As an ordered map its issue comparisons were most of a long closure's commit
+ * (`automatic-loop-tail-at-closure-bound`, 2026-11-25), and keyed by the issuers' texts, hashing each text was a third of
+ * its numbering (2026-11-30). A run ordinal names one unit of the closure; the row keeps its issuer's text, which a lookup
+ * checks, so an issue of the seed's issuer, which shares the next unit's ordinal, never reads that unit's row.
  */
-type Assignments = Map<string, Assigned[]>;
+type Assignments = Map<number, AssignedRow>;
+type AssignedRow = { readonly run: number; readonly issuer: string; readonly entries: Assigned[] };
 
 /** The entry `assign` gave the fresh issue `issue`, `undefined` for a committed issue or one it did not assign. */
 function assignedTo(assigned: Assignments, issue: Issue): Assigned | undefined {
   const fresh = freshIssue(issue);
-  return fresh === null ? undefined : assigned.get(fresh.issuer)?.[fresh.index];
+  if (fresh === null) return undefined;
+  const row = assigned.get(fresh.run);
+  return row !== undefined && row.issuer === fresh.issuer ? row.entries[fresh.index] : undefined;
 }
 
 /**
@@ -266,7 +271,7 @@ function assign(
 ): readonly [Assignments, readonly (readonly [ClaimSlot, number])[]] {
   const assigned: Assignments = new Map();
   const next: [ClaimSlot, number][] = [];
-  let [lastIssuer, lastRow]: [string | null, Assigned[]] = [null, []];
+  let lastRow: AssignedRow | null = null;
   // The position counter's entry, found once: `counterEntry` updates an entry in place and never replaces it.
   let positions: [ClaimSlot, number] | null = null;
   const take = (issue: Issue, slot: ClaimSlot): void => {
@@ -282,13 +287,14 @@ function assign(
     const fresh = freshIssue(issue);
     if (fresh === null) return;
     // Issue order runs one unit's issues together, so the row of the last issuer serves most of them.
-    if (fresh.issuer !== lastIssuer) {
-      lastIssuer = fresh.issuer;
-      const held = assigned.get(lastIssuer);
-      if (held !== undefined) lastRow = held;
-      else assigned.set(lastIssuer, lastRow = []);
+    if (lastRow === null || lastRow.run !== fresh.run) {
+      const held = assigned.get(fresh.run);
+      if (held === undefined) assigned.set(fresh.run, lastRow = { run: fresh.run, issuer: fresh.issuer, entries: [] });
+      else lastRow = held;
     }
-    lastRow[fresh.index] = [taken, position] as const;
+    // `compact` refuses the seed's issues, the only ones whose ordinal another issuer shares, before it numbers any.
+    if (lastRow.issuer !== fresh.issuer) throw new Error("issuer-run-collision");
+    lastRow.entries[fresh.index] = [taken, position] as const;
   };
   const activations: (readonly [Issue, ActivationSlot])[] = [];
   for (const [issue, slot] of issueOrder(schedule, log, entries)) {

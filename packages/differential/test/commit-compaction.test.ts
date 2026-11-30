@@ -25,6 +25,7 @@ const root = "" as ScopeOccurrenceId;
 test("two units issuing in the opposite order compact to the same committed keys", async () => {
   const state = await kernelModule("state.js");
   const key = await kernelModule("state/key.js");
+  const issue = await kernelModule("state/issue.js");
   const order = await kernelModule("step/order.js");
   const { BranchSchedule } = await kernelModule("il/types/options.js");
   const { ValueTag } = await kernelModule("il/types/expression.js");
@@ -42,7 +43,7 @@ test("two units issuing in the opposite order compact to the same committed keys
    * inside it.
    */
   const run = (current: State, unit: unknown, ran: number): State => {
-    const issuing = { unit, text: key.issuerText(unit, ran) };
+    const issuing = issue.issuerOfRun(unit, ran);
     const marked = [["ran", { tag: ValueTag.Int, value: ran }]];
     const [entered, scope] = state.enterScope({ ...current, issuing, issueNext: 0 }, "Sub", root, marked, null);
     return state.reserve(entered, "Task", scope)[0];
@@ -108,7 +109,7 @@ test("a child issued under a scope occurrence the closure then leaves takes the 
     issue.issueNotAfter(key.breadthUnitKey, state.issued, left, right);
   const input = key.unitRoot({ tag: key.UnitRootTag.Input });
   const log = order.runRecord(order.emptyRunLog, input);
-  const issuing = { unit: input, text: key.issuerText(input, 1) };
+  const issuing = issue.issuerOfRun(input, 1);
   // An earlier command: enter `Sub`, enter and leave one `Inner` child in it, commit.
   const opening = { ...state.initial("I", []), issuing, issueNext: 0 };
   const [opened, fresh] = state.enterScope(opening, "Sub", root, [], null);
@@ -137,13 +138,14 @@ test("a child issued under a scope occurrence the closure then leaves takes the 
 const issuing = async (pairs: readonly (readonly [unknown, number])[]): Promise<unknown> => {
   const state = await kernelModule("state.js");
   const key = await kernelModule("state/key.js");
+  const issue = await kernelModule("state/issue.js");
   const order = await kernelModule("step/order.js");
   const { BranchSchedule } = await kernelModule("il/types/options.js");
   const { compact } = await kernelModule("step/commit.js");
   const input = key.unitRoot({ tag: key.UnitRootTag.Input });
   const log = [input, ...pairs.map(([unit]) => unit)].reduce((recorded, unit) => order.runRecord(recorded, unit), order.emptyRunLog);
   const written = pairs.reduce((current: State, [unit, ran]) => {
-    const issuer = { unit, text: key.issuerText(unit, ran) };
+    const issuer = issue.issuerOfRun(unit, ran);
     return state.enterScope({ ...current, issuing: issuer, issueNext: 0 }, "Sub", root, [], null)[0];
   }, state.initial("I", []));
   return compact(BranchSchedule.OrderInvariant, state.initial("I", []), log, written);

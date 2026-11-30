@@ -9,7 +9,7 @@
 import { assertNever, compareStrings, type ElementId } from "../il/types.js";
 import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeSlot, type InstanceName, type FreshIssue, freshIssue, type Issue, occurrenceIdParts, type OccurrenceId, pushUnit,
-  type IssuerText, issuerText, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, type ScopeSlot, type UnitKey, unitRoot, UnitRootTag,
+  type IssuerLead, issuerLead, type IssuerText, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, type ScopeSlot, type UnitKey, unitRoot, UnitRootTag,
   UnitStepTag,
 } from "./key.js";
 import { orderedGet, type OrderedMap, orderedSize } from "./map.js";
@@ -243,8 +243,8 @@ export type Issued = Readonly<{ slot: ClaimSlot; unit: UnitKey }>;
 /** Lean's `State.issued`: every identity issued in the closure in progress, by issue. */
 export type IssueTable = OrderedMap<Issue, Issued>;
 
-/** A running micro-step's unit (`State.issuing`), with the text its fresh issues name it by (`IssuerText`). */
-export type Issuer = Readonly<{ unit: UnitKey; text: IssuerText }>;
+/** A running micro-step's unit (`State.issuing`), with the text its fresh issues name it by and its leading fields (`IssuerLead`). */
+export type Issuer = Readonly<{ unit: UnitKey; lead: IssuerLead }>;
 
 /**
  * Lean's `Issue.notAfter`: whether the order position `left` comes no later than `right` (DC13): a committed position by
@@ -291,5 +291,10 @@ export function issuerUnit(state: State): UnitKey {
  * transitions the closure journalled before it, since every unit that ran journalled one (`journalDraft`).
  */
 export function issuerFor(state: State, unit: UnitKey): Issuer {
-  return { unit, text: issuerText(unit, orderedSize(state.transitions)) };
+  return issuerOfRun(unit, orderedSize(state.transitions));
+}
+
+/** The issuer of the unit `unit`, the `run`th unit its closure ran. */
+export function issuerOfRun(unit: UnitKey, run: number): Issuer {
+  return { unit, lead: issuerLead(unit, run) };
 }

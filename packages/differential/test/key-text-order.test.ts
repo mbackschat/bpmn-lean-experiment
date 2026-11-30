@@ -268,7 +268,9 @@ test(`scope slots compare by parent, then element (${reversed ? "opposite" : "no
 
 test("unit roots compare their committed keys innermost first, and fresh issues their issuers", () => {
   assert.equal(firstDisagreement(keys.roots, (a, b) => key.compareUnitKey(key.unitRoot(a), key.unitRoot(b)), oldCompareRoot), null);
-  const fresh = keys.scopes.map(scopeHead).flatMap((head) => (head === null || typeof head[0].ordinal === "number" ? [] : [head[0].ordinal]));
+  // The kernel's own reader builds the fresh issues, with the leading fields it compares them by.
+  const fresh = keys.scopes.map((scope) => key.scopeHead(scope) as readonly [Segment, string] | null)
+    .flatMap((head) => (head === null || typeof head[0].ordinal === "number" ? [] : [head[0].ordinal]));
   assert.ok(fresh.length > 20, "the generator issued fresh issues");
   assert.equal(firstDisagreement(fresh, key.compareIssue, oldCompareIssue), null);
 });
