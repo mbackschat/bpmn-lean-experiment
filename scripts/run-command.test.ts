@@ -54,19 +54,19 @@ function killIfAlive(pid: number | undefined): void {
   if (pid !== undefined && isAlive(pid)) process.kill(pid, "SIGKILL");
 }
 
-/** The descendant outlives the test unless its process group is signalled; it ends itself as a safety bound. */
-const descendantSource = "setTimeout(() => process.exit(0), 30_000);";
-
-/** A parent that reports its descendant's process id in `readyPath`, then lives for `lifetimeMs` unless signalled. */
-function parentSource(readyPath: string, lifetimeMs: number, ignoresSigterm: boolean): string {
+/**
+ * A shell parent that starts a descendant (`sleep`, which keeps the default SIGTERM action), reports its process id in
+ * `readyPath` through a rename, so the test never reads a partial id, then lives for `lifetimeSeconds` unless signalled;
+ * with `ignoresSigterm` the parent and its foreground wait ignore SIGTERM, so only the group's SIGKILL ends them. A shell
+ * and `sleep` start in milliseconds: two Node processes took over the command's 2.5 s deadline at load 86 (2026-11-30).
+ */
+function parentScript(lifetimeSeconds: number, ignoresSigterm: boolean): string {
   return [
-    'const { spawn } = require("node:child_process");',
-    'const { writeFileSync } = require("node:fs");',
-    `const descendant = spawn(process.execPath, ["-e", ${JSON.stringify(descendantSource)}], { stdio: "ignore" });`,
-    `writeFileSync(${JSON.stringify(readyPath)}, String(descendant.pid));`,
-    ignoresSigterm ? 'process.on("SIGTERM", () => {});' : "",
-    `setTimeout(() => process.exit(0), ${lifetimeMs});`,
-  ].join("");
+    `sleep ${lifetimeSeconds} &`,
+    'echo "$!" > "$1.partial" && mv "$1.partial" "$1"',
+    ignoresSigterm ? "trap '' TERM" : "",
+    `sleep ${lifetimeSeconds}`,
+  ].filter((line) => line !== "").join("\n");
 }
 
 test(
@@ -81,7 +81,7 @@ test(
 
     try {
       const rejected = assert.rejects(
-        runCommand(process.execPath, ["-e", parentSource(readyPath, 30_000, true)], {
+        runCommand("/bin/sh", ["-c", parentScript(30, true), "parent", readyPath], {
           cwd: directory,
           env: process.env,
           timeoutMs: 2_500,
@@ -123,7 +123,7 @@ test(
     // The parent and the runner's own deadline outlive the test, so only the interrupt can end the group in time.
     const controllerSource = [
       `import { runCommand } from ${JSON.stringify(runnerUrl)};`,
-      `await runCommand(process.execPath, ["-e", ${JSON.stringify(parentSource(readyPath, 30_000, false))}], {`,
+      `await runCommand("/bin/sh", ["-c", ${JSON.stringify(parentScript(30, false))}, "parent", ${JSON.stringify(readyPath)}], {`,
       `  cwd: ${JSON.stringify(directory)},`,
       "  env: process.env,",
       "  timeoutMs: 30_000,",
