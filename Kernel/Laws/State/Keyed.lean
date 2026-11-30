@@ -45,6 +45,45 @@ theorem KeyedOn.eq_of_key {m : TreeMap κ ν compare} (keyed : KeyedOn key m) {a
   rw [same] at first
   exact Option.some.inj (first.symm.trans second)
 
+/-! ### A lookup checked to carry its key
+
+A reader finds one value of a keyed family by one lookup, `m[k]?`, filtered to a value that carries `k` (DC21), in
+place of a search of the list view: what it finds is a member under its key with no invariant, and in a keyed map it is
+the search's. -/
+
+section Lookup
+
+variable [DecidableEq κ]
+
+/-- What a checked lookup finds is a value of the map that carries the key. -/
+theorem checked_some {m : TreeMap κ ν compare} {k : κ} {value : ν}
+    (found : (m[k]?).filter (fun value => key value == k) = some value) : value ∈ values m ∧ key value = k := by
+  obtain ⟨present, named⟩ := Option.filter_eq_some_iff.mp found
+  exact ⟨mem_values.mpr ⟨k, present⟩, beq_iff_eq.mp named⟩
+
+/-- A checked lookup finds something whenever a value of a keyed map carries the key. -/
+theorem checked_of_mem {m : TreeMap κ ν compare} (keyed : KeyedOn key m) {value : ν} (member : value ∈ values m) :
+    (m[key value]?).filter (fun other => key other == key value) = some value := by
+  rw [(mem_values_keyed keyed).mp member]; simp
+
+/-- A checked lookup finds nothing when no value of the map carries the key. -/
+theorem checked_none_of {m : TreeMap κ ν compare} {k : κ} (absent : ∀ value ∈ values m, key value ≠ k) :
+    (m[k]?).filter (fun value => key value == k) = none := by
+  cases found : (m[k]?).filter (fun value => key value == k) with
+  | none => rfl
+  | some value => exact absurd (checked_some found).2 (absent value (checked_some found).1)
+
+/-- In a keyed map a checked lookup is the list view's search by key. -/
+theorem checked_find {m : TreeMap κ ν compare} (keyed : KeyedOn key m) (k : κ) :
+    (m[k]?).filter (fun value => key value == k) = (values m).find? (fun value => key value == k) := by
+  cases search : (values m).find? (fun value => key value == k) with
+  | none => exact checked_none_of fun value member same => by simpa [same] using List.find?_eq_none.mp search value member
+  | some value =>
+    have named : key value = k := by simpa using List.find?_some search
+    rw [← named]; exact checked_of_mem keyed (List.mem_of_find?_eq_some search)
+
+end Lookup
+
 omit [Std.LawfulEqOrd κ] in
 /-- The empty map's list view is empty. -/
 @[simp] theorem toList_empty : (∅ : TreeMap κ ν compare).toList = [] := Std.ExtTreeMap.toList_eq_nil_iff.mpr rfl

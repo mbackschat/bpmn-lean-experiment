@@ -331,6 +331,12 @@ def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKe
       outboxes := if state.batchIntents.isEmpty then state.outboxes else state.outboxes.insert unit state.batchIntents
       batchSignals := [], batchTokens := [], batchIntents := [] }
 
+/-- The standing scope occurrence keyed `id`: one lookup in the map (DC21), which checks that the record it finds
+carries `id`, so what it finds needs no invariant (`Laws.State.scopeOf?_some`); where every record sits under its own
+key it is the list view's search (`Laws.State.scopeOf?_find`). -/
+@[expose] def scopeOf? (state : State) (id : ScopeOccurrenceId) : Option ScopeOccurrence :=
+  (state.scopeMap[id]?).filter (·.id == id)
+
 /-- Whether `scope` is the root of a called process instance, which hides its caller's variables. -/
 def calledRoot (state : State) (scope : ScopeOccurrenceId) : Bool :=
   ((state.scopes.find? (·.id == scope)).bind (·.calledInstance)).isSome
@@ -377,7 +383,7 @@ summarizes (DC29), equal to `!state.busyScopes.contains scope` in every state th
 /-- The entries a micro-step's scans run over: tokens, occurrences, open items, scope occurrences and queued signals.
 `Step.closureWorkBound` sums it over a closure's micro-steps. -/
 def entryCount (state : State) : Nat :=
-  state.batchTokens.length + state.queuedTokens.size + state.occurrences.length + state.openItems.size + state.scopes.length +
+  state.batchTokens.length + state.queuedTokens.size + state.occurrenceMap.size + state.openItems.size + state.scopeMap.size +
     state.batchSignals.length + state.queuedSignals.size
 
 /-- The name of the process instance of `scope`. -/
@@ -404,8 +410,10 @@ def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : 
   let occurrence : Occurrence := { id, element, scope, activation, position := id.ordinal, begun := false }
   ({ state with occurrenceMap := state.occurrenceMap.insertIfNew occurrence.id occurrence }, occurrence)
 
-def occurrence? (state : State) (id : OccurrenceId) : Option Occurrence :=
-  state.occurrences.find? (·.id == id)
+/-- The occurrence keyed `id`: one lookup in the map (DC21), checked like `scopeOf?` (`Laws.State.occurrence?_some`,
+`Laws.State.occurrence?_find`). -/
+@[expose] def occurrence? (state : State) (id : OccurrenceId) : Option Occurrence :=
+  (state.occurrenceMap[id]?).filter (·.id == id)
 
 /-- The public key of an occurrence. -/
 def keyOf (state : State) (occurrence : Occurrence) : OccurrenceKey :=

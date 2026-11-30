@@ -38,7 +38,7 @@ private theorem beginBy_keeps {unit : UnitKey} {request : BeginRequest} (fresh :
       ((∀ x, (beginBy unit request role sourceType s).1.instanceOf x = s.instanceOf x) ∧
         ActivationsKeyed (beginBy unit request role sourceType s).1) := by
   have begins := beginOccurrence_begins (state := { s with issuing := unit, issueNext := 0 })
-    request role sourceType
+    request (fun some => by simp [fresh] at some) role sourceType
   have activations := begins.activations
   refine ⟨?_, activations, begins.slots, fun x => (begins.instances x).trans (instanceOf_issuer s unit 0 x),
     by rw [activations]; exact keyed.keys, by rw [activations]; exact keyed.positive,

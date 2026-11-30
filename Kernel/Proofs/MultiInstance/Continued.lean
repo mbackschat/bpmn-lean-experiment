@@ -304,7 +304,7 @@ theorem continued_stepAlongside (program : Program) : StepAlongside program Cont
     exact kept.shrink (fun _ issued => issued) (fun _ inside => inside) (fun _ held => held)
       fun _ held => (Laws.State.values_erase_fewer.append_right _).subset held
   begin s request role sourceType formed stands admitted _ origin kept := by
-    have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+    have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
     have issued := (Laws.Step.beginOccurrence_frame formed stands admitted role sourceType).issued
     refine ⟨fun o inside body on => ?_, fun request' inside body on => issued _ (kept.queued request'
       (inside.shrink (fun _ held => begins.signals ▸ held) fun _ held => begins.tokens ▸ held) body on)⟩

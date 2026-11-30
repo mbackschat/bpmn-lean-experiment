@@ -538,8 +538,9 @@ export function queueBatch(state: State, unit: UnitKey, grouped: (index: number)
   };
 }
 
-function scopeOf(state: State, id: ScopeOccurrenceId): ScopeOccurrence | null {
-  return state.scopes.find((scope) => scope.id === id) ?? null;
+/** Lean's `State.scopeOf?`: the standing scope occurrence keyed `id`, by one lookup in the map (DC21). */
+export function scopeOf(state: State, id: ScopeOccurrenceId): ScopeOccurrence | null {
+  return keyedGet(state.scopes, id, (scope) => scope.id, compareScopeOccurrenceId);
 }
 
 /** Whether `scope` is the root of a called process instance, which hides its caller's variables. */
@@ -654,8 +655,9 @@ export function reserve(state: State, element: ElementId, scope: ScopeOccurrence
   return [{ ...issued, occurrences }, occurrence];
 }
 
+/** Lean's `State.occurrence?`: the occurrence keyed `id`, by one lookup in the map (DC21). */
 export function occurrenceOf(state: State, id: OccurrenceId): Occurrence | null {
-  return state.occurrences.find((occurrence) => occurrence.id === id) ?? null;
+  return keyedGet(state.occurrences, id, (occurrence) => occurrence.id, compareOccurrenceId);
 }
 
 /** The public key of an occurrence. */

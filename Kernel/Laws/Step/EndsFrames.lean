@@ -335,7 +335,7 @@ occurrence under a key the counters had not issued, or re-keys its reservation u
 theorem beginOccurrence_frame (formed : WellFormed program s) {request : BeginRequest}
     (stands : ScopeStands s request.scope) (admitted : Admitted s request) (role : ActivationRole) (sourceType : String) :
     EndsStep s (s.beginOccurrence request role sourceType).1 none := by
-  have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+  have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   have present : request.scope ∈ scopeIds s := by
     obtain ⟨entry, inside, named⟩ := stands
     exact List.mem_map.mpr ⟨entry, inside, named⟩

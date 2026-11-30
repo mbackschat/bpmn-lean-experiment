@@ -42,9 +42,10 @@ theorem keyed_reserve {s : State} (held : Keyed s) (element : ElementId) (scope 
 
 /-- A begin keeps the occurrences keyed: the begun occurrence is keyed in the request's scope occurrence, which it
 begins in. -/
-theorem keyed_begin {s : State} (held : Keyed s) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
+theorem keyed_begin {s : State} (held : Keyed s) (keyed : Laws.State.OccurrencesKeyed s.occurrenceMap)
+    (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     Keyed (s.beginOccurrence request role sourceType).1 := by
-  have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+  have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => keyed) role sourceType
   intro occurrence member
   rcases begins.mem_occurrences member with old | made
   · exact held occurrence old
@@ -111,7 +112,8 @@ theorem keyed_closure : ClosureAlongside program Keyed :=
     dequeue := fun _ _ _ _ held => held
     unqueue := fun _ _ _ held => held
     untoken := fun s unit _ _ held => by rw [Laws.State.takeToken_eq]; exact held
-    begin := fun _ request role sourceType _ _ _ _ _ held => keyed_begin held request role sourceType
+    begin := fun _ request role sourceType formed _ _ _ _ held =>
+      keyed_begin held formed.distinct.occurrencesKeyed request role sourceType
     cancel := fun le _ id formed held => keyed_cancel program formed held id
     journal := fun _ _ _ _ held _ _ _ => held
     queueBatch := fun _ _ _ _ _ held => by rw [Laws.State.queueBatch_grouped_eq]; exact held }

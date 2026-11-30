@@ -83,6 +83,27 @@ theorem isRun_key (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (run : 
   rw [Bool.eq_iff_iff, isRun_iff, beq_iff_eq, Laws.State.key_mk]
   simp [Keyed]
 
+/-- A run's lookup under its key is the list view's search for it (DC21): the map holds one run per key by type. -/
+theorem find?_isRun (m : RunMap) (key : RunKey) :
+    (runList m).find? (Feature.Compensation.isRun key.scope key.trigger) = (m[key]?).map (RunRecord.toRun · key) := by
+  have own : ∀ run : CompensationRun, Feature.Compensation.isRun key.scope key.trigger run = (run.key == key) := fun run => by
+    cases key; exact isRun_key _ _ run
+  cases present : m[key]? with
+  | none =>
+    refine List.find?_eq_none.mpr fun run member hit => ?_
+    rw [own, beq_iff_eq] at hit
+    have found := Laws.State.mem_runList.mp member
+    rw [hit, present] at found; cases found
+  | some record =>
+    have member : record.toRun key ∈ runList m := Laws.State.mem_runList.mpr (by simpa using present)
+    have hit : ((runList m).find? (Feature.Compensation.isRun key.scope key.trigger)).isSome :=
+      List.find?_isSome.mpr ⟨_, member, by rw [own, Laws.State.key_toRun]; exact beq_self_eq_true key⟩
+    obtain ⟨run, found⟩ := Option.isSome_iff_exists.mp hit
+    have keyed : run.key = key := beq_iff_eq.mp ((own run).symm.trans (List.find?_some found))
+    have stored := Laws.State.mem_runList.mp (List.mem_of_find?_eq_some found)
+    rw [keyed, present] at stored
+    rw [found, Option.map_some, Option.some.inj stored, ← keyed, Laws.State.toRun_toRecord]
+
 /-- Erasing a key's run leaves the list view's other runs, in order. -/
 theorem runList_erase_isRun (m : RunMap) (scope : ScopeOccurrenceId) (trigger : OccurrenceName) :
     runList (m.erase { scope, trigger }) = (runList m).filter (!Feature.Compensation.isRun scope trigger ·) := by

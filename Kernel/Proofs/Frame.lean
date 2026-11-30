@@ -167,7 +167,7 @@ theorem countersFrom_closure : ClosureAlongside program (Laws.State.CountersFrom
     unqueue := fun _ _ _ held => held.same rfl rfl rfl
     untoken := fun s unit _ _ held => by rw [Laws.State.takeToken_eq]; exact held.same rfl rfl rfl
     begin := fun s request role sourceType formed _ _ _ _ held => by
-      have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+      have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
       rcases begins.itemMap.2 with same | ⟨_, _, _, erased⟩
       · exact held.same begins.scopeOrdinals begins.occurrenceOrdinals same ((Laws.State.orders_kept s).2.1 request role sourceType)
           begins.activations
@@ -272,8 +272,8 @@ theorem issuerOf_body : BodyAlongside program (IssuerOf b) :=
     dequeue := fun _ _ _ _ held => held
     unqueue := fun _ _ _ held => held
     untoken := fun s unit _ _ held => by rw [Laws.State.takeToken_eq]; exact held
-    begin := fun s request role sourceType _ _ _ _ _ held =>
-      have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+    begin := fun s request role sourceType formed _ _ _ _ held =>
+      have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
       held.kept ⟨begins.transitions, begins.issuing⟩
     cancel := fun _ s id _ held => held.kept (Laws.State.cancelOccurrence_issuerKept s id) }
 
@@ -355,8 +355,8 @@ theorem queuedFrom_body : BodyAlongside program (QueuedFrom b) :=
     untoken := fun s unit _ _ held => by
       rw [Laws.State.takeToken_eq]
       exact fun key inside => held key (Std.ExtTreeMap.mem_of_mem_erase inside)
-    begin := fun s request role sourceType _ _ _ _ _ held =>
-      held.kept (Laws.State.beginOccurrence_begins (state := s) request role sourceType).queues
+    begin := fun s request role sourceType formed _ _ _ _ held =>
+      held.kept (Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).queues
     cancel := fun le s id formed held => queuedFrom_cancel program le formed held id (queuedFrom_frame b program) }
 
 /-- The completion pipeline keeps `WellFormed` and the queued tokens of `b` beside it. -/

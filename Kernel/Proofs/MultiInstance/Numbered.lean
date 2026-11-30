@@ -427,7 +427,7 @@ theorem NumberedBy.beginOther {below : Issue → Issue → Prop} {program : Prog
       role = .multiInstanceBody) (other : ∀ body, request.continuation ≠ .multiInstance body)
     (apart : ReservedApart s request) (held : NumberedBy below program s) :
     NumberedBy below program (s.beginOccurrence request role sourceType).1 := by
-  have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+  have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   refine held.addOne (o := (s.beginOccurrence request role sourceType).2) ⟨fun x inside => ?_, begins.scopes,
     congrArg (·.multiInstances) begins.slots, begins.queues,
     congrArg (·.compensation.runs) begins.slots, fun body => begins.continued ▸ other body,
@@ -547,7 +547,7 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
           rw [oneKey, twoKey] at before
           exact order (Laws.Step.tokenBefore_siblings before fun same => apart (by rw [oneKey, twoKey, same]))
         · exact (ordered.apart request' request q j (.inr batch) for_ unit' (.inr here) forJ).elim
-  have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+  have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   obtain fresh : Laws.State.Issued s (s.beginOccurrence request role sourceType).1 request role
       (s.beginOccurrence request role sourceType).2 := by
     rcases begins.source with ⟨_, source⟩ | ⟨_, source⟩ | fresh

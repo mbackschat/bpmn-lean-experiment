@@ -129,10 +129,10 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     issued := fun _ _ _ formed member => formed.issued.occurrences _ member
     bodied := fun _ _ occurrence formed member => formed.bodyRoles occurrence member
     newest := fun _ s request role sourceType formed => by
-      rw [(Laws.State.beginOccurrence_begins (state := s) request role sourceType).started]
+      rw [(Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).started]
       simp
     unrun := fun _ s request role sourceType formed stands admitted run member same => by
-      have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+      have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
       rw [begins.slots] at member
       have below := (formed.settled.bodies run member).1
       rw [same] at below

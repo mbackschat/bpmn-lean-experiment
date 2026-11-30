@@ -424,7 +424,7 @@ theorem formed_stepAlongside (precedes : Compensable → Compensable → Prop) (
   unqueue _ _ _ kept := kept.same rfl rfl (Nat.le_refl _) rfl rfl (Laws.State.values_erase_fewer.append_right _)
   untoken _ _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
   begin s request role sourceType well _ _ _ _ kept := by
-    have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+    have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => well.distinct.occurrencesKeyed) role sourceType
     have counters : ∀ key, Counted s key → Counted (s.beginOccurrence request role sourceType).1 key := by
       rcases begins.source with ⟨_, reserved⟩ | ⟨_, reserved⟩ | issued
       · exact fun _ held => Laws.State.Counted.congr reserved.activations (begins.table well.issuer) held
@@ -745,7 +745,7 @@ theorem thrower_fresh {program : Program} {precedes : Compensable → Compensabl
   obtain ⟨before, request, rest⟩ := begun
   obtain ⟨role, sourceType, holds, rest⟩ := rest
   obtain ⟨began, made⟩ := rest
-  have begins := Laws.State.beginOccurrence_begins (state := before) request role sourceType
+  have begins := Laws.State.beginOccurrence_begins (state := before) request (fun _ => holds.1.distinct.occurrencesKeyed) role sourceType
   rw [made] at begins
   have instances : ∀ x, t.instanceOf x = before.instanceOf x := fun x =>
     (Laws.State.instanceOf_congr scopes instanceId x).trans (begins.instances x)

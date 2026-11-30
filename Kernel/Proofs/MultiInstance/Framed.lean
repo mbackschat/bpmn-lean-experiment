@@ -412,7 +412,7 @@ theorem runsFramed_stepAlongside (program : Program) : StepAlongside program (Ru
   unqueue _ _ _ kept := kept.carry (.equal rfl rfl rfl rfl)
   untoken _ _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept.carry (.equal rfl rfl rfl rfl)
   begin s request role sourceType formed stands admitted _ _ kept := by
-    have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+    have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
     refine kept.carry ⟨by rw [begins.slots]; exact .refl _, fun run running o present named => ?_,
       fun _ inside => .inl (begins.scopes ▸ inside), fun _ _ _ inside _ => begins.scopes ▸ inside,
       by rw [begins.slots]; exact StoresHeldOrFresh.self s⟩

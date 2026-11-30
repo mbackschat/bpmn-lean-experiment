@@ -372,7 +372,7 @@ theorem PlacedLane.begun (refs : ReferencesPlaced program) (formed : WellFormed 
     (stands : Laws.Step.ScopeStands s request.scope) (admitted : Laws.Step.Admitted s request)
     (origin : Laws.Step.BeginOrigin (fun program' t => WellFormed program' t ∧ Placing program t) program s request) :
     PlacedLane program (s.beginOccurrence request role sourceType).1 := by
-  have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+  have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
   have present := stands_present stands
   have placed := beginOrigin_placed refs formed lane present origin
   have incoming := Laws.State.beginOccurrence_incoming s request role sourceType

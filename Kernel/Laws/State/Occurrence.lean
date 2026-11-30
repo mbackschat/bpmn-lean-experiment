@@ -330,6 +330,38 @@ theorem occurrenceList_filter_val_sublist (m : OccurrenceMap) (p : Occurrence �
     (occurrenceList (m.filter fun _ v => p v)).Sublist (occurrenceList m) := by
   rw [occurrenceList_filter_val]; exact List.filter_sublist
 
+/-! ### The checked lookups
+
+`State.scopeOf?` and `State.occurrence?` find one record by one lookup in its map (DC21). -/
+
+theorem occurrence?_some {state : State} {id : OccurrenceId} {occurrence : Occurrence}
+    (found : state.occurrence? id = some occurrence) : occurrence ∈ state.occurrences ∧ occurrence.id = id := by
+  unfold State.occurrence? at found
+  rw [occurrences_eq, occurrenceList_eq]; exact Keyed.checked_some found
+
+/-- The occurrence lookup is the list view's search by key wherever every occurrence sits under its own key. -/
+theorem occurrence?_find {state : State} (keyed : OccurrencesKeyed state.occurrenceMap) (id : OccurrenceId) :
+    state.occurrence? id = state.occurrences.find? (·.id == id) := by
+  unfold State.occurrence?; rw [occurrences_eq, occurrenceList_eq]; exact Keyed.checked_find keyed id
+
+theorem occurrence?_none {state : State} {id : OccurrenceId} (keyed : OccurrencesKeyed state.occurrenceMap)
+    (absent : state.occurrence? id = none) : ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id :=
+  fun occurrence member same => by
+    rw [occurrence?_find keyed] at absent
+    simpa [same] using List.find?_eq_none.mp absent occurrence member
+
+/-- What the scope occurrence lookup finds stands under the key it was asked for. -/
+theorem scopeOf?_some {state : State} {id : ScopeOccurrenceId} {scope : ScopeOccurrence}
+    (found : state.scopeOf? id = some scope) : scope ∈ state.scopes ∧ scope.id = id := by
+  unfold State.scopeOf? at found
+  rw [scopes_eq, scopeList_eq]; exact Keyed.checked_some found
+
+/-- The scope occurrence lookup is the list view's search by key wherever every scope occurrence sits under its own
+key. -/
+theorem scopeOf?_find {state : State} (keyed : ScopesKeyed state.scopeMap) (id : ScopeOccurrenceId) :
+    state.scopeOf? id = state.scopes.find? (·.id == id) := by
+  unfold State.scopeOf?; rw [scopes_eq, scopeList_eq]; exact Keyed.checked_find keyed id
+
 /-- The occurrence list is the map's values in key order (`Keyed.values`). -/
 theorem occurrenceList_toList (m : OccurrenceMap) : occurrenceList m = m.toList.map (·.2) := by
   unfold occurrenceList; rfl

@@ -388,7 +388,7 @@ theorem scopesKept_stepAlongside {programBefore : Program} (before : State) (for
   unqueue _ _ _ kept := kept
   untoken _ _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept
   begin s request role sourceType formed _ _ _ _ kept :=
-    have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+    have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
     kept.same begins.scopes begins.scopeOrdinals (begins.table formed.issuer)
   cancel le s id _ kept :=
     kept.shrink ((Laws.State.removal_shrinks s).2.2.2 id).1 ((Laws.State.removal_shrinks s).2.2.2 id).2.2

@@ -389,7 +389,7 @@ theorem since_closureAlongside (b : State) (program : Program) :
   unqueue _ _ _ kept := ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩
   untoken _ _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact ⟨kept.1.move (.same rfl rfl rfl (.refl _) rfl), kept.2.same rfl⟩
   begin s request role sourceType formed stands admitted _ _ kept := by
-    have begins := Laws.State.beginOccurrence_begins (state := s) request role sourceType
+    have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
     have present : (s.beginOccurrence request role sourceType).2 ∈ (s.beginOccurrence request role sourceType).1.occurrences := by
       exact begins.begun_mem
     refine since_start formed kept (Laws.Step.beginOccurrence_frame formed stands admitted role sourceType) begins.started

@@ -144,16 +144,6 @@ theorem keyed_eq : keyed [] = [] ∧ ∀ (binding : String × Value) (rest : Lis
 
 /-! ### What `Step` reads of the operations it applies -/
 
-theorem occurrence?_some {state : State} {id : OccurrenceId} {occurrence : Occurrence}
-    (found : state.occurrence? id = some occurrence) : occurrence ∈ state.occurrences ∧ occurrence.id = id := by
-  unfold State.occurrence? at found
-  exact ⟨List.mem_of_find?_eq_some found, by simpa using List.find?_some found⟩
-
-theorem occurrence?_none {state : State} {id : OccurrenceId} (absent : state.occurrence? id = none) :
-    ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id := fun occurrence member same => by
-  unfold State.occurrence? at absent
-  simpa [same] using List.find?_eq_none.mp absent occurrence member
-
 /-- A fresh begin issues its occurrence's key, then its activation, as the running unit's next two issues (KD5): what it
 begins and what it tables read the issuer and the request alone (`Laws.Step.begins_commute`). -/
 theorem beginOccurrence_issues {s : State} {request : BeginRequest} (fresh : request.reserved = none) (role : ActivationRole)
@@ -688,8 +678,10 @@ theorem startReserved_begun (state : State) {occurrence : Occurrence} (sourceTyp
     (begun : occurrence.begun = true) : state.startReserved occurrence sourceType = (state, occurrence) := by
   simp [State.startReserved, begun]
 
-/-- `State.beginOccurrence` in a state whose counters are keyed. -/
-theorem beginOccurrence_begins {state : State} (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
+/-- `State.beginOccurrence` in a state whose counters are keyed and whose occurrences sit under their keys, so a
+reservation its lookup misses is held nowhere. -/
+theorem beginOccurrence_begins {state : State} (request : BeginRequest)
+    (keyed : request.reserved.isSome → OccurrencesKeyed state.occurrenceMap) (role : ActivationRole) (sourceType : String) :
     Begins state (state.beginOccurrence request role sourceType).1 request role sourceType
       (state.beginOccurrence request role sourceType).2 := by
   have instances : ∀ x, (state.beginOccurrence request role sourceType).1.instanceOf x = state.instanceOf x :=
@@ -785,9 +777,7 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest) (role : 
     intro instances keeps
     have absent : ∀ id, request.reserved = some id → ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id :=
       fun id named occurrence member same => by
-        have := Option.bind_eq_none_iff.mp found id named
-        have := List.find?_eq_none.mp this occurrence member
-        simp [same] at this
+        exact occurrence?_none (keyed (by simp [named])) (Option.bind_eq_none_iff.mp found id named) occurrence member same
     refine {
         occurrenceMap := by
           simp only [State.recordStart, State.issueOccurrence, State.issue, State.activate]
