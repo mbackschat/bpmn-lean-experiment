@@ -191,12 +191,16 @@ def matcherTypes (matcher : Name) (info : Match.MatcherInfo) : MetaM (List Name)
 
 /-- Compiler-generated declarations (recursors and their helpers, match helpers), exempt from the spine, run-log and
 keyed-map rules. The names miss a derived instance's functions (`instReprX.repr`), which the
-[liveness scan](kernel-liveness.lean) tells by their declaration range. -/
+[liveness scan](kernel-liveness.lean) tells by their declaration range. A private declaration's name starts with
+`_private`, which `Name.isInternal` alone counts as generated, so it is read without that prefix. A declaration under a
+matcher is the match compiler's (its `splitter`, made for the equation lemmas of `Spine.climb` and `Spine.meet`; the
+self-test fixture, which imports only `Init`, cannot make one, so the kernel scan is its witness). -/
 def isGenerated (env : Environment) (declaration : Name) : Bool :=
-  declaration.isInternal || declaration.hasMacroScopes || isAuxRecursor env declaration ||
+  (privateToUserName declaration).isInternal || declaration.hasMacroScopes || isAuxRecursor env declaration ||
     isAuxRecursor env declaration.getPrefix ||
     isNoConfusion env declaration || env.isProjectionFn declaration ||
     (Match.Extension.getMatcherInfo? env declaration).isSome ||
+    (Match.Extension.getMatcherInfo? env declaration.getPrefix).isSome ||
     (match declaration with
      | .str _ last => ["sizeOf", "ctorIdx", "toCtorIdx", "injEq", "inj", "sizeOf_spec", "noConfusionType", "ctorElimType"].contains last
      | _ => false)
@@ -368,9 +372,12 @@ def scan (config : Config) : MetaM Report := do
     let some value := info.value? (allowOpaque := true) | continue
     let uses := collect ruled value
     usesOf := usesOf.insert declaration uses.constants
+    -- A theorem is erased, so it builds no spine node and reads no order at run time; the equation lemmas Lean
+    -- generates for a function on `Spine` mention `Spine.node` in their statements.
+    let exempt := isGenerated env declaration || info matches .thmInfo _
     if uses.constants.contains spineNode then
       if declaration == spineBuilder then sawSpineBuilder := true
-      else if !isGenerated env declaration then
+      else if !exempt then
         findings := findings.push s!"KD7 {module} {declaration}: builds a {spineNode} outside {spineBuilder}"
     let log := config.runLog
     if uses.constants.contains log.reader && declaration != log.reader then
@@ -379,13 +386,13 @@ def scan (config : Config) : MetaM Report := do
     let fields := if isStructure env log.log then getStructureFields env log.log else #[]
     let readsField := fields.any (fun field => uses.constants.contains (log.log ++ field)) ||
       uses.projections.toList.any (·.1 == log.log)
-    if readsField && !isGenerated env declaration && !(log.log.isPrefixOf declaration && (← isInstance declaration)) then
+    if readsField && !exempt && !(log.log.isPrefixOf declaration && (← isInstance declaration)) then
       if log.fieldOwners.contains declaration then sawLogField := true
       else findings := findings.push s!"KD7 {module} {declaration}: reads the run log's positions outside {log.fieldOwners}"
     let keyedReads := keyedOrderReads config.keyedMaps value
     unless keyedReads.isEmpty do
       if config.keyedMaps.owners.any (·.isPrefixOf declaration) then sawKeyedOwner := true
-      else if !isGenerated env declaration then
+      else if !exempt then
         findings := findings.push
           s!"KD7 {module} {declaration}: reads the iteration order of a unit-keyed map ({keyedReads.toList})"
     for rule in callRules do
@@ -585,8 +592,10 @@ def RunLog.runPosition (log : RunLog) (unit : Nat) : Nat := log.positions.getD u
 def orderKey (log : RunLog) (unit : Nat) : Nat := log.runPosition unit
 def seededPosition (log : RunLog) : Nat := log.runPosition 0
 def seededPositions (log : RunLog) : Nat := log.positions.length
+private def seededPrivatePositions (log : RunLog) : Nat := log.positions.length
 def byRun (map : KeyMap UnitKey Nat) : List Nat := map.toList.map (·.2)
 def seededKeyOrder (map : KeyMap UnitKey Nat) : Option Nat := (map.toList.map (·.2)).head?
+private def seededPrivateKeyOrder (map : KeyMap UnitKey Nat) : Option Nat := (map.toList.map (·.2)).head?
 def keyFree (map : KeyMap UnitKey Nat) : Nat := map.size
 def otherKeyOrder (map : KeyMap Nat Nat) : List Nat := map.toList.map (·.2)
 end Step
@@ -654,6 +663,8 @@ def path : Spine → List Nat
 def push (step : Nat) (parent : Spine) : Spine :=
   .node step (step :: parent.path) (parent.depth + 1) (parent.fingerprint + 1) parent
 def seededNode (parent : Spine) : Spine := .node 0 parent.path parent.depth parent.fingerprint parent
+private def seededPrivateNode (parent : Spine) : Spine := .node 1 parent.path parent.depth parent.fingerprint parent
+theorem nodeDepth (parent : Spine) : (Spine.node 0 [] 0 0 parent).depth = 0 := rfl
 def same (a b : Spine) : Bool := a.depth == b.depth && a.fingerprint == b.fingerprint && a.path == b.path
 def seededPathFirst (a b : Spine) : Bool := a.path == b.path && a.depth == b.depth && a.fingerprint == b.fingerprint
 def seededCachedOnly (a b : Spine) : Bool := a.depth == b.depth && a.fingerprint == b.fingerprint
@@ -677,6 +688,7 @@ end Kernel
 
 /-- Which fixture namespace is a module: the longest prefix among the fixture's stand-in modules. -/
 def fixtureModuleOf (declaration : Name) : Option Name :=
+  let declaration := privateToUserName declaration
   let modules := [`Kernel.Step, `Kernel.Feature.Flow, `Kernel.Feature.Data, `Kernel.Feature.MultiInstance,
     `Kernel.Feature.Work, `Kernel.IL.Types, `Kernel.Hooks, `Kernel.State, `Kernel.Laws.State]
   match modules.filter (·.isPrefixOf declaration) with
@@ -699,7 +711,11 @@ def expectedInFixture : List String := [
   "Kernel.seededUncontracted: an instance on the spine key Kernel.Unkeyed reaches no key-order contract",
   "Kernel.Step.seededPosition: reads the run log through Kernel.Step.RunLog.runPosition outside",
   "Kernel.Step.seededPositions: reads the run log's positions outside",
-  "Kernel.Step.seededKeyOrder: reads the iteration order of a unit-keyed map ([Kernel.KeyMap.toList])"]
+  "Kernel.Step.seededKeyOrder: reads the iteration order of a unit-keyed map ([Kernel.KeyMap.toList])",
+  -- A private declaration's name starts `_private`, which `Name.isInternal` counts as compiler-generated.
+  "Kernel.Spine.seededPrivateNode: builds a Kernel.Spine.node outside Kernel.Spine.push",
+  "Kernel.Step.seededPrivatePositions: reads the run log's positions outside",
+  "Kernel.Step.seededPrivateKeyOrder: reads the iteration order of a unit-keyed map"]
 
 /-- The fixture's unit-keyed map: its own stand-in for `Std.ExtTreeMap`, which the fixture does not import. -/
 def fixtureKeyedMaps : KeyedMapRule :=
@@ -732,7 +748,7 @@ def selfTest : IO UInt32 := do
     unless (joined.splitOn expected).length > 1 do
       IO.eprintln s!"self-test: the seeded violation was not reported: {expected}"
       failed := true
-  for clean in ["Kernel.Spine.same", "Kernel.instBEqKeyed", "Kernel.Spine.push", "Kernel.Step.orderKey",
+  for clean in ["Kernel.Spine.same", "Kernel.instBEqKeyed", "Kernel.Spine.push", "Kernel.Spine.nodeDepth", "Kernel.Step.orderKey",
       "Kernel.Step.RunLog.record", "Kernel.Step.byRun", "Kernel.Step.keyFree", "Kernel.Step.otherKeyOrder",
       "Kernel.Feature.MultiInstance.goodSlots"] do
     if (joined.splitOn (clean ++ ":")).length > 1 then
