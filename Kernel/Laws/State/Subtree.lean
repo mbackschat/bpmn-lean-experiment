@@ -396,4 +396,19 @@ theorem itemsInside_eq {s : State} (ready : RangeKeyed s) (scope : ScopeOccurren
   rw [itemsInside_def]
   exact itemsWithin_filter ready scope fun _ selected => inside_atOrBelow (List.contains_iff_mem.mp selected)
 
+/-! ## An owner's scope occurrences, read by key range -/
+
+/-- `State.ownedBy` reads what it finds standing and naming the owner, whatever the state. -/
+theorem mem_ownedBy {s : State} {owner : OccurrenceId} {entry : ScopeOccurrence} (member : entry ∈ s.ownedBy owner) :
+    entry ∈ s.scopes ∧ entry.occurrence = some owner := by
+  obtain ⟨⟨scope, found⟩, named⟩ := mem_ownedIn member
+  exact ⟨mem_scopeList.mpr ⟨scope, found⟩, named⟩
+
+/-- **`State.ownedBy` is the filter of the scope occurrences by owner**, in the same order, wherever the owner index
+indexes them (`OwnersIndexedBy`). -/
+theorem ownedBy_eq {s : State} (indexed : OwnersIndexed s) (owner : OccurrenceId) :
+    s.ownedBy owner = s.scopes.filter (·.occurrence == some owner) := by
+  rw [State.ownedBy, ownedIn_eq indexed, scopes_eq, scopeList_eq]
+  rfl
+
 end Kernel.Laws.State

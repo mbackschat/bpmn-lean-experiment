@@ -109,11 +109,12 @@ def withoutRecord (state : State) (id : OccurrenceId) : State :=
     busyCount := busyUnmark state.busyCount ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy)
     idled := idleReport state.idled state.issuing ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy) }
 
-/-- Remove the occurrence record `id` and the scope occurrences it owns, if any, in the order of their positions under
-`le`. The record goes first, so that leaving a scope does not cancel the occurrence that owns it. -/
+/-- Remove the occurrence record `id` and the scope occurrences it owns, if any, read off the owner index
+(`State.ownedBy`), in the order of their positions under `le`. The record goes first, so that leaving a scope does not
+cancel the occurrence that owns it. -/
 def removeOccurrence (state : State) (le : Issue → Issue → Bool) (id : OccurrenceId) : State :=
   let removed := state.withoutRecord id
-  ((removed.scopes.filter (·.occurrence == some id)).mergeSort fun a b => le a.position b.position).foldl
+  ((removed.ownedBy id).mergeSort fun a b => le a.position b.position).foldl
     (fun state scope => state.leaveScope le scope.id) removed
 
 /-- Close the open items inside `scope`, its own included, read as the key range within it (`itemsWithin`) and cut by
@@ -126,11 +127,11 @@ def withdrawInside (state : State) (scope : ScopeOccurrenceId) : State :=
       idled := idleReport state.idled state.issuing (items.flatMap OpenItem.busy) }
 
 /-- Close the open items `cancelOccurrence` removes with the occurrence `id`: its own, those attached to it with
-their reservations, and those inside the scope occurrences it owns. A firing that interrupts withdraws them at once,
+their reservations, and those inside the scope occurrences it owns (`State.ownedBy`). A firing that interrupts withdraws them at once,
 while the cancellation itself is still queued, so that no firing queued before it finds them open. -/
 def withdrawOccurrence (state : State) (id : OccurrenceId) : State :=
   let closed := (state.closeOwnItems id).disarm id
-  (closed.scopes.filter (·.occurrence == some id)).foldl (fun state scope => state.withdrawInside scope.id) closed
+  (closed.ownedBy id).foldl (fun state scope => state.withdrawInside scope.id) closed
 
 /-- Cancel the occurrence `id` wherever it stands: its items and subscriptions go, the scope occurrence it owns is
 left, and it is journalled cancelled. -/

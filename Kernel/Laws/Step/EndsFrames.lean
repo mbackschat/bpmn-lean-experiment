@@ -525,7 +525,7 @@ theorem removeOccurrence_frame (formed : WellFormed program s) {record : Occurre
   obtain ⟨within, recorded, _, rest⟩ := rest
   obtain ⟨stands, instances⟩ := rest
   simp only [leaveAll] at commutes frame within recorded stands instances
-  rw [Laws.State.removeOccurrence_eq, commutes]
+  rw [Laws.State.removeOccurrence_eq formed.owners, commutes]
   have keyed := Laws.State.leaveAll_occurrencesKeyed (le := le)
     ((s.scopes.filter (·.occurrence == some record.id)).mergeSort fun a b => le a.position b.position) s
     formed.distinct.occurrencesKeyed
@@ -544,7 +544,7 @@ private theorem removeOccurrence_absent (formed : WellFormed program s) {id : Oc
   have unowned : s.scopes.filter (·.occurrence == some id) = [] := List.filter_eq_nil_iff.mpr fun entry inside owns => by
     obtain ⟨owner, held, named, _⟩ := formed.owned.scopeOwners entry inside id (by simpa using owns)
     exact absent (List.mem_map.mpr ⟨owner, held, named⟩)
-  rw [Laws.State.removeOccurrence_eq, unowned, List.mergeSort_nil]
+  rw [Laws.State.removeOccurrence_eq formed.owners, unowned, List.mergeSort_nil]
   rfl
 
 /-- Journalling the cancelled end of a removed occurrence the removal spared closes the frame. -/
@@ -606,7 +606,7 @@ theorem cancelOccurrence_frame (formed : WellFormed program s) (id : OccurrenceI
     have kept := Laws.State.withdrawAll_kept
       (((s.closeOwnItems occurrence.id).disarm occurrence.id).scopes.filter (·.occurrence == some occurrence.id))
       ((s.closeOwnItems occurrence.id).disarm occurrence.id)
-    rw [← Laws.State.withdrawOccurrence_eq] at uFormed occurrences kept
+    rw [← Laws.State.withdrawOccurrence_eq formed.owners] at uFormed occurrences kept
     rw [Laws.State.disarm_eq, Laws.State.closeOwnItems_eq] at occurrences kept
     have within : ∀ o ∈ (s.withdrawOccurrence occurrence.id).occurrences, o ∈ s.occurrences := fun o inside => by
       rw [occurrences] at inside

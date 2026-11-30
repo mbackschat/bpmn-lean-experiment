@@ -139,7 +139,7 @@ theorem withdrawOccurrence_fired {s : State} (formed : WellFormed program s) {it
   obtain ⟨withdrawn, fewer, same⟩ := withdrawAll _ _ (disarm_wellFormed (closeOwnItems_wellFormed formed id) id)
   have kept := withdrawAll_kept (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id))
     ((s.closeOwnItems id).disarm id)
-  rw [← withdrawOccurrence_eq] at withdrawn fewer same kept
+  rw [← withdrawOccurrence_eq formed.owners] at withdrawn fewer same kept
   have scopes : (s.withdrawOccurrence id).scopeMap = s.scopeMap := by
     rw [kept.scopeMap, disarm_eq, closeOwnItems_eq]; try rfl
   refine ⟨withdrawn, fired.shrink scopes (by rw [kept.instanceId, disarm_eq, closeOwnItems_eq]; try rfl)

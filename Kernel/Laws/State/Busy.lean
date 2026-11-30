@@ -608,7 +608,7 @@ theorem leaveAll_busy : ∀ (scopes : List ScopeOccurrence) (t : State), BusyCou
 does. -/
 theorem removeOccurrence_busy {s : State} (counted : BusyCounted s) (indexed : TokensIndexed s) (ready : RangeKeyed s)
     (id : OccurrenceId) : BusyCounted (s.removeOccurrence le id) := by
-  rw [removeOccurrence_eq]
+  rw [removeOccurrence_def]
   exact leaveAll_busy _ _ (withoutRecord_busy counted ready.occurrences id) (by rw [withoutRecord_eq]; exact indexed)
     (withoutRecord_rangeKeyed ready id)
 

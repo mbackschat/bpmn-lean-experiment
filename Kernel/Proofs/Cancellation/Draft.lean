@@ -33,9 +33,8 @@ private theorem withdrawInside_journal (s : State) (scope : ScopeOccurrenceId) :
   rw [Laws.State.withdrawInside_eq]
 
 private theorem withdrawOccurrence_journal (s : State) (id : OccurrenceId) : journalOf (s.withdrawOccurrence id) = journalOf s := by
-  have kept := Laws.State.withdrawAll_kept
-    (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)) ((s.closeOwnItems id).disarm id)
-  rw [Laws.State.withdrawOccurrence_eq]
+  have kept := Laws.State.withdrawAll_kept (s.ownedBy id) ((s.closeOwnItems id).disarm id)
+  rw [Laws.State.withdrawOccurrence_def]
   exact Prod.ext (kept.draft.trans (by rw [Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]))
     (kept.transitions.trans (by rw [Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]))
 

@@ -97,7 +97,7 @@ theorem stateFacts : Laws.Step.StateFacts where
       fun fresh standing => reserves.fresh fresh (by rw [reserves.placed]; exact standing), reserves.scopes,
       by rw [Laws.State.reserve_slots]⟩
   removeOccurrence state le id := by
-    rw [Laws.State.removeOccurrence_eq]
+    rw [Laws.State.removeOccurrence_def]
     obtain ⟨scopes, instances⟩ := leaveAll_kept (le := le) _ (State.withoutRecord state id)
     rw [Laws.State.withoutRecord_scopes] at scopes
     have held : (State.withoutRecord state id).slots.instances = state.slots.instances := by rw [Laws.State.withoutRecord_eq]

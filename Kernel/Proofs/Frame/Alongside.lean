@@ -359,7 +359,7 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
   · have unowned : ∀ entry ∈ s.scopes, entry.occurrence ≠ some id := fun entry inside owns => by
       obtain ⟨owner, present, named, _⟩ := formed.owned.scopeOwners entry inside id owns
       exact absent (List.mem_map.mpr ⟨owner, present, named⟩)
-    rw [Laws.State.removeOccurrence_eq,
+    rw [Laws.State.removeOccurrence_eq formed.owners,
       List.filter_eq_nil_iff.mpr fun entry inside owns => unowned entry inside (by simpa using owns), List.mergeSort_nil]
     exact without s id formed.distinct.occurrencesKeyed unowned kept
   obtain ⟨record, member, rfl⟩ := List.mem_map.mp (Classical.not_not.mp absent)
@@ -420,7 +420,7 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
       have owned : entry.occurrence = some record.id := by simpa using owns
       exact ⟨entryMember, formed.ownedBelow entry entryMember record member owned, owned⟩)
     (fun entry inside owns => List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨inside, by simpa using owns⟩)) kept
-  rw [Laws.State.removeOccurrence_eq, commutes]
+  rw [Laws.State.removeOccurrence_eq formed.owners, commutes]
   exact without _ _ (Laws.State.leaveAll_occurrencesKeyed _ s formed.distinct.occurrencesKeyed) none kept
 
 /-- Withdrawing the items inside a scope occurrence moves nothing `rel` reads. -/
@@ -439,7 +439,7 @@ theorem FrameAlongside.withdrawAll {rel : State → Prop} {program : Program} (s
 it owns, which only the disarming may move anything `rel` reads of. -/
 theorem FrameAlongside.withdrawOccurrence {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
     (formed : WellFormed program s) (kept : rel s) (id : OccurrenceId) : rel (s.withdrawOccurrence id) := by
-  rw [Laws.State.withdrawOccurrence_eq]
+  rw [Laws.State.withdrawOccurrence_eq formed.owners]
   refine side.withdrawAll _ _ (side.disarm _ id (Laws.State.closeOwnItems_wellFormed formed id) ?_)
   rw [Laws.State.closeOwnItems_eq]
   exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) kept
@@ -462,7 +462,7 @@ theorem FrameAlongside.cancelOccurrence (le : Issue → Issue → Bool) {rel : S
     have withdrawn := (Laws.State.withdrawAll
       (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)) _
       (Laws.State.disarm_wellFormed (Laws.State.closeOwnItems_wellFormed formed id) id)).1
-    rw [← Laws.State.withdrawOccurrence_eq] at withdrawn
+    rw [← Laws.State.withdrawOccurrence_eq formed.owners] at withdrawn
     rw [cancels]
     exact ends _ ended cancelled (side.removeOccurrence le without withdrawn (side.withdrawOccurrence formed kept id))
 

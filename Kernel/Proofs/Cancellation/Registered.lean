@@ -376,9 +376,8 @@ private theorem reopened_occurrences {program : Program} {s : State} (formed : W
 private theorem withdrawOccurrence_kept (s : State) (id : OccurrenceId) :
     (∀ o ∈ (s.withdrawOccurrence id).occurrences, o ∈ s.occurrences) ∧ (s.withdrawOccurrence id).scopes = s.scopes ∧
       (s.withdrawOccurrence id).slots = s.slots := by
-  have kept := Laws.State.withdrawAll_kept
-    (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)) ((s.closeOwnItems id).disarm id)
-  rw [Laws.State.withdrawOccurrence_eq, kept.occurrences, kept.scopes, kept.slots, Laws.State.disarm_eq,
+  have kept := Laws.State.withdrawAll_kept (s.ownedBy id) ((s.closeOwnItems id).disarm id)
+  rw [Laws.State.withdrawOccurrence_def, kept.occurrences, kept.scopes, kept.slots, Laws.State.disarm_eq,
     Laws.State.closeOwnItems_eq]
   exact ⟨fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1, rfl, rfl⟩
 

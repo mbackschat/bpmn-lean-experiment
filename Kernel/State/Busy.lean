@@ -96,6 +96,11 @@ def ownersDrop (index : OwnerIndex) (scope : ScopeOccurrenceId) : Option Occurre
     if rest.isEmpty then index.erase owner else index.insert owner rest
   | none => index
 
+/-- The scope occurrences of `scopes` the occurrence `owner` owns, in key order: the set under `owner` in `index`
+(DC21), each looked up by key and kept only if it names `owner`, so what it reads needs no invariant. -/
+def ownedIn (index : OwnerIndex) (scopes : ScopeMap) (owner : OccurrenceId) : List ScopeOccurrence :=
+  (index.getD owner ∅).keys.filterMap fun scope => (scopes[scope]?).filter (·.occurrence == some owner)
+
 /-- The owner index of `scopes`, built in one pass: what the commit's renaming writes, as it renames every scope
 occurrence, and what a host restores a decoded state's index to. -/
 def ownersOf (scopes : ScopeMap) : OwnerIndex :=

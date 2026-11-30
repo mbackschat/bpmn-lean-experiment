@@ -338,10 +338,14 @@ key it is the list view's search (`Laws.State.scopeOf?_find`). -/
 def calledRoot (state : State) (scope : ScopeOccurrenceId) : Bool :=
   ((state.scopeOf? scope).bind (·.calledInstance)).isSome
 
+/-- The scope occurrences the occurrence `owner` owns, in key order, read off the owner index (DC21) without a pass over
+the scope occurrences: the filter of `State.scopes` by owner wherever the index indexes them (`Laws.State.ownedBy_eq`). -/
+@[expose] def ownedBy (state : State) (owner : OccurrenceId) : List ScopeOccurrence := ownedIn state.owners state.scopeMap owner
+
 /-- The local or child scope occurrence an occurrence `host` owns, when its inputs or its Scope gave it one. A called
 instance's root belongs to the callee and is never the host's own. -/
 def localScope? (state : State) (host : OccurrenceId) : Option ScopeOccurrenceId :=
-  (state.scopes.find? fun own => own.occurrence == some host && own.calledInstance.isNone).map (·.id)
+  ((state.ownedBy host).find? (·.calledInstance.isNone)).map (·.id)
 
 /-- The scope occurrence an occurrence `host` reads from and writes outward from: its own scope (`localScope?`), so its
 input-mapped locals are visible (`PvmExecutionImpl.java:1304-1318`), otherwise `scope`, the enclosing one. -/

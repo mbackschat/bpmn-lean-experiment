@@ -74,7 +74,7 @@ theorem leaveAll_owners : ∀ (scopes : List ScopeOccurrence) (t : State), Range
 /-- Removing an occurrence keeps the owner index coherent: its record goes, and each scope occurrence it owns is left. -/
 theorem removeOccurrence_owners {s : State} (ready : RangeKeyed s) (indexed : OwnersIndexed s) (id : OccurrenceId) :
     OwnersIndexed (s.removeOccurrence le id) := by
-  rw [removeOccurrence_eq]
+  rw [removeOccurrence_def]
   exact leaveAll_owners _ _ (withoutRecord_rangeKeyed ready id) (by rw [withoutRecord_eq]; exact indexed)
 
 end Kernel.Laws.State

@@ -73,7 +73,7 @@ export {
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
 };
 import {
-  busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type OwnerIndex, ownersDrop, ownersPut, type TokenIndex,
+  busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, ownedIn, type OwnerIndex, ownersDrop, ownersPut, type TokenIndex,
   tokensAdd, tokensReplaced, tokensTake,
 } from "./state/busy.js";
 export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensReplaced, tokensTake };
@@ -538,12 +538,15 @@ export function calledRoot(state: State, scope: ScopeOccurrenceId): boolean {
   return (scopeOf(state, scope)?.calledInstance ?? null) !== null;
 }
 
+/** Lean's `State.ownedBy`: the scope occurrences `owner` owns, in key order, read off the owner index (DC21). */
+export function ownedBy(state: State, owner: OccurrenceId): ScopeOccurrence[] { return ownedIn(state.owners, state.scopes, owner); }
+
 /**
  * The local or child scope occurrence an occurrence `host` owns, when its inputs or its Scope gave it one. A called
  * instance's root belongs to the callee and is never the host's own.
  */
 export function localScope(state: State, host: OccurrenceId): ScopeOccurrenceId | null {
-  return orderedFind(state.scopes, (entry) => entry.occurrence === host && entry.calledInstance === null)?.id ?? null;
+  return ownedBy(state, host).find((entry) => entry.calledInstance === null)?.id ?? null;
 }
 
 /**

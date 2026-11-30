@@ -7,7 +7,7 @@ import { type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInser
 import { type OpenItem } from "./items.js";
 import {
   compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type Occurrence, type OccurrenceId, rootScope, type ScopeMap,
-  type ScopeOccurrenceId, type UnitKey,
+  type ScopeOccurrence, type ScopeOccurrenceId, type UnitKey,
 } from "./occurrence.js";
 
 /** Lean's `busyMark`: `count` with one more busy mark on each of `scopes`, repeats counted. */
@@ -84,6 +84,19 @@ export function ownersDrop(index: OwnerIndex, scope: ScopeOccurrenceId, owner: O
   if (owner === null) return index;
   const rest = orderedErase(orderedGet(index, owner, compareOccurrenceId) ?? null, scope, compareScopeOccurrenceId);
   return rest === null ? orderedErase(index, owner, compareOccurrenceId) : orderedInsert(index, owner, rest, compareOccurrenceId);
+}
+
+/**
+ * Lean's `ownedIn`: the scope occurrences of `scopes` the occurrence `owner` owns, in key order: the set under `owner` in
+ * `index` (DC21), each looked up by key and kept only if it names `owner`.
+ */
+export function ownedIn(index: OwnerIndex, scopes: ScopeMap, owner: OccurrenceId): ScopeOccurrence[] {
+  const owned: ScopeOccurrence[] = [];
+  for (const [scope] of orderedEntries(orderedGet(index, owner, compareOccurrenceId) ?? null)) {
+    const entry = orderedGet(scopes, scope, compareScopeOccurrenceId);
+    if (entry !== undefined && entry.occurrence === owner) owned.push(entry);
+  }
+  return owned;
 }
 
 /** Lean's `ownersOf`: the owner index of `scopes`, built in one pass, what the renaming writes and the host restores. */

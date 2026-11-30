@@ -56,7 +56,7 @@ theorem leaveScopes_issuerKept :
   | entry :: rest, s => (leaveScope_issuerKept s entry.id).trans (leaveScopes_issuerKept rest _)
 
 theorem removeOccurrence_issuerKept (s : State) (id : OccurrenceId) : IssuerKept s (s.removeOccurrence le id) := by
-  rw [removeOccurrence_eq]
+  rw [removeOccurrence_def]
   refine IssuerKept.trans ?_ (leaveScopes_issuerKept _ _)
   rw [withoutRecord_eq]
   exact ⟨rfl, rfl⟩
@@ -66,12 +66,12 @@ theorem disarm_issuerKept (s : State) (host : OccurrenceId) : IssuerKept s (s.di
   exact ⟨rfl, rfl⟩
 
 theorem withdrawOccurrence_issuerKept (s : State) (id : OccurrenceId) : IssuerKept s (s.withdrawOccurrence id) := by
-  rw [withdrawOccurrence_eq]
+  rw [withdrawOccurrence_def]
   have disarmed : IssuerKept s ((s.closeOwnItems id).disarm id) := by
     have closed : IssuerKept s (s.closeOwnItems id) := by rw [closeOwnItems_eq]; exact ⟨rfl, rfl⟩
     exact closed.trans (disarm_issuerKept _ id)
   generalize (s.closeOwnItems id).disarm id = t at disarmed ⊢
-  generalize t.scopes.filter (·.occurrence == some id) = entries
+  generalize s.ownedBy id = entries
   induction entries generalizing t with
   | nil => exact disarmed
   | cons entry rest ih =>
@@ -152,7 +152,7 @@ theorem leaveScopes_countersFrom {start : State} :
 /-- `State.removeOccurrence` erases its item counter and leaves the scope occurrences it owned: it prunes counters only. -/
 theorem removeOccurrence_countersFrom {start s : State} (counted : CountersFrom start s) (id : OccurrenceId) :
     CountersFrom start (s.removeOccurrence le id) := by
-  rw [removeOccurrence_eq, withoutRecord_eq]
+  rw [removeOccurrence_def, withoutRecord_eq]
   exact leaveScopes_countersFrom _ _
     (counted.lower (fun _ => Nat.le_refl _) (fun _ => Nat.le_refl _) fun _ => getD_erase_le _ _ _)
 
@@ -165,11 +165,11 @@ theorem disarm_countersFrom {start s : State} (counted : CountersFrom start s) (
 /-- Withdrawing an occurrence's items moves no counter but the reservations' its disarming drops. -/
 theorem withdrawOccurrence_countersFrom {start s : State} (counted : CountersFrom start s) (id : OccurrenceId) :
     CountersFrom start (s.withdrawOccurrence id) := by
-  rw [withdrawOccurrence_eq]
+  rw [withdrawOccurrence_def]
   have disarmed := disarm_countersFrom (s := s.closeOwnItems id)
     (counted.same (by rw [closeOwnItems_eq]) (by rw [closeOwnItems_eq]) (by rw [closeOwnItems_eq]) (by rw [closeOwnItems_eq]) (by rw [closeOwnItems_eq])) id
   generalize (s.closeOwnItems id).disarm id = t at disarmed ⊢
-  generalize t.scopes.filter (·.occurrence == some id) = entries
+  generalize s.ownedBy id = entries
   induction entries generalizing t with
   | nil => exact disarmed
   | cons entry rest ih => exact ih _ (disarmed.same (by simp only [withdrawInside_eq])

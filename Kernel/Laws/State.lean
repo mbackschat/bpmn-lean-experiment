@@ -357,7 +357,7 @@ theorem calledRoot_eq (state : State) (scope : ScopeOccurrenceId) :
 theorem localScope?_stands {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId}
     (found : state.localScope? host = some scope) : ∃ entry ∈ state.scopes, entry.id = scope := by
   obtain ⟨entry, member, same⟩ := Option.map_eq_some_iff.mp (by simpa only [State.localScope?] using found)
-  exact ⟨entry, List.mem_of_find?_eq_some member, same⟩
+  exact ⟨entry, (mem_ownedBy (List.mem_of_find?_eq_some member)).1, same⟩
 
 /-- A frame shows every name but an item of a Scope other than its own element. -/
 theorem shows_eq (state : State) (program : Program) (scope : ScopeOccurrenceId) (name : String) :

@@ -6,7 +6,7 @@
  */
 import {
   busyUnmark, closeOwnItems, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, keyOf, type OccurrenceId, occurrenceBusy,
-  occurrenceOf, type Occurrence, openItemBusy, scopeOccurrenceParent, type State, orderedErase, orderedFilter, orderedGet, orderedSelect,
+  occurrenceOf, type Occurrence, openItemBusy, ownedBy, scopeOccurrenceParent, type State, orderedErase, orderedFilter, orderedGet, orderedSelect,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot,
 } from "../state.js";
 import { ownersDrop } from "./busy.js";
@@ -154,7 +154,7 @@ export function withoutRecord(state: State, id: OccurrenceId): State {
  */
 export function removeOccurrence(state: State, le: PositionLe, id: OccurrenceId): State {
   const removed = withoutRecord(state, id);
-  return orderedSelect(removed.scopes, (scope) => scope.occurrence === id)
+  return ownedBy(removed, id)
     .sort((left, right) => le(left.position, right.position) ? (le(right.position, left.position) ? 0 : -1) : 1)
     .reduce((current, scope) => leaveScope(current, le, scope.id), removed);
 }
@@ -191,7 +191,7 @@ export function withdrawInside(state: State, scope: ScopeOccurrenceId): State {
  */
 export function withdrawOccurrence(state: State, id: OccurrenceId): State {
   const closed = disarm(closeOwnItems(state, id), id);
-  return orderedSelect(closed.scopes, (scope) => scope.occurrence === id).reduce((current, scope) => withdrawInside(current, scope.id), closed);
+  return ownedBy(closed, id).reduce((current, scope) => withdrawInside(current, scope.id), closed);
 }
 
 /**

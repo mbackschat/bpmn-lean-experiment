@@ -328,4 +328,92 @@ theorem ownersOf_indexed (scopes : ScopeMap) : OwnersIndexedBy (ownersOf scopes)
       · exact .inl (.inl h)
       · exact .inr h
 
+/-! ## Reading an owner's scope occurrences -/
+
+/-- Two lists strictly sorted by a lawful order that hold the same members are one list. -/
+theorem eq_of_sorted_mem {κ : Type} [Ord κ] [Std.TransOrd κ] :
+    ∀ {l₁ l₂ : List κ}, l₁.Pairwise (fun a b => compare a b = .lt) → l₂.Pairwise (fun a b => compare a b = .lt) →
+      (∀ x, x ∈ l₁ ↔ x ∈ l₂) → l₁ = l₂
+  | [], [], _, _, _ => rfl
+  | [], b :: _, _, _, mem => absurd ((mem b).mpr (List.mem_cons_self ..)) List.not_mem_nil
+  | a :: _, [], _, _, mem => absurd ((mem a).mp (List.mem_cons_self ..)) List.not_mem_nil
+  | a :: as, b :: bs, h₁, h₂, mem => by
+    have irrefl : ∀ x : κ, compare x x ≠ .lt := fun x h => by rw [Std.ReflCmp.compare_self (cmp := compare)] at h; cases h
+    have heads : a = b := by
+      apply Classical.byContradiction
+      intro apart
+      have ab : compare a b = .lt := by
+        rcases List.mem_cons.mp ((mem b).mpr (List.mem_cons_self ..)) with same | later
+        · exact absurd same.symm apart
+        · exact List.rel_of_pairwise_cons h₁ later
+      have ba : compare b a = .lt := by
+        rcases List.mem_cons.mp ((mem a).mp (List.mem_cons_self ..)) with same | later
+        · exact absurd same apart
+        · exact List.rel_of_pairwise_cons h₂ later
+      rw [Std.OrientedCmp.eq_swap (cmp := compare) (a := b) (b := a), ab] at ba
+      cases ba
+    subst heads
+    congr 1
+    refine eq_of_sorted_mem h₁.of_cons h₂.of_cons fun x => ⟨fun inside => ?_, fun inside => ?_⟩
+    · rcases List.mem_cons.mp ((mem x).mp (List.mem_cons_of_mem _ inside)) with same | later
+      · subst same; exact absurd (List.rel_of_pairwise_cons h₁ inside) (irrefl _)
+      · exact later
+    · rcases List.mem_cons.mp ((mem x).mpr (List.mem_cons_of_mem _ inside)) with same | later
+      · subst same; exact absurd (List.rel_of_pairwise_cons h₂ inside) (irrefl _)
+      · exact later
+
+/-- Reading, by key, the values a predicate selects of the keys whose values it selects is the filter of the entries. -/
+theorem keys_filterMap {κ ν : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] (m : Std.ExtTreeMap κ ν compare)
+    (p : ν → Bool) :
+    ((m.toList.map (·.1)).filter fun k => (m[k]?).any p).filterMap (fun k => (m[k]?).filter p) =
+      (m.toList.filter (p ·.2)).map (·.2) := by
+  suffices read : ∀ l : List (κ × ν), (∀ e ∈ l, e ∈ m.toList) →
+      ((l.map (·.1)).filter fun k => (m[k]?).any p).filterMap (fun k => (m[k]?).filter p) = (l.filter (p ·.2)).map (·.2) from
+    read _ fun _ h => h
+  intro l
+  induction l with
+  | nil => intro _; rfl
+  | cons e rest ih =>
+    intro listed
+    have here : m[e.1]? = some e.2 := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (listed e (List.mem_cons_self ..))
+    have tail := ih fun x h => listed x (List.mem_cons_of_mem _ h)
+    simp only [Option.filter] at tail
+    cases selected : p e.2 <;> simp [here, selected, tail, Option.filter]
+
+/-- What `ownedIn` reads stands in `scopes` under its own key and names `owner`, whatever the index. -/
+theorem mem_ownedIn {index : OwnerIndex} {scopes : ScopeMap} {owner : OccurrenceId} {entry : ScopeOccurrence}
+    (member : entry ∈ ownedIn index scopes owner) :
+    (∃ scope : ScopeOccurrenceId, scopes[scope]? = some entry) ∧ entry.occurrence = some owner := by
+  obtain ⟨scope, -, found⟩ := List.mem_filterMap.mp member
+  cases at_ : scopes[scope]? with
+  | none => simp [at_] at found
+  | some value =>
+    rw [at_] at found
+    simp only [Option.filter] at found
+    split at found
+    · cases found
+      exact ⟨⟨scope, at_⟩, beq_iff_eq.mp (by assumption)⟩
+    · cases found
+
+/-- **An owner's scope occurrences read off the owner index** (`ownedIn`) are the filter of the scope occurrences by
+owner, in the same order, in every state the index indexes: both are the owner's scope occurrences in key order. -/
+theorem ownedIn_eq {index : OwnerIndex} {scopes : ScopeMap} (indexed : OwnersIndexedBy index scopes) (owner : OccurrenceId) :
+    ownedIn index scopes owner = (scopes.toList.map (·.2)).filter (·.occurrence == some owner) := by
+  have rewrite : (scopes.toList.map (·.2)).filter (·.occurrence == some owner) =
+      ((scopes.toList.map (·.1)).filter fun k => (scopes[k]?).any (·.occurrence == some owner)).filterMap
+        (fun k => (scopes[k]?).filter (·.occurrence == some owner)) := by
+    rw [keys_filterMap, List.filter_map]
+    rfl
+  rw [rewrite, ownedIn]
+  congr 1
+  apply eq_of_sorted_mem
+  · exact Std.ExtTreeMap.ordered_keys
+  · exact (Range.keys_sorted scopes).filter _
+  · intro x
+    rw [Std.ExtTreeMap.mem_keys, indexed.members, List.mem_filter, Range.mem_keys]
+    unfold ownerIn
+    cases found : scopes[x]? with
+    | none => simp
+    | some entry => simp
+
 end Kernel.Laws.State

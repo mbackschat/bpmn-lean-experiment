@@ -685,18 +685,27 @@ theorem withoutRecord_rangeKeyed {s : State} (ready : RangeKeyed s) (id : Occurr
 @[simp] theorem withoutRecord_instanceId (s : State) (id : OccurrenceId) : (s.withoutRecord id).instanceId = s.instanceId := by
   rw [withoutRecord_eq]
 
-/-- `State.removeOccurrence` leaves the scope occurrences the occurrence owns after removing its record. -/
-theorem removeOccurrence_eq (s : State) (id : OccurrenceId) :
+/-- `State.removeOccurrence` leaves the scope occurrences the owner index lists for the occurrence after removing its
+record, whatever the state. -/
+theorem removeOccurrence_def (s : State) (id : OccurrenceId) :
+    s.removeOccurrence le id =
+      ((s.ownedBy id).mergeSort fun a b => le a.position b.position).foldl
+        (fun t entry => t.leaveScope le entry.id) (State.withoutRecord s id) := by
+  simp [State.removeOccurrence, withoutRecord_eq, State.ownedBy]
+
+/-- `State.removeOccurrence` leaves the scope occurrences the occurrence owns after removing its record, wherever the
+owner index indexes them (`ownedBy_eq`). -/
+theorem removeOccurrence_eq {s : State} (indexed : OwnersIndexed s) (id : OccurrenceId) :
     s.removeOccurrence le id =
       ((s.scopes.filter (·.occurrence == some id)).mergeSort fun a b => le a.position b.position).foldl
         (fun t entry => t.leaveScope le entry.id) (State.withoutRecord s id) := by
-  simp [State.removeOccurrence, withoutRecord_eq, State.scopes]
+  rw [removeOccurrence_def, ownedBy_eq indexed]
 
 /-- Removing an occurrence leaves the token index coherent: neither the record's removal nor the leaving moves a token
 the index does not take with it. -/
 theorem removeOccurrence_tokensIn {s : State} (indexed : TokensIndexed s) (id : OccurrenceId) :
     TokensIndexed (s.removeOccurrence le id) := by
-  rw [removeOccurrence_eq]
+  rw [removeOccurrence_def]
   exact leaveAll_tokensIn _ _ (by rw [withoutRecord_eq]; exact indexed)
 
 /-- Leaving a scope occurrence that holds no record `id` commutes with removing the record. -/
@@ -830,10 +839,18 @@ theorem withdrawInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOc
         ((itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).flatMap OpenItem.busy) } := by
   rw [withdrawInside_eq, itemsInside_eq ready, openItems_cut_eq ready.items]
 
-theorem withdrawOccurrence_eq (s : State) (id : OccurrenceId) :
+/-- `State.withdrawOccurrence` withdraws inside the scope occurrences the owner index lists for the occurrence, whatever
+the state. -/
+theorem withdrawOccurrence_def (s : State) (id : OccurrenceId) :
+    s.withdrawOccurrence id = (s.ownedBy id).foldl (fun t entry => t.withdrawInside entry.id) ((s.closeOwnItems id).disarm id) := by
+  simp only [State.withdrawOccurrence, disarm_eq, closeOwnItems_eq, State.ownedBy]
+
+/-- `State.withdrawOccurrence` withdraws inside the scope occurrences the occurrence owns, wherever the owner index
+indexes them (`ownedBy_eq`). -/
+theorem withdrawOccurrence_eq {s : State} (indexed : OwnersIndexed s) (id : OccurrenceId) :
     s.withdrawOccurrence id = (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)).foldl
       (fun t entry => t.withdrawInside entry.id) ((s.closeOwnItems id).disarm id) := by
-  simp only [State.withdrawOccurrence]
+  rw [withdrawOccurrence_def, ownedBy_eq indexed, disarm_eq, closeOwnItems_eq]
 
 /-- `State.cancelOccurrence` of a standing occurrence withdraws its items, removes it and journals its end. -/
 theorem cancelOccurrence_some {s : State} {id : OccurrenceId} {occurrence : Occurrence} (found : s.occurrence? id = some occurrence) :

@@ -261,7 +261,7 @@ theorem removeOccurrence_wellFormed {s : State} (formed : WellFormed program s) 
     ((List.mergeSort_perm _ _).nodup_iff.mpr (scopesNodup.sublist List.filter_sublist)) owned
     (fun entry inside owns => List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨inside, by simpa using owns⟩))
   obtain ⟨fewer, none⟩ := rest
-  rw [removeOccurrence_eq, commutes]
+  rw [removeOccurrence_eq formed.owners, commutes]
   exact ⟨withoutRecord_wellFormed kept (fun item inside => free item (fewer.items inside)) none,
     by rw [withoutRecord_eq]; exact stands⟩
 
@@ -351,7 +351,7 @@ theorem cancel_wellFormed {s : State} (formed : WellFormed program s) (id : Occu
     subst named
     have closed := closeOwnItems_wellFormed formed occurrence.id
     obtain ⟨withdrawn, fewer, same⟩ := withdrawAll _ _ (disarm_wellFormed closed occurrence.id)
-    rw [← withdrawOccurrence_eq] at withdrawn fewer same
+    rw [← withdrawOccurrence_eq formed.owners] at withdrawn fewer same
     have stays : occurrence ∈ (s.withdrawOccurrence occurrence.id).occurrences := by
       rw [same, disarm_eq]
       refine mem_occurrenceList_filter_val.mpr ⟨by rw [closeOwnItems_eq]; exact member, ?_⟩
@@ -395,9 +395,9 @@ private theorem leaveAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : Stat
 private theorem removeOccurrence_shrinks {s : State} (keyed : ScopesKeyed s.scopeMap) (id : OccurrenceId) :
     (s.removeOccurrence le id).scopes.Sublist s.scopes ∧ (s.removeOccurrence le id).nextCompletion = s.nextCompletion ∧
       ScopeGrows s (s.removeOccurrence le id) := by
-  rw [removeOccurrence_eq]
+  rw [removeOccurrence_def]
   obtain ⟨fewer, same, grows⟩ := leaveAll_shrinks (le := le)
-    ((s.scopes.filter (·.occurrence == some id)).mergeSort fun a b => le a.position b.position) (State.withoutRecord s id)
+    ((s.ownedBy id).mergeSort fun a b => le a.position b.position) (State.withoutRecord s id)
     (by rw [withoutRecord_scopeMap]; exact keyed)
   have scopes : (State.withoutRecord s id).scopes = s.scopes := by rw [withoutRecord_eq]
   have completion : (State.withoutRecord s id).nextCompletion = s.nextCompletion := by rw [withoutRecord_eq]
@@ -503,9 +503,9 @@ theorem removal_shrinks {s : State} (keyed : ScopesKeyed s.scopeMap) :
   | some occurrence =>
     obtain ⟨_, _, cancels⟩ := cancelOccurrence_some found
     obtain ⟨fewer, same, grows⟩ := removeOccurrence_shrinks (s := s.withdrawOccurrence id) (by
-      rw [withdrawOccurrence_eq, (withdrawAll_kept _ _).scopeMap, disarm_eq, closeOwnItems_eq]; exact keyed) id
-    obtain ⟨scopes, position, ordinals, table⟩ := withdrawAll_shrinks _ ((s.closeOwnItems id).disarm id)
-    rw [← withdrawOccurrence_eq, disarm_eq, closeOwnItems_eq] at scopes position ordinals table
+      rw [withdrawOccurrence_def, (withdrawAll_kept _ _).scopeMap, disarm_eq, closeOwnItems_eq]; exact keyed) id
+    obtain ⟨scopes, position, ordinals, table⟩ := withdrawAll_shrinks (s.ownedBy id) ((s.closeOwnItems id).disarm id)
+    rw [← withdrawOccurrence_def, disarm_eq, closeOwnItems_eq] at scopes position ordinals table
     rw [cancels]
     exact ⟨fewer.trans (scopes ▸ .refl _), same.trans position,
       (ScopeGrows.of_same (congrArg (List.map ScopeOccurrence.id) scopes) ordinals (.of_eq table)).trans grows⟩
