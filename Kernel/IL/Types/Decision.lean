@@ -58,6 +58,7 @@ structure TestList where
   deriving Repr
 
 /-- A text outside the subset's grammar, with the element-level `expressionLanguage` it names, if any. -/
+-- guard-exception(19): refused whole with every holder (`decision.feel`, `decision.inputExpression`).
 structure ForeignText where
   language : Option String
   text : String
@@ -91,6 +92,7 @@ structure DecisionOutput where
   deriving Repr
 
 structure DecisionRule where
+  -- guard-exception(19): evaluation tests entries only; CIB reports the id in decision history, outside the boundary.
   id : String
   inputs : List InputEntry
   outputs : List OutputEntry
@@ -127,6 +129,7 @@ structure Decision where
 
 /-- One DMN resource the program carries, bound by its exact bytes. -/
 structure DecisionResource where
+  -- guard-exception(19): binds the resource to its exact bytes as evidence; no evaluation reads it.
   sourceSha256 : String
   «namespace» : String
   expressionLanguage : Option String := none

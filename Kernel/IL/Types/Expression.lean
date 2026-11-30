@@ -73,6 +73,7 @@ structure Mapping where
 
 /-- A `camunda:script` value of a structured parameter (`BpmnParseUtil.java:224-239`): its `scriptFormat`, its inline
 text, `none` when absent, and the `resource` it names instead, as `ScriptWork` carries a Script Task's. -/
+-- guard-exception(19): held only by a structured parameter, refused whole (`mapping.structuredParameter`).
 structure ParameterScript where
   format : String
   source : Option String := none
@@ -80,6 +81,7 @@ structure ParameterScript where
   deriving Repr
 
 /-- A `camunda:map` entry: its `key` attribute's text and the index of the node holding its value. -/
+-- guard-exception(19): held only by a structured parameter, refused whole (`mapping.structuredParameter`).
 structure ParameterEntry where
   key : String
   value : Nat
@@ -98,6 +100,7 @@ inductive ParameterNode where
 /-- A `camunda:inputParameter` or `outputParameter` whose value is a `camunda:list`, `map` or `script`, beside the
 scalar ones its direction's mappings carry: `position` is the index among those mappings before which it runs, in
 document order (`BpmnParseUtil.java:89-110`). Admission refuses every one (`mapping.structuredParameter`). -/
+-- guard-exception(19): refused whole (`mapping.structuredParameter`, `Kernel.Admission.Data.structuredParameters`).
 structure StructuredParameter where
   target : String
   position : Nat

@@ -15,6 +15,7 @@ namespace Kernel
 
 /-- A `camunda:formRef` and the `formRefBinding` and `formRefVersion` beside it, each the attribute's text
 (`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`). -/
+-- guard-exception(19): refused whole with its holder (`start.formRef`, `work.user.formRef`), so no field is read.
 structure FormRef where
   key : String
   binding : Option String := none
@@ -55,6 +56,7 @@ structure ServiceWork where
   taskDefinition : Bool := false
   deriving Repr
 
+-- guard-exception(19): a Send Task is refused whole (`work.send`), so only admission's `handlerKey` check reads one.
 structure SendWork where
   binding : EffectBinding
   /-- As `ServiceWork.handlerKey`. -/

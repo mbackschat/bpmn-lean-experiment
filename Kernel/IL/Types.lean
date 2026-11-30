@@ -350,6 +350,7 @@ structure RetainedExtension where
   name : QName
   elementType : String
   element : String
+  -- guard-exception(19): only an inert extension passes admission, and an inert one's text has no effect.
   value : String
   deriving Repr
 
