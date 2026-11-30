@@ -460,19 +460,25 @@ function unitKeyedNames(tree: KernelTree): ReadonlySet<string> {
 
 const ownedUses: readonly OwnedUse[] = [
   {
-    what: "reads the run log through runPosition outside orderKey and byRun",
-    owners: { "step/order": ["orderKey"], "step/commit": ["byRun"] },
+    what: "reads the run log through runPosition outside orderKey and runPositions",
+    owners: { "step/order": ["orderKey", "runPositions"] },
     at: (tokens, index) => tokens[index]?.text === "runPosition" && tokens[index + 1]?.text === "(" &&
       tokens[index - 1]?.text !== "function",
   },
   {
+    what: "reads the run log through runPositions outside compact and orderJournal",
+    owners: { "step/commit": ["compact", "orderJournal"] },
+    at: (tokens, index) => tokens[index]?.text === "runPositions" && tokens[index + 1]?.text === "(" &&
+      tokens[index - 1]?.text !== "function",
+  },
+  {
     what: "reads the run log's positions outside runRecord and runPosition",
-    owners: { "step/order": ["runRecord", "runPosition"] },
+    owners: { "step/order": ["runRecord", "runPosition", "runPositions"] },
     at: (tokens, index) => tokens[index]?.text === "positions" && tokens[index - 1]?.text === ".",
   },
   {
     what: "reads the iteration order of a unit-keyed map outside the choices, the commit and allTokens",
-    owners: { "step/order": ["tokenQueueOf", "firstBreadth"], "step/commit": ["byRun"], state: ["allTokens"] },
+    owners: { "step/order": ["tokenQueueOf", "firstBreadth", "runPositions"], "step/commit": ["byRun"], state: ["allTokens"] },
     at: (tokens, index, unitKeyed) => orderReaders.has(tokens[index]?.text ?? "") && tokens[index + 1]?.text === "(" &&
       tokens[index - 1]?.text !== "function" && unitKeyed.has(argumentName(tokens, index + 1)),
   },
@@ -509,8 +515,9 @@ function enclosing(bodies: Map<string, readonly [number, number]>, index: number
 
 /**
  * The TypeScript halves of KD7's run-log rules (DC4; `scripts/kernel-effects.lean` holds the Lean halves): the run log is
- * read only through `runPosition`, which only the token order (`orderKey`) and the commit (`byRun`) call,
- * and its positions only by its reader and writer, so no unit's body reads when another ran; and no function but the
+ * read only through `runPosition`, which only the token order (`orderKey`) and its batched form for the commit
+ * (`runPositions`, which only `compact` and `orderJournal` call) call, and its positions only by its reader, that batched
+ * form and its writer, so no unit's body reads when another ran; and no function but the
  * choices that break every tie by the key, the commit's sort by position then key and the queued tokens' multiset view
  * reads the iteration order of a map keyed by unit, and no type alias names such a map (`unitKeyedAliases`).
  */

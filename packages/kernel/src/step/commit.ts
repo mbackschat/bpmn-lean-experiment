@@ -23,7 +23,7 @@ import {
 } from "../state.js";
 import { instanceCallDepth } from "../state/call-depth.js";
 import { renameId, type Rename, renameScope, renameState } from "../state/rename.js";
-import { orderKey, runPosition, type RunLog } from "./order.js";
+import { orderKey, runPositions, type RunLog } from "./order.js";
 
 /** The draft as the transition of the unit `unit`, the draft and the write log emptied. */
 export function journalDraft(unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): State {
@@ -32,9 +32,9 @@ export function journalDraft(unit: UnitKey, cause: Cause, element: ElementId | n
   return { ...state, transitions: orderedInsert(state.transitions, unit, transition, compareUnitKey), draft: emptyDraft, writes: [] };
 }
 
-/** Lean's `byRun`: the entries of a unit-keyed family in run order, by position, then by key. */
-function byRun<T>(log: RunLog, entries: OrderedMap<UnitKey, T>): T[] {
-  return orderedEntries(entries).map(([unit, value]) => [runPosition(log, unit), unit, value] as const)
+/** Lean's `byRun`: the entries of a unit-keyed family in run order, by position (`position`, the log's `runPositions`), then by key. */
+function byRun<T>(position: (unit: UnitKey) => number, entries: OrderedMap<UnitKey, T>): T[] {
+  return orderedEntries(entries).map(([unit, value]) => [position(unit), unit, value] as const)
     .sort((a, b) => a[0] - b[0] || compareUnitKey(a[1], b[1])).map(([, , value]) => value);
 }
 
@@ -123,9 +123,14 @@ function slotBase(state: State, claim: ClaimSlot): number {
 
 /** Lean's `issueRank` of a fresh issue of `unit`: under `declarationDepthFirst` its unit's run position, above every committed issue's 0; under `orderInvariant` 0, since that order reads no log. */
 export function issueRank(schedule: BranchSchedule, log: RunLog, unit: UnitKey): number {
+  return rankAt(schedule, () => orderKey(log, unit, 0)[0]);
+}
+
+/** `issueRank` of a unit whose run position `position` reads. */
+function rankAt(schedule: BranchSchedule, position: () => number): number {
   switch (schedule) {
     case BranchSchedule.DeclarationDepthFirst:
-      return orderKey(log, unit, 0)[0] + 1;
+      return position() + 1;
     case BranchSchedule.OrderInvariant:
       return 0;
   }
@@ -149,7 +154,9 @@ function tieOrder(schedule: BranchSchedule): (a: UnitKey, b: UnitKey) => number 
  * positions in the order the closure's bodies compared them, and under `orderInvariant` every slot's numbering is a
  * function of the end state (KD1).
  */
-function issueOrder(schedule: BranchSchedule, log: RunLog, entries: readonly (readonly [Issue, Issued])[]): (readonly [Issue, ClaimSlot])[] {
+function issueOrder(
+  schedule: BranchSchedule, position: (unit: UnitKey) => number, entries: readonly (readonly [Issue, Issued])[],
+): (readonly [Issue, ClaimSlot])[] {
   const tie = tieOrder(schedule);
   // The order is read once per unit, never per issue: the distinct units sort by run position (`issueRank`), then by
   // `tieOrder`, which compares only units of one rank, and each unit's issues follow at its place in the table's order,
@@ -167,7 +174,7 @@ function issueOrder(schedule: BranchSchedule, log: RunLog, entries: readonly (re
     }
     const held = units.get(unit);
     if (held !== undefined) held.claims.push([issue, slot, at]);
-    else units.set(unit, { unit, rank: issueRank(schedule, log, unit), claims: [[issue, slot, at]] });
+    else units.set(unit, { unit, rank: rankAt(schedule, () => position(unit)), claims: [[issue, slot, at]] });
   });
   const ordered = [...units.values()].sort((a, b) => a.rank - b.rank || tie(a.unit, b.unit));
   const claims: (readonly [Issue, ClaimSlot])[] = committedClaims.sort(([a], [b]) => (a as number) - (b as number));
@@ -267,7 +274,7 @@ function instancePlaces(state: State, activations: readonly (readonly [Issue, Ac
  * leave, so one walk of the identities gives both.
  */
 function assign(
-  schedule: BranchSchedule, start: State, log: RunLog, state: State, entries: readonly (readonly [Issue, Issued])[],
+  schedule: BranchSchedule, start: State, position: (unit: UnitKey) => number, state: State, entries: readonly (readonly [Issue, Issued])[],
 ): readonly [Assignments, readonly (readonly [ClaimSlot, number])[]] {
   const assigned: Assignments = new Map();
   const next: [ClaimSlot, number][] = [];
@@ -297,7 +304,7 @@ function assign(
     lastRow.entries[fresh.index] = [taken, position] as const;
   };
   const activations: (readonly [Issue, ActivationSlot])[] = [];
-  for (const [issue, slot] of issueOrder(schedule, log, entries)) {
+  for (const [issue, slot] of issueOrder(schedule, position, entries)) {
     if (slot.tag === ClaimSlotTag.Activation) activations.push([issue, slot.slot]);
     else take(issue, slot);
   }
@@ -393,13 +400,18 @@ function issuerCollision(entries: readonly (readonly [Issue, Issued])[]): boolea
  * commit renames the whole state, linear in its size.
  */
 export function compact(schedule: BranchSchedule, start: State, log: RunLog, state: State): Outcome {
+  return compactAt(schedule, start, runPositions(log), state);
+}
+
+/** `compact` with the run log read through `position` (`runPositions`), which `orderJournal` reads its journal through too. */
+function compactAt(schedule: BranchSchedule, start: State, position: (unit: UnitKey) => number, state: State): Outcome {
   if (state.issued === null) return committed(state);
   // The table's entries in key order, listed once for every reader below.
   const entries = orderedEntries(state.issued);
   if (entries.some(([, { unit }]) => sameUnitKey(unit, seedUnit))) return semanticFailure(SemanticCause.Invariant, "issue-outside-unit");
   // dynamic-only: a 64-bit fingerprint collision between two units of one closure, which no model property predicts
   if (issuerCollision(entries)) return failed(FailureTag.Unsupported, "unit-fingerprint-collision");
-  const [assigned, next] = assign(schedule, start, log, state, entries);
+  const [assigned, next] = assign(schedule, start, position, state, entries);
   // The activations as well as the ordinals (KD5, owner decision 2026-11-25): numbered in issue order on their resolved
   // name's counter, so under `orderInvariant` same-element activations of one closure take the schedule-free order, and
   // the names of the instances its Calls entered resolve with them (`renameInstanceName`).
@@ -446,8 +458,9 @@ export function boundIdentities(bound: number, state: State): Outcome {
  */
 export function orderJournal(schedule: BranchSchedule, start: State, state: State, log: RunLog): Outcome {
   const live = liveInstances(state);
-  return compact(schedule, start, log, {
-    ...state, journal: byRun(log, state.transitions), intents: byRun<readonly BroadcastIntent[]>(log, state.outboxes).flat(),
+  const position = runPositions(log);
+  return compactAt(schedule, start, position, {
+    ...state, journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
     transitions: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft,
     busyCount: busyUnmark(state.busyCount, allTokens(state).slice(0, orderedSize(state.queuedTokens)).map((token) => token.scope)),
     idled: null, tokensIn: null,

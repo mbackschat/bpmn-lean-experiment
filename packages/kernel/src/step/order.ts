@@ -3,7 +3,8 @@
  * queued work is content keyed by unit key, which holds no order of entry; when each unit ran is the run log's, which
  * lives outside `State`, in the value `settle` in `step.ts` threads, so no unit's body can read it: the token schedule
  * index (`TokenQueue`) and, under `declarationDepthFirst`, the position order (`issuerOrder`, DC13) read it only through
- * `orderKey`, the commit's journal only through `runPosition` (`byRun` in `step/commit.ts`). Signals run in breadth-first
+ * `orderKey`, the commit only through `runPositions`, `runPosition` for each unit (`compact` and `orderJournal` in
+ * `step/commit.ts`; Lean's commit calls `RunLog.runPosition` in `byRun`). Signals run in breadth-first
  * key order, which reads no log. Every choice picks the least entry under a strict total order that ends in the unit key
  * itself, so no choice reads the iteration order of a unit-keyed map (KD7).
  */
@@ -31,6 +32,18 @@ export function runRecord(log: RunLog, unit: UnitKey): RunLog {
  */
 export function runPosition(log: RunLog, unit: UnitKey): number {
   return orderedGet(log.positions, unit, compareUnitKey) ?? orderedSize(log.positions);
+}
+
+/**
+ * `runPosition` under `log` for each of many units, as the commit reads it for every unit of a closure: a unit given as
+ * the key object the log recorded it under is found by identity, any other by `runPosition`, so every read equals
+ * `runPosition(log, unit)`. Searching the log for each transition and each issuing unit was a fifth of a long closure's
+ * commit (`automatic-loop-tail-at-closure-bound`, 2026-11-30).
+ */
+export function runPositions(log: RunLog): (unit: UnitKey) => number {
+  const recorded = new Map<UnitKey, number>();
+  for (const [unit, position] of orderedEntries(log.positions)) recorded.set(unit, position);
+  return (unit) => recorded.get(unit) ?? runPosition(log, unit);
 }
 
 /**
