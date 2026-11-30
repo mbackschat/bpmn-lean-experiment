@@ -87,5 +87,11 @@ function cantorPair(index: bigint, round: bigint): bigint {
  */
 export function unitStepCode(step: UnitStep): bigint {
   const [rank, index, round] = unitStepRank(step);
+  // Below 2^20 each, the code is below 2^45 and exact as a double, so it takes one conversion instead of six bigint
+  // operations: every unit a closure queues pushes a step (`pushUnit`), several times a micro-step.
+  if (index < 0x100000 && round < 0x100000) {
+    const sum = index + round;
+    return BigInt(6 * ((sum * (sum + 1)) / 2 + round) + rank);
+  }
   return 6n * cantorPair(BigInt(index), BigInt(round)) + BigInt(rank);
 }

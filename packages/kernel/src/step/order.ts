@@ -101,8 +101,10 @@ export function tokenQueueNext(
  */
 export function tokenQueueRan(queue: TokenQueue, log: RunLog, unit: UnitKey, queued: OrderedMap<UnitKey, Token>): TokenQueue {
   let places = orderedHas(queued, unit, compareUnitKey) ? queue.places : orderedErase(queue.places, tokenPlace(log, unit), compareTokenPlace);
-  for (let index = 0; index < orderedSize(queued) && orderedHas(queued, tokenUnit(unit, index), compareUnitKey); index += 1) {
-    places = orderedInsert(places, tokenPlace(log, tokenUnit(unit, index)), true, compareTokenPlace);
+  for (let index = 0; index < orderedSize(queued); index += 1) {
+    const key = tokenUnit(unit, index);
+    if (!orderedHas(queued, key, compareUnitKey)) break;
+    places = orderedInsert(places, tokenPlace(log, key), true, compareTokenPlace);
   }
   return { places };
 }

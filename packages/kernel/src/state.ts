@@ -515,9 +515,10 @@ export function allTokens(state: State): readonly Token[] {
 export function queueBatch(state: State, unit: UnitKey, grouped: (index: number) => UnitKey | null = () => null): State {
   let { queuedTokens, busyCount, idled, tokensIn } = state; // each token goes in the one descent that finds the token it replaces
   state.batchTokens.forEach((token, index) => {
-    const [queued, replaced] = orderedPut(queuedTokens, tokenUnit(unit, index), token, compareUnitKey);
+    const key = tokenUnit(unit, index);
+    const [queued, replaced] = orderedPut(queuedTokens, key, token, compareUnitKey);
     queuedTokens = queued;
-    tokensIn = tokensAdd(tokensReplaced(tokensIn, replaced?.scope, tokenUnit(unit, index)), token.scope, tokenUnit(unit, index));
+    tokensIn = tokensAdd(tokensReplaced(tokensIn, replaced?.scope, key), token.scope, key);
     if (replaced !== undefined) [busyCount, idled] = [busyUnmark(busyCount, [replaced.scope]), idleReport(idled, issuerUnit(state), [replaced.scope])];
   });
   return {
