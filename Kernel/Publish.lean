@@ -38,7 +38,7 @@ inductive ScopeRole where
   | multiInstanceInstance
   | multiInstanceBodyCompensationContext
   | compensationContext
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 def scopeRoleName : ScopeRole → String
   | .processInstance => "processInstance"

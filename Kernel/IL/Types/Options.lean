@@ -16,7 +16,7 @@ inductive SubmissionRule where
   | outputSet
   /-- CIB-EXT-0005, CIB-EXT-0010. -/
   | installsVariables
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive UndeclaredWrite where
   /-- BPMN 2.0.2 §10.4.1: a target is a declared item. -/
@@ -24,14 +24,14 @@ inductive UndeclaredWrite where
   /-- CIB-EXT-0005, CIB-EXT-0007, CIB-EXT-0009, CIB-EXT-0020: each selects a CIB write that creates an undeclared name
   as a process variable (`AbstractVariableScope.setVariable`). -/
   | atInstanceRoot
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive ErrorPathOutputs where
   /-- BPMN 2.0.2 §13.3.2. -/
   | none
   /-- CIB-EXT-0004, CIB-EXT-0009, CIB-EXT-0016. -/
   | mapped
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Whether a Call writes its output mappings when an Error or Escalation raised in its called instance reaches the
 called root. -/
@@ -40,53 +40,53 @@ inductive RaisedCallOutputs where
   | none
   /-- CIB-EXT-0034: once per crossing of a called root, innermost first, before that root's catcher runs. -/
   | atCalledRoot
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive TechnicalFailure where
   /-- No BPMN meaning (§13.3.3 defines only a fault). -/
   | hostFailure
   /-- CIB-EXT-0013, CIB-OP-0008, CIB-CFG-0008. -/
   | incident
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive ContinuationFailure where
   /-- CIB-OP-0004. -/
   | rolledBack
   /-- Proposed CIB-EXT-0026. -/
   | incident
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive MessageCorrelation where
   /-- BPMN 2.0.2 §8.4.2, CIB-LIM-0002. -/
   | modeledKey
   /-- PC-MESSAGE-08. -/
   | apiCriteria
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive DeliveryVariables where
   | mappedOnly
   | installs
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive MultiInstanceFinalBody where
   /-- BPMN 2.0.2 §13.3.7. -/
   | conditionEveryCompletion
   | modeSpecific
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive MultiInstanceOutputs where
   /-- BPMN 2.0.2 §13.3.7. -/
   | aggregates
   /-- CIB-LIM-0001. -/
   | none
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive CompensationOrder where
   /-- BPMN 2.0.2 §13.5.5: a handler whose subject a Sequence Flow leads to completes before its predecessor's starts. -/
   | dependency
   /-- CIB signals every handler of a trigger at once (`CompensationUtil.java:55-88`). -/
   | allAtOnce
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive CompensationHandlerFailure where
   /-- COMPH-FAIL-01. -/
@@ -99,7 +99,7 @@ inductive CompensationHandlerFailure where
   completed Sub-Process's records stay in its own scope occurrence until compensation, which no profile that selects
   it contradicts (`ImplicitCompensation.refused` moves them to the parent). -/
   | propagatesFromHandler
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Whether a completed Sub-Process without a compensation handler keeps its inner records as one group. -/
 inductive ImplicitCompensation where
@@ -109,7 +109,7 @@ inductive ImplicitCompensation where
   /-- CIB retains the inner records of every completed Sub-Process and compensates them as one group
   (`CompensationUtil.java:100-152`, `CompensationEventHandler.java:61-64`). -/
   | everySubProcess
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What an Error leaving a Sub-Process does to the compensable work completed inside it. -/
 inductive ErrorExitCompensation where
@@ -118,7 +118,7 @@ inductive ErrorExitCompensation where
   | drops
   /-- BPMN 2.0.2 §10.7.3, §13.5.5: compensation of all contained Activities runs by default. -/
   | compensatesContained
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Which records a completed Multi-Instance Activity with a compensation handler leaves. -/
 inductive MultiInstanceCompensation where
@@ -126,7 +126,7 @@ inductive MultiInstanceCompensation where
   | perSubProcessInstance
   /-- CIB: one per completed instance of any Multi-Instance Activity (`AbstractBpmnActivityBehavior.java:69-74`). -/
   | perInstance
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Which BPMN `transactionMethod` values a Transaction runs. -/
 inductive TransactionMethods where
@@ -135,7 +135,7 @@ inductive TransactionMethods where
   /-- `##Store` and `##Image` run as `##Compensate`, as CIB reads no such attribute (`BpmnParse.java:3902-3915`); a
   protocol URI stays refused. -/
   | compatibilityAsCompensate
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Where a targeted Compensation throw resolves its `activityRef`. -/
 inductive CompensationReferenceScope where
@@ -144,13 +144,13 @@ inductive CompensationReferenceScope where
   | visible
   /-- CIB: a throw in any Event Sub-Process also names an Activity of its parent's level (`BpmnParse.java:1695-1720`). -/
   | eventSubProcessParent
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive AbnormalScopeEnd where
   /-- BPMN 2.0.2 §13.3.4, §13.5.6. -/
   | withoutOutflow
   | completesNormally
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What an Error that finds no catcher does. -/
 inductive UnhandledError where
@@ -158,7 +158,7 @@ inductive UnhandledError where
   | failsInstance
   /-- CIB-INT-0013, CIB-CFG-0010. -/
   | endsThrowingPath
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Whether an Error catcher may name variables for the caught code and message. -/
 inductive ErrorCatchVariables where
@@ -166,7 +166,7 @@ inductive ErrorCatchVariables where
   | refused
   /-- CIB-EXT-0028: written from the catcher's event scope, outward. -/
   | eventScope
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- When a completing occurrence's outgoing conditions are evaluated relative to its own output writes. -/
 inductive ConditionOrder where
@@ -174,12 +174,12 @@ inductive ConditionOrder where
   | afterOutputs
   /-- CIB-INT-0011, `BpmnActivityBehavior#performOutgoingBehavior:81-92`. -/
   | beforeOutputs
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive CallBindingTime where
   | programAssembly
   | invocation
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The expression language the kernel evaluates. -/
 inductive Evaluator where
@@ -188,7 +188,7 @@ inductive Evaluator where
   /-- CIB-CFG-0011: the Core JUEL level of the pinned CIB Seven 2.2.0 environment
   ([expression semantics](../../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md)). -/
   | juel
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Which variables a Multi-Instance loop reads its collection from and gives each instance its item in. -/
 inductive MultiInstanceBinding where
@@ -196,7 +196,7 @@ inductive MultiInstanceBinding where
   | dataAssociations
   /-- CIB-INT-0014: the variable `loopDataInputRef` names and the `inputDataItem`'s `name`. -/
   | loopReferences
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What becomes of an effect result value that no output mapping consumes. -/
 inductive ResultValues where
@@ -204,7 +204,7 @@ inductive ResultValues where
   | outputSet
   /-- CIB-EXT-0015: the delegate writes it as an Activity local, which ends with the Activity. -/
   | activityLocals
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Which names a Multi-Instance completion condition reads besides the instance's own locals
 ([expression semantics](../../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#counter-values)). -/
@@ -214,7 +214,7 @@ inductive MultiInstanceCounters where
   /-- CIB-INT-0018: `loopCounter`, `nrOfInstances`, `nrOfActiveInstances` and `nrOfCompletedInstances` with CIB's
   values, each a Java `Integer`. -/
   | cibLocals
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The names CIB-INT-0018 binds, in `cibLocals`' order: the instance's index, the count, the active and the completed
 instances (`MultiInstanceActivityBehavior.java:49-54`). -/
@@ -227,7 +227,7 @@ inductive MultiInstanceInputFailure where
   | hold
   /-- CIB-INT-0019: the operation fails, following the stimulus table. -/
   | rollback
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- When a sequential Multi-Instance Activity reads its input collection (PC-MI-08); a parallel one reads it once, as
 it creates every instance. -/
@@ -238,7 +238,7 @@ inductive CollectionRead where
   /-- CIB re-reads the collection as an instance completes, before the next one begins
   (`SequentialMultiInstanceActivityBehavior.java:57`). -/
   | sequentialReread
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Which values a Multi-Instance cardinality counts by. -/
 inductive MultiInstanceCount where
@@ -247,7 +247,7 @@ inductive MultiInstanceCount where
   /-- CIB-EXT-0033: CIB's `resolveLoopCardinality`, which also counts a String through `Integer.parseInt` and an
   integral Decimal, at Java's `int` width. -/
   | javaInt
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What an Activity's output mappings read besides the values its completion or effect result submits. -/
 inductive OutputContext where
@@ -255,7 +255,7 @@ inductive OutputContext where
   | submission
   /-- CIB-EXT-0031: the variables visible from the Activity's own scope, its captured inputs first. -/
   | activityScope
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What a Business Rule Task executes. -/
 inductive BusinessRuleTask where
@@ -264,7 +264,7 @@ inductive BusinessRuleTask where
   /-- CIB-EXT-0032: `camunda:decisionRef` names a DMN 1.3 decision table the program carries
   ([decision semantics](../../../docs/kernel/semantics/DECISION-SEMANTICS-SPEC.md)). -/
   | decisionTable
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What a Task carrying the project's `bpmnLean:taskDefinition` extension does
 ([work semantics](../../../docs/kernel/semantics/WORK-SEMANTICS-SPEC.md#tasks-without-work)). -/
@@ -274,7 +274,7 @@ inductive ConfiguredTask where
   /-- CIB-LIM-0011: CIB ignores the extension and passes the Task through as an Abstract Task, so a profile that claims
   CIB compatibility refuses it rather than open work CIB never opens. -/
   | refused
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What a Script Task executes ([script semantics](../../../docs/kernel/semantics/SCRIPT-SEMANTICS-SPEC.md)). -/
 inductive ScriptTask where
@@ -282,7 +282,7 @@ inductive ScriptTask where
   | refused
   /-- A JavaScript Script Task is an effect the host evaluates over a committed snapshot of the visible variables. -/
   | javascript
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Where a position held by an element continues when a converging Inclusive Gateway asks whether it can still reach
 one of its empty inputs ([flow semantics](../../../docs/kernel/semantics/FLOW-SEMANTICS-SPEC.md#inclusive-join-activation-and-reach)). -/
@@ -291,7 +291,7 @@ inductive InclusiveJoinReach where
   | withBoundaries
   /-- CIB-INT-0020: `InclusiveGatewayActivityBehavior#isReachable` follows only outgoing transitions. -/
   | outgoingOnly
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- How one closure orders the branches of a split. -/
 inductive BranchSchedule where
@@ -304,7 +304,7 @@ inductive BranchSchedule where
   (`PvmAtomicOperationTransitionDestroyScope:128-134`, `CommandInvocationContext:95,139`), an idle scope occurrence
   completing before the next token moves (`PvmAtomicOperationActivityEnd:105`). -/
   | declarationDepthFirst
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- How often a non-interrupting Conditional boundary or Event Sub-Process start fires while its condition holds
 ([subscriptions semantics](../../../docs/kernel/semantics/SUBSCRIPTIONS-SEMANTICS-SPEC.md#conditions)). -/
@@ -315,7 +315,7 @@ inductive ConditionalRetrigger where
   /-- CIB-EXT-0035: each offered write whose evaluation is true fires it, same-value updates included, filtered by
   `camunda:variableName` and `camunda:variableEvents` (`ConditionalEventDefinition.java:91-113`). -/
   | eachWrite
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What a literal Timer value the pinned parser cannot read does. -/
 inductive MalformedTimer where
@@ -323,7 +323,7 @@ inductive MalformedTimer where
   | refused
   /-- CIB-EXT-0036: the model deploys and the arming fails, rolling back the input that reached it. -/
   | rollsBackArming
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What a Message's `name` is. -/
 inductive MessageNames where
@@ -333,7 +333,7 @@ inductive MessageNames where
   /-- CIB-LIM-0022: CIB addresses a Message subscription by its name, which must be non-blank and unique among the
   subscriptions of one event scope, and may be an expression resolved when the subscription opens. -/
   | addresses
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What entering an embedded Sub-Process or Transaction without a start Event does. -/
 inductive ScopeStart where
@@ -342,7 +342,7 @@ inductive ScopeStart where
   /-- CIB-LIM-0024: such a Scope is refused at admission, as CIB refuses deploying a Sub-Process without a start
   Event and fails entering such a Transaction. -/
   | required
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What addresses a Signal. -/
 inductive SignalNames where
@@ -352,7 +352,7 @@ inductive SignalNames where
   /-- CIB keys a Signal subscription and a throw by the Signal's `name`, an expression where it holds one
   (`BpmnParse.java:474-498`, `EventSubscriptionDeclaration#resolveExpressionOfEventName`). -/
   | addresses
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What a Signal carries besides its address. -/
 inductive SignalPayload where
@@ -361,7 +361,7 @@ inductive SignalPayload where
   /-- CIB installs a Signal's variables into the receiving scope and the instance a Signal start creates
   (`EventHandlerImpl.java:56-58`, `SignalEventHandler.java:56-57`, `SignalEventReceivedCmd.java:179`). -/
   | variables
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Whom an external Signal reaches. -/
 inductive SignalDelivery where
@@ -369,7 +369,7 @@ inductive SignalDelivery where
   | broadcastOnly
   /-- CIB also delivers an external Signal to the one execution a request names (`SignalEventReceivedCmd.java:119-131`). -/
   | occurrenceTargeted
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What a Conditional root start Event evaluates. -/
 inductive ConditionalStart where
@@ -378,7 +378,7 @@ inductive ConditionalStart where
   /-- CIB evaluates a root start condition per request over the submitted variables alone
   (`EvaluateStartConditionCmd.java:49-83`, `DefaultConditionHandler.java:44-134`). -/
   | submittedContext
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- How a Call Activity's `calledElement` names the process it calls. -/
 inductive CalledElementResolution where
@@ -388,7 +388,7 @@ inductive CalledElementResolution where
   /-- CIB reads `calledElement` as a definition key text and selects by its `calledElementBinding`
   (`BpmnParse.java:3934, 3945-3990`, `CallableElementUtil.java:75-103`). -/
   | cibKey
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Which Message throw forms run. -/
 inductive MessageThrowForms where
@@ -397,7 +397,7 @@ inductive MessageThrowForms where
   /-- CIB runs a Message throw with a declared implementation as a Service Task and passes on one without
   (`BpmnParse.java:1643-1659`, `3174-3189`; CIB-EXT-0039, CIB-INT-0027). -/
   | cibForms
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Which deployment errors admission raises besides BPMN validity (AD7). -/
 inductive DeploymentErrors where
@@ -407,7 +407,7 @@ inductive DeploymentErrors where
   (`BpmnParse.java:966-968`, CIB-LIM-0056), each classified in the register with its own refusal code. Admission refuses
   the selection (`profile.deploymentErrors.cibDeployment`) until those codes exist. -/
   | cibDeployment
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Where the search for an Escalation raised deeper inside an Event Sub-Process that matches that same handler goes.
 Both readings are refused at run time today (`escalation-rethrow-reenters-handler`). -/
@@ -417,7 +417,7 @@ inductive HandlerEscalation where
   /-- CIB catches it with that handler again and re-enters it without bound (`EscalationEventDefinitionFinder.java:58-61`).
   Admission refuses the selection (`profile.handlerEscalation.reentersHandler`). -/
   | reentersHandler
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The value domain's bounds (HD7, `docs/REWRITE-2-PROPOSAL.md`): project policy, not CIB limits (the portable-values
 contract's "Finite limits"). A program carries them with its options, so an instance keeps the bounds it started with;
@@ -437,20 +437,18 @@ structure Bounds where
   across instances, so a shared bound, unlike the others, may be lowered only when no registered identity is longer
   (HD7). -/
   instanceIdentityBytes : Nat := 1024
-  deriving Repr
 
 /-- An XML QName as the reader resolved it: the namespace its prefix is bound to (the Definitions' `targetNamespace`
 for an unprefixed name), and its local part, which names an element by its id (BPMN 2.0.2 §15.3.2). -/
 structure QName where
   «namespace» : Option String
   localName : String
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- An extension attribute a profile finds inert (AD1): the BPMN element type it sits on and its expanded name. -/
 structure InertExtension where
   elementType : String
   name : QName
-  deriving Repr
 
 structure ProfileOptions where
   relations : List String := []
@@ -515,6 +513,5 @@ structure ProfileOptions where
   other is refused (`extension.retained`). Each item needs its register entry, so admission refuses a non-empty table
   (`profile.inertExtensions`) until the extension stage admits the first. -/
   inertExtensions : List InertExtension := []
-  deriving Repr
 
 end Kernel

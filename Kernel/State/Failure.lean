@@ -15,7 +15,6 @@ defect, which `Step.deferred` passes through every boundary unchanged. -/
 inductive SemanticCause where
   | model
   | invariant
-  deriving Repr
 
 /-- Why a step does not commit, a semantic failure carrying `σ` beside its code. Harness failures never appear here.
 `rolledBack` is a command whose closure could not continue (no outgoing flow to take): it ends the run with the state
@@ -27,7 +26,7 @@ inductive FailureOf (σ : Type) where
   | rolledBack (code : String)
   | semanticFailure (cause : σ) (code : String)
   | unsupported (code : String)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- A step's failure: a semantic failure carries its `SemanticCause`, which only the step reads. -/
 abbrev Failure := FailureOf SemanticCause

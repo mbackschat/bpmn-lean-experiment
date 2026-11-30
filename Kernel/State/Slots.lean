@@ -29,7 +29,6 @@ inductive Leave where
   | outgoing
   | flows (selected : List FlowId)
   | raised
-  deriving Repr
 
 /-- What a compensation run does once its handlers have completed: complete an existing occurrence, begin and complete
 a fresh one (a caught Cancel's boundary, which `Step` numbers when the run ends), or, for a group's nested run, leave
@@ -38,7 +37,6 @@ inductive Resume where
   | complete (occurrence : OccurrenceId) (leave : Leave)
   | occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave)
   | group (context : ScopeOccurrenceId)
-  deriving Repr
 
 /-- One instance of a Multi-Instance Activity: waiting to start, running in its instance scope occurrence, or
 completed with the value its output data item received, `none` for a loop without one. -/
@@ -46,7 +44,6 @@ inductive Iteration where
   | waiting
   | active (scope : ScopeOccurrenceId)
   | completed (output : Option Value)
-  deriving Repr
 
 /-- Whether this instance runs in the scope occurrence `scope`. -/
 def Iteration.holds (iteration : Iteration) (scope : ScopeOccurrenceId) : Bool :=
@@ -73,7 +70,6 @@ structure MultiInstanceRun where
   /-- The effect-result names earlier sequential instances left, which CIB keeps on the body until it ends
   (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals). -/
   results : List String := []
-  deriving Repr
 
 /-- A running Multi-Instance Activity's record under its body occurrence's key (`MultiInstanceMap`): the
 `MultiInstanceRun` without the body occurrence, which the key holds, so one record per body occurrence holds by
@@ -86,7 +82,6 @@ structure MultiInstanceRecord where
   instances : List Iteration
   /-- The effect-result names earlier sequential instances left (`MultiInstanceRun.results`). -/
   results : List String := []
-  deriving Repr
 
 /-- The run of the body occurrence `occurrence` whose record is `record`. -/
 def MultiInstanceRecord.toRun (record : MultiInstanceRecord) (occurrence : OccurrenceId) : MultiInstanceRun :=
@@ -110,7 +105,6 @@ structure CompensableChild where
   closure : Nat := 0
   snapshot : Variables := ∅
   group : List Nat := []
-  deriving Repr
 
 /-- A completed Activity or Scope whose compensation handler may still run: it completed in `scope`, and its
 handler restores `snapshot` ([BPMN 2.0.2 §13.5.5](../docs/reference/bpmn-2.0.2/README.md)). `completion` numbers the
@@ -131,7 +125,6 @@ structure Compensable where
   closure : Nat := 0
   snapshot : Variables := ∅
   children : List CompensableChild := []
-  deriving Repr
 
 /-- One compensation trigger in progress for the records retained in `scope`: handlers still `pending`, and those
 `running` in their own context scope occurrence. Once all completed, the occurrence `leave` is cancelled and
@@ -148,7 +141,6 @@ structure CompensationRun where
   resume : Option Resume
   joins : List Nat := []
   readied : List Nat := []
-  deriving Repr
 
 /-- The occurrence a run's readiness key names beside its scope occurrence (DC30): its trigger's, the Compensation
 throw the run resumes, or for a caught Cancel the Transaction occurrence it leaves, the one occurrence whose rollback the
@@ -167,7 +159,7 @@ context of its own. -/
 structure RunKey where
   scope : ScopeOccurrenceId
   trigger : OccurrenceName
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The scope occurrence's key, then the trigger's key, oriented (`orientCmp`). -/
 instance : Ord RunKey where
@@ -197,7 +189,6 @@ structure RunRecord where
   resume : Option Resume
   joins : List Nat := []
   readied : List Nat := []
-  deriving Repr
 
 /-- The run of key `key` whose record is `record`. -/
 def RunRecord.toRun (record : RunRecord) (key : RunKey) : CompensationRun :=
@@ -253,7 +244,6 @@ structure Compensations where
   retained : List Compensable := []
   runMap : RunMap := ∅
   holders : Holders := ∅
-  deriving Repr
 
 /-- The runs in key order (`runList`). -/
 abbrev Compensations.runs (compensation : Compensations) : List CompensationRun := runList compensation.runMap
@@ -304,7 +294,7 @@ def Compensations.restoredIn? (compensation : Compensations) (context : ScopeOcc
 structure Parked where
   occurrence : OccurrenceId
   flow : FlowId
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The parked arrival of `entries` whose occurrence's issue comes first under `le`, the first of those tied. The
 arrivals at one join in one scope occurrence are occurrences of one element there, so their issues are their order
@@ -330,7 +320,6 @@ not a token began it, and only its scope occurrence's clearing ends the wait. -/
 structure Held where
   occurrence : OccurrenceId
   scope : ScopeOccurrenceId
-  deriving Repr
 
 /-- The held occurrences, each its scope occurrence under its occurrence's key (DC21), so one entry per occurrence
 holds by type. The Ready list a micro-step journals stays per occurrence (PD2). -/
@@ -355,7 +344,6 @@ structure InstanceData where
   root : ScopeOccurrenceId
   businessKey : Option String := none
   definition : Option DefinitionRef := none
-  deriving Repr
 
 /-- Feature-owned data. `parkedMap` holds the occurrences that reached a join and wait for its other incoming flows
 (`Kernel.Feature.Flow`), by occurrence, `FeatureSlots.parked` its list view; `heldMap` holds those at an Activity whose InputSet is unavailable
@@ -367,7 +355,6 @@ structure FeatureSlots where
   multiInstanceMap : MultiInstanceMap := ∅
   compensation : Compensations := {}
   instances : List InstanceData := []
-  deriving Repr
 
 /-- The parked arrivals in key order (`parkedList`). -/
 abbrev FeatureSlots.parked (slots : FeatureSlots) : List Parked := parkedList slots.parkedMap
@@ -400,7 +387,6 @@ structure Suspended where
   element : ElementId
   scope : ScopeOccurrenceId
   leave : Leave
-  deriving Repr
 
 /-- The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`Feature.Flow.positions`,
 CIB-INT-0016): each held occurrence, which leaves by its outgoing flows once its InputSet is available, and each

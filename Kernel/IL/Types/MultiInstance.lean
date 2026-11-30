@@ -16,7 +16,7 @@ namespace Kernel
 inductive MultiInstanceMode where
   | sequential
   | parallel
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive InstanceCount where
   | collection (items : Expression)
@@ -24,7 +24,6 @@ inductive InstanceCount where
   /-- Both a cardinality and a collection, which CIB reads together (`MultiInstanceActivityBehavior:84-89`, `:107-110`);
   admission refuses it (`multiInstance.countAndCollection`). -/
   | countAndCollection (count : Expression) (items : Expression)
-  deriving Repr
 
 structure MultiInstance where
   mode : MultiInstanceMode
@@ -45,6 +44,5 @@ structure MultiInstance where
   binds instead of the Data Associations (CIB-INT-0014). -/
   loopDataInputRef : Option String := none
   inputDataItemName : Option String := none
-  deriving Repr
 
 end Kernel

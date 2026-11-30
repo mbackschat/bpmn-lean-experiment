@@ -16,7 +16,7 @@ namespace Kernel.Population
 structure Overlay where
   id : String
   sha256 : String
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- A deployed definition's identity as a publication addresses it: definitions whose local identifiers agree but
 whose source, overlay or profile differ are distinct (specification, global command). -/
@@ -25,7 +25,7 @@ structure DeploymentRef where
   sourceSha256 : String
   overlay : Option Overlay
   profile : String
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- One deploy event of a scenario definition. `deploymentId` is its deploy ordinal across the population, from 1; `key`
 its root process id; `versions` gives each process key it contains 1 + the number of earlier deployments containing

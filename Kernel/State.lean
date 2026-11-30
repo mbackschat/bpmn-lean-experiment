@@ -29,7 +29,7 @@ inductive InstanceStatus where
   | completed
   | cancelled
   | failed
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- Where writes land (`Kernel.Feature.Data`). -/
 inductive WriteRule where
@@ -38,14 +38,12 @@ inductive WriteRule where
   | outward
   /-- The writing scope's own variables, the rule of one Multi-Instance instance's output. -/
   | own
-  deriving Repr
 
 /-- Every write logs, same-value updates and entry writes included (PC-CONDITION-01, PC-CONDITION-04). -/
 structure WriteEvent where
   scope : ScopeOccurrenceId
   name : String
   kind : VariableEvent
-  deriving Repr
 
 /-- What fired a subscription. -/
 inductive Fired where
@@ -54,7 +52,6 @@ inductive Fired where
   | message (delivery : DeliveryInput)
   | signal (firing : SignalFiring)
   | condition (write : Option WriteEvent)
-  deriving Repr
 
 /-- What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence;
 for an Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs,
@@ -69,7 +66,6 @@ structure BeginRequest where
   writes : List (String × Value) := []
   inner : Option OccurrenceId := none
   trigger : StartTrigger := .none
-  deriving Repr
 
 /-- One entry of a closure's queued work (`State.queuedTokens`, `State.batchTokens`), which `Kernel.Step` owns matching on: a
 token on a sequence flow inside a scope occurrence, or a deferred begin, the request of a `begin` signal queued as a
@@ -77,7 +73,6 @@ token, which `Kernel.Step` dispatches as that signal, with its journal cause, wh
 inductive Token where
   | flow (flow : FlowId) (scope : ScopeOccurrenceId)
   | begin (request : BeginRequest)
-  deriving Repr
 
 /-- The scope occurrence an entry keeps busy: a flow token's own, a deferred begin's the one its request begins in. -/
 def Token.busyScope : Token → ScopeOccurrenceId
@@ -129,7 +124,6 @@ inductive Signal where
   the handler that waits for two or more others at `ordinal` in the run's joins (`CompensationRun.joins`), or at the
   joins' length the run's end, each a unit of its own. -/
   | compensationReady (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (ordinal : Nat)
-  deriving Repr
 
 /-! ## The occurrence journal -/
 
@@ -140,7 +134,6 @@ structure Draft where
   ended : List (OccurrenceKey × Terminal) := []
   cancelled : List Occurrence := []
   ready : List OccurrenceKey := []
-  deriving Repr
 
 structure State where
   instanceId : String

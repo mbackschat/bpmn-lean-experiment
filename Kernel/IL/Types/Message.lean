@@ -15,7 +15,6 @@ namespace Kernel
 structure CorrelationCriterion where
   key : String
   value : Expression
-  deriving Repr
 
 /-- `messageRef` is the BPMN Message's identifier, `none` for an unspecified Message (a Receive Task without
 `messageRef`, which only its waiting occurrence addresses); `name` is that Message's `name` (BPMN 2.0.2 Table 8.48),
@@ -29,18 +28,16 @@ structure MessageTrigger where
   interfaceRef : Option String := none
   operationRef : Option String := none
   itemRef : Option String := none
-  deriving Repr
 
 /-- A Data Output an Activity or Event declares: its identifier, which its Data Output Association reads, and the
 identifier of its `itemSubjectRef` ItemDefinition (BPMN 2.0.2 §10.4.1). -/
 structure DataOutputDecl where
   id : String
   itemRef : Option String := none
-  deriving Repr
 
 structure EffectBinding where
   protocol : String
   operation : String
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 end Kernel

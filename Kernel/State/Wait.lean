@@ -25,7 +25,6 @@ structure UserTaskDetail where
   followUpDate : Option String := none
   priority : Option Int := none
   inputs : List (String × Value) := []
-  deriving Repr
 
 /-- A Message address: the Message's identifier and, when the model routes it through an Operation, that
 Operation. `messageId = none` is an unspecified Message. -/
@@ -33,7 +32,7 @@ structure MessageChannel where
   messageId : Option String
   interfaceRef : Option String := none
   operationRef : Option String := none
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 structure MessageWaitDetail where
   channel : MessageChannel
@@ -46,14 +45,13 @@ structure MessageWaitDetail where
   /-- The Message name the subscription resolved when it opened, under `MessageNames.addresses` (CIB-LIM-0022), which
   an engine-wide publication addresses; `none` otherwise. -/
   name : Option String := none
-  deriving Repr
 
 /-- A Signal address: the Signal's QName under `SignalNames.identifier` (BPMN 2.0.2 Table 10.100), its evaluated name
 under `SignalNames.addresses`. -/
 inductive SignalAddress where
   | qualified (ref : QName)
   | named (name : String)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The one match of a Signal delivery, intent or start trigger against a subscription: an equal address of the same
 kind, so a name never reaches a QName subscription or the reverse. -/
@@ -63,7 +61,6 @@ def SignalAddress.matches (delivered subscribed : SignalAddress) : Bool :=
 structure SignalWaitDetail where
   address : SignalAddress
   payload : Bool := false
-  deriving Repr
 
 /-- `lastValue` is the most recent evaluation under `conditionalRetrigger.edge`; `none` under `eachWrite`, where every
 passing write is its own fact (PC-CONDITION-01). -/
@@ -71,7 +68,6 @@ structure ConditionalWaitDetail where
   variableName : Option String := none
   variableEvents : List String := []
   lastValue : Option Bool := none
-  deriving Repr
 
 /-- How a Timer repeats after it fires; `remaining = none` is unbounded (PC-TIMER-02). A cycle is captured once armed
 (PC-TIMER-03). -/
@@ -79,18 +75,15 @@ structure TimerRecurrence where
   periodMs : Option Nat := none
   cron : Option String := none
   remaining : Option Nat := none
-  deriving Repr
 
 structure TimerDetail where
   deadlineMs : Nat
   recurrence : Option TimerRecurrence := none
-  deriving Repr
 
 /-- What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). -/
 structure SendDescriptor where
   recipient : Option String := none
   correlation : List (String × Value) := []
-  deriving Repr
 
 /-- `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. -/
 structure EffectDetail where
@@ -99,7 +92,6 @@ structure EffectDetail where
   arguments : List (String × Value) := []
   failures : Nat := 0
   send : Option SendDescriptor := none
-  deriving Repr
 
 /-- The job of an `asyncBefore` continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 due at `dueMs`, with `retries` the executions left once one failed and `failures` its incidents. No feature opens a job
@@ -108,7 +100,6 @@ structure JobDetail where
   dueMs : Nat
   retries : Option Nat := none
   failures : Nat := 0
-  deriving Repr
 
 /-- A failed job no effect stands for, which the kernel runs as an input of its own (AD8): an asynchronous continuation's
 (`JobDetail`), or a Timer's firing, which CIB runs as a job too (`TimerEntity` is a `JobEntity`; `timer-job-failure`).
@@ -117,20 +108,17 @@ state shape. -/
 inductive JobSubject where
   | continuation (detail : JobDetail)
   | timer (detail : TimerDetail)
-  deriving Repr
 
 /-- What an incident's failure belongs to: an effect, or a job the kernel runs itself. -/
 inductive IncidentSubject where
   | effect (detail : EffectDetail)
   | job (job : JobSubject)
-  deriving Repr
 
 /-- `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. -/
 structure IncidentDetail where
   subject : IncidentSubject
   generation : Nat := 1
   cancellable : Bool := false
-  deriving Repr
 
 /-- Guarded type: only `OpenKind.view` and the codec match on it. Each kind carries the typed detail its public
 observation needs, filled by the feature that opens the item. -/
@@ -143,7 +131,6 @@ inductive OpenKind where
   | effect (detail : EffectDetail)
   | incident (detail : IncidentDetail)
   | job (detail : JobDetail)
-  deriving Repr
 
 /-- The inputs a host can submit; `Kernel.Step.step` dispatches on `Input`, which has one constructor per tag. -/
 inductive InputTag where
@@ -153,7 +140,7 @@ inductive InputTag where
   | timerFire
   | effectResult
   | cancelInstance
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- One open wait, read uniformly: which input closes it, `none` for a wait a variable write closes, how publication
 names it, and its typed detail. No consumer matches `OpenKind`; each reads the field it is about. -/
@@ -172,7 +159,6 @@ structure WaitView where
   effect : Option EffectDetail := none
   incident : Option IncidentDetail := none
   job : Option JobDetail := none
-  deriving Repr
 
 def OpenKind.view : OpenKind → WaitView
   | .userTask detail => { input := some .command, published := some ("userTask", 0), userTask := some detail }

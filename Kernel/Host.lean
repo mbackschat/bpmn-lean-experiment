@@ -24,7 +24,6 @@ structure Requirements where
   userTasks : Bool
   calls : Bool
   maxConcurrentWaits : Option Nat
-  deriving Repr
 
 /-- Every subscription a program declares, with the element that declares it: catch Events, boundaries, starts and
 Event Sub-Process starts (declared by the Event Sub-Process). -/
@@ -66,7 +65,6 @@ structure StartCapability where
   signal : Bool := false
   condition : Bool := false
   schedule : Option Timer.Resolved := none
-  deriving Repr
 
 /-- A correlated Message subscription as its host routes to it: the public identifier of the element that declares it
 and its criteria, each a correlation key and the expression bound to its value, which the kernel evaluates in the
@@ -74,20 +72,17 @@ waiting instance when a delivery is matched (`Hooks.correlates`), never the host
 structure CorrelatedCatch where
   element : ElementId
   criteria : List CorrelationCriterion
-  deriving Repr
 
 /-- The correlated subscriptions on one Message channel. -/
 structure CorrelatedChannel where
   channel : MessageChannel
   catches : List CorrelatedCatch
-  deriving Repr
 
 /-- `relations` are the profile's register entries, as provenance a host can show. -/
 structure Capabilities where
   starts : List StartCapability
   correlatedChannels : List CorrelatedChannel
   relations : List String
-  deriving Repr
 
 /-- `catches` grouped by channel, each channel once, in the order of its first catch. -/
 def byChannel (catches : List (MessageChannel × CorrelatedCatch)) : List CorrelatedChannel :=
@@ -132,7 +127,6 @@ structure OpenWait where
   id : OccurrenceRef
   definition : Option DefinitionRef
   view : WaitView
-  deriving Repr
 
 /-- The address a population command reaches an open wait by: a Message wait's channel and literal name (`none` when
 the name is no literal), or a Signal wait's address. The population ingress registers each one
@@ -141,7 +135,6 @@ structure WaitAddress where
   occurrence : OccurrenceRef
   message : Option (MessageChannel × Option String) := none
   signal : Option SignalAddress := none
-  deriving Repr
 
 def addressesOf (waits : List OpenWait) : List WaitAddress :=
   waits.filterMap fun wait =>
@@ -159,7 +152,6 @@ structure View where
   addresses : List WaitAddress
   journal : List Transition
   broadcasts : List BroadcastIntent := []
-  deriving Repr
 
 def publicRef (program : Program) (ref : OccurrenceRef) : OccurrenceRef :=
   { ref with element := program.publicId ref.element }

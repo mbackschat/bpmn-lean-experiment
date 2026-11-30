@@ -20,7 +20,7 @@ inductive ItemRole where
   | wait
   /-- A subscription holding its occurrence's reservation (`State.openSubscription`). -/
   | subscription
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The role's place in `ItemKey`'s order. -/
 def ItemRole.index : ItemRole → Nat
@@ -33,7 +33,7 @@ structure ItemKey where
   occurrence : OccurrenceId
   role : ItemRole
   ordinal : Issue
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The occurrence, then the role, then the issue, oriented (`orientCmp`). -/
 instance : Ord ItemKey where
@@ -74,7 +74,6 @@ structure OpenItem where
   scope : ScopeOccurrenceId
   attachedTo : Option OccurrenceId := none
   passive : Bool := false
-  deriving Repr
 
 /-- The open items, keyed by their structural key; a value's `id` is its key (`State.openItem`,
 `State.openSubscription`). -/

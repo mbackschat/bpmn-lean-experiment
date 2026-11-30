@@ -168,7 +168,6 @@ trigger's logical time gives. A single-instance run checks it before the step (`
 structure TimerFiring where
   startEvent : Option ElementId
   dueMs : Nat
-  deriving Repr
 
 /-- One scenario stimulus: its command identifier, the kernel input and the Timer firing it states. -/
 def decodeStimulus (json : Json) : Except String (String × Input × Option TimerFiring) := do

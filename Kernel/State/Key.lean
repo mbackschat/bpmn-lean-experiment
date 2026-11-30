@@ -415,9 +415,6 @@ end UnitKey
 
 instance : Inhabited UnitKey := ⟨.ofRoot .input⟩
 
-instance : Repr UnitKey where
-  reprPrec key _ := Std.Format.bracket "{ " ("root := " ++ repr key.root ++ ", path := " ++ repr key.path) " }"
-
 /-- Whether two paths are one, a shared tail at once, as `comparePath` in `key.ts` stops at one: a key rebuilt from its
 parent (`UnitKey.tokenUnit`) shares its parent's path, not its own first cell, so a whole-path check walks the rest (a
 second copy of each token key made `automatic-loop-tail-at-closure-bound` quadratic, K13e 2026-11-29; T63 F3). -/
@@ -523,7 +520,7 @@ and as the same issue in every schedule; the commit renames every fresh issue to
 inductive Issue where
   | committed (ordinal : Nat)
   | fresh (unit : UnitKey) (index : Nat)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 namespace Issue
 
@@ -581,7 +578,7 @@ occurrences of that element entered in the same parent, an ordinal once committe
 structure ScopeSegment where
   element : ElementId
   ordinal : Issue
-  deriving DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Inhabited
 
 instance : Ord ScopeSegment where
   compare := compareLex (compareOn (·.element.value)) (compareOn (·.ordinal))
@@ -645,9 +642,6 @@ end ScopeOccurrenceId
 
 instance : Inhabited ScopeOccurrenceId := ⟨.ofSegments []⟩
 
-instance : Repr ScopeOccurrenceId where
-  reprPrec key _ := Std.Format.bracket "{ " ("segments := " ++ repr key.segments) " }"
-
 /-- Equality rejects on depth and fingerprint at once and accepts a shared path at once; only a fingerprint collision or
 an unshared equal path walks it. No derived walk: a derived instance would also compare the spines. -/
 instance : DecidableEq ScopeOccurrenceId := fun a b =>
@@ -703,7 +697,7 @@ occurrences entered there (`State.scopeOrdinals`) or the occurrences issued ther
 structure ScopeSlot where
   parent : ScopeOccurrenceId
   element : ElementId
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The parent's key, then the element, oriented (`orientCmp`). -/
 instance : Ord ScopeSlot where
@@ -732,7 +726,7 @@ structure OccurrenceId where
   scope : ScopeOccurrenceId
   element : ElementId
   ordinal : Issue
-  deriving DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Inhabited
 
 /-- The scope occurrence's key, then the element, then the issue, oriented (`orientCmp`). -/
 instance : Ord OccurrenceId where
@@ -761,7 +755,7 @@ an activity id of its own (`BpmnParse:185`). -/
 inductive ActivationRole where
   | element
   | multiInstanceBody
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The identifier of the process instance a Call Activity's `activation` calls from the instance `caller`: each
 part prefixed by its UTF-8 byte length, so that nested identifiers never collide. -/
@@ -776,7 +770,7 @@ has one name, and a name is `named` exactly when it holds no pending activation.
 inductive InstanceName where
   | named (id : String)
   | called (caller : InstanceName) (call : ElementId) (activation : Issue)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 instance : Inhabited InstanceName := ⟨.named ""⟩
 
@@ -880,7 +874,7 @@ structure OccurrenceKey where
   element : ElementId
   activation : Issue
   role : ActivationRole := .element
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The occurrence a stored record names (a compensation run's trigger, an instance failure's occurrences, a broadcast's
 origin): its process instance, element and activation, which the commit renames with the state and a reader of a
@@ -889,7 +883,7 @@ structure OccurrenceName where
   processInstanceId : InstanceName
   element : ElementId
   activation : Issue
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- By process instance, element and activation. -/
 instance : Ord OccurrenceName where

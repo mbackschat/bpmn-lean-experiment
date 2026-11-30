@@ -19,7 +19,6 @@ inductive CallBinding where
   | deployment
   | version (value : ValueSource)
   | versionTag (value : ValueSource)
-  deriving Repr
 
 /-- `calledElement` is the attribute's text, `calledQName` the QName the reader resolved it to: `none` for an expression
 or a prefix without a namespace binding (`Semantic.xsd` types `calledElement` as `xsd:QName`, PC-SCOPE-03). -/
@@ -33,7 +32,6 @@ structure CallWork where
   outputs : List Mapping := []
   propagateAllInputs : Bool := false
   propagateAllOutputs : Bool := false
-  deriving Repr
 
 /-- The definition a called process is bound to: its key and the namespace of the Definitions that declare it.
 `version` to `tenant` name a binding of a Call Activity, `none` for the process this program carries; `deployment` is
@@ -46,7 +44,7 @@ structure DefinitionRef where
   deployment : Option Nat := none
   tenant : Option String := none
   sourceSha256 : Option String := none
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- `namespace` is the root process's Definitions' `targetNamespace`, so that a Call resolved by QName can tell the root
 process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal. -/
@@ -56,7 +54,6 @@ structure ProgramIdentity where
   sourceSha256 : String
   profile : String
   deployment : Option Nat := none
-  deriving Repr
 
 /-- Whether `definition` belongs to a deployment no later than the caller's: every carried definition when the caller
 has no deploy ordinal, and an unstamped definition always (PC-SCOPE-03: a Call binds among callees deployed at or

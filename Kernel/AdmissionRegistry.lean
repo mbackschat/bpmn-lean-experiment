@@ -396,7 +396,7 @@ structure AdmissionRefusal where
   element : Option String
   /-- The other elements a refusal of several names: the second subject of a pair (`compensation.unorderedDependency`). -/
   related : List String := []
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- A check of the whole program, which names no element. -/
 def unlocated (code : Option String) : Option AdmissionRefusal :=

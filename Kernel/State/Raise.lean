@@ -18,7 +18,6 @@ inductive Raised where
   | error (code : String) (message : Option String)
   | escalation (code : String)
   | cancel
-  deriving Repr
 
 def Raised.isCancel : Raised → Bool
   | .cancel => true
@@ -37,7 +36,6 @@ structure Origin where
   thrower : OccurrenceId
   host : Option OccurrenceId := none
   patch : List (String × Value) := []
-  deriving Repr
 
 /-- The failure of a process instance: the Error, the occurrence it surfaced at, and the named occurrences related to
 it (a compensation failure names its trigger and handler). -/
@@ -46,6 +44,5 @@ structure InstanceFailure where
   message : Option String
   occurrence : OccurrenceName
   related : List (String × OccurrenceName) := []
-  deriving Repr
 
 end Kernel

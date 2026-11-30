@@ -28,7 +28,6 @@ inductive Evaluation where
   | value (result : Value)
   | failure (code : String)
   | unsupported (code : String)
-  deriving Repr
 
 /-- Whether a scope occurrence is a Multi-Instance instance, a compensation handler's context or ordinary. Filled by
 `Kernel.Step`, which matches `Continuation` and reads the two feature slots that say so. -/
@@ -36,7 +35,7 @@ inductive ScopeRole where
   | ordinary
   | multiInstanceInstance
   | compensationHandler
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The channel a Message trigger waits on: its Message's and Operation's identifiers, never its name (PC-MESSAGE-01). -/
 def MessageTrigger.channel (trigger : MessageTrigger) : MessageChannel :=
@@ -186,7 +185,6 @@ def State.evalContext (state : State) (program : Program) (scope : ScopeOccurren
 structure Catch where
   rank : Nat
   writes : List (String × Value) := []
-  deriving Repr
 
 /-- What every hook may read: the program, the evaluator the profile selects, and the cross-owner queries. A
 feature that needs to inspect a guarded type it does not own asks that type's owner through one of these queries,
@@ -348,7 +346,6 @@ def Boundary.fire (boundary : Boundary) (host reserved : Option OccurrenceId) (s
 Event, when a subscription triggered it. -/
 structure ScopeEntry where
   inner : Option OccurrenceId := none
-  deriving Repr
 
 /-- The default of every lifecycle hook: the mechanism is not registered, a wiring defect `Registry.hooks` excludes. -/
 def refuse {α : Type} (code : String) : α → Outcome := fun _ => .error (.semanticFailure .invariant code)

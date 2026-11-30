@@ -94,7 +94,7 @@ structure ActivationSlot where
   processInstance : InstanceName
   element : ElementId
   role : ActivationRole
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The roles' order, which an activation slot compares them in. -/
 def ActivationRole.slotRank : ActivationRole → Nat
@@ -132,7 +132,7 @@ inductive ClaimSlot where
   | position
   /-- An activation: numbered at commit on its counter (`State.activationCount`), as an ordinal is on its slot's. -/
   | activation (slot : ActivationSlot)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 namespace ClaimSlot
 

@@ -16,7 +16,7 @@ namespace Kernel
 inductive Terminal where
   | completed
   | cancelled
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What caused a micro-step. -/
 inductive Cause where
@@ -24,7 +24,6 @@ inductive Cause where
   | signal (name : String)
   | arrive (flow : FlowId)
   | idle (scope : ScopeOccurrenceId)
-  deriving Repr
 
 /-- An occurrence began: its key, its owning scope occurrence and its element's source type, which semantic publication
 shows. -/
@@ -32,7 +31,6 @@ structure StartedFact where
   occurrence : OccurrenceKey
   owner : ScopeOccurrenceId
   sourceType : String
-  deriving Repr
 
 /-- One micro-step's occurrence facts. `ready` names the occurrences the micro-step leaves in BPMN's Ready state
 ([BPMN 2.0.2 §13.3.2](../../docs/reference/bpmn-2.0.2/README.md), Fig. 13.2): begun, their InputSet unavailable
@@ -44,7 +42,6 @@ structure Transition where
   started : List StartedFact := []
   ended : List (OccurrenceKey × Terminal) := []
   ready : List OccurrenceKey := []
-  deriving Repr
 
 /-- The `asyncBefore` and `asyncAfter` marks of the occurrence `key`: a Multi-Instance Activity's envelope marks its
 body, and its loop characteristics mark each instance (CIB-EXT-0027, `BpmnParse#parseMultiInstanceLoopCharacteristics`). -/
@@ -65,6 +62,5 @@ structure ActivationCount where
   element : ElementId
   role : ActivationRole
   count : Nat
-  deriving Repr
 
 end Kernel

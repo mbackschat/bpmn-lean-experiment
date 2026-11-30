@@ -19,7 +19,7 @@ scope occurrence by, innermost first. -/
 structure CommittedSegment where
   element : ElementId
   ordinal : Nat
-  deriving DecidableEq, Repr, Inhabited
+  deriving DecidableEq, Inhabited
 
 instance : Ord CommittedSegment where
   compare := compareLex (compareOn (·.element.value)) (compareOn (·.ordinal))
@@ -59,7 +59,7 @@ inductive UnitStep where
   | offer (index : Nat) (round : Nat)
   | finish (index : Nat) (ordinal : Nat)
   | ready (index : Nat) (ordinal : Nat)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- A step's place in the order of steps: signals, tokens, idle checks, offers, finishes, then readinesses, each by
 index, then round or ordinal. -/
@@ -108,7 +108,7 @@ structure CommittedOccurrence where
   scope : List CommittedSegment
   element : ElementId
   ordinal : Nat
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 instance : Ord CommittedOccurrence where
   compare := compareLex (compareOn (·.scope)) <| compareLex (compareOn (·.element.value)) (compareOn (·.ordinal))
@@ -149,7 +149,7 @@ inductive UnitRoot where
   | offer (occurrence : CommittedOccurrence) (round : Nat)
   | finish (scope : List CommittedSegment) (element : ElementId) (ordinal : Nat)
   | ready (scope : List CommittedSegment) (trigger : Option CommittedOccurrence) (ordinal : Nat)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- A root's place in the order of roots: the seed first, so its batch runs before the input's (`Step.settle`), then
 the input, then idle completions, offers, finishes and readinesses by their keys. -/

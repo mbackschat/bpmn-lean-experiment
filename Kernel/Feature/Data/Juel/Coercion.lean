@@ -18,7 +18,7 @@ inductive Carrier where
   | long
   | integer
   | unknown
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- A value during evaluation: a portable value with Java's carrier, a Decimal at any scale. -/
 inductive JVal where

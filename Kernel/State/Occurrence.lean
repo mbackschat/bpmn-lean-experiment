@@ -21,7 +21,6 @@ inductive Continuation where
   | multiInstance (body : OccurrenceId)
   /-- A compensation handler of the run in that scope occurrence. -/
   | compensation (run : ScopeOccurrenceId)
-  deriving Repr
 
 /-- One flow-node occurrence, from its issue until it ends. `activation` counts the activations of `element` in its
 process instance under `role`, from 1: a pending issue of the unit that began it (`State.activate`) until the commit
@@ -46,7 +45,6 @@ structure Occurrence where
   continuation : Continuation := .flow
   incoming : Option FlowId := none
   begun : Bool := true
-  deriving Repr
 
 /-- A scope occurrence: the process instance (`element = none`), one activation of a Scope element, the root of a
 called process instance, whose `element` is the Call Activity and `calledInstance` the instance's identifier, a
@@ -64,7 +62,6 @@ structure ScopeOccurrence where
   position : Issue
   occurrence : Option OccurrenceId := none
   calledInstance : Option InstanceName := none
-  deriving Repr
 
 /-- The occurrences issued and not yet removed, keyed by their structural key (DC21); a value's `id` is its key
 (`State.reserve`, `State.beginOccurrence`). -/
