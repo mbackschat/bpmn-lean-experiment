@@ -61,9 +61,9 @@ theorem reserve_incoming (state : State) (element : ElementId) (scope : ScopeOcc
 theorem beginOccurrence_placed (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     ∃ (base : State) (issued : TreeMap Issue ClaimSlot compare) (issueNext : Nat) (draft : Draft),
       (base = state ∨ ∃ id, base = { state with
-        occurrenceMap := state.occurrenceMap.filter fun _ other => other.id != id, itemOrdinals := state.itemOrdinals.erase id
-        busyCount := busyUnmark state.busyCount ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
-        idled := idleReport state.idled state.issuing ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy) }) ∧
+        occurrenceMap := state.occurrenceMap.erase id, itemOrdinals := state.itemOrdinals.erase id
+        busyCount := busyUnmark state.busyCount ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy)
+        idled := idleReport state.idled state.issuing ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy) }) ∧
       (state.beginOccurrence request role sourceType).1 = { base with
         issued, issueNext, draft, busyCount := base.busyPut (state.beginOccurrence request role sourceType).2, idled := base.idlePut (state.beginOccurrence request role sourceType).2
         occurrenceMap := base.occurrenceMap.insert (state.beginOccurrence request role sourceType).2.id
@@ -719,10 +719,11 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
           keyed := placed, positioned := fun _ _ _ => .inl ⟨reserved, member, rfl⟩ }
     · rename_i moved
       have moved : reserved.id.scope ≠ request.scope := fun same => moved (beq_iff_eq.mpr same)
+      have dropped := Keyed.erase_eq_filter_val (keyed (by simp [named])) reserved.id
       intro instances keeps
       refine {
           occurrenceMap := by
-            simp only [State.recordStart, State.issueOccurrence, State.issue]
+            simp only [State.recordStart, State.issueOccurrence, State.issue, dropped]
             congr 1
             congr 1
             funext _ o

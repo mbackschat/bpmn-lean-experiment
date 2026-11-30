@@ -444,16 +444,14 @@ def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationR
       else
         -- DC26: a reservation begun in a scope occurrence other than the one its key leads with (an Event
         -- Sub-Process start, reserved in the parent) takes the running unit's next issue there, keeping its element,
-        -- activation and role; its old record and item counter go, as `State.removeOccurrence` drops them.
+        -- activation and role; its old record and item counter go by key, as `State.withoutRecord` drops them (DC21).
         let (state, id) := { state with
-            occurrenceMap := state.occurrenceMap.filter fun _ other => other.id != reserved.id
+            occurrenceMap := state.occurrenceMap.erase reserved.id
             itemOrdinals := state.itemOrdinals.erase reserved.id
-            busyCount := busyUnmark state.busyCount
-              ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == reserved.id).flatMap
-                Occurrence.busy)
+            busyCount := busyUnmark state.busyCount ((state.occurrenceMap[reserved.id]?).toList.flatMap Occurrence.busy)
             idled := idleReport state.idled state.issuing
-              ((occurrenceList state.occurrenceMap |>.filter fun (other : Occurrence) => other.id == reserved.id).flatMap
-                Occurrence.busy) }.issueOccurrence request.scope reserved.element
+              ((state.occurrenceMap[reserved.id]?).toList.flatMap Occurrence.busy) }.issueOccurrence request.scope
+            reserved.element
         (state, { reserved with id })
     | none =>
       let inst := state.instanceOf request.scope

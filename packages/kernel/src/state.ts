@@ -689,9 +689,9 @@ export function beginOccurrence(
   let current = state;
   let occurrence: Occurrence;
   if (reserved !== null && occurrenceIdParts(reserved.id).scope === request.scope) { occurrence = reserved; } else if (reserved !== null) {
-    const occurrences = orderedFilter(state.occurrences, (other) => other.id !== reserved.id);
+    const occurrences = orderedErase(state.occurrences, reserved.id, compareOccurrenceId);
     const itemOrdinals = orderedErase(state.itemOrdinals, reserved.id, compareOccurrenceId);
-    const unmarked = orderedSelect(state.occurrences, (other) => other.id === reserved.id).flatMap(occurrenceBusy);
+    const unmarked = occurrenceBusy(reserved);
     const indexes = { busyCount: busyUnmark(state.busyCount, unmarked), idled: idleReport(state.idled, issuerUnit(state), unmarked) };
     const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, ...indexes }, request.scope, reserved.element);
     [current, occurrence] = [issued, { ...reserved, id }];
