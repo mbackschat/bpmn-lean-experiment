@@ -2,6 +2,7 @@ module
 
 public import Kernel.State.Slots
 import all Kernel.State.Slots
+public import Kernel.Laws.State.RangeScopes
 
 /-! # Laws of the kernel state: the feature slots
 
@@ -34,6 +35,22 @@ theorem ofBindings_getElem?_last (earlier : List (String × Value)) {binding : S
     rw [List.foldl_cons, ih (fun o h => last o (List.mem_cons_of_mem _ h)) _, Std.ExtTreeMap.getElem?_insert,
       ite_eq_right (fun e => absurd (Std.LawfulEqCmp.eq_of_compare e) (last other List.mem_cons_self))]
 
+/-- Cutting the arrivals parked in each scope occurrence of `inside` as its key range is the filter by scope occurrence,
+whatever the map. -/
+theorem parked_eraseScopes (inside : List ScopeOccurrenceId) : ∀ m : ParkedMap,
+    inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope)) m =
+      m.filter fun occurrence _ => !inside.contains occurrence.scope := by
+  induction inside with
+  | nil => intro m; exact (Std.ExtTreeMap.filter_eq_self_iff.mpr fun _ _ => rfl).symm
+  | cons scope rest ih =>
+    intro m
+    rw [List.foldl_cons, ih, Range.eraseRange_eq_filter _ (occurrenceAt_interval scope)]
+    refine Std.ExtTreeMap.ext_getElem? fun k => ?_
+    simp only [Std.ExtTreeMap.getElem?_filter']
+    cases m[k]? with
+    | none => rfl
+    | some flow => by_cases here : k.scope = scope <;> by_cases later : k.scope ∈ rest <;> simp [Option.filter, here, later]
+
 /-- `FeatureSlots.clear` filters each slot by the scope occurrences it removes: what `Kernel.Laws.State.Removal` reads
 of the slots when it clears a scope occurrence. -/
 theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeOccurrenceId) :
@@ -46,7 +63,7 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
         runMap := slots.compensation.runMap.filter fun key _ => !inside.contains key.scope
         holders := holdersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope) }
       instances := slots.instances.filter (!nested.contains ·.root) } := by
-  simp only [FeatureSlots.clear, Compensations.dropScopes]
+  simp only [FeatureSlots.clear, Compensations.dropScopes, parked_eraseScopes]
 
 /-- A held occurrence is suspended, leaving by its outgoing flows. -/
 theorem held_suspended {slots : FeatureSlots} {held : Held} (mem : held ∈ slots.held) :

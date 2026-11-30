@@ -581,4 +581,8 @@ theorem rename_calledBy {r : Issue → Issue} (fixes : ∀ n, r (.committed n) =
 @[simp] theorem rename_named (r : Issue → Issue) (id : String) : (InstanceName.named id).rename r = .named id := by
   simp [InstanceName.rename]
 
+/-- The anchor of a scope occurrence's occurrence keys leads with it. -/
+@[simp] theorem OccurrenceId.anchor_scope (scope : ScopeOccurrenceId) : (OccurrenceId.anchor scope).scope = scope := by
+  simp only [OccurrenceId.anchor]
+
 end Kernel.Laws.State

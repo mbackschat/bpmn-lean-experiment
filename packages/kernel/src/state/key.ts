@@ -354,6 +354,14 @@ export function occurrenceId(scope: ScopeOccurrenceId, element: ElementId, ordin
   return `${element.length}:${element}#${issueText(ordinal)}@${scope}` as OccurrenceId;
 }
 
+/**
+ * Lean's `OccurrenceId.anchor`: the key that anchors the occurrence keys of `scope`, which lead with it, where a key range
+ * read or cut of them starts (DC21).
+ */
+export function occurrenceAnchor(scope: ScopeOccurrenceId): OccurrenceId {
+  return occurrenceId(scope, "", 0);
+}
+
 /** The scope occurrence, element and issue of `id`. */
 export function occurrenceIdParts(id: OccurrenceId): Readonly<{ scope: ScopeOccurrenceId; element: ElementId; ordinal: Issue }> {
   const colon = id.indexOf(":");

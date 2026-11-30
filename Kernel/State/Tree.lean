@@ -1,5 +1,6 @@
 module
 
+public import Kernel.State
 public import Kernel.State.Range
 
 /-! # The scope tree
@@ -61,22 +62,18 @@ def subtree (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurr
 /-- Whether the key `key` lies within `scope`: `scope` itself or strictly below it. -/
 def atOrBelow (scope key : ScopeOccurrenceId) : Bool := key == scope || below scope.segments key.segments
 
-/-- A key of the occurrences keyed in `scope`, which anchors their key range: an occurrence key leads with its scope
-occurrence's (`Ord OccurrenceId`). -/
-def occurrenceAnchor (scope : ScopeOccurrenceId) : OccurrenceId := { scope, element := ⟨""⟩, ordinal := default }
-
 /-- The occurrences keyed in `scope`, in key order: one key range (DC21). -/
 def occurrencesAt (state : State) (scope : ScopeOccurrenceId) : List Occurrence :=
-  rangeValues state.occurrenceMap (occurrenceAnchor scope) (·.scope == scope)
+  rangeValues state.occurrenceMap (OccurrenceId.anchor scope) (·.scope == scope)
 
 /-- The occurrences keyed within `scope`, its own and those below it, in key order: one key range (DC21). -/
 def occurrencesWithin (state : State) (scope : ScopeOccurrenceId) : List Occurrence :=
-  rangeValues state.occurrenceMap (occurrenceAnchor scope) (atOrBelow scope ·.scope)
+  rangeValues state.occurrenceMap (OccurrenceId.anchor scope) (atOrBelow scope ·.scope)
 
 /-- The open items keyed within `scope`, in key order: one key range, since an item key leads with its occurrence's
 (`Ord ItemKey`). -/
 def itemsWithin (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=
-  rangeValues state.openItems ⟨occurrenceAnchor scope, .wait, default⟩ (atOrBelow scope ·.occurrence.scope)
+  rangeValues state.openItems ⟨OccurrenceId.anchor scope, .wait, default⟩ (atOrBelow scope ·.occurrence.scope)
 
 /-- The open items inside `scope`, in key order: the key range within it (`itemsWithin`). -/
 def itemsInside (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=

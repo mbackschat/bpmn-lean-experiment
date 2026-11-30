@@ -9,8 +9,9 @@
  * it to the features.
  */
 import {
-  compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, ItemRole, type Occurrence, type OccurrenceId, occurrenceId,
-  occurrenceIdParts, type OpenItem, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeOf, scopeParent, type State,
+  compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, ItemRole, type Occurrence, type OccurrenceId,
+  occurrenceAnchor, occurrenceIdParts, type OpenItem, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeOf, scopeParent,
+  type State,
 } from "../state.js";
 import { rangeKeys, rangeValues } from "./range.js";
 
@@ -79,11 +80,6 @@ export function subtree(state: State, le: (left: Issue, right: Issue) => boolean
 /** Whether the key `key` lies within `scope`: `scope` itself or strictly below it (`State.atOrBelow`). */
 function atOrBelow(scope: ScopeOccurrenceId, key: ScopeOccurrenceId): boolean {
   return key === scope || below(scope, key);
-}
-
-/** A key of the occurrences keyed in `scope`, which anchors their key range (`State.occurrenceAnchor`). */
-function occurrenceAnchor(scope: ScopeOccurrenceId): OccurrenceId {
-  return occurrenceId(scope, "", 0);
 }
 
 /** The occurrences keyed in `scope`, in key order: one key range (`State.occurrencesAt`, DC21). */

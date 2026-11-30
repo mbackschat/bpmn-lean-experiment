@@ -1,6 +1,6 @@
 module
 
-public import Kernel.State
+public import Kernel.State.Map
 
 /-! # Removal by key range (DC21)
 

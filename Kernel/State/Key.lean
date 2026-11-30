@@ -750,6 +750,10 @@ instance : Std.LawfulEqOrd OccurrenceId where
     subst scopes same ordinals
     rfl
 
+/-- The key that anchors the occurrence keys of `scope`, which lead with it (`Ord OccurrenceId`): a key range read or cut
+of them starts here (DC21). -/
+def OccurrenceId.anchor (scope : ScopeOccurrenceId) : OccurrenceId := { scope, element := ⟨""⟩, ordinal := default }
+
 /-- Which counter numbers an occurrence: a Multi-Instance body and its instances number apart, as CIB gives the body
 an activity id of its own (`BpmnParse:185`). -/
 inductive ActivationRole where

@@ -6,7 +6,7 @@
  * lookup and one erase, and stops at the first key outside, so it costs O((removed + 1) · log size) whatever the
  * orientation. `rangeKeys` and `rangeValues` read such an interval by the same walk. Part of the State layer.
  */
-import { type OrderedMap, orderedErase, orderedGet, orderedHas, orderedKeyAbove, orderedKeyBelow, orderedSize } from "../state.js";
+import { type OrderedMap, orderedErase, orderedGet, orderedHas, orderedKeyAbove, orderedKeyBelow, orderedSize } from "./occurrence.js";
 
 type Compare<K> = (left: K, right: K) => number;
 

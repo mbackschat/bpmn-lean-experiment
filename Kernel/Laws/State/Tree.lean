@@ -110,20 +110,17 @@ theorem atOrBelow_def (scope key : ScopeOccurrenceId) :
     State.atOrBelow scope key = (key == scope || State.below scope.segments key.segments) := by
   simp only [State.atOrBelow]
 
-@[simp] theorem occurrenceAnchor_scope (scope : ScopeOccurrenceId) : (State.occurrenceAnchor scope).scope = scope := by
-  simp only [State.occurrenceAnchor]
-
 theorem occurrencesAt_def (s : State) (scope : ScopeOccurrenceId) :
-    s.occurrencesAt scope = rangeValues s.occurrenceMap (State.occurrenceAnchor scope) (·.scope == scope) := by
+    s.occurrencesAt scope = rangeValues s.occurrenceMap (OccurrenceId.anchor scope) (·.scope == scope) := by
   simp only [State.occurrencesAt]
 
 theorem occurrencesWithin_def (s : State) (scope : ScopeOccurrenceId) :
-    s.occurrencesWithin scope = rangeValues s.occurrenceMap (State.occurrenceAnchor scope) (State.atOrBelow scope ·.scope) := by
+    s.occurrencesWithin scope = rangeValues s.occurrenceMap (OccurrenceId.anchor scope) (State.atOrBelow scope ·.scope) := by
   simp only [State.occurrencesWithin]
 
 theorem itemsWithin_def (s : State) (scope : ScopeOccurrenceId) :
     s.itemsWithin scope =
-      rangeValues s.openItems ⟨State.occurrenceAnchor scope, .wait, default⟩ (State.atOrBelow scope ·.occurrence.scope) := by
+      rangeValues s.openItems ⟨OccurrenceId.anchor scope, .wait, default⟩ (State.atOrBelow scope ·.occurrence.scope) := by
   simp only [State.itemsWithin]
 
 theorem itemsInside_def (s : State) (scope : ScopeOccurrenceId) :

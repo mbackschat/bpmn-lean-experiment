@@ -181,4 +181,16 @@ theorem nestedKeys_nodup (s : State) (P : ScopeOccurrenceId) : (s.nestedKeys P).
 theorem subtree_nodup (s : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) : (s.subtree le scope).Nodup :=
   subtree_nodup_of s le scope (nestedKeys_nodup s scope) fun x member => ((mem_nestedKeys s scope x).mp member).2
 
+/-- The occurrence keys of one scope occurrence are one interval with its anchor. -/
+theorem occurrenceAt_interval (scope : ScopeOccurrenceId) :
+    Range.Interval (OccurrenceId.anchor scope) (·.scope == scope) := by
+  intro a b c ha hc hab hbc
+  have pa : a.scope = scope := by rcases ha with rfl | named <;> simp_all [OccurrenceId.anchor_scope]
+  have pc : c.scope = scope := by rcases hc with rfl | named <;> simp_all [OccurrenceId.anchor_scope]
+  have hab : compare a.scope b.scope ≠ .gt := RangeScopes.then_ne_gt hab
+  have hbc : compare b.scope c.scope ≠ .gt := RangeScopes.then_ne_gt hbc
+  rw [pa] at hab
+  rw [pc] at hbc
+  exact .inr (by simp [← RangeScopes.eq_of_le_le hab hbc])
+
 end Kernel.Laws.State

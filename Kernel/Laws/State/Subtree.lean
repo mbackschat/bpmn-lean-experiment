@@ -200,25 +200,13 @@ theorem RangeKeyed.item_scope {s : State} (ready : RangeKeyed s) {k : ItemKey} {
   rw [← ready.items k item found]
   exact ready.itemScopes item (mem_itemList.mpr ⟨k, found⟩)
 
-/-- The occurrence keys of one scope occurrence are one interval with its anchor. -/
-theorem occurrenceAt_interval (scope : ScopeOccurrenceId) :
-    Range.Interval (State.occurrenceAnchor scope) (·.scope == scope) := by
-  intro a b c ha hc hab hbc
-  have pa : a.scope = scope := by rcases ha with rfl | named <;> simp_all [occurrenceAnchor_scope]
-  have pc : c.scope = scope := by rcases hc with rfl | named <;> simp_all [occurrenceAnchor_scope]
-  have hab : compare a.scope b.scope ≠ .gt := RangeScopes.then_ne_gt hab
-  have hbc : compare b.scope c.scope ≠ .gt := RangeScopes.then_ne_gt hbc
-  rw [pa] at hab
-  rw [pc] at hbc
-  exact .inr (by simp [← RangeScopes.eq_of_le_le hab hbc])
-
 theorem atOrBelow_iff (scope x : ScopeOccurrenceId) : State.atOrBelow scope x = true ↔ RangeScopes.InRange scope x := by
   rw [← RangeScopes.region_iff]; simp [atOrBelow_def]
 
 /-- The occurrence keys within a scope occurrence are one interval with its anchor. -/
 theorem occurrenceWithin_interval (scope : ScopeOccurrenceId) :
-    Range.Interval (State.occurrenceAnchor scope) (State.atOrBelow scope ·.scope) := by
-  have anchor : State.atOrBelow scope (State.occurrenceAnchor scope).scope = true := by simp [atOrBelow_def, occurrenceAnchor_scope]
+    Range.Interval (OccurrenceId.anchor scope) (State.atOrBelow scope ·.scope) := by
+  have anchor : State.atOrBelow scope (OccurrenceId.anchor scope).scope = true := by simp [atOrBelow_def, OccurrenceId.anchor_scope]
   intro a b c ha hc hab hbc
   have ia : RangeScopes.InRange scope a.scope := (atOrBelow_iff _ _).mp (by rcases ha with rfl | h <;> simp_all)
   have ic : RangeScopes.InRange scope c.scope := (atOrBelow_iff _ _).mp (by rcases hc with rfl | h <;> simp_all)
@@ -226,12 +214,12 @@ theorem occurrenceWithin_interval (scope : ScopeOccurrenceId) :
 
 /-- The item keys within a scope occurrence are one interval with its anchor. -/
 theorem itemWithin_interval (scope : ScopeOccurrenceId) :
-    Range.Interval (⟨State.occurrenceAnchor scope, .wait, default⟩ : ItemKey) (State.atOrBelow scope ·.occurrence.scope) := by
+    Range.Interval (⟨OccurrenceId.anchor scope, .wait, default⟩ : ItemKey) (State.atOrBelow scope ·.occurrence.scope) := by
   intro a b c ha hc hab hbc
   have ia : RangeScopes.InRange scope a.occurrence.scope :=
-    (atOrBelow_iff _ _).mp (by rcases ha with rfl | h <;> simp_all [atOrBelow_def, occurrenceAnchor_scope])
+    (atOrBelow_iff _ _).mp (by rcases ha with rfl | h <;> simp_all [atOrBelow_def, OccurrenceId.anchor_scope])
   have ic : RangeScopes.InRange scope c.occurrence.scope :=
-    (atOrBelow_iff _ _).mp (by rcases hc with rfl | h <;> simp_all [atOrBelow_def, occurrenceAnchor_scope])
+    (atOrBelow_iff _ _).mp (by rcases hc with rfl | h <;> simp_all [atOrBelow_def, OccurrenceId.anchor_scope])
   exact .inr ((atOrBelow_iff _ _).mpr (RangeScopes.item_convex scope a b c ia ic hab hbc))
 
 /-- A member of the subtree lies within its root. -/

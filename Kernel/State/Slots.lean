@@ -3,6 +3,7 @@ module
 public import Kernel.State.Input
 public import Kernel.State.Key
 public import Kernel.State.Map
+public import Kernel.State.Range
 
 /-! # Feature slots
 
@@ -371,10 +372,12 @@ already, so only the join and held waits count here. One of the three places tha
 def FeatureSlots.keptAlive (slots : FeatureSlots) : List ScopeOccurrenceId :=
   slots.parked.map (·.occurrence.scope) ++ slots.held.map (·.scope)
 
-/-- The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. One of
-the three places that enumerate the slots. -/
+/-- The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
+arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
+occurrence (DC21). One of the three places that enumerate the slots. -/
 def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurrenceId) : FeatureSlots :=
-  { parkedMap := slots.parkedMap.filter fun occurrence _ => !inside.contains occurrence.scope
+  { parkedMap := inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope))
+      slots.parkedMap
     heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
     multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope
     compensation := { slots.compensation.dropScopes inside with

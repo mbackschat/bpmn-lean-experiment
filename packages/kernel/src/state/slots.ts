@@ -13,8 +13,10 @@ import { type Binding } from "./wait.js";
 export { type Binding };
 import {
   ActivationRole, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText, type OccurrenceId,
-  occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId, compareScopeOccurrenceId,
+  occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
+  compareScopeOccurrenceId,
 } from "./key.js";
+import { eraseRange } from "./range.js";
 /** Re-exported for `items.ts`, `raise.ts` and `journal.ts`, as Lean's `Kernel.State.Items`, `Kernel.State.Raise` and
  * `Kernel.State.Journal` see `Kernel.State.Key` only through this module. */
 export {
@@ -455,8 +457,9 @@ export function featureSlotsKeptAlive(slots: FeatureSlots): readonly ScopeOccurr
 }
 
 /**
- * The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. One of the
- * three places that enumerate the slots.
+ * The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
+ * arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
+ * occurrence (DC21). One of the three places that enumerate the slots.
  */
 export function featureSlotsClear(
   slots: FeatureSlots,
@@ -464,7 +467,8 @@ export function featureSlotsClear(
   nested: readonly ScopeOccurrenceId[],
 ): FeatureSlots {
   return {
-    parked: orderedFilter(slots.parked, (entry) => !inside.includes(entry.scope)),
+    parked: inside.reduce((parked, scope) =>
+      eraseRange(parked, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.parked),
     held: orderedFilter(slots.held, (entry) => !inside.includes(entry.scope)),
     multiInstances: orderedFilter(slots.multiInstances, (run) => !inside.includes(run.scope)),
     compensation: {
