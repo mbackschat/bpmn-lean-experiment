@@ -725,8 +725,8 @@ instance : Std.LawfulEqOrd ScopeSlot where
     rfl
 
 /-- An occurrence's structural key (KD1): the scope occurrence it was issued in, its element and an ordinal counted per
-(scope occurrence, element) by `State.occurrenceOrdinals`, so no global counter issues it. A reservation is issued in the
-scope occurrence that arms it and keeps its key when it begins in another (`State.beginOccurrence`).
+(scope occurrence, element) by `State.occurrenceOrdinals`, so no global counter issues it. A reservation begun in another
+scope occurrence than the one arming it is re-keyed there (DC26, `State.beginOccurrence`; `Owned.occurrenceKeys`).
 `State.issueOccurrence` is the one issuer. -/
 structure OccurrenceId where
   scope : ScopeOccurrenceId
