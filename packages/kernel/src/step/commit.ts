@@ -14,7 +14,7 @@ import {
   orderedEntries, orderedInsert, type OrderedMap, type Outcome, sameIssuerFields, sameUnitKey, seedUnit, semanticFailure,
   failed, FailureTag, type Issued, SemanticCause, type BroadcastIntent, type Cause,
   type InstanceName, type ActivationSlot, type ScopeOccurrenceId, type State, type Transition, type UnitKey, compareIssue, compareOccurrenceId,
-  compareScopeSlot, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
+  compareScopeSlot, type FreshIssue, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
   ActivationRole, IterationTag, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands,
@@ -178,8 +178,11 @@ function issueOrder(
       return;
     }
     const held = units[fresh.run];
-    if (held !== undefined) held.claims.push([issue, slot, at]);
-    else units[fresh.run] = { unit, rank: rankAt(schedule, () => position(unit)), claims: [[issue, slot, at]] };
+    if (held === undefined) units[fresh.run] = { unit, issuer: fresh.issuer, rank: rankAt(schedule, () => position(unit)), claims: [[issue, slot, at]] };
+    // `compact` refuses the seed's issues, the only ones whose ordinal another issuer shares, before it numbers any; this
+    // first pass keyed by run ordinal fails rather than merge two units, and `assign`, which reads its order, relies on it.
+    else if (held.issuer !== fresh.issuer) throw new Error("issuer-run-collision");
+    else held.claims.push([issue, slot, at]);
   });
   const ordered = units.filter((held) => held !== undefined).sort((a, b) => a.rank - b.rank || tie(a.unit, b.unit));
   const claims: (readonly [Issue, ClaimSlot])[] = committedClaims.sort(([a], [b]) => (a as number) - (b as number));
@@ -194,7 +197,9 @@ function issueOrder(
 }
 
 /** One unit's issues for `issueOrder`: its rank and its claims with their places in the table's order. */
-type UnitIssues = { readonly unit: UnitKey; readonly rank: number; readonly claims: (readonly [Issue, ClaimSlot, number])[] };
+type UnitIssues = {
+  readonly unit: UnitKey; readonly issuer: FreshIssue["issuer"]; readonly rank: number; readonly claims: (readonly [Issue, ClaimSlot, number])[];
+};
 
 const positionSlot: ClaimSlot = { tag: ClaimSlotTag.Position };
 
@@ -307,8 +312,7 @@ function assign(
       if (held === undefined) assigned[fresh.run] = lastRow = { run: fresh.run, issuer: fresh.issuer, entries: [] };
       else lastRow = held;
     }
-    // `compact` refuses the seed's issues, the only ones whose ordinal another issuer shares, before it numbers any.
-    if (lastRow.issuer !== fresh.issuer) throw new Error("issuer-run-collision");
+    // One run ordinal names one issuer: `issueOrder`, whose order this walks, refused a collision.
     lastRow.entries[fresh.index] = [taken, position] as const;
   };
   const activations: (readonly [Issue, ActivationSlot])[] = [];
