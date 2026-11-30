@@ -25,6 +25,7 @@ import {
   elementScope,
   firingStimulusFromJson,
   hooks,
+  parkedList,
   programBoundary,
   programElement,
   programTarget,
@@ -43,7 +44,7 @@ type Transition = Readonly<{
   started: ReadonlyArray<Readonly<{ occurrence: Readonly<{ element: string; processInstanceId: string }> }>>;
   ended: ReadonlyArray<unknown>;
 }>;
-type Observed = State & Readonly<{ journal: readonly Transition[]; instanceId: string; slots?: Readonly<{ parked?: ReadonlyArray<Readonly<{ flow: string }>> }> }>;
+type Observed = State & Readonly<{ journal: readonly Transition[]; instanceId: string }>;
 
 /** The visit that begins or, with `completes`, completes `id`, an element, or fires it, a boundary; `null` for neither. */
 function begun(program: Program, id: string, completes: boolean): Visit | null {
@@ -105,7 +106,7 @@ test("admission's closure walk reaches every occurrence and counts every write o
       const landing = firing.tag === "start" || firing.tag === "cancelInstance" ? null : firing.payload.occurrence?.element ?? null;
       const espStart = landing === null ? null : eventSubProcess(program, landing);
       if (espStart !== null) origins.push(espStart);
-      for (const parked of before?.slots?.parked ?? []) {
+      for (const parked of before === null ? [] : parkedList(before.slots.parked)) {
         const join = programTarget(program, parked.flow);
         const visit = join === null ? null : begun(program, join, true);
         if (visit !== null && visit.tag === VisitTag.Completes) origins.push(visit);

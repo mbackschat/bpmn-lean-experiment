@@ -588,7 +588,12 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
         · simp [unbegunOnly occurrence inside hit] at begunFlag
         · simp [(named occurrence inside reserved).1] at begunFlag
       variableScopes := by simpa [scopeIds, begins.variables, begins.scopes] using formed.owned.variableScopes
-      tokenScopes := by simpa [scopeIds, begins.tokens, begins.scopes] using formed.owned.tokenScopes }
+      tokenScopes := by simpa [scopeIds, begins.tokens, begins.scopes] using formed.owned.tokenScopes
+      occurrenceKeys := fun occurrence member => by
+        rcases members occurrence member with rfl | ⟨old, _, _⟩
+        · rw [begins.keyed, begins.scope]
+        · exact formed.owned.occurrenceKeys occurrence old
+      parkedScopes := by simpa [scopeIds, begins.slots, begins.scopes] using formed.owned.parkedScopes }
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted
     refine ⟨by simpa [scopeIds, begins.scopes] using present, by simpa [begins.scopes] using parentless, ?_⟩

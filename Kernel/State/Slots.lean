@@ -304,7 +304,6 @@ def Compensations.restoredIn? (compensation : Compensations) (context : ScopeOcc
 structure Parked where
   occurrence : OccurrenceId
   flow : FlowId
-  scope : ScopeOccurrenceId
   deriving DecidableEq, Repr
 
 /-- The parked arrival of `entries` whose occurrence's issue comes first under `le`, the first of those tied. The
@@ -315,6 +314,16 @@ def Parked.leastBy (le : Issue → Issue → Bool) (entries : List Parked) : Opt
     match found with
     | some best => if le best.occurrence.ordinal waiting.occurrence.ordinal then found else some waiting
     | none => some waiting
+
+/-- The arrivals waiting at joins, each its flow under its occurrence's key (DC14, DC21): a join arrival is its own
+occurrence, so one entry per occurrence holds by type, and its key leads with its scope occurrence and then its join, so
+a join slot's arrivals are one key range. No reader takes an order from the map: parking order is read as the order
+positions of the arrivals (`Parked.leastBy`, `Step.offerSlots`). -/
+abbrev ParkedMap := TreeMap OccurrenceId FlowId compare
+
+/-- The parked arrivals of `parked` in key order, the list view the state codec writes and the readers filter; no reader
+takes an order from it. Exposed so a law witness can read a literal state's arrivals without the slot laws. -/
+@[expose] def parkedList (parked : ParkedMap) : List Parked := parked.toList.map fun (occurrence, flow) => { occurrence, flow }
 
 /-- An occurrence waiting for an unavailable InputSet in its scope occurrence. It records no flow: it waits whether or
 not a token began it, and only its scope occurrence's clearing ends the wait. -/
@@ -348,17 +357,20 @@ structure InstanceData where
   definition : Option DefinitionRef := none
   deriving Repr
 
-/-- Feature-owned data. `parked` holds the occurrences that reached a join and wait for its other incoming flows
-(`Kernel.Feature.Flow`); `heldMap` holds those at an Activity whose InputSet is unavailable
+/-- Feature-owned data. `parkedMap` holds the occurrences that reached a join and wait for its other incoming flows
+(`Kernel.Feature.Flow`), by occurrence, `FeatureSlots.parked` its list view; `heldMap` holds those at an Activity whose InputSet is unavailable
 ([BPMN 2.0.2 §10.4.2](../docs/reference/bpmn-2.0.2/README.md), `Kernel.Feature.Work`), by occurrence;
 `FeatureSlots.held` is its list view. -/
 structure FeatureSlots where
-  parked : List Parked := []
+  parkedMap : ParkedMap := ∅
   heldMap : HeldMap := ∅
   multiInstanceMap : MultiInstanceMap := ∅
   compensation : Compensations := {}
   instances : List InstanceData := []
   deriving Repr
+
+/-- The parked arrivals in key order (`parkedList`). -/
+abbrev FeatureSlots.parked (slots : FeatureSlots) : List Parked := parkedList slots.parkedMap
 
 /-- The held occurrences in key order (`heldList`). -/
 abbrev FeatureSlots.held (slots : FeatureSlots) : List Held := heldList slots.heldMap
@@ -370,12 +382,12 @@ abbrev FeatureSlots.multiInstances (slots : FeatureSlots) : List MultiInstanceRu
 /-- The scope occurrences a slot keeps alive. Every slot's own entry is an open occurrence or a child occurrence
 already, so only the join and held waits count here. One of the three places that enumerate the slots. -/
 def FeatureSlots.keptAlive (slots : FeatureSlots) : List ScopeOccurrenceId :=
-  slots.parked.map (·.scope) ++ slots.held.map (·.scope)
+  slots.parked.map (·.occurrence.scope) ++ slots.held.map (·.scope)
 
 /-- The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. One of
 the three places that enumerate the slots. -/
 def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurrenceId) : FeatureSlots :=
-  { parked := slots.parked.filter (!inside.contains ·.scope)
+  { parkedMap := slots.parkedMap.filter fun occurrence _ => !inside.contains occurrence.scope
     heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
     multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope
     compensation := { slots.compensation.dropScopes inside with

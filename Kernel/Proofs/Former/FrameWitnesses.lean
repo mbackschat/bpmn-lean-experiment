@@ -330,7 +330,8 @@ theorem unstood_reserve_rejected :
         leftTaken ∧
       ¬ PlacedLane (topCalled program definition) (leftTaken.reserve ⟨"T"⟩ leftKey).1 := by
   have lane : PlacedLane (topCalled program definition) leftReservation :=
-    rootOnly_lane program definition Laws.State.scopeList_single rfl Laws.State.occurrenceList_empty rfl rfl rfl
+    rootOnly_lane program definition Laws.State.scopeList_single rfl Laws.State.occurrenceList_empty rfl
+      (by simp [leftReservation]) rfl
       (fun signal member => ⟨_, _, by simpa [Laws.State.allSignals, leftReservation] using member, by simp [Laws.State.root_eq, Laws.State.child_eq],
         leftKey_issued Laws.State.scopeList_single rfl⟩)
       (by simp [leftReservation])
@@ -370,7 +371,8 @@ theorem unstood_subscription_rejected :
       Laws.Flow.Anchored (PlacedLane (topCalled program definition)) (topCalled program definition) leftRun sharedX.id leftKey ∧
       ¬ PlacedLane (topCalled program definition) (leftRun.reserve sharedX.id leftKey).1 := by
   have lane : PlacedLane (topCalled program definition) leftRun :=
-    rootOnly_lane program definition Laws.State.scopeList_single rfl Laws.State.occurrenceList_empty rfl rfl rfl (by simp [Laws.State.allSignals, leftRun])
+    rootOnly_lane program definition Laws.State.scopeList_single rfl Laws.State.occurrenceList_empty rfl (by simp [leftRun]) rfl
+      (by simp [Laws.State.allSignals, leftRun])
       (fun run member => by
         simp only [leftRun, leftRuns, Laws.State.multiInstances_mk, Laws.State.mem_multiInstanceList_single] at member
         exact member ▸ ⟨by simp [leftRunRecord, Laws.State.root_eq, Laws.State.child_eq], leftKey_issued Laws.State.scopeList_single rfl⟩)

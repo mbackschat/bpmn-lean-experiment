@@ -42,18 +42,24 @@ def tokensBusy (state : State) (scope : ScopeOccurrenceId) : Bool :=
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
   { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item }
 
-/-- Park `waiting` at its join, after the arrivals parked before it. -/
+/-- Park `waiting` at its join, under its occurrence's key (`FeatureSlots.parkedMap`). A join parks an occurrence parked
+nowhere yet (`Feature.Flow.join`); one parked already has its entry replaced, the count of its scope occurrence, its
+key's, unmoved. -/
 def park (state : State) (waiting : Parked) : State :=
   { state with
-      slots := { state.slots with parked := state.slots.parked ++ [waiting] }
-      busyCount := busyMark state.busyCount [waiting.scope] }
+      slots := { state.slots with parkedMap := state.slots.parkedMap.insert waiting.occurrence waiting.flow }
+      busyCount := busyUnmark (busyMark state.busyCount [waiting.occurrence.scope])
+        ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
+      idled := idleReport state.idled state.issuing
+        ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope) }
 
 /-- Take the arrivals `consumed` off their joins. -/
 def unpark (state : State) (consumed : List Parked) : State :=
   { state with
-      slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) }
-      busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.scope))
-      idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.scope)) }
+      slots := { state.slots with
+        parkedMap := state.slots.parkedMap.filter fun occurrence flow => !consumed.contains { occurrence, flow } }
+      busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
+      idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope)) }
 
 /-- Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). -/
 def putHeld (state : State) (occurrence : Occurrence) : State :=

@@ -33,13 +33,6 @@ theorem compact_instances (ran : compact schedule start log s = .ok t) :
     t.slots.instances = s.slots.instances.map fun data => { data with root := renameScope (commitRenaming schedule start log s) data.root } := by
   rw [compact_slots ran, renameSlots_eq]
 
-/-- The join waits a commit leaves: the settled state's, renamed. -/
-theorem compact_parked (ran : compact schedule start log s = .ok t) :
-    t.slots.parked = s.slots.parked.map fun parked => { parked with
-      occurrence := renameId (commitRenaming schedule start log s) parked.occurrence
-      scope := renameScope (commitRenaming schedule start log s) parked.scope } := by
-  rw [compact_slots ran, renameSlots_eq]
-
 /-- An issued key's parent was issued. -/
 theorem issued_parent {x p : ScopeOccurrenceId} (issued : ScopeIssued s x) (link : x.parent? = some p) :
     ScopeIssued s p := by
@@ -233,8 +226,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     exact held.incoming old oldIn flow target incoming targeted
   case parked =>
     intro w member o oMember same target targeted
-    rw [compact_parked ran] at member
-    obtain ⟨w, wIn, rfl⟩ := List.mem_map.mp member
+    obtain ⟨w, wIn, rfl⟩ := compact_parked_of ran member
     obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran oMember
     have link := waiting w wIn old oldIn same
     exact place (held.parked w wIn old oldIn link target targeted) (formed.owned.occurrenceScopes old oldIn)
@@ -324,11 +316,10 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
       exact compact_scopeIssued ran counted' rooted (held.issued run.scope (.inr (.inr (.inr (.inr ⟨run, runIn, rfl⟩)))))
   case waits =>
     intro w member o oMember same
-    rw [compact_parked ran] at member
-    obtain ⟨w, wIn, rfl⟩ := List.mem_map.mp member
+    obtain ⟨w, wIn, rfl⟩ := compact_parked_of ran member
     obtain ⟨old, oldIn, rfl⟩ := compact_occurrence_eq ran oMember
     have link := waiting w wIn old oldIn same
-    simp only [held.waits w wIn old oldIn link]
+    simp only [held.waits w wIn old oldIn link, renameId_eq]
 
 /-- **`Placing` across the commit** (`Placing`'s `runOrder`). -/
 theorem orderJournal_placing (formed : WellFormed program state) (counted : CountersFrom start state)

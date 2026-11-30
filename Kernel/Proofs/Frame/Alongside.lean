@@ -255,7 +255,7 @@ structure FrameAlongside (program : Program) (rel : State → Prop) (srel : Stat
     rel (s.signal (.complete id leave writes rule))
   /-- A begun occurrence parked at a join in its scope occurrence, on the flow it arrived by. -/
   park : ∀ s waiting, WellFormed program s → (∃ occurrence ∈ s.occurrences,
-    occurrence.id = waiting.occurrence ∧ occurrence.begun = true ∧ occurrence.scope = waiting.scope ∧
+    occurrence.id = waiting.occurrence ∧ occurrence.begun = true ∧ occurrence.scope = waiting.occurrence.scope ∧
       occurrence.incoming = some waiting.flow) → rel s → rel (s.park waiting)
   /-- The arming of an occurrence's boundaries, of its element in its scope occurrence. -/
   arm : ∀ s host element scope, WellFormed program s → (∃ occurrence ∈ s.occurrences,

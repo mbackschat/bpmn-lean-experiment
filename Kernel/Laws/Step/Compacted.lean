@@ -398,6 +398,12 @@ theorem compact_occurrence_eq (ran : compact schedule start log s = .ok t) {occu
   obtain ⟨old, inside, rfl⟩ := compact_occurrenceRecord_of ran member
   exact ⟨old, inside, rfl⟩
 
+/-- Every arrival a commit leaves parked is one of the settled state's, renamed. -/
+theorem compact_parked_of (ran : compact schedule start log s = .ok t) {waiting : Parked} (member : waiting ∈ t.slots.parked) :
+    ∃ old ∈ s.slots.parked, waiting = renamedParked (commitRenaming schedule start log s) old := by
+  rw [compact_slots ran] at member
+  exact renameSlots_parked_of member
+
 /-- The running bodies a commit leaves: the settled state's, renamed. -/
 theorem compact_bodies (ran : compact schedule start log s = .ok t) {run : MultiInstanceRun}
     (member : run ∈ t.slots.multiInstances) :
@@ -568,6 +574,16 @@ theorem compact_owned (ran : compact schedule start log s = .ok t) (apart : Occu
     rw [compact_scopes ran]
     exact List.mem_map_of_mem (owned.variableScopes old inside)
   tokenScopes token member := by rw [quiet] at member; cases member
+  occurrenceKeys occurrence member := by
+    obtain ⟨old, inside, mapped⟩ := compact_occurrence_of ran member
+    have id := mapped.id
+    have scope := mapped.scope
+    rw [id, scope, renameId_eq, owned.occurrenceKeys old inside]
+  parkedScopes waiting member := by
+    obtain ⟨old, inside, rfl⟩ := compact_parked_of ran member
+    change _ ∈ standingKeys t
+    rw [compact_scopes ran, renamedParked, renameId_eq]
+    exact List.mem_map_of_mem (owned.parkedScopes old inside)
 
 /-- **`Rooted` across the commit** (`rooted`, three fields): the root keeps its key, and every parent link is renamed. -/
 theorem compact_rooted (ran : compact schedule start log s = .ok t) (issued : IssuedBelow s) (rooted : Rooted s) : Rooted t := by
@@ -744,12 +760,9 @@ theorem compact_slotsSettled (ran : compact schedule start log s = .ok t) (count
     change entry.id.parent? = _
     rw [id, renamed_parent (renameBy_fixes _) (ScopeIssued.layered xi), show old.id.parent? = some parent from below old inside rfl]
     rfl
-  have slots := compact_slots ran
-  rw [renameSlots_eq] at slots
   refine {
     parked := fun waiting member => by
-      rw [slots] at member
-      obtain ⟨old, inside, rfl⟩ := List.mem_map.mp member
+      obtain ⟨old, inside, rfl⟩ := compact_parked_of ran member
       exact renamedSettled (settled.parked old inside)
     bodies := fun run member => by
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
@@ -871,10 +884,7 @@ theorem ordered_facts {program : Program} {start state : State} (log : RunLog) (
   refine ⟨⟨counted.1, counted.2, counted.3, counted.4,
       fun slot => Nat.le_trans (filter_activationCount formed.activations _ slot) (counted.5 slot)⟩, ⟨formed.issued.1, formed.issued.2, formed.issued.3, formed.issued.4, formed.issued.5,
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩,
-    { occurrenceScopes := formed.owned.occurrenceScopes, itemScopes := formed.owned.itemScopes
-      itemOccurrences := formed.owned.itemOccurrences, attachments := formed.owned.attachments
-      scopeOwners := formed.owned.scopeOwners, variableScopes := formed.owned.variableScopes
-      tokenScopes := fun _ member => by rw [quiet.2] at member; cases member },
+    { formed.owned with tokenScopes := fun _ member => by rw [quiet.2] at member; cases member },
     ⟨formed.rooted.1, formed.rooted.2.1,
       fun entry member => Within.congr (s := state) (t := ordered log state) rfl (formed.rooted.2.2 entry member)⟩,
     quiet.1, quiet.2⟩

@@ -74,7 +74,7 @@ import {
   type State,
   type Suspended,
   SemanticCause,
-  semanticFailure, type OccurrenceId, parkedLeastBy,
+  semanticFailure, type OccurrenceId, parkedLeastBy, parkedList, orderedHas, compareOccurrenceId,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
 import { park, tokensOf, unpark } from "../state/summarized.js";
@@ -349,7 +349,7 @@ function positions(ctx: Ctx, state: State, gateway: ElementId, scope: ScopeOccur
   const items = state.openItems.filter((item) => item.scope === scope && !item.passive).flatMap((item) => continuing(item.element));
   const children = state.scopes.filter((child) => scopeOccurrenceParent(child) === scope)
     .flatMap((child) => (child.element === null ? [] : continuing(child.element)));
-  const parked = state.slots.parked
+  const parked = parkedList(state.slots.parked)
     .filter((waiting) => waiting.scope === scope && programTarget(program, waiting.flow) !== gateway)
     .flatMap((waiting) => {
       const target = programTarget(program, waiting.flow);
@@ -360,33 +360,24 @@ function positions(ctx: Ctx, state: State, gateway: ElementId, scope: ScopeOccur
   return [...queued, ...items, ...children, ...parked, ...suspended];
 }
 
+/** Lean's `filled`: the incoming flows holding an arrival parked in `scope`, read in one pass over the parked map. */
 function filled(state: State, incoming: readonly FlowId[], scope: ScopeOccurrenceId): readonly FlowId[] {
-  return incoming.filter((flow) => state.slots.parked.some((waiting) => waiting.flow === flow && waiting.scope === scope));
+  const here = parkedList(state.slots.parked).flatMap((waiting) => (waiting.scope === scope ? [waiting.flow] : []));
+  return incoming.filter((flow) => here.includes(flow));
 }
 
 /**
- * Lean's `consumed`: the occurrences a firing join consumes, one on each filled flow: under `declarationDepthFirst` the
- * first parked, as CIB takes them; under `orderInvariant` the one of least order position (`parkedLeastBy`, DC15 (b)),
- * since parking order is the order the closure ran the arrivals in.
+ * Lean's `consumed`: the occurrences a firing join consumes, one on each filled flow: the one of least order position
+ * (`parkedLeastBy`, DC14, DC15 (b)), which under `declarationDepthFirst`, whose order positions are the run order, is the
+ * first parked, as CIB takes them.
  */
 function consumedAt(ctx: Ctx, state: State, incoming: readonly FlowId[], scope: ScopeOccurrenceId): readonly Parked[] {
-  const parkedOn = (flow: FlowId) => (waiting: Parked): boolean => waiting.flow === flow && waiting.scope === scope;
-  const schedule = ctx.program.options.branchSchedule;
-  switch (schedule) {
-    case BranchSchedule.DeclarationDepthFirst:
-      return incoming.flatMap((flow) => {
-        const waiting = state.slots.parked.find(parkedOn(flow));
-        return waiting === undefined ? [] : [waiting];
-      });
-    case BranchSchedule.OrderInvariant: {
-      const le = ctxPositionLe(ctx, state);
-      return incoming.flatMap((flow) => {
-        const waiting = parkedLeastBy(le, state.slots.parked.filter(parkedOn(flow)));
-        return waiting === null ? [] : [waiting];
-      });
-    }
-  }
-  return assertNever(schedule);
+  const le = ctxPositionLe(ctx, state);
+  const parked = parkedList(state.slots.parked);
+  return incoming.flatMap((flow) => {
+    const waiting = parkedLeastBy(le, parked.filter((entry) => entry.flow === flow && entry.scope === scope));
+    return waiting === null ? [] : [waiting];
+  });
 }
 
 /**
@@ -443,7 +434,7 @@ function join(
     const selected = flows(state);
     return selected.ok ? committed(signalComplete(state, occurrence.id, leaveFlows(selected.value))) : failedWith(selected.failure);
   }
-  const offered = state.slots.parked.some((waiting) => waiting.occurrence === occurrence.id);
+  const offered = orderedHas(state.slots.parked, occurrence.id, compareOccurrenceId);
   const parked = offered ? state : park(state, { occurrence: occurrence.id, flow, scope: occurrence.scope });
   if ((!offered && parksOnly(ctx)) || !ready(parked)) return committed(parked);
   const consumed = consumedAt(ctx, parked, incoming, occurrence.scope);

@@ -226,9 +226,9 @@ theorem unissued_begin_scope_rejected (kind : OpenKind) :
 
 /-- An unbegun reservation parked at a join breaks `SlotsSettled`: the join's firing would complete it. -/
 theorem parked_reservation_rejected (kind : OpenKind) :
-    ¬ SlotsSettled { armedState kind with slots := { parked := [{ occurrence := timerKey, flow := ⟨"F"⟩, scope := processRoot }] } } :=
+    ¬ SlotsSettled { armedState kind with slots := { parkedMap := (∅ : ParkedMap).insert timerKey ⟨"F"⟩ } } :=
   fun settled => by
-    have := (settled.parked _ (List.mem_singleton.mpr rfl)).2.1 reservation (by simp [armedState]) rfl
+    have := (settled.parked _ (mem_parkedList_single.mpr rfl)).2.1 reservation (by simp [armedState]) rfl
     simp [reservation] at this
 
 /-- The root's task `outerKey` was issued in the armed state. -/
@@ -241,9 +241,9 @@ theorem armed_outer_issued (kind : OpenKind) : OccurrenceIssued (armedState kind
 
 /-- A parked begun occurrence settles. -/
 theorem parked_begun_settled (kind : OpenKind) :
-    SlotsSettled { armedState kind with slots := { parked := [{ occurrence := outerKey, flow := ⟨"F"⟩, scope := processRoot }] } } where
+    SlotsSettled { armedState kind with slots := { parkedMap := (∅ : ParkedMap).insert outerKey ⟨"F"⟩ } } where
   parked := by
-    simp only [List.mem_singleton]
+    simp only [parked_eq, mem_parkedList_single]
     rintro _ rfl
     refine ⟨armed_outer_issued kind, fun occurrence member same => ?_, fun request queued => ?_⟩
     · simp only [armedState, occurrences_eq, mem_armedOccurrences] at member

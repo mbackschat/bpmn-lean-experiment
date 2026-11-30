@@ -52,7 +52,7 @@ def LeaveOffered (inv : State → Prop) (program : Program) (state : State) (id 
     (∀ entry ∈ state.scopes, entry ∈ held.scopes) ∧
     (∀ entry ∈ state.slots.instances, entry ∈ held.slots.instances) ∧
     ((∃ occurrence ∈ held.occurrences, occurrence.id = id ∧ Offered program held occurrence.scope flow) ∨
-      ∃ waiting ∈ held.slots.parked, waiting.occurrence = id ∧ Offered program held waiting.scope flow)
+      ∃ waiting ∈ held.slots.parked, waiting.occurrence = id ∧ Offered program held waiting.occurrence.scope flow)
 
 /-- The gateway `header` an arrival of `occurrence` in `state` runs: its element's, or the one a join wait of it was
 parked for (`Step.reoffer?`). -/

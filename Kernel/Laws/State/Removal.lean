@@ -203,6 +203,11 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
       signals := rfl, queues := clearInside_queues s scope keep, status := rfl, failure := rfl, journal := rfl,
       transitions := rfl, started := rfl,
       slots := ⟨fun _ member => ?_, fun _ member => ?_, fun _ member => ?_⟩,
+      parkedOutside := fun waiting member within => by
+        simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, parked_eq, parkedList_filter_outside,
+          List.mem_filter] at member
+        simp at member
+        exact member.2 ((mem waiting.occurrence.scope).mpr within),
       bodies := by
         simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, mem_subtree_inside, multiInstances_eq,
           multiInstanceList_filter_map, record_scope],
@@ -221,7 +226,7 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
     exact Within.antisymm formed (List.mem_map.mpr ⟨above, upper, rfl⟩) inner within
   iterate 3
     · simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, multiInstances_eq,
-        multiInstanceList_filter_map, record_scope, runs_eq, runList_filter] at member
+        multiInstanceList_filter_map, record_scope, runs_eq, runList_filter, parked_eq, parkedList_filter_outside] at member
       exact (List.mem_filter.mp member).1
   all_goals simp [State.clearInside, State.recordCancelled, mem, mem_itemList_filter formed.distinct.items,
     allQueuedTokens, formed.tokensIn.erase_taken, Std.ExtTreeMap.toList_filter, or_and_right, occurrences_eq,
@@ -283,7 +288,7 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
         s.occurrenceOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
       variables := s.variables.filter fun x _ => !((s.subtree le scope).filter (· != scope)).contains x
       slots := {
-        parked := s.slots.parked.filter (!(s.subtree le scope).contains ·.scope)
+        parkedMap := s.slots.parkedMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
         heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held
         multiInstanceMap := s.slots.multiInstanceMap.filter fun _ record => !(s.subtree le scope).contains record.scope
         compensation := {
@@ -410,7 +415,7 @@ theorem clearInside_scopes (s : State) (scope : ScopeOccurrenceId) (keep : List 
 theorem clearInside_keptAlive (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le scope keep).slots.keptAlive = s.slots.keptAlive.filter (!(s.subtree le scope).contains ·) := by
   obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
-  rw [made]; simp only [keptAlive_eq, heldList_filter, List.filter_append, List.filter_map]; rfl
+  rw [made]; simp only [keptAlive_eq, heldList_filter, parkedList_filter_outside, List.filter_append, List.filter_map]; rfl
 
 /-- Clearing unmarks, from the index, the busy entries inside the subtree that it does not keep, its queued tokens read
 off the token index (`tokensTake`). -/

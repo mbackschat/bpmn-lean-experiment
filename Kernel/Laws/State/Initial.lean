@@ -50,7 +50,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   activations := ⟨by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
   reservations := by simp [ReservationsUnstarted, initial_eq]
   owned := ⟨by simp [initial_eq], by simp [initial_eq, itemList_empty], by simp [initial_eq, itemList_empty], by simp [initial_eq, itemList_empty],
-    by simp [initial_eq], by simp [scopeIds, initial_eq], by simp [initial_eq]⟩
+    by simp [initial_eq], by simp [scopeIds, initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
   rooted := ⟨by simp [scopeIds, initial_eq], by simp [initial_eq, root_eq], by
     simp only [initial_eq, scopes_eq, mem_scopeList_single]; rintro scope rfl; exact .refl _⟩
   failure := by simp [FailureRecorded, initial_eq]

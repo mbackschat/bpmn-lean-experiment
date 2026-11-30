@@ -88,7 +88,7 @@ def stateRows : List Field := [
   content ``Kernel.State.transitions,
   content ``Kernel.State.draft,
   ⟨``Kernel.State.busyCount, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
-    ``Kernel.State.occurrenceMap, ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parked, ``Kernel.FeatureSlots.heldMap]
+    ``Kernel.State.occurrenceMap, ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap]
     fun state => { state with busyCount := ∅ }⟩,
   content ``Kernel.State.idled,
   ⟨``Kernel.State.tokensIn, .index [``Kernel.State.queuedTokens] fun state => { state with tokensIn := ∅ }⟩]
@@ -166,15 +166,11 @@ def journalRows : List Field := [
 /-- The rows of the feature slots. -/
 def slotRows : List Field := [
   -- `FeatureSlots`
-  keyedLater ``Kernel.FeatureSlots.parked "K0.12 DC14: the parked map keyed (scope occurrence, flow, occurrence)",
+  content ``Kernel.FeatureSlots.parkedMap,
   content ``Kernel.FeatureSlots.heldMap,
   content ``Kernel.FeatureSlots.multiInstanceMap,
   content ``Kernel.FeatureSlots.compensation,
   keyedLater ``Kernel.FeatureSlots.instances "keyed by the instance's root scope occurrence; no K0.12 group names it yet",
-  -- `Parked`
-  content ``Kernel.Parked.occurrence,
-  content ``Kernel.Parked.flow,
-  content ``Kernel.Parked.scope,
   -- `MultiInstanceRecord`
   content ``Kernel.MultiInstanceRecord.scope,
   content ``Kernel.MultiInstanceRecord.element,

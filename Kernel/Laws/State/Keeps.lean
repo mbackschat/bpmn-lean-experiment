@@ -227,8 +227,8 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     rw [keys]
     exact formed.reservations
   case owned =>
-    refine ⟨formed.owned.occurrenceScopes, fun item member => ?_, fun item member => ?_, fun item member => ?_,
-      formed.owned.scopeOwners, formed.owned.variableScopes, formed.owned.tokenScopes⟩
+    refine { formed.owned with
+      itemScopes := fun item member => ?_, itemOccurrences := fun item member => ?_, attachments := fun item member => ?_ }
     all_goals obtain ⟨old, inside, rfl⟩ := back item member
     all_goals simp only [keeps]
     · exact formed.owned.itemScopes old inside
@@ -276,10 +276,8 @@ theorem takeCompletion_wellFormed {s : State} (formed : WellFormed program s) : 
   startedOnce := formed.startedOnce
   activations := ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩
   reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
-  owned := ⟨formed.owned.occurrenceScopes, fun item member => formed.owned.itemScopes item (items_same member rfl),
-    fun item member => formed.owned.itemOccurrences item (items_same member rfl),
-    fun item member => formed.owned.attachments item (items_same member rfl), formed.owned.scopeOwners,
-    formed.owned.variableScopes, formed.owned.tokenScopes⟩
+  owned := { formed.owned with
+    itemScopes := fun item member => formed.owned.itemScopes item (items_same member rfl), itemOccurrences := fun item member => formed.owned.itemOccurrences item (items_same member rfl), attachments := fun item member => formed.owned.attachments item (items_same member rfl) }
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (t := { s with nextCompletion := s.nextCompletion + 1 }) rfl (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
@@ -336,9 +334,9 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
   startedOnce := formed.startedOnce
   activations := ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩
   reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
-  owned := ⟨formed.owned.occurrenceScopes, fun item member => formed.owned.itemScopes item (items_same member rfl),
-    fun item member => formed.owned.itemOccurrences item (items_same member rfl),
-    fun item member => formed.owned.attachments item (items_same member rfl), formed.owned.scopeOwners, formed.owned.variableScopes, formed.owned.tokenScopes⟩
+  owned := { formed.owned with
+    itemScopes := fun item member => formed.owned.itemScopes item (items_same member rfl), itemOccurrences := fun item member => formed.owned.itemOccurrences item (items_same member rfl),
+    attachments := fun item member => formed.owned.attachments item (items_same member rfl) }
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (t := { s with batchSignals := s.batchSignals ++ [signal] }) rfl (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
@@ -598,8 +596,8 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     exact keyedBy_insert formed.distinct.items item
   case owned =>
     obtain ⟨occurrence, present, named, same⟩ := waits
-    refine ⟨formed.owned.occurrenceScopes, fun found inside => ?_, fun found inside => ?_, fun found inside => ?_,
-      formed.owned.scopeOwners, formed.owned.variableScopes, formed.owned.tokenScopes⟩
+    refine { formed.owned with
+      itemScopes := fun found inside => ?_, itemOccurrences := fun found inside => ?_, attachments := fun found inside => ?_ }
     · rcases members found inside with old | rfl
       · exact formed.owned.itemScopes found old
       · exact same.2 ▸ formed.owned.occurrenceScopes occurrence present
@@ -731,8 +729,9 @@ theorem Settled.signal {s : State} {id : OccurrenceId} (settled : Settled s id) 
 no other clause reads them, and `t` keeps every field one reads (`SlotsOnly`), so an index added to `State` leaves this
 law as it is (DC29). -/
 theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled : SlotsSettled t) (busy : BusyCounted t)
-    (holders : HoldersIndexed t.slots.compensation) (same : SlotsOnly s t := by exact {}) : WellFormed program t := by
-  rw [same.eq] at settled busy holders ⊢
+    (holders : HoldersIndexed t.slots.compensation) (parked : ∀ waiting ∈ t.slots.parked, waiting.occurrence.scope ∈ scopeIds s)
+    (same : SlotsOnly s t := by exact {}) : WellFormed program t := by
+  rw [same.eq] at settled busy holders parked ⊢
   have keys : key (SlotsOnly.onto s t) = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList (SlotsOnly.onto s t).openItems) = itemList s.openItems := items_congr rfl
   exact {
@@ -744,9 +743,9 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   startedOnce := formed.startedOnce
   activations := ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩
   reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
-  owned := ⟨formed.owned.occurrenceScopes, fun item member => formed.owned.itemScopes item (items_same member rfl),
-    fun item member => formed.owned.itemOccurrences item (items_same member rfl),
-    fun item member => formed.owned.attachments item (items_same member rfl), formed.owned.scopeOwners, formed.owned.variableScopes, formed.owned.tokenScopes⟩
+  owned := { formed.owned with
+    itemScopes := fun item member => formed.owned.itemScopes item (items_same member rfl), itemOccurrences := fun item member => formed.owned.itemOccurrences item (items_same member rfl),
+    attachments := fun item member => formed.owned.attachments item (items_same member rfl), parkedScopes := parked }
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (t := SlotsOnly.onto s t) rfl (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
@@ -774,7 +773,7 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurren
   rw [putHeld_eq]
   exact slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed, formed.settled.queued,
     formed.settled.placed, formed.settled.runsPlaced, formed.settled.grouped, formed.settled.raised⟩
-    (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b) formed.holders
+    (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b) formed.holders formed.owned.parkedScopes
 
 /-- A pair of a list with entries appended lies in the list when neither of its entries is appended. -/
 theorem pair_of_append_absent {α : Type} {a b : α} {l m : List α} (pair : [a, b].Sublist (l ++ m))
@@ -815,8 +814,8 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
     ⟨formed.distinct.occurrencesKeyed, formed.distinct.items, formed.distinct.scopesKeyed, keys ▸ formed.distinct.keys⟩,
     formed.startedOnce, ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩,
     by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations,
-    ⟨formed.owned.occurrenceScopes, (fun item member => formed.owned.itemScopes item (items_same member rfl)), (fun item member => formed.owned.itemOccurrences item (items_same member rfl)), (fun item member => formed.owned.attachments item (items_same member rfl)),
-      formed.owned.scopeOwners, formed.owned.variableScopes, fun token member => ?_⟩,
+    { formed.owned with
+      itemScopes := fun item member => formed.owned.itemScopes item (items_same member rfl), itemOccurrences := fun item member => formed.owned.itemOccurrences item (items_same member rfl), attachments := fun item member => formed.owned.attachments item (items_same member rfl), tokenScopes := fun token member => ?_ },
     ⟨formed.rooted.1, formed.rooted.2.1, fun x member => Within.congr (s := s)
       (by rfl) (formed.rooted.2.2 x member)⟩,
     formed.failure,

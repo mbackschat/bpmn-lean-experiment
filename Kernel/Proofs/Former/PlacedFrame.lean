@@ -86,14 +86,17 @@ theorem PlacedLane.emitted (refs : ReferencesPlaced program) (formed : WellForme
 /-- A join wait parked on the flow its begun occurrence arrived by, in its scope occurrence, keeps the lane. -/
 theorem PlacedLane.parkedAt (formed : WellFormed program s) (lane : PlacedLane program s) {waiting : Parked}
     (found : ∃ occurrence ∈ s.occurrences, occurrence.id = waiting.occurrence ∧ occurrence.begun = true ∧
-      occurrence.scope = waiting.scope ∧ occurrence.incoming = some waiting.flow) :
+      occurrence.scope = waiting.occurrence.scope ∧ occurrence.incoming = some waiting.flow) :
     PlacedLane program (s.park waiting) := by
   rw [Laws.State.park_eq]
   obtain ⟨occurrence, member, rest⟩ := found
   obtain ⟨named, -, lies, arrived⟩ := rest
   refine lane.within formed rfl rfl rfl (.refl _) (fun _ member => .inl member) listKept listKept listKept listKept
-    listKept (listExtended fun x new o inside same => ?_)
-  obtain rfl := List.mem_singleton.mp new
+    listKept (fun x parked => ?_)
+  rcases Laws.State.mem_parkedList_insert.mp parked with rfl | ⟨old, -⟩
+  rotate_left
+  · exact .inl old
+  refine .inr fun o inside same => ?_
   obtain rfl := Laws.State.nodup_map_eq formed.distinct.occurrences inside member (same.trans named.symm)
   exact ⟨lies, fun target ends => ((occurrence_placed lane inside).alike
     (lane.incoming o inside _ target arrived ends)).same rfl fun _ inside => inside⟩

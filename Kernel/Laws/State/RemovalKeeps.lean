@@ -88,7 +88,9 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
         rw [shape]
         exact ⟨cleared.queues.signals, cleared.queues.tokens, cleared.queues.queuedSignals, cleared.queues.queuedTokens⟩,
       status := by rw [shape]; exact cleared.status, failure := by rw [shape]; exact cleared.failure,
-      journal := by rw [shape]; exact cleared.journal, transitions := by rw [shape]; exact cleared.transitions, started := by rw [shape]; exact cleared.started, slots := ?_ }
+      journal := by rw [shape]; exact cleared.journal, transitions := by rw [shape]; exact cleared.transitions, started := by rw [shape]; exact cleared.started, slots := ?_,
+      parkedOutside := fun waiting member =>
+        cleared.parkedOutside waiting ((leaveScope_slots s scope).1 ▸ member) }
   rotate_right
   · obtain ⟨parked, bodies, runs⟩ := leaveScope_slots s scope
     exact ⟨fun _ member => cleared.slots.parked _ (parked ▸ member),

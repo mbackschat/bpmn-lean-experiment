@@ -76,7 +76,7 @@ def fire (hooks : Hooks) (ctx : Ctx) (unit : ClosureUnit) (state : State) : Opti
   | .offer index =>
     if quiet && (Step.idleScope? hooks ctx state).isNone then
       state.slots.parked[index]?.bind fun waiting =>
-        match Step.offerParked hooks ctx state waiting with
+        match Step.offerParked hooks ctx state waiting state.slots.parked with
         | .error failure => some (.error failure)
         | .ok none => none
         | .ok (some (gateway, scope, occurrence, offered)) =>

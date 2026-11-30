@@ -217,22 +217,23 @@ def positions (ctx : Ctx) (state : State) (gateway : ElementId) (scope : ScopeOc
   let children := (state.scopes.filter (·.parent == some scope)).flatMap fun child =>
     (child.element.map continuing).getD []
   let parked := (state.slots.parked.filter fun waiting =>
-      waiting.scope == scope && program.target? waiting.flow != some gateway).flatMap fun waiting =>
+      waiting.occurrence.scope == scope && program.target? waiting.flow != some gateway).flatMap fun waiting =>
     ((program.target? waiting.flow).map continuing).getD []
   let suspended := (state.slots.suspended.filter (·.scope == scope)).flatMap (suspendedFlows ctx)
   queued ++ items ++ children ++ parked ++ suspended
 
+/-- The incoming flows holding an arrival parked in `scope`, read in one pass over the parked map. -/
 def filled (state : State) (incoming : List FlowId) (scope : ScopeOccurrenceId) : List FlowId :=
-  incoming.filter fun flow => state.slots.parked.any fun waiting => waiting.flow == flow && waiting.scope == scope
+  let here := state.slots.parkedMap.foldl (init := []) fun flows occurrence flow =>
+    if occurrence.scope == scope then flow :: flows else flows
+  incoming.filter (here.contains ·)
 
-/-- The occurrences a firing join consumes, one on each filled flow: under `declarationDepthFirst` the first parked,
-as CIB takes them; under `orderInvariant` the one of least order position (`Parked.leastBy`, DC15 (b)), since parking order is
-the order the closure ran the arrivals in. -/
+/-- The occurrences a firing join consumes, one on each filled flow: the one of least order position (`Parked.leastBy`,
+DC14, DC15 (b)), which under `declarationDepthFirst`, whose order positions are the run order, is the first parked, as CIB
+takes them. -/
 def consumed (ctx : Ctx) (state : State) (incoming : List FlowId) (scope : ScopeOccurrenceId) : List Parked :=
-  let parkedOn (flow : FlowId) (waiting : Parked) : Bool := waiting.flow == flow && waiting.scope == scope
-  match ctx.program.options.branchSchedule with
-  | .declarationDepthFirst => incoming.filterMap fun flow => state.slots.parked.find? (parkedOn flow)
-  | .orderInvariant => incoming.filterMap fun flow => Parked.leastBy ctx.positionLe (state.slots.parked.filter (parkedOn flow))
+  incoming.filterMap fun flow =>
+    Parked.leastBy ctx.positionLe (state.slots.parked.filter fun waiting => waiting.flow == flow && waiting.occurrence.scope == scope)
 
 /-- The consumed occurrence a firing join continues with, the others ending with none: under `declarationDepthFirst`
 the offered `occurrence` when consumed, else the last consumed; under `orderInvariant` the consumed one of greatest
@@ -259,8 +260,8 @@ def join (ctx : Ctx) (occurrence : Occurrence) (incoming : List FlowId) (state :
   let some flow := occurrence.incoming | .error (.semanticFailure .invariant "gateway-without-flow")
   if incoming.length ≤ 1 then .ok (signalComplete state occurrence.id (.flows (← flows state)))
   else
-    let offered := state.slots.parked.any (·.occurrence == occurrence.id)
-    let parked := if offered then state else state.park { occurrence := occurrence.id, flow, scope := occurrence.scope }
+    let offered := state.slots.parkedMap.contains occurrence.id
+    let parked := if offered then state else state.park { occurrence := occurrence.id, flow }
     if !offered && parksOnly ctx || !ready parked then .ok parked
     else
       let consumed := consumed ctx parked incoming occurrence.scope

@@ -73,7 +73,7 @@ def ForkTakes (outgoing taken : List FlowId) : Prop :=
 
 /-- An arrival on `flow` is parked in the scope occurrence `scope`. -/
 def Filled (parked : List Parked) (scope : ScopeOccurrenceId) (flow : FlowId) : Prop :=
-  ∃ arrival ∈ parked, arrival.scope = scope ∧ arrival.flow = flow
+  ∃ arrival ∈ parked, arrival.occurrence.scope = scope ∧ arrival.flow = flow
 
 /-- A Parallel join is ready only when every incoming flow holds an arrival in the same scope occurrence: incoming-flow
 provenance, never a count of arrivals (§13.4.1, [flow, Parallel Gateway](../../docs/kernel/semantics/FLOW-SEMANTICS-SPEC.md#parallel-gateway)). -/
@@ -85,7 +85,7 @@ every other arrival, an excess one on a filled flow and those of other scope occ
 structure Consumes (incoming : List FlowId) (scope : ScopeOccurrenceId) (before after consumed : List Parked) :
     Prop where
   kept : before.Perm (consumed ++ after)
-  inScope : ∀ arrival ∈ consumed, arrival.scope = scope
+  inScope : ∀ arrival ∈ consumed, arrival.occurrence.scope = scope
   onIncoming : ∀ arrival ∈ consumed, arrival.flow ∈ incoming
   oneEach : (consumed.map (·.flow)).Nodup
   everyFilled : ∀ flow ∈ incoming, Filled before scope flow → flow ∈ consumed.map (·.flow)

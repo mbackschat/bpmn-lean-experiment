@@ -41,9 +41,9 @@ def root : ScopeOccurrenceId := .ofSegments []
 @[simp] def joinedThird : OccurrenceId := { scope := root, element := joinGateway, ordinal := 2 }
 @[simp] def keyC : OccurrenceId := { scope := root, element := ⟨"C"⟩, ordinal := 0 }
 
-def arrivedA : Parked := { occurrence := joinedFirst, flow := flowA, scope := root }
-def arrivedB : Parked := { occurrence := joinedSecond, flow := flowB, scope := root }
-def againA : Parked := { occurrence := joinedThird, flow := flowA, scope := root }
+def arrivedA : Parked := { occurrence := joinedFirst, flow := flowA }
+def arrivedB : Parked := { occurrence := joinedSecond, flow := flowB }
+def againA : Parked := { occurrence := joinedThird, flow := flowA }
 
 /-- `true` for `a` only. -/
 def onlyA (flow : FlowId) : Bool := flow == flowA
@@ -148,10 +148,24 @@ def waitingOccurrences : OccurrenceMap := Laws.State.ofOccurrences [atJoin, atC]
 /-- `A` arrived; `C` still works upstream of `b`, so the Inclusive join waits. -/
 def waitingAtC : State :=
   { instanceId := "p", scopeMap := Laws.State.ofScopes [{ id := root, element := none, position := 0 }], occurrenceMap := waitingOccurrences,
-    slots := { parked := [arrivedA] } }
+    slots := { parkedMap := (∅ : ParkedMap).insert joinedFirst flowA } }
 
 /-- `C` is gone: nothing can reach `b` any more, so the join is ready without an arrival on `b`. -/
 def doneAtC : State := { waitingAtC with occurrenceMap := Laws.State.ofOccurrences [atJoin] }
+
+/-- The one arrival parked at `J`. -/
+theorem mem_parkedAtJ {w : Parked} : w ∈ waitingAtC.slots.parked ↔ w = arrivedA := by
+  simp only [waitingAtC, FeatureSlots.parked, parkedList, List.mem_map, Prod.exists,
+    Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, Std.ExtTreeMap.getElem?_insert]
+  constructor
+  · rintro ⟨k, v, found, rfl⟩
+    split at found
+    · obtain rfl := Std.LawfulEqCmp.eq_of_compare ‹_›
+      cases Option.some.inj found
+      rfl
+    · simp at found
+  · rintro rfl
+    exact ⟨joinedFirst, flowA, by simp, rfl⟩
 
 theorem c_reaches_b : CanReach diagram (fun _ _ => False) waitingAtC joinGateway root flowB :=
   .inr ⟨⟨"C"⟩, flowC, ⟨by simp [joinGateway], .inl ⟨atC, by simp [waitingAtC], rfl, rfl, rfl⟩⟩,
@@ -163,13 +177,13 @@ theorem upstream_blocks : ¬ InclusiveReady diagram (fun _ _ => False) [flowA, f
   rintro ⟨_, quiet⟩
   refine quiet flowB (by simp) ?_ c_reaches_b
   rintro ⟨arrival, member, _, flow⟩
-  simp only [waitingAtC, List.mem_singleton] at member
+  rw [mem_parkedAtJ] at member
   subst member
   simp [arrivedA, flowA, flowB] at flow
 
 /-- The parked arrival at `J` is no position, and `J`'s own outgoing flow passes `J`, so nothing blocks the join. -/
 theorem nothing_upstream_ready : InclusiveReady diagram (fun _ _ => False) [flowA, flowB] doneAtC joinGateway root := by
-  refine ⟨⟨flowA, by simp, arrivedA, by simp [doneAtC, waitingAtC], rfl, rfl⟩, ?_⟩
+  refine ⟨⟨flowA, by simp, arrivedA, mem_parkedAtJ.mpr rfl, rfl, rfl⟩, ?_⟩
   intro flow _ _ reach
   rcases reach with ⟨_, token, _⟩ | ⟨element, _, position⟩
   · simp [Laws.State.allQueuedTokens, doneAtC, waitingAtC] at token

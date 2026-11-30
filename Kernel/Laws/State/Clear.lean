@@ -54,6 +54,8 @@ structure Cleared (before after : State) (scope : ScopeOccurrenceId) (keep : Lis
   transitions : after.transitions = before.transitions
   started : after.draft.started = before.draft.started
   slots : SlotsWithin before after
+  /-- No arrival stays parked within `scope`. -/
+  parkedOutside : ∀ waiting ∈ after.slots.parked, ¬ Within before waiting.occurrence.scope scope
   /-- The Multi-Instance bodies that stay are those whose scope occurrence does not lie within `scope`. -/
   bodies : after.slots.multiInstances = before.slots.multiInstances.filter (!(before.inside scope).contains ·.scope)
   issued : after.issued = before.issued
@@ -184,6 +186,9 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     · intro token member
       obtain ⟨old, outside⟩ := (cleared.tokens token).mp member
       exact stays _ (formed.owned.tokenScopes token old) (notStrict _ outside)
+    · exact fun occurrence member => formed.owned.occurrenceKeys occurrence (cleared.occurrencesSublist.subset member)
+    · exact fun waiting member => stays _ (formed.owned.parkedScopes waiting (cleared.slots.parked waiting member))
+        (notStrict _ (cleared.parkedOutside waiting member))
   · obtain ⟨rootPresent, parentless, reach⟩ := formed.rooted
     obtain ⟨scopeEntry, scopeInside, scopeNamed⟩ := List.mem_map.mp present
     refine ⟨stays _ rootPresent fun ⟨inside, distinct⟩ => distinct (Within.antisymm formed rootPresent inside
@@ -314,7 +319,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
     exact formed.reservations occurrence (kept member) unbegun fact (sameStarts ▸ started)
   case owned =>
     refine ⟨housed, fun item member => ?_, fun item member => ?_, fun item member host attached => ?_,
-      fun entry member owner owned => ?_, ?_, ?_⟩
+      fun entry member owner owned => ?_, ?_, ?_, ?_, ?_⟩
     · simpa [scopeIds, prunes.scopes] using formed.owned.itemScopes item (items member)
     · obtain ⟨occurrence, inside, named, rest⟩ := formed.owned.itemOccurrences item (items member)
       exact ⟨occurrence, prunes.waited item member occurrence inside (.inl named), named, rest⟩
@@ -325,6 +330,8 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
       exact ⟨occurrence, prunes.owners entry member occurrence inside (named ▸ owned), named, begunFlag⟩
     · simpa [scopeIds, prunes.variables, prunes.scopes] using formed.owned.variableScopes
     · simpa [scopeIds, prunes.tokens, prunes.scopes] using formed.owned.tokenScopes
+    · exact fun occurrence member => formed.owned.occurrenceKeys occurrence (prunes.occurrences.subset member)
+    · simpa [scopeIds, prunes.slots, prunes.scopes] using formed.owned.parkedScopes
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted
     refine ⟨by simpa [scopeIds, prunes.scopes] using present, by simpa [prunes.scopes] using parentless, ?_⟩
@@ -407,6 +414,8 @@ structure Left (before after : State) (scope : ScopeOccurrenceId) : Prop where
   transitions : after.transitions = before.transitions
   started : after.draft.started = before.draft.started
   slots : SlotsWithin before after
+  /-- No arrival stays parked within `scope`. -/
+  parkedOutside : ∀ waiting ∈ after.slots.parked, ¬ Within before waiting.occurrence.scope scope
   issued : after.issued = before.issued
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
@@ -472,7 +481,10 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     exact formed.reservations occurrence (kept member) unbegun fact (sameStarts ▸ started)
   case owned =>
     refine ⟨housed, fun item member => ?_, fun item member => ?_, fun item member host attached => ?_,
-      fun entry member owner owned => ?_, fun variables member => ?_, fun token member => ?_⟩
+      fun entry member owner owned => ?_, fun variables member => ?_, fun token member => ?_,
+      fun occurrence member => formed.owned.occurrenceKeys occurrence (left.occurrencesSublist.subset member),
+      fun waiting member => stays _ (formed.owned.parkedScopes waiting (left.slots.parked waiting member))
+        (left.parkedOutside waiting member)⟩
     · obtain ⟨old, outside⟩ := (left.items item).mp member
       exact stays _ (formed.owned.itemScopes item old) outside
     · obtain ⟨old, outside⟩ := (left.items item).mp member

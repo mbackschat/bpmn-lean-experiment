@@ -48,7 +48,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   owned := ⟨formed.owned.occurrenceScopes, fun item member => formed.owned.itemScopes item (items_same member rfl),
     fun item member => formed.owned.itemOccurrences item (items_same member rfl),
     fun item member => formed.owned.attachments item (items_same member rfl), formed.owned.scopeOwners,
-    formed.owned.variableScopes, formed.owned.tokenScopes⟩
+    formed.owned.variableScopes, formed.owned.tokenScopes, formed.owned.occurrenceKeys, formed.owned.parkedScopes⟩
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (t := { s with issuing := unit, issueNext := next, issued := tabled }) rfl (formed.rooted.2.2 scope member)⟩
   failure := formed.failure

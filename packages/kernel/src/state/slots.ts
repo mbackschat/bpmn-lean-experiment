@@ -4,7 +4,7 @@
  */
 import { assertNever, compareStrings, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { type OccurrenceRef } from "./input.js";
-import { keyedErase, keyedGet, keyedInsert, type OrderedMap, orderedErase, orderedGet, orderedInsert } from "./map.js";
+import { keyedErase, keyedGet, keyedInsert, type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert } from "./map.js";
 import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
@@ -298,8 +298,31 @@ export function compensationsRestoredIn(compensation: Compensations, context: Sc
   return compensationsHolder(compensation, context)?.running.find(([held]) => held === context)?.[1] ?? null;
 }
 
-/** An occurrence waiting at a join, with the flow its token arrived on. */
+/**
+ * An occurrence waiting at a join, with the flow its token arrived on, and the scope occurrence its occurrence's key
+ * leads with (Lean's `waiting.occurrence.scope`, DC14), held beside the key since a TypeScript key is text a read would parse.
+ */
 export interface Parked { readonly occurrence: OccurrenceId; readonly flow: FlowId; readonly scope: ScopeOccurrenceId; }
+
+/**
+ * Lean's `ParkedMap`: the arrivals waiting at joins, each under its occurrence's key (DC14, DC21), an AVL tree since every
+ * join arrival parks and every firing takes arrivals off; the state codec writes its list view (`parkedList`). No reader
+ * takes an order from it: parking order is read as the arrivals' order positions (`parkedLeastBy`, `offerSlots`).
+ */
+export type ParkedMap = OrderedMap<OccurrenceId, Parked>;
+
+/** Lean's `parkedList`: the parked arrivals in key order. */
+export function parkedList(parked: ParkedMap): readonly Parked[] {
+  return orderedEntries(parked).map(([, waiting]) => waiting);
+}
+
+/**
+ * The parked map holding the arrivals `parked` under their occurrences' keys, the inverse of `parkedList`: what the
+ * commit's renaming and the host's state decode build (Lean renames by a fold into an empty map and has no state codec).
+ */
+export function parkedMapOf(parked: readonly Parked[]): ParkedMap {
+  return parked.reduce<ParkedMap>((map, waiting) => orderedInsert(map, waiting.occurrence, waiting, compareOccurrenceId), null);
+}
 
 /**
  * An occurrence waiting for an unavailable InputSet in its scope occurrence. It records no flow: it waits whether or not
@@ -327,8 +350,9 @@ export function parkedLeastBy(le: (left: Issue, right: Issue) => boolean, entrie
   return found;
 }
 
+/** Lean's `DecidableEq Parked`: the same occurrence on the same flow; the scope occurrence is the key's. */
 export function parkedEquals(left: Parked, right: Parked): boolean {
-  return left.occurrence === right.occurrence && left.flow === right.flow && left.scope === right.scope;
+  return left.occurrence === right.occurrence && left.flow === right.flow;
 }
 
 /**
@@ -343,14 +367,14 @@ export interface InstanceData {
 
 /**
  * Feature-owned data. `parked` holds the occurrences that reached a join and wait for its other incoming flows
- * (`feature/flow.ts`); `held` holds those at an Activity whose InputSet is unavailable (BPMN 2.0.2 §10.4.2,
+ * (`feature/flow.ts`), by occurrence: Lean's `parkedMap`, whose list view is `parkedList`; `held` holds those at an Activity whose InputSet is unavailable (BPMN 2.0.2 §10.4.2,
  * `feature/work.ts`), by occurrence: Lean's `heldMap` through its list view `FeatureSlots.held`. `multiInstances` holds
  * the running Multi-Instance Activities keyed by body occurrence: Lean's `multiInstanceMap` through its list view
  * `FeatureSlots.multiInstances`, the runs in key order (`insertRun`), the form the state codec writes (T75); no reader
  * takes an order from it.
  */
 export interface FeatureSlots {
-  readonly parked: readonly Parked[];
+  readonly parked: ParkedMap;
   readonly held: HeldMap;
   readonly multiInstances: readonly MultiInstanceRun[];
   readonly compensation: Compensations;
@@ -362,7 +386,7 @@ export interface FeatureSlots {
  * so only the join and held waits count here. One of the three places that enumerate the slots.
  */
 export function featureSlotsKeptAlive(slots: FeatureSlots): readonly ScopeOccurrenceId[] {
-  return [...slots.parked.map((entry) => entry.scope), ...slots.held.map((entry) => entry.scope)];
+  return [...parkedList(slots.parked).map((entry) => entry.scope), ...slots.held.map((entry) => entry.scope)];
 }
 
 /**
@@ -375,7 +399,7 @@ export function featureSlotsClear(
   nested: readonly ScopeOccurrenceId[],
 ): FeatureSlots {
   return {
-    parked: slots.parked.filter((entry) => !inside.includes(entry.scope)),
+    parked: orderedFilter(slots.parked, (entry) => !inside.includes(entry.scope)),
     held: slots.held.filter((entry) => !inside.includes(entry.scope)),
     multiInstances: slots.multiInstances.filter((run) => !inside.includes(run.scope)),
     compensation: {

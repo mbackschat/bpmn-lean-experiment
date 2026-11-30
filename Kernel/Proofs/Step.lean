@@ -262,22 +262,28 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
     refine Laws.State.slots_wellFormed formed ⟨fun found inside => ?_, formed.settled.bodies, formed.settled.resumed,
       formed.settled.queued, formed.settled.placed, formed.settled.runsPlaced, formed.settled.grouped,
       formed.settled.raised⟩ (by have b := Laws.State.park_busy formed.busy waiting; rw [Laws.State.park_eq] at b; exact b)
-      formed.holders
-    rcases List.mem_append.mp inside with old | new
-    · exact formed.settled.parked found old
-    · rw [List.mem_singleton.mp new, ← named]
-      exact Laws.State.begun_settled formed member begun.1
-  unpark _ consumed formed := by
+      formed.holders fun found inside => ?_
+    · rcases Laws.State.mem_parkedList_insert.mp inside with rfl | ⟨old, _⟩
+      · rw [← named]
+        exact Laws.State.begun_settled formed member begun.1
+      · exact formed.settled.parked found old
+    · rcases Laws.State.mem_parkedList_insert.mp inside with rfl | ⟨old, _⟩
+      · show waiting.occurrence.scope ∈ _
+        rw [← begun.2.1]
+        exact formed.owned.occurrenceScopes occurrence member
+      · exact formed.owned.parkedScopes found old
+  unpark state consumed formed := by
     have b := Laws.State.unpark_busy formed.busy consumed
     rw [Laws.State.unpark_eq] at b ⊢
-    exact Laws.State.slots_wellFormed formed ⟨fun found inside =>
-      formed.settled.parked found (List.mem_filter.mp inside).1, formed.settled.bodies, formed.settled.resumed,
-      formed.settled.queued, formed.settled.placed, formed.settled.runsPlaced, formed.settled.grouped, formed.settled.raised⟩ b
-      formed.holders
+    have sub := @Laws.State.mem_parkedList_unconsumed state.slots.parkedMap consumed
+    exact Laws.State.slots_wellFormed formed ⟨fun found inside => formed.settled.parked found (sub inside),
+      formed.settled.bodies, formed.settled.resumed, formed.settled.queued, formed.settled.placed, formed.settled.runsPlaced,
+      formed.settled.grouped, formed.settled.raised⟩ b formed.holders fun found inside => formed.owned.parkedScopes found (sub inside)
   parked _ waiting formed member := formed.settled.parked waiting member
   begun _ _ formed member begun := Laws.State.begun_settled formed member begun
   reparked _ _ _ settled := by rw [Laws.State.park_eq]; exact settled
   unparked _ _ _ settled := by rw [Laws.State.unpark_eq]; exact settled
+  keyed _ occurrence formed member := formed.owned.occurrenceKeys occurrence member
   complete _ _ leave writes rule formed settled _ := settled_wellFormed formed settled leave writes rule
   completed _ _ _ _ _ _ settled := settled.signal fun _ same => by simp at same
   armGateway state occurrence _ _ formed member begun _ :=
@@ -335,7 +341,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     rw [Laws.MultiInstance.leftWith, Laws.MultiInstance.setRun_eq]
     refine ⟨Laws.State.slots_wellFormed left ⟨left.settled.parked, fun other present => ?_, left.settled.resumed,
       left.settled.queued, fun other present => ?_, left.settled.runsPlaced, left.settled.grouped, left.settled.raised⟩
-      (left.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq])) left.holders, body, standing, placed⟩
+      (left.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq])) left.holders left.owned.parkedScopes, body,
+      standing, placed⟩
     · rcases Proofs.MultiInstance.mem_setRun present with ⟨old, _⟩ | rfl
       · exact left.settled.bodies other old
       · exact body
@@ -346,8 +353,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     rw [Laws.MultiInstance.setRun_eq]
     refine ⟨Laws.State.slots_wellFormed formed ⟨formed.settled.parked, fun other present => ?_, formed.settled.resumed,
       formed.settled.queued, fun other present => ?_, formed.settled.runsPlaced, formed.settled.grouped,
-      formed.settled.raised⟩ (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq])) formed.holders,
-      fun _ settled => settled⟩
+      formed.settled.raised⟩ (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq])) formed.holders
+      formed.owned.parkedScopes, fun _ settled => settled⟩
     · rcases Proofs.MultiInstance.mem_setRun present with ⟨old, _⟩ | rfl
       · exact formed.settled.bodies other old
       · exact settledNext
@@ -511,7 +518,7 @@ theorem runsOps : Laws.Compensation.RunsOps program (Laws.State.WellFormed progr
     fun run member => (kept run member).elim (formed.settled.resumed run) (·.1), formed.settled.queued,
     formed.settled.placed, fun run member => (kept run member).elim (formed.settled.runsPlaced run) (·.2),
     formed.settled.grouped, formed.settled.raised⟩ (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [Laws.State.keptAlive_eq]))
-    (indexed formed.holders), fun _ settled => settled⟩
+    (indexed formed.holders) formed.owned.parkedScopes, fun _ settled => settled⟩
   enter _ element parent locals formed stands _ := ⟨Laws.State.enterScope_wellFormed formed element stands locals
     (fun _ same => by cases same), fun _ settled => settled.enter formed.historic formed.issuer element stands locals none⟩
   entered _ _ _ _ := by rw [Laws.State.enterScope_eq]; exact ⟨Laws.State.ScopeOccurrenceId.parent?_child _ _ _, rfl, rfl, rfl⟩

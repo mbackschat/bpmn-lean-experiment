@@ -9,7 +9,7 @@ import {
   type HeldMap, insertHeld, insertRun, type MultiInstanceRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
-  compareScopeOccurrenceId, recountBusy, treeMapInsert,
+  compareScopeOccurrenceId, parkedList, parkedMapOf, recountBusy, treeMapInsert,
 } from "../state.js";
 import { assertNever } from "../il/types.js";
 
@@ -89,7 +89,8 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
     leave: run.leave === null ? null : id(run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
   }), []);
   return {
-    parked: slots.parked.map((parked) => ({ ...parked, occurrence: id(parked.occurrence), scope: scope(parked.scope) })),
+    // Renamed arrivals are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
+    parked: parkedMapOf(parkedList(slots.parked).map((waiting) => ({ ...waiting, occurrence: id(waiting.occurrence), scope: scope(waiting.scope) }))),
     // Renamed held occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
     held: slots.held.reduce<HeldMap>((renamed, held) =>
       insertHeld(renamed, { ...held, occurrence: id(held.occurrence), scope: scope(held.scope) }), []),

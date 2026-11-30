@@ -527,14 +527,15 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
     occurrenceScopes := by simpa [scopeIds, narrows.occurrences, narrows.scopes] using formed.owned.occurrenceScopes
     itemScopes := fun item member => by
       simpa [scopeIds, narrows.scopes] using formed.owned.itemScopes item (items member)
-    itemOccurrences := fun item member => by
-      simpa [narrows.occurrences] using formed.owned.itemOccurrences item (items member)
-    attachments := fun item member => by
-      simpa [narrows.occurrences] using formed.owned.attachments item (items member)
+    itemOccurrences := fun item member => by simpa [narrows.occurrences] using formed.owned.itemOccurrences item (items member)
+    attachments := fun item member => by simpa [narrows.occurrences] using formed.owned.attachments item (items member)
     scopeOwners := by simpa [narrows.scopes, narrows.occurrences] using formed.owned.scopeOwners
     variableScopes := located
     tokenScopes := fun token member => by
-      simpa [scopeIds, narrows.scopes] using formed.owned.tokenScopes token (narrows.tokens.subset member) }
+      simpa [scopeIds, narrows.scopes] using formed.owned.tokenScopes token (narrows.tokens.subset member)
+    occurrenceKeys := by simpa [narrows.occurrences] using formed.owned.occurrenceKeys
+    parkedScopes := fun waiting member => by
+      simpa [scopeIds, narrows.scopes] using formed.owned.parkedScopes waiting (narrows.slots.parked waiting member) }
   rooted := rooted
   failure := narrows.recorded formed.failure
   queue := queue

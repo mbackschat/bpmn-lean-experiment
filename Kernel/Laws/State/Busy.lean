@@ -210,19 +210,45 @@ theorem putItem_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.op
     List.count_append] at *
   omega
 
+/-- Inserting under an occurrence key moves the keys' scope occurrences by the new key's, less the one it replaces,
+which is the same key's. -/
+theorem count_scope_insert {β : Type} (m : TreeMap OccurrenceId β compare) (k : OccurrenceId) (v : β) (x : ScopeOccurrenceId) :
+    ((m.insert k v).toList.map (·.1.scope)).count x + ((m[k]?).toList.map fun _ => k.scope).count x =
+      (m.toList.map (·.1.scope)).count x + [k.scope].count x := by
+  have inserted := ((toList_insert_perm_erase (m := m) (unit := k) (value := v)).map (·.1.scope)).count_eq x
+  cases found : m[k]? with
+  | none =>
+    have same : m.erase k = m := Std.ExtTreeMap.ext_getElem? fun a => by
+      rw [Std.ExtTreeMap.getElem?_erase]
+      split
+      · rename_i h; rw [← Std.LawfulEqCmp.eq_of_compare h, found]
+      · rfl
+    rw [same] at inserted
+    simp only [List.map_cons, List.count_cons] at inserted
+    simp only [Option.toList_none, List.map_nil, List.count_nil, List.count_singleton]
+    omega
+  | some old =>
+    have erased := ((toList_erase_perm found).map (·.1.scope)).count_eq x
+    simp only [List.map_cons, List.count_cons] at inserted erased
+    simp only [Option.toList_some, List.map_cons, List.map_nil, List.count_singleton]
+    omega
+
+/-- Parking moves the index by the arrival's scope occurrence, less the one its key held before, the same. -/
 theorem park_busy {s : State} (counted : BusyCounted s) (waiting : Parked) : BusyCounted (s.park waiting) := by
-  refine counted.shift [waiting.scope] [] (by rw [park_eq]; rfl) fun x => ?_
+  refine counted.shift [waiting.occurrence.scope] ((s.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
+    (by rw [park_eq]) fun x => ?_
+  have := count_scope_insert s.slots.parkedMap waiting.occurrence waiting.flow x
   rw [busyScopes_count, busyScopes_count, park_eq]
-  simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, List.map_append,
-    List.count_append, List.count_nil, List.map_cons, List.map_nil] at *
+  simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, parkedList_scopes, itemList_toList,
+    List.map_append, List.count_append] at *
   omega
 
 theorem unpark_busy {s : State} (counted : BusyCounted s) (consumed : List Parked) : BusyCounted (s.unpark consumed) := by
-  refine counted.shift [] ((s.slots.parked.filter (consumed.contains ·)).map (·.scope)) (by rw [unpark_eq]; rfl) fun x => ?_
-  have := count_map_filter s.slots.parked (consumed.contains ·) (·.scope) x
+  refine counted.shift [] ((s.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope)) (by rw [unpark_eq]; rfl) fun x => ?_
+  have := count_map_filter s.slots.parked (consumed.contains ·) (·.occurrence.scope) x
   rw [busyScopes_count, busyScopes_count, unpark_eq]
-  simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, List.map_append,
-    List.count_append, List.count_nil] at *
+  simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, parked_eq, parkedList_filter_consumed,
+    itemList_toList, List.map_append, List.count_append, List.count_nil] at *
   omega
 
 /-- A recount from the busy list is counted (`State.renameState`, and the host's decode in TypeScript). -/

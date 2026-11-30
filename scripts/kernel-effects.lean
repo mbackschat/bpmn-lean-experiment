@@ -83,16 +83,16 @@ def pipelineHooks : List Name :=
    `Kernel.Hooks.completeCall, `Kernel.Hooks.completeBody, `Kernel.Hooks.cancelled, `Kernel.Hooks.written]
 
 /-- The structures whose fields a structure update is read for, `State` first: a written field is named by its
-structure, as `Kernel.FeatureSlots.parked`. -/
+structure, as `Kernel.FeatureSlots.parkedMap`. -/
 def ruledStructures : List Name := [`Kernel.State, `Kernel.FeatureSlots, `Kernel.Compensations]
 
 /-- The content fields a DC21 or DC29 index summarizes ([the field table](../Kernel/Laws/State/Fields.lean)):
 `busyCount` and `idleRanked` the tokens, open items, occurrences, scope occurrences, parked arrivals and held
-occurrences, `tokenQueue` the queued tokens, `parkedOrder` the parked arrivals, and the running-context index
+occurrences, `tokenQueue` the queued tokens, and the running-context index
 `Compensations.holders` the compensation runs. Each has one writer owner, the State layer with `Step`. -/
 def summarizedFields : List Name :=
   [`Kernel.State.queuedTokens, `Kernel.State.batchTokens, `Kernel.State.openItems, `Kernel.State.occurrenceMap,
-   `Kernel.State.scopeMap, `Kernel.FeatureSlots.parked, `Kernel.FeatureSlots.heldMap, `Kernel.Compensations.runMap]
+   `Kernel.State.scopeMap, `Kernel.FeatureSlots.parkedMap, `Kernel.FeatureSlots.heldMap, `Kernel.Compensations.runMap]
 
 /-- The ruled fields, and the modules that may write them through a structure update. -/
 def fieldWriters : List (Name × List Name) :=
@@ -551,7 +551,7 @@ structure Compensations where
   retained : List Nat := []
   runMap : List Nat := []
 structure FeatureSlots where
-  parked : List Nat := []
+  parkedMap : List Nat := []
   heldMap : List Nat := []
   instances : List Nat := []
   compensation : Compensations := {}
@@ -591,7 +591,7 @@ def activate (state : State) : State := { state with activations := 1 :: state.a
 def queueBatch (state : State) : State := { state with queuedTokens := state.batchTokens, batchTokens := [] }
 def enterScope (state : State) : State := { state with scopeMap := 1 :: state.scopeMap }
 def putItem (state : State) : State := { state with openItems := 1 :: state.openItems }
-def park (state : State) : State := { state with slots := { state.slots with parked := 1 :: state.slots.parked } }
+def park (state : State) : State := { state with slots := { state.slots with parkedMap := 1 :: state.slots.parkedMap } }
 def putHeld (state : State) : State := { state with slots := { state.slots with heldMap := 1 :: state.slots.heldMap } }
 def storeRun (state : State) : State :=
   { state with slots := { state.slots with
@@ -620,7 +620,7 @@ def otherKeyOrder (map : KeyMap Nat Nat) : List Nat := map.toList.map (·.2)
 end Step
 namespace Feature.Flow
 def good (state : State) : State := state.emit
-def seededPark (state : State) : State := { state with slots := { state.slots with parked := [] } }
+def seededPark (state : State) : State := { state with slots := { state.slots with parkedMap := [] } }
 end Feature.Flow
 namespace Feature.Data
 def good (state : State) : State := state.setVariable
@@ -726,7 +726,7 @@ def expectedInFixture : List String := [
   "calls Kernel.State.deferBegins (deferred begins are stacked only by MultiInstance)",
   "Kernel.Feature.Work.seededWrite: writes Kernel.State.batchTokens, a summarized field, outside its owner",
   "Kernel.Feature.Work.seededItems: writes Kernel.State.openItems, a summarized field, outside its owner",
-  "Kernel.Feature.Flow.seededPark: writes Kernel.FeatureSlots.parked, a summarized field, outside its owner",
+  "Kernel.Feature.Flow.seededPark: writes Kernel.FeatureSlots.parkedMap, a summarized field, outside its owner",
   "Kernel.Feature.Work.seededSlots: writes Kernel.Compensations.runMap, a summarized field, outside its owner",
   "calls pipeline hook Kernel.Hooks.outflow outside Step",
   "calls Kernel.InstanceName.textWith (a called instance's identifier is spelled only at commit",

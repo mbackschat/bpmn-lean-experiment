@@ -106,16 +106,16 @@ theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : Fr
 theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Flow.JoinOps program (WellFormed program) Laws.State.Settled) :
     Laws.Flow.JoinOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
-  park s waiting holds waits :=
-    ⟨ops.park s waiting holds.1 waits, side.park s waiting holds.1 waits holds.2⟩
+  park s waiting holds waits := ⟨ops.park s waiting holds.1 waits, side.park s waiting holds.1 waits holds.2⟩
   unpark s consumed holds :=
     ⟨ops.unpark s consumed holds.1, side.frame s _ (by
-      rw [Laws.State.unpark_eq]; exact .same (parked := fun _ kept => (List.mem_filter.mp kept).1)
+      rw [Laws.State.unpark_eq]; exact .same (parked := fun _ kept => Laws.State.mem_parkedList_unconsumed kept)
         (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) holds.2⟩
   parked s waiting holds member := ops.parked s waiting holds.1 member
   begun s occurrence holds member begun := ops.begun s occurrence holds.1 member begun
   reparked := ops.reparked
   unparked := ops.unparked
+  keyed s occurrence holds member := ops.keyed s occurrence holds.1 member
   complete s id leave writes rule holds settled offered :=
     ⟨ops.complete s id leave writes rule holds.1 settled (offered.mono fun _ held => held.1),
       side.complete s id leave writes rule (.inl offered) holds.2⟩

@@ -359,8 +359,7 @@ theorem renameTransition_eq (r : Issue → Issue) (transition : Transition) :
   unfold renameTransition; rfl
 
 theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlots r slots =
-    { parked := slots.parked.map fun parked =>
-        { parked with occurrence := renameId r parked.occurrence, scope := renameScope r parked.scope }
+    { parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
       heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
       multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
         { record with scope := renameScope r record.scope, instances := record.instances.map (renameIteration r) }) ∅
@@ -378,6 +377,17 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
                         leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅) }
       instances := slots.instances.map fun data => { data with root := renameScope r data.root } } := by
   unfold renameSlots; rfl
+
+/-- A parked arrival renamed by a commit. -/
+abbrev renamedParked (r : Issue → Issue) (waiting : Parked) : Parked :=
+  { occurrence := renameId r waiting.occurrence, flow := waiting.flow }
+
+/-- Every parked arrival of the renamed slots is one of `slots`, renamed. -/
+theorem renameSlots_parked_of {r : Issue → Issue} {slots : FeatureSlots} {waiting : Parked}
+    (member : waiting ∈ (renameSlots r slots).parked) : ∃ old ∈ slots.parked, waiting = renamedParked r old := by
+  rw [parked_eq, renameSlots_eq, mem_parkedList] at member
+  obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? (g := fun flow => flow) member
+  exact ⟨{ occurrence := k, flow := v }, mem_parkedList.mpr found, by cases waiting; simp_all⟩
 
 /-- A held occurrence renamed by a commit. -/
 abbrev renamedHeld (r : Issue → Issue) (held : Held) : Held :=

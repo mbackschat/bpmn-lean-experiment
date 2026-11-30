@@ -26,6 +26,8 @@ import {
   hostViewJson,
   firingStimulusFromJson,
   observationJson,
+  parkedList,
+  parkedMapOf,
   restoreIndexes,
   runStep,
   stimulusFromJson,
@@ -33,6 +35,7 @@ import {
   type Input,
   type TimerFiring,
   type OccurrenceRef,
+  type Parked,
   type Program,
   type State,
 } from "@bpmn-lean/kernel";
@@ -169,7 +172,8 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // every committed state holds them empty, the issuer the seed's (`orderJournal`, DC4; `queueBatch`; `compact`, DC12),
   // and a unit key is never a wire value. Nor the busy index, which `busyScopes` derives (DC21), nor the running-context
   // index, which the runs determine (DC29): decoding rebuilds both (`restoreIndexes`). Nor the idle reports and the
-  // token index, empty at commit (`orderJournal`).
+  // token index, empty at commit (`orderJournal`). The parked arrivals travel as their list view (`parkedList`), the
+  // decode rebuilding their map.
   encodeState: (state) => {
     const {
       queuedTokens, queuedSignals, outboxes, transitions, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
@@ -181,12 +185,17 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
     if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
     const { holders, ...compensation } = committed.slots.compensation;
-    return internStrings(toWire({ ...committed, slots: { ...committed.slots, compensation }, journal: [], intents: [] }));
+    const parked = parkedList(committed.slots.parked);
+    return internStrings(toWire({ ...committed, slots: { ...committed.slots, parked, compensation }, journal: [], intents: [] }));
   },
   // The host decodes only what `encodeState` produced for this program.
-  decodeState: (json): State => restoreIndexes({
-    ...(fromWire(expandStrings(json)) as State), batchTokens: [], batchSignals: [], batchIntents: [], queuedTokens: null, queuedSignals: null,
-    outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null, busyCount: null, idled: null, tokensIn: null,
-  }),
+  decodeState: (json): State => {
+    const wire = fromWire(expandStrings(json)) as State & { readonly slots: { readonly parked: readonly Parked[] } };
+    return restoreIndexes({
+      ...wire, slots: { ...wire.slots, parked: parkedMapOf(wire.slots.parked) }, batchTokens: [], batchSignals: [], batchIntents: [],
+      queuedTokens: null, queuedSignals: null, outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null,
+      busyCount: null, idled: null, tokensIn: null,
+    });
+  },
   scriptOf,
 };

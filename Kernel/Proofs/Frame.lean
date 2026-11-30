@@ -461,7 +461,7 @@ theorem idleReported_frame : FrameAlongside program (IdleReported b) where
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   park _ _ _ _ held := by
     rw [Laws.State.park_eq]
-    exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) rfl rfl fun _ none => none)
+    exact held.kept rfl rfl (.unmark rfl rfl fun _ inside => inside)
   arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)

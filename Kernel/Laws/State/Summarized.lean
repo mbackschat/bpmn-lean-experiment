@@ -44,16 +44,20 @@ theorem rekindItem_eq (state : State) (id : ItemKey) (kind : OpenKind) :
 
 theorem park_eq (state : State) (waiting : Parked) :
     state.park waiting = { state with
-      slots := { state.slots with parked := state.slots.parked ++ [waiting] }
-      busyCount := busyMark state.busyCount [waiting.scope] } := by
+      slots := { state.slots with parkedMap := state.slots.parkedMap.insert waiting.occurrence waiting.flow }
+      busyCount := busyUnmark (busyMark state.busyCount [waiting.occurrence.scope])
+        ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
+      idled := idleReport state.idled state.issuing
+        ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope) } := by
   unfold State.park; rfl
 
 theorem unpark_eq (state : State) (consumed : List Parked) :
     state.unpark consumed =
       { state with
-        slots := { state.slots with parked := state.slots.parked.filter (!consumed.contains ·) }
-        busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.scope))
-        idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.scope)) } := by
+        slots := { state.slots with
+          parkedMap := state.slots.parkedMap.filter fun occurrence flow => !consumed.contains { occurrence, flow } }
+        busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
+        idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope)) } := by
   unfold State.unpark; rfl
 
 theorem putHeld_eq (state : State) (occurrence : Occurrence) :

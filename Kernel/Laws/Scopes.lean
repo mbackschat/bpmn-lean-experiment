@@ -64,7 +64,7 @@ def Idle (s : State) (scope : ScopeOccurrenceId) : Prop :=
   (∀ item ∈ itemList s.openItems, item.passive = false → item.scope ≠ scope) ∧
   (∀ occurrence ∈ s.occurrences, occurrence.begun = true → occurrence.scope ≠ scope) ∧
   (∀ child ∈ s.scopes, child.parent ≠ some scope) ∧
-  (∀ join ∈ s.slots.parked, join.scope ≠ scope) ∧ ∀ wait ∈ s.slots.held, wait.scope ≠ scope
+  (∀ join ∈ s.slots.parked, join.occurrence.scope ≠ scope) ∧ ∀ wait ∈ s.slots.held, wait.scope ≠ scope
 
 /-- A scope occurrence completes exactly when it is idle, whatever the declaration order and the other live occurrences
 of its element. -/

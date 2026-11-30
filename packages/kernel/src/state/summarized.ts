@@ -18,6 +18,7 @@ import {
   compensationsUnholdContext,
   insertHeld,
   parkedEquals,
+  parkedList,
   sameItemKey,
   type Compensable,
   type CompensationRun,
@@ -33,7 +34,10 @@ import {
   idleReport,
   issuerUnit,
   orderedTake,
+  compareOccurrenceId,
   compareScopeOccurrenceId,
+  orderedFilter,
+  orderedPut,
   orderedEntries,
   orderedGet,
   type Token,
@@ -67,16 +71,25 @@ export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {
   return { ...state, openItems: state.openItems.map((item) => (sameItemKey(item.id, id) ? { ...item, kind } : item)) };
 }
 
-/** Park `waiting` at its join, after the arrivals parked before it. */
+/**
+ * Park `waiting` at its join, under its occurrence's key (`FeatureSlots.parked`). A join parks an occurrence parked nowhere
+ * yet (`join` in `feature/flow.ts`); one parked already has its entry replaced, the count of its scope occurrence, its
+ * key's, unmoved.
+ */
 export function park(state: State, waiting: Parked): State {
-  return { ...state, slots: { ...state.slots, parked: [...state.slots.parked, waiting] }, busyCount: busyMark(state.busyCount, [waiting.scope]) };
+  const [parked, replaced] = orderedPut(state.slots.parked, waiting.occurrence, waiting, compareOccurrenceId);
+  const unmarked = replaced === undefined ? [] : [waiting.scope];
+  return {
+    ...state, slots: { ...state.slots, parked }, busyCount: busyUnmark(busyMark(state.busyCount, [waiting.scope]), unmarked),
+    idled: idleReport(state.idled, issuerUnit(state), unmarked),
+  };
 }
 
 /** Take the arrivals `consumed` off their joins. */
 export function unpark(state: State, consumed: readonly Parked[]): State {
   const taken = (waiting: Parked): boolean => consumed.some((entry) => parkedEquals(entry, waiting));
-  const parked = state.slots.parked.filter((waiting) => !taken(waiting));
-  const unmarked = state.slots.parked.filter(taken).map((waiting) => waiting.scope);
+  const parked = orderedFilter(state.slots.parked, (waiting) => !taken(waiting));
+  const unmarked = parkedList(state.slots.parked).filter(taken).map((waiting) => waiting.scope);
   return {
     ...state, slots: { ...state.slots, parked }, busyCount: busyUnmark(state.busyCount, unmarked),
     idled: idleReport(state.idled, issuerUnit(state), unmarked),

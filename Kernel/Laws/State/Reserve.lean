@@ -231,7 +231,12 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
         obtain ⟨occurrence, inside, rest⟩ := formed.owned.scopeOwners entry (reserves.scopes ▸ member) owner owned
         exact ⟨occurrence, perm.mem_iff.mpr (List.mem_append_left _ inside), rest⟩
       variableScopes := by simpa [scopeIds, reserves.variables, reserves.scopes] using formed.owned.variableScopes
-      tokenScopes := by simpa [scopeIds, reserves.tokens, reserves.scopes] using formed.owned.tokenScopes }
+      tokenScopes := by simpa [scopeIds, reserves.tokens, reserves.scopes] using formed.owned.tokenScopes
+      occurrenceKeys := fun occurrence member => by
+        rcases members occurrence member with rfl | old
+        · rw [reserves.keyed, reserves.placed]
+        · exact formed.owned.occurrenceKeys occurrence old
+      parkedScopes := by simpa [scopeIds, reserves.slots, reserves.scopes] using formed.owned.parkedScopes }
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted
     refine ⟨by simpa [scopeIds, reserves.scopes] using present, by simpa [reserves.scopes] using parentless, ?_⟩
@@ -537,7 +542,12 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
           exact ⟨_, startedIn, named, rfl⟩
         · exact ⟨old, stays old held same, named, begunFlag⟩
       variableScopes := by simpa [scopeIds, starts_.variables, starts_.scopes] using formed.owned.variableScopes
-      tokenScopes := by simpa [scopeIds, starts_.tokens, starts_.scopes] using formed.owned.tokenScopes }
+      tokenScopes := by simpa [scopeIds, starts_.tokens, starts_.scopes] using formed.owned.tokenScopes
+      occurrenceKeys := fun found inside => by
+        rcases members found inside with rfl | ⟨old, _⟩
+        · exact formed.owned.occurrenceKeys occurrence member
+        · exact formed.owned.occurrenceKeys found old
+      parkedScopes := by simpa [scopeIds, starts_.slots, starts_.scopes] using formed.owned.parkedScopes }
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted
     refine ⟨by simpa [scopeIds, starts_.scopes] using present, by simpa [starts_.scopes] using parentless, ?_⟩

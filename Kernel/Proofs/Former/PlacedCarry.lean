@@ -73,7 +73,7 @@ def BodyPlaced (program : Program) (s : State) (run : MultiInstanceRun) : Prop :
 
 /-- A join wait as the lane reads one. -/
 def WaitPlaced (program : Program) (s : State) (waiting : Parked) : Prop :=
-  ∀ occurrence ∈ s.occurrences, occurrence.id = waiting.occurrence → occurrence.scope = waiting.scope ∧ ∀ target,
+  ∀ occurrence ∈ s.occurrences, occurrence.id = waiting.occurrence → occurrence.scope = waiting.occurrence.scope ∧ ∀ target,
     program.target? waiting.flow = some target → PlacedIn program s target occurrence.scope
 
 /-- An occurrence record `t` holds that `s` lacks, as the lane reads one: placed, in a scope occurrence of `s`, with an

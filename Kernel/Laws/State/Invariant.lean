@@ -336,7 +336,7 @@ a present scope occurrence; each open item waits for a present occurrence of its
 occurrence, which makes the item's public identity that occurrence's (`State.openItem` and `State.openSubscription`
 give the item its occurrence's scope); a subscription hangs on a present begun occurrence and lies in its scope
 occurrence, as every arming opens it in its host's scope; a scope occurrence's owning occurrence is present and begun,
-since only a begun occurrence enters a scope. -/
+since only a begun occurrence enters a scope; every occurrence and parked arrival is keyed in a present scope occurrence. -/
 structure Owned (s : State) : Prop where
   occurrenceScopes : ∀ occurrence ∈ s.occurrences, occurrence.scope ∈ scopeIds s
   itemScopes : ∀ item ∈ itemList s.openItems, item.scope ∈ scopeIds s
@@ -348,6 +348,12 @@ structure Owned (s : State) : Prop where
     occurrence.id = owner ∧ occurrence.begun = true
   variableScopes : ∀ scope ∈ s.variables, scope ∈ scopeIds s
   tokenScopes : ∀ token ∈ allQueuedTokens s, token.busyScope ∈ scopeIds s
+  /-- Every occurrence is keyed in the scope occurrence it stands in (DC26's occurrence clause): a reservation in the one
+  it is made in, a begun occurrence in the one it begins in, a reservation begun elsewhere re-keyed there. -/
+  occurrenceKeys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope
+  /-- Every parked arrival's scope occurrence, its key's, stands (DC14): a scope occurrence's removal takes the arrivals
+  parked in it, so a parked map is cut by its scope's key range. -/
+  parkedScopes : ∀ waiting ∈ s.slots.parked, waiting.occurrence.scope ∈ scopeIds s
 
 /-- The scope occurrences form one tree rooted at `State.root`: it is present, it is the only one without a parent, and
 every one reaches it, so no parent chain cycles. The root is named, not merely unique, because `State.initial` is the

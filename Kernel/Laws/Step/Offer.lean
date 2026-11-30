@@ -8,7 +8,7 @@ import all Kernel.Step.Offer
 /-! # Laws of the step function: the parked joins a quiescent closure offers again
 
 What `Kernel.Step.Offer` does, read from its bodies: a join offered again is offered an arrival parked on it, in its
-scope occurrence, whatever order `offerOrder` takes the parked arrivals in and whichever arrival `slotOffer` picks, and
+scope occurrence, whatever order `offerSlots` takes the join slots in and whichever arrival `slotOffer` picks, and
 runs its gateway's hook under the offer's unit (`reoffer_ok`). This is the one module that sees `Kernel.Step.Offer`'s
 bodies; `Kernel.Laws.Step` re-exports it.
 -/
@@ -19,21 +19,37 @@ namespace Kernel.Laws.Step
 
 open Kernel Kernel.Step
 
-/-- `offerOrder` only reorders the parked arrivals. -/
-theorem mem_offerOrder {ctx : Ctx} {parked : List Parked} {waiting : Parked} (member : waiting ∈ offerOrder ctx parked) :
-    waiting ∈ parked := by
-  unfold offerOrder at member
-  split at member
-  · exact member
-  · exact List.mem_mergeSort.mp member
+/-- `List.splitBy` cuts a list without losing or adding an element. -/
+theorem flatten_splitBy {α : Type} (R : α → α → Bool) (l : List α) : (l.splitBy R).flatten = l := by
+  cases l with
+  | nil => rfl
+  | cons a as =>
+    suffices ∀ (rest : List α) (b : α) (r : List α) (acc : List (List α)),
+        (List.splitBy.loop R rest b r acc).flatten = acc.reverse.flatten ++ (b :: r).reverse ++ rest by
+      simpa [List.splitBy] using this as a [] []
+    intro rest
+    induction rest with
+    | nil => intro b r acc; simp [List.splitBy.loop]
+    | cons c cs ih =>
+      intro b r acc
+      unfold List.splitBy.loop
+      split <;> simp [ih]
+
+/-- `offerSlots` offers only parked arrivals. -/
+theorem mem_offerSlots {ctx : Ctx} {state : State} {parked : List Parked} {slot : List Parked} {waiting : Parked}
+    (offered : slot ∈ offerSlots ctx state parked) (member : waiting ∈ slot) : waiting ∈ parked := by
+  have split {l : List Parked} {R : Parked → Parked → Bool} (inside : slot ∈ l.splitBy R) : waiting ∈ l := by
+    rw [← flatten_splitBy R l]; exact List.mem_flatten.mpr ⟨slot, inside, member⟩
+  unfold offerSlots at offered
+  split at offered
+  · exact List.mem_mergeSort.mp (List.mem_mergeSort.mp (split (List.mem_mergeSort.mp offered)))
+  · exact List.mem_mergeSort.mp (split offered)
 
 /-- The arrival `slotOffer` picks is one of the slot's. -/
 theorem slotOffer_mem {ctx : Ctx} {slot : List Parked} {offered : Parked} (found : slotOffer ctx slot = some offered) :
     offered ∈ slot := by
   unfold slotOffer at found
-  split at found
-  · exact List.mem_of_getLast? found
-  · exact Laws.State.leastBy_mem found
+  exact Laws.State.leastBy_mem found
 
 /-- A parked join offered again ran its gateway's hook on the state the closure reached, for an occurrence it found,
 under the offer's unit as the issuer (DC12). -/
@@ -51,9 +67,13 @@ theorem reoffer_ok {hooks : Hooks} {ctx : Ctx} {state : State} {gateway : Elemen
       element.gateway? = some (header, payload)) ∧ state.occurrence? id = some occurrence ∧ occurrence.id = found.2.2.1 ∧
       ∃ unit, UnitKey.offerUnit? occurrence.id (offerRound state occurrence.id) = some unit ∧
         hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } = .ok found.2.2.2)
-    (fun found waiting result kept stepped => ?_) _ none _ (by simp) ran _ rfl
+    _ (fun found slot result offeredSlot kept stepped => ?_) none _ (by simp) ran _ rfl
+  have listed : ∀ x ∈ slot, x ∈ state.slots.parked := fun x member => mem_offerSlots offeredSlot member
   split at stepped
   · exact (Except.ok.inj stepped) ▸ kept
+  rotate_left
+  · intro _ same; rw [← Except.ok.inj stepped] at same; cases same
+  rename_i waiting _
   unfold offerParked at stepped
   split at stepped
   · simp at stepped
@@ -76,7 +96,8 @@ theorem reoffer_ok {hooks : Hooks} {ctx : Ctx} {state : State} {gateway : Elemen
       split at same
       · simp at same
       · rw [← Option.some.inj same]
-        exact ⟨_, _, _, _, ⟨last, kept.1, rfl, element, sameTarget ▸ targeted, isGateway⟩, found, rfl, unit, keyed, offering⟩
+        exact ⟨_, _, _, _, ⟨last, listed _ kept.1, rfl, element, sameTarget ▸ targeted, isGateway⟩, found, rfl, unit, keyed,
+          offering⟩
     · simp at stepped
 
 end Kernel.Laws.Step

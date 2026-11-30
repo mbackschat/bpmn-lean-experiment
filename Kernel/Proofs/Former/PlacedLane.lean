@@ -113,7 +113,7 @@ structure PlacedLane (program : Program) (s : State) : Prop extends PlacedCore p
   /-- A join wait lies in the scope occurrence of every occurrence of its number, as `park` parks it, so a completion
   offered where the wait lies is offered where its occurrence does (`Proofs.Former.split_wait_rejected`). -/
   waits : ∀ waiting ∈ s.slots.parked, ∀ occurrence ∈ s.occurrences, occurrence.id = waiting.occurrence →
-    occurrence.scope = waiting.scope
+    occurrence.scope = waiting.occurrence.scope
   rootsStanding : RootsStanding s
 
 /-- An update of nothing the lane reads keeps it (`Proofs.Frame.Unmoved`). -/
@@ -434,9 +434,9 @@ theorem misplaced_parked_rejected (flow : FlowId) (target : ElementId)
     (ends : ({ program with elements := [] } : Program).target? flow = some target) :
     ¬ PlacedLane { program with elements := [] } { placedState definition with
         occurrenceMap := Laws.State.ofOccurrences [{ id := aIn calledKey, element := ⟨"A"⟩, scope := calledKey, activation := 1, position := 1 }]
-        slots := { (placedState definition).slots with parked := [{ occurrence := aIn calledKey, flow, scope := calledKey }] } } :=
+        slots := { (placedState definition).slots with parkedMap := (∅ : ParkedMap).insert (aIn calledKey) flow } } :=
   fun lane => placed_misplaced (definition := definition)
-    (lane.parked _ (List.mem_singleton_self _) _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl target ends)
+    (lane.parked _ (Laws.State.mem_parkedList_single.mpr rfl) _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl target ends)
     (placed_calledRoot (definition := definition) rfl) (by simp [placedState])
 
 /-- A queued reservation of the root process inside a called instance breaks `PlacedLane.occurs`. -/
@@ -494,10 +494,10 @@ theorem unissued_occur_rejected :
 wait lies, here in the called root, would name flows of another process than the occurrence's, here the root's. -/
 theorem split_wait_rejected :
     ¬ PlacedLane program { placedState definition with
-        occurrenceMap := Laws.State.ofOccurrences [{ id := aIn State.root, element := ⟨"A"⟩, scope := State.root, activation := 1, position := 1 }]
-        slots := { (placedState definition).slots with parked := [{ occurrence := aIn State.root, flow := ⟨"F"⟩, scope := calledKey }] } } :=
+        occurrenceMap := Laws.State.ofOccurrences [{ id := aIn State.root, element := ⟨"A"⟩, scope := calledKey, activation := 1, position := 1 }]
+        slots := { (placedState definition).slots with parkedMap := (∅ : ParkedMap).insert (aIn State.root) ⟨"F"⟩ } } :=
   fun lane => by
-    have := lane.waits _ (List.mem_singleton_self _) _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl
+    have := lane.waits _ (Laws.State.mem_parkedList_single.mpr rfl) _ (Laws.State.mem_ofOccurrences_singleton.mpr rfl) rfl
     simp [Laws.State.root_eq] at this
 
 /-- A queued compensation resuming a completion by a named flow breaks `PlacedLane.compensates`. -/
