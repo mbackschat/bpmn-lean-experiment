@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { access, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,6 +17,9 @@ async function waitForPathBefore(
   const boundaryFailure = boundary.then(() => {
     throw new Error(boundaryMessage());
   });
+  // Observed at once: when the path exists at the first check the loop never races the boundary, whose later settling
+  // then rejected unobserved and failed the caller long after this returned (Verify 46562822578, 2026-12-01).
+  boundaryFailure.catch(() => undefined);
   for (;;) {
     try {
       await access(targetPath);
@@ -32,36 +35,20 @@ async function waitForPathBefore(
   }
 }
 
-function isGone(error: unknown): boolean {
-  return error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ESRCH");
-}
-
-/**
- * On Linux, what the kernel reports for each process whose command line names `marker` (the shell parent and its `mv`;
- * the `sleep` descendant's does not), with the host's load and pressure. A hosted run (Verify 46498931082, 2026-11-30)
- * timed out with no ready file and empty output, so the shell had not failed a fork; its scheduling state separates CPU
- * starvation (`R`) from an I/O or memory stall (`D` and its `wchan`).
- */
-async function processSnapshot(marker: string): Promise<string> {
-  if (process.platform !== "linux") return "no /proc snapshot off Linux";
-  const lines: string[] = [];
-  for (const entry of await readdir("/proc")) {
-    if (!/^\d+$/u.test(entry)) continue;
-    try {
-      const commandLine = await readFile(`/proc/${entry}/cmdline`, "utf8");
-      if (!commandLine.includes(marker)) continue;
-      const stat = await readFile(`/proc/${entry}/stat`, "utf8");
-      const waiting = await readFile(`/proc/${entry}/wchan`, "utf8").catch(() => "?");
-      lines.push(`pid ${entry}: ${commandLine.replaceAll("\0", " ").trim()} | stat ${stat.trim()} | wchan ${waiting}`);
-    } catch (error) {
-      if (!isGone(error)) throw error;
-    }
+test("waiting for a path that exists at once leaves no failure for its boundary to raise unobserved", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "bpmn-run-command-wait-test-"));
+  try {
+    const readyPath = path.join(directory, "ready");
+    await writeFile(readyPath, "1");
+    const boundary = delay(25);
+    await waitForPathBefore(readyPath, boundary, () => "boundary reached");
+    // An unobserved rejection raised once the boundary settles fails this test, as it failed the witness below.
+    await boundary;
+    await delay(25);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
-  for (const file of ["/proc/loadavg", "/proc/pressure/cpu", "/proc/pressure/io", "/proc/pressure/memory"]) {
-    lines.push(`${file}: ${(await readFile(file, "utf8").catch(() => "unavailable")).trim()}`);
-  }
-  return lines.join("\n");
-}
+});
 
 function isAlive(pid: number): boolean {
   try {
@@ -111,15 +98,6 @@ test(
     let descendant: number | undefined;
     // The command's own output, which names a failed fork when the shell could not start its descendant.
     let timedOut = "";
-    // The kernel's view of the shell, taken while the deadline still lets it finish if it is merely slow.
-    let ready = false;
-    let slow = "snapshot pending";
-    const snapshot = delay(1_500).then(async () => {
-      slow = ready ? "" : await processSnapshot(readyPath);
-    }).catch((error: unknown) => {
-      // A diagnostic only: its own failure must not replace the witness's.
-      slow = `snapshot failed: ${String(error)}`;
-    });
 
     try {
       const rejected = assert.rejects(
@@ -140,15 +118,13 @@ test(
       await waitForPathBefore(
         readyPath,
         rejected,
-        () => `command timed out before establishing its descendant process: ${timedOut}\n${slow}`,
+        () => `command timed out before establishing its descendant process: ${timedOut}`,
       );
-      ready = true;
       descendant = Number(await readFile(readyPath, "utf8"));
       await rejected;
       await waitForExit(descendant);
     } finally {
       killIfAlive(descendant);
-      await snapshot;
       await rm(directory, { recursive: true, force: true });
     }
   },
