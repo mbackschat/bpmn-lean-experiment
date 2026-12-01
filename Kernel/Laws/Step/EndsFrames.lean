@@ -300,9 +300,10 @@ theorem leaveScope_frame (formed : WellFormed program s) {scope : ScopeOccurrenc
 
 /-- Disarming drops reservations only. -/
 theorem disarm_frame (s : State) (host : OccurrenceId) : EndsStep s (s.disarm host) none := by
-  rw [Laws.State.disarm_eq]
-  exact .prune ⟨rfl, rfl⟩ (.refl _) rfl (.of_eq rfl) rfl (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1)
-    fun _ member begun => Laws.State.mem_occurrenceList_filter_val.mpr ⟨member, by simp [begun]⟩
+  have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
+  have stays := fun o member (begun : o.begun = true) => Laws.State.disarm_keeps_begun s host (o := o) member begun
+  rw [Laws.State.disarm_def] at within stays ⊢
+  exact .prune ⟨rfl, rfl⟩ (.refl _) rfl (.of_eq rfl) rfl within stays
 
 theorem setVariable_frame (s : State) (target : ScopeOccurrenceId) (name : String)
     (value : Value) : EndsStep s (s.setVariable target name value) none :=
@@ -496,7 +497,8 @@ private theorem leaveOwned_frame {record : Occurrence} :
     obtain ⟨commutes, frame, rest⟩ := leaveOwned_frame rest (t.leaveScope le first.id)
       (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (Laws.State.leaveScope_indexed t first.id)
         (Laws.State.leaveScope_tokensIn formed.tokensIn first.id)
-        (Laws.State.leaveScope_owners formed.rangeKeyed formed.owners first.id)) ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
+        (Laws.State.leaveScope_owners formed.rangeKeyed formed.owners first.id)
+        (Laws.State.leaveScope_attached formed.rangeKeyed formed.attached first.id)) ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
       restPlaced
     obtain ⟨within, recorded, fewer, rest⟩ := rest
     obtain ⟨stands, instances⟩ := rest
@@ -607,7 +609,9 @@ theorem cancelOccurrence_frame (formed : WellFormed program s) (id : OccurrenceI
       (((s.closeOwnItems occurrence.id).disarm occurrence.id).scopes.filter (·.occurrence == some occurrence.id))
       ((s.closeOwnItems occurrence.id).disarm occurrence.id)
     rw [← Laws.State.withdrawOccurrence_eq formed.owners] at uFormed occurrences kept
-    rw [Laws.State.disarm_eq, Laws.State.closeOwnItems_eq] at occurrences kept
+    have closed := Laws.State.closeOwnItems_wellFormed formed occurrence.id
+    rw [Laws.State.disarm_eq closed.rangeKeyed closed.attached, Laws.State.closeOwnItems_eq _ _ formed.distinct.items]
+      at occurrences kept
     have within : ∀ o ∈ (s.withdrawOccurrence occurrence.id).occurrences, o ∈ s.occurrences := fun o inside => by
       rw [occurrences] at inside
       exact (Laws.State.mem_occurrenceList_filter_val.mp inside).1

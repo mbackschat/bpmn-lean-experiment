@@ -82,6 +82,7 @@ theorem complete_keeps (contract : HookContract hooks inv) (phases : BodyPhases 
   have closedHolds := pipeline.startReserved _ state occurrence sourceType holds member (named ▸ free)
   rw [named] at closedHolds
   obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (state.startReserved occurrence sourceType).1 id
+    (Laws.State.startReserved_openItems state occurrence sourceType ▸ phases.keyed _ _ holds)
   subst made
   have inClosed := closedFrame.begun _ begunMember begunFlag
   obtain ⟨leftHolds, leftFrame, detached⟩ := contract.leave _ _ _ _ closedHolds inClosed leaving

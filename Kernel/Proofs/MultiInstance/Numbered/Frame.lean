@@ -85,8 +85,9 @@ theorem NumberedBy.leaveScope (le : Issue → Issue → Bool) {below : Issue →
 /-- Disarming a host keeps `Numbered`: it drops only reservations. -/
 theorem NumberedBy.disarm {below : Issue → Issue → Prop} {program : Program} {s : State} (host : OccurrenceId) (held : NumberedBy below program s) :
     NumberedBy below program (s.disarm host) := by
-  rw [Laws.State.disarm_eq]
-  exact held.shrink ⟨.refl _, fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1, fun _ inside => .inl inside,
+  have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
+  rw [Laws.State.disarm_def] at within ⊢
+  exact held.shrink ⟨.refl _, within, fun _ inside => .inl inside,
     fun _ _ outside => absurd ‹_› outside, .of_kept (.of_eq rfl rfl rfl rfl), fun _ pending => .inl pending⟩
 
 /-- Dropping an occurrence's record keeps `Numbered`. -/

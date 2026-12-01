@@ -86,10 +86,10 @@ theorem stateFacts : Laws.Step.StateFacts where
     obtain ⟨inside, begun, id, facts⟩ := Laws.State.startReserved_facts sourceType member
     obtain ⟨scope, scopes, element, slots⟩ := facts
     exact ⟨inside, begun, id, scope, Laws.State.scopes_congr scopes, element, by rw [slots]⟩
-  closeOwnItems state id := by
-    obtain ⟨scopes, occurrences, fewer, free⟩ := Laws.State.closeOwnItems_facts state id
+  closeOwnItems state id keyed := by
+    obtain ⟨scopes, occurrences, fewer, free⟩ := Laws.State.closeOwnItems_facts state id keyed
     exact ⟨⟨Laws.State.scopes_congr scopes, fun occurrence member _ => occurrences ▸ member, fewer, fun _ kept => by
-      rwa [Laws.State.closeOwnItems_eq] at kept⟩, free⟩
+      rwa [Laws.State.closeOwnItems_def] at kept⟩, free⟩
   recordEnd state key terminal := ⟨Laws.State.recordEnd_scopes state key terminal, by rw [Laws.State.recordEnd_eq]⟩
   reserve state element scope := by
     have reserves := Laws.State.reserve_reserves state element scope

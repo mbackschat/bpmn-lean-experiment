@@ -721,8 +721,8 @@ theorem callsFormed_alongside (program : Program) : Alongside program (CallsForm
   leaveScope le _ _ formed present _ held := held.left formed (Laws.State.leaveScope_left formed present)
   clearInside le _ _ keep formed present kept held :=
     held.cleared formed (Laws.State.clearInside_cleared formed present keep) kept
-  disarm _ host _ held := held.same (by rw [Laws.State.disarm_eq])
-    (by rw [Laws.State.disarm_eq]; exact fun _ member => (Laws.State.mem_occurrenceList_filter_val.mp member).1) (by rw [Laws.State.disarm_eq])
+  disarm _ host _ held := held.same (by rw [Laws.State.disarm_def])
+    (fun _ member => (Laws.State.disarm_occurrences _ host).subset member) (by rw [Laws.State.disarm_def])
   setVariable s target name value _ held :=
     have same := Laws.State.setVariable_same s target name value
     held.same same.scopeMap (fun _ member => same.occurrences ▸ member) same.instanceId
@@ -783,7 +783,7 @@ theorem formed_reset {s : State} (holds : Formed program s) (committed : Laws.St
 theorem callsFormed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.PipelinePhases Formed where
   startReserved _ s occurrence sourceType holds member unnamed :=
     ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, by
-      rw [Laws.State.closeOwnItems_eq]
+      rw [Laws.State.closeOwnItems_def]
       exact (holds.2.startReserved member sourceType).same rfl (fun _ inside => inside) rfl⟩
   removeOccurrence program le _ occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free

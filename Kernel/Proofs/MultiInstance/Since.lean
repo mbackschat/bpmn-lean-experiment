@@ -225,7 +225,7 @@ theorem unstarted_alongside (b : State) (program : Program) : Alongside program 
   clearInside le _ _ keep formed present inside kept :=
     kept.move (.ofEnds (Laws.Step.clearInside_frame formed present inside)
       (Laws.State.clearInside_cleared formed present keep).started)
-  disarm s host _ kept := kept.move (.ofEnds (Laws.Step.disarm_frame s host) (by rw [Laws.State.disarm_eq]))
+  disarm s host _ kept := kept.move (.ofEnds (Laws.Step.disarm_frame s host) (by rw [Laws.State.disarm_def]))
   setVariable s target name value _ kept :=
     kept.move (.ofEnds (Laws.Step.setVariable_frame s target name value)
       (congrArg (·.started) (Laws.State.setVariable_same s target name value).draft))
@@ -281,7 +281,7 @@ theorem snapshots_frameAlongside (b : State) (program : Program) : StoresAlongsi
   clearInside le _ _ keep formed present _ kept :=
     kept.shrink (Laws.State.clearInside_cleared formed present keep).slots.bodies
   disarm s host _ kept := by
-    rw [Laws.State.disarm_eq]
+    rw [Laws.State.disarm_def]
     exact kept.same rfl
   setVariable s target name value _ kept :=
     kept.shrink fun _ inside => (Laws.State.setVariable_same s target name value).slots ▸ inside
@@ -415,7 +415,7 @@ theorem since_pipelinePhases (b : State) (pipeline : Laws.Step.PipelinePhases We
     Laws.Step.PipelinePhases (Since b) where
   startReserved program s occurrence sourceType holds member unnamed := by
     refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     suffices started : Unstarted b (s.startReserved occurrence sourceType).1 ∧
         Snapshots b (s.startReserved occurrence sourceType).1 from
       ⟨started.1.move (.same rfl rfl rfl (.refl _) rfl), started.2.same rfl⟩

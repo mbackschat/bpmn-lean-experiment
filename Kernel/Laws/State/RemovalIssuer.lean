@@ -62,13 +62,13 @@ theorem removeOccurrence_issuerKept (s : State) (id : OccurrenceId) : IssuerKept
   exact ⟨rfl, rfl⟩
 
 theorem disarm_issuerKept (s : State) (host : OccurrenceId) : IssuerKept s (s.disarm host) := by
-  rw [disarm_eq]
+  rw [disarm_def]
   exact ⟨rfl, rfl⟩
 
 theorem withdrawOccurrence_issuerKept (s : State) (id : OccurrenceId) : IssuerKept s (s.withdrawOccurrence id) := by
   rw [withdrawOccurrence_def]
   have disarmed : IssuerKept s ((s.closeOwnItems id).disarm id) := by
-    have closed : IssuerKept s (s.closeOwnItems id) := by rw [closeOwnItems_eq]; exact ⟨rfl, rfl⟩
+    have closed : IssuerKept s (s.closeOwnItems id) := by rw [closeOwnItems_def]; exact ⟨rfl, rfl⟩
     exact closed.trans (disarm_issuerKept _ id)
   generalize (s.closeOwnItems id).disarm id = t at disarmed ⊢
   generalize s.ownedBy id = entries
@@ -159,7 +159,7 @@ theorem removeOccurrence_countersFrom {start s : State} (counted : CountersFrom 
 /-- `State.disarm` drops the item counters of the reservations it removes: it prunes counters only. -/
 theorem disarm_countersFrom {start s : State} (counted : CountersFrom start s) (host : OccurrenceId) :
     CountersFrom start (s.disarm host) := by
-  rw [disarm_eq]
+  rw [disarm_def, Range.foldl_erase_eq_filter, Range.foldl_erase_eq_filter]
   exact counted.lower (fun _ => Nat.le_refl _) (fun _ => Nat.le_refl _) fun _ => getD_filter_le _ _ _
 
 /-- Withdrawing an occurrence's items moves no counter but the reservations' its disarming drops. -/
@@ -167,7 +167,7 @@ theorem withdrawOccurrence_countersFrom {start s : State} (counted : CountersFro
     CountersFrom start (s.withdrawOccurrence id) := by
   rw [withdrawOccurrence_def]
   have disarmed := disarm_countersFrom (s := s.closeOwnItems id)
-    (counted.same (by rw [closeOwnItems_eq]) (by rw [closeOwnItems_eq]) (by rw [closeOwnItems_eq]) (by rw [closeOwnItems_eq]) (by rw [closeOwnItems_eq])) id
+    (counted.same (by rw [closeOwnItems_def]) (by rw [closeOwnItems_def]) (by rw [closeOwnItems_def]) (by rw [closeOwnItems_def]) (by rw [closeOwnItems_def])) id
   generalize (s.closeOwnItems id).disarm id = t at disarmed ⊢
   generalize s.ownedBy id = entries
   induction entries generalizing t with

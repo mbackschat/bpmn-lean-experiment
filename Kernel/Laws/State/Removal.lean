@@ -9,7 +9,8 @@ import all Kernel.State.Removal
 
 The lemmas about `Kernel.State.Removal`'s operations, the one module that sees their bodies: what clearing, leaving,
 withdrawing and cancelling do to the fields the invariant reads (`clearInside_cleared`, `clearInside_ends`), their
-equations (`clearInside_eq`, `leaveScope_eq`, `removeOccurrence_eq`, `withdrawOccurrence_eq`), and the cancelled
+equations (`closeOwnItems_def`, `disarm_def`, `clearInside_eq`, `leaveScope_eq`, `removeOccurrence_eq`,
+`withdrawOccurrence_eq`), and the cancelled
 facts they journal (`removal_cancels_with_ends`). `Kernel.State`'s own operations are read through
 `Kernel.Laws.State`'s equations; what the removals keep of the issuer and the counters is
 `Kernel.Laws.State.RemovalIssuer`'s, and what their key-range reads read, `Kernel.Laws.State.Subtree`'s. Nothing
@@ -26,25 +27,32 @@ variable {program : Program}
 
 open Kernel
 
-/-- `State.disarm` closes the items attached to `host` and drops the reservations they hold. -/
-theorem disarm_eq (s : State) (host : OccurrenceId) : s.disarm host = { s with
-    openItems := s.openItems.filter fun _ item => item.attachedTo != some host
-    occurrenceMap := s.occurrenceMap.filter fun _ occurrence =>
-      occurrence.begun || !((itemList s.openItems).filter (·.attachedTo == some host)).any (·.id.occurrence == occurrence.id)
-    itemOrdinals := s.itemOrdinals.filter fun id _ => !s.occurrences.any fun occurrence =>
-      occurrence.id == id && !occurrence.begun && ((itemList s.openItems).filter (·.attachedTo == some host)).any (·.id.occurrence == occurrence.id)
-    busyCount := busyUnmark s.busyCount (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy)
-    idled := idleReport s.idled s.issuing
-      (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy) } := by
-  simp only [State.disarm, State.mk.injEq, and_true, true_and]
-  congr 1
-  funext id _
-  simp only [List.contains_map, List.any_filter]
-  congr 2
-  funext occurrence
-  cases occurrence.begun <;> simp only [Bool.not_true, Bool.not_false, Bool.false_and, Bool.true_and, Bool.and_false,
-    Bool.and_true]
-  rw [BEq.comm, Bool.and_comm]
+/-- `State.disarm` as it reads the host's items off the attachment index and cuts them, and the reservations they hold,
+by key, whatever the state; `disarm_eq` reads it as the filters it replaces. -/
+theorem disarm_def (s : State) (host : OccurrenceId) : s.disarm host = { s with
+    openItems := (s.attachedItems host).foldl (fun cut item => cut.erase item.id) s.openItems
+    attached := (s.attachedItems host).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached
+    occurrenceMap := ((s.attachedItems host).filterMap fun item =>
+      ((s.occurrenceMap[item.id.occurrence]?).filter (!·.begun)).map fun _ => item.id.occurrence).foldl (·.erase ·)
+        s.occurrenceMap
+    itemOrdinals := ((s.attachedItems host).filterMap fun item =>
+      ((s.occurrenceMap[item.id.occurrence]?).filter (!·.begun)).map fun _ => item.id.occurrence).foldl (·.erase ·)
+        s.itemOrdinals
+    busyCount := busyUnmark s.busyCount ((s.attachedItems host).flatMap OpenItem.busy)
+    idled := idleReport s.idled s.issuing ((s.attachedItems host).flatMap OpenItem.busy) } := by
+  simp only [State.disarm]
+
+/-- `State.closeOwnItems` as it reads and cuts the items of the occurrence: one key range (DC21), whatever the state;
+`closeOwnItems_eq` reads it as the filter it replaces. -/
+theorem closeOwnItems_def (state : State) (id : OccurrenceId) : state.closeOwnItems id = { state with
+      openItems := eraseRange state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)
+      attached := (rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)).foldl
+        (fun index item => itemsDrop index item.id item.attachedTo) state.attached
+      busyCount := busyUnmark state.busyCount
+        ((rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)).flatMap OpenItem.busy)
+      idled := idleReport state.idled state.issuing
+        ((rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)).flatMap OpenItem.busy) } := by
+  simp only [State.closeOwnItems]
 
 /-! ### Cancellation facts -/
 
@@ -87,7 +95,7 @@ private theorem withdrawOccurrence_draft (state : State) (id : OccurrenceId) :
     induction scopes with
     | nil => intro current same; exact same
     | cons scope rest ih => intro current same; exact ih _ (by simpa [State.withdrawInside] using same)
-  exact fold _ _ (by simp [closeOwnItems_eq, disarm_eq])
+  exact fold _ _ (by simp [closeOwnItems_def, disarm_def])
 
 /-- Clearing a scope occurrence and cancelling an occurrence journal their cancelled facts with their end facts
 (`CancelsWithEnds`): `State.Removal`'s one cancelled-fact writer pairs every cancelled fact with its end, so P3's notice
@@ -152,6 +160,7 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
       queuedTokens := (tokensTake s.tokensIn (s.subtree le scope)).2.1.foldl (·.erase ·) s.queuedTokens
       tokensIn := (tokensTake s.tokensIn (s.subtree le scope)).1
       openItems := s.openItems.filter fun key _ => !(s.clearedItems le scope keep).any (·.id == key)
+      attached := (s.clearedItems le scope keep).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached
       itemOrdinals := s.itemOrdinals.filter fun id _ => !(s.clearedOccurrences le scope keep).any (·.id == id)
       occurrenceMap := s.occurrenceMap.filter fun key _ => !(s.clearedOccurrences le scope keep).any (·.id == key)
       scopeMap := s.scopeMap.filter fun key _ => !State.below scope.segments key.segments
@@ -201,6 +210,9 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
       queuedTokens := (tokensTake s.tokensIn (s.subtree le scope)).2.1.foldl (·.erase ·) s.queuedTokens
       tokensIn := (tokensTake s.tokensIn (s.subtree le scope)).1
       openItems := s.openItems.filter fun _ item => !(s.subtree le scope).contains item.scope || keep.contains item.id.occurrence
+      attached := ((itemList s.openItems).filter fun item =>
+        (s.subtree le scope).contains item.scope && !keep.contains item.id.occurrence).foldl
+          (fun index item => itemsDrop index item.id item.attachedTo) s.attached
       itemOrdinals := s.itemOrdinals.filter fun id _ => !((s.subtree le scope).reverse.flatMap fun current =>
         (s.occurrences.filter fun occurrence => occurrence.scope == current && !keep.contains occurrence.id).mergeSort
           fun a b => le a.position b.position).any (·.id == id)
@@ -825,32 +837,23 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
 theorem withdrawInside_eq (s : State) (scope : ScopeOccurrenceId) :
     s.withdrawInside scope = { s with
       openItems := s.openItems.filter fun key _ => !(s.itemsInside scope).any (·.id == key)
+      attached := (s.itemsInside scope).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached
       busyCount := busyUnmark s.busyCount ((s.itemsInside scope).flatMap OpenItem.busy)
       idled := idleReport s.idled s.issuing ((s.itemsInside scope).flatMap OpenItem.busy) } := by
   simp only [State.withdrawInside, Range.foldl_erase_map_eq_filter]
-
-/-- `State.withdrawInside` closes the open items inside the scope occurrence, read as the filters they replace. -/
-theorem withdrawInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccurrenceId) :
-    s.withdrawInside scope = { s with
-      openItems := s.openItems.filter fun _ item => !(s.inside scope).contains item.scope
-      busyCount := busyUnmark s.busyCount
-        ((itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).flatMap OpenItem.busy)
-      idled := idleReport s.idled s.issuing
-        ((itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).flatMap OpenItem.busy) } := by
-  rw [withdrawInside_eq, itemsInside_eq ready, openItems_cut_eq ready.items]
 
 /-- `State.withdrawOccurrence` withdraws inside the scope occurrences the owner index lists for the occurrence, whatever
 the state. -/
 theorem withdrawOccurrence_def (s : State) (id : OccurrenceId) :
     s.withdrawOccurrence id = (s.ownedBy id).foldl (fun t entry => t.withdrawInside entry.id) ((s.closeOwnItems id).disarm id) := by
-  simp only [State.withdrawOccurrence, disarm_eq, closeOwnItems_eq, State.ownedBy]
+  simp only [State.withdrawOccurrence, disarm_def, closeOwnItems_def, State.ownedBy]
 
 /-- `State.withdrawOccurrence` withdraws inside the scope occurrences the occurrence owns, wherever the owner index
 indexes them (`ownedBy_eq`). -/
 theorem withdrawOccurrence_eq {s : State} (indexed : OwnersIndexed s) (id : OccurrenceId) :
     s.withdrawOccurrence id = (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)).foldl
       (fun t entry => t.withdrawInside entry.id) ((s.closeOwnItems id).disarm id) := by
-  rw [withdrawOccurrence_def, ownedBy_eq indexed, disarm_eq, closeOwnItems_eq]
+  rw [withdrawOccurrence_def, ownedBy_eq indexed, disarm_def, closeOwnItems_def]
 
 /-- `State.cancelOccurrence` of a standing occurrence withdraws its items, removes it and journals its end. -/
 theorem cancelOccurrence_some {s : State} {id : OccurrenceId} {occurrence : Occurrence} (found : s.occurrence? id = some occurrence) :
@@ -864,10 +867,5 @@ theorem cancelOccurrence_ended {s : State} {id : OccurrenceId} {occurrence : Occ
     (s.cancelOccurrence le id).draft.ended = ((s.withdrawOccurrence id).removeOccurrence le id).draft.ended ++
       ([occurrence].filter (·.begun)).map fun o => (key ((s.withdrawOccurrence id).removeOccurrence le id) o, .cancelled) := by
   simp [State.cancelOccurrence, found, State.recordCancelled, keyOf_eq]
-
-/-- Disarming keeps a sublist of the occurrences: it drops only reservations hanging on the host. -/
-theorem disarm_occurrences (s : State) (host : OccurrenceId) : (s.disarm host).occurrences.Sublist s.occurrences := by
-  rw [disarm_eq, occurrences_eq]
-  exact occurrenceList_filter_val_sublist _ _
 
 end Kernel.Laws.State

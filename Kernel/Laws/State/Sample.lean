@@ -113,6 +113,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   holders := fun _ _ => by simp [sample]
   tokensIn := fun _ _ => by simp [sample]
   owners := ownersOf_indexed sampleScopes
+  attached := itemsOf_indexed (·.attachedTo) (ofItems [innerItem kind, outerItem kind])
   busy := fun x => by
     -- The root is kept busy by `Outer`'s item, `Sub`, `Outer` and its child `Sub#0`; `Sub#0` by `Inner` and its item.
     have items : (itemList (sample kind).openItems).Perm [innerItem kind, outerItem kind] := by

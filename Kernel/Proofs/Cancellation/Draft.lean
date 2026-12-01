@@ -27,7 +27,7 @@ private theorem closeItem_journal (s : State) (id : ItemKey) : journalOf (s.clos
   rw [Laws.State.closeItem_eq]
 
 private theorem disarm_journal (s : State) (host : OccurrenceId) : journalOf (s.disarm host) = journalOf s := by
-  rw [Laws.State.disarm_eq]
+  rw [Laws.State.disarm_def]
 
 private theorem withdrawInside_journal (s : State) (scope : ScopeOccurrenceId) : journalOf (s.withdrawInside scope) = journalOf s := by
   rw [Laws.State.withdrawInside_eq]
@@ -35,8 +35,8 @@ private theorem withdrawInside_journal (s : State) (scope : ScopeOccurrenceId) :
 private theorem withdrawOccurrence_journal (s : State) (id : OccurrenceId) : journalOf (s.withdrawOccurrence id) = journalOf s := by
   have kept := Laws.State.withdrawAll_kept (s.ownedBy id) ((s.closeOwnItems id).disarm id)
   rw [Laws.State.withdrawOccurrence_def]
-  exact Prod.ext (kept.draft.trans (by rw [Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]))
-    (kept.transitions.trans (by rw [Laws.State.disarm_eq, Laws.State.closeOwnItems_eq]))
+  exact Prod.ext (kept.draft.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
+    (kept.transitions.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
 
 /-- Opening a subscription keeps the draft: its reservation journals nothing (`Laws.State.Reserves`). -/
 private theorem openSubscription_journal (s : State) (kind : OpenKind)

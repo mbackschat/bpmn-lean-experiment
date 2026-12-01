@@ -373,15 +373,6 @@ private theorem reopened_occurrences {program : Program} {s : State} (formed : W
     exact Laws.State.OccurrenceGrows.of_same (s := s) (t := s.closeItem item.id) (by rw [Laws.State.closeItem_eq])
       (by rw [Laws.State.closeItem_eq]) (by rw [Laws.State.closeItem_eq]) (.of_eq (by rw [Laws.State.closeItem_eq])) _ below
 
-/-- Withdrawing an occurrence's items keeps the scope occurrences and the slots, and drops occurrences only. -/
-private theorem withdrawOccurrence_kept (s : State) (id : OccurrenceId) :
-    (∀ o ∈ (s.withdrawOccurrence id).occurrences, o ∈ s.occurrences) ∧ (s.withdrawOccurrence id).scopes = s.scopes ∧
-      (s.withdrawOccurrence id).slots = s.slots := by
-  have kept := Laws.State.withdrawAll_kept (s.ownedBy id) ((s.closeOwnItems id).disarm id)
-  rw [Laws.State.withdrawOccurrence_def, kept.occurrences, kept.scopes, kept.slots, Laws.State.disarm_eq,
-    Laws.State.closeOwnItems_eq]
-  exact ⟨fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1, rfl, rfl⟩
-
 /-- Closing an item keeps every occurrence. -/
 private theorem closed_occurrences {s : State} {id : ItemKey} :
     ∀ occurrence ∈ s.occurrences, occurrence ∈ (s.closeItem id).occurrences :=
@@ -435,14 +426,15 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.gatewayComplete s item gateway leave writes holds.1 member attached named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member
         (fun _ inside _ => by
-          rw [Laws.State.signal_eq, Laws.State.disarm_eq, Laws.State.closeItem_eq] at inside
-          exact (Laws.State.mem_occurrenceList_filter_val.mp inside).1)
-        (by rw [Laws.State.signal_eq, Laws.State.disarm_eq, Laws.State.closeItem_eq])
-        (by rw [Laws.State.signal_eq, Laws.State.disarm_eq, Laws.State.closeItem_eq]) named)
+          rw [Laws.State.signal_eq] at inside
+          have was := (Laws.State.disarm_occurrences _ gateway).subset inside
+          rwa [Laws.State.closeItem_eq] at was)
+        (by rw [Laws.State.signal_eq, Laws.State.disarm_def, Laws.State.closeItem_eq])
+        (by rw [Laws.State.signal_eq, Laws.State.disarm_def, Laws.State.closeItem_eq]) named)
       (side.signal (side.disarm _ gateway (Laws.State.closeItem_fired holds.1 member).1
         (side.closeItem holds.2 item.id)) _)⟩
   interruptComplete s item host leave writes holds member named :=
-    have kept := withdrawOccurrence_kept (s.closeItem item.id) host
+    have kept := Laws.State.withdrawOccurrence_kept (s.closeItem item.id) host
     ⟨ops.interruptComplete s item host leave writes holds.1 member named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member
         (fun _ inside _ => by
@@ -517,6 +509,7 @@ theorem featureOps_frame {rel : Program → State → Prop} (ops : Proofs.Step.F
     Proofs.Step.FeatureOps fun program s => WellFormed program s ∧ rel program s where
   operations := operations_alongside side ops.operations
   issuer program s holds := ops.issuer program s holds.1
+  indexed program s holds := ops.indexed program s holds.1
   work _ := workOps_alongside (side _) (occurs _) (ops.work _)
   flow _ := flowOps_alongside (side _) (ops.flow _)
   join _ := joinOps_alongside (side _) (ops.join _)

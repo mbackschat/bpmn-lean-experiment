@@ -146,6 +146,19 @@ theorem slot_interval (parent : ScopeOccurrenceId) (element : ElementId) :
   rw [pc] at hbc
   exact .inr (by simp [← eq_of_le_le hab hbc])
 
+/-- The item keys of one occurrence form one interval with any key of it, in either orientation: an item key leads with
+its occurrence's (`State.closeOwnItems`). -/
+theorem own_interval (id : OccurrenceId) (role : ItemRole) (ordinal : Issue) :
+    Range.Interval (⟨id, role, ordinal⟩ : ItemKey) (·.occurrence == id) := by
+  intro a b c ha hc hab hbc
+  have pa : a.occurrence = id := by rcases ha with rfl | named <;> simp_all
+  have pc : c.occurrence = id := by rcases hc with rfl | named <;> simp_all
+  have hab : compare a.occurrence b.occurrence ≠ .gt := then_ne_gt hab
+  have hbc : compare b.occurrence c.occurrence ≠ .gt := then_ne_gt hbc
+  rw [pa] at hab
+  rw [pc] at hbc
+  exact .inr (by simp [← eq_of_le_le hab hbc])
+
 /-! ## The scope occurrences a clearing removes -/
 
 /-- The scope occurrences strictly below `P` form one interval with `P`, in either orientation. -/

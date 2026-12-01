@@ -80,7 +80,7 @@ structure RaiseRegistered (hooks : Hooks) (propagation : Feature.Propagation.Pro
 theorem raiseFacts : Laws.Propagation.RaiseFacts where
   signal state signal := by rw [Laws.State.signal_eq]; exact Laws.State.allSignals_append _ _
   cleared state le scope := Laws.State.allSignals_clearInside state scope _
-  disarmed state host := by rw [Laws.State.disarm_eq]; rfl
+  disarmed state host := by rw [Laws.State.disarm_def]; rfl
   cancel := Laws.State.isCancel_cancel
 
 /-- A signal other than a compensation handler's failure. -/
@@ -172,7 +172,7 @@ theorem cancelCompensatesFirst_of {hooks : Hooks} {propagation : Feature.Propaga
     have frame : Laws.State.allQueuedTokens terminating = Laws.State.allQueuedTokens passed ∧ Laws.State.allSignals terminating = Laws.State.allSignals passed := by
       rcases terminated with same | ⟨_, _, disarmed⟩
       · exact same ▸ ⟨rfl, rfl⟩
-      · rw [disarmed, Laws.State.disarm_eq]
+      · rw [disarmed, Laws.State.disarm_def]
         exact ⟨rfl, rfl⟩
     refine ⟨fun token member => ?_, rolledBack, occurrence.occurrence, boundary.id, parent, .flows boundary.outgoing, ?_,
       cancelBoundary_of registered queries catchers caught⟩

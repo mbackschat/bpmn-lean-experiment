@@ -132,7 +132,7 @@ theorem keyed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
         · exact holds.2 occurrence member
       · rw [Laws.State.startReserved_begun s sourceType begun]
         exact holds.2
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     exact started
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free

@@ -28,18 +28,35 @@ private def recordCancelled (state : State) (occurrences : List Occurrence) : St
   { state with draft := { state.draft with
       ended := state.draft.ended ++ ended, cancelled := state.draft.cancelled ++ begun } }
 
-/-- Remove the items attached to the occurrence `host`, with the reservations they hold. The dropped reservations are
-listed once, since a scan of the occurrences for every ordinal counter, run at every completion, made a closure that
-leaves a wait at every pass take 49 s (`closure-work-bound.test.ts` through `kernelRun --batch`, measured 2026-11-17). -/
-def disarm (state : State) (host : OccurrenceId) : State :=
-  let attached := (itemList state.openItems).filter (·.attachedTo == some host)
-  let dropped := (state.occurrences.filter fun occurrence =>
-    !occurrence.begun && attached.any (·.id.occurrence == occurrence.id)).map (·.id)
+/-- The open items attached to the occurrence `host`, in key order, read off the attachment index (DC21) without a pass
+over the open items: the filter of the open items by host wherever the index indexes them (`Laws.State.attachedItems_eq`). -/
+@[expose] def attachedItems (state : State) (host : OccurrenceId) : List OpenItem :=
+  itemsIn state.attached state.openItems (·.attachedTo) host
+
+/-- Remove the items waiting for the occurrence `id`: one key range, since an item key leads with its occurrence's
+(`Ord ItemKey`), anchored at the occurrence alone, as the order inside it is oriented (`orientCmp`), and cut by key
+(DC21). -/
+def closeOwnItems (state : State) (id : OccurrenceId) : State :=
+  let own := rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)
   { state with
-      openItems := state.openItems.filter fun _ item => item.attachedTo != some host
-      occurrenceMap := state.occurrenceMap.filter fun _ occurrence =>
-        occurrence.begun || !attached.any (·.id.occurrence == occurrence.id)
-      itemOrdinals := state.itemOrdinals.filter fun id _ => !dropped.contains id
+      openItems := eraseRange state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)
+      attached := own.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached
+      busyCount := busyUnmark state.busyCount (own.flatMap OpenItem.busy)
+      idled := idleReport state.idled state.issuing (own.flatMap OpenItem.busy) }
+
+/-- Remove the items attached to the occurrence `host`, with the reservations they hold: the items are read off the
+attachment index (`State.attachedItems`, DC21) and the reservations looked up by their keys, each cut by key, never by a
+pass over the open items or the occurrences, which made a closure that leaves a wait at every pass take 49 s
+(`closure-work-bound.test.ts` through `kernelRun --batch`, measured 2026-11-17). -/
+def disarm (state : State) (host : OccurrenceId) : State :=
+  let attached := state.attachedItems host
+  let dropped := attached.filterMap fun item =>
+    ((state.occurrenceMap[item.id.occurrence]?).filter (!·.begun)).map fun _ => item.id.occurrence
+  { state with
+      openItems := attached.foldl (fun cut item => cut.erase item.id) state.openItems
+      attached := attached.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached
+      occurrenceMap := dropped.foldl (·.erase ·) state.occurrenceMap
+      itemOrdinals := dropped.foldl (·.erase ·) state.itemOrdinals
       busyCount := busyUnmark state.busyCount (attached.flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing (attached.flatMap OpenItem.busy) }
 
@@ -69,6 +86,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       queuedTokens := taken.2.1.foldl (·.erase ·) journalled.queuedTokens
       tokensIn := taken.1
       openItems := items.foldl (fun cut item => cut.erase item.id) journalled.openItems
+      attached := items.foldl (fun index item => itemsDrop index item.id item.attachedTo) journalled.attached
       itemOrdinals := removed.foldl (fun ordinals occurrence => ordinals.erase occurrence.id) journalled.itemOrdinals
       occurrenceMap := removed.foldl (fun occurrences occurrence => occurrences.erase occurrence.id) journalled.occurrenceMap
       scopeMap := eraseRange journalled.scopeMap scope fun key => below scope.segments key.segments
@@ -123,6 +141,7 @@ def withdrawInside (state : State) (scope : ScopeOccurrenceId) : State :=
   let items := state.itemsInside scope
   { state with
       openItems := items.foldl (fun cut item => cut.erase item.id) state.openItems
+      attached := items.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached
       busyCount := busyUnmark state.busyCount (items.flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing (items.flatMap OpenItem.busy) }
 

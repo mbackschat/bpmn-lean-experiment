@@ -96,7 +96,7 @@ import {
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
 export {
-  cancelOccurrence, clearInside, disarm, idleWithout, leaveScope, removeOccurrence, withdrawInside, withdrawOccurrence,
+  cancelOccurrence, clearInside, closeOwnItems, disarm, idleWithout, leaveScope, removeOccurrence, withdrawInside, withdrawOccurrence,
 } from "./state/removal.js";
 import { putHeld } from "./state/summarized.js";
 // The closure's token take, re-exported to `step.ts`, and the token index's busy read, to the features, as Lean's

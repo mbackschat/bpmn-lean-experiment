@@ -9,13 +9,13 @@ import {
   type HeldMap, insertHeld, insertRun, type MultiInstanceRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
-  busyEntries, busyMark, compareScopeOccurrenceId, parkedList, parkedMapOf, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
+  busyEntries, busyMark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, parkedMapOf, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
   type RunMap, runList, orderedMapValues,
   scopeList,
   insertItem, itemList, type OpenItems,
 } from "../state.js";
 import { assertNever } from "../il/types.js";
-import { ownersOf } from "./busy.js";
+import { itemsOf, ownersOf } from "./busy.js";
 
 /** An issue renaming that fixes every committed issue. */
 export type Rename = (issue: Issue) => Issue;
@@ -141,13 +141,14 @@ export function recountBusy(state: State): State {
 
 /**
  * Every derived index of `state` rebuilt from the content it summarizes, as `renameState` rebuilds them: the busy index
- * recounted (`recountBusy`), the owner index built afresh (`ownersOf`) and the running-context index built afresh
- * (`holdersOf`). What the host restores a decoded state to, since the wire carries no derived index.
+ * recounted (`recountBusy`), the owner and attachment indexes built afresh (`ownersOf`, `itemsOf`) and the
+ * running-context index built afresh (`holdersOf`). What the host restores a decoded state to, since the wire carries no
+ * derived index.
  */
 export function restoreIndexes(state: State): State {
   const compensation = state.slots.compensation;
   return recountBusy({
-    ...state, owners: ownersOf(state.scopes),
+    ...state, owners: ownersOf(state.scopes), attached: itemsOf((item) => item.attachedTo, state.openItems, compareOccurrenceId),
     slots: { ...state.slots, compensation: { ...compensation, holders: holdersOf(compensation.runs) } },
   });
 }
@@ -164,8 +165,8 @@ export function renameState(
 ): State {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
-  // The busy and owner indexes are keyed by scope occurrences, every one of which `rename` may rename: recounted and
-  // rebuilt, in one pass over the renamed state, as the renaming itself walks every entry.
+  // The busy, owner and attachment indexes are keyed by identities `rename` may rename: recounted and rebuilt, in one
+  // pass over the renamed state, as the renaming itself walks every entry.
   const renamed = recountBusy({
     ...state,
     // Renamed scope occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
@@ -191,5 +192,7 @@ export function renameState(
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
     failure: state.failure === null ? null : renameFailure(rename, state.failure),
   });
-  return { ...renamed, owners: ownersOf(renamed.scopes) };
+  return {
+    ...renamed, owners: ownersOf(renamed.scopes), attached: itemsOf((item) => item.attachedTo, renamed.openItems, compareOccurrenceId),
+  };
 }

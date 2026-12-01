@@ -117,9 +117,10 @@ def renameState (position : Issue → Issue) (continuation : Continuation → Co
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
     failure := state.failure.map (renameFailure r) }
-  -- The busy and owner indexes are keyed by scope occurrences, every one of which `r` may rename: recounted and
-  -- rebuilt, in one pass over the renamed state, as the renaming itself walks every entry.
-  { renamed with busyCount := busyMark ∅ renamed.busyScopes, owners := ownersOf renamed.scopeMap }
+  -- The busy, owner and attachment indexes are keyed by identities `r` may rename: recounted and rebuilt, in one pass
+  -- over the renamed state, as the renaming itself walks every entry.
+  { renamed with busyCount := busyMark ∅ renamed.busyScopes, owners := ownersOf renamed.scopeMap
+                 attached := itemsOf (·.attachedTo) renamed.openItems }
 
 end Rename
 

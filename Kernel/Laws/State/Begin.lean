@@ -134,17 +134,21 @@ theorem StartsReserved.closeOwnItems {before after : State} {occurrence : Occurr
     (starts_ : StartsReserved before after occurrence sourceType) (id : OccurrenceId) :
     StartsReserved (before.closeOwnItems id) (after.closeOwnItems id) occurrence sourceType := by
   have instances : ∀ x, (after.closeOwnItems id).instanceOf x = (before.closeOwnItems id).instanceOf x := fun x => by
-    rw [instanceOf_congr (closeOwnItems_facts after id).1 (by rw [closeOwnItems_eq]),
-      instanceOf_congr (closeOwnItems_facts before id).1 (by rw [closeOwnItems_eq]), starts_.instances x]
+    rw [instanceOf_congr (by rw [closeOwnItems_def] : (after.closeOwnItems id).scopeMap = after.scopeMap)
+        (by rw [closeOwnItems_def]),
+      instanceOf_congr (by rw [closeOwnItems_def] : (before.closeOwnItems id).scopeMap = before.scopeMap)
+        (by rw [closeOwnItems_def]), starts_.instances x]
   have keyed : key (after.closeOwnItems id) occurrence = key after occurrence :=
-    key_congr (instanceOf_congr (closeOwnItems_facts after id).1 (by rw [closeOwnItems_eq]) _)
+    key_congr (instanceOf_congr (by rw [closeOwnItems_def] : (after.closeOwnItems id).scopeMap = after.scopeMap)
+      (by rw [closeOwnItems_def]) _)
   have started : (after.closeOwnItems id).draft.started = (before.closeOwnItems id).draft.started ++
       [{ occurrence := key (after.closeOwnItems id) occurrence, owner := occurrence.scope, sourceType }] := by
-    rw [keyed, closeOwnItems_eq, closeOwnItems_eq]; exact starts_.started
-  rw [closeOwnItems_eq, closeOwnItems_eq] at instances started ⊢
+    rw [keyed, closeOwnItems_def, closeOwnItems_def]; exact starts_.started
+  rw [closeOwnItems_def, closeOwnItems_def] at instances started ⊢
   exact { starts_ with
     instances, started, itemMap := ⟨(by rw [starts_.itemMap.1]), starts_.itemMap.2⟩
-    queues := ⟨starts_.queues.signals, starts_.queues.tokens, starts_.queues.queuedSignals, starts_.queues.queuedTokens⟩ }
+    queues := ⟨starts_.queues.signals, starts_.queues.tokens, starts_.queues.queuedSignals, starts_.queues.queuedTokens⟩
+    attachedIndex := by rw [starts_.itemMap.1, starts_.attachedIndex] }
 
 /-- Starting an occurrence that no queued begin names, then closing the items that wait for it, as the completion
 pipeline does: the closing leaves no item on what began, so the start begins nothing an item holds. -/
@@ -153,12 +157,13 @@ theorem startReserved_closeOwnItems_wellFormed {state : State} (formed : WellFor
     (unnamed : ∀ request, Queued state request → occurrence.id ∉ names request) :
     WellFormed program ((state.startReserved occurrence sourceType).1.closeOwnItems occurrence.id) := by
   have closed := closeOwnItems_wellFormed formed occurrence.id
-  obtain ⟨_, occurrences, _, waitless⟩ := closeOwnItems_facts state occurrence.id
+  obtain ⟨_, occurrences, _, waitless⟩ := closeOwnItems_facts state occurrence.id formed.distinct.items
   cases begun : occurrence.begun
   · refine ((startReserved_starts state sourceType begun).closeOwnItems occurrence.id).wellFormed closed
       (occurrences ▸ member) begun (fun request queued => unnamed request ?_) waitless
-      (closeOwnItems_busy (startReserved_busy formed.busy formed.distinct.occurrencesKeyed occurrence sourceType) _)
-    rw [closeOwnItems_eq] at queued
+      (closeOwnItems_busy (startReserved_busy formed.busy formed.distinct.occurrencesKeyed occurrence sourceType)
+        (by rw [(startReserved_starts state sourceType begun).itemMap.1]; exact formed.distinct.items) _)
+    rw [closeOwnItems_def] at queued
     exact queued
   · rw [startReserved_begun state sourceType begun]
     exact closed
@@ -267,6 +272,7 @@ theorem clearInside_wellFormed {s : State} (formed : WellFormed program s) {scop
   (clearInside_cleared formed present keep).wellFormed formed present kept attached (clearInside_busy formed.busy formed.tokensIn formed.rangeKeyed scope keep)
     (clearInside_indexed s scope keep) (clearInside_tokensIn formed.tokensIn scope keep)
     (clearInside_owners formed.rangeKeyed formed.owners scope keep)
+    (clearInside_attached formed.rangeKeyed formed.attached scope keep)
 
 /-- Clearing everything inside a present scope occurrence keeps a state well-formed: what hangs on an occurrence lies in
 its scope occurrence, so nothing left outside hangs on one removed. -/

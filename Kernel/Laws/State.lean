@@ -318,24 +318,26 @@ theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId
 
 theorem putItem_eq (state : State) (item : OpenItem) : state.putItem item = { state with
       openItems := state.openItems.insert item.id item
+      attached := itemsPut (itemsDrop state.attached item.id ((state.openItems[item.id]?).bind (·.attachedTo))) item.id
+        item.attachedTo
       busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) } := by
   simp only [State.putItem]
 
 theorem closeItem_eq (state : State) (id : ItemKey) : state.closeItem id = { state with
       openItems := state.openItems.erase id
+      attached := itemsDrop state.attached id ((state.openItems[id]?).bind (·.attachedTo))
       busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) } := by
   simp only [State.closeItem]
+
+/-- `startReserved` keeps the open items, so a premise on them carries to the state it begins. -/
+theorem startReserved_openItems (state : State) (occurrence : Occurrence) (sourceType : String) :
+    (state.startReserved occurrence sourceType).1.openItems = state.openItems := by
+  cases begun : occurrence.begun <;> simp only [State.startReserved, begun, State.recordStart] <;> rfl
 
 /-- A subscription's item waits for a trigger: no effect result or incident command closes it. -/
 theorem triggers_await : (∀ detail, AwaitsTrigger (.timer detail)) ∧ (∀ detail, AwaitsTrigger (.message detail)) ∧
     (∀ detail, AwaitsTrigger (.signal detail)) ∧ ∀ detail, AwaitsTrigger (.conditional detail) :=
   ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩⟩
-
-theorem closeOwnItems_eq (state : State) (id : OccurrenceId) : state.closeOwnItems id = { state with
-      openItems := state.openItems.filter fun _ item => item.id.occurrence != id
-      busyCount := busyUnmark state.busyCount (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy)
-      idled := idleReport state.idled state.issuing (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy) } := by
-  simp only [State.closeOwnItems]
 
 theorem removeVariable_variables (state : State) (target : ScopeOccurrenceId) (name : String) :
     (state.removeVariable target name).variables = state.variables.modify target (·.erase name) := by

@@ -29,7 +29,7 @@ import {
 import {
   ActivationRole, CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
   InstanceStatus, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
-  closeOwnItems, queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
+  queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input,
   type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
@@ -42,7 +42,7 @@ import {
   scopeList,
 } from "./state.js";
 import {
-  ScopeRole, admitThen, cancelOccurrence, chooseStart, clearInside, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
+  ScopeRole, admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, itemOf, removeOccurrence, takeToken, type Ctx, type Hooks,
   type ScopeEntry,
 } from "./hooks.js";
 import { boundIdentities, continuationBody, journalDraft, orderJournal } from "./step/commit.js";

@@ -4,14 +4,15 @@ public import Kernel.State.Map
 public import Kernel.State.Items
 public import Kernel.State.Occurrence
 
-/-! # The busy, token and owner indexes' upkeep
+/-! # The busy, token, owner and item indexes' upkeep
 
 How `State.busyCount` (DC21, DC29) moves: one mark per entry that keeps a scope occurrence busy, one fewer per entry
 that stops keeping it, and which scope occurrence an open item or an occurrence keeps busy. How `State.tokensIn` moves:
 the key of each queued token under the scope occurrence it keeps busy, so a clearing finds the tokens inside a scope
 occurrence, and a reader the tokens of one, without a pass over the queue; it is read only as sets, never for an order
 (KD7). How `State.owners` moves: each scope occurrence an occurrence owns under its owner, so an owner's scope
-occurrences are one lookup. Its TypeScript pair is `state/busy.ts`.
+occurrences are one lookup; how `State.attached` moves: each open item's key under the occurrence it is attached to, so
+a host's attached items are one lookup. Its TypeScript pair is `state/busy.ts`.
 -/
 
 @[expose] public section
@@ -105,6 +106,41 @@ def ownedIn (index : OwnerIndex) (scopes : ScopeMap) (owner : OccurrenceId) : Li
 occurrence, and what a host restores a decoded state's index to. -/
 def ownersOf (scopes : ScopeMap) : OwnerIndex :=
   scopes.foldl (fun index scope entry => ownersPut index scope entry.occurrence) ∅
+
+/-- An index of the open items by a key each may name (DC21): under each key, the keys of the open items that name it,
+as `OwnerIndex` keeps an owner's scope occurrences; no key keeps an empty set. `State.attached` indexes the items by the
+occurrence they are attached to. -/
+abbrev ItemIndex (κ : Type) [Ord κ] := TreeMap κ (TreeMap ItemKey Unit compare) compare
+
+section ItemIndex
+
+variable {κ : Type} [Ord κ] [Std.TransOrd κ]
+
+/-- `index` with the item key `item` under `k`, if it names one (`ownersPut`'s shape). -/
+def itemsPut (index : ItemIndex κ) (item : ItemKey) : Option κ → ItemIndex κ
+  | some k => index.insert k ((index.getD k ∅).insert item ())
+  | none => index
+
+/-- `index` without the item key `item` under `k`, if it names one, a key left with no item erased (`ownersDrop`'s
+shape). -/
+def itemsDrop (index : ItemIndex κ) (item : ItemKey) : Option κ → ItemIndex κ
+  | some k =>
+    let rest := (index.getD k ∅).erase item
+    if rest.isEmpty then index.erase k else index.insert k rest
+  | none => index
+
+/-- The items of `items` that `index` holds under `k`, in key order, each looked up by key and kept only if `named` names
+`k`, so what it reads needs no invariant (`ownedIn`'s shape). -/
+def itemsIn [DecidableEq κ] (index : ItemIndex κ) (items : OpenItems) (named : OpenItem → Option κ) (k : κ) :
+    List OpenItem :=
+  (index.getD k ∅).keys.filterMap fun key => (items[key]?).filter (named · == some k)
+
+/-- The index of `items` by `named`, built in one pass: what the commit's renaming writes, as it renames every item, and
+what a host restores a decoded state's index to (`ownersOf`'s shape). -/
+def itemsOf (named : OpenItem → Option κ) (items : OpenItems) : ItemIndex κ :=
+  items.foldl (fun index key item => itemsPut index key (named item)) ∅
+
+end ItemIndex
 
 /-- The scope occurrence an open item keeps busy, none for a passive one (`State.busyScopes`). -/
 def OpenItem.busy (item : OpenItem) : List ScopeOccurrenceId := if item.passive then [] else [item.scope]

@@ -404,7 +404,8 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
       obtain ⟨commutes, kept, none⟩ := ih (t.leaveScope le first.id)
         (left.wellFormed formed present notRoot (Laws.State.leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (Laws.State.leaveScope_indexed t first.id)
         (Laws.State.leaveScope_tokensIn formed.tokensIn first.id)
-        (Laws.State.leaveScope_owners formed.rangeKeyed formed.owners first.id))
+        (Laws.State.leaveScope_owners formed.rangeKeyed formed.owners first.id)
+        (Laws.State.leaveScope_attached formed.rangeKeyed formed.attached first.id))
         ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2 restPlaced restUnowned
         (side.leaveScope le t first.id formed present (.inl ⟨first, firstMember, rfl, record.id, firstOwned⟩) kept)
       simp only [List.foldl_cons]
@@ -441,7 +442,7 @@ theorem FrameAlongside.withdrawOccurrence {rel : State → Prop} {program : Prog
     (formed : WellFormed program s) (kept : rel s) (id : OccurrenceId) : rel (s.withdrawOccurrence id) := by
   rw [Laws.State.withdrawOccurrence_eq formed.owners]
   refine side.withdrawAll _ _ (side.disarm _ id (Laws.State.closeOwnItems_wellFormed formed id) ?_)
-  rw [Laws.State.closeOwnItems_eq]
+  rw [Laws.State.closeOwnItems_def]
   exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) kept
 
 /-- Cancelling an occurrence of a well-formed state withdraws its items (`FrameAlongside.withdrawOccurrence`), removes

@@ -127,6 +127,7 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     raisable := fun _ _ _ _ _ formed first => Laws.State.raisable_signal formed (Laws.Step.firstBreadth_mem first)
     housed := fun _ _ _ formed member => Laws.State.housed_wellFormed formed member
     issued := fun _ _ _ formed member => formed.issued.occurrences _ member
+    keyed := fun _ _ formed => formed.distinct.items
     bodied := fun _ _ occurrence formed member => formed.bodyRoles occurrence member
     newest := fun _ s request role sourceType formed => by
       rw [(Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).started]
@@ -412,7 +413,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
   write _ _ _ _ formed := queue_wellFormed formed trivial
   failCompensation _ _ _ _ _ formed := queue_wellFormed formed trivial
   fail _ _ formed := queue_wellFormed formed (by simp [Queueable])
-  disarm _ host formed := ⟨Laws.State.disarm_wellFormed formed host, by rw [Laws.State.disarm_eq]⟩
+  disarm _ host formed := ⟨Laws.State.disarm_wellFormed formed host, by rw [Laws.State.disarm_def]⟩
   rollBack le _ _ _ _ _ _ _ formed stands _ _ _ _ := queue_wellFormed
     (Laws.State.clearAll_wellFormed formed (List.mem_map.mpr stands)) fun _ same => by
       cases same
@@ -458,8 +459,8 @@ theorem subscriptionsOps : Laws.Subscriptions.SubscriptionsOps program (Laws.Sta
     obtain ⟨host, present, named, ⟨begun, _⟩⟩ := formed.owned.attachments item member gateway attached
     have disarmed := Laws.State.disarm_wellFormed closed gateway
     have kept : host ∈ ((state.closeItem item.id).disarm gateway).occurrences := by
-      rw [Laws.State.disarm_eq, Laws.State.closeItem_eq]
-      exact Laws.State.mem_occurrenceList_filter_val.mpr ⟨present, by simp [begun]⟩
+      refine Laws.State.disarm_keeps_begun _ gateway ?_ begun
+      rw [Laws.State.closeItem_eq]; exact present
     refine fired_complete (named ▸ complete_wellFormed disarmed kept begun _ _ _)
       ((Laws.State.disarm_fired fired gateway).signal (fun _ same => by simp at same) (fun _ _ _ same => ?_)
         (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same) leave writes .outward
@@ -554,6 +555,7 @@ proved (`registered_contract`), and the state-invariant lane's statements follow
 theorem registeredOps_wellFormed : RegisteredOps Laws.State.WellFormed where
   operations := Proofs.State.operations
   issuer _ _ formed := formed.issuer
+  indexed _ _ formed := ⟨formed.rangeKeyed, formed.attached⟩
   work _ := workOps
   flow _ := flowOps
   join _ := joinOps

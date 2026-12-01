@@ -287,9 +287,10 @@ theorem complete_ends {hooks : Hooks} {b : State} {src : Program → State → P
   rw [named] at closedFormed
   have startedKept := holds.2.step holds.1 (startReserved_frame holds.1 member sourceType)
   have closedKept : EndsKept b none ((state.startReserved occurrence sourceType).1.closeOwnItems id) := by
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     exact startedKept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   obtain ⟨closedFrame, closedFree⟩ := facts.closeOwnItems (state.startReserved occurrence sourceType).1 id
+    (Laws.State.startReserved_openItems state occurrence sourceType ▸ phases.keyed _ _ holds.1)
   subst made
   have inClosed := closedFrame.begun _ begunMember begunFlag
   obtain ⟨leftHolds, leftFrame, detached⟩ := (contract none).leave _ _ _ _ ⟨closedFormed, closedKept⟩ inClosed leaving

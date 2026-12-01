@@ -28,6 +28,11 @@ const mutants: Readonly<Record<string, Mutant>> = {
     from: "owners: ownersDrop(cleared.owners, scope, entry?.occurrence ?? null),",
     to: "owners: cleared.owners,",
   },
+  "Kernel.State.attached": {
+    module: /\/packages\/kernel\/dist\/state\.js$/u, writer: "closeItem",
+    from: "const attached = itemsDrop(state.attached, id, open?.attachedTo ?? null, compareOccurrenceId);",
+    to: "const attached = state.attached;",
+  },
   "Kernel.MultiInstanceRecord.begun": {
     module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runBeginAt",
     from: "begun: run.begun + 1,", to: "begun: run.begun,",

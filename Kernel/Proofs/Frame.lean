@@ -51,6 +51,7 @@ theorem bodyPhases_alongside {rel : Program → State → Prop} (phases : Laws.S
   raisable _ _ raised origin unit holds := phases.raisable _ _ raised origin unit holds.1
   housed _ _ occurrence holds := phases.housed _ _ occurrence holds.1
   issued _ _ occurrence holds := phases.issued _ _ occurrence holds.1
+  keyed _ _ holds := phases.keyed _ _ holds.1
   issuer _ _ holds := phases.issuer _ _ holds.1
   bodied _ _ occurrence holds := phases.bodied _ _ occurrence holds.1
   newest _ _ request role sourceType holds := phases.newest _ _ request role sourceType holds.1
@@ -194,7 +195,7 @@ theorem countersFrom_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFor
           ((Laws.State.orders_kept s).2.2.1 occurrence sourceType) starts.activations
       · rw [Laws.State.startReserved_begun s sourceType begun]
         exact holds.2
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     exact started.same rfl rfl rfl
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
@@ -289,7 +290,7 @@ theorem issuerOf_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed)
         exact holds.2.kept ⟨starts.transitions, starts.issuing⟩
       · rw [Laws.State.startReserved_begun s sourceType begun]
         exact holds.2
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     exact started
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
@@ -326,7 +327,7 @@ theorem queuedFrom_frame : FrameAlongside program (QueuedFrom b) where
   reserve s element scope _ _ _ _ held := held.kept (Laws.State.reserve_reserves s element scope).queues
   leaveScope le _ _ formed present _ held := held.kept (Laws.State.leaveScope_left formed present).queues
   clearInside le _ _ keep formed present _ held := held.kept (Laws.State.clearInside_cleared formed present keep).queues
-  disarm s host _ held := by rw [Laws.State.disarm_eq]; exact held
+  disarm s host _ held := by rw [Laws.State.disarm_def]; exact held
   setVariable s target name value _ held := held.kept (Laws.State.setVariable_same s target name value).queues
   removeVariable s target name _ held := held.kept (Laws.State.removeVariable_same s target name).queues
 
@@ -370,7 +371,7 @@ theorem queuedFrom_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForme
       · exact holds.2.kept (Laws.State.startReserved_starts s sourceType begun).queues
       · rw [Laws.State.startReserved_begun s sourceType begun]
         exact holds.2
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     exact started
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
@@ -478,7 +479,7 @@ theorem idleReported_frame : FrameAlongside program (IdleReported b) where
   leaveScope le _ scope _ _ _ held := idleReported_leave le held scope
   clearInside le _ scope keep _ _ _ held := idleReported_clear le held scope keep
   disarm s host _ held := by
-    rw [Laws.State.disarm_eq]
+    rw [Laws.State.disarm_def]
     exact held.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
   setVariable s target name value _ held :=
     have same := Laws.State.setVariable_same s target name value
@@ -533,7 +534,7 @@ theorem idleReported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFor
     refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
     have kept := startReserved_idle s occurrence sourceType
     have started := holds.2.kept kept.1 kept.2.1 kept.2.2
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     exact started.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free

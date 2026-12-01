@@ -181,8 +181,9 @@ theorem BeginsKept.clearInside (le : Issue → Issue → Bool) {program other : 
 
 theorem BeginsKept.disarm {program : Program} {s : State} (host : OccurrenceId) (held : BeginsKept program T log unit s) :
     BeginsKept program T log unit (s.disarm host) := by
-  rw [Laws.State.disarm_eq]
-  exact held.frame (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1) (fun _ named => named) rfl rfl rfl
+  have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
+  rw [Laws.State.disarm_def] at within ⊢
+  exact held.frame within (fun _ named => named) rfl rfl rfl
 
 theorem BeginsKept.setVariable {program : Program} {s : State} (target : ScopeOccurrenceId) (name : String)
     (value : Value) (held : BeginsKept program T log unit s) : BeginsKept program T log unit (s.setVariable target name value) :=
@@ -413,7 +414,7 @@ that does not loop, so its start fact is none of a looping element's. -/
 theorem BeginsKept.startReserved {program : Program} {s : State} {occurrence : Occurrence} (sourceType : String)
     (member : occurrence ∈ s.occurrences) (held : BeginsKept program T log unit s) :
     BeginsKept program T log unit ((s.startReserved occurrence sourceType).1.closeOwnItems occurrence.id) := by
-  rw [Laws.State.closeOwnItems_eq]
+  rw [Laws.State.closeOwnItems_def]
   cases begun : occurrence.begun
   · have starts := Laws.State.startReserved_starts s sourceType begun
     intro apart

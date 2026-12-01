@@ -468,10 +468,10 @@ theorem placedAlongside (program : Program) : Alongside program (Placing program
   leaveScope le _ _ formed present leaves held refs :=
     (held refs).left formed present (LeavesOwned.notRoot formed present leaves)
   clearInside le _ _ _ formed present kept held refs := (held refs).cleared formed present kept
-  disarm _ _ _ held refs := by
-    rw [Laws.State.disarm_eq]
-    exact (held refs).queue rfl rfl rfl (.refl _) (fun _ member => (Laws.State.mem_occurrenceList_filter_val.mp member).1)
-      rfl rfl listKept
+  disarm s host _ held refs := by
+    have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
+    rw [Laws.State.disarm_def] at within ⊢
+    exact (held refs).queue rfl rfl rfl (.refl _) within rfl rfl listKept
   setVariable s target name value _ held refs := (held refs).sameBut (Laws.State.setVariable_same s target name value)
   removeVariable s target name _ held refs := (held refs).sameBut (Laws.State.removeVariable_same s target name)
   instanceBegin _ _ formed anchored held refs :=
@@ -570,7 +570,7 @@ theorem placing_reissue (program : Program) (s : State) (unit : UnitKey) (held :
 theorem placed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) : Laws.Step.PipelinePhases PlacedForm where
   startReserved _ _ occurrence sourceType holds member unnamed :=
     ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, fun refs => by
-      rw [Laws.State.closeOwnItems_eq]
+      rw [Laws.State.closeOwnItems_def]
       exact ((holds.2 refs).started holds.1 member sourceType).queue rfl rfl rfl (.refl _) (fun _ inside => inside)
         rfl rfl listKept⟩
   removeOccurrence program le _ occurrence holds member free :=

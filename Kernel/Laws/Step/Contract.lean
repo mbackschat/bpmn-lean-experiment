@@ -571,6 +571,8 @@ structure BodyPhases (inv : Program → State → Prop) : Prop where
   /-- Every occurrence was issued, so a reservation's key names it alone. -/
   issued : ∀ program state occurrence, inv program state → occurrence ∈ state.occurrences →
     Laws.State.OccurrenceIssued state occurrence.id
+  /-- Each open item is under its own key, so an occurrence's items are one key range (`State.closeOwnItems`). -/
+  keyed : ∀ program state, inv program state → Laws.State.KeyedBy state.openItems
   /-- The issue table holds none of the running unit's next issues (DC12), so a reservation's fresh key is unissued. -/
   issuer : ∀ program state, inv program state → Laws.State.IssuerFresh state
   /-- An occurrence numbered as a Multi-Instance body is of an element with a Multi-Instance envelope, so a dispatch
@@ -704,7 +706,7 @@ structure StateFacts : Prop where
     (state.startReserved occurrence sourceType).1.scopes = state.scopes ∧
     (state.startReserved occurrence sourceType).2.element = occurrence.element ∧
     (state.startReserved occurrence sourceType).1.slots.instances = state.slots.instances
-  closeOwnItems : ∀ (state : State) id,
+  closeOwnItems : ∀ (state : State) id, Laws.State.KeyedBy state.openItems →
     PipelineFrame state (state.closeOwnItems id) ∧ ∀ item ∈ itemList (state.closeOwnItems id).openItems, item.id.occurrence ≠ id
   recordEnd : ∀ (state : State) key terminal, (state.recordEnd key terminal).scopes = state.scopes ∧
     (state.recordEnd key terminal).slots.instances = state.slots.instances

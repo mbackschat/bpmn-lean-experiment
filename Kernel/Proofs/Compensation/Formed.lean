@@ -382,8 +382,9 @@ theorem formed_frameAlongside (precedes : Compensable → Compensable → Prop) 
   leaveScope le _ _ well present _ kept := kept.leaveScope le well present
   clearInside le _ _ keep well present housed kept := kept.clearInside le well present keep housed
   disarm s host _ kept := by
-    rw [Laws.State.disarm_eq]
-    exact kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _) fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1
+    have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
+    rw [Laws.State.disarm_def] at within ⊢
+    exact kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _) within
   setVariable s target name value _ kept :=
     have same := Laws.State.setVariable_same s target name value
     kept.same same.scopeMap same.instanceId (Nat.le_of_eq ((Laws.State.positions_kept s).2.2.2.1 target name value).symm) same.activations (congrArg (·.compensation) same.slots)
@@ -485,7 +486,7 @@ theorem formed_pipelinePhases (precedes : Program → Compensable → Compensabl
             cases unbegun
       · rw [Laws.State.startReserved_begun s sourceType begun]
         exact holds.2
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     exact started.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
@@ -605,7 +606,7 @@ theorem rolledBack_frame {before searched : State}
         Laws.State.allSignals before = Laws.State.allSignals searched := by
   rcases terminated with rfl | ⟨host, rfl⟩
   · exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  · rw [Laws.State.disarm_eq]
+  · rw [Laws.State.disarm_def]
     exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- A caught Cancel's compensation keeps `Formed`: its trigger, the thrower of the raise taken off a queue that kept
@@ -630,7 +631,7 @@ theorem formed_compensate (program : Program) (precedes : Compensable → Compen
   have baseMap : base.scopeMap = queue.scopeMap := by rw [made]
   have baseId : base.instanceId = queue.instanceId := by rw [made]
   have frame := rolledBack_frame terminated
-  have frameMap : before.scopeMap = searched.scopeMap := by rcases terminated with rfl | ⟨host, rfl⟩ <;> first | rfl | rw [Laws.State.disarm_eq]
+  have frameMap : before.scopeMap = searched.scopeMap := by rcases terminated with rfl | ⟨host, rfl⟩ <;> first | rfl | rw [Laws.State.disarm_def]
   have cleared := Laws.State.clearInside_cleared (le := le) well present []
   -- the scope occurrences of the cleared state stood in the queue's, in the same process instance
   have chain : ∀ x ∈ scopeIds (before.clearInside le scope), x ∈ scopeIds queue ∧
@@ -675,8 +676,7 @@ theorem formed_compensate (program : Program) (precedes : Compensable → Compen
     have searchedHeld : o ∈ searched.occurrences := by
       rcases terminated with rfl | ⟨host, rfl⟩
       · exact was
-      · rw [Laws.State.disarm_eq] at was
-        exact (Laws.State.mem_occurrenceList_filter_val.mp was).1
+      · exact (Laws.State.disarm_occurrences _ host).subset was
     rw [steady.occurrences] at searchedHeld
     rwa [made] at searchedHeld
   have reservedApart : ∀ o ∈ (before.clearInside le scope).occurrences, o.begun = false →
@@ -711,7 +711,7 @@ theorem formed_compensate (program : Program) (precedes : Compensable → Compen
     refine Laws.State.Counted.congr ?_ (fun issue slot held => ?_) counted
     · rw [cleared.activations, frame.2.2.1, steady.activations, made]
     · have before : before.issued = searched.issued := by
-        rcases terminated with rfl | ⟨host, rfl⟩ <;> first | rfl | rw [Laws.State.disarm_eq]
+        rcases terminated with rfl | ⟨host, rfl⟩ <;> first | rfl | rw [Laws.State.disarm_def]
       rw [cleared.issued, before]
       exact steady.table issue slot (by rw [made]; exact held)
 

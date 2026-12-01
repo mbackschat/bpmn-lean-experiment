@@ -1,10 +1,10 @@
 /**
  * The busy index's counting, transcribed from `Kernel/State/Busy.lean`: how `State.busyCount` (DC21, DC29) moves, and
- * which scope occurrence an open item or an occurrence keeps busy; how the token index and the owner index move. Part of
+ * which scope occurrence an open item or an occurrence keeps busy; how the token, owner and item indexes move. Part of
  * `state.ts`, which re-exports it.
  */
 import { type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
-import { type OpenItem } from "./items.js";
+import { compareItemKey, type ItemKey, type OpenItem, type OpenItems } from "./items.js";
 import {
   compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type Occurrence, type OccurrenceId, rootScope, type ScopeMap,
   type ScopeOccurrence, type ScopeOccurrenceId, type UnitKey,
@@ -102,6 +102,50 @@ export function ownedIn(index: OwnerIndex, scopes: ScopeMap, owner: OccurrenceId
 /** Lean's `ownersOf`: the owner index of `scopes`, built in one pass, what the renaming writes and the host restores. */
 export function ownersOf(scopes: ScopeMap): OwnerIndex {
   return orderedEntries(scopes).reduce<OwnerIndex>((index, [scope, entry]) => ownersPut(index, scope, entry.occurrence), null);
+}
+
+/**
+ * Lean's `ItemIndex`, an index of the open items by a key each may name (DC21): under each key, the keys of the open items
+ * that name it; no key keeps an empty set. Its functions take the key's order, as Lean's take its `Ord`, and spell the
+ * shape out, since an alias over a key parameter hides the key from the unit-keyed map rule (KD7).
+ */
+type ItemSet = OrderedMap<ItemKey, true>;
+
+/** Lean's `ItemIndex OccurrenceId` (`State.attached`): the open items by the occurrence they are attached to. */
+export type AttachedIndex = OrderedMap<OccurrenceId, ItemSet>;
+
+/** Lean's `itemsPut`: `index` with the item key `item` under `key`, if it names one (`ownersPut`'s shape). */
+export function itemsPut<K>(index: OrderedMap<K, ItemSet>, item: ItemKey, key: K | null, cmp: (left: K, right: K) => number): OrderedMap<K, ItemSet> {
+  if (key === null) return index;
+  return orderedInsert(index, key, orderedInsert(orderedGet(index, key, cmp) ?? null, item, true, compareItemKey), cmp);
+}
+
+/** Lean's `itemsDrop`: `index` without the item key `item` under `key`, if it names one, a key left with none erased. */
+export function itemsDrop<K>(index: OrderedMap<K, ItemSet>, item: ItemKey, key: K | null, cmp: (left: K, right: K) => number): OrderedMap<K, ItemSet> {
+  if (key === null) return index;
+  const rest = orderedErase(orderedGet(index, key, cmp) ?? null, item, compareItemKey);
+  return rest === null ? orderedErase(index, key, cmp) : orderedInsert(index, key, rest, cmp);
+}
+
+/**
+ * Lean's `itemsIn`: the items of `items` that `index` holds under `key`, in key order, each looked up by key and kept only
+ * if `named` names `key` (`ownedIn`'s shape).
+ */
+export function itemsIn<K>(
+  index: OrderedMap<K, ItemSet>, items: OpenItems, named: (item: OpenItem) => K | null, key: K, cmp: (left: K, right: K) => number,
+): OpenItem[] {
+  const found: OpenItem[] = [];
+  for (const [itemKey] of orderedEntries(orderedGet(index, key, cmp) ?? null)) {
+    const item = orderedGet(items, itemKey, compareItemKey);
+    const name = item === undefined ? null : named(item);
+    if (item !== undefined && name !== null && cmp(name, key) === 0) found.push(item);
+  }
+  return found;
+}
+
+/** Lean's `itemsOf`: the index of `items` by `named`, built in one pass, what the renaming writes and the host restores. */
+export function itemsOf<K>(named: (item: OpenItem) => K | null, items: OpenItems, cmp: (left: K, right: K) => number): OrderedMap<K, ItemSet> {
+  return orderedEntries(items).reduce<OrderedMap<K, ItemSet>>((index, [key, item]) => itemsPut(index, key, named(item), cmp), null);
 }
 
 /** Lean's `OpenItem.busy`: the scope occurrence an open item keeps busy, none for a passive one. */

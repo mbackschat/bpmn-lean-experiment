@@ -228,6 +228,10 @@ structure State where
   owner's scope occurrences are one lookup (`State.ownedBy`), read without a pass over the scope occurrences. Written
   with the scope occurrences, only by the State layer; `State.renameState` rebuilds it. -/
   owners : OwnerIndex := ∅
+  /-- The attachment index (DC21): under each occurrence, the keys of the open items attached to it
+  (`Laws.State.AttachedIndexed`), so disarming a host reads its items (`State.attachedItems`) without a pass over the open
+  items. Written with the open items, only by the State layer; `State.renameState` rebuilds it. -/
+  attached : ItemIndex OccurrenceId := ∅
 
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader of
@@ -492,6 +496,8 @@ def issueItem (state : State) (occurrence : OccurrenceId) (role : ItemRole) : St
 def putItem (state : State) (item : OpenItem) : State :=
   { state with
       openItems := state.openItems.insert item.id item
+      attached := itemsPut (itemsDrop state.attached item.id ((state.openItems[item.id]?).bind (·.attachedTo))) item.id
+        item.attachedTo
       busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) }
 
@@ -517,17 +523,9 @@ def openSubscription (state : State) (kind : OpenKind) (element : ElementId) (sc
 def closeItem (state : State) (id : ItemKey) : State :=
   { state with
       openItems := state.openItems.erase id
+      attached := itemsDrop state.attached id ((state.openItems[id]?).bind (·.attachedTo))
       busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) }
-
-/-- Remove the items waiting for the occurrence `id`. -/
-def closeOwnItems (state : State) (id : OccurrenceId) : State :=
-  { state with
-      openItems := state.openItems.filter fun _ item => item.id.occurrence != id
-      busyCount := busyUnmark state.busyCount
-        (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy)
-      idled := idleReport state.idled state.issuing
-        (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy) }
 
 /-- Enter a new scope occurrence of `element` inside `parent`, with the given local variables (`Variables.ofBindings`). The scope
 belongs to `occurrence`, when it has one. -/

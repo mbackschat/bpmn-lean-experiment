@@ -331,9 +331,10 @@ theorem runsFramed_frameAlongside (program : Program) : StoresAlongside program 
   leaveScope le _ _ formed present leaves kept := leaveScope_runsFramed formed present leaves kept
   clearInside le _ _ keep formed present _ kept := kept.carry (clearInside_carries formed present keep kept)
   disarm s host formed kept := by
-    rw [Laws.State.disarm_eq]
-    exact kept.carry (.same rfl rfl rfl (fun _ present begun => Laws.State.mem_occurrenceList_filter_val.mpr ⟨present, by simp [begun]⟩)
-      (bodies_begun formed))
+    have stays := fun o (present : o ∈ s.occurrences) (begun : o.begun = true) =>
+      Laws.State.disarm_keeps_begun s host present begun
+    rw [Laws.State.disarm_def] at stays ⊢
+    exact kept.carry (.same rfl rfl rfl stays (bodies_begun formed))
   setVariable s target name value _ kept :=
     have same := Laws.State.setVariable_same s target name value
     kept.carry (.equal same.scopes same.occurrences (congrArg (·.multiInstances) same.slots)
@@ -440,7 +441,7 @@ theorem runsFramed_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForme
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ RunsFramed program s where
   startReserved program s occurrence sourceType holds member unnamed := by
     refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     suffices started : RunsFramed program (s.startReserved occurrence sourceType).1 from
       started.carry (.equal rfl rfl rfl rfl)
     cases begun : occurrence.begun

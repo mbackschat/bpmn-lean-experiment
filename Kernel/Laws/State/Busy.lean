@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Laws.State.Summarized
-public import Kernel.Laws.State.Removal
+public import Kernel.Laws.State.Attached
 public import Kernel.Laws.State.Called
 
 /-! # Laws of the kernel state: the busy index
@@ -189,12 +189,13 @@ theorem closeItem_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.
     List.count_append, List.count_nil] at *
   omega
 
-theorem closeOwnItems_busy {s : State} (counted : BusyCounted s) (id : OccurrenceId) : BusyCounted (s.closeOwnItems id) := by
+theorem closeOwnItems_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.openItems) (id : OccurrenceId) :
+    BusyCounted (s.closeOwnItems id) := by
   refine counted.shift [] (((itemList s.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy)
-    (by rw [closeOwnItems_eq]; rfl) fun x => ?_
+    (by rw [closeOwnItems_eq _ _ keyed]; rfl) fun x => ?_
   have kept := values_filter_val s.openItems fun item => item.id.occurrence != id
   have := count_flatMap_filter (itemList s.openItems) (·.id.occurrence == id) OpenItem.busy x
-  rw [busyScopes_count, busyScopes_count, closeOwnItems_eq]
+  rw [busyScopes_count, busyScopes_count, closeOwnItems_eq _ _ keyed]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, values, List.map_append,
     List.count_append, List.count_nil] at *
   rw [kept]
@@ -398,9 +399,10 @@ theorem count_flatMap_filter_nil {α : Type} (l : List α) (p : α → Bool) (f 
     · simp [h, List.count_append, tail]
 
 /-- Disarming a host moves the index by its attached items' busy entries; the reservations it drops are unbegun. -/
-theorem disarm_busy {s : State} (counted : BusyCounted s) (host : OccurrenceId) : BusyCounted (s.disarm host) := by
+theorem disarm_busy {s : State} (counted : BusyCounted s) (ready : RangeKeyed s) (indexed : AttachedIndexed s)
+    (host : OccurrenceId) : BusyCounted (s.disarm host) := by
   refine counted.shift [] (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy)
-    (by rw [disarm_eq]; rfl) fun x => ?_
+    (by rw [disarm_eq ready indexed]; rfl) fun x => ?_
   have kept := values_filter_val s.openItems fun item => item.attachedTo != some host
   have items := count_flatMap_filter (itemList s.openItems) (·.attachedTo == some host) OpenItem.busy x
   have occurrences := count_flatMap_filter_nil (values s.occurrenceMap) (fun occurrence =>
@@ -410,7 +412,7 @@ theorem disarm_busy {s : State} (counted : BusyCounted s) (host : OccurrenceId) 
       simp [Occurrence.busy, unkept.1]) x
   have occurrencesKept := values_filter_val s.occurrenceMap fun occurrence =>
       occurrence.begun || !((itemList s.openItems).filter (·.attachedTo == some host)).any (·.id.occurrence == occurrence.id)
-  rw [busyScopes_count, busyScopes_count, disarm_eq]
+  rw [busyScopes_count, busyScopes_count, disarm_eq ready indexed]
   simp only [allQueuedTokens, scopes_eq, keptAlive_eq, occurrenceList_toList, itemList_toList, values,
     List.map_append, List.count_append, List.count_nil] at *
   rw [kept, occurrencesKept, occurrences]

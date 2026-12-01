@@ -39,7 +39,9 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
   refine ⟨formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .erase _, tokens := .refl _,
-      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce  (by have b := closeItem_busy formed.busy formed.distinct.items item.id; rw [closeItem_eq] at b; exact b), ?_⟩
+      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl,
+      attached := fun _ => by have a := closeItem_attached formed.attached item.id; rw [closeItem_eq] at a; exact a }
+      rfl formed.startedOnce  (by have b := closeItem_busy formed.busy formed.distinct.items item.id; rw [closeItem_eq] at b; exact b), ?_⟩
   obtain ⟨waited, present, named, ⟨_, placed⟩⟩ := formed.owned.itemOccurrences item member
   have closed : ∀ other ∈ itemList ({ s with openItems := s.openItems.erase item.id } : State).openItems,
       other ∈ itemList s.openItems ∧ other ≠ item :=
@@ -141,17 +143,19 @@ theorem withdrawOccurrence_fired {s : State} (formed : WellFormed program s) {it
     ((s.closeOwnItems id).disarm id)
   rw [← withdrawOccurrence_eq formed.owners] at withdrawn fewer same kept
   have scopes : (s.withdrawOccurrence id).scopeMap = s.scopeMap := by
-    rw [kept.scopeMap, disarm_eq, closeOwnItems_eq]; try rfl
-  refine ⟨withdrawn, fired.shrink scopes (by rw [kept.instanceId, disarm_eq, closeOwnItems_eq]; try rfl)
-    (by rw [kept.allSignals, disarm_eq, closeOwnItems_eq]; try rfl) (by rw [kept.allQueuedTokens, disarm_eq, closeOwnItems_eq]; try rfl)
-    (.of_same (congrArg (List.map ScopeOccurrence.id) (scopes_congr scopes)) (by rw [kept.scopeOrdinals, disarm_eq, closeOwnItems_eq]; try rfl)
-      (by rw [kept.occurrenceOrdinals, disarm_eq, closeOwnItems_eq]; try rfl) (.of_eq (by rw [kept.issued, disarm_eq, closeOwnItems_eq]; try rfl)))
-    (by rw [kept.slots, disarm_eq, closeOwnItems_eq]; try rfl) (fun other inside => ?_) fun found inside => ?_⟩
+    rw [kept.scopeMap, disarm_def, closeOwnItems_def]; try rfl
+  refine ⟨withdrawn, fired.shrink scopes (by rw [kept.instanceId, disarm_def, closeOwnItems_def]; try rfl)
+    (by rw [kept.allSignals, disarm_def, closeOwnItems_def]; try rfl) (by rw [kept.allQueuedTokens, disarm_def, closeOwnItems_def]; try rfl)
+    (.of_same (congrArg (List.map ScopeOccurrence.id) (scopes_congr scopes)) (by rw [kept.scopeOrdinals, disarm_def, closeOwnItems_def]; try rfl)
+      (by rw [kept.occurrenceOrdinals, disarm_def, closeOwnItems_def]; try rfl) (.of_eq (by rw [kept.issued, disarm_def, closeOwnItems_def]; try rfl)))
+    (by rw [kept.slots, disarm_def, closeOwnItems_def]; try rfl) (fun other inside => ?_) fun found inside => ?_⟩
   · have := fewer.items inside
-    rw [disarm_eq, closeOwnItems_eq] at this
+    have closed := closeOwnItems_wellFormed formed id
+    rw [disarm_eq closed.rangeKeyed closed.attached, closeOwnItems_eq _ _ formed.distinct.items] at this
     exact (mem_itemList_filter_val.mp (mem_itemList_filter_val.mp (this)).1).1
-  · rw [same, disarm_eq, closeOwnItems_eq] at inside
-    exact (mem_occurrenceList_filter_val.mp inside).1
+  · rw [same] at inside
+    have closed : (s.closeOwnItems id).occurrences = s.occurrences := by rw [closeOwnItems_def]
+    exact closed ▸ (disarm_occurrences _ id).subset inside
 
 /-- Withdrawing the items inside a scope occurrence keeps a state well-formed and what a fired item leaves. -/
 theorem withdrawInside_fired {s : State} (formed : WellFormed program s) {item : OpenItem} (fired : Fired program s item)
@@ -161,15 +165,19 @@ theorem withdrawInside_fired {s : State} (formed : WellFormed program s) {item :
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := instanceOf_congr rfl rfl,
       recorded := id, items := .filter _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
-      slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce  (by have b := withdrawInside_busy formed.busy formed.rangeKeyed scope; rw [withdrawInside_eq_of formed.rangeKeyed] at b; exact b),
+      slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl,
+      attached := fun _ => by
+        have a := withdrawInside_attached formed.rangeKeyed formed.attached scope
+        rw [withdrawInside_eq_of formed.rangeKeyed] at a; exact a } rfl formed.startedOnce  (by have b := withdrawInside_busy formed.busy formed.rangeKeyed scope; rw [withdrawInside_eq_of formed.rangeKeyed] at b; exact b),
     fired.shrink rfl rfl rfl rfl (.refl _) rfl (fun _ inside => (mem_itemList_filter_val.mp (inside)).1) fun _ => id⟩
 
 /-- Disarming a host keeps what a fired item leaves. -/
 theorem disarm_fired {s : State} {item : OpenItem} (fired : Fired program s item) (host : OccurrenceId) :
     Fired program (s.disarm host) item := by
-  rw [disarm_eq]
-  exact fired.shrink rfl rfl rfl rfl (.refl _) rfl (fun _ inside => (mem_itemList_filter_val.mp (inside)).1)
-    fun _ inside => (mem_occurrenceList_filter_val.mp inside).1
+  have items := fun other (inside : other ∈ itemList (s.disarm host).openItems) => disarm_items s host inside
+  have occurrences := fun found (inside : found ∈ (s.disarm host).occurrences) => (disarm_occurrences s host).subset inside
+  rw [disarm_def] at items occurrences ⊢
+  exact fired.shrink rfl rfl rfl rfl (.refl _) rfl items occurrences
 
 /-- Queuing a signal that begins nothing, completes no item's occurrence and compensates nothing keeps what a fired
 item leaves. Which signal it is, `Kernel.Proofs.Step` tells. -/

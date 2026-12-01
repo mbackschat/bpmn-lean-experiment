@@ -689,6 +689,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   busy : BusyCounted s
   tokensIn : TokensIndexed s
   owners : OwnersIndexed s
+  attached : AttachedIndexed s
   holders : HoldersIndexed s.slots.compensation
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
@@ -875,7 +876,7 @@ def sample (kind : OpenKind) : State :=
       { processInstance := .named "p", element := ⟨"Inner"⟩, role := .element, count := 1 },
       { processInstance := .named "p", element := ⟨"Outer"⟩, role := .element, count := 1 }]
     busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2
-    owners := ownersOf sampleScopes }
+    owners := ownersOf sampleScopes, attached := itemsOf (·.attachedTo) (ofItems [innerItem kind, outerItem kind]) }
 
 /-- The sample's standing keys are its history. -/
 theorem sample_historic (kind : OpenKind) : Historic (sample kind) :=

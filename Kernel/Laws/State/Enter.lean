@@ -48,6 +48,7 @@ structure ScopeAppended (before after : State) (entry : ScopeOccurrence) (locals
   failure : after.failure = before.failure
   instanceId : after.instanceId = before.instanceId
   slots : SlotsWithin before after
+  attachedIndex : after.attached = before.attached := by rfl
 
 /-- The occurrences stay: the occurrence map does (`occurrenceMap`). -/
 theorem ScopeAppended.occurrences {before after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
@@ -299,7 +300,8 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       fun _ member _ => hOcc ▸ member,
     formed.bodyRoles.shrink fun _ member => hOcc ▸ member,
     formed.itemRoles.shrink (fun _ member => enters.items ▸ member) fun _ member => hOcc ▸ member,
-    enters.issuer formed.issuer, busy, indexed, owners, holders⟩
+    enters.issuer formed.issuer, busy, indexed, owners,
+    by rw [AttachedIndexed, enters.attachedIndex, enters.itemMap.1]; exact formed.attached, holders⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -690,6 +692,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   busy := busy
   tokensIn := formed.tokensIn
   owners := formed.owners
+  attached := formed.attached
   holders := formed.holders }
   case claimed =>
     exact ⟨(fun item member attached reserved other inside same => formed.claimed.attached item

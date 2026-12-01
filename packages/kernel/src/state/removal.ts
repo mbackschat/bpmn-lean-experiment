@@ -5,33 +5,61 @@
  * layer, above `state.ts`, whose callers import it directly.
  */
 import {
-  busyUnmark, closeOwnItems, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, keyOf, type OccurrenceId, occurrenceBusy,
-  occurrenceOf, type Occurrence, openItemBusy, ownedBy, scopeOccurrenceParent, type State, orderedErase, orderedFilter, orderedGet, orderedSelect,
+  busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
+  occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot,
 } from "../state.js";
-import { ownersDrop } from "./busy.js";
+import { itemsDrop, itemsIn, ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, itemsInside, occurrencesWithin, scopesBelow, subtree } from "./tree.js";
-import { eraseRange } from "./range.js";
+import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
 import { featureSlotsClear, featureSlotsKeptAlive, type ScopeOccurrenceId } from "./slots.js";
 
 /** The closure's order of positions (`ctxPositionLe`), which orders the scope occurrences a removal leaves (DC25). */
 type PositionLe = (left: Issue, right: Issue) => boolean;
 
-/** Remove the items attached to the occurrence `host`, with the reservations they hold, listed once (`State.disarm`). */
-export function disarm(state: State, host: OccurrenceId): State {
-  // With nothing attached the state is unchanged, so the occurrences and counters are not filtered at all.
-  const items = orderedSelect(state.openItems, (item) => item.attachedTo === host);
-  if (items.length === 0) return state;
-  const attached = new Set(items.map((item) => item.id.occurrence));
-  const closed = items.flatMap(openItemBusy);
-  const dropped = new Set(orderedSelect(state.occurrences, (occurrence) => !occurrence.begun && attached.has(occurrence.id))
-    .map((occurrence) => occurrence.id));
+/** Lean's `State.attachedItems`: the open items attached to `host`, in key order, read off the attachment index (DC21). */
+export function attachedItems(state: State, host: OccurrenceId): OpenItem[] {
+  return itemsIn(state.attached, state.openItems, (item) => item.attachedTo, host, compareOccurrenceId);
+}
+
+/**
+ * Remove the items waiting for the occurrence `id`: one key range, since an item key leads with its occurrence's
+ * (`compareItemKey`), anchored at the occurrence alone, as the order inside it is oriented, and cut by key (DC21).
+ */
+export function closeOwnItems(state: State, id: OccurrenceId): State {
+  const anchor: ItemKey = { occurrence: id, role: ItemRole.Wait, ordinal: 0 };
+  const own = rangeValues(state.openItems, anchor, (key) => key.occurrence === id, compareItemKey);
+  const closed = own.flatMap(openItemBusy);
   return {
     ...state,
-    openItems: orderedFilter(state.openItems, (item) => item.attachedTo !== host),
-    occurrences: orderedFilter(state.occurrences, (occurrence) => occurrence.begun || !attached.has(occurrence.id)),
-    itemOrdinals: orderedFilter(state.itemOrdinals, (_, id) => !dropped.has(id)),
+    openItems: eraseRange(state.openItems, anchor, (key) => key.occurrence === id, compareItemKey),
+    attached: own.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), state.attached),
+    busyCount: busyUnmark(state.busyCount, closed),
+    idled: idleReport(state.idled, issuerUnit(state), closed),
+  };
+}
+
+/**
+ * Remove the items attached to the occurrence `host`, with the reservations they hold (`State.disarm`): the items are
+ * read off the attachment index (`attachedItems`, DC21) and the reservations looked up by their keys, each cut by key,
+ * never by a pass over the open items or the occurrences.
+ */
+export function disarm(state: State, host: OccurrenceId): State {
+  const items = attachedItems(state, host);
+  // With nothing attached the state is unchanged.
+  if (items.length === 0) return state;
+  const closed = items.flatMap(openItemBusy);
+  const dropped = items.flatMap((item) => {
+    const occurrence = orderedGet(state.occurrences, item.id.occurrence, compareOccurrenceId);
+    return occurrence !== undefined && !occurrence.begun ? [item.id.occurrence] : [];
+  });
+  return {
+    ...state,
+    openItems: items.reduce((open, item) => orderedErase(open, item.id, compareItemKey), state.openItems),
+    attached: items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), state.attached),
+    occurrences: dropped.reduce((occurrences, id) => orderedErase(occurrences, id, compareOccurrenceId), state.occurrences),
+    itemOrdinals: dropped.reduce((ordinals, id) => orderedErase(ordinals, id, compareOccurrenceId), state.itemOrdinals),
     // The occurrences dropped are unbegun, so they kept nothing busy.
     busyCount: busyUnmark(state.busyCount, closed),
     idled: idleReport(state.idled, issuerUnit(state), closed),
@@ -87,6 +115,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     queuedTokens: takenUnits.reduce((queued, unit) => orderedErase(queued, unit, compareUnitKey), journalled.queuedTokens),
     tokensIn,
     openItems: items.reduce((open, item) => orderedErase(open, item.id, compareItemKey), journalled.openItems),
+    attached: items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), journalled.attached),
     itemOrdinals: removed.reduce((ordinals, occurrence) => orderedErase(ordinals, occurrence.id, compareOccurrenceId), journalled.itemOrdinals),
     occurrences: removed.reduce((occurrences, occurrence) => orderedErase(occurrences, occurrence.id, compareOccurrenceId), journalled.occurrences),
     scopes: eraseRange(journalled.scopes, scope, (key) => below(scope, key), compareScopeOccurrenceId),
@@ -179,6 +208,7 @@ export function withdrawInside(state: State, scope: ScopeOccurrenceId): State {
   return {
     ...state,
     openItems: items.reduce((open, item) => orderedErase(open, item.id, compareItemKey), state.openItems),
+    attached: items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), state.attached),
     busyCount: busyUnmark(state.busyCount, closed),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };

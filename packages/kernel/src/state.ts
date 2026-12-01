@@ -73,8 +73,8 @@ export {
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
 };
 import {
-  busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, ownedIn, type OwnerIndex, ownersDrop, ownersPut, type TokenIndex,
-  tokensAdd, tokensReplaced, tokensTake,
+  type AttachedIndex, busyMark, busyUnmark, idleReport, itemsDrop, itemsPut, occurrenceBusy, openItemBusy, ownedIn, type OwnerIndex,
+  ownersDrop, ownersPut, type TokenIndex, tokensAdd, tokensReplaced, tokensTake,
 } from "./state/busy.js";
 export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensReplaced, tokensTake };
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
@@ -373,6 +373,8 @@ export interface State {
   readonly tokensIn: TokenIndex;
   /** Lean's owner index `State.owners` (DC21), written by the State layer, rebuilt by `renameState` and on decode. */
   readonly owners: OwnerIndex;
+  /** Lean's attachment index `State.attached` (DC21), written by the State layer, rebuilt by `renameState` and on decode. */
+  readonly attached: AttachedIndex;
 }
 
 /**
@@ -448,7 +450,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null,
     draft: emptyDraft,
     busyCount: null,
-    idled: null, tokensIn: null, owners: null,
+    idled: null, tokensIn: null, owners: null, attached: null,
   };
 }
 
@@ -746,7 +748,10 @@ export function putItem(state: State, item: OpenItem): State {
   const held = itemAt(state.openItems, item.id);
   const replaced = held === undefined ? [] : openItemBusy(held);
   const idled = idleReport(state.idled, issuerUnit(state), replaced);
-  return { ...state, openItems: insertItem(state.openItems, item), busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled };
+  const attached = itemsPut(itemsDrop(state.attached, item.id, held?.attachedTo ?? null, compareOccurrenceId), item.id, item.attachedTo, compareOccurrenceId);
+  return {
+    ...state, openItems: insertItem(state.openItems, item), attached, busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled,
+  };
 }
 
 /** An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. */
@@ -781,14 +786,8 @@ export function closeItem(state: State, id: ItemKey): State {
   const open = itemAt(state.openItems, id);
   const closed = open === undefined ? [] : openItemBusy(open);
   const idled = idleReport(state.idled, issuerUnit(state), closed);
-  return { ...state, openItems: orderedErase(state.openItems, id, compareItemKey), busyCount: busyUnmark(state.busyCount, closed), idled };
-}
-
-/** Remove the items waiting for the occurrence `id`. */
-export function closeOwnItems(state: State, id: OccurrenceId): State {
-  const closed = orderedSelect(state.openItems, (item) => item.id.occurrence === id).flatMap(openItemBusy);
-  const openItems = orderedFilter(state.openItems, (item) => item.id.occurrence !== id);
-  return { ...state, openItems, busyCount: busyUnmark(state.busyCount, closed), idled: idleReport(state.idled, issuerUnit(state), closed) };
+  const attached = itemsDrop(state.attached, id, open?.attachedTo ?? null, compareOccurrenceId);
+  return { ...state, openItems: orderedErase(state.openItems, id, compareItemKey), attached, busyCount: busyUnmark(state.busyCount, closed), idled };
 }
 
 /**

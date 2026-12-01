@@ -71,9 +71,10 @@ theorem registered_removeVariables (ops : Operations inv) (facts : StateFacts) :
   exact Laws.Data.removeVariables_keeps (dataOps ops facts ctx.program) holds ran
 
 /-- Disarming a host keeps the completion pipeline's frame and leaves nothing attached to the host. -/
-theorem disarm_frame (state : State) (host : OccurrenceId) : Laws.Step.PipelineFrame state (state.disarm host) ∧
+theorem disarm_frame {state : State} (ready : Laws.State.RangeKeyed state) (indexed : Laws.State.AttachedIndexed state)
+    (host : OccurrenceId) : Laws.Step.PipelineFrame state (state.disarm host) ∧
     ∀ item ∈ itemList (state.disarm host).openItems, item.attachedTo ≠ some host := by
-  rw [Laws.State.disarm_eq]
+  rw [Laws.State.disarm_eq ready indexed]
   refine ⟨⟨rfl, fun found member begun => ?_,
       fun item member => (Laws.State.mem_itemList_filter_val.mp (member)).1,
       fun _ kept => kept⟩,
@@ -122,6 +123,8 @@ structure FeatureOps (inv : Program → State → Prop) : Prop where
   operations : Laws.Step.Operations inv
   /-- The issuer is fresh (DC12): a subscription's reservation takes the next issue, which the table does not hold. -/
   issuer : ∀ program s, inv program s → Laws.State.IssuerFresh s
+  /-- The open items are range-keyed and indexed by the occurrence they are attached to (`State.disarm`). -/
+  indexed : ∀ program s, inv program s → Laws.State.RangeKeyed s ∧ Laws.State.AttachedIndexed s
   work : ∀ program, Laws.Work.WorkOps program (inv program)
   flow : ∀ program, Laws.Flow.FlowOps program (inv program)
   join : ∀ program, Laws.Flow.JoinOps program (inv program) Laws.State.Settled
@@ -550,7 +553,7 @@ theorem registered_contract_of {inv : Program → State → Prop} (ops : Feature
     rw [Laws.Registry.hooks_leave] at ran
     obtain ⟨kept, disarmed⟩ := Laws.Subscriptions.leave_keeps (ops.subscriptions _) holds ran
     subst disarmed
-    exact ⟨kept, disarm_frame state occurrence.id⟩
+    exact ⟨kept, disarm_frame (ops.indexed _ _ holds).1 (ops.indexed _ _ holds).2 occurrence.id⟩
   writeOutputs := registered_writeOutputs ops.operations facts
   removeVariables := registered_removeVariables ops.operations facts
   completed _ _ _ _ holds member ran := by

@@ -198,9 +198,9 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
       fun _ held => cleared.tokensSublist.subset held
   disarm s host _ kept := by
     have issued := (Laws.Step.disarm_frame s host).issued
-    rw [Laws.State.disarm_eq] at issued ⊢
-    exact kept.shrink issued (fun _ inside => (Laws.State.mem_occurrenceList_filter_val.mp inside).1) (fun _ held => held)
-      fun _ held => held
+    have within := fun o (inside : o ∈ (s.disarm host).occurrences) => (Laws.State.disarm_occurrences s host).subset inside
+    rw [Laws.State.disarm_def] at issued within ⊢
+    exact kept.shrink issued within (fun _ held => held) fun _ held => held
   setVariable s target name value _ kept :=
     have same := Laws.State.setVariable_same s target name value
     kept.same (Laws.Step.setVariable_frame s target name value).issued same.occurrences same.signals same.tokens
@@ -326,7 +326,7 @@ theorem continued_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ Continued s where
   startReserved program s occurrence sourceType holds member unnamed := by
     refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
-    rw [Laws.State.closeOwnItems_eq]
+    rw [Laws.State.closeOwnItems_def]
     suffices started : Continued (s.startReserved occurrence sourceType).1 from
       started.same (fun _ issued => issued) rfl rfl rfl
     cases begun : occurrence.begun

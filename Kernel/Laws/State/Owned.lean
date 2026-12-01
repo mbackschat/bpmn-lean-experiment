@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Laws.State.Occurrence
-public import Kernel.Laws.State.Owners
+public import Kernel.Laws.State.ItemIndex
 
 /-! # Laws of the kernel state: an owner's scope occurrences
 

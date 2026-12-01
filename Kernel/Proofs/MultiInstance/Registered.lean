@@ -562,7 +562,7 @@ theorem composed_pipelinePhases {below : Issue → Issue → Prop} : Laws.Step.P
   { startReserved := fun _ s occurrence sourceType holds member unnamed =>
       have started := pipeline.startReserved _ s occurrence sourceType ⟨holds.1, holds.2.1.1⟩ member unnamed
       ⟨started.1, ⟨started.2, fun apart => by
-        rw [Laws.State.closeOwnItems_eq]
+        rw [Laws.State.closeOwnItems_def]
         exact ((holds.2.1.2 apart).startReserved sourceType member).unmoved rfl rfl rfl rfl rfl rfl rfl
           fun _ pending => .inl pending⟩,
         (continued.startReserved _ s occurrence sourceType ⟨holds.1, holds.2.2⟩ member unnamed).2⟩
@@ -700,6 +700,7 @@ theorem sided_bodyPhases (T : TreeMap UnitKey Transition compare) (log : RunLog)
   raisable _ _ raised origin rest holds := Proofs.Step.phases.raisable _ _ raised origin rest holds.1
   housed _ _ occurrence holds := Proofs.Step.phases.housed _ _ occurrence holds.1
   issued _ _ occurrence holds := Proofs.Step.phases.issued _ _ occurrence holds.1
+  keyed _ _ holds := Proofs.Step.phases.keyed _ _ holds.1
   bodied _ _ occurrence holds := Proofs.Step.phases.bodied _ _ occurrence holds.1
   newest _ _ request role sourceType holds := Proofs.Step.phases.newest _ _ request role sourceType holds.1
   unrun _ _ request role sourceType holds := Proofs.Step.phases.unrun _ _ request role sourceType holds.1
