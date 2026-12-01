@@ -36,6 +36,14 @@ theorem mem_subtree_scopes {s : State} (keyed : ScopesKeyed s.scopeMap) (le : Is
     x ∈ s.subtree le scope ↔ x = scope ∨ ∃ entry ∈ s.scopes, entry.id = x ∧ State.below scope.segments x.segments = true := by
   rw [mem_subtree, mem_nestedKeys_scopes keyed]
 
+/-- `State.insideHas` is `State.subtree`'s membership, under every position order. -/
+theorem insideHas_eq (s : State) (le : Issue → Issue → Bool) (scope x : ScopeOccurrenceId) :
+    s.insideHas scope x = (s.subtree le scope).contains x := by
+  rw [insideHas_def, Bool.eq_iff_iff, List.contains_iff_mem, mem_subtree, mem_nestedKeys,
+    Std.ExtTreeMap.contains_eq_isSome_getElem?]
+  simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true]
+  exact or_congr_right and_comm
+
 end Kernel.Laws.State
 
 namespace Kernel.Laws.State.RangeScopes

@@ -52,6 +52,11 @@ theorem nestedKeys_eq (s : State) (scope : ScopeOccurrenceId) :
     s.nestedKeys scope = rangeKeys s.scopeMap scope fun key => State.below scope.segments key.segments := by
   simp only [State.nestedKeys]
 
+/-- `State.insideHas` asks for `scope` or a standing key below it. -/
+theorem insideHas_def (s : State) (scope x : ScopeOccurrenceId) :
+    s.insideHas scope x = (x == scope || (State.below scope.segments x.segments && s.scopeMap.contains x)) := by
+  simp only [State.insideHas]
+
 /-- `State.inside` holds `scope` and the keys below it (`State.nestedKeys`). -/
 theorem mem_inside (s : State) (scope x : ScopeOccurrenceId) : x ∈ s.inside scope ↔ x = scope ∨ x ∈ s.nestedKeys scope := by
   simp only [State.inside, List.mem_cons]

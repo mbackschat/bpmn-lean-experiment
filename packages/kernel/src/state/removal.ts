@@ -11,7 +11,7 @@ import {
   parkedReach, heldReach, parkedList, heldList, type ReachEntry, type UnitKey, compareInstanceName,
 } from "../state.js";
 import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDrop } from "./busy.js";
-import { below, clearedItems, clearedOccurrences, itemsInside, occurrencesWithin, scopesBelow, subtree } from "./tree.js";
+import { below, clearedItems, clearedOccurrences, insideHas, itemsInside, occurrencesWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
 import { featureSlotsClear, featureSlotsKeptAlive, type ScopeOccurrenceId } from "./slots.js";
@@ -100,7 +100,7 @@ function clearedReach(
     ...state.batchTokens.filter((token) => inside.includes(token.scope)).flatMap(tokenReach), ...items.flatMap(openItemReach),
     ...scopesBelow(state, scope).filter((candidate) => candidate.id !== scope && inside.includes(candidate.id)).flatMap(scopeReach),
     ...parkedList(state.slots.parked).filter((waiting) => inside.includes(waiting.scope)).flatMap(parkedReach),
-    ...heldList(state.slots.held).filter((held) => inside.includes(held.scope)).flatMap(heldReach),
+    ...heldList(state.slots.held).filter((held) => insideHas(state, scope, held.scope)).flatMap(heldReach),
   ];
 }
 

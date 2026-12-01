@@ -424,8 +424,8 @@ theorem clearInside_reach {s : State} (counted : ReachCounted s) (indexed : Toke
     rw [made, heldList_filter]
   rw [reachEntries_count, reachEntries_count, ← scopes_eq, ← scopes_eq, clearInside_queued indexed, clearInside_items ready,
     clearInside_scopes ready.scopes, afterParked, afterHeld]
-  simp only [State.clearedReach, nested, allQueuedTokens, parked_eq, held_eq, List.filter_append, List.flatMap_append,
-    List.count_append, List.count_nil, Bool.not_and, Bool.not_not] at *
+  simp only [State.clearedReach, nested, insideHas_eq s le scope, allQueuedTokens, parked_eq, held_eq, List.filter_append,
+    List.flatMap_append, List.count_append, List.count_nil, Bool.not_and, Bool.not_not] at *
   omega
 
 /-- Leaving `scope` moves the index by what clearing it does, and by its own entry's position in its parent. -/

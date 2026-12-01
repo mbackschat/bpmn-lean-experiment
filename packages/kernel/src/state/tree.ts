@@ -41,6 +41,14 @@ export function inside(state: State, scope: ScopeOccurrenceId): readonly ScopeOc
 }
 
 /**
+ * Lean's `insideHas`: whether `key` is one of `inside(scope)`'s, `scope` itself or a standing scope occurrence strictly
+ * below it, one lookup, so a reader that asks it of each entry of a list makes no pass over the subtree per entry (DC21).
+ */
+export function insideHas(state: State, scope: ScopeOccurrenceId, key: ScopeOccurrenceId): boolean {
+  return key === scope || (below(scope, key) && scopeOf(state, key) !== null);
+}
+
+/**
  * The order positions of the scope occurrences on `inner`'s key below the key `outer`, outermost first. A key no
  * standing scope occurrence holds ranks as the root does; in a well-formed state every key between two standing ones
  * stands.

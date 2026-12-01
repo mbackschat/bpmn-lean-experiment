@@ -826,7 +826,7 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
       (by rw [withoutRecord_eq]) scope []
     simp only [State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, tree, keyOf, cleared, items,
       foldl_eraseCounters, eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter, State.calledAt,
-      State.calledBelow]
+      State.calledBelow, insideHas_def]
     simp only [withoutRecord_eq, filter_erase_comm, scopesBelow_def]
   exact (show _ = { { (State.withoutRecord s id).leaveScope le scope with busyCount := ∅, idled := ∅ } with
       busyCount := ((State.withoutRecord s id).leaveScope le scope).busyCount

@@ -73,7 +73,7 @@ the occurrences held inside; the compensation runs' resumes go with the runs (`C
     (state.batchTokens.filter (inside.contains ·.busyScope)).flatMap Token.flowReach ++ items.flatMap OpenItem.elementReach ++
     ((state.scopesBelow scope).filter ((inside.filter (· != scope)).contains ·.id)).flatMap ScopeOccurrence.elementReach ++
     (state.slots.parked.filter (inside.contains ·.occurrence.scope)).flatMap Parked.reach ++
-    (state.slots.held.filter (inside.contains ·.scope)).flatMap Held.reach
+    (state.slots.held.filter (state.insideHas scope ·.scope)).flatMap Held.reach
 
 /-- The instances the scope occurrences below `scope` call: what clearing it unmarks from the called-instance index
 (`calledIn`), read off the one key range it cuts (`scopesBelow`, DC21), never by a membership test per entry. -/

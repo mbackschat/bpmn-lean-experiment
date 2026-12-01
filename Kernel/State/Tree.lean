@@ -36,6 +36,11 @@ readers that only ask whether a scope occurrence lies inside read this. -/
 def inside (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrenceId :=
   scope :: state.nestedKeys scope
 
+/-- Whether `key` is one of `inside scope`'s: `scope` itself or a standing scope occurrence strictly below it, one
+lookup, so a reader that asks it of each entry of a list makes no pass over the subtree per entry (DC21). -/
+def insideHas (state : State) (scope key : ScopeOccurrenceId) : Bool :=
+  key == scope || (below scope.segments key.segments && state.scopeMap.contains key)
+
 /-- The order positions of the scope occurrences on `inner`'s key below the key `outer`, outermost first. A key no
 standing scope occurrence holds ranks as the root does; in a well-formed state every key between two standing ones
 stands. -/
