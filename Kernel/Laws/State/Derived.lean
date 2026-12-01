@@ -195,4 +195,22 @@ theorem childrenOf_cases {s : State} {program : Program} {scope : ScopeOccurrenc
     | none => rfl
     | some definition => exact (unbound name definition (by simp [found, named]) (by simp [boundFound, defined])).elim
 
+/-! ## Removing a record -/
+
+/-- Removing a record keeps a sublist of the occurrences, whatever the state. -/
+theorem withoutRecord_occurrences_sublist (s : State) (id : OccurrenceId) :
+    (s.withoutRecord id).occurrences.Sublist s.occurrences := by
+  rw [withoutRecord_eq, occurrences_eq, occurrences_eq, occurrenceList_eq, occurrenceList_eq]
+  exact Keyed.values_erase_sublist _ _
+
+@[simp] theorem withoutRecord_instanceId (s : State) (id : OccurrenceId) : (s.withoutRecord id).instanceId = s.instanceId := by
+  rw [withoutRecord_eq]
+
+/-- Removing an occurrence leaves the token index coherent: neither the record's removal nor the leaving moves a token
+the index does not take with it. -/
+theorem removeOccurrence_tokensIn {s : State} (indexed : TokensIndexed s) (id : OccurrenceId) :
+    TokensIndexed (s.removeOccurrence le id) := by
+  rw [removeOccurrence_def]
+  exact leaveAll_tokensIn _ _ (by rw [withoutRecord_eq]; exact indexed)
+
 end Kernel.Laws.State

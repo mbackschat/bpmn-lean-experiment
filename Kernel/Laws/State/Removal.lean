@@ -667,12 +667,6 @@ theorem withoutRecord_occurrences {s : State} (keyed : OccurrencesKeyed s.occurr
     (s.withoutRecord id).occurrences = s.occurrences.filter (·.id != id) := by
   rw [withoutRecord_eq, occurrences_eq, occurrences_eq, Keyed.erase_eq_filter_val keyed, occurrenceList_filter_val]
 
-/-- Removing a record keeps a sublist of the occurrences, whatever the state. -/
-theorem withoutRecord_occurrences_sublist (s : State) (id : OccurrenceId) :
-    (s.withoutRecord id).occurrences.Sublist s.occurrences := by
-  rw [withoutRecord_eq, occurrences_eq, occurrences_eq, occurrenceList_eq, occurrenceList_eq]
-  exact Keyed.values_erase_sublist _ _
-
 /-- Leaving a scope occurrence keeps the occurrences keyed. -/
 theorem leaveScope_occurrencesKeyed {s : State} (keyed : OccurrencesKeyed s.occurrenceMap) (scope : ScopeOccurrenceId) :
     OccurrencesKeyed (s.leaveScope le scope).occurrenceMap := by
@@ -697,9 +691,6 @@ theorem withoutRecord_rangeKeyed {s : State} (ready : RangeKeyed s) (id : Occurr
   rw [withoutRecord_eq]
   exact ready.sub (fun _ _ h => h) (Keyed.Sub.erase _ _) (ItemsSub.refl _)
 
-@[simp] theorem withoutRecord_instanceId (s : State) (id : OccurrenceId) : (s.withoutRecord id).instanceId = s.instanceId := by
-  rw [withoutRecord_eq]
-
 /-- `State.removeOccurrence` leaves the scope occurrences the owner index lists for the occurrence after removing its
 record, whatever the state. -/
 theorem removeOccurrence_def (s : State) (id : OccurrenceId) :
@@ -715,13 +706,6 @@ theorem removeOccurrence_eq {s : State} (indexed : OwnersIndexed s) (id : Occurr
       ((s.scopes.filter (·.occurrence == some id)).mergeSort fun a b => le a.position b.position).foldl
         (fun t entry => t.leaveScope le entry.id) (State.withoutRecord s id) := by
   rw [removeOccurrence_def, ownedBy_eq indexed]
-
-/-- Removing an occurrence leaves the token index coherent: neither the record's removal nor the leaving moves a token
-the index does not take with it. -/
-theorem removeOccurrence_tokensIn {s : State} (indexed : TokensIndexed s) (id : OccurrenceId) :
-    TokensIndexed (s.removeOccurrence le id) := by
-  rw [removeOccurrence_def]
-  exact leaveAll_tokensIn _ _ (by rw [withoutRecord_eq]; exact indexed)
 
 /-- Leaving a scope occurrence that holds no record `id` commutes with removing the record. -/
 theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeOccurrenceId)
