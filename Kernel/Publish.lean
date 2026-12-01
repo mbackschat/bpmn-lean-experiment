@@ -91,12 +91,27 @@ def ownedByBody (state : State) (scope : ScopeOccurrenceId) : Bool :=
   (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any
     (·.role == .multiInstanceBody)
 
+/-- Each of `scopes` with the occurrences of `occurrences` standing in it, in one pass that compares by equality only.
+Given the scope occurrences and the occurrences in key order (`State.scopes`, `State.occurrences`), as publication does,
+each gets exactly those standing in it, in key order, in a well-formed state: every occurrence stands in a standing scope
+occurrence (`Owned.occurrenceScopes`) that leads its key (`Owned.occurrenceKeys`, `Ord OccurrenceId`), so the occurrences
+standing in one scope occurrence follow those of every scope occurrence before it. A search of every occurrence per
+scope occurrence grew with their product; a key-range read per scope occurrence (`State.occurrencesAt`) cost more still
+at 400 Multi-Instance instances (2026-12-01: 38% more TypeScript operations for the observation, from five map descents
+per read, each comparing keys by their text). -/
+def standingIn : List ScopeOccurrence → List Occurrence → List (ScopeOccurrence × List Occurrence)
+  | [], _ => []
+  | scope :: rest, occurrences =>
+    let (here, later) := occurrences.span (·.scope == scope.id)
+    (scope, here) :: standingIn rest later
+
 /-- `scope` as published, `none` for the instance root, which `variables` publishes, or the invariant code that says its
-name is not there. A scope occurrence with an element and no occurrence of its own is a restored compensation context
-while a run holds it (`Compensations.restoredIn?`), and otherwise a Multi-Instance instance's, whose parent belongs to
-the body occurrence and which hosts its instance occurrence once begun. A name that is not there is never published as
-an activation 0, which names no occurrence, nor as another role. -/
-def publishedScope (state : State) (scope : ScopeOccurrence) (variables : List (String × Value)) :
+name is not there; `here` are the occurrences standing in it (`standingIn`). A scope occurrence with an element and no
+occurrence of its own is a restored compensation context while a run holds it (`Compensations.restoredIn?`), and
+otherwise a Multi-Instance instance's, whose parent belongs to the body occurrence and which hosts its instance
+occurrence once begun. A name that is not there is never published as an activation 0, which names no occurrence, nor as
+another role. -/
+def publishedScope (state : State) (scope : ScopeOccurrence) (here : List Occurrence) (variables : List (String × Value)) :
     Except String (Option PublishedScope) :=
   let processInstanceId := (state.instanceOf scope.id).text
   match scope.calledInstance, scope.element, scope.occurrence with
@@ -116,7 +131,7 @@ def publishedScope (state : State) (scope : ScopeOccurrence) (variables : List (
                   activation := subject.activation.number, role := contextRole subject.role, variables })
     | none =>
       if !scope.parent.any (ownedByBody state) then .error "published-scope-unnamed"
-      else match state.occurrences.find? fun occurrence => occurrence.scope == scope.id && occurrence.element == element with
+      else match here.find? fun occurrence => occurrence.scope == scope.id && occurrence.element == element with
         | some hosted =>
           .ok (some { processInstanceId, element := some element, activation := hosted.activation.number
                       role := .multiInstanceInstance, variables })
@@ -126,10 +141,16 @@ def publishedScope (state : State) (scope : ScopeOccurrence) (variables : List (
 canonical order. When a scope's name is not there the least of the invariant codes is the failure, and otherwise two
 scopes publishing one identity is, so a failure too reads no storage order (KD7). -/
 def publishedScopes (program : Program) (state : State) : Except Failure (List PublishedScope) :=
-  let named := state.scopes.filterMap fun scope =>
+  let scopes := state.scopes
+  let name (scope : ScopeOccurrence) (here : List Occurrence) :=
     match state.ownVariables scope.id with
     | [] => none
-    | entries => some (publishedScope state scope entries)
+    | entries => some (publishedScope state scope here entries)
+  -- Only a scope occurrence with an element and no occurrence of its own, called root aside, reads the occurrences
+  -- standing in it, so a state with none never lists the occurrences.
+  let named := if scopes.any fun scope => scope.calledInstance.isNone && scope.element.isSome && scope.occurrence.isNone
+    then (standingIn scopes state.occurrences).filterMap fun (scope, here) => name scope here
+    else scopes.filterMap (name · [])
   match named.filterMap fun | .error code => some code | .ok _ => none with
   | first :: rest =>
     .error (.semanticFailure .invariant (rest.foldl (fun least code => if code < least then code else least) first))

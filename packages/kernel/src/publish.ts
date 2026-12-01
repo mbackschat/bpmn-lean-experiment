@@ -22,8 +22,9 @@ import {
   type ScopeOccurrenceId,
   type State, ownVariables,
   issueNumber,
-  scopeOf, orderedFind,
+  scopeOf, occurrenceList,
   scopeList,
+  type Occurrence,
 } from "./state.js";
 
 export function statusName(status: InstanceStatus): string {
@@ -151,13 +152,33 @@ const named = (value: PublishedScope | null): Named => ({ ok: true, value });
 const unnamed = (code: string): Named => ({ ok: false, code });
 
 /**
- * `scope` as published, `null` for the instance root, which `variables` publishes, or the invariant code that says its
- * name is not there. A scope occurrence with an element and no occurrence of its own is a restored compensation context
- * while a run holds it (`compensationsRestoredIn`), and otherwise a Multi-Instance instance's, whose parent belongs to
- * the body occurrence and which hosts its instance occurrence once begun. A name that is not there is never published
- * as an activation 0, which names no occurrence, nor as another role.
+ * Each of `scopes` with the occurrences of `occurrences` standing in it, in one pass that compares by equality only
+ * (`Publish.standingIn`): given both in key order, as publication does, each gets exactly those standing in it, in key
+ * order, in a well-formed state, since every occurrence stands in a standing scope occurrence that leads its key. A
+ * search of every occurrence per scope occurrence grew with their product; a key-range read per scope occurrence
+ * (`occurrencesAt`) cost more still at 400 Multi-Instance instances (2026-12-01: 38% more operations for the
+ * observation, from five map descents per read, each comparing keys by their text).
  */
-function publishedScope(state: State, scope: ScopeOccurrence, entries: readonly Binding[]): Named {
+function standingIn(scopes: readonly ScopeOccurrence[], occurrences: readonly Occurrence[]): [ScopeOccurrence, Occurrence[]][] {
+  const standing: [ScopeOccurrence, Occurrence[]][] = [];
+  let next = 0;
+  for (const scope of scopes) {
+    const from = next;
+    while (next < occurrences.length && (occurrences[next] as Occurrence).scope === scope.id) next += 1;
+    standing.push([scope, occurrences.slice(from, next)]);
+  }
+  return standing;
+}
+
+/**
+ * `scope` as published, `null` for the instance root, which `variables` publishes, or the invariant code that says its
+ * name is not there; `here` are the occurrences standing in it (`standingIn`). A scope occurrence with an element and no
+ * occurrence of its own is a restored compensation context while a run holds it (`compensationsRestoredIn`), and
+ * otherwise a Multi-Instance instance's, whose parent belongs to the body occurrence and which hosts its instance
+ * occurrence once begun. A name that is not there is never published as an activation 0, which names no occurrence, nor
+ * as another role.
+ */
+function publishedScope(state: State, scope: ScopeOccurrence, here: readonly Occurrence[], entries: readonly Binding[]): Named {
   const processInstanceId = instanceText(instanceOf(state, scope.id));
   if (scope.calledInstance !== null) {
     return named({ processInstanceId, element: null, activation: 0, role: ScopeRole.ProcessInstance, variables: entries });
@@ -185,7 +206,7 @@ function publishedScope(state: State, scope: ScopeOccurrence, entries: readonly 
   }
   const parent = scopeOccurrenceParent(scope);
   if (parent === null || !ownedByBody(state, parent)) return unnamed("published-scope-unnamed");
-  const hosted = orderedFind(state.occurrences, (occurrence) => occurrence.scope === scope.id && occurrence.element === element);
+  const hosted = here.find((occurrence) => occurrence.scope === scope.id && occurrence.element === element);
   if (hosted === undefined) return unnamed("published-instance-not-begun");
   return named({ processInstanceId, element, activation: issueNumber(hosted.activation), role: ScopeRole.MultiInstanceInstance, variables: entries });
 }
@@ -196,10 +217,16 @@ function publishedScope(state: State, scope: ScopeOccurrence, entries: readonly 
  * publishing one identity is, so a failure too reads no storage order (KD7).
  */
 export function publishedScopes(program: Program, state: State): Result<readonly PublishedScope[]> {
-  const names = scopeList(state.scopes).flatMap((scope): Named[] => {
+  const scopes = scopeList(state.scopes);
+  const name = (scope: ScopeOccurrence, here: readonly Occurrence[]): Named[] => {
     const entries = ownVariables(state, scope.id);
-    return entries.length === 0 ? [] : [publishedScope(state, scope, entries)];
-  });
+    return entries.length === 0 ? [] : [publishedScope(state, scope, here, entries)];
+  };
+  // Only a scope occurrence with an element and no occurrence of its own, called root aside, reads the occurrences
+  // standing in it, so a state with none never lists the occurrences.
+  const names = scopes.some((scope) => scope.calledInstance === null && scope.element !== null && scope.occurrence === null)
+    ? standingIn(scopes, occurrenceList(state.occurrences)).flatMap(([scope, here]) => name(scope, here))
+    : scopes.flatMap((scope) => name(scope, []));
   const codes = names.flatMap((name) => (name.ok ? [] : [name.code]));
   const [first, ...rest] = codes;
   if (first !== undefined) {

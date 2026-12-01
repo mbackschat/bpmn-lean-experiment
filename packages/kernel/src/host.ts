@@ -58,6 +58,7 @@ import {
   type WaitView,
   breadthUnitKey, issueNotAfter, itemsInOrder, ownVariables, type OccurrenceName,
   issueNumber,
+  compareScopeOccurrenceId, type OrderedMap, orderedGet, orderedInsertIfNew, type ScopeOccurrenceId,
 } from "./state.js";
 import { messageTriggerChannel } from "./hooks.js";
 
@@ -309,15 +310,24 @@ function currentInputs(state: State, item: OpenItem, view: WaitView): WaitView {
   return { ...view, userTask: { ...view.userTask, inputs } };
 }
 
-function openWait(program: Program, state: State, item: OpenItem): OpenWait {
-  const root = instanceRoot(state, item.scope);
+/**
+ * The called definition of each process instance by its root scope occurrence, the first instance with a root winning as
+ * a search of `slots.instances` would: built once per view, so an open wait looks its definition up by key
+ * (`Host.definitionsByRoot`).
+ */
+function definitionsByRoot(state: State): OrderedMap<ScopeOccurrenceId, DefinitionRef | null> {
+  return state.slots.instances.reduce<OrderedMap<ScopeOccurrenceId, DefinitionRef | null>>(
+    (byRoot, data) => orderedInsertIfNew(byRoot, data.root, data.definition, compareScopeOccurrenceId), null);
+}
+
+function openWait(program: Program, state: State, definitions: OrderedMap<ScopeOccurrenceId, DefinitionRef | null>, item: OpenItem): OpenWait {
   return {
     id: publicRef(program, {
       processInstanceId: instanceText(instanceOf(state, item.scope)),
       element: item.element,
       activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
     }),
-    definition: state.slots.instances.find((instance) => instance.root === root)?.definition ?? null,
+    definition: orderedGet(definitions, instanceRoot(state, item.scope), compareScopeOccurrenceId) ?? null,
     view: currentInputs(state, item, openKindView(item.kind)),
   };
 }
@@ -341,8 +351,9 @@ function publicJournal(program: Program, journal: readonly Transition[]): Transi
 
 export function hostView(program: Program, state: State): View {
   // A committed state holds committed positions only, which every unit order orders alike.
+  const definitions = definitionsByRoot(state);
   const openWaits = itemsInOrder((left, right) => issueNotAfter(breadthUnitKey, state.issued, left, right), state.openItems)
-    .map((item) => openWait(program, state, item));
+    .map((item) => openWait(program, state, definitions, item));
   return {
     status: state.status,
     failure: state.failure === null ? null : publicFailure(program, state.failure),

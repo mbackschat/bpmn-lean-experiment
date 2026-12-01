@@ -184,10 +184,16 @@ def currentInputs (state : State) (item : OpenItem) (view : WaitView) : WaitView
     let own := state.ownVariables (state.ownScope item.id.occurrence item.scope)
     { view with userTask := some { task with inputs := task.inputs.flatMap fun (name, _) => own.filter (·.1 == name) } }
 
-def openWait (program : Program) (state : State) (item : OpenItem) : OpenWait :=
+/-- The called definition of each process instance by its root scope occurrence, the first instance with a root winning
+as a search of `FeatureSlots.instances` would: built once per view, so an open wait looks its definition up by key. -/
+def definitionsByRoot (state : State) : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare :=
+  state.slots.instances.foldl (fun byRoot data => byRoot.insertIfNew data.root data.definition) ∅
+
+def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
+    (item : OpenItem) : OpenWait :=
   { id := publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
                               activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0 }
-    definition := (state.slots.instances.find? (·.root == state.instanceRoot item.scope)).bind (·.definition)
+    definition := (definitions.get? (state.instanceRoot item.scope)).join
     view := currentInputs state item item.kind.view }
 
 /-- The journal as published: no start or end of an occurrence its element does not publish (`Program.publishesOccurrences`,
@@ -203,7 +209,8 @@ def publicJournal (program : Program) (journal : List Transition) : List Transit
 
 def hostView (program : Program) (state : State) : View :=
   -- A committed state holds committed positions only, which every unit order orders alike.
-  let openWaits := (itemsInOrder (Issue.notAfter UnitKey.breadth.val) state.openItems).map (openWait program state)
+  let definitions := definitionsByRoot state
+  let openWaits := (itemsInOrder (Issue.notAfter UnitKey.breadth.val) state.openItems).map (openWait program state definitions)
   { status := state.status, failure := state.failure.map (publicFailure program), openWaits
     addresses := addressesOf openWaits
     journal := publicJournal program state.journal
