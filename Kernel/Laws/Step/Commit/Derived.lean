@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.Step.Commit
 public import Kernel.Laws.State.Reach
 public import Kernel.Laws.State.Resumes
+public import Kernel.Laws.State.ParkedIndex
 
 /-! # Laws of the step function: what the commit's equations imply
 
@@ -512,6 +513,7 @@ theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compac
 /-- The feature slots a commit leaves: the settled state's, renamed. -/
 theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) :
     t.slots = { renameSlots (commitRenaming schedule start log s) s.slots with
+      parkedIndex := t.slots.parkedIndex
       compensation := { (renameSlots (commitRenaming schedule start log s) s.slots).compensation with
         holders := t.slots.compensation.holders, resumes := t.slots.compensation.resumes
         triggers := t.slots.compensation.triggers } } := by
@@ -520,6 +522,17 @@ theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compac
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
   rw [frame, renameState_eq]
+
+/-- A commit keeps the parking order index indexing the arrivals: the renaming builds it afresh from the renamed arrivals
+(`renameSlots`), and a commit that renames nothing leaves the state as it was. -/
+theorem compact_parkedIndexed {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+    (indexed : ParkedIndexed s) : ParkedIndexed t := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact indexed
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted ParkedIndexed
+  rw [frame, renameState_eq, renameSlots_eq]
+  exact parkedIndexOf_covers _
 
 /-- A commit keeps the running-context index coherent: the renaming builds it afresh from the renamed runs
 (`renameSlots`), and a commit that renames nothing leaves the state as it was. -/

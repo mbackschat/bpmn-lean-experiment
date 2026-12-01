@@ -13,6 +13,11 @@ import {
   UnitStepTag,
 } from "./key.js";
 import { orderedGet, type OrderedMap, orderedOfSortedChecked, orderedSize } from "./map.js";
+/** Re-exported for `parked-order.ts`, as Lean's `Kernel.State.ParkedOrder` sees `Kernel.State.Key` only through this module. */
+export {
+  breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, type FreshIssue, freshIssue, issueNumber, occurrenceAnchor,
+  occurrenceIdParts, type OccurrenceId, type ScopeOccurrenceId, type UnitKey,
+} from "./key.js";
 import type { State } from "../state.js";
 
 /**

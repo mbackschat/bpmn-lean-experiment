@@ -169,6 +169,8 @@ def journalRows : List Field := [
 def slotRows : List Field := [
   -- `FeatureSlots`
   content ``Kernel.FeatureSlots.parkedMap,
+  ⟨``Kernel.FeatureSlots.parkedIndex, .index [``Kernel.FeatureSlots.parkedMap]
+    fun state => { state with slots := { state.slots with parkedIndex := ∅ } }⟩,
   content ``Kernel.FeatureSlots.heldMap,
   content ``Kernel.FeatureSlots.multiInstanceMap,
   content ``Kernel.FeatureSlots.compensation,

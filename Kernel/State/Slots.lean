@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State.Input
+public import Kernel.State.ParkedOrder
 public import Kernel.State.Range
 public import Kernel.State.Reach
 
@@ -421,6 +422,9 @@ structure Parked where
   flow : FlowId
   deriving DecidableEq
 
+/-- The place of `waiting` in the parking order at `rank` (`Kernel.State.ParkedOrder`). -/
+abbrev Parked.placeAt (rank : Nat) (waiting : Parked) : ParkedPlace := .ofArrival rank waiting.occurrence waiting.flow
+
 /-- A parked arrival is a position of its flow, parked, in its scope occurrence (`State.reachIn`). -/
 @[expose] def Parked.reach (waiting : Parked) : List (ScopeOccurrenceId × ReachKey) :=
   [(waiting.occurrence.scope, .parked waiting.flow)]
@@ -481,9 +485,11 @@ structure InstanceData where
 /-- Feature-owned data. `parkedMap` holds the occurrences that reached a join and wait for its other incoming flows
 (`Kernel.Feature.Flow`), by occurrence, `FeatureSlots.parked` its list view; `heldMap` holds those at an Activity whose InputSet is unavailable
 ([BPMN 2.0.2 §10.4.2](../docs/reference/bpmn-2.0.2/README.md), `Kernel.Feature.Work`), by occurrence;
-`FeatureSlots.held` is its list view. -/
+`FeatureSlots.held` is its list view. `parkedIndex` is the parking order index of `parkedMap` (DC14, DC21,
+`Laws.State.ParkedIndexed`), written with it only by the State layer. -/
 structure FeatureSlots where
   parkedMap : ParkedMap := ∅
+  parkedIndex : ParkedIndex := ∅
   heldMap : HeldMap := ∅
   multiInstanceMap : MultiInstanceMap := ∅
   compensation : Compensations := {}
@@ -513,6 +519,7 @@ def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurre
   let children := scopeSet nested
   { parkedMap := inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope))
       slots.parkedMap
+    parkedIndex := inside.foldl ParkedIndex.clearScope slots.parkedIndex
     heldMap := slots.heldMap.filter fun _ scope => !gone.contains scope
     multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !gone.contains record.scope
     compensation := { slots.compensation.dropScopes inside with

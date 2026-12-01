@@ -233,7 +233,7 @@ theorem enterCalled_frame (formed : WellFormed program s) (called : Program) {ca
   refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) {
       occurrenceOrdinals := rfl, scopeMap := rfl, variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩,
       tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
-      instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside⟩ }
+      instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed⟩ }
     ?_ (by simp) issued (.insert_insert formed.issuer rfl)
   exact Laws.State.scopes_fresh formed
 

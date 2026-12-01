@@ -7,6 +7,7 @@ public import Kernel.Laws.Flow.Rules
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Flow.Reach
 import Kernel.Laws.State.Summarized
+import Kernel.Laws.State.ParkedIndex
 import all Kernel.Feature.Flow
 
 /-! # Laws of flow: Flow's hooks against the rules
@@ -316,7 +317,7 @@ structure JoinOps (program : Program) (inv : State → Prop) (settled : State �
   /-- A begun occurrence that stands parked at a join in its own scope occurrence, on the flow it arrived by. -/
   park : ∀ state waiting, inv state → (∃ occurrence ∈ state.occurrences, occurrence.id = waiting.occurrence ∧
     occurrence.begun = true ∧ occurrence.scope = waiting.occurrence.scope ∧ occurrence.incoming = some waiting.flow) →
-      inv (state.park waiting)
+      program.target? waiting.flow = some waiting.occurrence.element → inv (state.park waiting)
   /-- Some join waits taken off. -/
   unpark : ∀ state (consumed : List Parked), inv state → inv (state.unpark consumed)
   parked : ∀ state waiting, inv state → waiting ∈ state.slots.parked → settled state waiting.occurrence
@@ -367,15 +368,37 @@ theorem completeAll_keeps {program : Program} {inv : State → Prop} {settled : 
       ops.completed state other id _ [] .outward (all other (List.mem_cons_of_mem _ member))
     exact ⟨kept, fun other held => carried other (ops.completed state other id _ [] .outward held)⟩
 
+/-- **`filled` is the scan it replaces**: under `ReachCounted`, the reach index's parked keys are the parked arrivals'. -/
+theorem filled_eq {state : State} (counted : Laws.State.ReachCounted state) (incoming : List FlowId) (scope : ScopeOccurrenceId) :
+    Feature.Flow.filled state incoming scope =
+      incoming.filter fun flow => state.slots.parked.any fun w => w.flow == flow && w.occurrence.scope == scope := by
+  unfold Feature.Flow.filled
+  refine List.filter_congr fun flow _ => Bool.eq_iff_iff.mpr ?_
+  rw [Laws.State.parkedReach_iff counted, List.any_eq_true]
+  simp
+
 /-- The join waits a firing consumes are parked in its scope occurrence, under either schedule. -/
 theorem consumed_scope {ctx : Ctx} {state : State} {incoming : List FlowId} {scope : ScopeOccurrenceId} {waiting : Parked}
     (member : waiting ∈ Feature.Flow.consumed ctx state incoming scope) :
     waiting ∈ state.slots.parked ∧ waiting.occurrence.scope = scope := by
   unfold Feature.Flow.consumed at member
   obtain ⟨flow, _, found⟩ := List.mem_filterMap.mp member
-  have filtered := List.mem_filter.mp (Laws.State.leastBy_mem found)
-  simp only [Bool.and_eq_true, beq_iff_eq] at filtered
-  exact ⟨filtered.1, filtered.2.2⟩
+  cases target : ctx.program.target? flow with
+  | none => rw [target] at found; cases found
+  | some element =>
+    rw [target, Option.bind_some] at found
+    split at found
+    · exact Laws.State.leastParked_mem found
+    · cases committed : state.committedParked scope element flow with
+      | some w =>
+        rw [committed, Option.some_or] at found
+        cases found
+        exact Laws.State.committedParked_mem committed
+      | none =>
+        rw [committed, Option.none_or] at found
+        have filtered := List.mem_filter.mp (Laws.State.leastBy_mem found)
+        simp only [Bool.and_eq_true, beq_iff_eq] at filtered
+        exact ⟨filtered.1, filtered.2.2⟩
 
 /-- A firing join continues with the offered occurrence or with one it consumes, under either schedule. -/
 theorem continuing_cases (ctx : Ctx) (occurrence : OccurrenceId) (consumed : List Parked) :
@@ -407,12 +430,12 @@ theorem gateway_offered {program : Program} {state held : State} {occurrence : O
 
 /-- A join keeps `inv` for a begun occurrence that stands: it parks it, and a firing completes occurrences parked,
 the one that leaves by flows the gateway `element` lists. -/
-theorem join_keeps {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop}
-    (ops : JoinOps program inv settled) {ctx : Ctx} {occurrence : Occurrence} {incoming : List FlowId} {state after : State}
+theorem join_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
+    (ops : JoinOps ctx.program inv settled) {occurrence : Occurrence} {incoming : List FlowId} {state after : State}
     {ready : State → Bool} {flows : State → Except Failure (List FlowId)} {element : Element} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
-    (gateway : program.element? occurrence.element = some element ∨ ∃ waiting ∈ state.slots.parked,
-      waiting.occurrence = occurrence.id ∧ (program.target? waiting.flow).bind program.element? = some element)
+    (gateway : ctx.program.element? occurrence.element = some element ∨ ∃ waiting ∈ state.slots.parked,
+      waiting.occurrence = occurrence.id ∧ (ctx.program.target? waiting.flow).bind ctx.program.element? = some element)
     (listed : ∀ current selected, flows current = .ok selected → ∀ flow ∈ selected, Listed element flow)
     (ran : Feature.Flow.join ctx occurrence incoming state ready flows = .ok after) :
     inv after := by
@@ -433,6 +456,9 @@ theorem join_keeps {program : Program} {inv : State → Prop} {settled : State �
         exact ⟨state, holds, fun _ h _ => h, fun _ h => h, fun _ h => h, .inl ⟨occurrence, member, rfl,
           gateway_offered gateway member (fun _ waiting => waiting) (listed _ _ taken flow inside)⟩⟩
   rw [ite_eq_right short] at ran
+  split at ran
+  · cases ran
+  rename_i onTarget
   -- The parked state: the occurrence was parked already, or is parked now.
   generalize parkedState : (if state.slots.parkedMap.contains occurrence.id = true then state
     else state.park { occurrence := occurrence.id, flow }) = parked at ran
@@ -442,7 +468,8 @@ theorem join_keeps {program : Program} {inv : State → Prop} {settled : State �
     split
     · exact ⟨holds, own, rfl, fun _ waiting => waiting⟩
     · rename_i fresh
-      refine ⟨ops.park _ _ holds ⟨occurrence, member, rfl, begun, (ops.keyed _ _ holds member).symm, arrived⟩,
+      have target : ctx.program.target? flow = some occurrence.id.element := by simpa [fresh] using onTarget
+      refine ⟨ops.park _ _ holds ⟨occurrence, member, rfl, begun, (ops.keyed _ _ holds member).symm, arrived⟩ target,
         ops.reparked _ _ _ own, by rw [Laws.State.park_eq], fun _ waiting => ?_⟩
       rw [Laws.State.park_eq]
       exact (Laws.State.mem_parkedList_insert_fresh (Bool.eq_false_iff.mpr fresh)).mpr (.inr waiting)
@@ -469,7 +496,7 @@ theorem join_keeps {program : Program} {inv : State → Prop} {settled : State �
     (parked.unpark consumed) unparkedHolds fun id inside => by
       obtain ⟨waiting, held, rfl⟩ := List.mem_map.mp (List.mem_filter.mp inside).1
       exact carry _ (taken waiting held).1
-  have offered : ∀ flow ∈ selected, Offered program parked occurrence.scope flow :=
+  have offered : ∀ flow ∈ selected, Offered ctx.program parked occurrence.scope flow :=
     fun flow inside => gateway_offered gateway present parkedWaits (listed _ _ chosen flow inside)
   simp only [Laws.State.unpark_eq] at carry kept carried ⊢
   rw [completeAll_eq] at kept carried ⊢

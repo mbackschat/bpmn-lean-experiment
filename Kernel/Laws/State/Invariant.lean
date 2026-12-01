@@ -657,6 +657,9 @@ theorem idle_busyScopes {s : State} (counted : BusyCounted s) (scope : ScopeOccu
   rw [counted scope]
   cases member : s.busyScopes.contains scope <;> simp_all [List.count_eq_zero]
 
+/-- The parking order index indexes the parked arrivals (DC14, DC21), so its reads are the map's (`leastParked_eq`). -/
+abbrev ParkedIndexed (s : State) : Prop := Covers s.slots.parkedIndex s.slots.parkedMap
+
 /-- The state invariants together: what holds of every committed state and between any two micro-steps of a closure,
 relative to the program the instance runs. -/
 structure WellFormed (program : Program) (s : State) : Prop where
@@ -692,6 +695,8 @@ structure WellFormed (program : Program) (s : State) : Prop where
   reach : ReachCounted s
   called : CalledIndexed s
   triggers : TriggersCounted s.slots.compensation
+  parkedTargets : ParkedTargets program s.slots.parkedMap
+  parkedIndexed : ParkedIndexed s
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
 stands (`Owned.itemOccurrences`). -/

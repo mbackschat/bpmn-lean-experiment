@@ -144,6 +144,8 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     rw [(scopes.flatMap_right _).count_eq]
     simp [sample, rootScope, childScope]
   triggers := fun _ => by simp [sample]
+  parkedTargets := fun _ member => by simp [sample] at member
+  parkedIndexed := fun _ => by simp [sample]
   tokensIn := fun _ _ => by simp [sample]
   owners := ownersOf_indexed sampleScopes
   attached := itemsOf_indexed (·.attachedTo) (ofItems [innerItem kind, outerItem kind])

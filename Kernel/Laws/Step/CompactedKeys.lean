@@ -576,7 +576,8 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     resumes := compact_resumes ran formed.resumes
     reach := compact_reachCounted ran (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl)
     called := compact_called ran formed.called
-    triggers := compact_triggers ran formed.triggers }
+    triggers := compact_triggers ran formed.triggers
+    parkedTargets := compact_parkedTargets ran formed.parkedTargets, parkedIndexed := compact_parkedIndexed ran formed.parkedIndexed }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/
 theorem orderJournal_wellFormed {program : Program} {start state : State} {log : RunLog} {after : State}

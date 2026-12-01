@@ -303,7 +303,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     enters.issuer formed.issuer, busy, indexed, owners,
     by rw [AttachedIndexed, enters.attachedIndex, enters.itemMap.1]; exact formed.attached,
     by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, resumes, reach, called,
-    triggers⟩
+    triggers, formed.parkedTargets.sub enters.slots.parked, enters.slots.indexed formed.parkedIndexed⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -446,7 +446,7 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
       slotsFrom := fun _ _ held => entered_slots held, occurrenceOrdinals := rfl,
       scopeMap := rfl,
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
-      instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside⟩ } busy reach formed.tokensIn owners formed.holders
+      instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed⟩ } busy reach formed.tokensIn owners formed.holders
       formed.resumes indexed formed.triggers stands
     (ScopeOccurrenceId.parent?_child _ _ _) (fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩)
     fun name same => by
@@ -706,7 +706,8 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   resumes := formed.resumes
   reach := reach
   called := formed.called
-  triggers := formed.triggers }
+  triggers := formed.triggers
+  parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed }
   case claimed =>
     exact ⟨(fun item member attached reserved other inside same => formed.claimed.attached item
         (items_same member rfl) attached reserved other (items_same inside rfl) same),

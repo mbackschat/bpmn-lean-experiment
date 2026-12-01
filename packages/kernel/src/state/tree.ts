@@ -14,6 +14,8 @@ import {
   scopeOf, scopeParent, type State, type OrderedMap,
 } from "../state.js";
 import { rangeKeys, rangeValues } from "./range.js";
+import { parkedFirst, placeLive } from "./parked-order.js";
+import { type ElementId, type FlowId } from "../il/types.js";
 
 /**
  * Whether the key `inner` lies strictly below the key `outer`: `outer` is a proper tail of it. A key's text ends with its
@@ -109,6 +111,25 @@ export function occurrencesWithin(state: State, scope: ScopeOccurrenceId): Occur
  */
 export function parkedWithin(state: State, scope: ScopeOccurrenceId): Parked[] {
   return rangeValues(state.slots.parked, occurrenceAnchor(scope), (key) => atOrBelow(scope, occurrenceIdParts(key).scope), compareOccurrenceId);
+}
+
+/**
+ * Lean's `State.leastParked`: the arrival parked on `flow` at the join `element` in `scope` whose place comes first in the
+ * parking order index (`parked-order.ts`), of least order position under `orderInvariant`; checked against the parked map.
+ */
+export function leastParked(state: State, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): Parked | null {
+  const place = parkedFirst(state.slots.parkedIndex, scope, element, flow);
+  return place !== null && placeLive(state.slots.parked, place) ? { occurrence: place.occurrence, flow: place.flow, scope: place.scope } : null;
+}
+
+/**
+ * Lean's `State.committedParked`: `leastParked` when its arrival's issue is committed, which comes before every fresh
+ * position under either schedule.
+ */
+export function committedParked(state: State, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): Parked | null {
+  const place = parkedFirst(state.slots.parkedIndex, scope, element, flow);
+  return place !== null && place.tie.tag === 1 && placeLive(state.slots.parked, place)
+    ? { occurrence: place.occurrence, flow: place.flow, scope: place.scope } : null;
 }
 
 /** The open items keyed within `scope`, in key order: one key range (`State.itemsWithin`). */

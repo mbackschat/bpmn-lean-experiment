@@ -451,7 +451,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     batchIntents: [],
     outboxes: null,
     slots: {
-      parked: null,
+      parked: null, parkedIndex: null,
       held: null,
       multiInstances: null,
       compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null },

@@ -48,7 +48,10 @@ nowhere yet (`Feature.Flow.join`); one parked already has its entry replaced, th
 key's, unmoved. -/
 def park (state : State) (waiting : Parked) : State :=
   { state with
-      slots := { state.slots with parkedMap := state.slots.parkedMap.insert waiting.occurrence waiting.flow }
+      slots := { state.slots with
+        parkedMap := state.slots.parkedMap.insert waiting.occurrence waiting.flow
+        parkedIndex := ((state.slots.parkedMap[waiting.occurrence]?).elim state.slots.parkedIndex fun flow =>
+          state.slots.parkedIndex.erase (Parked.placeAt 0 { occurrence := waiting.occurrence, flow })).insert (waiting.placeAt 0) () }
       busyCount := busyUnmark (busyMark state.busyCount [waiting.occurrence.scope])
         ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
       idled := idleReport state.idled state.issuing
@@ -56,14 +59,21 @@ def park (state : State) (waiting : Parked) : State :=
       reachIn := reachUnmark (reachMark state.reachIn waiting.reach)
         ((state.slots.parkedMap[waiting.occurrence]?).toList.flatMap fun flow => Parked.reach { occurrence := waiting.occurrence, flow }) }
 
-/-- Take the arrivals `consumed` off their joins. -/
+/-- The arrivals of `consumed` that `parked` holds, once each, in the order `consumed` lists them: what `unpark` takes
+off, each by its key. -/
+def unparkedOf (parked : ParkedMap) (consumed : List Parked) : List Parked :=
+  (consumed.filter fun waiting => parked[waiting.occurrence]? == some waiting.flow).eraseDups
+
+/-- Take the arrivals `consumed` off their joins, each by its key in the parked map and its place in the index (DC21). -/
 def unpark (state : State) (consumed : List Parked) : State :=
+  let gone := unparkedOf state.slots.parkedMap consumed
   { state with
       slots := { state.slots with
-        parkedMap := state.slots.parkedMap.filter fun occurrence flow => !consumed.contains { occurrence, flow } }
-      busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
-      idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
-      reachIn := reachUnmark state.reachIn ((state.slots.parked.filter (consumed.contains ·)).flatMap Parked.reach) }
+        parkedMap := gone.foldl (fun parked waiting => parked.erase waiting.occurrence) state.slots.parkedMap
+        parkedIndex := gone.foldl (fun index waiting => index.erase (waiting.placeAt 0)) state.slots.parkedIndex }
+      busyCount := busyUnmark state.busyCount (gone.map (·.occurrence.scope))
+      idled := idleReport state.idled state.issuing (gone.map (·.occurrence.scope))
+      reachIn := reachUnmark state.reachIn (gone.flatMap Parked.reach) }
 
 /-- Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). -/
 def putHeld (state : State) (occurrence : Occurrence) : State :=

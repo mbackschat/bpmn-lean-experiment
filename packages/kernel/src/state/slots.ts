@@ -8,6 +8,7 @@ import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
 import { eraseRange } from "./range.js";
+import { type ParkedIndex, parkedIndexClear } from "./parked-order.js";
 import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
@@ -470,10 +471,12 @@ export interface InstanceData {
  * Feature-owned data. `parked` holds the occurrences that reached a join and wait for its other incoming flows
  * (`feature/flow.ts`), by occurrence: Lean's `parkedMap`, whose list view is `parkedList`; `held` holds those at an Activity whose InputSet is unavailable (BPMN 2.0.2 §10.4.2,
  * `feature/work.ts`), by occurrence: Lean's `heldMap`. `multiInstances` holds the running Multi-Instance Activities keyed
- * by body occurrence: Lean's `multiInstanceMap`.
+ * by body occurrence: Lean's `multiInstanceMap`. `parkedIndex` is the parking order index of `parked` (DC14, DC21), written
+ * with it only by the State layer.
  */
 export interface FeatureSlots {
   readonly parked: ParkedMap;
+  readonly parkedIndex: ParkedIndex;
   readonly held: HeldMap;
   readonly multiInstances: MultiInstanceMap;
   readonly compensation: Compensations;
@@ -504,6 +507,7 @@ export function featureSlotsClear(
   return {
     parked: inside.reduce((parked, scope) =>
       eraseRange(parked, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.parked),
+    parkedIndex: inside.reduce(parkedIndexClear, slots.parkedIndex),
     held: orderedFilter(slots.held, (entry) => !orderedHas(gone, entry.scope, compareScopeOccurrenceId)),
     multiInstances: orderedFilter(slots.multiInstances, (run) => !orderedHas(gone, run.scope, compareScopeOccurrenceId)),
     compensation: {

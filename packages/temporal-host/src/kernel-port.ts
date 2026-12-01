@@ -285,7 +285,8 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // and a unit key is never a wire value. Nor the busy and reach indexes, which `busyScopes` and `reachEntries` derive
   // (DC21), nor the owner, attachment and element indexes, which the scope occurrences and the open items determine (DC21),
   // nor the called-instance index and the committed idle reports, which the scope occurrences and the busy index determine
-  // (`idleSeed`), nor the running-context, resume and trigger indexes, which the runs determine (DC29): decoding rebuilds them
+  // (`idleSeed`), nor the running-context, resume and trigger indexes, which the runs determine (DC29), nor the parking order
+  // index, which the parked arrivals determine at rank 0, a run rank living only in a settle record (DC4): decoding rebuilds them
   // (`restoreIndexes`). Nor the idle reports, the token index and the instances the closure left, empty at commit (`orderJournal`). Every keyed family travels as its list view in key order, the decode
   // rebuilding its map (`keyed`).
   encodeState: (state) => {
@@ -302,8 +303,10 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
     if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
     const { holders, resumes, triggers, ...compensation } = committed.slots.compensation;
+    const { parkedIndex, ...kept } = committed.slots;
+    if (orderedEntries(parkedIndex).some(([place]) => place.tie.rank !== 0)) throw new Error("a committed state holds a run rank");
     const slots = {
-      ...committed.slots, parked: parkedList(committed.slots.parked), held: heldList(committed.slots.held),
+      ...kept, parked: parkedList(committed.slots.parked), held: heldList(committed.slots.held),
       multiInstances: multiInstanceList(committed.slots.multiInstances).map(wireMultiInstanceRun),
       compensation: { ...compensation, retained: compensation.retained.map(wireRecord), runs: runList(compensation.runs).map(wireRun) },
     };
@@ -329,7 +332,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
       triggers: null,
     };
     const slots: FeatureSlots = {
-      ...wire.slots, parked: parkedMapOf(wire.slots.parked), held: keyed("slots.held", heldMapOf(wire.slots.held)),
+      ...wire.slots, parked: parkedMapOf(wire.slots.parked), parkedIndex: null, held: keyed("slots.held", heldMapOf(wire.slots.held)),
       multiInstances: keyed("slots.multiInstances", multiInstanceMapOf(wire.slots.multiInstances.map(({ instances, ...run }) => ({ ...run, ...runIndexes(instances) })))), compensation,
     };
     const bound = program.options.bounds.instanceIdentityBytes;

@@ -48,7 +48,11 @@ import {
   tokenReach,
   parkedReach,
   heldReach,
+  positionUnit,
+  type Issue,
 } from "../state.js";
+import { compareParkedPlace, placeOfArrival } from "./parked-order.js";
+import { orderedErase, orderedInsert } from "./occurrence.js";
 
 /** Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. */
 export function takeToken(state: State, unit: UnitKey): State {
@@ -85,21 +89,40 @@ export function rekindItem(state: State, id: ItemKey, kind: OpenKind): State {
 export function park(state: State, waiting: Parked): State {
   const [parked, replaced] = orderedPut(state.slots.parked, waiting.occurrence, waiting, compareOccurrenceId);
   const unmarked = replaced === undefined ? [] : [waiting.scope];
+  const unitOf = (issue: Issue): UnitKey => positionUnit(state.issued, issue);
+  const kept = replaced === undefined ? state.slots.parkedIndex
+    : orderedErase(state.slots.parkedIndex, placeOfArrival(0, waiting.occurrence, replaced.flow, unitOf), compareParkedPlace);
+  const parkedIndex = orderedInsert(kept, placeOfArrival(0, waiting.occurrence, waiting.flow, unitOf), true, compareParkedPlace);
   return {
-    ...state, slots: { ...state.slots, parked }, busyCount: busyUnmark(busyMark(state.busyCount, [waiting.scope]), unmarked),
+    ...state, slots: { ...state.slots, parked, parkedIndex }, busyCount: busyUnmark(busyMark(state.busyCount, [waiting.scope]), unmarked),
     idled: idleReport(state.idled, issuerUnit(state), unmarked),
     reachIn: reachUnmark(reachMark(state.reachIn, parkedReach(waiting)), parkedReach(replaced)),
   };
 }
 
-/** Take the arrivals `consumed` off their joins. */
+/**
+ * Lean's `unparkedOf`: the arrivals of `consumed` that `parked` holds, once each, in the order `consumed` lists them: what
+ * `unpark` takes off, each by its key.
+ */
+function unparkedOf(parked: State["slots"]["parked"], consumed: readonly Parked[]): Parked[] {
+  const gone: Parked[] = [];
+  for (const waiting of consumed) {
+    if (orderedGet(parked, waiting.occurrence, compareOccurrenceId)?.flow !== waiting.flow) continue;
+    if (!gone.some((entry) => parkedEquals(entry, waiting))) gone.push(waiting);
+  }
+  return gone;
+}
+
+/** Take the arrivals `consumed` off their joins, each by its key in the parked map and its place in the index (DC21). */
 export function unpark(state: State, consumed: readonly Parked[]): State {
-  const taken = (waiting: Parked): boolean => consumed.some((entry) => parkedEquals(entry, waiting));
-  const parked = orderedFilter(state.slots.parked, (waiting) => !taken(waiting));
-  const gone = parkedList(state.slots.parked).filter(taken);
+  const gone = unparkedOf(state.slots.parked, consumed);
+  const unitOf = (issue: Issue): UnitKey => positionUnit(state.issued, issue);
+  const parked = gone.reduce((map, waiting) => orderedErase(map, waiting.occurrence, compareOccurrenceId), state.slots.parked);
+  const parkedIndex = gone.reduce((index, waiting) =>
+    orderedErase(index, placeOfArrival(0, waiting.occurrence, waiting.flow, unitOf), compareParkedPlace), state.slots.parkedIndex);
   const unmarked = gone.map((waiting) => waiting.scope);
   return {
-    ...state, slots: { ...state.slots, parked }, busyCount: busyUnmark(state.busyCount, unmarked),
+    ...state, slots: { ...state.slots, parked, parkedIndex }, busyCount: busyUnmark(state.busyCount, unmarked),
     reachIn: reachUnmark(state.reachIn, gone.flatMap(parkedReach)),
     idled: idleReport(state.idled, issuerUnit(state), unmarked),
   };

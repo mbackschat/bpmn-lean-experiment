@@ -81,6 +81,8 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   reach := initial_reach instanceId variables businessKey
   called := initial_called instanceId variables businessKey
   triggers := fun _ => by simp [initial_eq]
+  parkedTargets := fun _ member => by simp [initial_eq] at member
+  parkedIndexed := fun _ => by simp [initial_eq]
   tokensIn := fun _ _ => by simp [initial_eq]
   owners := by
     rw [OwnersIndexed, initial_eq]

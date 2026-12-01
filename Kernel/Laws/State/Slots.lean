@@ -3,6 +3,7 @@ module
 public import Kernel.State.Slots
 import all Kernel.State.Slots
 public import Kernel.Laws.State.RangeScopes
+public import Kernel.Laws.State.Parked
 
 /-! # Laws of the kernel state: the feature slots
 
@@ -83,6 +84,7 @@ of the slots when it clears a scope occurrence. -/
 theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeOccurrenceId) :
     slots.clear inside nested = {
       parkedMap := slots.parkedMap.filter fun occurrence _ => !inside.contains occurrence.scope
+      parkedIndex := slots.parkedIndex.filter fun place _ => !inside.contains place.scope
       heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
       multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope
       compensation := {
@@ -92,7 +94,12 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
         resumes := resumesOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
         triggers := runTriggersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope) }
       instances := slots.instances.filter (!nested.contains ·.root) } := by
-  simp only [FeatureSlots.clear, dropScopes_eq, parked_eraseScopes, scopeSet_contains]
+  simp only [FeatureSlots.clear, dropScopes_eq, parked_eraseScopes, index_eraseScopes, scopeSet_contains]
+
+/-- Clearing scope occurrences keeps the parking order index indexing the arrivals (`clear_covers`). -/
+theorem clear_indexed {slots : FeatureSlots} (covers : Covers slots.parkedIndex slots.parkedMap) (inside nested : List ScopeOccurrenceId) :
+    Covers (slots.clear inside nested).parkedIndex (slots.clear inside nested).parkedMap := by
+  rw [featureSlotsClear_eq]; exact clear_covers covers inside
 
 /-- The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`Feature.Flow.positions`,
 CIB-INT-0016): each held occurrence, which leaves by its outgoing flows once its InputSet is available, and each
@@ -337,94 +344,50 @@ theorem runList_put_fresh {m : RunMap} {next : CompensationRun} (fresh : ∀ oth
 @[simp] theorem runList_single (run : CompensationRun) : runList ((∅ : RunMap).put run) = [run] :=
   List.perm_singleton.mp ((runList_put_perm _ run).trans (by simp))
 
-/-! ## The parked map -/
+theorem leastBy_nil (le : Issue → Issue → Bool) : Parked.leastBy le [] = none := by
+  simp only [Parked.leastBy, List.foldl_nil]
 
-theorem parked_eq (slots : FeatureSlots) : slots.parked = parkedList slots.parkedMap := rfl
-
-theorem mem_parkedList {m : ParkedMap} {w : Parked} : w ∈ parkedList m ↔ m[w.occurrence]? = some w.flow := by
-  simp only [parkedList, List.mem_map]
-  constructor
-  · rintro ⟨⟨k, v⟩, inside, rfl⟩; exact Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
-  · intro found; exact ⟨(w.occurrence, w.flow), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, rfl⟩
-
-/-- The parked arrivals' scope occurrences are their keys'. -/
-theorem parkedList_scopes (m : ParkedMap) : (parkedList m).map (·.occurrence.scope) = m.toList.map (·.1.scope) := by
-  simp only [parkedList, List.map_map]
-  rfl
-
-@[simp] theorem parkedList_empty : parkedList (∅ : ParkedMap) = [] := by simp [parkedList]
-
-/-- A filter of the map filters the list view, in key order. -/
-theorem parkedList_filter (m : ParkedMap) (p : Parked → Bool) :
-    parkedList (m.filter fun occurrence flow => p { occurrence, flow }) = (parkedList m).filter p := by
-  simp only [parkedList, Std.ExtTreeMap.toList_filter, List.filter_map]; rfl
-
-/-- Clearing scope occurrences filters the list view by the arrivals' scope occurrences. -/
-theorem parkedList_filter_scope (m : ParkedMap) (p : ScopeOccurrenceId → Bool) :
-    parkedList (m.filter fun occurrence _ => p occurrence.scope) = (parkedList m).filter fun w => p w.occurrence.scope :=
-  parkedList_filter m fun w => p w.occurrence.scope
-
-/-- Clearing the scope occurrences `inside` filters the list view by the arrivals' scope occurrences. -/
-@[simp] theorem parkedList_filter_outside (m : ParkedMap) (inside : List ScopeOccurrenceId) :
-    parkedList (m.filter fun occurrence _ => !inside.contains occurrence.scope) =
-      (parkedList m).filter (!inside.contains ·.occurrence.scope) :=
-  parkedList_filter m fun w => !inside.contains w.occurrence.scope
-
-/-- Taking the arrivals `consumed` off filters the list view. -/
-@[simp] theorem parkedList_filter_consumed (m : ParkedMap) (consumed : List Parked) :
-    parkedList (m.filter fun occurrence flow => !consumed.contains { occurrence, flow }) =
-      (parkedList m).filter (!consumed.contains ·) :=
-  parkedList_filter m fun w => !consumed.contains w
-
-/-- An arrival `unpark` leaves parked was parked before. -/
-theorem mem_parkedList_unconsumed {m : ParkedMap} {consumed : List Parked} {waiting : Parked}
-    (kept : waiting ∈ parkedList (m.filter fun occurrence flow => !consumed.contains { occurrence, flow })) :
-    waiting ∈ parkedList m := by
-  rw [parkedList_filter_consumed] at kept
-  exact (List.mem_filter.mp kept).1
-
-/-- Parking puts its entry in place of the one under its key. -/
-theorem mem_parkedList_insert {m : ParkedMap} {k : OccurrenceId} {flow : FlowId} {w : Parked} :
-    w ∈ parkedList (m.insert k flow) ↔ w = { occurrence := k, flow } ∨ (w ∈ parkedList m ∧ w.occurrence ≠ k) := by
-  rw [mem_parkedList, mem_parkedList, Std.ExtTreeMap.getElem?_insert]
-  constructor
-  · intro found
-    split at found
-    · rename_i same
-      obtain ⟨occurrence, flow'⟩ := w
-      cases Std.LawfulEqCmp.eq_of_compare same
-      cases Option.some.inj found
-      exact .inl rfl
-    · rename_i apart
-      exact .inr ⟨found, fun eq => apart (by rw [eq]; exact Std.ReflCmp.compare_self)⟩
-  · rintro (rfl | ⟨found, apart⟩)
-    · simp
-    · rw [ite_eq_right fun same => apart (Std.LawfulEqCmp.eq_of_compare same).symm]; exact found
-
-/-- The list view of one arrival's map is that arrival. -/
-@[simp] theorem mem_parkedList_single {k : OccurrenceId} {flow : FlowId} {w : Parked} :
-    w ∈ parkedList ((∅ : ParkedMap).insert k flow) ↔ w = { occurrence := k, flow } := by
-  rw [mem_parkedList_insert]
-  simp
-
-/-- An occurrence is parked exactly when an arrival of it is listed. -/
-theorem parkedMap_contains {m : ParkedMap} {k : OccurrenceId} :
-    m.contains k = true ↔ ∃ w ∈ parkedList m, w.occurrence = k := by
-  rw [Std.ExtTreeMap.contains_iff_mem, Std.ExtTreeMap.mem_iff_isSome_getElem?]
-  constructor
-  · intro some
-    obtain ⟨flow, found⟩ := Option.isSome_iff_exists.mp some
-    exact ⟨{ occurrence := k, flow }, mem_parkedList.mpr found, rfl⟩
-  · rintro ⟨w, member, rfl⟩
-    rw [mem_parkedList.mp member]; rfl
-
-/-- Parking an occurrence parked nowhere yet adds its arrival and keeps the others. -/
-theorem mem_parkedList_insert_fresh {m : ParkedMap} {k : OccurrenceId} {flow : FlowId} (fresh : m.contains k = false)
-    {w : Parked} : w ∈ parkedList (m.insert k flow) ↔ w = { occurrence := k, flow } ∨ w ∈ parkedList m := by
-  rw [mem_parkedList_insert]
-  refine or_congr_right ⟨fun held => held.1, fun held => ⟨held, fun same => ?_⟩⟩
-  have : m.contains k = true := parkedMap_contains.mpr ⟨w, held, same⟩
-  simp_all
+/-- `leastBy` finds the arrival every other comes strictly after. -/
+theorem leastBy_eq_of_strict {le : Issue → Issue → Bool} {L : List Parked} {m : Parked} (member : m ∈ L)
+    (least : ∀ y ∈ L, le m.occurrence.ordinal y.occurrence.ordinal = true)
+    (strict : ∀ y ∈ L, y ≠ m → le y.occurrence.ordinal m.occurrence.ordinal = false) : Parked.leastBy le L = some m := by
+  unfold Parked.leastBy
+  suffices walk : ∀ (rest : List Parked) (acc : Option Parked), (∀ y ∈ rest, y ∈ L) →
+      (acc = some m ∨ (m ∈ rest ∧ ∀ b, acc = some b → b ∈ L)) →
+      rest.foldl (fun found waiting => match found with
+        | some best => if le best.occurrence.ordinal waiting.occurrence.ordinal then found else some waiting
+        | none => some waiting) acc = some m from
+    walk L none (fun _ h => h) (.inr ⟨member, fun _ h => by cases h⟩)
+  intro rest
+  induction rest with
+  | nil =>
+    rintro acc _ (rfl | ⟨absent, _⟩)
+    · rfl
+    · cases absent
+  | cons w rest ih =>
+    intro acc within state
+    have wL := within w (List.mem_cons_self ..)
+    have restL : ∀ y ∈ rest, y ∈ L := fun y h => within y (List.mem_cons_of_mem _ h)
+    simp only [List.foldl_cons]
+    apply ih _ restL
+    rcases state with rfl | ⟨inside, held⟩
+    · simp [least w wL]
+    · cases acc with
+      | none =>
+        by_cases wm : w = m
+        · exact .inl (by rw [wm])
+        · exact .inr ⟨(List.mem_cons.mp inside).resolve_left (Ne.symm wm), fun b h => by cases h; exact wL⟩
+      | some b =>
+        have bL := held b rfl
+        by_cases wm : w = m
+        · subst wm
+          by_cases bm : b = w
+          · subst bm; simp [least b bL]
+          · simp [strict b bL bm]
+        · have mRest := (List.mem_cons.mp inside).resolve_left (Ne.symm wm)
+          refine .inr ⟨mRest, fun c h => ?_⟩
+          simp only at h
+          split at h <;> (cases h; first | exact bL | exact wL)
 
 /-! ## The held map -/
 
@@ -502,14 +465,14 @@ theorem run_eq (record : MultiInstanceRecord) (occurrence : OccurrenceId) : reco
   simp only [MultiInstanceRecord.toRun]
 
 /-- The parked list view of a literal's map. -/
-@[simp] theorem parked_mk (parkedMap : ParkedMap) (heldMap : HeldMap) (multiInstanceMap : MultiInstanceMap)
-    (compensation : Compensations) (instances : List InstanceData) :
-    ({ parkedMap, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).parked = parkedList parkedMap := rfl
+@[simp] theorem parked_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (heldMap : HeldMap)
+    (multiInstanceMap : MultiInstanceMap) (compensation : Compensations) (instances : List InstanceData) :
+    ({ parkedMap, parkedIndex, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).parked = parkedList parkedMap := rfl
 
 /-- The list view of a literal's map. -/
-@[simp] theorem multiInstances_mk (parkedMap : ParkedMap) (heldMap : HeldMap) (multiInstanceMap : MultiInstanceMap)
-    (compensation : Compensations) (instances : List InstanceData) :
-    ({ parkedMap, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).multiInstances =
+@[simp] theorem multiInstances_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (heldMap : HeldMap)
+    (multiInstanceMap : MultiInstanceMap) (compensation : Compensations) (instances : List InstanceData) :
+    ({ parkedMap, parkedIndex, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).multiInstances =
       multiInstanceList multiInstanceMap := rfl
 
 @[simp] theorem run_occurrence (record : MultiInstanceRecord) (occurrence : OccurrenceId) :

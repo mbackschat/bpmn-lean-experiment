@@ -188,7 +188,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [(keeps _).2.2.2],
     formed.elements.same fun key => by
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [OpenItem.byElement, keeps],
-    formed.holders, formed.resumes, reach, formed.called, formed.triggers⟩
+    formed.holders, formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed⟩
   case itemRoles =>
     refine formed.itemRoles.transport (fun item member => ?_) fun _ _ occurrence present _ => ⟨occurrence, present, rfl, rfl⟩
     obtain ⟨old, inside, rfl⟩ := back item member
@@ -304,7 +304,7 @@ theorem takeCompletion_wellFormed {s : State} (formed : WellFormed program s) : 
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
-  triggers := formed.triggers }
+  triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed }
 
 /-- Replacing the retained compensation records, and the runs by some of them, with the running-context index coherent,
 keeps a state well-formed: a run that stays completes what it completed. -/
@@ -315,7 +315,7 @@ theorem compensation_wellFormed {s : State} (formed : WellFormed program s) {com
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
-      signals := .refl _, starts := fun _ => id, slots := ⟨fun _ member => member, fun _ member => member, runs⟩,
+      signals := .refl _, starts := fun _ => id, slots := ⟨fun _ member => member, fun _ member => member, runs, id⟩,
       issued := rfl, issuing := rfl, issueNext := rfl, holders := fun _ => indexed, resumes := fun _ => resumes
       triggers := fun _ => triggers } rfl
     formed.startedOnce (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
@@ -373,7 +373,7 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
-  triggers := formed.triggers }
+  triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed }
 
 /-- A queued signal other than a begin keeps the slots settled when, should it be a compensation, it may end as it
 asks (`Resumable`). Which signal it is, `Kernel.Proofs.Step` tells. -/
@@ -546,7 +546,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
     formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders,
-    formed.resumes, reach, formed.called, formed.triggers⟩
+    formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed⟩
   case itemRoles =>
     intro found inside
     rcases members found inside with old | rfl
@@ -729,8 +729,9 @@ law as it is (DC29). -/
 theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled : SlotsSettled t) (busy : BusyCounted t)
     (reach : ReachCounted t) (holders : HoldersIndexed t.slots.compensation) (resumes : ResumesCounted t.slots.compensation)
     (triggers : TriggersCounted t.slots.compensation) (parked : ∀ waiting ∈ t.slots.parked, waiting.occurrence.scope ∈ scopeIds s)
-    (same : SlotsOnly s t := by exact {}) : WellFormed program t := by
-  rw [same.eq] at settled busy reach holders resumes triggers parked ⊢
+    (targets : ParkedTargets program t.slots.parkedMap) (indexed : ParkedIndexed t) (same : SlotsOnly s t := by exact {}) :
+    WellFormed program t := by
+  rw [same.eq] at settled busy reach holders resumes triggers parked targets indexed ⊢
   have keys : key (SlotsOnly.onto s t) = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList (SlotsOnly.onto s t).openItems) = itemList s.openItems := items_congr rfl
   exact {
@@ -765,7 +766,8 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := busy
   tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := holders
-  resumes := resumes, reach := reach, called := formed.called, triggers := triggers }
+  resumes := resumes, reach := reach, called := formed.called, triggers := triggers, parkedTargets := targets,
+  parkedIndexed := indexed }
 
 /-- Holding an occurrence keeps a state well-formed: no clause reads the held occurrences. -/
 theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurrence : Occurrence) :
@@ -776,7 +778,7 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurren
     formed.settled.raised⟩
     (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b)
     (by have r := putHeld_reach formed.reach occurrence; rw [putHeld_eq] at r; exact r) formed.holders formed.resumes
-    formed.triggers formed.owned.parkedScopes
+    formed.triggers formed.owned.parkedScopes formed.parkedTargets formed.parkedIndexed
 
 /-- `State.emit` queues its flow tokens after the queued ones. -/
 theorem allQueuedTokens_emit (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) :
@@ -825,7 +827,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩), (fun item member => formed.worked item (items_same member rfl)),
     formed.roles, formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, (fun item member => formed.itemRoles item (items_same member rfl)),
     formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached, formed.elements, formed.holders,
-    formed.resumes, reach, formed.called, formed.triggers⟩
+    formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed⟩
   · rcases List.mem_append.mp (tokens ▸ member) with old | new
     · exact formed.owned.tokenScopes token old
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp new

@@ -99,7 +99,12 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
   rotate_right
   · obtain ⟨parked, bodies, runs⟩ := leaveScope_slots s scope
     exact ⟨fun _ member => cleared.slots.parked _ (parked ▸ member),
-      fun _ member => cleared.slots.bodies _ (bodies ▸ member), fun _ member => cleared.slots.runs _ (runs ▸ member)⟩
+      fun _ member => cleared.slots.bodies _ (bodies ▸ member), fun _ member => cleared.slots.runs _ (runs ▸ member),
+      fun indexed => by
+        have kept := cleared.slots.indexed indexed
+        unfold ParkedIndexed at kept ⊢
+        rw [leaveScope_slots_eq]
+        exact kept⟩
   · rw [shape]
     simpa using cleared.occurrences occurrence
   · rw [shape]

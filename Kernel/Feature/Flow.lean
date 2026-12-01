@@ -119,18 +119,24 @@ def select (ctx : Ctx) (occurrence : Occurrence) (leave : Leave) (state : State)
       let inside := (((state.ownedBy occurrence.id).head?).map (·.id)).getD occurrence.scope
       .ok (.flows (← ownFlows ctx element (state.evalContext ctx.program inside)))
 
-/-- The incoming flows holding an arrival parked in `scope`, read in one pass over the parked map. -/
+/-- The incoming flows holding an arrival parked in `scope`, each one lookup of the reach index, which counts every
+parked arrival under its flow's parked key (`Parked.reach`, DC21). -/
 def filled (state : State) (incoming : List FlowId) (scope : ScopeOccurrenceId) : List FlowId :=
-  let here := state.slots.parkedMap.foldl (init := []) fun flows occurrence flow =>
-    if occurrence.scope == scope then flow :: flows else flows
-  incoming.filter (here.contains ·)
+  let here := state.reachIn.getD scope ∅
+  incoming.filter fun flow => here.contains (.parked flow)
 
-/-- The occurrences a firing join consumes, one on each filled flow: the one of least order position (`Parked.leastBy`,
-DC14, DC15 (b)), which under `declarationDepthFirst`, whose order positions are the run order, is the first parked, as CIB
-takes them. -/
+/-- The occurrences a firing join consumes, one on each filled flow: the one of least order position (DC14, DC15 (b)),
+which under `declarationDepthFirst`, whose order positions are the run order, is the first parked, as CIB takes them.
+An arrival waits at its flow's target (`Laws.State.ParkedTargets`), so each flow's arrivals are one bucket of the
+parking order index: under `orderInvariant` its least place (`State.leastParked`); under `declarationDepthFirst` its
+committed least, which precedes every fresh position, else the least fresh one by the run order. -/
 def consumed (ctx : Ctx) (state : State) (incoming : List FlowId) (scope : ScopeOccurrenceId) : List Parked :=
-  incoming.filterMap fun flow =>
-    Parked.leastBy ctx.positionLe (state.slots.parked.filter fun waiting => waiting.flow == flow && waiting.occurrence.scope == scope)
+  incoming.filterMap fun flow => (ctx.program.target? flow).bind fun element =>
+    match ctx.program.options.branchSchedule with
+    | .orderInvariant => state.leastParked scope element flow
+    | .declarationDepthFirst =>
+      (state.committedParked scope element flow).or
+        (Parked.leastBy ctx.positionLe (state.slots.parked.filter fun waiting => waiting.flow == flow && waiting.occurrence.scope == scope))
 
 /-- The consumed occurrence a firing join continues with, the others ending with none: under `declarationDepthFirst`
 the offered `occurrence` when consumed, else the last consumed; under `orderInvariant` the consumed one of greatest
@@ -158,6 +164,11 @@ def join (ctx : Ctx) (occurrence : Occurrence) (incoming : List FlowId) (state :
   if incoming.length ≤ 1 then .ok (signalComplete state occurrence.id (.flows (← flows state)))
   else
     let offered := state.slots.parkedMap.contains occurrence.id
+    -- An arrival parks on the join its flow leads to, which keys its occurrence, so a join slot is one key range of the
+    -- parked arrivals (`Laws.State.ParkedTargets`).
+    if !offered && ctx.program.target? flow != some occurrence.id.element then
+      .error (.semanticFailure .invariant "join-arrival-off-target")
+    else
     let parked := if offered then state else state.park { occurrence := occurrence.id, flow }
     if !offered && parksOnly ctx || !ready parked then .ok parked
     else

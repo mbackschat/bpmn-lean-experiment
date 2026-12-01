@@ -173,11 +173,11 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
       scopeMap := s.scopeMap.filter fun key _ => !State.below scope.segments key.segments
       owners := (s.scopesBelow scope).foldl (fun index entry => ownersDrop index entry.id entry.occurrence) s.owners
       scopeOrdinals := s.scopeOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
-      occurrenceOrdinals :=
-        s.occurrenceOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
+      occurrenceOrdinals := s.occurrenceOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
       variables := s.variables.filter fun x _ => !((s.subtree le scope).filter (· != scope)).contains x
       slots := {
         parkedMap := s.slots.parkedMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
+        parkedIndex := s.slots.parkedIndex.filter fun place _ => !(s.subtree le scope).contains place.scope
         heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held
         multiInstanceMap := s.slots.multiInstanceMap.filter fun _ record => !(s.subtree le scope).contains record.scope
         compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
@@ -237,6 +237,7 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
       variables := s.variables.filter fun x _ => !((s.subtree le scope).filter (· != scope)).contains x
       slots := {
         parkedMap := s.slots.parkedMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
+        parkedIndex := s.slots.parkedIndex.filter fun place _ => !(s.subtree le scope).contains place.scope
         heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held
         multiInstanceMap := s.slots.multiInstanceMap.filter fun _ record => !(s.subtree le scope).contains record.scope
         compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
@@ -392,7 +393,7 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
       instances := fun x member => ?_, activations := rfl, counters := clearInside_counters formed.distinct.scopesKeyed scope keep,
       signals := rfl, queues := clearInside_queues s scope keep, status := rfl, failure := rfl, journal := rfl,
       transitions := rfl, started := rfl,
-      slots := ⟨fun _ member => ?_, fun _ member => ?_, fun _ member => ?_⟩,
+      slots := ⟨fun _ member => ?_, fun _ member => ?_, fun _ member => ?_, fun indexed => clear_indexed indexed _ _⟩,
       parkedOutside := fun waiting member within => by
         simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, parked_eq, parkedList_filter_outside,
           List.mem_filter] at member

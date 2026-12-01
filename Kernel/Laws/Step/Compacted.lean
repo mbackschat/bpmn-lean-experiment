@@ -390,6 +390,12 @@ theorem compact_parked_of (ran : compact schedule start log s = .ok t) {waiting 
   rw [compact_slots ran] at member
   exact renameSlots_parked_of member
 
+/-- The commit's renaming keeps every parked arrival on its flow's target: it renames the issue, never the element. -/
+theorem compact_parkedTargets {program : Program} (ran : compact schedule start log s = .ok t)
+    (targets : ParkedTargets program s.slots.parkedMap) : ParkedTargets program t.slots.parkedMap := fun waiting member => by
+  obtain ⟨old, inside, rfl⟩ := compact_parked_of ran member
+  simpa [renamedParked, renameId_eq] using targets old inside
+
 /-- The running bodies a commit leaves: the settled state's, renamed. -/
 theorem compact_bodies (ran : compact schedule start log s = .ok t) {run : MultiInstanceRun}
     (member : run ∈ t.slots.multiInstances) :

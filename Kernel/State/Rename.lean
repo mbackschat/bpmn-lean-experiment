@@ -62,7 +62,10 @@ def renameIteration : Iteration → Iteration
   | .completed output => .completed output
 
 def renameSlots (slots : FeatureSlots) : FeatureSlots :=
-  { parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
+  let parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
+  { parkedMap
+    -- the parking order index ranks fresh issues the renaming numbers: rebuilt, as the renaming walks every arrival
+    parkedIndex := parkedIndexOf parkedMap
     heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
     multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
       { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r

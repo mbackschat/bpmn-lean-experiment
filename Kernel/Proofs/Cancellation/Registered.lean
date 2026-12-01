@@ -106,7 +106,7 @@ theorem flowOps_alongside {srel : State → Prop} {program : Program} (side : Fr
 theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel)
     (ops : Laws.Flow.JoinOps program (WellFormed program) Laws.State.Settled) :
     Laws.Flow.JoinOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
-  park s waiting holds waits := ⟨ops.park s waiting holds.1 waits, side.park s waiting holds.1 waits holds.2⟩
+  park s waiting holds waits target := ⟨ops.park s waiting holds.1 waits target, side.park s waiting holds.1 waits holds.2⟩
   unpark s consumed holds :=
     ⟨ops.unpark s consumed holds.1, side.frame s _ (by
       rw [Laws.State.unpark_eq]; exact .same (parked := fun _ kept => Laws.State.mem_parkedList_unconsumed kept)

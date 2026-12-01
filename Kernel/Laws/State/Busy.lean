@@ -182,7 +182,11 @@ theorem park_busy {s : State} (counted : BusyCounted s) (waiting : Parked) : Bus
   omega
 
 theorem unpark_busy {s : State} (counted : BusyCounted s) (consumed : List Parked) : BusyCounted (s.unpark consumed) := by
-  refine counted.shift [] ((s.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope)) (by rw [unpark_eq]; rfl) fun x => ?_
+  refine counted.shift [] ((State.unparkedOf s.slots.parkedMap consumed).map (·.occurrence.scope)) (by rw [unpark_eq]; rfl)
+    fun x => ?_
+  have hp := unparkedOf_perm s.slots.parkedMap consumed
+  have hc := (List.Perm.map (fun w : Parked => w.occurrence.scope) hp).count_eq x
+  rw [hc]
   have := count_map_filter s.slots.parked (consumed.contains ·) (·.occurrence.scope) x
   rw [busyScopes_count, busyScopes_count, unpark_eq]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, parked_eq, parkedList_filter_consumed,

@@ -125,8 +125,11 @@ theorem park_reach {s : State} (counted : ReachCounted s) (waiting : Parked) : R
   omega
 
 theorem unpark_reach {s : State} (counted : ReachCounted s) (consumed : List Parked) : ReachCounted (s.unpark consumed) := by
-  refine counted.shift [] ((s.slots.parked.filter (consumed.contains ·)).flatMap Parked.reach) (by rw [unpark_eq]; rfl)
+  refine counted.shift [] ((State.unparkedOf s.slots.parkedMap consumed).flatMap Parked.reach) (by rw [unpark_eq]; rfl)
     fun x => ?_
+  have hp := unparkedOf_perm s.slots.parkedMap consumed
+  have hc := (List.Perm.flatMap_right Parked.reach hp).count_eq x
+  rw [hc]
   have := count_flatMap_filter s.slots.parked (consumed.contains ·) Parked.reach x
   rw [reachEntries_count, reachEntries_count, unpark_eq]
   simp only [allQueuedTokens, parked_eq, parkedList_filter_consumed, List.count_nil] at *

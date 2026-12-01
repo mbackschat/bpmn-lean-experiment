@@ -163,4 +163,15 @@ theorem clearedItems_def (s : State) (scope : ScopeOccurrenceId) (keep : List Oc
       s.insideHas scope item.scope && !keep.contains item.id.occurrence := by
   simp only [State.clearedItems]
 
+theorem leastParked_def (s : State) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    s.leastParked scope element flow = ((s.slots.parkedIndex.first? scope element flow).filter (·.live s.slots.parkedMap)).map
+      fun place => { occurrence := place.occurrence, flow := place.flow } := by
+  simp only [State.leastParked]
+
+theorem committedParked_def (s : State) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    s.committedParked scope element flow = ((s.slots.parkedIndex.first? scope element flow).filter fun place =>
+      place.tie.tag == 1 && place.live s.slots.parkedMap).map
+      fun place => { occurrence := place.occurrence, flow := place.flow } := by
+  simp only [State.committedParked]
+
 end Kernel.Laws.State

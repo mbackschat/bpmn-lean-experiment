@@ -35,7 +35,10 @@ import {
   eventPayloadLinkThrow,
   programElement,
   programFlow,
+  programTarget,
+  compareStrings,
   type Element,
+  type ElementId,
   type EventPayload,
   type FlowId,
   type GatewayPayload,
@@ -64,10 +67,11 @@ import {
   type State,
   SemanticCause,
   semanticFailure, type OccurrenceId, parkedLeastBy, parkedList, orderedHas, compareOccurrenceId,
-  ownedBy,
+  occurrenceIdParts, ownedBy, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
+import { committedParked, leastParked } from "../state/tree.js";
 import { linkCatches, positions, reaches } from "./flow/reach.js";
 
 function signalComplete(state: State, id: OccurrenceId, leave: Leave): State {
@@ -246,24 +250,38 @@ function selectBeforeOutputs(ctx: Ctx, occurrence: Occurrence, leave: Leave, sta
   return assertNever(leave);
 }
 
-/** Lean's `filled`: the incoming flows holding an arrival parked in `scope`, read in one pass over the parked map. */
+/** Lean's `filled`: the incoming flows holding an arrival parked in `scope`, read off the reach index (`Parked.reach`). */
 function filled(state: State, incoming: readonly FlowId[], scope: ScopeOccurrenceId): readonly FlowId[] {
-  const here = parkedList(state.slots.parked).flatMap((waiting) => (waiting.scope === scope ? [waiting.flow] : []));
-  return incoming.filter((flow) => here.includes(flow));
+  const here = orderedGet(state.reachIn, scope, compareScopeOccurrenceId) ?? null;
+  return incoming.filter((flow) => orderedHas(here, reachKey(ReachKeyTag.Parked, flow), compareStrings));
 }
 
 /**
  * Lean's `consumed`: the occurrences a firing join consumes, one on each filled flow: the one of least order position
- * (`parkedLeastBy`, DC14, DC15 (b)), which under `declarationDepthFirst`, whose order positions are the run order, is the
- * first parked, as CIB takes them.
+ * (DC14, DC15 (b)), which under `declarationDepthFirst`, whose order positions are the run order, is the first parked, as
+ * CIB takes them. An arrival waits at its flow's target, so each flow's arrivals are one bucket of the parking order index:
+ * under `orderInvariant` its least place (`leastParked`); under `declarationDepthFirst` its committed least, which
+ * precedes every fresh position, else the least fresh one by the run order.
  */
 function consumedAt(ctx: Ctx, state: State, incoming: readonly FlowId[], scope: ScopeOccurrenceId): readonly Parked[] {
-  const le = ctxPositionLe(ctx, state);
-  const parked = parkedList(state.slots.parked);
   return incoming.flatMap((flow) => {
-    const waiting = parkedLeastBy(le, parked.filter((entry) => entry.flow === flow && entry.scope === scope));
+    const element = programTarget(ctx.program, flow);
+    const waiting = element === null ? null : leastOn(ctx, state, scope, element, flow);
     return waiting === null ? [] : [waiting];
   });
+}
+
+/** `consumedAt`'s read of one flow's bucket under the program's schedule. */
+function leastOn(ctx: Ctx, state: State, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): Parked | null {
+  const schedule = ctx.program.options.branchSchedule;
+  switch (schedule) {
+    case BranchSchedule.OrderInvariant:
+      return leastParked(state, scope, element, flow);
+    case BranchSchedule.DeclarationDepthFirst:
+      return committedParked(state, scope, element, flow) ??
+        parkedLeastBy(ctxPositionLe(ctx, state), parkedList(state.slots.parked).filter((entry) => entry.flow === flow && entry.scope === scope));
+  }
+  return assertNever(schedule);
 }
 
 /**
@@ -321,6 +339,11 @@ function join(
     return selected.ok ? committed(signalComplete(state, occurrence.id, leaveFlows(selected.value))) : failedWith(selected.failure);
   }
   const offered = orderedHas(state.slots.parked, occurrence.id, compareOccurrenceId);
+  // An arrival parks on the join its flow leads to, which keys its occurrence, so a join slot is one key range of the
+  // parked arrivals (Lean's `ParkedTargets`).
+  if (!offered && programTarget(ctx.program, flow) !== occurrenceIdParts(occurrence.id).element) {
+    return semanticFailure(SemanticCause.Invariant, "join-arrival-off-target");
+  }
   const parked = offered ? state : park(state, { occurrence: occurrence.id, flow, scope: occurrence.scope });
   if ((!offered && parksOnly(ctx)) || !ready(parked)) return committed(parked);
   const consumed = consumedAt(ctx, parked, incoming, occurrence.scope);

@@ -498,7 +498,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | ⟨old, _⟩
@@ -717,6 +717,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case resumes => exact begins.slots ▸ formed.resumes
   case called => exact formed.called.frame begins.calledIndex begins.scopeMap
   case triggers => exact begins.slots ▸ formed.triggers
+  case parkedTargets => exact begins.slots ▸ formed.parkedTargets
+  case parkedIndexed => exact (SlotsWithin.same begins.slots).indexed formed.parkedIndexed
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, begins.queued, begins.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, begins.ownersIndex, begins.scopeMap]; exact formed.owners

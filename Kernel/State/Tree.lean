@@ -82,6 +82,20 @@ def parkedWithin (state : State) (scope : ScopeOccurrenceId) : List Parked :=
   (rangeKeys state.slots.parkedMap (OccurrenceId.anchor scope) (atOrBelow scope ·.scope)).filterMap fun occurrence =>
     (state.slots.parkedMap[occurrence]?).map fun flow => { occurrence, flow }
 
+/-- The arrival parked on `flow` at the join `element` in `scope` whose place comes first (`Kernel.State.ParkedOrder`):
+of least order position under `orderInvariant`, whose positions are the places' at rank 0; checked against the parked
+map, so an index that missed a removal finds none rather than a stale arrival. -/
+def leastParked (state : State) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) : Option Parked :=
+  ((state.slots.parkedIndex.first? scope element flow).filter (·.live state.slots.parkedMap)).map
+    fun place => { occurrence := place.occurrence, flow := place.flow }
+
+/-- `leastParked` when its arrival's issue is committed: a committed position comes before every fresh one under either
+schedule (`Issue.notAfter`). -/
+def committedParked (state : State) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) : Option Parked :=
+  ((state.slots.parkedIndex.first? scope element flow).filter fun place =>
+    place.tie.tag == 1 && place.live state.slots.parkedMap).map
+    fun place => { occurrence := place.occurrence, flow := place.flow }
+
 /-- The open items keyed within `scope`, in key order: one key range, since an item key leads with its occurrence's
 (`Ord ItemKey`). -/
 def itemsWithin (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=

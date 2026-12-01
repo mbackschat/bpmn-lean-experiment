@@ -2,6 +2,7 @@ module
 
 public import Kernel.State.Summarized
 import all Kernel.State.Summarized
+public import Kernel.Laws.State.Parked
 
 /-! # Laws of the kernel state: the owner primitives of the summarized fields
 
@@ -45,7 +46,10 @@ theorem rekindItem_eq (state : State) (id : ItemKey) (kind : OpenKind) :
 
 theorem park_eq (state : State) (waiting : Parked) :
     state.park waiting = { state with
-      slots := { state.slots with parkedMap := state.slots.parkedMap.insert waiting.occurrence waiting.flow }
+      slots := { state.slots with
+        parkedMap := state.slots.parkedMap.insert waiting.occurrence waiting.flow
+        parkedIndex := ((state.slots.parkedMap[waiting.occurrence]?).elim state.slots.parkedIndex fun flow =>
+          state.slots.parkedIndex.erase (Parked.placeAt 0 { occurrence := waiting.occurrence, flow })).insert (waiting.placeAt 0) () }
       busyCount := busyUnmark (busyMark state.busyCount [waiting.occurrence.scope])
         ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
       idled := idleReport state.idled state.issuing
@@ -54,15 +58,71 @@ theorem park_eq (state : State) (waiting : Parked) :
         ((state.slots.parkedMap[waiting.occurrence]?).toList.flatMap fun flow => Parked.reach { occurrence := waiting.occurrence, flow }) } := by
   unfold State.park; rfl
 
+/-- A list without duplicates read off `eraseDups`. -/
+theorem nodup_eraseDups {α : Type} [BEq α] [LawfulBEq α] : ∀ (l : List α), l.eraseDups.Nodup
+  | [] => by simp
+  | a :: rest => by
+    rw [List.eraseDups_cons, List.nodup_cons]
+    have : (rest.filter fun b => !b == a).length < rest.length + 1 :=
+      Nat.lt_succ_of_le (List.length_filter_le _ _)
+    refine ⟨fun inside => ?_, nodup_eraseDups _⟩
+    have := (List.mem_filter.mp (List.mem_eraseDups.mp inside)).2
+    simp at this
+termination_by l => l.length
+
+/-- What `unpark` takes off: the arrivals of `consumed` the map holds. -/
+theorem mem_unparkedOf {m : ParkedMap} {consumed : List Parked} {w : Parked} :
+    w ∈ State.unparkedOf m consumed ↔ w ∈ parkedList m ∧ consumed.contains w = true := by
+  simp only [State.unparkedOf, List.mem_eraseDups, List.mem_filter, beq_iff_eq, mem_parkedList, List.contains_iff_mem]
+  exact ⟨fun ⟨a, b⟩ => ⟨b, a⟩, fun ⟨a, b⟩ => ⟨b, a⟩⟩
+
+/-- What `unpark` takes off is, up to order, the arrivals the old filter took off. -/
+theorem unparkedOf_perm (m : ParkedMap) (consumed : List Parked) :
+    (State.unparkedOf m consumed).Perm ((parkedList m).filter (consumed.contains ·)) := by
+  refine (List.perm_ext_iff_of_nodup (nodup_eraseDups _) ((parkedList_nodup m).filter _)).mpr fun w => ?_
+  exact mem_unparkedOf.trans List.mem_filter.symm
+
+/-- Erasing the keys of what `unpark` takes off is the filter it replaced. -/
+theorem unparked_erase (m : ParkedMap) (consumed : List Parked) :
+    (State.unparkedOf m consumed).foldl (fun parked waiting => parked.erase waiting.occurrence) m =
+      m.filter fun occurrence flow => !consumed.contains { occurrence, flow } := by
+  have erased := Range.foldl_erase_eq_filter ((State.unparkedOf m consumed).map (·.occurrence)) m
+  rw [List.foldl_map] at erased
+  rw [erased]
+  refine Std.ExtTreeMap.ext_getElem? fun k => ?_
+  simp only [Std.ExtTreeMap.getElem?_filter']
+  cases found : m[k]? with
+  | none => rfl
+  | some flow =>
+    simp only [Option.filter]
+    congr 1
+    have listed : (⟨k, flow⟩ : Parked) ∈ parkedList m := mem_parkedList.mpr found
+    have keyed : (((State.unparkedOf m consumed).map (·.occurrence)).contains k) = consumed.contains ⟨k, flow⟩ := by
+      apply Bool.eq_iff_iff.mpr
+      simp only [List.contains_iff_mem, List.mem_map]
+      constructor
+      · rintro ⟨w, inside, rfl⟩
+        obtain ⟨wListed, wConsumed⟩ := mem_unparkedOf.mp inside
+        have := (mem_parkedList.mp wListed).symm.trans found
+        cases w; cases this
+        simpa using wConsumed
+      · intro inside
+        exact ⟨⟨k, flow⟩, mem_unparkedOf.mpr ⟨listed, by simpa using inside⟩, rfl⟩
+    rw [keyed]
+
 theorem unpark_eq (state : State) (consumed : List Parked) :
     state.unpark consumed =
       { state with
         slots := { state.slots with
-          parkedMap := state.slots.parkedMap.filter fun occurrence flow => !consumed.contains { occurrence, flow } }
-        busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
-        idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
-        reachIn := reachUnmark state.reachIn ((state.slots.parked.filter (consumed.contains ·)).flatMap Parked.reach) } := by
-  unfold State.unpark; rfl
+          parkedMap := state.slots.parkedMap.filter fun occurrence flow => !consumed.contains { occurrence, flow }
+          parkedIndex := (State.unparkedOf state.slots.parkedMap consumed).foldl (fun index waiting => index.erase (waiting.placeAt 0))
+            state.slots.parkedIndex }
+        busyCount := busyUnmark state.busyCount ((State.unparkedOf state.slots.parkedMap consumed).map (·.occurrence.scope))
+        idled := idleReport state.idled state.issuing ((State.unparkedOf state.slots.parkedMap consumed).map (·.occurrence.scope))
+        reachIn := reachUnmark state.reachIn ((State.unparkedOf state.slots.parkedMap consumed).flatMap Parked.reach) } := by
+  unfold State.unpark
+  dsimp only
+  rw [unparked_erase]
 
 theorem putHeld_eq (state : State) (occurrence : Occurrence) :
     state.putHeld occurrence =

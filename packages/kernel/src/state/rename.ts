@@ -17,6 +17,8 @@ import {
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
 import { calledNames, countMark, idleSeedOf, itemByElement, itemsOf, ownersOf } from "./busy.js";
+import { parkedIndexOf } from "./parked-order.js";
+import { positionUnit, type IssueTable } from "./issue.js";
 
 /** An issue renaming that fixes every committed issue. */
 export type Rename = (issue: Issue) => Issue;
@@ -84,7 +86,7 @@ function renameIteration(rename: Rename, iteration: Iteration): Iteration {
   return assertNever(iteration);
 }
 
-function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
+function renameSlots(rename: Rename, issued: IssueTable, slots: FeatureSlots): FeatureSlots {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
   // Renamed runs are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
@@ -93,9 +95,13 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
     running: run.running.map(([context, record]) => [scope(context), renameCompensable(rename, record)] as const),
     leave: run.leave === null ? null : id(run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
   }), null);
+  const renamedParked = parkedList(slots.parked).map((waiting) => ({ ...waiting, occurrence: id(waiting.occurrence), scope: scope(waiting.scope) }));
   return {
     // Renamed arrivals are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
-    parked: parkedMapOf(parkedList(slots.parked).map((waiting) => ({ ...waiting, occurrence: id(waiting.occurrence), scope: scope(waiting.scope) }))),
+    parked: parkedMapOf(renamedParked),
+    // The parking order index ranks fresh issues the renaming numbers: rebuilt, as the renaming walks every arrival. An
+    // issue the renaming leaves fresh is one the closure's issue table holds.
+    parkedIndex: parkedIndexOf(renamedParked, (issue) => positionUnit(issued, issue)),
     // Renamed held occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
     held: heldList(slots.held).reduce<HeldMap>((renamed, held) =>
       insertHeld(renamed, { ...held, occurrence: id(held.occurrence), scope: scope(held.scope) }), null),
@@ -180,8 +186,8 @@ export function recountBusy(state: State): State {
 /**
  * Every derived index of `state` rebuilt from the content it summarizes, as `renameState` rebuilds them: the busy and reach
  * indexes recounted (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`) and the
- * running-context, resume and trigger indexes built afresh (`holdersOf`, `resumesOf`, `runTriggersOf`). What the host restores a decoded
- * state to, since the wire carries no derived index.
+ * running-context, resume and trigger indexes built afresh (`holdersOf`, `resumesOf`, `runTriggersOf`), and the parking order
+ * index built afresh (`parkedIndexOf`). What the host restores a decoded state to, since the wire carries no derived index.
  */
 export function restoreIndexes(state: State): State {
   const compensation = state.slots.compensation;
@@ -190,6 +196,7 @@ export function restoreIndexes(state: State): State {
     elements: itemsOf(itemByElement, state.openItems, compareStrings),
     slots: {
       ...state.slots,
+      parkedIndex: parkedIndexOf(parkedList(state.slots.parked), (issue) => positionUnit(state.issued, issue)),
       compensation: {
         ...compensation, holders: holdersOf(compensation.runs), resumes: resumesOf(compensation.runs), triggers: runTriggersOf(compensation.runs),
       },
@@ -231,7 +238,7 @@ export function renameState(
       ...item, id: renameItemKey(rename, item.id), position: rename(item.position), scope: scope(item.scope),
       attachedTo: item.attachedTo === null ? null : id(item.attachedTo),
     }), null),
-    slots: renameSlots(rename, state.slots),
+    slots: renameSlots(rename, state.issued, state.slots),
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
     failure: state.failure === null ? null : renameFailure(rename, state.failure),

@@ -73,9 +73,11 @@ structure SlotsWithin (before after : State) : Prop where
   parked : ∀ waiting ∈ after.slots.parked, waiting ∈ before.slots.parked
   bodies : ∀ run ∈ after.slots.multiInstances, run ∈ before.slots.multiInstances
   runs : ∀ run ∈ after.slots.compensation.runs, run ∈ before.slots.compensation.runs
+  indexed : ParkedIndexed before → ParkedIndexed after
 
 theorem SlotsWithin.same {before after : State} (same : after.slots = before.slots) : SlotsWithin before after :=
-  ⟨fun _ member => same ▸ member, fun _ member => same ▸ member, fun _ member => same ▸ member⟩
+  ⟨fun _ member => same ▸ member, fun _ member => same ▸ member, fun _ member => same ▸ member, fun indexed => by
+    rw [ParkedIndexed, same]; exact indexed⟩
 
 /-- A begun occurrence stays settled through a change that issues nothing back, adds no unbegun occurrence it issued
 before and queues no begin. -/
@@ -558,6 +560,8 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   reach := reach
   called := formed.called.frame narrows.calledIn narrows.scopeMap
   triggers := narrows.triggers formed.triggers
+  parkedTargets := formed.parkedTargets.sub narrows.slots.parked
+  parkedIndexed := narrows.slots.indexed formed.parkedIndexed
   distinct := distinct
   startedOnce := once
   activations := ⟨by simpa [State.counts, narrows.activations] using formed.activations.positive,
