@@ -9,7 +9,7 @@
  * and how its entries flatten to weighted tuples; the structural delta reads no family list, only each ordered map's key
  * order by its field path (`keyOrders`).
  */
-import type { MultiInstanceRun, State, UnitKey } from "../../kernel/src/state.ts";
+import type { MultiInstanceRun, ParkedPlace, State, UnitKey } from "../../kernel/src/state.ts";
 import { busy, rename, state as kernel, slots, types } from "./checked-cache-kernel.ts";
 
 type Weights = Map<string, number>;
@@ -57,6 +57,8 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   calledIn: by(kernel.compareInstanceName),
   leftInstances: by(kernel.compareInstanceName),
   "slots.parked": by(kernel.compareOccurrenceId),
+  "slots.parkedIndex": by(kernel.compareParkedPlace),
+  "slots.parkedBy": by(kernel.compareUnitKey),
   "slots.held": by(kernel.compareOccurrenceId),
   "slots.multiInstances": by(kernel.compareOccurrenceId),
   "slots.compensation.runs": by(slots.compareRunKey),
@@ -257,6 +259,29 @@ const activeTuples = (body: unknown, active: unknown): (readonly [string, number
   entriesOf(active).flatMap(([scope, items]) => entriesOf(items).map(([item]) => [`${keyText(body)}|${keyText(scope)}|${keyText(item)}`, 1] as const));
 
 /**
+ * A parking order place as a tuple of its arrival, flow and tie without the tie's unit: the unit is the issuing unit of
+ * the occurrence's fresh issue, which the occurrence key names, and a micro-step's delta need not hold that issue's
+ * entry in the issue table, so the law reads no unit (`placesOfParked`).
+ */
+const placeText = (place: ParkedPlace): string =>
+  `${keyText(place.occurrence)}|${place.flow}|${String(place.tie.tag)}|${String(place.tie.rank)}|${String(place.tie.number)}`;
+
+const placeWeights = (index: unknown): Weights => {
+  const weights: Weights = new Map();
+  for (const [place] of entriesOf(index)) add(weights, placeText(place as ParkedPlace), 1);
+  return weights;
+};
+
+/** The places the parked arrivals of `state` take in the parking order index, each at rank 0 (DC14 revised). */
+const placesOfParked = (state: State): Weights => {
+  const weights: Weights = new Map();
+  for (const waiting of kernel.parkedList(state.slots.parked)) {
+    add(weights, placeText(kernel.placeOfArrival(0, waiting.occurrence, waiting.flow, () => kernel.seedUnit)), 1);
+  }
+  return weights;
+};
+
+/**
  * The rows, by the Lean field of each `.index` row of `Kernel/Laws/State/Fields.lean`. `fieldTableGaps` fails a Lean
  * index row without one here.
  */
@@ -268,6 +293,9 @@ export const indexRows: readonly IndexRow[] = [
   {
     lean: "Kernel.State.reachIn", read: (state) => state.reachIn, index: reachWeights,
     law: (state) => reachWeights(kernel.reachMark(null, rename.reachEntries(state))),
+  },
+  {
+    lean: "Kernel.FeatureSlots.parkedIndex", read: (state) => state.slots.parkedIndex, index: placeWeights, law: placesOfParked,
   },
   {
     lean: "Kernel.State.calledIn", read: (state) => state.calledIn, index: busyWeights,

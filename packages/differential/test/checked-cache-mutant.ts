@@ -28,6 +28,11 @@ const mutants: Readonly<Record<string, Mutant>> = {
     from: "reachIn: reachUnmark(cleared.reachIn, scopeReach(entry)),",
     to: "reachIn: cleared.reachIn,",
   },
+  "Kernel.FeatureSlots.parkedIndex": {
+    module: /\/packages\/kernel\/dist\/state\/summarized\.js$/u, writer: "unpark",
+    from: "const parkedIndex = gone.reduce((index, waiting) => orderedErase(index, placeOfArrival(0, waiting.occurrence, waiting.flow, unitOf), compareParkedPlace), state.slots.parkedIndex);",
+    to: "const parkedIndex = state.slots.parkedIndex;",
+  },
   "Kernel.State.calledIn": {
     module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "leaveScope",
     from: "calledIn: countUnmark(cleared.calledIn, left, compareInstanceName),",
