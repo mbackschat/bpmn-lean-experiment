@@ -111,6 +111,7 @@ structure Unmoved (s t : State) : Prop where
   parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked
   placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s
   idle : Laws.State.IdleStep s t
+  parkedStep : Laws.State.ParkedStep s t
 
 /-- `Unmoved` stating only the fields a change moves: every other field holds by definition, so a field added to
 `Unmoved` is one edit here. -/
@@ -139,9 +140,10 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
     (flows : ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t), token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s) := by exact fun _ held => held)
     (parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked := by exact fun _ held => held)
     (placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s :=
-      by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl) : Unmoved s t :=
+      by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl)
+    (parkedStep : Laws.State.ParkedStep s t := by exact .same rfl rfl) : Unmoved s t :=
   ⟨scopeMap, scopeOrdinals, occurrences, occurrenceOrdinals, itemOrdinals, table, nextCompletion, nextOrder, activations, journal, transitions, issuing, started, ended, instanceId, multiInstances, compensation, begins,
-    triggers, resumes, deferred, queuedSignals, queuedTokens, pending, instances, flows, parked, placings, idle⟩
+    triggers, resumes, deferred, queuedSignals, queuedTokens, pending, instances, flows, parked, placings, idle, parkedStep⟩
 
 theorem Unmoved.scopes {s t : State} (moved : Unmoved s t) : t.scopes = s.scopes := Laws.State.scopes_congr moved.scopeMap
 

@@ -102,6 +102,8 @@ function renameSlots(rename: Rename, issued: IssueTable, slots: FeatureSlots): F
     // The parking order index ranks fresh issues the renaming numbers: rebuilt, as the renaming walks every arrival. An
     // issue the renaming leaves fresh is one the closure's issue table holds.
     parkedIndex: parkedIndexOf(renamedParked, (issue) => positionUnit(issued, issue)),
+    // Keyed by unit keys, so empty at the commit (`orderJournal`), as `renameState` says of every such family.
+    parkedBy: slots.parkedBy,
     // Renamed held occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
     held: heldList(slots.held).reduce<HeldMap>((renamed, held) =>
       insertHeld(renamed, { ...held, occurrence: id(held.occurrence), scope: scope(held.scope) }), null),

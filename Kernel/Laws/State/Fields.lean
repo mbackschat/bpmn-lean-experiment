@@ -171,10 +171,14 @@ def slotRows : List Field := [
   content ``Kernel.FeatureSlots.parkedMap,
   ⟨``Kernel.FeatureSlots.parkedIndex, .index [``Kernel.FeatureSlots.parkedMap]
     fun state => { state with slots := { state.slots with parkedIndex := ∅ } }⟩,
+  ordered ``Kernel.FeatureSlots.parkedBy "each unit's parking changes in the order that unit made them, keyed by the unit (DC4)",
   content ``Kernel.FeatureSlots.heldMap,
   content ``Kernel.FeatureSlots.multiInstanceMap,
   content ``Kernel.FeatureSlots.compensation,
   keyedLater ``Kernel.FeatureSlots.instances "keyed by the instance's root scope occurrence; no K0.12 group names it yet",
+  -- `Parked`
+  content ``Kernel.Parked.occurrence,
+  content ``Kernel.Parked.flow,
   -- `MultiInstanceRecord`
   content ``Kernel.MultiInstanceRecord.scope,
   content ``Kernel.MultiInstanceRecord.element,

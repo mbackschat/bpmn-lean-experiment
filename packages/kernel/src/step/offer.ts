@@ -17,7 +17,7 @@ import {
 } from "../state.js";
 import { ctxPositionLe, type Ctx, type Hooks } from "../hooks.js";
 import {
-  type ParkedIndex, type ParkedPlace, parkedBuckets, parkedFreshPlaces, parkedLast, parkedLastCommitted,
+  type ParkedIndex, type ParkedPlace, parkedBuckets, parkedFirst, parkedLast, parkedLastCommitted,
 } from "../state/parked-order.js";
 import { placeArrival } from "../state/tree.js";
 
@@ -73,7 +73,8 @@ function parkedPosition(state: State, waiting: Parked): Issue {
 /**
  * Lean's `bucketCandidates`: a bucket's candidates for its join slot's least and greatest arrival, `first` its first place
  * in the parking order index: under `orderInvariant` its last place, of greatest order position (the places rank 0); under
- * `declarationDepthFirst` its first and last committed places and every fresh one, which the run order ranks (DC13).
+ * `declarationDepthFirst` its first and last committed places and the first and last of the settle record, which places
+ * its fresh ones by the run order (DC13, `runsOf`).
  */
 function bucketCandidates(ctx: Ctx, state: State, first: ParkedPlace): Parked[] {
   return candidatePlaces(ctx, state.slots.parkedIndex, first).flatMap((place) => {
@@ -90,7 +91,7 @@ function candidatePlaces(ctx: Ctx, index: ParkedIndex, first: ParkedPlace): read
       return [parkedLast(index, first.scope, first.element, first.flow)];
     case BranchSchedule.DeclarationDepthFirst:
       return [first, parkedLastCommitted(index, first.scope, first.element, first.flow),
-        ...parkedFreshPlaces(index, first.scope, first.element, first.flow)];
+        parkedFirst(ctx.parkedRuns, first.scope, first.element, first.flow), parkedLast(ctx.parkedRuns, first.scope, first.element, first.flow)];
   }
   return assertNever(schedule);
 }

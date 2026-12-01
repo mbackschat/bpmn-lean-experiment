@@ -371,7 +371,7 @@ theorem moveToken_microStep {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {token 
 theorem ClosureStep.microStep {hooks : Hooks} {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after : State}
     (step : ClosureStep hooks ctx log unit state after) :
     ∃ cause element owner body start,
-      microStep hooks (unitCtx ctx log) unit cause element owner body start = .ok after := by
+      microStep hooks (settleCtx ctx log state) unit cause element owner body start = .ok after := by
   cases step with
   | signal _ _ ran => exact ⟨_, _, _, _, _, ran⟩
   | token _ _ _ ran =>

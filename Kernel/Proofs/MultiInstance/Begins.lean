@@ -32,7 +32,7 @@ namespace Kernel.Proofs.MultiInstance
 variable {le : Issue → Issue → Bool}
 
 open Kernel
-open Kernel.Step (RunLog byRun orderJournal microStep settle unitCtx closureBound closureWorkBound)
+open Kernel.Step (RunLog byRun orderJournal microStep settle settleCtx closureBound closureWorkBound)
 open Kernel.Laws.State (WellFormed scopeIds)
 open Kernel.Laws.IL (BoundaryOf Reservable)
 open Kernel.Laws.MultiInstance (LoopOf IdsUnique UnbegunUnlooped BeginsInOrder)

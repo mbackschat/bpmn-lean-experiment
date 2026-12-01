@@ -43,15 +43,17 @@ def tokensBusy (state : State) (scope : ScopeOccurrenceId) : Bool :=
 def rekindItem (state : State) (id : ItemKey) (kind : OpenKind) : State :=
   { state with openItems := state.openItems.map fun _ item => if item.id == id then { item with kind } else item }
 
-/-- Park `waiting` at its join, under its occurrence's key (`FeatureSlots.parkedMap`). A join parks an occurrence parked
-nowhere yet (`Feature.Flow.join`); one parked already has its entry replaced, the count of its scope occurrence, its
-key's, unmoved. -/
+/-- Park `waiting` at its join, under its occurrence's key (`FeatureSlots.parkedMap`), reported under the issuer with the
+entry it replaces (`FeatureSlots.parkedBy`). A join parks an occurrence parked nowhere yet (`Feature.Flow.join`); one
+parked already has its entry replaced, the count of its scope occurrence, its key's, unmoved. -/
 def park (state : State) (waiting : Parked) : State :=
   { state with
       slots := { state.slots with
         parkedMap := state.slots.parkedMap.insert waiting.occurrence waiting.flow
         parkedIndex := ((state.slots.parkedMap[waiting.occurrence]?).elim state.slots.parkedIndex fun flow =>
-          state.slots.parkedIndex.erase (Parked.placeAt 0 { occurrence := waiting.occurrence, flow })).insert (waiting.placeAt 0) () }
+          state.slots.parkedIndex.erase (Parked.placeAt 0 { occurrence := waiting.occurrence, flow })).insert (waiting.placeAt 0) ()
+        parkedBy := parkedReport state.slots.parkedBy state.issuing
+          (waiting :: (state.slots.parkedMap[waiting.occurrence]?).toList.map fun flow => { occurrence := waiting.occurrence, flow }) }
       busyCount := busyUnmark (busyMark state.busyCount [waiting.occurrence.scope])
         ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
       idled := idleReport state.idled state.issuing
@@ -64,13 +66,15 @@ off, each by its key. -/
 def unparkedOf (parked : ParkedMap) (consumed : List Parked) : List Parked :=
   (consumed.filter fun waiting => parked[waiting.occurrence]? == some waiting.flow).eraseDups
 
-/-- Take the arrivals `consumed` off their joins, each by its key in the parked map and its place in the index (DC21). -/
+/-- Take the arrivals `consumed` off their joins, each by its key in the parked map and its place in the index (DC21),
+reported under the issuer. -/
 def unpark (state : State) (consumed : List Parked) : State :=
   let gone := unparkedOf state.slots.parkedMap consumed
   { state with
       slots := { state.slots with
         parkedMap := gone.foldl (fun parked waiting => parked.erase waiting.occurrence) state.slots.parkedMap
-        parkedIndex := gone.foldl (fun index waiting => index.erase (waiting.placeAt 0)) state.slots.parkedIndex }
+        parkedIndex := gone.foldl (fun index waiting => index.erase (waiting.placeAt 0)) state.slots.parkedIndex
+        parkedBy := parkedReport state.slots.parkedBy state.issuing gone }
       busyCount := busyUnmark state.busyCount (gone.map (·.occurrence.scope))
       idled := idleReport state.idled state.issuing (gone.map (·.occurrence.scope))
       reachIn := reachUnmark state.reachIn (gone.flatMap Parked.reach) }

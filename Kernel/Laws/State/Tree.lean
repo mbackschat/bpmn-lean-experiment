@@ -174,4 +174,13 @@ theorem committedParked_def (s : State) (scope : ScopeOccurrenceId) (element : E
       fun place => { occurrence := place.occurrence, flow := place.flow } := by
   simp only [State.committedParked]
 
+theorem freshParked_def (s : State) (runs : ParkedIndex) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId)
+    (element : ElementId) (flow : FlowId) :
+    s.freshParked runs le scope element flow =
+      ((s.slots.parkedBy.getD s.issuing []).filter fun waiting => waiting.flow == flow &&
+        waiting.occurrence.scope == scope && s.slots.parkedMap[waiting.occurrence]? == some flow).foldl (Parked.pickStep le)
+        ((runs.firstLive s.slots.parkedMap scope element flow runs.size (.bucketEdge 0 scope element flow)).map
+          fun place => { occurrence := place.occurrence, flow := place.flow }) := by
+  simp only [State.freshParked]
+
 end Kernel.Laws.State

@@ -328,7 +328,7 @@ theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
     cases resume <;> simp [renameResume, renameScope_id same, renameId_id same]
   have iteration : renameIteration r = id := funext fun iteration => by
     cases iteration <;> simp [renameIteration, renameScope_id same]
-  cases slots with | mk parked parkedIndex heldMap multiInstanceMap compensation instances =>
+  cases slots with | mk parked parkedIndex parkedBy heldMap multiInstanceMap compensation instances =>
   cases compensation with | mk retained runMap holders resumes triggers =>
   have mapId : ∀ m : TreeMap Nat Iteration compare, m.map (fun _ => (id : Iteration → Iteration)) = m :=
     fun _ => Std.ExtTreeMap.map_id
@@ -407,6 +407,7 @@ theorem renameTransition_eq (r : Issue → Issue) (transition : Transition) :
 theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlots r slots =
     { parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
       parkedIndex := parkedIndexOf (slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅)
+      parkedBy := slots.parkedBy
       heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
       multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
         { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r

@@ -47,7 +47,8 @@ import {
 } from "./hooks.js";
 import { boundIdentities, continuationBody, journalDraft, orderJournal } from "./step/commit.js";
 import {
-  emptyRunLog, firstBreadth, runRecord, type RunLog, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
+  emptyRunLog, firstBreadth, rereadRuns, runRecord, type RunLog, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan,
+  unitCtx,
 } from "./step/order.js";
 import { deferred, effectContinuation, timerJob } from "./step/jobs.js";
 import { advanceClock, admitChoicesThen, command, deliverEffectResult } from "./step/inputs.js";
@@ -447,14 +448,17 @@ function idleIndexed(
  * index the loop threads beside the run log), then idle scope occurrences,
  * then the parked joins a quiescent closure offers again (`reoffer`, journalled with the `idle` cause of the join's scope
  * occurrence), then the instance's completion, once no signal is queued (DC5). Each unit runs under its unit key, and
- * the run log records when it ran; the committed closure's journal and intents are put in run order (`orderJournal`),
- * its issues compacted against `opening`, the state the closure began from before its first micro-step.
+ * the run log records when it ran; each body reads the settle record of fresh arrivals the loop also threads (`unitCtx`),
+ * re-read from each unit's reports (`rereadRuns`). The committed closure's journal and intents are put in run order
+ * (`orderJournal`), its issues compacted against `opening`, the state the closure began from before its first
+ * micro-step.
  */
 function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: State, unit: UnitKey): Outcome {
   let state = start;
   let log = runRecord(emptyRunLog, unit);
   let queue = tokenQueueOf(log, state.queuedTokens);
   let idleIndex = idleRankedSeeded(ctx.program.options.branchSchedule, log, state);
+  let runs = seededRuns(ctx.program.options.branchSchedule, log, state);
   let work = closureWorkBound;
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: a closure's length depends on the run
@@ -463,7 +467,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     const schedule = ctx.program.options.branchSchedule;
     if (state.status !== InstanceStatus.Running) return orderJournal(schedule, opening, state, log);
     // every unit's body orders the closure's pending positions by the units `log` records (DC13)
-    const body = unitCtx(ctx, log);
+    const body = unitCtx(ctx, log, runs);
     const signalled = firstBreadth(state.queuedSignals);
     let token: readonly [UnitKey, Token] | undefined;
     if (signalled === undefined) [token, queue, idleIndex] = nextIndexed(hooks, ctx, log, queue, idleIndex, state);
@@ -505,6 +509,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     log = runRecord(log, ran);
     queue = tokenQueueRan(queue, log, ran, state.queuedTokens);
     idleIndex = idleRankedReported(schedule, idleIndex, log, ran, state);
+    runs = rereadRuns(schedule, runs, log, ran, state);
   }
 }
 
@@ -553,7 +558,7 @@ function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
 export function context(hooks: Hooks, program: Program): Ctx {
   return {
     program, evaluate: hooks.evaluate, catches: hooks.catches, eventStart: hooks.eventStart, scopeRole, conditionChoices: [],
-    issuerOrder: breadthUnitKey,
+    issuerOrder: breadthUnitKey, parkedRuns: null,
   };
 }
 

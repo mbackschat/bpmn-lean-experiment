@@ -85,6 +85,7 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
     slots.clear inside nested = {
       parkedMap := slots.parkedMap.filter fun occurrence _ => !inside.contains occurrence.scope
       parkedIndex := slots.parkedIndex.filter fun place _ => !inside.contains place.scope
+      parkedBy := slots.parkedBy
       heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
       multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope
       compensation := {
@@ -120,6 +121,50 @@ theorem resume_suspended {slots : FeatureSlots} {run : CompensationRun} {occurre
     (mem : run ∈ slots.compensation.runs) (resume : run.resume = some (.complete occurrence leave)) :
     { element := occurrence.element, scope := occurrence.scope, leave : Suspended } ∈ suspendedOf slots :=
   List.mem_append_right _ (List.mem_filterMap.mpr ⟨run, mem, by simp [resume, Resume.suspended?]⟩)
+
+/-- An arrival reported under some unit is among the reported ones. -/
+theorem mem_parkedReported {reports : ParkedReports} {unit : UnitKey} {w : Parked} (inside : w ∈ reports.getD unit []) :
+    w ∈ parkedReported reports := by
+  unfold parkedReported
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
+  cases found : reports[unit]? with
+  | none => rw [Std.ExtTreeMap.getD_eq_getD_getElem?, found] at inside; cases inside
+  | some arrivals =>
+    rw [Std.ExtTreeMap.getD_eq_getD_getElem?, found] at inside
+    have entry : (unit, arrivals) ∈ reports.toList := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found
+    suffices ∀ (entries : List (UnitKey × List Parked)) (all : List Parked), (∃ e ∈ entries, w ∈ e.2) ∨ w ∈ all →
+        w ∈ entries.foldl (fun all e => e.2 ++ all) all from
+      this _ [] (.inl ⟨_, entry, inside⟩)
+    intro entries
+    induction entries with
+    | nil =>
+      intro all held
+      rcases held with ⟨_, none, _⟩ | held
+      · cases none
+      · exact held
+    | cons e rest ih =>
+      intro all held
+      rw [List.foldl_cons]
+      refine ih _ ?_
+      rcases held with ⟨e', member, here⟩ | held
+      · rcases List.mem_cons.mp member with rfl | later
+        · exact .inr (List.mem_append_left _ here)
+        · exact .inl ⟨e', later, here⟩
+      · exact .inr (List.mem_append_right _ held)
+
+/-- A least read over candidates keeps one of them: the arrival it started from or one it read. -/
+theorem pickStep_mem {le : Issue → Issue → Bool} :
+    ∀ (rest : List Parked) (start : Option Parked) {least : Parked}, rest.foldl (Parked.pickStep le) start = some least →
+      start = some least ∨ least ∈ rest
+  | [], _, _, found => .inl found
+  | waiting :: rest, start, least, found => by
+    rcases pickStep_mem rest _ found with picked | later
+    · cases start with
+      | none => exact .inr (by cases picked; exact List.mem_cons_self ..)
+      | some best =>
+        simp only [Parked.pickStep, Parked.earlier, Option.some.injEq] at picked
+        split at picked <;> (try split at picked) <;> (try split at picked) <;> subst picked <;> simp
+    · exact .inr (List.mem_cons_of_mem _ later)
 
 /-- `Parked.leastBy` picks one of the arrivals, under any order. -/
 theorem leastBy_mem {le : Issue → Issue → Bool} {entries : List Parked} {least : Parked}
@@ -465,14 +510,15 @@ theorem run_eq (record : MultiInstanceRecord) (occurrence : OccurrenceId) : reco
   simp only [MultiInstanceRecord.toRun]
 
 /-- The parked list view of a literal's map. -/
-@[simp] theorem parked_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (heldMap : HeldMap)
+@[simp] theorem parked_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (parkedBy : ParkedReports) (heldMap : HeldMap)
     (multiInstanceMap : MultiInstanceMap) (compensation : Compensations) (instances : List InstanceData) :
-    ({ parkedMap, parkedIndex, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).parked = parkedList parkedMap := rfl
+    ({ parkedMap, parkedIndex, parkedBy, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).parked =
+      parkedList parkedMap := rfl
 
 /-- The list view of a literal's map. -/
-@[simp] theorem multiInstances_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (heldMap : HeldMap)
-    (multiInstanceMap : MultiInstanceMap) (compensation : Compensations) (instances : List InstanceData) :
-    ({ parkedMap, parkedIndex, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).multiInstances =
+@[simp] theorem multiInstances_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (parkedBy : ParkedReports)
+    (heldMap : HeldMap) (multiInstanceMap : MultiInstanceMap) (compensation : Compensations) (instances : List InstanceData) :
+    ({ parkedMap, parkedIndex, parkedBy, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).multiInstances =
       multiInstanceList multiInstanceMap := rfl
 
 @[simp] theorem run_occurrence (record : MultiInstanceRecord) (occurrence : OccurrenceId) :

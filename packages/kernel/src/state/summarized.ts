@@ -18,6 +18,7 @@ import {
   compensationsUnholdContext,
   insertHeld,
   parkedEquals,
+  parkedReport,
   parkedList,
   sameItemKey,
   type Compensable,
@@ -94,7 +95,12 @@ export function park(state: State, waiting: Parked): State {
     : orderedErase(state.slots.parkedIndex, placeOfArrival(0, waiting.occurrence, replaced.flow, unitOf), compareParkedPlace);
   const parkedIndex = orderedInsert(kept, placeOfArrival(0, waiting.occurrence, waiting.flow, unitOf), true, compareParkedPlace);
   return {
-    ...state, slots: { ...state.slots, parked, parkedIndex }, busyCount: busyUnmark(busyMark(state.busyCount, [waiting.scope]), unmarked),
+    ...state,
+    slots: {
+      ...state.slots, parked, parkedIndex,
+      parkedBy: parkedReport(state.slots.parkedBy, issuerUnit(state), replaced === undefined ? [waiting] : [waiting, replaced]),
+    },
+    busyCount: busyUnmark(busyMark(state.busyCount, [waiting.scope]), unmarked),
     idled: idleReport(state.idled, issuerUnit(state), unmarked),
     reachIn: reachUnmark(reachMark(state.reachIn, parkedReach(waiting)), parkedReach(replaced)),
   };
@@ -122,7 +128,8 @@ export function unpark(state: State, consumed: readonly Parked[]): State {
     orderedErase(index, placeOfArrival(0, waiting.occurrence, waiting.flow, unitOf), compareParkedPlace), state.slots.parkedIndex);
   const unmarked = gone.map((waiting) => waiting.scope);
   return {
-    ...state, slots: { ...state.slots, parked, parkedIndex }, busyCount: busyUnmark(state.busyCount, unmarked),
+    ...state, slots: { ...state.slots, parked, parkedIndex, parkedBy: parkedReport(state.slots.parkedBy, issuerUnit(state), gone) },
+    busyCount: busyUnmark(state.busyCount, unmarked),
     reachIn: reachUnmark(state.reachIn, gone.flatMap(parkedReach)),
     idled: idleReport(state.idled, issuerUnit(state), unmarked),
   };

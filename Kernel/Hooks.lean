@@ -209,6 +209,10 @@ structure Ctx where
   breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only through
   `positionLe`. -/
   issuerOrder : UnitKey → UnitKey → Ordering := UnitKey.breadth.val
+  /-- `Step`: under `declarationDepthFirst`, the fresh arrivals parked before the running unit, each at its place by
+  its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
+  `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
+  parkedRuns : ParkedIndex := ∅
 
 /-- Whether the order position `a` comes no later than `b` in the closure in progress (DC13): every site that orders
 open items or other positions reads this. -/

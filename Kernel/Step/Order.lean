@@ -139,9 +139,60 @@ The key itself breaks ties, so it is a total order. -/
   | .orderInvariant => UnitKey.breadth.val
   | .declarationDepthFirst => compareLex (compareOn fun unit => (orderKey log unit 0).1) compare
 
-/-- `ctx` for a unit of the closure that ran the units `log` records: its unit order (`issuerOrder`). -/
-abbrev unitCtx (ctx : Ctx) (log : RunLog) : Ctx :=
-  { ctx with issuerOrder := issuerOrder ctx.program.options.branchSchedule log }
+/-- The rank of an arrival's issue in a settle record under `log`: a fresh issue's unit's run position (`orderKey`), so
+the record orders fresh arrivals as `issuerOrder` does under `declarationDepthFirst`; a committed issue, which no record
+holds, 0. -/
+def parkedRank (log : RunLog) : Issue → Nat
+  | .committed _ => 0
+  | .fresh unit _ => (orderKey log unit 0).1
+
+/-- The settle record of the fresh arrivals `state` parks under `log` (DC14, DC21): each at its place ranked by its
+issuing unit's run position (`parkedRank`). It lives beside the log, never in the state (DC4); `Step.settle` builds it
+for each unit's body, and `Step.settleIndexed` carries it, re-reading each micro-step's reports (`rereadRuns`). -/
+def runsOf (log : RunLog) (state : State) : ParkedIndex :=
+  state.slots.parkedMap.foldl (fun runs occurrence flow =>
+    if occurrence.ordinal.isFresh then runs.insert (.ofArrival (parkedRank log occurrence.ordinal) occurrence flow) ()
+    else runs) ∅
+
+/-- The record `runs` with the arrival `waiting` re-read from `state`: at its place when `state` parks it with a fresh
+issue, else without it. -/
+def rereadOne (log : RunLog) (state : State) (runs : ParkedIndex) (waiting : Parked) : ParkedIndex :=
+  if state.slots.parkedMap[waiting.occurrence]? == some waiting.flow && waiting.occurrence.ordinal.isFresh then
+    runs.insert (waiting.placeAt (parkedRank log waiting.occurrence.ordinal)) ()
+  else runs.erase (waiting.placeAt (parkedRank log waiting.occurrence.ordinal))
+
+/-- The settle record once the unit `unit` ran and `log` recorded it: the arrivals it reported (`FeatureSlots.parkedBy`)
+re-read from the state it left, the only arrivals whose parking it changed. Under `orderInvariant`, whose bodies read no
+record (`unitCtx`), it is kept as it is. -/
+def rereadRuns (schedule : BranchSchedule) (runs : ParkedIndex) (log : RunLog) (unit : UnitKey) (state : State) :
+    ParkedIndex :=
+  match schedule with
+  | .orderInvariant => runs
+  | .declarationDepthFirst => (state.slots.parkedBy.getD unit []).foldl (rereadOne log state) runs
+
+/-- The settle record a closure starts from after its first unit: every reported arrival re-read from `state`, whose
+closure parked no fresh arrival before that unit, since the commit numbers every issue. -/
+def seededRuns (schedule : BranchSchedule) (log : RunLog) (state : State) : ParkedIndex :=
+  match schedule with
+  | .orderInvariant => ∅
+  | .declarationDepthFirst => (parkedReported state.slots.parkedBy).foldl (rereadOne log state) ∅
+
+/-- The settle record a body reads under `schedule`: none under `orderInvariant`, whose order reads no log (DC16). -/
+@[expose] def scheduledRuns (schedule : BranchSchedule) (runs : ParkedIndex) : ParkedIndex :=
+  match schedule with
+  | .orderInvariant => ∅
+  | .declarationDepthFirst => runs
+
+/-- `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it: its unit order
+(`issuerOrder`) and, under `declarationDepthFirst`, the record (`scheduledRuns`). -/
+abbrev unitCtx (ctx : Ctx) (log : RunLog) (runs : ParkedIndex) : Ctx :=
+  { ctx with
+    issuerOrder := issuerOrder ctx.program.options.branchSchedule log
+    parkedRuns := scheduledRuns ctx.program.options.branchSchedule runs }
+
+/-- `unitCtx` with the record built from `state` (`runsOf`): what `Step.settle` gives each unit's body. -/
+abbrev settleCtx (ctx : Ctx) (log : RunLog) (state : State) : Ctx :=
+  unitCtx ctx log (runsOf log state)
 
 /-- The queued token that was queued first: the oldest under `BranchSchedule.orderInvariant`. -/
 def earliest (log : RunLog) (queued : TreeMap UnitKey Token compare) : Option (UnitKey × Token) :=

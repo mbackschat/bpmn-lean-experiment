@@ -36,38 +36,38 @@ invariant of the closure one body at a time (`settle_induction`). -/
 inductive ClosureStep (hooks : Hooks) (ctx : Ctx) : RunLog → UnitKey → State → State → Prop where
   | signal {log : RunLog} {unit : UnitKey} {state after : State} {next : Signal} :
       state.status = .running → firstBreadth state.queuedSignals = some (unit, next) →
-      microStep hooks (unitCtx ctx log) unit (.signal (signalName next)) none State.root (dispatchSignal hooks (unitCtx ctx log) next)
+      microStep hooks (settleCtx ctx log state) unit (.signal (signalName next)) none State.root (dispatchSignal hooks (settleCtx ctx log state) next)
         { state with queuedSignals := state.queuedSignals.erase unit } = .ok after → ClosureStep hooks ctx log unit state after
   | token {log : RunLog} {unit : UnitKey} {state after : State} {token : Token} :
       state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = some (unit, token) →
-      moveToken hooks (unitCtx ctx log) unit token (state.takeToken unit) = .ok after →
+      moveToken hooks (settleCtx ctx log state) unit token (state.takeToken unit) = .ok after →
       ClosureStep hooks ctx log unit state after
   | idle {log : RunLog} {state after : State} {scope : ScopeOccurrence} {unit : UnitKey} :
       state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = none →
-      idleScope? hooks (unitCtx ctx log) state = some scope → UnitKey.idleUnit? scope.id = some unit →
-      microStep hooks (unitCtx ctx log) unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks (unitCtx ctx log) scope)
+      idleScope? hooks (settleCtx ctx log state) state = some scope → UnitKey.idleUnit? scope.id = some unit →
+      microStep hooks (settleCtx ctx log state) unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks (settleCtx ctx log state) scope)
         state = .ok after → ClosureStep hooks ctx log unit state after
   | reoffer {log : RunLog} {state after offered : State} {gateway : ElementId} {scope : ScopeOccurrenceId}
       {occurrence : OccurrenceId} {unit : UnitKey} :
       state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = none →
-      idleScope? hooks (unitCtx ctx log) state = none → reoffer? hooks (unitCtx ctx log) state = .ok (some (gateway, scope, occurrence, offered)) →
+      idleScope? hooks (settleCtx ctx log state) state = none → reoffer? hooks (settleCtx ctx log state) state = .ok (some (gateway, scope, occurrence, offered)) →
       UnitKey.offerUnit? occurrence (offerRound state occurrence) = some unit →
-      microStep hooks (unitCtx ctx log) unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .ok after →
+      microStep hooks (settleCtx ctx log state) unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .ok after →
       ClosureStep hooks ctx log unit state after
   | finish {log : RunLog} {state after : State} :
       state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = none →
-      idleScope? hooks (unitCtx ctx log) state = none → reoffer? hooks (unitCtx ctx log) state = .ok none → state.idle State.root = true →
+      idleScope? hooks (settleCtx ctx log state) state = none → reoffer? hooks (settleCtx ctx log state) state = .ok none → state.idle State.root = true →
       state.queuedSignals.isEmpty = true →
-      microStep hooks (unitCtx ctx log) (.ofRoot (.idle [])) (.idle State.root) none State.root
-        (fun state => .ok (endInstance (unitCtx ctx log).positionLe .completed none state)) state = .ok after →
+      microStep hooks (settleCtx ctx log state) (.ofRoot (.idle [])) (.idle State.root) none State.root
+        (fun s => .ok (endInstance (settleCtx ctx log state).positionLe .completed none s)) state = .ok after →
       ClosureStep hooks ctx log (.ofRoot (.idle [])) state after
 
 /-- The closure has nothing left to run in `state` after the units `log` records but, once its root is idle and no
 signal is queued, the instance's completion: no queued signal, no token to move, no idle scope occurrence and no parked
 join that fires when it is offered again. -/
 def Quiescent (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Prop :=
-  firstBreadth state.queuedSignals = none ∧ nextToken hooks ctx log state = none ∧ idleScope? hooks (unitCtx ctx log) state = none ∧
-    reoffer? hooks (unitCtx ctx log) state = .ok none
+  firstBreadth state.queuedSignals = none ∧ nextToken hooks ctx log state = none ∧ idleScope? hooks (settleCtx ctx log state) state = none ∧
+    reoffer? hooks (settleCtx ctx log state) state = .ok none
 
 /-- The context `Step.step` gives every hook of `input`'s closure. -/
 def inputCtx (hooks : Hooks) (program : Program) (input : Input) : Ctx :=

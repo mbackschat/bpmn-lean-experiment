@@ -106,34 +106,9 @@ export function parkedFirstLive(index: ParkedIndex, parked: ParkedFlows, scope: 
   return null;
 }
 
-/** Lean's `ParkedIndex.lastLive` from the bucket's upper bound: `parkedFirstLive` read downwards. */
-export function parkedLastLive(index: ParkedIndex, parked: ParkedFlows, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): ParkedPlace | null {
-  let cursor = parkedBound(3, scope, element, flow);
-  for (let fuel = orderedSize(index); fuel > 0; fuel -= 1) {
-    const place = orderedKeyBelow(index, cursor, compareParkedPlace);
-    if (place === undefined || !inBucket(place, scope, element, flow)) return null;
-    if (placeLive(parked, place)) return place;
-    cursor = place;
-  }
-  return null;
-}
-
 /** Lean's `ParkedPlace.freshEdge`: above a bucket's committed places, which rank 0, below its fresh ones. */
 function parkedFreshEdge(scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): ParkedPlace {
   return { scope, element, flow, tie: { tag: 1, rank: 1, unit: null, number: 0 }, occurrence: occurrenceAnchor(scope) };
-}
-
-/** Lean's `ParkedIndex.freshPlaces`: a bucket's fresh places, in key order, one successor lookup each. */
-export function parkedFreshPlaces(index: ParkedIndex, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): ParkedPlace[] {
-  const found: ParkedPlace[] = [];
-  let cursor = parkedFreshEdge(scope, element, flow);
-  for (let fuel = orderedSize(index); fuel > 0; fuel -= 1) {
-    const place = orderedKeyAbove(index, cursor, compareParkedPlace);
-    if (place === undefined || !inBucket(place, scope, element, flow)) break;
-    found.push(place);
-    cursor = place;
-  }
-  return found;
 }
 
 /** Lean's `ParkedIndex.lastCommitted?`: a bucket's last committed place, one predecessor lookup. */

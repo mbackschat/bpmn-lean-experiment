@@ -90,8 +90,9 @@ scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21
 owners, and the occurrences and items it removes are read as key ranges (`clearedOccurrences`, `clearedItems`) and cut
 by key, with their variable sets, ordinal counters and item counters, never by a pass over the map. Whether an entry
 lies inside is one lookup (`State.insideHas`), never a test against the subtree's list, and the parked arrivals it
-releases are the key range within `scope` (`parkedWithin`). Each begun occurrence is journalled cancelled in the order
-`clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features afterwards. -/
+releases are the key range within `scope` (`parkedWithin`), reported under the issuer. Each begun occurrence is
+journalled cancelled in the order `clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features
+afterwards. -/
 def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (keep : List OccurrenceId := []) :
     State :=
   let inside := state.subtree le scope
@@ -122,7 +123,9 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       scopeOrdinals := nested.foldl eraseCounters journalled.scopeOrdinals
       occurrenceOrdinals := nested.foldl eraseCounters journalled.occurrenceOrdinals
       variables := nested.foldl (·.erase ·) journalled.variables
-      slots := journalled.slots.clear inside nested
+      slots := { journalled.slots.clear inside nested with
+        parkedBy := parkedReport journalled.slots.parkedBy journalled.issuing
+          ((state.parkedWithin scope).filter (state.insideHas scope ·.occurrence.scope)) }
       busyCount := busyUnmark journalled.busyCount gone
       reachIn := reachUnmark journalled.reachIn (state.clearedReach scope items taken.2.1)
       calledIn := countUnmark journalled.calledIn called

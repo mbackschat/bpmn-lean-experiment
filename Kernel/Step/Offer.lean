@@ -52,13 +52,15 @@ def parkedPosition (state : State) (waiting : Parked) : Issue :=
 
 /-- A bucket's candidates for its join slot's least and greatest arrival, `first` its first place in the parking order
 index: under `orderInvariant` its last place, of greatest order position (the places rank 0); under
-`declarationDepthFirst` its first and last committed places and every fresh one, which the run order ranks (DC13). -/
+`declarationDepthFirst` its first and last committed places and the first and last of the settle record, which places
+its fresh ones by the run order (DC13, `Step.runsOf`). -/
 def bucketCandidates (ctx : Ctx) (state : State) (first : ParkedPlace) : List Parked :=
   let index := state.slots.parkedIndex
   let places := match ctx.program.options.branchSchedule with
     | .orderInvariant => (index.last? first.scope first.element first.flow).toList
     | .declarationDepthFirst => first :: (index.lastCommitted? first.scope first.element first.flow).toList ++
-      index.freshPlaces first.scope first.element first.flow
+      (ctx.parkedRuns.first? first.scope first.element first.flow).toList ++
+      (ctx.parkedRuns.last? first.scope first.element first.flow).toList
   places.filterMap state.placeArrival?
 
 /-- The join slots, each as its buckets' candidates, in key order: an arrival waits on its flow's target

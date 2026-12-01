@@ -37,7 +37,7 @@ import {
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
-  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf,
+  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
@@ -54,7 +54,7 @@ export {
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
-  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf,
+  multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 };
 
 import {
@@ -451,7 +451,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     batchIntents: [],
     outboxes: null,
     slots: {
-      parked: null, parkedIndex: null,
+      parked: null, parkedIndex: null, parkedBy: null,
       held: null,
       multiInstances: null,
       compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null },

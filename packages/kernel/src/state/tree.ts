@@ -11,10 +11,10 @@
 import {
   compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, type ItemKey, ItemRole, type Occurrence, type OccurrenceId,
   occurrenceAnchor, occurrenceIdParts, type OpenItem, type Parked, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeEncloses,
-  scopeOf, scopeParent, type State, type OrderedMap,
+  scopeOf, scopeParent, type State, type OrderedMap, compareUnitKey, issuerUnit, orderedGet, orderedGetD, parkedPickStep,
 } from "../state.js";
 import { rangeKeys, rangeValues } from "./range.js";
-import { parkedFirst, type ParkedPlace, placeLive } from "./parked-order.js";
+import { parkedFirst, parkedFirstLive, type ParkedIndex, type ParkedPlace, placeLive } from "./parked-order.js";
 import { type ElementId, type FlowId } from "../il/types.js";
 
 /**
@@ -135,6 +135,23 @@ export function committedParked(state: State, scope: ScopeOccurrenceId, element:
   const place = parkedFirst(state.slots.parkedIndex, scope, element, flow);
   return place !== null && place.tie.tag === 1 && placeLive(state.slots.parked, place)
     ? { occurrence: place.occurrence, flow: place.flow, scope: place.scope } : null;
+}
+
+/**
+ * Lean's `freshParked`: the least fresh arrival on `flow` at `element` in `scope` under `le` (`declarationDepthFirst`),
+ * the least place of the settle record `runs`, which places the arrivals parked before the running unit by their issuing
+ * unit's run position (`runsOf`), whose arrival is still parked, against each arrival the issuer reported parking there
+ * (`FeatureSlots.parkedBy`).
+ */
+export function freshParked(
+  state: State, runs: ParkedIndex, le: (left: Issue, right: Issue) => boolean, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId,
+): Parked | null {
+  const place = parkedFirstLive(runs, state.slots.parked, scope, element, flow);
+  const first: Parked | null = place === null ? null : { occurrence: place.occurrence, flow: place.flow, scope: place.scope };
+  return orderedGetD(state.slots.parkedBy, issuerUnit(state), compareUnitKey, [])
+    .filter((waiting) => waiting.flow === flow && waiting.scope === scope
+      && orderedGet(state.slots.parked, waiting.occurrence, compareOccurrenceId)?.flow === flow)
+    .reduce<Parked | null>((found, waiting) => parkedPickStep(le, found, waiting), first);
 }
 
 /** The open items keyed within `scope`, in key order: one key range (`State.itemsWithin`). */

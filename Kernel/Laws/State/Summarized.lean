@@ -49,7 +49,9 @@ theorem park_eq (state : State) (waiting : Parked) :
       slots := { state.slots with
         parkedMap := state.slots.parkedMap.insert waiting.occurrence waiting.flow
         parkedIndex := ((state.slots.parkedMap[waiting.occurrence]?).elim state.slots.parkedIndex fun flow =>
-          state.slots.parkedIndex.erase (Parked.placeAt 0 { occurrence := waiting.occurrence, flow })).insert (waiting.placeAt 0) () }
+          state.slots.parkedIndex.erase (Parked.placeAt 0 { occurrence := waiting.occurrence, flow })).insert (waiting.placeAt 0) ()
+        parkedBy := parkedReport state.slots.parkedBy state.issuing
+          (waiting :: (state.slots.parkedMap[waiting.occurrence]?).toList.map fun flow => { occurrence := waiting.occurrence, flow }) }
       busyCount := busyUnmark (busyMark state.busyCount [waiting.occurrence.scope])
         ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
       idled := idleReport state.idled state.issuing
@@ -116,7 +118,8 @@ theorem unpark_eq (state : State) (consumed : List Parked) :
         slots := { state.slots with
           parkedMap := state.slots.parkedMap.filter fun occurrence flow => !consumed.contains { occurrence, flow }
           parkedIndex := (State.unparkedOf state.slots.parkedMap consumed).foldl (fun index waiting => index.erase (waiting.placeAt 0))
-            state.slots.parkedIndex }
+            state.slots.parkedIndex
+          parkedBy := parkedReport state.slots.parkedBy state.issuing (State.unparkedOf state.slots.parkedMap consumed) }
         busyCount := busyUnmark state.busyCount ((State.unparkedOf state.slots.parkedMap consumed).map (·.occurrence.scope))
         idled := idleReport state.idled state.issuing ((State.unparkedOf state.slots.parkedMap consumed).map (·.occurrence.scope))
         reachIn := reachUnmark state.reachIn ((State.unparkedOf state.slots.parkedMap consumed).flatMap Parked.reach) } := by

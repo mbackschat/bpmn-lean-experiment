@@ -8,12 +8,14 @@ import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
 import { eraseRange } from "./range.js";
-import { type ParkedIndex, parkedIndexClear } from "./parked-order.js";
+import { compareParkedPlace, type ParkedIndex, parkedIndexClear, type ParkedPlace, placeOfArrival } from "./parked-order.js";
+/** Re-exported for `hooks.ts` and `step/order.ts`, which read the settle record of fresh arrivals through `state.ts`. */
+export { compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival };
 import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
-  compareScopeOccurrenceId, countMark, countUnmark,
-  type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
+  compareScopeOccurrenceId, compareUnitKey, countMark, countUnmark, type UnitKey,
+  type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedGetD, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
   orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
   reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark,
 } from "./reach.js";
@@ -452,6 +454,44 @@ export function parkedLeastBy(le: (left: Issue, right: Issue) => boolean, entrie
   return found;
 }
 
+/**
+ * Lean's `Parked.earlier`: which of two arrivals a least read keeps, the first under `le`, of two tied the one of lesser
+ * occurrence key, as `parkedLeastBy` keeps the first of a list in key order.
+ */
+export function parkedEarlier(le: (left: Issue, right: Issue) => boolean, a: Parked, b: Parked): Parked {
+  const left = occurrenceIdParts(a.occurrence).ordinal;
+  const right = occurrenceIdParts(b.occurrence).ordinal;
+  if (!le(left, right)) return b;
+  if (!le(right, left)) return a;
+  return compareOccurrenceId(a.occurrence, b.occurrence) <= 0 ? a : b;
+}
+
+/** Lean's `Parked.pickStep`: one step of a least read over candidates, the earlier of the least so far and `waiting`. */
+export function parkedPickStep(le: (left: Issue, right: Issue) => boolean, found: Parked | null, waiting: Parked): Parked {
+  return found === null ? waiting : parkedEarlier(le, found, waiting);
+}
+
+/**
+ * Lean's `parkedReport`: `reports` with `arrivals` reported under `issuer`. The reports (Lean's `ParkedReports`, written
+ * out where used, since no alias names a unit-keyed map) hold the arrivals whose parking each unit of the closure changed,
+ * under the unit, as each was parked, which the closure's settle record re-reads once the unit ran (`rereadRuns`):
+ * content keyed by unit, holding no run-log value (DC4), which the commit empties (`orderJournal`).
+ */
+export function parkedReport(
+  reports: OrderedMap<UnitKey, readonly Parked[]>, issuer: UnitKey, arrivals: readonly Parked[],
+): OrderedMap<UnitKey, readonly Parked[]> {
+  if (arrivals.length === 0) return reports;
+  return orderedInsert(reports, issuer, [...arrivals, ...orderedGetD(reports, issuer, compareUnitKey, [])], compareUnitKey);
+}
+
+/**
+ * Lean's `parkedReported`: every arrival `reports` holds under any unit, a list whose one reader re-reads each arrival
+ * from the state (`seededRuns`), so the order of the units is read nowhere (KD7).
+ */
+export function parkedReported(reports: OrderedMap<UnitKey, readonly Parked[]>): readonly Parked[] {
+  return orderedEntries(reports).reduce<readonly Parked[]>((all, [, arrivals]) => [...arrivals, ...all], []);
+}
+
 /** Lean's `DecidableEq Parked`: the same occurrence on the same flow; the scope occurrence is the key's. */
 export function parkedEquals(left: Parked, right: Parked): boolean {
   return left.occurrence === right.occurrence && left.flow === right.flow;
@@ -472,11 +512,12 @@ export interface InstanceData {
  * (`feature/flow.ts`), by occurrence: Lean's `parkedMap`, whose list view is `parkedList`; `held` holds those at an Activity whose InputSet is unavailable (BPMN 2.0.2 §10.4.2,
  * `feature/work.ts`), by occurrence: Lean's `heldMap`. `multiInstances` holds the running Multi-Instance Activities keyed
  * by body occurrence: Lean's `multiInstanceMap`. `parkedIndex` is the parking order index of `parked` (DC14, DC21), written
- * with it only by the State layer.
+ * with it only by the State layer; `parkedBy` the closure's reports of it.
  */
 export interface FeatureSlots {
   readonly parked: ParkedMap;
   readonly parkedIndex: ParkedIndex;
+  readonly parkedBy: OrderedMap<UnitKey, readonly Parked[]>;
   readonly held: HeldMap;
   readonly multiInstances: MultiInstanceMap;
   readonly compensation: Compensations;
@@ -508,6 +549,7 @@ export function featureSlotsClear(
     parked: inside.reduce((parked, scope) =>
       eraseRange(parked, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.parked),
     parkedIndex: inside.reduce(parkedIndexClear, slots.parkedIndex),
+    parkedBy: slots.parkedBy,
     held: orderedFilter(slots.held, (entry) => !orderedHas(gone, entry.scope, compareScopeOccurrenceId)),
     multiInstances: orderedFilter(slots.multiInstances, (run) => !orderedHas(gone, run.scope, compareScopeOccurrenceId)),
     compensation: {

@@ -375,11 +375,12 @@ structure Between (s : State) : Prop where
   untabled : ∀ index, s.issued[Issue.fresh s.issuing index]? = none
   seed : s.transitions.contains (.ofRoot .seed) = false
 
-/-- `base` of a state with the transitions and the issuer of `b`, queuing no token `b` does not: what a micro-step's
-body and the hooks its conclusion runs keep of the state the body started from. -/
+/-- `base` of a state with the transitions and the issuer of `b`, queuing no token `b` does not and reporting what it
+leaves idle and the arrivals whose parking it changes: what a micro-step's body and the hooks its conclusion runs keep of
+the state the body started from. -/
 abbrev Framed (base : Program → State → Prop) (b : State) (program : Program) (s : State) : Prop :=
   base program s ∧ (s.transitions = b.transitions ∧ s.issuing = b.issuing) ∧ Laws.State.QueuedFrom b s ∧
-    Laws.State.IdleReported b s
+    Laws.State.IdleReported b s ∧ Laws.State.ParkedReported b s
 
 /-- What the hooks and phases keep of `base` and, beside it, of the transitions and the issuer a body starts from, for
 every start; and that `State.queueBatch` moves neither (`Laws.State.queueBatch_grouped_eq`, which this module cannot read). -/
@@ -393,6 +394,9 @@ structure Framing (hooks : Hooks) (base : Program → State → Prop) : Prop whe
   /-- `State.queueBatch` reports what it unmarks under the issuer. -/
   queueIdle : ∀ (b s : State) unit grouped, Laws.State.IdleReported b s →
     Laws.State.IdleReported b (s.queueBatch unit grouped)
+  /-- `State.queueBatch` parks and reports nothing. -/
+  queueParked : ∀ (b s : State) unit grouped, Laws.State.ParkedReported b s →
+    Laws.State.ParkedReported b (s.queueBatch unit grouped)
   /-- `base` holds the state well-formed, whose fresh positions the idle index ranks by (`Laws.Step.IdleIndexed`). -/
   formed : ∀ program s, base program s → Laws.State.WellFormed program s
 
@@ -428,7 +432,7 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
     _ _ _ journalled notifying) writing
   have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
-    (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _⟩ : Framed base
+    (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
       { state with transitions := state.transitions.insert unit transition, draft := {}, writes := [] } ctx.program
       { state with transitions := state.transitions.insert unit transition, draft := {}, writes := [] }) notifying) writing
   have queued := phases.queueBatch _ _ unit grouped groups kept
@@ -482,7 +486,7 @@ theorem microStep_carries (contract : HookContract hooks inv) (phases : ClosureP
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
     ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
-      fun _ inside => inside, .refl _⟩
+      fun _ inside => inside, .refl _, .refl _⟩
   obtain ⟨mid, ⟨kept, framedMid⟩, concluded⟩ := microStep_concludes phases.toBodyPhases pipeline (framing.body _)
     (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,
       byBody _ (framing.contract _) (framing.body _) framed next ran⟩) ran
@@ -555,10 +559,10 @@ theorem closureStep_concludes {side : Program → State → Prop} (contract : Ho
     (sideHolds : side ctx.program { state with issuing := unit, issueNext := 0 })
     (step : ClosureStep hooks ctx log unit state after) :
     ∃ mid cause element owner, (inv ctx.program mid ∧ side ctx.program mid) ∧
-      conclude hooks (unitCtx ctx log) unit cause element owner mid = .ok after := by
+      conclude hooks (settleCtx ctx log state) unit cause element owner mid = .ok after := by
   cases step with
   | signal _ heads ran =>
-    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := unitCtx ctx log) phases pipeline sidePhases sidePipeline
+    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := settleCtx ctx log state) phases pipeline sidePhases sidePipeline
       (fun _ dispatched => ⟨signal_keeps contract phases facts pipeline holds heads dispatched,
         signal_keeps sideContract sidePhases facts sidePipeline sideHolds heads dispatched⟩) ran
     exact ⟨mid, _, _, _, kept, concluded⟩
@@ -566,25 +570,25 @@ theorem closureStep_concludes {side : Program → State → Prop} (contract : Ho
     have taken : TokenTaken ctx.program { state with issuing := unit, issueNext := 0 } _
         { (state.takeToken unit) with issuing := unit, issueNext := 0 } :=
       ⟨quiet, unit, log, (nextToken_mem next).2, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq]⟩
-    exact moveToken_concludes (ctx := unitCtx ctx log) contract phases pipeline sideContract sidePhases sidePipeline facts
+    exact moveToken_concludes (ctx := settleCtx ctx log state) contract phases pipeline sideContract sidePhases sidePipeline facts
       (Laws.State.takeToken_issuing state unit unit 0 ▸ phases.untoken _ _ _ rfl holds)
       (Laws.State.takeToken_issuing state unit unit 0 ▸ sidePhases.untoken _ _ _ rfl sideHolds)
       (fun request same => phases.admittedToken _ _ _ _ holds (same ▸ taken)) _ holds sideHolds taken ran
   | idle _ _ _ idle _ ran =>
     have member := idleScope_mem idle
-    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := unitCtx ctx log) phases pipeline sidePhases sidePipeline
+    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := settleCtx ctx log state) phases pipeline sidePhases sidePipeline
       (fun _ completed => ⟨completeIdleScope_keeps contract facts holds member completed,
         completeIdleScope_keeps sideContract facts sideHolds member completed⟩) ran
     exact ⟨mid, _, _, _, kept, concluded⟩
   | reoffer _ _ _ _ offered keyed ran =>
-    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := unitCtx ctx log) phases pipeline sidePhases sidePipeline (fun next made => by
+    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := settleCtx ctx log state) phases pipeline sidePhases sidePipeline (fun next made => by
       simp only [Except.ok.injEq] at made
       subst made
       exact ⟨reoffer_keeps contract phases facts holds offered keyed,
         reoffer_keeps sideContract sidePhases facts sideHolds offered keyed⟩) ran
     exact ⟨mid, _, _, _, kept, concluded⟩
   | finish _ _ _ _ _ _ _ ran =>
-    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := unitCtx ctx log) phases pipeline sidePhases sidePipeline (fun next ended => by
+    obtain ⟨mid, kept, concluded⟩ := microStep_concludes (ctx := settleCtx ctx log state) phases pipeline sidePhases sidePipeline (fun next ended => by
       simp only [Except.ok.injEq] at ended
       subst ended
       exact ⟨phases.endInstance _ _ _ _ _ holds (by simp), sidePhases.endInstance _ _ _ _ _ sideHolds (by simp)⟩) ran
@@ -604,11 +608,11 @@ theorem closureStep_carries (contract : HookContract hooks inv) (phases : Closur
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
     ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
-      fun _ inside => inside, .refl _⟩
+      fun _ inside => inside, .refl _, .refl _⟩
   obtain ⟨mid, _, _, ⟨_, ⟨kept, framedMid⟩, concluded⟩⟩ := closureStep_concludes contract phases.toBodyPhases pipeline
     (framing.contract _) (framing.body _) (framing.pipeline _) facts
     (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
-  exact conclude_carries (ctx := unitCtx ctx log) (b := { state with issuing := unit, issueNext := 0 }) contract phases framing rfl unrun unseeded
+  exact conclude_carries (ctx := settleCtx ctx log state) (b := { state with issuing := unit, issueNext := 0 }) contract phases framing rfl unrun unseeded
     between.seed kept framedMid concluded
 
 /-- The closure keeps `inv` between micro-steps. -/

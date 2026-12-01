@@ -66,12 +66,12 @@ import {
   type ScopeOccurrenceId,
   type State,
   SemanticCause,
-  semanticFailure, type OccurrenceId, parkedLeastBy, parkedList, orderedHas, compareOccurrenceId,
+  semanticFailure, type OccurrenceId, parkedLeastBy, orderedHas, compareOccurrenceId,
   occurrenceIdParts, ownedBy, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
 import { park, unpark } from "../state/summarized.js";
-import { committedParked, leastParked } from "../state/tree.js";
+import { committedParked, freshParked, leastParked } from "../state/tree.js";
 import { linkCatches, positions, reaches } from "./flow/reach.js";
 
 function signalComplete(state: State, id: OccurrenceId, leave: Leave): State {
@@ -261,7 +261,8 @@ function filled(state: State, incoming: readonly FlowId[], scope: ScopeOccurrenc
  * (DC14, DC15 (b)), which under `declarationDepthFirst`, whose order positions are the run order, is the first parked, as
  * CIB takes them. An arrival waits at its flow's target, so each flow's arrivals are one bucket of the parking order index:
  * under `orderInvariant` its least place (`leastParked`); under `declarationDepthFirst` its committed least, which
- * precedes every fresh position, else the least fresh one by the run order.
+ * precedes every fresh position, else the least fresh one by the run order, read off the settle record and the running
+ * unit's reports (`freshParked`).
  */
 function consumedAt(ctx: Ctx, state: State, incoming: readonly FlowId[], scope: ScopeOccurrenceId): readonly Parked[] {
   return incoming.flatMap((flow) => {
@@ -278,8 +279,7 @@ function leastOn(ctx: Ctx, state: State, scope: ScopeOccurrenceId, element: Elem
     case BranchSchedule.OrderInvariant:
       return leastParked(state, scope, element, flow);
     case BranchSchedule.DeclarationDepthFirst:
-      return committedParked(state, scope, element, flow) ??
-        parkedLeastBy(ctxPositionLe(ctx, state), parkedList(state.slots.parked).filter((entry) => entry.flow === flow && entry.scope === scope));
+      return committedParked(state, scope, element, flow) ?? freshParked(state, ctx.parkedRuns, ctxPositionLe(ctx, state), scope, element, flow);
   }
   return assertNever(schedule);
 }

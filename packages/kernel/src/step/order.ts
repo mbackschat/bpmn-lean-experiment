@@ -11,8 +11,10 @@
 import { assertNever, BranchSchedule } from "../il/types.js";
 import { type Ctx } from "../hooks.js";
 import {
-  breadthUnitKey, compareUnitKey, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey,
-  orderedSize, type OrderedMap, type Signal, type Token, tokenUnit, type UnitKey,
+  breadthUnitKey, compareOccurrenceId, compareUnitKey, freshIssue, type Issue, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
+  orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked, parkedList,
+  parkedReported, positionUnit, type Signal, type State, type Token, tokenUnit, type UnitKey, compareParkedPlace, type ParkedIndex,
+  type ParkedPlace, placeOfArrival,
 } from "../state.js";
 
 /** Lean's `RunLog`: the position at which each unit of the closure ran, from 0. */
@@ -149,7 +151,82 @@ export function issuerOrder(schedule: BranchSchedule, log: RunLog): (a: UnitKey,
   return assertNever(schedule);
 }
 
-/** Lean's `unitCtx`: `ctx` for a unit of the closure that ran the units `log` records, with its unit order (`issuerOrder`). */
-export function unitCtx(ctx: Ctx, log: RunLog): Ctx {
-  return { ...ctx, issuerOrder: issuerOrder(ctx.program.options.branchSchedule, log) };
+/**
+ * Lean's `parkedRank`: the rank of an arrival's issue in a settle record under `log`, a fresh issue's unit's run position
+ * (`orderKey`), so the record orders fresh arrivals as `issuerOrder` does under `declarationDepthFirst`; a committed
+ * issue, which no record holds, 0.
+ */
+function parkedRank(log: RunLog, state: State, issue: Issue): number {
+  const fresh = freshIssue(issue);
+  return fresh === null ? 0 : orderKey(log, positionUnit(state.issued, fresh), 0)[0];
+}
+
+/** The place of the arrival `waiting` in a settle record under `log`. */
+function runPlace(log: RunLog, state: State, waiting: Parked): ParkedPlace {
+  const rank = parkedRank(log, state, occurrenceIdParts(waiting.occurrence).ordinal);
+  return placeOfArrival(rank, waiting.occurrence, waiting.flow, (issue) => positionUnit(state.issued, issue));
+}
+
+/**
+ * Lean's `runsOf`: the settle record of the fresh arrivals `state` parks under `log` (DC14, DC21), each at its place
+ * ranked by its issuing unit's run position (`parkedRank`). It lives beside the log, never in the state (DC4); only the
+ * law's `settle` builds it whole, and `settle` here carries it, re-reading each micro-step's reports (`rereadRuns`).
+ */
+export function runsOf(log: RunLog, state: State): ParkedIndex {
+  return parkedList(state.slots.parked).reduce<ParkedIndex>((runs, waiting) =>
+    freshIssue(occurrenceIdParts(waiting.occurrence).ordinal) === null ? runs
+      : orderedInsert(runs, runPlace(log, state, waiting), true, compareParkedPlace), null);
+}
+
+/**
+ * Lean's `rereadOne`: the record `runs` with the arrival `waiting` re-read from `state`, at its place when `state` parks
+ * it with a fresh issue, else without it.
+ */
+function rereadOne(log: RunLog, state: State, runs: ParkedIndex, waiting: Parked): ParkedIndex {
+  const place = runPlace(log, state, waiting);
+  return orderedGet(state.slots.parked, waiting.occurrence, compareOccurrenceId)?.flow === waiting.flow
+      && freshIssue(occurrenceIdParts(waiting.occurrence).ordinal) !== null
+    ? orderedInsert(runs, place, true, compareParkedPlace)
+    : orderedErase(runs, place, compareParkedPlace);
+}
+
+/**
+ * Lean's `rereadRuns`: the settle record once the unit `unit` ran and `log` recorded it, the arrivals it reported
+ * (`FeatureSlots.parkedBy`) re-read from the state it left, the only arrivals whose parking it changed. Under
+ * `orderInvariant`, whose bodies read no record (`unitCtx`), it is kept as it is.
+ */
+export function rereadRuns(schedule: BranchSchedule, runs: ParkedIndex, log: RunLog, unit: UnitKey, state: State): ParkedIndex {
+  switch (schedule) {
+    case BranchSchedule.OrderInvariant:
+      return runs;
+    case BranchSchedule.DeclarationDepthFirst:
+      return orderedGetD(state.slots.parkedBy, unit, compareUnitKey, []).reduce((record, waiting) => rereadOne(log, state, record, waiting), runs);
+  }
+  return assertNever(schedule);
+}
+
+/**
+ * Lean's `seededRuns`: the settle record a closure starts from after its first unit, every reported arrival re-read from
+ * `state`, whose closure parked no fresh arrival before that unit, since the commit numbers every issue.
+ */
+export function seededRuns(schedule: BranchSchedule, log: RunLog, state: State): ParkedIndex {
+  switch (schedule) {
+    case BranchSchedule.OrderInvariant:
+      return null;
+    case BranchSchedule.DeclarationDepthFirst:
+      return parkedReported(state.slots.parkedBy).reduce<ParkedIndex>((record, waiting) => rereadOne(log, state, record, waiting), null);
+  }
+  return assertNever(schedule);
+}
+
+/**
+ * Lean's `unitCtx`: `ctx` for a unit of the closure that ran the units `log` records, the settle record `runs` beside it:
+ * its unit order (`issuerOrder`) and, under `declarationDepthFirst`, the record (Lean's `scheduledRuns`; none under
+ * `orderInvariant`, whose order reads no log, DC16).
+ */
+export function unitCtx(ctx: Ctx, log: RunLog, runs: ParkedIndex): Ctx {
+  const schedule = ctx.program.options.branchSchedule;
+  return {
+    ...ctx, issuerOrder: issuerOrder(schedule, log), parkedRuns: schedule === BranchSchedule.DeclarationDepthFirst ? runs : null,
+  };
 }

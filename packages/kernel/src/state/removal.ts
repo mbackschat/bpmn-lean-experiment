@@ -14,7 +14,7 @@ import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDr
 import { below, clearedItems, clearedOccurrences, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
-import { featureSlotsClear, type ScopeOccurrenceId } from "./slots.js";
+import { featureSlotsClear, parkedReport, type ScopeOccurrenceId } from "./slots.js";
 
 /** The closure's order of positions (`ctxPositionLe`), which orders the scope occurrences a removal leaves (DC25). */
 type PositionLe = (left: Issue, right: Issue) => boolean;
@@ -111,8 +111,9 @@ function clearedReach(state: State, scope: ScopeOccurrenceId, items: readonly Op
  * under their owners, and the occurrences and items it removes are read as key ranges (`clearedOccurrences`,
  * `clearedItems`) and cut by key, with their variable sets, ordinal counters and item counters, never by a pass over
  * the map. Whether an entry lies inside is one lookup (`insideHas`), never a test against the subtree's list, and the
- * parked arrivals it releases are the key range within `scope` (`parkedWithin`). Each begun occurrence is journalled
- * cancelled in the order `clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features afterwards.
+ * parked arrivals it releases are the key range within `scope` (`parkedWithin`), reported under the issuer. Each begun
+ * occurrence is journalled cancelled in the order `clearedOccurrences` lists them; `Hooks.cancelled` tells the owning
+ * features afterwards.
  */
 export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[] = []): State {
   const inside = subtree(state, le, scope);
@@ -148,7 +149,11 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     scopeOrdinals: nested.reduce(eraseCounters, journalled.scopeOrdinals),
     occurrenceOrdinals: nested.reduce(eraseCounters, journalled.occurrenceOrdinals),
     variables: nested.reduce((variables, within) => orderedErase(variables, within, compareScopeOccurrenceId), journalled.variables),
-    slots: featureSlotsClear(journalled.slots, inside, nested),
+    slots: {
+      ...featureSlotsClear(journalled.slots, inside, nested),
+      parkedBy: parkedReport(journalled.slots.parkedBy, issuerUnit(journalled),
+        parkedWithin(state, scope).filter((waiting) => insideHas(state, scope, waiting.scope))),
+    },
     busyCount: busyUnmark(journalled.busyCount, gone),
     reachIn: reachUnmark(journalled.reachIn, clearedReach(state, scope, items, takenUnits)),
     calledIn: countUnmark(journalled.calledIn, called, compareInstanceName),

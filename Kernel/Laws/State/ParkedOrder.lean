@@ -176,6 +176,23 @@ theorem index_eraseScopes (inside : List ScopeOccurrenceId) : ∀ index : Parked
     | none => rfl
     | some u => by_cases here : k.scope = scope <;> by_cases later : k.scope ∈ rest <;> simp [Option.filter, here, later]
 
+/-- A walk for a live place finds one of the bucket whose arrival the map holds. -/
+theorem firstLive_some {index : ParkedIndex} {parked : TreeMap OccurrenceId FlowId compare} {scope : ScopeOccurrenceId}
+    {element : ElementId} {flow : FlowId} :
+    ∀ (fuel : Nat) (cursor : ParkedPlace) {p : ParkedPlace},
+      index.firstLive parked scope element flow fuel cursor = some p → p.live parked = true ∧ InBucket p scope element flow
+  | 0, _, _, found => by cases found
+  | fuel + 1, cursor, p, found => by
+    unfold ParkedIndex.firstLive at found
+    split at found
+    · cases found
+    · split at found
+      · rename_i bucket
+        split at found
+        · cases found; exact ⟨by assumption, inBucket_iff.mp bucket⟩
+        · exact firstLive_some fuel _ found
+      · cases found
+
 /-- The least place of a bucket: in the index, in the bucket, and no later than every place of the index above the
 bucket's lower bound. -/
 theorem first?_some {index : ParkedIndex} {scope : ScopeOccurrenceId} {element : ElementId} {flow : FlowId}

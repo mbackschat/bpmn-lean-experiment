@@ -192,6 +192,19 @@ theorem leastParked_mem {s : State} {scope : ScopeOccurrenceId} {element : Eleme
       exact place_parked (first?_some first).2.1 live
     · cases found
 
+/-- `State.freshParked` reads a parked arrival of the scope occurrence, whatever the record holds. -/
+theorem freshParked_mem {s : State} {runs : ParkedIndex} {le : Issue → Issue → Bool} {scope : ScopeOccurrenceId}
+    {element : ElementId} {flow : FlowId} {w : Parked} (found : s.freshParked runs le scope element flow = some w) :
+    w ∈ s.slots.parked ∧ w.occurrence.scope = scope := by
+  rw [freshParked_def] at found
+  rcases pickStep_mem _ _ found with recorded | own
+  · obtain ⟨p, walked, rfl⟩ := Option.map_eq_some_iff.mp recorded
+    obtain ⟨live, bucket⟩ := firstLive_some _ _ walked
+    exact place_parked bucket live
+  · obtain ⟨_, kept⟩ := List.mem_filter.mp own
+    simp only [Bool.and_eq_true, beq_iff_eq] at kept
+    exact ⟨mem_parkedList.mpr (by rw [kept.1.1]; exact kept.2), kept.1.2⟩
+
 /-- `State.committedParked` reads a parked arrival of the scope occurrence, whatever the index holds. -/
 theorem committedParked_mem {s : State} {scope : ScopeOccurrenceId} {element : ElementId} {flow : FlowId} {w : Parked}
     (found : s.committedParked scope element flow = some w) : w ∈ s.slots.parked ∧ w.occurrence.scope = scope := by

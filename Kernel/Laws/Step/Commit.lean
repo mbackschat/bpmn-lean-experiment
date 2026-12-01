@@ -47,7 +47,8 @@ abbrev ordered (log : RunLog) (state : State) : State :=
                idled := idleSeed (busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)))
                  (idleCandidates state)
                activations := pruneLeft state, leftInstances := ∅, busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
-               reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach) }
+               reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
+               slots := { state.slots with parkedBy := ∅ } }
 
 /-! ## The prune of the counters the closure left -/
 

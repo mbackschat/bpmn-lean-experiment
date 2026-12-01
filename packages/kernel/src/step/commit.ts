@@ -499,6 +499,6 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
     transitions: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft, busyCount,
     reachIn: reachUnmark(state.reachIn, dropped.flatMap(tokenReach)),
     idled: null, idleSeed: idleSeedOf(busyCount, idleCandidates(state, dropped.map((token) => token.scope))), tokensIn: null,
-    activations: pruneLeft(state), leftInstances: null,
+    activations: pruneLeft(state), leftInstances: null, slots: { ...state.slots, parkedBy: null },
   });
 }

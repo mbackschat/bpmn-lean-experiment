@@ -89,7 +89,7 @@ import {
   type WriteEvent,
   SemanticCause,
   semanticFailure,
-  issueNotAfter, type Issue, itemsInOrder, type OccurrenceId, type UnitKey, activationCount, ClaimSlotTag,
+  issueNotAfter, type Issue, itemsInOrder, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
   scopeOf, type ActivationSlot, orderedSize,
 } from "./state.js";
@@ -404,6 +404,12 @@ export interface Ctx {
    * through `ctxPositionLe`.
    */
   readonly issuerOrder: (a: UnitKey, b: UnitKey) => number;
+  /**
+   * `step.ts`: under `declarationDepthFirst`, the fresh arrivals parked before the running unit, each at its place by its
+   * issuing unit's run position (`runsOf`, DC14), which only `feature/flow.ts` and `step/offer.ts` read; empty under
+   * `orderInvariant` (`unitCtx`). A read checks each place against the parked map.
+   */
+  readonly parkedRuns: ParkedIndex;
 }
 
 /**

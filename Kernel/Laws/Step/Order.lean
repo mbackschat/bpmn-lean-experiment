@@ -2,6 +2,7 @@ module
 
 public import Kernel.Step.Order
 public import Kernel.Laws.State.Key
+public import Kernel.Laws.State.Parked
 import all Kernel.Step.Order
 
 /-! # Laws of the step function: the closure's order
@@ -594,8 +595,9 @@ theorem batch_count_le {unit : UnitKey} {queued : TreeMap UnitKey Token compare}
     exact Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_contains.mpr (present i (List.mem_range.mp below)))
   simpa using this
 
-/-- A closure unit's context differs from the closure's only in its order of units (DC13). -/
-@[simp] theorem unitCtx_program (ctx : Ctx) (log : RunLog) : (unitCtx ctx log).program = ctx.program :=
+/-- A closure unit's context differs from the closure's only in its order of units (DC13) and its settle record. -/
+@[simp] theorem unitCtx_program (ctx : Ctx) (log : RunLog) (runs : ParkedIndex) :
+    (unitCtx ctx log runs).program = ctx.program :=
   rfl
 
 /-- The closure's order of units is a total order under either schedule (DC13): the sort `Step.issueOrder` makes is a
@@ -646,5 +648,217 @@ theorem GroupsRoots.begin {state : State} {grouped : Nat → Option UnitKey} (gr
   | some key =>
     have completes := groups index key keyed
     simp [found] at completes
+
+/-! ## The settle record of fresh arrivals (DC14, DC21) -/
+
+/-- The places of the record `runsOf` builds: the fresh arrivals parked, each at its issue's rank. -/
+theorem mem_runsOf {log : RunLog} {s : State} {p : ParkedPlace} :
+    ((runsOf log s)[p]?).isSome ↔ ∃ w ∈ s.slots.parked, w.occurrence.ordinal.isFresh = true ∧
+      p = w.placeAt (parkedRank log w.occurrence.ordinal) := by
+  unfold runsOf
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
+  suffices step : ∀ (entries : List (OccurrenceId × FlowId)) (acc : ParkedIndex),
+      ((entries.foldl (fun runs entry => if entry.1.ordinal.isFresh then
+        runs.insert (.ofArrival (parkedRank log entry.1.ordinal) entry.1 entry.2) () else runs) acc)[p]?).isSome ↔
+        (acc[p]?).isSome ∨ ∃ entry ∈ entries, entry.1.ordinal.isFresh = true ∧
+          p = .ofArrival (parkedRank log entry.1.ordinal) entry.1 entry.2 by
+    rw [step]
+    simp only [Std.ExtTreeMap.getElem?_empty, Option.isSome_none, Bool.false_eq_true, false_or, FeatureSlots.parked,
+      parkedList, List.mem_map, Parked.placeAt]
+    constructor
+    · rintro ⟨entry, inside, fresh, rfl⟩
+      exact ⟨_, ⟨entry, inside, rfl⟩, fresh, rfl⟩
+    · rintro ⟨_, ⟨entry, inside, rfl⟩, fresh, rfl⟩
+      exact ⟨entry, inside, fresh, rfl⟩
+  intro entries
+  induction entries with
+  | nil => intro acc; simp
+  | cons entry rest ih =>
+    intro acc
+    rw [List.foldl_cons, ih]
+    split
+    · rename_i fresh
+      rw [Std.ExtTreeMap.getElem?_insert]
+      constructor
+      · rintro (inserted | ⟨other, inside, rest⟩)
+        · split at inserted
+          · rename_i same
+            exact .inr ⟨entry, List.mem_cons_self .., fresh, (Std.LawfulEqOrd.eq_of_compare same).symm⟩
+          · exact .inl inserted
+        · exact .inr ⟨other, List.mem_cons_of_mem _ inside, rest⟩
+      · rintro (old | ⟨other, inside, isFresh, rfl⟩)
+        · left; split <;> simp_all
+        · rcases List.mem_cons.mp inside with rfl | later
+          · left; simp [Std.ReflCmp.compare_self]
+          · exact .inr ⟨other, later, isFresh, rfl⟩
+    · rename_i stale
+      constructor
+      · rintro (old | ⟨other, inside, rest⟩)
+        · exact .inl old
+        · exact .inr ⟨other, List.mem_cons_of_mem _ inside, rest⟩
+      · rintro (old | ⟨other, inside, isFresh, rfl⟩)
+        · exact .inl old
+        · rcases List.mem_cons.mp inside with rfl | later
+          · exact absurd isFresh stale
+          · exact .inr ⟨other, later, isFresh, rfl⟩
+
+/-- An arrival's place names it. -/
+theorem placeAt_inj {v w : Parked} {r q : Nat} (same : v.placeAt r = w.placeAt q) : v = w := by
+  have occurrences : v.occurrence = w.occurrence := congrArg ParkedPlace.occurrence same
+  have flows : v.flow = w.flow := congrArg ParkedPlace.flow same
+  cases v; cases w; simp_all
+
+/-- A place names the arrival it is the place of. -/
+theorem placeAt_names {v : Parked} {r : Nat} {p : ParkedPlace} (placed : v.placeAt r = p) :
+    v = ⟨p.occurrence, p.flow⟩ := by
+  subst placed; rfl
+
+/-- Re-reading arrivals leaves every place that is none of theirs as it was. -/
+theorem rereadOne_other {log : RunLog} {s : State} {p : ParkedPlace} :
+    ∀ (touched : List Parked) (runs : ParkedIndex), (∀ v ∈ touched, v.placeAt (parkedRank log v.occurrence.ordinal) ≠ p) →
+      (touched.foldl (rereadOne log s) runs)[p]? = runs[p]?
+  | [], _, _ => rfl
+  | v :: rest, runs, apart => by
+    rw [List.foldl_cons, rereadOne_other rest _ fun u inside => apart u (List.mem_cons_of_mem _ inside)]
+    have ne : compare (v.placeAt (parkedRank log v.occurrence.ordinal)) p ≠ .eq := fun eq =>
+      apart v (List.mem_cons_self ..) (Std.LawfulEqOrd.eq_of_compare eq)
+    unfold rereadOne
+    split
+    · rw [Std.ExtTreeMap.getElem?_insert]; simp [ne]
+    · rw [Std.ExtTreeMap.getElem?_erase]; simp [ne]
+
+/-- Re-reading arrivals leaves each one's place as the state says: there when it parks it with a fresh issue. -/
+theorem rereadOne_touched {log : RunLog} {s : State} (w : Parked) :
+    ∀ (touched : List Parked) (runs : ParkedIndex), w ∈ touched →
+      ((touched.foldl (rereadOne log s) runs)[w.placeAt (parkedRank log w.occurrence.ordinal)]?).isSome =
+        (s.slots.parkedMap[w.occurrence]? == some w.flow && w.occurrence.ordinal.isFresh)
+  | [], _, inside => by cases inside
+  | v :: rest, runs, inside => by
+    rw [List.foldl_cons]
+    by_cases later : w ∈ rest
+    · exact rereadOne_touched w rest _ later
+    · have here : v = w := by
+        rcases List.mem_cons.mp inside with same | old
+        · exact same.symm
+        · exact absurd old later
+      subst here
+      rw [rereadOne_other (p := v.placeAt (parkedRank log v.occurrence.ordinal)) rest _
+        fun u member same => later (placeAt_inj same ▸ member)]
+      unfold rereadOne
+      split
+      · rename_i parked; rw [Std.ExtTreeMap.getElem?_insert_self]; simp [parked]
+      · rename_i stale; rw [Std.ExtTreeMap.getElem?_erase_self]; simp_all
+
+/-- A fresh issue of a unit the log recorded keeps its rank once the log records another unit. -/
+theorem parkedRank_record {log : RunLog} {unit : UnitKey} (unlogged : unit ∉ log.positions) {issue : Issue}
+    (logged : ∀ u i, issue = .fresh u i → u ∈ log.positions) :
+    parkedRank (log.record unit) issue = parkedRank log issue := by
+  cases issue with
+  | committed _ => rfl
+  | fresh u i =>
+    have inside := logged u i rfl
+    have apart : u ≠ unit := fun same => unlogged (same ▸ inside)
+    simp only [parkedRank, orderKey]
+    rw [runPosition_record log unit u (.inr inside), ite_eq_right_iff.mpr fun same => absurd same apart]
+
+/-- **The re-read record is the record the state builds** (DC21): from the record of a state whose fresh arrivals' units
+the log recorded, re-reading the arrivals a micro-step of an unrecorded unit reported, when every arrival it parked or
+took off is reported, gives the record of the state it left under the log that records it. -/
+theorem rereadRuns_eq {log : RunLog} {unit : UnitKey} {before after : State} (unlogged : unit ∉ log.positions)
+    (logged : ∀ w ∈ before.slots.parked, ∀ u i, w.occurrence.ordinal = .fresh u i → u ∈ log.positions)
+    (reported : ∀ w : Parked, (w ∈ after.slots.parked ↔ w ∈ before.slots.parked) ∨
+      w ∈ after.slots.parkedBy.getD unit []) :
+    rereadRuns .declarationDepthFirst (runsOf log before) (log.record unit) unit after =
+      runsOf (log.record unit) after := by
+  simp only [rereadRuns]
+  refine Std.ExtTreeMap.ext_getElem? fun p => ?_
+  generalize touchedIs : after.slots.parkedBy.getD unit [] = touched at reported
+  have same : ((touched.foldl (rereadOne (log.record unit) after) (runsOf log before))[p]?).isSome =
+      ((runsOf (log.record unit) after)[p]?).isSome := by
+    obtain ⟨w, named⟩ : ∃ w : Parked, w = ⟨p.occurrence, p.flow⟩ := ⟨_, rfl⟩
+    have names : ∀ v : Parked, ∀ r, v.placeAt r = p → v = w := fun v _ eq => (placeAt_names eq).trans named.symm
+    by_cases hit : w ∈ touched
+    · by_cases canonical : p = w.placeAt (parkedRank (log.record unit) w.occurrence.ordinal)
+      · rw [canonical, rereadOne_touched w touched _ hit]
+        apply Bool.eq_iff_iff.mpr
+        rw [mem_runsOf]
+        simp only [Bool.and_eq_true, beq_iff_eq]
+        constructor
+        · rintro ⟨parked, fresh⟩
+          exact ⟨w, Laws.State.mem_parkedList.mpr parked, fresh, rfl⟩
+        · rintro ⟨v, member, fresh, placed⟩
+          obtain rfl := placeAt_inj placed
+          exact ⟨Laws.State.mem_parkedList.mp member, fresh⟩
+      · rw [rereadOne_other touched _ fun v _ eq => canonical (by
+          rw [← eq, names v _ eq])]
+        apply Bool.eq_iff_iff.mpr
+        rw [mem_runsOf, mem_runsOf]
+        constructor
+        · rintro ⟨v, member, fresh, placed⟩
+          exfalso
+          apply canonical
+          obtain rfl := names v _ placed.symm
+          rw [placed, parkedRank_record unlogged (logged _ member)]
+        · rintro ⟨v, _, _, placed⟩
+          exfalso
+          apply canonical
+          rw [placed, names v _ placed.symm]
+    · rw [rereadOne_other touched _ fun v member eq => hit (names v _ eq ▸ member)]
+      apply Bool.eq_iff_iff.mpr
+      rw [mem_runsOf, mem_runsOf]
+      have kept := (reported w).resolve_right hit
+      constructor
+      · rintro ⟨v, member, fresh, placed⟩
+        obtain rfl := names v _ placed.symm
+        exact ⟨_, kept.mpr member, fresh, by rw [parkedRank_record unlogged (logged _ member)]; exact placed⟩
+      · rintro ⟨v, member, fresh, placed⟩
+        obtain rfl := names v _ placed.symm
+        have old := kept.mp member
+        exact ⟨_, old, fresh, by rw [← parkedRank_record unlogged (logged _ old)]; exact placed⟩
+  cases left : (touched.foldl (rereadOne (log.record unit) after) (runsOf log before))[p]? <;>
+    cases right : (runsOf (log.record unit) after)[p]? <;> simp_all
+
+theorem seededRuns_declarationDepthFirst (log : RunLog) (s : State) :
+    seededRuns .declarationDepthFirst log s = (parkedReported s.slots.parkedBy).foldl (rereadOne log s) ∅ := by
+  simp only [seededRuns]
+
+/-- Re-reading from an empty record every arrival the state parks with a fresh issue gives the record it builds. -/
+theorem rereadOne_seeded {log : RunLog} {s : State} {touched : List Parked}
+    (covers : ∀ w ∈ s.slots.parked, w.occurrence.ordinal.isFresh = true → w ∈ touched) :
+    touched.foldl (rereadOne log s) ∅ = runsOf log s := by
+  refine Std.ExtTreeMap.ext_getElem? fun p => ?_
+  have same : ((touched.foldl (rereadOne log s) ∅)[p]?).isSome = ((runsOf log s)[p]?).isSome := by
+    obtain ⟨w, named⟩ : ∃ w : Parked, w = ⟨p.occurrence, p.flow⟩ := ⟨_, rfl⟩
+    have names : ∀ v : Parked, ∀ r, v.placeAt r = p → v = w := fun v _ eq => (placeAt_names eq).trans named.symm
+    by_cases hit : w ∈ touched
+    · by_cases canonical : p = w.placeAt (parkedRank log w.occurrence.ordinal)
+      · rw [canonical, rereadOne_touched w touched _ hit]
+        apply Bool.eq_iff_iff.mpr
+        rw [mem_runsOf]
+        simp only [Bool.and_eq_true, beq_iff_eq]
+        constructor
+        · rintro ⟨parked, fresh⟩
+          exact ⟨w, Laws.State.mem_parkedList.mpr parked, fresh, rfl⟩
+        · rintro ⟨v, member, fresh, placed⟩
+          obtain rfl := placeAt_inj placed
+          exact ⟨Laws.State.mem_parkedList.mp member, fresh⟩
+      · rw [rereadOne_other touched _ fun v _ eq => canonical (by rw [← eq, names v _ eq])]
+        apply Bool.eq_iff_iff.mpr
+        rw [mem_runsOf]
+        constructor
+        · intro none; simp at none
+        · rintro ⟨v, _, _, placed⟩
+          exfalso
+          apply canonical
+          rw [placed, names v _ placed.symm]
+    · rw [rereadOne_other touched _ fun v member eq => hit (names v _ eq ▸ member)]
+      apply Bool.eq_iff_iff.mpr
+      rw [mem_runsOf]
+      constructor
+      · intro none; simp at none
+      · rintro ⟨v, member, fresh, placed⟩
+        obtain rfl := names v _ placed.symm
+        exact absurd (covers _ member fresh) hit
+  cases left : (touched.foldl (rereadOne log s) ∅)[p]? <;> cases right : (runsOf log s)[p]? <;> simp_all
 
 end Kernel.Laws.Step

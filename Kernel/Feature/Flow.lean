@@ -129,14 +129,14 @@ def filled (state : State) (incoming : List FlowId) (scope : ScopeOccurrenceId) 
 which under `declarationDepthFirst`, whose order positions are the run order, is the first parked, as CIB takes them.
 An arrival waits at its flow's target (`Laws.State.ParkedTargets`), so each flow's arrivals are one bucket of the
 parking order index: under `orderInvariant` its least place (`State.leastParked`); under `declarationDepthFirst` its
-committed least, which precedes every fresh position, else the least fresh one by the run order. -/
+committed least, which precedes every fresh position, else the least fresh one by the run order, read off the settle
+record and the running unit's reports (`State.freshParked`). -/
 def consumed (ctx : Ctx) (state : State) (incoming : List FlowId) (scope : ScopeOccurrenceId) : List Parked :=
   incoming.filterMap fun flow => (ctx.program.target? flow).bind fun element =>
     match ctx.program.options.branchSchedule with
     | .orderInvariant => state.leastParked scope element flow
     | .declarationDepthFirst =>
-      (state.committedParked scope element flow).or
-        (Parked.leastBy ctx.positionLe (state.slots.parked.filter fun waiting => waiting.flow == flow && waiting.occurrence.scope == scope))
+      (state.committedParked scope element flow).or (state.freshParked ctx.parkedRuns ctx.positionLe scope element flow)
 
 /-- The consumed occurrence a firing join continues with, the others ending with none: under `declarationDepthFirst`
 the offered `occurrence` when consumed, else the last consumed; under `orderInvariant` the consumed one of greatest

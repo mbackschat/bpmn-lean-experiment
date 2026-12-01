@@ -100,6 +100,17 @@ def committedParked (state : State) (scope : ScopeOccurrenceId) (element : Eleme
     place.tie.tag == 1 && place.live state.slots.parkedMap).map
     fun place => { occurrence := place.occurrence, flow := place.flow }
 
+/-- The least fresh arrival on `flow` at `element` in `scope` under `le` (`declarationDepthFirst`): the least place of
+the settle record `runs`, which places the arrivals parked before the running unit by their issuing unit's run position
+(`Step.runsOf`), whose arrival is still parked, against each arrival the issuer reported parking there
+(`FeatureSlots.parkedBy`). -/
+def freshParked (state : State) (runs : ParkedIndex) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId)
+    (element : ElementId) (flow : FlowId) : Option Parked :=
+  ((state.slots.parkedBy.getD state.issuing []).filter fun waiting => waiting.flow == flow &&
+    waiting.occurrence.scope == scope && state.slots.parkedMap[waiting.occurrence]? == some flow).foldl (Parked.pickStep le)
+    ((runs.firstLive state.slots.parkedMap scope element flow runs.size (.bucketEdge 0 scope element flow)).map
+      fun place => { occurrence := place.occurrence, flow := place.flow })
+
 /-- The open items keyed within `scope`, in key order: one key range, since an item key leads with its occurrence's
 (`Ord ItemKey`). -/
 def itemsWithin (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=

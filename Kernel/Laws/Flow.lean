@@ -396,9 +396,7 @@ theorem consumed_scope {ctx : Ctx} {state : State} {incoming : List FlowId} {sco
         exact Laws.State.committedParked_mem committed
       | none =>
         rw [committed, Option.none_or] at found
-        have filtered := List.mem_filter.mp (Laws.State.leastBy_mem found)
-        simp only [Bool.and_eq_true, beq_iff_eq] at filtered
-        exact ⟨filtered.1, filtered.2.2⟩
+        exact Laws.State.freshParked_mem found
 
 /-- A firing join continues with the offered occurrence or with one it consumes, under either schedule. -/
 theorem continuing_cases (ctx : Ctx) (occurrence : OccurrenceId) (consumed : List Parked) :

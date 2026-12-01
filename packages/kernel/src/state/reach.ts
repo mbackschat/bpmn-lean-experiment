@@ -12,10 +12,10 @@ import { compareScopeOccurrenceId, type ScopeOccurrenceId } from "./key.js";
 export {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
-  compareScopeOccurrenceId,
+  compareScopeOccurrenceId, compareUnitKey, type UnitKey,
 } from "./key.js";
 export {
-  countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey,
+  countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedGetD, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey,
   orderedModify, orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
 } from "./map.js";
 

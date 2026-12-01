@@ -109,8 +109,10 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
   park s waiting holds waits target := ⟨ops.park s waiting holds.1 waits target, side.park s waiting holds.1 waits holds.2⟩
   unpark s consumed holds :=
     ⟨ops.unpark s consumed holds.1, side.frame s _ (by
-      rw [Laws.State.unpark_eq]; exact .same (parked := fun _ kept => Laws.State.mem_parkedList_unconsumed kept)
-        (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) holds.2⟩
+      have reported := unpark_parkedStep s consumed
+      rw [Laws.State.unpark_eq] at reported ⊢
+      exact .same (parked := fun _ kept => Laws.State.mem_parkedList_unconsumed kept)
+        (idle := .unmark (marked := []) rfl rfl fun _ inside => inside) (parkedStep := reported)) holds.2⟩
   parked s waiting holds member := ops.parked s waiting holds.1 member
   begun s occurrence holds member begun := ops.begun s occurrence holds.1 member begun
   reparked := ops.reparked
@@ -581,7 +583,8 @@ theorem framing_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases 
   { phases, contract, body
     pipeline := fun b => Laws.Step.complete_keeps (contract b) (body b) (framedBy_pipelinePhases b pipeline)
       Proofs.State.stateFacts
-    queueBatch := fun s unit grouped => (by constructor <;> rw [Laws.State.queueBatch_grouped_eq]), queueIdle := fun _ _ _ _ held => idleReported_queueBatch held, formed := fun _ _ formed => formed }
+    queueBatch := fun s unit grouped => (by constructor <;> rw [Laws.State.queueBatch_grouped_eq]), queueIdle := fun _ _ _ _ held => idleReported_queueBatch held,
+    queueParked := fun _ _ _ _ held => parkedReported_queueBatch held, formed := fun _ _ formed => formed }
 
 /-- The registered hooks and `Step`'s phases keep beside `WellFormed` the counters of the state a closure starts from
 (`Laws.State.CountersFrom`, DC12) and every occurrence keyed in its scope occurrence (`Proofs.Frame.Keyed`, DC26), for

@@ -18,7 +18,7 @@ namespace Kernel.Proofs.MultiInstance
 variable {le : Issue → Issue → Bool}
 
 open Kernel
-open Kernel.Step (RunLog byRun orderJournal microStep settle unitCtx closureBound closureWorkBound)
+open Kernel.Step (RunLog byRun orderJournal microStep settle settleCtx closureBound closureWorkBound)
 open Kernel.Laws.State (WellFormed scopeIds)
 open Kernel.Laws.IL (BoundaryOf Reservable)
 open Kernel.Laws.MultiInstance (LoopOf IdsUnique UnbegunUnlooped BeginsInOrder)
@@ -402,7 +402,7 @@ theorem logged_micro {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cause}
       BeginsKept ctx.program before.transitions log unit { before with issuing := unit, issueNext := 0 } :=
     ⟨formed.enterUnit _ _ _ holds.1 unrun unseeded between.untabled, logged_enter holds unrun⟩
   have framed : Laws.Step.Framed WellFormed { before with issuing := unit, issueNext := 0 } ctx.program
-      { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _⟩
+      { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩
   obtain ⟨mid, ⟨kept, framedMid⟩, concluded⟩ := Laws.Step.microStep_concludes (carries.phases _ _ _) keeps
     (framing.body _) (framing.pipeline _) (fun next made =>
       ⟨byBody _ (carries.contract _ _ _) (carries.phases _ _ _) (carries.enter _ _ _ _ held entered) next made,
@@ -429,13 +429,13 @@ theorem logged_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {before after : 
       BeginsKept ctx.program before.transitions log unit { before with issuing := unit, issueNext := 0 } :=
     ⟨formed.enterUnit _ _ _ holds.1 unrun unseeded between.untabled, logged_enter holds unrun⟩
   have framed : Laws.Step.Framed WellFormed { before with issuing := unit, issueNext := 0 } ctx.program
-      { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _⟩
+      { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩
   obtain ⟨mid, _, _, rest⟩ := Laws.Step.closureStep_concludes (carries.contract _ _ _) (carries.phases _ _ _) keeps
     (framing.contract _) (framing.body _) (framing.pipeline _) facts (carries.enter _ _ _ _ held entered) framed step
   obtain ⟨_, ⟨kept, framedMid⟩, concluded⟩ := rest
   have order := fun apart => (holds.2 apart).2
-  exact ⟨⟨⟨moved.1, logged_conclude (ctx := unitCtx ctx log) contract formed (carries.kept _ _ _ _ _ kept) unrun
-    order concluded⟩, carries.conclude (unitCtx ctx log) _ _ _ _ _ _ _ _ kept framedMid unrun order moved.1
+  exact ⟨⟨⟨moved.1, logged_conclude (ctx := settleCtx ctx log before) contract formed (carries.kept _ _ _ _ _ kept) unrun
+    order concluded⟩, carries.conclude (settleCtx ctx log before) _ _ _ _ _ _ _ _ kept framedMid unrun order moved.1
       concluded⟩, moved.2⟩
 
 include contract wellFormed formed formedPipeline framing facts carries in

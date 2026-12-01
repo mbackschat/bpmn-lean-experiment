@@ -544,27 +544,233 @@ theorem idleReported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFor
     rw [Laws.State.recordEnd_eq]
     exact holds.2.kept rfl rfl (.same rfl rfl)⟩
 
+/-! ### The parked arrivals a body starts from (DC21)
+
+A body and the hooks its conclusion runs park or take off no arrival they do not report under the issuer
+(`Laws.State.ParkedReported`): parking, taking off and clearing report the arrivals they change, and every other
+writer keeps the parked map and its reports. -/
+
+open Kernel.Laws.State (ParkedReported ParkedStep)
+
+/-- A writer that keeps the slots keeps the parked arrivals and their reports. -/
+theorem parkedStep_slots {s t : State} (slots : t.slots = s.slots) : ParkedStep s t :=
+  .same (by rw [slots]) (by rw [slots])
+
+/-- Parking reports the arrival it parks and the one it replaces. -/
+theorem park_parkedStep (s : State) (waiting : Parked) : ParkedStep s (s.park waiting) := by
+  rw [Laws.State.park_eq]
+  refine .report (listed := waiting :: (s.slots.parkedMap[waiting.occurrence]?).toList.map fun flow =>
+    { occurrence := waiting.occurrence, flow }) rfl fun w => ?_
+  by_cases same : w.occurrence = waiting.occurrence
+  · by_cases flow : w.flow = waiting.flow
+    · exact .inr (by cases w; cases waiting; simp_all)
+    · cases old : s.slots.parkedMap[waiting.occurrence]? with
+      | none =>
+        refine .inl ⟨fun member => ?_, fun member => ?_⟩
+        · rw [FeatureSlots.parked, Laws.State.mem_parkedList_insert] at member
+          rcases member with rfl | ⟨_, apart⟩
+          · exact absurd rfl flow
+          · exact absurd same apart
+        · rw [FeatureSlots.parked, Laws.State.mem_parkedList, same, old] at member
+          cases member
+      | some replaced =>
+        by_cases was : w.flow = replaced
+        · exact .inr (List.mem_cons_of_mem _ (by cases w; simp_all))
+        · refine .inl ⟨fun member => ?_, fun member => ?_⟩
+          · rw [FeatureSlots.parked, Laws.State.mem_parkedList_insert] at member
+            rcases member with rfl | ⟨_, apart⟩
+            · exact absurd rfl flow
+            · exact absurd same apart
+          · rw [FeatureSlots.parked, Laws.State.mem_parkedList, same, old] at member
+            exact absurd (Option.some.inj member) (Ne.symm was)
+  · refine .inl ⟨fun member => ?_, fun member => ?_⟩
+    · rw [FeatureSlots.parked, Laws.State.mem_parkedList_insert] at member
+      rcases member with rfl | ⟨old, _⟩
+      · exact absurd rfl same
+      · exact old
+    · rw [FeatureSlots.parked, Laws.State.mem_parkedList_insert]
+      exact .inr ⟨member, same⟩
+
+/-- Taking arrivals off reports the arrivals it takes. -/
+theorem unpark_parkedStep (s : State) (consumed : List Parked) : ParkedStep s (s.unpark consumed) := by
+  rw [Laws.State.unpark_eq]
+  refine .report rfl fun w => ?_
+  by_cases taken : w ∈ s.slots.parked ∧ consumed.contains w = true
+  · exact .inr (Laws.State.mem_unparkedOf.mpr taken)
+  · refine .inl ⟨fun member => ?_, fun member => ?_⟩
+    · simp only [FeatureSlots.parked, Laws.State.parkedList_filter_consumed, List.mem_filter] at member
+      exact member.1
+    · simp only [FeatureSlots.parked, Laws.State.parkedList_filter_consumed, List.mem_filter]
+      exact ⟨member, by simpa using fun inside => taken ⟨member, inside⟩⟩
+
+/-- Clearing reports the arrivals it releases. -/
+theorem clear_parkedStep (le : Issue → Issue → Bool) (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    ParkedStep s (s.clearInside le scope keep) := by
+  obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s scope keep
+  rw [made]
+  refine .report rfl fun w => ?_
+  rw [Laws.State.parkedWithin_subtree]
+  by_cases released : w ∈ s.slots.parked ∧ (s.subtree le scope).contains w.occurrence.scope = true
+  · exact .inr (List.mem_filter.mpr released)
+  · refine .inl ⟨fun member => ?_, fun member => ?_⟩
+    · simp only [FeatureSlots.parked, Laws.State.parkedList_filter_outside, List.mem_filter] at member
+      exact member.1
+    · simp only [FeatureSlots.parked, Laws.State.parkedList_filter_outside, List.mem_filter]
+      exact ⟨member, by simpa using fun inside => released ⟨member, inside⟩⟩
+
+/-- A begin keeps the parked arrivals, their reports and the issuer. -/
+theorem beginOccurrence_parked (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
+    (state.beginOccurrence request role sourceType).1.issuing = state.issuing ∧
+      ParkedStep state (state.beginOccurrence request role sourceType).1 := by
+  obtain ⟨base, issued, placed⟩ := Laws.State.beginOccurrence_placed state request role sourceType
+  obtain ⟨issueNext, draft, based, made⟩ := placed
+  rw [made]
+  rcases based with rfl | ⟨id, rfl⟩ <;> exact ⟨rfl, .same rfl rfl⟩
+
+/-- A start of a reservation keeps the parked arrivals, their reports and the issuer. -/
+theorem startReserved_parked (state : State) (occurrence : Occurrence) (sourceType : String) :
+    (state.startReserved occurrence sourceType).1.issuing = state.issuing ∧
+      ParkedStep state (state.startReserved occurrence sourceType).1 := by
+  cases begun : occurrence.begun
+  · obtain ⟨draft, made⟩ := Laws.State.startReserved_placed state occurrence sourceType begun
+    rw [made]
+    exact ⟨rfl, .same rfl rfl⟩
+  · rw [Laws.State.startReserved_begun state sourceType begun]
+    exact ⟨rfl, .same rfl rfl⟩
+
+/-- `State.queueBatch` parks and reports nothing. -/
+theorem parkedReported_queueBatch {b s : State} {unit : UnitKey} {grouped : Nat → Option UnitKey}
+    (held : ParkedReported b s) : ParkedReported b (s.queueBatch unit grouped) := by
+  rw [Laws.State.queueBatch_grouped_eq]
+  exact held.kept rfl (.same rfl rfl)
+
+variable {b} in
+theorem parkedReported_clear {s : State} (le : Issue → Issue → Bool) (held : ParkedReported b s) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) : ParkedReported b (s.clearInside le scope keep) :=
+  held.kept (Laws.State.clearInside_issuing s scope keep) (clear_parkedStep le s scope keep)
+
+variable {b} in
+theorem parkedReported_leave {s : State} (le : Issue → Issue → Bool) (held : ParkedReported b s) (scope : ScopeOccurrenceId) :
+    ParkedReported b (s.leaveScope le scope) :=
+  (parkedReported_clear le held scope []).kept
+    (by rw [Laws.State.leaveScope_issuing, Laws.State.clearInside_issuing])
+    (.same (by rw [Laws.State.leaveScope_slots_eq]) (by rw [Laws.State.leaveScope_slots_eq]))
+
+variable {b} in
+theorem parkedReported_withoutRecord {t : State} (id : OccurrenceId) (held : ParkedReported b t) :
+    ParkedReported b (State.withoutRecord t id) := by
+  rw [Laws.State.withoutRecord_eq]
+  exact held.kept rfl (.same rfl rfl)
+
+theorem parkedReported_frame : FrameAlongside program (ParkedReported b) where
+  frame _ _ moved held := held.kept moved.issuing moved.parkedStep
+  emit _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held.kept rfl (.same rfl rfl)
+  complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+  park s waiting _ _ held := held.kept (by rw [Laws.State.park_eq]) (park_parkedStep s waiting)
+  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+  raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+  signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+  takeCompletion _ held := by rw [Laws.State.takeCompletion_eq]; exact held.kept rfl (.same rfl rfl)
+  enterScope s element parent locals owner _ _ _ held := by
+    rw [Laws.State.enterScope_eq]
+    exact held.kept rfl (.same rfl rfl)
+  reserve s element scope _ _ _ _ held :=
+    have kept := Laws.State.reserve_reserves s element scope
+    held.kept kept.issuing (parkedStep_slots kept.slots)
+  leaveScope le _ scope _ _ _ held := parkedReported_leave le held scope
+  clearInside le _ scope keep _ _ _ held := parkedReported_clear le held scope keep
+  disarm s host _ held := by
+    rw [Laws.State.disarm_def]
+    exact held.kept rfl (.same rfl rfl)
+  setVariable s target name value _ held :=
+    have same := Laws.State.setVariable_same s target name value
+    held.kept same.issuing (parkedStep_slots same.slots)
+  removeVariable s target name _ held :=
+    have same := Laws.State.removeVariable_same s target name
+    held.kept same.issuing (parkedStep_slots same.slots)
+
+theorem parkedReported_stores : StoresAlongside program (ParkedReported b) :=
+  { parkedReported_frame b program with storeRuns := fun _ _ _ _ _ _ held => held.kept rfl (.same rfl rfl) }
+
+theorem parkedReported_alongside : Alongside program (ParkedReported b) :=
+  { parkedReported_frame b program with
+    instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+    defer := fun _ _ _ _ held => by
+      rw [Laws.State.deferBegins_eq]
+      exact held.kept rfl (.same rfl rfl)
+    leaveInstance := fun le _ _ scope _ _ _ _ held => parkedReported_leave le held scope
+    runs := fun _ _ _ _ held => held.kept rfl (.same rfl rfl) }
+
+theorem parkedReported_occurs : OccursAlongside program (ParkedReported b) where
+  reserve s element scope _ _ _ _ held :=
+    have kept := Laws.State.reserve_reserves s element scope
+    held.kept kept.issuing (parkedStep_slots kept.slots)
+  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+  compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+  throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+  raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+  enterCalled _ _ _ _ _ _ _ _ _ _ held := by
+    rw [Laws.State.enterCalled_eq _ _ _ _ _]
+    exact held.kept rfl (.same rfl rfl)
+
+theorem parkedReported_body : BodyAlongside program (ParkedReported b) :=
+  { parkedReported_frame b program with
+    dequeue := fun _ _ _ _ held => held.kept rfl (.same rfl rfl)
+    unqueue := fun _ _ _ held => held.kept rfl (.same rfl rfl)
+    untoken := fun s unit issuer _ held => by
+      rw [Laws.State.takeToken_eq]
+      exact held.kept rfl (.same rfl rfl)
+    begin := fun s request role sourceType _ _ _ _ _ held =>
+      have kept := beginOccurrence_parked s request role sourceType
+      held.kept kept.1 kept.2
+    cancel := fun le s id formed held => (parkedReported_frame b program).cancelOccurrence le
+      (fun t id _ _ kept => parkedReported_withoutRecord id kept)
+      (fun _ _ _ kept => kept.kept rfl (.same rfl rfl)) formed held }
+
+/-- The completion pipeline keeps `WellFormed` and the parked arrivals of `b` beside it. -/
+theorem parkedReported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
+    Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ ParkedReported b s where
+  startReserved _ s occurrence sourceType holds member unnamed := by
+    refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
+    have kept := startReserved_parked s occurrence sourceType
+    have started := holds.2.kept kept.1 kept.2
+    rw [Laws.State.closeOwnItems_def]
+    exact started.kept rfl (.same rfl rfl)
+  removeOccurrence _ le s occurrence holds member free :=
+    have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
+    ⟨⟨removed.1, (parkedReported_frame b _).removeOccurrence le
+      (fun t id _ _ kept => parkedReported_withoutRecord id kept) holds.1 holds.2⟩, removed.2⟩
+  recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
+    rw [Laws.State.recordEnd_eq]
+    exact holds.2.kept rfl (.same rfl rfl)⟩
+
 /-- What `Laws.Step.Framed` keeps beside the base invariant from the state a body started from: its issuer
-(`IssuerOf`), the keys it may queue tokens under (`QueuedFrom`) and the idle scope occurrences it reports
-(`IdleReported`). -/
-abbrev FramedBy (s : State) : Prop := IssuerOf b s ∧ QueuedFrom b s ∧ IdleReported b s
+(`IssuerOf`), the keys it may queue tokens under (`QueuedFrom`), the idle scope occurrences it reports
+(`IdleReported`) and the arrivals whose parking it changes (`ParkedReported`). -/
+abbrev FramedBy (s : State) : Prop := IssuerOf b s ∧ QueuedFrom b s ∧ IdleReported b s ∧ ParkedReported b s
 
 theorem framedBy_alongside : Alongside program (FramedBy b) :=
-  alongside_both (issuerOf_alongside b program) (alongside_both (queuedFrom_alongside b program) (idleReported_alongside b program))
+  alongside_both (issuerOf_alongside b program) (alongside_both (queuedFrom_alongside b program)
+    (alongside_both (idleReported_alongside b program) (parkedReported_alongside b program)))
 
 theorem framedBy_stores : StoresAlongside program (FramedBy b) :=
-  storesAlongside_both (issuerOf_stores b program) (storesAlongside_both (queuedFrom_stores b program) (idleReported_stores b program))
+  storesAlongside_both (issuerOf_stores b program) (storesAlongside_both (queuedFrom_stores b program)
+    (storesAlongside_both (idleReported_stores b program) (parkedReported_stores b program)))
 
 theorem framedBy_occurs : OccursAlongside program (FramedBy b) :=
-  occursAlongside_both (issuerOf_occurs b program) (occursAlongside_both (queuedFrom_occurs b program) (idleReported_occurs b program))
+  occursAlongside_both (issuerOf_occurs b program) (occursAlongside_both (queuedFrom_occurs b program)
+    (occursAlongside_both (idleReported_occurs b program) (parkedReported_occurs b program)))
 
 theorem framedBy_body : BodyAlongside program (FramedBy b) :=
-  bodyAlongside_both (issuerOf_body b program) (bodyAlongside_both (queuedFrom_body b program) (idleReported_body b program))
+  bodyAlongside_both (issuerOf_body b program) (bodyAlongside_both (queuedFrom_body b program)
+    (bodyAlongside_both (idleReported_body b program) (parkedReported_body b program)))
 
 theorem framedBy_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ FramedBy b s :=
   pipelinePhases_both (issuerOf_pipelinePhases b pipeline)
-    (pipelinePhases_both (queuedFrom_pipelinePhases b pipeline) (idleReported_pipelinePhases b pipeline))
+    (pipelinePhases_both (queuedFrom_pipelinePhases b pipeline)
+      (pipelinePhases_both (idleReported_pipelinePhases b pipeline) (parkedReported_pipelinePhases b pipeline)))
 
 end Framed
 

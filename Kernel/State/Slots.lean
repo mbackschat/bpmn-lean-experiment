@@ -438,6 +438,17 @@ def Parked.leastBy (le : Issue → Issue → Bool) (entries : List Parked) : Opt
     | some best => if le best.occurrence.ordinal waiting.occurrence.ordinal then found else some waiting
     | none => some waiting
 
+/-- Which of two arrivals a least read keeps: the first under `le`, of two tied the one of lesser occurrence key, as
+`Parked.leastBy` keeps the first of a list in key order. -/
+def Parked.earlier (le : Issue → Issue → Bool) (a b : Parked) : Parked :=
+  if le a.occurrence.ordinal b.occurrence.ordinal then
+    if le b.occurrence.ordinal a.occurrence.ordinal then (if compare a.occurrence b.occurrence != .gt then a else b) else a
+  else b
+
+/-- One step of a least read over candidates: the earlier of the least so far and `waiting`. -/
+def Parked.pickStep (le : Issue → Issue → Bool) (found : Option Parked) (waiting : Parked) : Option Parked :=
+  some (match found with | some best => Parked.earlier le best waiting | none => waiting)
+
 /-- The arrivals waiting at joins, each its flow under its occurrence's key (DC14, DC21): a join arrival is its own
 occurrence, so one entry per occurrence holds by type, and its key leads with its scope occurrence and then its join, so
 a join slot's arrivals are one key range. No reader takes an order from the map: parking order is read as the order
@@ -447,6 +458,21 @@ abbrev ParkedMap := TreeMap OccurrenceId FlowId compare
 /-- The parked arrivals of `parked` in key order, the list view the state codec writes and the readers filter; no reader
 takes an order from it. Exposed so a law witness can read a literal state's arrivals without the slot laws. -/
 @[expose] def parkedList (parked : ParkedMap) : List Parked := parked.toList.map fun (occurrence, flow) => { occurrence, flow }
+
+/-- The arrivals whose parking each unit of the closure changed, under the unit, as each was parked: what it parked,
+took off or cleared, which the closure's settle record of fresh arrivals re-reads once the unit ran
+(`Step.rereadRuns`). Content keyed by unit, holding no run-log value (DC4); the commit empties it
+(`Step.orderJournal`). -/
+abbrev ParkedReports := TreeMap UnitKey (List Parked) compare
+
+/-- `reports` with `arrivals` reported under `issuer`. -/
+@[expose] def parkedReport (reports : ParkedReports) (issuer : UnitKey) (arrivals : List Parked) : ParkedReports :=
+  if arrivals.isEmpty then reports else reports.insert issuer (arrivals ++ reports.getD issuer [])
+
+/-- Every arrival `reports` holds under any unit, a list whose one reader re-reads each arrival from the state
+(`Step.seededRuns`), so the order of the units, which is no order of entry, is read nowhere (KD7). -/
+def parkedReported (reports : ParkedReports) : List Parked :=
+  reports.foldl (fun all _ arrivals => arrivals ++ all) []
 
 /-- An occurrence waiting for an unavailable InputSet in its scope occurrence. It records no flow: it waits whether or
 not a token began it, and only its scope occurrence's clearing ends the wait. -/
@@ -486,10 +512,11 @@ structure InstanceData where
 (`Kernel.Feature.Flow`), by occurrence, `FeatureSlots.parked` its list view; `heldMap` holds those at an Activity whose InputSet is unavailable
 ([BPMN 2.0.2 §10.4.2](../docs/reference/bpmn-2.0.2/README.md), `Kernel.Feature.Work`), by occurrence;
 `FeatureSlots.held` is its list view. `parkedIndex` is the parking order index of `parkedMap` (DC14, DC21,
-`Laws.State.ParkedIndexed`), written with it only by the State layer. -/
+`Laws.State.ParkedIndexed`), written with it only by the State layer; `parkedBy` the closure's reports of it. -/
 structure FeatureSlots where
   parkedMap : ParkedMap := ∅
   parkedIndex : ParkedIndex := ∅
+  parkedBy : ParkedReports := ∅
   heldMap : HeldMap := ∅
   multiInstanceMap : MultiInstanceMap := ∅
   compensation : Compensations := {}
@@ -520,6 +547,7 @@ def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurre
   { parkedMap := inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope))
       slots.parkedMap
     parkedIndex := inside.foldl ParkedIndex.clearScope slots.parkedIndex
+    parkedBy := slots.parkedBy
     heldMap := slots.heldMap.filter fun _ scope => !gone.contains scope
     multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !gone.contains record.scope
     compensation := { slots.compensation.dropScopes inside with

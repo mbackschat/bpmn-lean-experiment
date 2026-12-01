@@ -530,7 +530,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
       (by rw [quietBefore.1]; exact .of_sublist (List.nil_sublist _))
       (by rw [quietBefore.2]; exact .of_sublist (List.nil_sublist _))
   have settled : SlotsSettled (ordered log state) :=
-    formed.settled.transport (.same rfl) issuedGrows grows (fun _ member _ => .inl member)
+    formed.settled.transport ⟨fun _ member => member, fun _ member => member, fun _ member => member, id⟩ issuedGrows grows (fun _ member _ => .inl member)
       (fun _ queued => absurd queued (quiet_queued quietBefore)) noSignal (fun _ member => .inl member)
   have typed : Typed program (ordered log state) :=
     formed.typed.shrink (fun _ member => member) (fun _ member _ => member) noSignal
