@@ -51,6 +51,33 @@ theorem parked_eraseScopes (inside : List ScopeOccurrenceId) : ∀ m : ParkedMap
     | none => rfl
     | some flow => by_cases here : k.scope = scope <;> by_cases later : k.scope ∈ rest <;> simp [Option.filter, here, later]
 
+/-- The keyed set `scopeSet` holds exactly the scope occurrences it was built from. -/
+theorem scopeSet_contains (scopes : List ScopeOccurrenceId) (x : ScopeOccurrenceId) :
+    (scopeSet scopes).contains x = scopes.contains x := by
+  suffices built : ∀ set : TreeMap ScopeOccurrenceId Unit compare,
+      (scopes.foldl (fun set scope => set.insert scope ()) set).contains x = (set.contains x || scopes.contains x) by
+    simp [scopeSet, built]
+  induction scopes with
+  | nil => intro set; simp
+  | cons scope rest ih =>
+    intro set
+    rw [List.foldl_cons, ih, Std.ExtTreeMap.contains_insert]
+    by_cases same : x = scope
+    · subst same; simp
+    · have differs : (compare scope x == Ordering.eq) = false :=
+        beq_false_of_ne fun equal => same (Std.LawfulEqCmp.eq_of_compare equal).symm
+      simp [same, differs]
+
+/-- `Compensations.dropScopes` filters the runs by the scope occurrences of `inside` and builds the indexes afresh from
+the runs that stay. -/
+theorem dropScopes_eq (compensation : Compensations) (inside : List ScopeOccurrenceId) :
+    compensation.dropScopes inside = { compensation with
+      runMap := compensation.runMap.filter fun key _ => !inside.contains key.scope
+      holders := holdersOf (compensation.runMap.filter fun key _ => !inside.contains key.scope)
+      resumes := resumesOf (compensation.runMap.filter fun key _ => !inside.contains key.scope)
+      triggers := runTriggersOf (compensation.runMap.filter fun key _ => !inside.contains key.scope) } := by
+  simp only [Compensations.dropScopes, scopeSet_contains]
+
 /-- `FeatureSlots.clear` filters each slot by the scope occurrences it removes: what `Kernel.Laws.State.Removal` reads
 of the slots when it clears a scope occurrence. -/
 theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeOccurrenceId) :
@@ -65,7 +92,7 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
         resumes := resumesOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
         triggers := runTriggersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope) }
       instances := slots.instances.filter (!nested.contains ·.root) } := by
-  simp only [FeatureSlots.clear, Compensations.dropScopes, parked_eraseScopes]
+  simp only [FeatureSlots.clear, dropScopes_eq, parked_eraseScopes, scopeSet_contains]
 
 /-- The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`Feature.Flow.positions`,
 CIB-INT-0016): each held occurrence, which leaves by its outgoing flows once its InputSet is available, and each
@@ -687,11 +714,11 @@ theorem putRun_runs (compensation : Compensations) (run : CompensationRun) :
 
 @[simp] theorem dropScopes_runMap (compensation : Compensations) (inside : List ScopeOccurrenceId) :
     (compensation.dropScopes inside).runMap = compensation.runMap.filter fun key _ => !inside.contains key.scope := by
-  unfold Compensations.dropScopes; rfl
+  rw [dropScopes_eq]
 
 @[simp] theorem dropScopes_retained (compensation : Compensations) (inside : List ScopeOccurrenceId) :
     (compensation.dropScopes inside).retained = compensation.retained := by
-  unfold Compensations.dropScopes; rfl
+  rw [dropScopes_eq]
 
 /-- A compensation with the index built afresh from its runs is indexed, whatever its resume index. -/
 theorem holdersOf_indexed (retained : List Compensable) (runMap : RunMap) (resumes : ReachIndex)
@@ -771,8 +798,7 @@ theorem unholdContext_indexed {compensation : Compensations} (indexed : HoldersI
 theorem dropScopes_indexed (compensation : Compensations) (inside : List ScopeOccurrenceId) :
     HoldersIndexed (compensation.dropScopes inside) := by
   intro context key
-  rw [dropScopes_runMap]
-  unfold Compensations.dropScopes
+  rw [dropScopes_runMap, dropScopes_eq]
   exact mem_holdersOf _ context key
 
 /-! ## The readers of the running-context index -/

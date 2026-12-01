@@ -257,9 +257,11 @@ theorem dropWithin_keeps {inv : State → Prop} {program : Program} (ops : Laws.
       ∃ compensation, Feature.Compensation.dropWithin ctx scope state = { state with slots := { state.slots with compensation } } :=
   by rw [Laws.Compensation.dropWithin_spec, Laws.State.dropRuns_eq]
      exact ⟨ops.store _ _ holds
-       (fun _ member => ((Laws.State.mem_filter_scope (p := fun x => !(state.inside scope).contains x)).mp member).1)
+       (fun _ member => ((Laws.State.mem_filter_scope (p := fun x => !(state.inside scope).contains x)).mp
+         (Laws.State.dropScopes_runMap _ _ ▸ member)).1)
        (.held (fun _ member => member)
-       fun run member => ⟨run, (Laws.State.mem_filter_scope (p := fun x => !(state.inside scope).contains x)).mp member |>.1,
+       fun run member => ⟨run, (Laws.State.mem_filter_scope (p := fun x => !(state.inside scope).contains x)).mp
+         (Laws.State.dropScopes_runMap _ _ ▸ member) |>.1,
          rfl, rfl, fun _ => id⟩) (fun _ => Laws.State.dropScopes_indexed _ _)
          (fun _ => Laws.State.dropScopes_resumes _ _) (fun _ => Laws.State.dropScopes_triggers _ _), _, rfl⟩
 

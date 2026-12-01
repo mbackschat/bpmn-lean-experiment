@@ -78,8 +78,7 @@ theorem clearInside_compensation (s : State) (scope : ScopeOccurrenceId) (keep :
         resumes := resumesOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope)
         triggers := runTriggersOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) } := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
-  rw [made]
-  rfl
+  rw [made, dropScopes_eq]
 
 /-- The list view of `clearInside_compensation`'s runs: the runs outside the scope occurrence, in order. -/
 theorem clearInside_runs (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
@@ -145,7 +144,7 @@ theorem leaveScope_compensation {s : State} (keyed : ScopesKeyed s.scopeMap) (sc
       (s.leaveScope le scope).slots.compensation.runs = s.slots.compensation.runs.filter (!(s.subtree le scope).contains ·.scope) ∧
       (s.leaveScope le scope).activations = s.activations ∧ (s.leaveScope le scope).nextCompletion = s.nextCompletion := by
     obtain ⟨_, made⟩ := clearInside_eq s scope []
-    rw [leaveScope_slots_eq, (leaveScope_eq s scope).1, made]
+    rw [leaveScope_slots_eq, (leaveScope_eq s scope).1, made, dropScopes_eq]
     refine ⟨rfl, ?_, rfl, rfl⟩
     show runList (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) = _
     simp only [runList_filter, key_scope]

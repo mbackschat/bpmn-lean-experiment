@@ -205,7 +205,7 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
           ((s.scopesBelow scope).filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).filterMap (·.parent) ++
           s.slots.keptAlive.filter (s.subtree le scope).contains) } :=
   ⟨_, by
-    simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, insideHas_fun s le scope,
+    simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, dropScopes_eq, insideHas_fun s le scope,
       contains_filter_ne, keptAlive_subtree s le scope,
       Range.eraseRange_eq_filter _ (RangeScopes.below_interval scope), foldl_eraseCounters, Range.foldl_erase_eq_filter,
       Range.foldl_erase_map_eq_filter]

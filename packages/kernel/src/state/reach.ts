@@ -15,8 +15,8 @@ export {
   compareScopeOccurrenceId,
 } from "./key.js";
 export {
-  countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
-  orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
+  countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey,
+  orderedModify, orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
 } from "./map.js";
 
 /**

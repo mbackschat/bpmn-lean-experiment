@@ -387,9 +387,15 @@ held go, the ones `run` holds come. -/
       runMap := compensation.runMap.modify key fun record => { record with running := record.running.filter (·.1 != context) }
       holders := holdersUnmark compensation.holders key [context] }
 
+/-- The scope occurrences `scopes` as a keyed set, built once, so that asking whether a scope occurrence is one of them
+is one lookup, never a pass over the list (DC21). -/
+@[expose] def scopeSet (scopes : List ScopeOccurrenceId) : TreeMap ScopeOccurrenceId Unit compare :=
+  scopes.foldl (fun set scope => set.insert scope ()) ∅
+
 /-- The runs whose scope occurrence lies in `inside` gone, the indexes built afresh from the runs that stay. -/
 @[expose] def Compensations.dropScopes (compensation : Compensations) (inside : List ScopeOccurrenceId) : Compensations :=
-  let runMap := compensation.runMap.filter fun key _ => !inside.contains key.scope
+  let gone := scopeSet inside
+  let runMap := compensation.runMap.filter fun key _ => !gone.contains key.scope
   { compensation with runMap, holders := holdersOf runMap, resumes := resumesOf runMap, triggers := runTriggersOf runMap }
 
 /-- The run holding the context `context`, the first in key order: the run under the index's least key there, which
@@ -500,14 +506,17 @@ def FeatureSlots.keptAlive (slots : FeatureSlots) : List ScopeOccurrenceId :=
 
 /-- The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
 arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
-occurrence (DC21). One of the three places that enumerate the slots. -/
+occurrence (DC21); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never
+a pass over the list. One of the three places that enumerate the slots. -/
 def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurrenceId) : FeatureSlots :=
+  let gone := scopeSet inside
+  let children := scopeSet nested
   { parkedMap := inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope))
       slots.parkedMap
-    heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
-    multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope
+    heldMap := slots.heldMap.filter fun _ scope => !gone.contains scope
+    multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !gone.contains record.scope
     compensation := { slots.compensation.dropScopes inside with
-      retained := slots.compensation.retained.filter (!nested.contains ·.scope) }
-    instances := slots.instances.filter (!nested.contains ·.root) }
+      retained := slots.compensation.retained.filter (!children.contains ·.scope) }
+    instances := slots.instances.filter (!children.contains ·.root) }
 
 end Kernel

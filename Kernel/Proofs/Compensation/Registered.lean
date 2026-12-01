@@ -115,7 +115,7 @@ theorem dropWithin_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
   have tame := tame_fewer (holders := held) (resumes := resumesOf kept) (triggers := runTriggersOf kept)
     (tame_of before formed.retained formed.keyed formed.runsIssued formed.groupsStanding) fewer
   have moves := moves_fewer (holders := held) (resumes := resumesOf kept) (triggers := runTriggersOf kept) s fewer
-  rw [Laws.Compensation.dropWithin_spec, dropRuns_stored] at after ⊢
+  rw [Laws.Compensation.dropWithin_spec, dropRuns_stored, Laws.State.dropScopes_eq] at after ⊢
   exact formed_of formed tame.retained tame.keyed tame.runsIssued
     (apart_of_counts (counted_fewer (holders := held) (resumes := resumesOf kept) (triggers := runTriggersOf kept) s fewer) formed.completions formed.issued moves.issued)
     (fun run inside => .inl (fewer.subset inside)) (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped)

@@ -56,12 +56,7 @@ theorem unholdContext_resumes {compensation : Compensations} (counted : ResumesC
 
 theorem dropScopes_resumes (compensation : Compensations) (inside : List ScopeOccurrenceId) :
     ResumesCounted (compensation.dropScopes inside) := by
-  rw [show compensation.dropScopes inside = { compensation with
-      runMap := compensation.runMap.filter fun key _ => !inside.contains key.scope
-      holders := holdersOf (compensation.runMap.filter fun key _ => !inside.contains key.scope)
-      resumes := resumesOf (compensation.runMap.filter fun key _ => !inside.contains key.scope)
-      triggers := runTriggersOf (compensation.runMap.filter fun key _ => !inside.contains key.scope) } by
-    unfold Compensations.dropScopes; rfl]
+  rw [dropScopes_eq]
   exact resumesOf_counts _
 
 theorem flatMap_singleton_eq_map {α β : Type} (l : List α) (f : α → β) : l.flatMap (fun a => [f a]) = l.map f := by
@@ -123,12 +118,7 @@ theorem unholdContext_triggers {compensation : Compensations} (counted : Trigger
 
 theorem dropScopes_triggers (compensation : Compensations) (inside : List ScopeOccurrenceId) :
     TriggersCounted (compensation.dropScopes inside) := by
-  rw [show compensation.dropScopes inside = { compensation with
-      runMap := compensation.runMap.filter fun key _ => !inside.contains key.scope
-      holders := holdersOf (compensation.runMap.filter fun key _ => !inside.contains key.scope)
-      resumes := resumesOf (compensation.runMap.filter fun key _ => !inside.contains key.scope)
-      triggers := runTriggersOf (compensation.runMap.filter fun key _ => !inside.contains key.scope) } by
-    unfold Compensations.dropScopes; rfl]
+  rw [dropScopes_eq]
   exact runTriggersOf_counted _
 
 end Kernel.Laws.State

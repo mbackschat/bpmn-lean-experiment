@@ -12,7 +12,7 @@ import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
   compareScopeOccurrenceId, countMark, countUnmark,
-  type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
+  type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
   orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
   reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark,
 } from "./reach.js";
@@ -334,9 +334,18 @@ export function compensationsUnholdContext(compensation: Compensations, key: Run
   };
 }
 
+/**
+ * Lean's `scopeSet`: the scope occurrences `scopes` as a keyed set, built once, so that asking whether a scope occurrence is
+ * one of them is one lookup, never a pass over the list (DC21).
+ */
+export function scopeSet(scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, true> {
+  return scopes.reduce<OrderedMap<ScopeOccurrenceId, true>>((set, scope) => orderedInsert(set, scope, true, compareScopeOccurrenceId), null);
+}
+
 /** Lean's `Compensations.dropScopes`: the runs whose scope occurrence lies in `inside` gone, the indexes built afresh. */
 export function compensationsDropScopes(compensation: Compensations, inside: readonly ScopeOccurrenceId[]): Compensations {
-  const runs = orderedFilter(compensation.runs, (run) => !inside.includes(run.scope));
+  const gone = scopeSet(inside);
+  const runs = orderedFilter(compensation.runs, (run) => !orderedHas(gone, run.scope, compareScopeOccurrenceId));
   return { ...compensation, runs, holders: holdersOf(runs), resumes: resumesOf(runs), triggers: runTriggersOf(runs) };
 }
 
@@ -482,23 +491,26 @@ export function featureSlotsKeptAlive(slots: FeatureSlots): readonly ScopeOccurr
 /**
  * The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
  * arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
- * occurrence (DC21). One of the three places that enumerate the slots.
+ * occurrence (DC21); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never
+ * a pass over the list. One of the three places that enumerate the slots.
  */
 export function featureSlotsClear(
   slots: FeatureSlots,
   inside: readonly ScopeOccurrenceId[],
   nested: readonly ScopeOccurrenceId[],
 ): FeatureSlots {
+  const gone = scopeSet(inside);
+  const children = scopeSet(nested);
   return {
     parked: inside.reduce((parked, scope) =>
       eraseRange(parked, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.parked),
-    held: orderedFilter(slots.held, (entry) => !inside.includes(entry.scope)),
-    multiInstances: orderedFilter(slots.multiInstances, (run) => !inside.includes(run.scope)),
+    held: orderedFilter(slots.held, (entry) => !orderedHas(gone, entry.scope, compareScopeOccurrenceId)),
+    multiInstances: orderedFilter(slots.multiInstances, (run) => !orderedHas(gone, run.scope, compareScopeOccurrenceId)),
     compensation: {
       ...compensationsDropScopes(slots.compensation, inside),
-      retained: slots.compensation.retained.filter((record) => !nested.includes(record.scope)),
+      retained: slots.compensation.retained.filter((record) => !orderedHas(children, record.scope, compareScopeOccurrenceId)),
     },
-    instances: slots.instances.filter((instance) => !nested.includes(instance.root)),
+    instances: slots.instances.filter((instance) => !orderedHas(children, instance.root, compareScopeOccurrenceId)),
   };
 }
 
