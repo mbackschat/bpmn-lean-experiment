@@ -264,7 +264,7 @@ theorem counted_bodies {state counted : State} {scope : ScopeOccurrenceId} {next
 an item local not named `loopCounter`, when every slot active before was issued before `before`. -/
 theorem begun_counted {ctx : Ctx} {loop : MultiInstance}
     {state queued : State} {run : MultiInstanceRun} {instances : List Iteration} {count : Nat}
-    {running : TreeMap ScopeOccurrenceId Nat compare}
+    {running : ActiveIndex}
     (begun : Begun inv settled ctx loop state run queued instances count running) (before : State)
     (others : ∀ other ∈ state.slots.multiInstances, ∀ scope, Iteration.active scope ∈ other.instances →
       Laws.State.ScopeIssued before scope)

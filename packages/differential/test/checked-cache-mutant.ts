@@ -48,7 +48,7 @@ const mutants: Readonly<Record<string, Mutant>> = {
   },
   "Kernel.MultiInstanceRecord.active": {
     module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runFill",
-    from: "active: scope === null ? run.active : orderedErase(run.active, scope, compareScopeOccurrenceId),", to: "active: run.active,",
+    from: "active: scope === null ? run.active : activeDrop(run.active, scope, index),", to: "active: run.active,",
   },
   "Kernel.Compensations.holders": {
     module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "compensationsRemoveRun",

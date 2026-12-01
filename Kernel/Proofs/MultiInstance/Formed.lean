@@ -86,7 +86,7 @@ theorem issued_fresh {program : Program} {s : State} (formed : WellFormed progra
 occurrence, scope occurrence and slot. -/
 theorem begun_framed {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
     {loop : MultiInstance} {state queued : State} {run : MultiInstanceRun} {instances : List Iteration} {count : Nat}
-    {running : TreeMap ScopeOccurrenceId Nat compare} (formed : WellFormed program state) (framed : RunsFramed program state)
+    {running : ActiveIndex} (formed : WellFormed program state) (framed : RunsFramed program state)
     (begun : Laws.MultiInstance.Begun inv settled ctx loop state run queued instances count running) :
     RunsFramed program queued :=
   framed.carry (.grow (fun entry inside => (begun.scopes entry inside).imp_right (issued_fresh formed)) begun.kept
@@ -96,7 +96,7 @@ theorem begun_framed {program : Program} {inv : State → Prop} {settled : State
 /-- The slot record entering and queuing a body's instances sets keeps what `RunPlaced` asks of the one it opens. -/
 theorem begun_placed {program : Program} {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
     {loop : MultiInstance} {state queued : State} {run : MultiInstanceRun} {instances : List Iteration} {count : Nat}
-    {running : TreeMap ScopeOccurrenceId Nat compare} (formed : WellFormed program state)
+    {running : ActiveIndex} (formed : WellFormed program state)
     (begun : Laws.MultiInstance.Begun inv settled ctx loop state run queued instances count running)
     (placed : RunPlaced state run) : RunPlaced queued (Laws.MultiInstance.begunRun run instances count running) := by
   have opens := begun.opens

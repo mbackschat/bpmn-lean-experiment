@@ -100,7 +100,7 @@ theorem requested_mem {run : MultiInstanceRun} {opened : List Nat} {instances : 
 
 /-- A body's slot record with other slots keeps the body. -/
 theorem withInstances_fields (base : MultiInstanceRun) (instances : List Iteration) (count : Nat)
-    (running : TreeMap ScopeOccurrenceId Nat compare) :
+    (running : ActiveIndex) :
     (Laws.MultiInstance.begunRun base instances count running).occurrence = base.occurrence ∧
       (Laws.MultiInstance.begunRun base instances count running).element = base.element ∧
       (Laws.MultiInstance.begunRun base instances count running).instances = instances :=
@@ -114,7 +114,7 @@ scope occurrence issued before, so in none of the slots it opens, and every begi
 not open, so the begins it queues, of the slots it opens in increasing order, follow every other of their body's. -/
 theorem NumberedBy.beginInstances {below : Issue → Issue → Prop} {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx} {loop : MultiInstance}
     {state queued : State} {base : MultiInstanceRun} {instances : List Iteration} {count : Nat}
-    {running : TreeMap ScopeOccurrenceId Nat compare}
+    {running : ActiveIndex}
     (formed : WellFormed ctx.program state) (owns : SlotsOwned state) (held : NumberedBy below ctx.program state)
     (begun : Begun inv settled ctx loop state base queued instances count running)
     (based : base ∈ state.slots.multiInstances ∨ (∀ run ∈ state.slots.multiInstances, run.occurrence ≠ base.occurrence) ∧

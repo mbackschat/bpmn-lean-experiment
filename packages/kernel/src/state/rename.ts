@@ -5,8 +5,8 @@
  * renaming and renames continuations.
  */
 import {
-  CauseTag, childScope, compareItemKey, type Cause, type Compensable, type CompensationRun, type Continuation, type FeatureSlots, freshIssue, holdersOf, putRun,
-  type HeldMap, insertHeld, insertRun, type MultiInstanceRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
+  activeMerge, type ActiveIndex, CauseTag, childScope, compareItemKey, type Cause, type Compensable, type CompensationRun, type Continuation, type FeatureSlots, freshIssue, holdersOf, putRun,
+  type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
   busyEntries, busyMark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, parkedMapOf, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
@@ -101,8 +101,7 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
     // Renamed runs are inserted afresh under their renamed body occurrences, as Lean's fold into an empty map inserts them.
     multiInstances: multiInstanceList(slots.multiInstances).reduce<MultiInstanceMap>((renamed, run) => insertRun(renamed, {
       ...run, scope: scope(run.scope), occurrence: id(run.occurrence), iterations: orderedMapValues(run.iterations, (iteration) => renameIteration(rename, iteration)),
-      active: orderedEntries(run.active).reduce<MultiInstanceRun["active"]>((renamed, [key, index]) =>
-        orderedInsert(renamed, scope(key), index, compareScopeOccurrenceId), null),
+      active: orderedEntries(run.active).reduce<ActiveIndex>((renamed, [key, items]) => activeMerge(renamed, scope(key), items), null),
     }), null),
     // Every key and context may be renamed: the index is built afresh, as the renaming walks every run anyway.
     compensation: { retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs) },

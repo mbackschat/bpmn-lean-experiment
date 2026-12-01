@@ -596,7 +596,7 @@ theorem instanceLocals_counted (ctx : Ctx) (loop : MultiInstance) (index : Nat) 
 /-- The run `MultiInstance.beginInstances` sets: `run` with its instances keyed from `instances`, `count` of them begun
 and `active` naming the running ones' scope occurrences. -/
 abbrev begunRun (run : MultiInstanceRun) (instances : List Iteration) (count : Nat)
-    (active : TreeMap ScopeOccurrenceId Nat compare) : MultiInstanceRun :=
+    (active : ActiveIndex) : MultiInstanceRun :=
   { run with iterations := Iteration.slotsOf instances, begun := count, active }
 
 /-- `Placed` reads only a run's list view and scope occurrence. -/
@@ -615,7 +615,7 @@ theorem Entering.view {run : MultiInstanceRun} {state : State} {instances : List
   view ▸ entering
 
 @[simp] theorem begunRun_instances (run : MultiInstanceRun) (instances : List Iteration) (count : Nat)
-    (active : TreeMap ScopeOccurrenceId Nat compare) : (begunRun run instances count active).instances = instances :=
+    (active : ActiveIndex) : (begunRun run instances count active).instances = instances :=
   Laws.State.instances_mk_slotsOf
 
 /-- What beginning a body's instances, from `state`, leaves in the state `queued` it sets the body's slot record in, to
@@ -626,7 +626,7 @@ begins of the opened slots, in index order, queued as the loop's mode and the br
 occurrences new since `state` of no called instance, so that an instance shares its body's activation counter. -/
 structure Begun (inv : State → Prop) (settled : State → OccurrenceId → Prop) (ctx : Ctx) (loop : MultiInstance) (state : State)
     (run : MultiInstanceRun) (queued : State) (instances : List Iteration) (count : Nat)
-    (active : TreeMap ScopeOccurrenceId Nat compare) : Prop where
+    (active : ActiveIndex) : Prop where
   entering : Entering inv settled run queued instances []
   opens : Opens queued run (begunRun run instances count active) loop
   /-- The run it sets is coherent. -/
@@ -792,8 +792,8 @@ structure Completes (ctx : Ctx) (body : OccurrenceId) (scope : ScopeOccurrenceId
     (loop : MultiInstance) (index : Nat) (output : Option Value) : Prop where
   found : Feature.MultiInstance.runOf? state body = some run
   looped : LoopOf ctx.program run.element loop
-  /-- The running-scope index names the slot (`Completes.slot`). -/
-  named : run.active[scope]? = some index
+  /-- The running-scope index reads the slot (`MultiInstanceRun.activeIndex`, `Completes.slot`). -/
+  named : run.activeIndex scope = some index
   fits : OutputFits ctx.program run output
   intact : Feature.MultiInstance.holdsCounts ctx (state.ownVariables run.scope)
       (Feature.MultiInstance.bodyCounts loop run.iterations.size run.completed) = true ∧
@@ -879,7 +879,7 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
     | (cases ran; exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, rfl⟩)
     | simp_all
 
-/-- The slot of a coherent body's run that its running-scope index names for a completing instance is active in that
+/-- The slot of a coherent body's run that its running-scope index reads for a completing instance is active in that
 instance's scope occurrence. -/
 theorem Completes.slot {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
     {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {output : Option Value}
@@ -894,7 +894,7 @@ theorem Completes.exhausted {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccu
     (filled : ∀ slot ∈ run.instances.set index (.completed output), ∃ filled, slot = .completed filled) :
     ∃ results counted, Counted ctx.positionLe state scope (recorded run index output results) counted ∧
       after = Feature.MultiInstance.finish ctx loop (recorded run index output results) counted := by
-  have held := coherent.named scope index done.named
+  have held := coherent.held_of done.named
   have below : index < run.iterations.size :=
     (coherent.dense index).mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp [held]))
   exact done.exhausts ((Laws.State.Coherent.full (Laws.State.fill_coherent coherent held output)).mpr
@@ -905,7 +905,7 @@ theorem Completes.recorded_instances {ctx : Ctx} {body : OccurrenceId} {scope : 
     {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {output : Option Value}
     (done : Completes ctx body scope state after run loop index output) (coherent : Laws.State.Coherent run)
     (results : List String) : (recorded run index output results).instances = run.instances.set index (.completed output) := by
-  have held := coherent.named scope index done.named
+  have held := coherent.held_of done.named
   have below : index < run.iterations.size :=
     (coherent.dense index).mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp [held]))
   exact Laws.State.fill_instances coherent below output
@@ -915,8 +915,8 @@ theorem Completes.recorded_coherent {ctx : Ctx} {body : OccurrenceId} {scope : S
     {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {output : Option Value}
     (done : Completes ctx body scope state after run loop index output) (coherent : Laws.State.Coherent run)
     (results : List String) : Laws.State.Coherent (recorded run index output results) := by
-  have filled := Laws.State.fill_coherent coherent (coherent.named scope index done.named) output
-  exact ⟨filled.dense, filled.waiting, filled.named, filled.counted, filled.begun⟩
+  have filled := Laws.State.fill_coherent coherent (coherent.held_of done.named) output
+  exact ⟨filled.dense, filled.waiting, filled.running, filled.compact, filled.counted, filled.begun⟩
 
 /-! ## The output collection
 

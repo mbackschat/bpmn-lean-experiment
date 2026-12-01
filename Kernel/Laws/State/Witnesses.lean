@@ -261,7 +261,7 @@ theorem parked_begun_settled (kind : OpenKind) :
 /-- A body's run, in `body`, whose one instance is active in `subScope`. -/
 def instanceRun (body : ScopeOccurrenceId) : MultiInstanceRun :=
   { scope := body, element := ⟨"Sub"⟩, occurrence := subKey, members := #[], strings := false,
-    iterations := Iteration.slotsOf [.active subScope], active := (∅ : TreeMap ScopeOccurrenceId Nat compare).insert subScope 0 }
+    iterations := Iteration.slotsOf [.active subScope], active := activeAdd ∅ subScope 0 }
 
 /-- An instance entered below the body's scope occurrence is placed. -/
 theorem nested_instance_placed (kind : OpenKind) : Placed (sample kind) (instanceRun processRoot) := by

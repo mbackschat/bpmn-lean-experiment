@@ -321,7 +321,8 @@ theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
   cases compensation with | mk retained runMap holders =>
   have mapId : ∀ m : TreeMap Nat Iteration compare, m.map (fun _ => (id : Iteration → Iteration)) = m :=
     fun _ => Std.ExtTreeMap.map_id
-  simp [renameSlots, ids, compensable, resume, iteration, names, renameScope_id same, Keyed.rebuild_self, mapId]
+  simp [renameSlots, ids, compensable, resume, iteration, names, renameScope_id same, Keyed.rebuild_self, mapId,
+    activeRenamed_id]
   have runs := Keyed.rebuild_self runMap
   exact ⟨Keyed.rebuild_self _, runs, by rw [runs]⟩
 
@@ -397,7 +398,7 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
       heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
       multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
         { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r
-                      active := record.active.foldl (fun renamed scope index => renamed.insert (renameScope r scope) index) ∅ }) ∅
+                      active := record.active.foldl (fun renamed scope items => activeMerge renamed (renameScope r scope) items) ∅ }) ∅
       compensation := {
         retained := slots.compensation.retained.map (renameCompensable r)
         runMap := slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
@@ -439,7 +440,7 @@ theorem renameSlots_held_of {r : Issue → Issue} {slots : FeatureSlots} {entry 
 abbrev renamedBody (r : Issue → Issue) (run : MultiInstanceRun) : MultiInstanceRun :=
   { run with scope := renameScope r run.scope, occurrence := renameId r run.occurrence,
              iterations := run.iterations.map fun _ => renameIteration r
-             active := run.active.foldl (fun renamed scope index => renamed.insert (renameScope r scope) index) ∅ }
+             active := run.active.foldl (fun renamed scope items => activeMerge renamed (renameScope r scope) items) ∅ }
 
 /-- A renamed body lists its instances renamed. -/
 @[simp] theorem renamedBody_instances (r : Issue → Issue) (run : MultiInstanceRun) :

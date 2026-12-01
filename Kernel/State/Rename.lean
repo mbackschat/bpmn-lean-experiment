@@ -66,7 +66,7 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
     heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
     multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
       { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r
-                    active := record.active.foldl (fun renamed scope index => renamed.insert (renameScope r scope) index) ∅ }) ∅
+                    active := record.active.foldl (fun renamed scope items => activeMerge renamed (renameScope r scope) items) ∅ }) ∅
     compensation :=
       let runMap := slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
         { scope := renameScope r key.scope, trigger := renameName r key.trigger }

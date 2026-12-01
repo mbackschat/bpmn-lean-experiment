@@ -346,7 +346,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     have filled := Laws.State.fill_coherent coherent (by rw [← coherent.getElem?]; exact slot) output
     have kept := Proofs.MultiInstance.settled_setRun (next := Laws.MultiInstance.recorded run index output results)
       left.settled body placed
-      ⟨filled.dense, filled.waiting, filled.named, filled.counted, filled.begun⟩
+      ⟨filled.dense, filled.waiting, filled.running, filled.compact, filled.counted, filled.begun⟩
     rw [Laws.MultiInstance.leftWith, Laws.MultiInstance.setRun_eq] at *
     exact ⟨Laws.State.slots_wellFormed left kept (left.busy.kept rfl rfl rfl rfl rfl
       (by simp only [Laws.State.keptAlive_eq])) left.holders left.owned.parkedScopes, body, standing, placed⟩

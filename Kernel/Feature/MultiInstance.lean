@@ -364,7 +364,7 @@ def instanceCompleted (ctx : Ctx) (body : OccurrenceId) (occurrence : Occurrence
     (state : State) : Outcome := do
   let some run := runOf? state body | .error (.semanticFailure .invariant "instance-without-multi-instance")
   let some loop := loopOf? ctx run | .error (.semanticFailure .invariant "instance-without-loop")
-  let some index := run.active[occurrence.scope]?
+  let some index := run.activeIndex occurrence.scope
     | .error (.semanticFailure .invariant "instance-without-slot")
   let output ← submitted loop run writes
   let results := resultNames ctx loop run writes

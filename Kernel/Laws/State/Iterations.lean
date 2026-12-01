@@ -6,15 +6,17 @@ public import Kernel.Laws.State.Slots
 /-! # Laws of the kernel state: a Multi-Instance run's instances and their indexes
 
 A run keeps one instance per item keyed by the item's index (`MultiInstanceRun.iterations`) with three indexes over
-them (DC21): how many began (`begun`), how many completed (`completed`) and the item each running instance's scope
-occurrence holds (`active`). `Coherent` says they agree with the instances: the items run from `0` below the map's size,
-the waiting ones are those from the begun count on, since instances begin in item order and never wait again, the
-completed count counts the completed ones, and with the running ones it makes the begun count, and what `active` names
-is a running instance in that scope occurrence. That last clause is one-way: the commit renames scope occurrences
-(`State.renameState`) and keeps only standing ones apart (`Laws.Step.rename_inj`), so `Coherent` asks nothing that two
-running instances renamed alike would break, and the readers count running instances off `begun` and `completed`, not
-off `active`'s size. Over a coherent run the list view `MultiInstanceRun.instances`, which the Multi-Instance laws
-read, is the map read in item order (`instances_getElem?`, `iterations_slotsOf`), and the owner primitives
+them (DC21): how many began (`begun`), how many completed (`completed`) and the items running in each scope occurrence
+(`active`). `Coherent` says they agree with the instances: the items run from `0` below the map's size, the waiting ones
+are those from the begun count on, since instances begin in item order and never wait again, the completed count counts
+the completed ones, and with the running ones it makes the begun count, and `active` lists exactly the running
+instances, each under its scope occurrence, keeping no empty set. That last clause needs no freshness or standing
+premise: the commit renames scope occurrences (`State.renameState`) and keeps only standing ones apart
+(`Laws.Step.rename_inj`), and its renaming of the index unites the sets of scope occurrences it merges
+(`activeMerge`). So the index's readers equal the list readers they replaced in every coherent run, reachable or not:
+whether some instance runs in a scope occurrence (`contains_eq`) and the first one in item order that does
+(`activeIndex_eq`). Over a coherent run the list view `MultiInstanceRun.instances`, which the Multi-Instance laws read,
+is the map read in item order (`instances_getElem?`, `iterations_slotsOf`), and the owner primitives
 `MultiInstanceRun.beginAt` and `MultiInstanceRun.fill` set one member of it (`beginAt_instances`, `fill_instances`) and keep
 the run coherent (`beginAt_coherent`, `fill_coherent`), as does renaming its scope occurrences (`rename_coherent`).
 `SlotsSettled.coherent` holds every held run coherent. Nothing executable imports this module.
@@ -46,14 +48,236 @@ namespace Kernel.Laws.State
 
 open Kernel
 
+/-- Every scope occurrence the running-scope index keeps holds an item: none keeps an empty set (`activeDrop` erases it). -/
+def ActiveCompact (index : ActiveIndex) : Prop := ∀ scope, scope ∈ index → ∃ item, item ∈ index.getD scope ∅
+
+/-- A scope occurrence holding an item in the index is one of its keys. -/
+theorem mem_of_mem_activeGetD {index : ActiveIndex} {scope : ScopeOccurrenceId} {item : Nat}
+    (held : item ∈ index.getD scope ∅) : scope ∈ index := by
+  rw [Std.ExtTreeMap.getD_eq_getD_getElem?] at held
+  cases found : index[scope]? with
+  | none => rw [found] at held; simp at held
+  | some _ => exact Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp [found])
+
+theorem mem_activeAdd {index : ActiveIndex} {scope scope' : ScopeOccurrenceId} {item item' : Nat} :
+    item' ∈ (activeAdd index scope item).getD scope' ∅ ↔ (scope = scope' ∧ item' = item) ∨ item' ∈ index.getD scope' ∅ := by
+  unfold activeAdd
+  rw [Std.ExtTreeMap.getD_insert]
+  by_cases same : scope = scope'
+  · subst same
+    simp only [Std.ReflCmp.compare_self, ↓reduceIte, Std.ExtTreeMap.mem_insert, true_and]
+    constructor
+    · rintro (h | h)
+      · exact .inl (Std.LawfulEqCmp.eq_of_compare h).symm
+      · exact .inr h
+    · rintro (rfl | h)
+      · exact .inl Std.ReflCmp.compare_self
+      · exact .inr h
+  · have apart : ¬ compare scope scope' = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+    simp [apart, same]
+
+theorem mem_activeDrop {index : ActiveIndex} {scope scope' : ScopeOccurrenceId} {item item' : Nat} :
+    item' ∈ (activeDrop index scope item).getD scope' ∅ ↔
+      ¬ (scope = scope' ∧ item' = item) ∧ item' ∈ index.getD scope' ∅ := by
+  unfold activeDrop
+  dsimp only
+  by_cases same : scope = scope'
+  · subst same
+    have rest : item' ∈ (index.getD scope ∅).erase item ↔ ¬ item' = item ∧ item' ∈ index.getD scope ∅ := by
+      rw [Std.ExtTreeMap.mem_erase]
+      exact and_congr_left' ⟨fun h eq => h (eq ▸ Std.ReflCmp.compare_self), fun h eq => h (Std.LawfulEqCmp.eq_of_compare eq).symm⟩
+    simp only [true_and]
+    split
+    · next empty =>
+      rw [Std.ExtTreeMap.getD_erase_self, ← rest, Std.ExtTreeMap.isEmpty_iff.mp empty]
+    · rw [Std.ExtTreeMap.getD_insert_self, rest]
+  · have apart : ¬ compare scope scope' = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+    split
+    · rw [Std.ExtTreeMap.getD_erase]; simp [apart, same]
+    · rw [Std.ExtTreeMap.getD_insert]; simp [apart, same]
+
+theorem mem_activeMerge {index : ActiveIndex} {scope scope' : ScopeOccurrenceId} {items : TreeMap Nat Unit compare}
+    {item : Nat} :
+    item ∈ (activeMerge index scope items).getD scope' ∅ ↔ (scope = scope' ∧ item ∈ items) ∨ item ∈ index.getD scope' ∅ := by
+  unfold activeMerge
+  rw [Std.ExtTreeMap.getD_insert]
+  by_cases same : scope = scope'
+  · subst same
+    simp only [Std.ReflCmp.compare_self, ↓reduceIte, Std.ExtTreeMap.mem_union_iff, true_and]
+    exact Or.comm
+  · have apart : ¬ compare scope scope' = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+    simp [apart, same]
+
+theorem ActiveCompact.empty : ActiveCompact ∅ := fun _ member => absurd member Std.ExtTreeMap.not_mem_empty
+
+theorem ActiveCompact.add {index : ActiveIndex} (compact : ActiveCompact index) (scope : ScopeOccurrenceId)
+    (item : Nat) : ActiveCompact (activeAdd index scope item) := by
+  intro scope' member
+  by_cases same : scope = scope'
+  · exact ⟨item, mem_activeAdd.mpr (.inl ⟨same, rfl⟩)⟩
+  · have kept : scope' ∈ index := by
+      unfold activeAdd at member
+      exact (Std.ExtTreeMap.mem_insert.mp member).resolve_left fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+    obtain ⟨inside, held⟩ := compact scope' kept
+    exact ⟨inside, mem_activeAdd.mpr (.inr held)⟩
+
+theorem ActiveCompact.drop {index : ActiveIndex} (compact : ActiveCompact index) (scope : ScopeOccurrenceId)
+    (item : Nat) : ActiveCompact (activeDrop index scope item) := by
+  intro scope' member
+  unfold activeDrop at member
+  dsimp only at member
+  split at member
+  · obtain ⟨apart, kept⟩ := Std.ExtTreeMap.mem_erase.mp member
+    obtain ⟨inside, held⟩ := compact scope' kept
+    exact ⟨inside, mem_activeDrop.mpr ⟨fun ⟨same, _⟩ => apart (same ▸ Std.ReflCmp.compare_self), held⟩⟩
+  · next full =>
+    by_cases same : scope = scope'
+    · subst same
+      have : ¬ (index.getD scope ∅).erase item = ∅ := fun h => full (Std.ExtTreeMap.isEmpty_iff.mpr h)
+      obtain ⟨inside, held⟩ := Classical.not_forall_not.mp
+        (fun none => this (Std.ExtTreeMap.eq_empty_iff_forall_not_mem.mpr none))
+      obtain ⟨apart, old⟩ := Std.ExtTreeMap.mem_erase.mp held
+      exact ⟨inside, mem_activeDrop.mpr ⟨fun ⟨_, eq⟩ => apart (eq ▸ Std.ReflCmp.compare_self), old⟩⟩
+    · have kept : scope' ∈ index :=
+        (Std.ExtTreeMap.mem_insert.mp member).resolve_left fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+      obtain ⟨inside, held⟩ := compact scope' kept
+      exact ⟨inside, mem_activeDrop.mpr ⟨fun ⟨eq, _⟩ => same eq, held⟩⟩
+
+theorem ActiveCompact.merge {index : ActiveIndex} (compact : ActiveCompact index) (scope : ScopeOccurrenceId)
+    {items : TreeMap Nat Unit compare} (nonempty : ∃ item, item ∈ items) : ActiveCompact (activeMerge index scope items) := by
+  intro scope' member
+  by_cases same : scope = scope'
+  · obtain ⟨item, inside⟩ := nonempty
+    exact ⟨item, mem_activeMerge.mpr (.inl ⟨same, inside⟩)⟩
+  · have kept : scope' ∈ index := by
+      unfold activeMerge at member
+      exact (Std.ExtTreeMap.mem_insert.mp member).resolve_left fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+    obtain ⟨inside, held⟩ := compact scope' kept
+    exact ⟨inside, mem_activeMerge.mpr (.inr held)⟩
+
+/-- The commit's renaming of a running-scope index (`State.renameSlots`), by the renaming `f` of scope occurrences. -/
+abbrev activeRenamed (f : ScopeOccurrenceId → ScopeOccurrenceId) (index : ActiveIndex) : ActiveIndex :=
+  index.foldl (fun renamed scope items => activeMerge renamed (f scope) items) ∅
+
+/-- The renamed index lists under a scope occurrence the items of every scope occurrence the renaming maps to it,
+whichever scope occurrences it merges. -/
+theorem mem_activeRenamed {f : ScopeOccurrenceId → ScopeOccurrenceId} {index : ActiveIndex}
+    {scope : ScopeOccurrenceId} {item : Nat} :
+    item ∈ (activeRenamed f index).getD scope ∅ ↔ ∃ old, f old = scope ∧ item ∈ index.getD old ∅ := by
+  have step : ∀ (entries : List (ScopeOccurrenceId × TreeMap Nat Unit compare)) (acc : ActiveIndex),
+      item ∈ (entries.foldl (fun renamed entry => activeMerge renamed (f entry.1) entry.2) acc).getD scope ∅ ↔
+        item ∈ acc.getD scope ∅ ∨ ∃ entry ∈ entries, f entry.1 = scope ∧ item ∈ entry.2 := by
+    intro entries
+    induction entries with
+    | nil => intro acc; simp
+    | cons entry rest ih =>
+      intro acc
+      rw [List.foldl_cons, ih, mem_activeMerge]
+      constructor
+      · rintro ((⟨same, inside⟩ | old) | ⟨other, mem, named, inside⟩)
+        · exact .inr ⟨entry, List.mem_cons_self, same, inside⟩
+        · exact .inl old
+        · exact .inr ⟨other, List.mem_cons_of_mem _ mem, named, inside⟩
+      · rintro (old | ⟨other, mem, named, inside⟩)
+        · exact .inl (.inr old)
+        · rcases List.mem_cons.mp mem with rfl | later
+          · exact .inl (.inl ⟨named, inside⟩)
+          · exact .inr ⟨other, later, named, inside⟩
+  rw [activeRenamed, Std.ExtTreeMap.foldl_eq_foldl_toList, step, Std.ExtTreeMap.getD_empty]
+  simp only [Std.ExtTreeMap.not_mem_empty, false_or]
+  constructor
+  · rintro ⟨entry, inside, named, held⟩
+    refine ⟨entry.1, named, ?_⟩
+    rw [Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside]
+    exact held
+  · rintro ⟨old, named, held⟩
+    rw [Std.ExtTreeMap.getD_eq_getD_getElem?] at held
+    cases found : index[old]? with
+    | none => rw [found] at held; simp at held
+    | some items =>
+      rw [found] at held
+      exact ⟨(old, items), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, named, held⟩
+
+/-- The renamed index keeps a scope occurrence the renaming maps some kept one to. -/
+theorem mem_keys_activeRenamed {f : ScopeOccurrenceId → ScopeOccurrenceId} {index : ActiveIndex}
+    {scope : ScopeOccurrenceId} : scope ∈ activeRenamed f index ↔ ∃ old ∈ index, f old = scope := by
+  have step : ∀ (entries : List (ScopeOccurrenceId × TreeMap Nat Unit compare)) (acc : ActiveIndex),
+      scope ∈ entries.foldl (fun renamed entry => activeMerge renamed (f entry.1) entry.2) acc ↔
+        scope ∈ acc ∨ ∃ entry ∈ entries, f entry.1 = scope := by
+    intro entries
+    induction entries with
+    | nil => intro acc; simp
+    | cons entry rest ih =>
+      intro acc
+      rw [List.foldl_cons, ih, activeMerge, Std.ExtTreeMap.mem_insert]
+      constructor
+      · rintro ((same | old) | ⟨other, mem, named⟩)
+        · exact .inr ⟨entry, List.mem_cons_self, Std.LawfulEqCmp.eq_of_compare same⟩
+        · exact .inl old
+        · exact .inr ⟨other, List.mem_cons_of_mem _ mem, named⟩
+      · rintro (old | ⟨other, mem, named⟩)
+        · exact .inl (.inr old)
+        · rcases List.mem_cons.mp mem with rfl | later
+          · exact .inl (.inl (named ▸ Std.ReflCmp.compare_self))
+          · exact .inr ⟨other, later, named⟩
+  rw [activeRenamed, Std.ExtTreeMap.foldl_eq_foldl_toList, step]
+  simp only [Std.ExtTreeMap.not_mem_empty, false_or]
+  constructor
+  · rintro ⟨entry, inside, named⟩
+    exact ⟨entry.1, Std.ExtTreeMap.isSome_getElem?_iff_mem.mp
+      (by simp [Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside]), named⟩
+  · rintro ⟨old, kept, named⟩
+    obtain ⟨items, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mpr kept)
+    exact ⟨(old, items), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, named⟩
+
+/-- Renaming an index by the identity rebuilds it, as a commit that renames nothing does. -/
+theorem activeRenamed_id (index : ActiveIndex) :
+    index.foldl (fun renamed scope items => activeMerge renamed scope items) ∅ = index := by
+  change activeRenamed (fun scope => scope) index = index
+  apply Std.ExtTreeMap.ext_getElem?
+  intro scope
+  have sets : (activeRenamed (fun scope => scope) index).getD scope ∅ = index.getD scope ∅ :=
+    Std.ExtTreeMap.ext_mem_unit fun item => by
+      rw [mem_activeRenamed]; exact ⟨fun ⟨_, same, held⟩ => same ▸ held, fun held => ⟨_, rfl, held⟩⟩
+  by_cases kept : scope ∈ index
+  · rw [Std.ExtTreeMap.getElem?_eq_some_getD (fallback := ∅) (mem_keys_activeRenamed.mpr ⟨scope, kept, rfl⟩),
+      Std.ExtTreeMap.getElem?_eq_some_getD (fallback := ∅) kept, sets]
+  · have gone : scope ∉ activeRenamed (fun scope => scope) index := fun inside => by
+      obtain ⟨old, member, rfl⟩ := mem_keys_activeRenamed.mp inside
+      exact kept member
+    rw [Std.ExtTreeMap.getElem?_eq_none gone, Std.ExtTreeMap.getElem?_eq_none kept]
+
+/-- Renaming a compact index keeps it compact: every set it unites holds an item. -/
+theorem ActiveCompact.renamed {index : ActiveIndex} (compact : ActiveCompact index) (f : ScopeOccurrenceId → ScopeOccurrenceId) :
+    ActiveCompact (activeRenamed f index) := by
+  have step : ∀ (entries : List (ScopeOccurrenceId × TreeMap Nat Unit compare)) (acc : ActiveIndex),
+      (∀ entry ∈ entries, ∃ item, item ∈ entry.2) → ActiveCompact acc →
+        ActiveCompact (entries.foldl (fun renamed entry => activeMerge renamed (f entry.1) entry.2) acc) := by
+    intro entries
+    induction entries with
+    | nil => exact fun _ _ kept => kept
+    | cons entry rest ih =>
+      intro acc held kept
+      rw [List.foldl_cons]
+      exact ih _ (fun other inside => held other (List.mem_cons_of_mem _ inside))
+        (kept.merge _ (held entry List.mem_cons_self))
+  rw [activeRenamed, Std.ExtTreeMap.foldl_eq_foldl_toList]
+  refine step _ _ (fun entry inside => ?_) ActiveCompact.empty
+  have found := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
+  obtain ⟨item, held⟩ := compact entry.1 (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp [found]))
+  rw [Std.ExtTreeMap.getD_eq_getD_getElem?, found] at held
+  exact ⟨item, held⟩
+
 /-- A run's indexes agree with its instances. -/
 structure Coherent (run : MultiInstanceRun) : Prop where
   /-- The items run from `0` below the map's size. -/
   dense : ∀ i, i ∈ run.iterations ↔ i < run.iterations.size
   /-- The waiting instances are those from the begun count on. -/
   waiting : ∀ index, run.iterations[index]? = some .waiting ↔ run.begun ≤ index ∧ index < run.iterations.size
-  /-- What the running-scope index names runs in that scope occurrence. -/
-  named : ∀ scope index, run.active[scope]? = some index → run.iterations[index]? = some (Iteration.active scope)
+  /-- The running-scope index lists exactly the running instances, each under the scope occurrence it runs in. -/
+  running : ∀ scope index, run.iterations[index]? = some (Iteration.active scope) ↔ index ∈ run.active.getD scope ∅
+  /-- No scope occurrence keeps an empty set (`activeDrop` erases it). -/
+  compact : ActiveCompact run.active
   /-- The completed count counts the completed instances. -/
   counted : run.completed = (run.instances.filter Iteration.isFilled).length
   /-- The completed and the running instances are the begun ones. -/
@@ -106,7 +330,7 @@ theorem instances_slotsOf (run : MultiInstanceRun) (instances : List Iteration) 
 
 /-- A run literal holding the instances keyed from `instances` lists them. -/
 @[simp] theorem instances_mk_slotsOf {scope : ScopeOccurrenceId} {element : ElementId} {occurrence : OccurrenceId}
-    {members : Array Value} {strings : Bool} {begun completed : Nat} {active : TreeMap ScopeOccurrenceId Nat compare}
+    {members : Array Value} {strings : Bool} {begun completed : Nat} {active : ActiveIndex}
     {results : List String} {instances : List Iteration} :
     (MultiInstanceRun.mk scope element occurrence members strings (Iteration.slotsOf instances) begun completed
       active results).instances = instances :=
@@ -183,10 +407,16 @@ theorem Coherent.getElem? {run : MultiInstanceRun} (coherent : Coherent run) (i 
     run.instances[i]? = run.iterations[i]? :=
   instances_getElem? coherent.dense i
 
-/-- What the running-scope index of a coherent run names is a running member of its list view. -/
+/-- The item `MultiInstanceRun.activeIndex` reads for a scope occurrence of a coherent run runs there. -/
+theorem Coherent.held_of {run : MultiInstanceRun} (coherent : Coherent run) {index : Nat} {scope : ScopeOccurrenceId}
+    (named : run.activeIndex scope = some index) : run.iterations[index]? = some (.active scope) :=
+  (coherent.running scope index).mpr (Std.ExtTreeMap.minKey?_mem named)
+
+/-- The item `MultiInstanceRun.activeIndex` reads for a scope occurrence of a coherent run is a running member of its
+list view. -/
 theorem Coherent.slot_of {run : MultiInstanceRun} (coherent : Coherent run) {index : Nat} {scope : ScopeOccurrenceId}
-    (named : run.active[scope]? = some index) : run.instances[index]? = some (.active scope) := by
-  rw [coherent.getElem?]; exact coherent.named scope index named
+    (named : run.activeIndex scope = some index) : run.instances[index]? = some (.active scope) := by
+  rw [coherent.getElem?]; exact coherent.held_of named
 
 /-- A coherent run's completed count is its size exactly when every member of its list view completed. -/
 theorem Coherent.full {run : MultiInstanceRun} (coherent : Coherent run) :
@@ -256,12 +486,13 @@ theorem waitingFor_coherent (run : MultiInstanceRun) (count : Nat) :
   rw [waitingFor_eq]
   have size := slotsOf_size (List.replicate count Iteration.waiting)
   rw [List.length_replicate] at size
-  refine ⟨fun i => ?_, fun index => ?_, fun scope index named => ?_, ?_, ?_⟩ <;> dsimp only at *
+  refine ⟨fun i => ?_, fun index => ?_, fun scope index => ?_, ActiveCompact.empty, ?_, ?_⟩ <;> dsimp only at *
   · rw [size, ← Std.ExtTreeMap.isSome_getElem?_iff_mem, slotsOf_getElem?]
     simp [List.getElem?_replicate]
   · rw [size, slotsOf_getElem?, List.getElem?_replicate]
     simp
-  · simp at named
+  · rw [slotsOf_getElem?, List.getElem?_replicate]
+    simp
   · rw [instances_mk_slotsOf]
     simp [Iteration.isFilled]
   · rw [instances_mk_slotsOf]
@@ -278,7 +509,7 @@ theorem waiting_coherent {run : MultiInstanceRun} {instances : List Iteration}
     have coherent := waitingFor_coherent ⟨scope, element, occurrence, members, strings, ∅, 0, 0, ∅, results⟩
       instances.length
     rw [waitingFor_eq, ← List.eq_replicate_iff.mpr ⟨rfl, waiting⟩] at coherent
-    exact ⟨coherent.dense, coherent.waiting, coherent.named, coherent.counted, coherent.begun⟩
+    exact ⟨coherent.dense, coherent.waiting, coherent.running, coherent.compact, coherent.counted, coherent.begun⟩
 
 /-- Setting the waiting instance `index` to `slot` adds `slot` to the instances that a predicate false of a waiting
 one counts. -/
@@ -323,7 +554,7 @@ theorem beginAt_coherent {run : MultiInstanceRun} (coherent : Coherent run) {ind
     rw [waits] at this
     exact Option.some.inj ((List.getElem?_eq_getElem _).symm.trans this)
   unfold MultiInstanceRun.beginAt at inst ⊢
-  refine ⟨fun i => ?_, fun i => ?_, fun s i named => ?_, ?_, ?_⟩ <;> dsimp only at *
+  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.add scope index, ?_, ?_⟩ <;> dsimp only at *
   · rw [Std.ExtTreeMap.mem_insert, size, ← coherent.dense i]
     constructor
     · rintro (same | member)
@@ -337,16 +568,15 @@ theorem beginAt_coherent {run : MultiInstanceRun} (coherent : Coherent run) {ind
       omega
     · rw [ite_eq_right fun eq => same (Std.LawfulEqCmp.eq_of_compare eq), coherent.waiting i]
       omega
-  · rw [Std.ExtTreeMap.getElem?_insert] at named ⊢
-    split at named
-    · rename_i same
-      obtain rfl := Std.LawfulEqCmp.eq_of_compare same
-      obtain rfl := Option.some.inj named
-      simp
-    · have old := coherent.named s i named
-      have apart : index ≠ i := fun same => by subst same; rw [waits] at old; cases old
-      rw [ite_eq_right fun eq => apart (Std.LawfulEqCmp.eq_of_compare eq)]
-      exact old
+  · rw [Std.ExtTreeMap.getElem?_insert, mem_activeAdd]
+    by_cases same : index = i
+    · subst same
+      have unlisted : index ∉ run.active.getD s ∅ := fun listed => by
+        rw [← coherent.running, waits] at listed; cases listed
+      simp only [Std.ReflCmp.compare_self, ↓reduceIte, Option.some.injEq, Iteration.active.injEq, and_true,
+        unlisted, or_false]
+    · rw [ite_eq_right fun eq => same (Std.LawfulEqCmp.eq_of_compare eq), coherent.running]
+      exact ⟨.inr, fun | .inl ⟨_, eq⟩ => absurd eq.symm same | .inr listed => listed⟩
   · rw [inst, count_set_waiting length at_ _ (by rfl), coherent.counted]
     simp [Iteration.isFilled]
   · rw [inst, count_set_waiting length at_ _ (by rfl), coherent.counted, ← coherent.counted]
@@ -382,7 +612,7 @@ theorem fill_coherent {run : MultiInstanceRun} (coherent : Coherent run) {scope 
   unfold MultiInstanceRun.fill at inst ⊢
   rw [held] at inst ⊢
   dsimp only at inst ⊢
-  refine ⟨fun i => ?_, fun i => ?_, fun s i named => ?_, ?_, ?_⟩ <;> dsimp only
+  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.drop scope index, ?_, ?_⟩ <;> dsimp only
   · rw [Std.ExtTreeMap.mem_insert, size, ← coherent.dense i]
     constructor
     · rintro (same | member)
@@ -397,19 +627,15 @@ theorem fill_coherent {run : MultiInstanceRun} (coherent : Coherent run) {scope 
         fun inside => by have := (coherent.waiting index).mpr inside; rw [held] at this; cases this
       omega
     · rw [ite_eq_right fun eq => same (Std.LawfulEqCmp.eq_of_compare eq), coherent.waiting i]
-  · rw [Std.ExtTreeMap.getElem?_erase] at named
-    split at named
-    · cases named
-    · have old := coherent.named s i named
-      rw [Std.ExtTreeMap.getElem?_insert]
-      split
-      · rename_i same
-        obtain rfl := Std.LawfulEqCmp.eq_of_compare same
-        rw [held] at old
-        obtain rfl := Iteration.active.inj (Option.some.inj old)
-        rename_i apart
-        exact absurd Std.ReflCmp.compare_self apart
-      · exact old
+  · rw [Std.ExtTreeMap.getElem?_insert, mem_activeDrop]
+    by_cases same : index = i
+    · subst same
+      simp only [Std.ReflCmp.compare_self, ↓reduceIte, Option.some.injEq, reduceCtorEq, false_iff]
+      rintro ⟨apart, listed⟩
+      rw [← coherent.running, held] at listed
+      exact apart ⟨Iteration.active.inj (Option.some.inj listed), trivial⟩
+    · rw [ite_eq_right fun eq => same (Std.LawfulEqCmp.eq_of_compare eq), coherent.running]
+      exact ⟨fun listed => ⟨fun ⟨_, eq⟩ => same eq.symm, listed⟩, (·.2)⟩
   · rw [inst]
     simp only [Iteration.isFilled, Bool.false_eq_true, ↓reduceIte] at filledCount
     have := coherent.counted
@@ -443,7 +669,7 @@ theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) 
     (ended : ∀ output, g (.completed output) = .completed output)
     (mapped : next.iterations = run.iterations.map fun _ => g) (begun : next.begun = run.begun)
     (count : next.completed = run.completed)
-    (rekeyed : next.active = run.active.foldl (fun renamed scope index => renamed.insert (f scope) index) ∅) :
+    (rekeyed : next.active = activeRenamed f run.active) :
     Coherent next := by
   have size : next.iterations.size = run.iterations.size := by rw [mapped]; exact Std.ExtTreeMap.size_map
   have get : ∀ i, next.iterations[i]? = run.iterations[i]?.map g := fun i => by
@@ -460,21 +686,90 @@ theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) 
     cases slot <;> simp [waiting, active, ended, Iteration.isFilled]
   have runningKept : ∀ slot, Iteration.isRunning (g slot) = Iteration.isRunning slot := fun slot => by
     cases slot <;> simp [waiting, active, ended, Iteration.isRunning]
-  refine ⟨fun i => ?_, fun i => ?_, fun s i named => ?_, ?_, ?_⟩
+  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, rekeyed ▸ coherent.compact.renamed f, ?_, ?_⟩
   · rw [← Std.ExtTreeMap.isSome_getElem?_iff_mem, get, size, Option.isSome_map, Std.ExtTreeMap.isSome_getElem?_iff_mem]
     exact coherent.dense i
   · rw [get, size, begun, ← coherent.waiting i]
     cases run.iterations[i]? with
     | none => simp
     | some slot => cases slot <;> simp [waiting, active, ended]
-  · rw [rekeyed] at named
-    obtain ⟨k, v, found, same⟩ := Keyed.rekey_getElem? (g := fun index => index) named
-    obtain ⟨renamed, rfl⟩ := same
-    rw [get, coherent.named k v found, ← renamed]
-    simp [active]
+  · rw [rekeyed, mem_activeRenamed, get]
+    constructor
+    · intro found
+      cases was : run.iterations[i]? with
+      | none => rw [was] at found; cases found
+      | some slot =>
+        rw [was] at found
+        cases slot with
+        | active old =>
+          rw [Option.map_some, active, Option.some.injEq, Iteration.active.injEq] at found
+          exact ⟨old, found, (coherent.running old i).mp was⟩
+        | waiting => rw [Option.map_some, waiting] at found; cases found
+        | completed output => rw [Option.map_some, ended] at found; cases found
+    · rintro ⟨old, rfl, listed⟩
+      rw [(coherent.running old i).mpr listed, Option.map_some, active]
   · rw [view, kept _ filledKept, count]
     exact coherent.counted
   · rw [view, kept _ runningKept, count, begun]
     exact coherent.begun
+
+/-- Whether some instance of a coherent run runs in `scope`, read off the running-scope index (`Step.scopeRole`), is
+whether one of its list view does, the list reader the index replaced. -/
+theorem Coherent.contains_eq {run : MultiInstanceRun} (coherent : Coherent run) (scope : ScopeOccurrenceId) :
+    run.active.contains scope = run.instances.any (fun
+      | .active held => held == scope
+      | .waiting => false
+      | .completed _ => false) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [Std.ExtTreeMap.contains_iff_mem, List.any_eq_true]
+  constructor
+  · intro member
+    obtain ⟨index, listed⟩ := coherent.compact scope member
+    refine ⟨.active scope, List.mem_iff_getElem?.mpr ⟨index, ?_⟩, by simp⟩
+    rw [coherent.getElem?]
+    exact (coherent.running scope index).mpr listed
+  · rintro ⟨slot, inside, holds⟩
+    cases slot with
+    | active held =>
+      simp only [beq_iff_eq] at holds
+      subst holds
+      obtain ⟨index, at_⟩ := List.mem_iff_getElem?.mp inside
+      rw [coherent.getElem?] at at_
+      exact mem_of_mem_activeGetD ((coherent.running _ index).mp at_)
+    | waiting => cases holds
+    | completed _ => cases holds
+
+/-- The item a coherent run's running-scope index reads for `scope` (`MultiInstanceRun.activeIndex`, which
+`MultiInstance.instanceCompleted` completes) is the first instance of its list view running there, the list reader the
+index replaced. -/
+theorem Coherent.activeIndex_eq {run : MultiInstanceRun} (coherent : Coherent run) (scope : ScopeOccurrenceId) :
+    run.activeIndex scope = run.instances.findIdx? (fun
+      | .active held => held == scope
+      | .waiting => false
+      | .completed _ => false) := by
+  have holds : ∀ slot : Iteration, (match slot with
+      | .active held => held == scope
+      | .waiting => false
+      | .completed _ => false) = true ↔ slot = .active scope := fun slot => by cases slot <;> simp
+  unfold MultiInstanceRun.activeIndex
+  cases least : (run.active.getD scope ∅).minKey? with
+  | none =>
+    refine (List.findIdx?_eq_none_iff.mpr fun slot inside => Bool.eq_false_iff.mpr fun matched => ?_).symm
+    obtain rfl := (holds slot).mp matched
+    obtain ⟨index, at_⟩ := List.mem_iff_getElem?.mp inside
+    rw [coherent.getElem?] at at_
+    have listed := (coherent.running scope index).mp at_
+    rw [Std.ExtTreeMap.minKey?_eq_none_iff.mp least] at listed
+    exact Std.ExtTreeMap.not_mem_empty listed
+  | some first =>
+    obtain ⟨listed, below⟩ := Std.ExtTreeMap.minKey?_eq_some_iff_mem_and_forall.mp least
+    have at_ : run.instances[first]? = some (.active scope) := by
+      rw [coherent.getElem?]; exact (coherent.running scope first).mpr listed
+    obtain ⟨inside, eq⟩ := List.getElem?_eq_some_iff.mp at_
+    refine (List.findIdx?_eq_some_iff_getElem.mpr ⟨inside, (holds _).mpr eq, fun j earlier matched => ?_⟩).symm
+    have other : run.iterations[j]? = some (.active scope) := by
+      rw [← coherent.getElem?, List.getElem?_eq_getElem (by omega)]; exact congrArg some ((holds _).mp matched)
+    have := Nat.isLE_compare.mp (below j ((coherent.running scope j).mp other))
+    omega
 
 end Kernel.Laws.State

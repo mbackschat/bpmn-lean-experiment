@@ -69,8 +69,8 @@ import {
   type ScopeOccurrenceId,
   type State,
   SemanticCause,
-  semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedGet, orderedSize,
-  compareScopeOccurrenceId, runFill, runBeginAt, waitingFor,
+  semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedSize,
+  runActiveIndex, runFill, runBeginAt, waitingFor,
 } from "../state.js";
 import {
   EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, leaveScope, type Ctx,
@@ -668,8 +668,8 @@ export function instanceCompleted(ctx: Ctx, body: OccurrenceId, occurrence: Occu
   if (found === null) return semanticFailure(SemanticCause.Invariant, "instance-without-multi-instance");
   const loop = loopOf(ctx, found);
   if (loop === null) return semanticFailure(SemanticCause.Invariant, "instance-without-loop");
-  const index = orderedGet(found.active, occurrence.scope, compareScopeOccurrenceId) ?? -1;
-  if (index < 0) return semanticFailure(SemanticCause.Invariant, "instance-without-slot");
+  const index = runActiveIndex(found, occurrence.scope);
+  if (index === null) return semanticFailure(SemanticCause.Invariant, "instance-without-slot");
   const value = submitted(loop, found, writes);
   if (!value.ok) return value;
   const results = resultNames(ctx, loop, found, writes);

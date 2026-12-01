@@ -237,9 +237,9 @@ const runWeights = (runs: unknown, tuples: (run: MultiInstanceRun) => readonly (
   return weights;
 };
 
-/** A run's running-scope index as tuples of its body occurrence, scope occurrence and item. */
+/** A run's running-scope index as tuples of its body occurrence, scope occurrence and each item running there. */
 const activeTuples = (body: unknown, active: unknown): (readonly [string, number])[] =>
-  entriesOf(active).map(([scope, item]) => [`${keyText(body)}|${keyText(scope)}|${keyText(item)}`, 1] as const);
+  entriesOf(active).flatMap(([scope, items]) => entriesOf(items).map(([item]) => [`${keyText(body)}|${keyText(scope)}|${keyText(item)}`, 1] as const));
 
 /**
  * The rows, by the Lean field of each `.index` row of `Kernel/Laws/State/Fields.lean`. `fieldTableGaps` fails a Lean

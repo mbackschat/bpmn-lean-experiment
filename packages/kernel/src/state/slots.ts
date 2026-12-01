@@ -99,10 +99,11 @@ export type Iteration =
  * A running Multi-Instance Activity: the scope occurrence it holds its instances in, its element and body occurrence,
  * the input collection's members as evaluated once on entry, indexed by item (probe P11), and whether it is a String
  * List, whose instances submit Strings and whose output collection is one, and one instance per item, keyed by the
- * item's index, with three indexes over them (DC21): how many began, how many completed and the item each running
- * instance's scope occurrence holds. The counts, not the size of the running-scope index, count the running instances,
- * as in Lean, whose commit renames scope occurrences and only standing ones apart. Only `runBeginAt`, `runFill` and the
- * commit's renaming write the instances and their indexes.
+ * item's index, with three indexes over them (DC21): how many began, how many completed and the items running in each
+ * scope occurrence. The running-scope index is exact in every state, as in Lean (`Laws.State.Coherent.running`): a set
+ * of items per scope occurrence, so two instances running in one scope occurrence, which the commit's renaming may
+ * merge, both stay indexed. Only `runBeginAt`, `runFill` and the commit's renaming (`activeMerge`) write the instances
+ * and their indexes.
  */
 export interface MultiInstanceRun {
   readonly scope: ScopeOccurrenceId;
@@ -116,8 +117,8 @@ export interface MultiInstanceRun {
   readonly begun: number;
   /** Index of `iterations`: how many instances completed. */
   readonly completed: number;
-  /** Index of `iterations`: the item each running instance's scope occurrence holds. */
-  readonly active: OrderedMap<ScopeOccurrenceId, number>;
+  /** Index of `iterations`: the items running in each scope occurrence. */
+  readonly active: ActiveIndex;
   /**
    * The effect-result names earlier sequential instances left, which CIB keeps on the body until it ends
    * (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", result locals); absent is none.
@@ -529,6 +530,43 @@ function compareItem(left: number, right: number): number {
   return left - right;
 }
 
+/**
+ * Lean's `ActiveIndex`, the running-scope index's shape: under each scope occurrence an instance runs in, the items
+ * running there (Lean's inner `TreeMap Nat Unit`); no scope occurrence keeps an empty set.
+ */
+export type ActiveIndex = OrderedMap<ScopeOccurrenceId, OrderedMap<number, true>>;
+
+/** Lean's `activeAdd`: `index` with item `item` running in `scope`. */
+function activeAdd(index: ActiveIndex, scope: ScopeOccurrenceId, item: number): ActiveIndex {
+  return orderedInsert(index, scope, orderedInsert(orderedGet(index, scope, compareScopeOccurrenceId) ?? null, item, true, compareItem), compareScopeOccurrenceId);
+}
+
+/** Lean's `activeDrop`: `index` without item `item` running in `scope`, a scope occurrence left with no item erased. */
+function activeDrop(index: ActiveIndex, scope: ScopeOccurrenceId, item: number): ActiveIndex {
+  const rest = orderedErase(orderedGet(index, scope, compareScopeOccurrenceId) ?? null, item, compareItem);
+  return orderedSize(rest) === 0 ? orderedErase(index, scope, compareScopeOccurrenceId) : orderedInsert(index, scope, rest, compareScopeOccurrenceId);
+}
+
+/**
+ * Lean's `activeMerge`: `index` with the items `items` also running in `scope`, the commit's renaming of the index,
+ * where two scope occurrences the renaming merges keep the items of both. Lean's union inserts the smaller set's items
+ * into the larger (`Std.DTreeMap.Internal.Impl.union`).
+ */
+export function activeMerge(index: ActiveIndex, scope: ScopeOccurrenceId, items: OrderedMap<number, true>): ActiveIndex {
+  const held = orderedGet(index, scope, compareScopeOccurrenceId) ?? null;
+  const [larger, smaller] = orderedSize(held) <= orderedSize(items) ? [items, held] : [held, items];
+  const united = orderedEntries(smaller).reduce((set, [item]) => orderedInsert(set, item, true, compareItem), larger);
+  return orderedInsert(index, scope, united, compareScopeOccurrenceId);
+}
+
+/**
+ * Lean's `MultiInstanceRun.activeIndex`: the first item in item order running in the scope occurrence `scope`, the least
+ * of the index's set there, `null` for none.
+ */
+export function runActiveIndex(run: MultiInstanceRun, scope: ScopeOccurrenceId): number | null {
+  return orderedMinKey(orderedGet(run.active, scope, compareScopeOccurrenceId) ?? null) ?? null;
+}
+
 /** Lean's `MultiInstanceRun.instances`: the instances in item order, the form the state codec writes. */
 export function iterationList(run: Pick<MultiInstanceRun, "iterations">): Iteration[] {
   return orderedValues(run.iterations);
@@ -541,12 +579,12 @@ export function waitingFor(count: number): OrderedMap<number, Iteration> {
 
 /**
  * Lean's `MultiInstanceRun.beginAt`: the run with its instance `index`, the next in item order, begun in `scope`, counted,
- * which the running-scope index then names.
+ * which the running-scope index then lists under `scope`.
  */
 export function runBeginAt(run: MultiInstanceRun, index: number, scope: ScopeOccurrenceId): MultiInstanceRun {
   return {
     ...run, iterations: orderedInsert(run.iterations, index, { tag: IterationTag.Active, scope }, compareItem),
-    begun: run.begun + 1, active: orderedInsert(run.active, scope, index, compareScopeOccurrenceId),
+    begun: run.begun + 1, active: activeAdd(run.active, scope, index),
   };
 }
 
@@ -587,15 +625,15 @@ function started(slot: Iteration): boolean {
 }
 
 /**
- * Lean's `MultiInstanceRun.fill`: the run with its instance `index` completed with `output`, counted, and the scope
- * occurrence it ran in no longer named by the running-scope index.
+ * Lean's `MultiInstanceRun.fill`: the run with its instance `index` completed with `output`, counted, and no longer
+ * listed by the running-scope index under the scope occurrence it ran in.
  */
 export function runFill(run: MultiInstanceRun, index: number, output: Value | null): MultiInstanceRun {
   const slot = orderedGet(run.iterations, index, compareItem);
   const scope = slot === undefined ? null : runningIn(slot);
   return {
     ...run, iterations: orderedInsert(run.iterations, index, { tag: IterationTag.Completed, output }, compareItem),
-    completed: run.completed + 1, active: scope === null ? run.active : orderedErase(run.active, scope, compareScopeOccurrenceId),
+    completed: run.completed + 1, active: scope === null ? run.active : activeDrop(run.active, scope, index),
   };
 }
 
@@ -604,10 +642,10 @@ export function runFill(run: MultiInstanceRun, index: number, output: Value | nu
  * the codec writes the list view alone, as it writes no other index.
  */
 export function runIndexes(iterations: readonly Iteration[]): Pick<MultiInstanceRun, "iterations" | "begun" | "completed" | "active"> {
-  let active: OrderedMap<ScopeOccurrenceId, number> = null;
+  let active: ActiveIndex = null;
   iterations.forEach((iteration, index) => {
     const scope = runningIn(iteration);
-    if (scope !== null) active = orderedInsert(active, scope, index, compareScopeOccurrenceId);
+    if (scope !== null) active = activeAdd(active, scope, index);
   });
   return {
     iterations: orderedOfSorted(iterations.map((iteration, index) => [index, iteration] as const)),
