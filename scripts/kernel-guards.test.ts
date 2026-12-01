@@ -586,6 +586,12 @@ test("guard 17 spells a called instance's identifier only at commit, in publicat
     "packages/kernel/src/feature/work.ts": `import { instanceText } from "../state.js";\nexport function id(name) { return instanceText(name); }\n`,
   }, /instanceText called outside its writer \(a called instance's identifier is spelled only at commit/u));
 
+test("guard 17 lets a body read a pending activation's number only through the Call's identity bound and the receiver order", () => seeded(
+  effectWriterFindings, {
+    "packages/kernel/src/state/key.ts": "export function instanceText(name) { return name; }\n",
+    "packages/kernel/src/feature/work.ts": `import { ctxNameText } from "../hooks.js";\nexport function id(ctx, state, name) { return ctxNameText(ctx, state, name); }\n`,
+  }, /ctxNameText called outside its writer \(a pending activation's number is read only/u));
+
 test("guard 17 gives each summarized field one writer owner, the State layer with step (DC29)", () => {
   const park = "export function park(state, waiting) { return { ...state, slots: { ...state.slots, parked: [waiting] } }; }\n";
   assert.deepEqual(effectWriterFindings(fixture({

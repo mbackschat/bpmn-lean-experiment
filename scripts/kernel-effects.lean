@@ -59,6 +59,10 @@ def callRules : List CallRule :=
   let spellers := [`Kernel.Step.Commit, `Kernel.Publish, `Kernel.Host, `Kernel.Run, `Kernel.Population, `Kernel.Hooks,
     `Kernel.Step.Inputs, `Kernel.Feature.Correlation, `Kernel.State]
   let spelling := "a called instance's identifier is spelled only at commit, in publication and by readers of committed names"
+  -- KD5: a body reads a pending activation's number only through `Hooks`' prospective identifier, and only where it is
+  -- exact or checked again: the Call's identity bound, which the commit's `boundIdentities` re-checks under
+  -- `orderInvariant`, and `declarationDepthFirst`'s receiver order, whose provisional number is exact.
+  let prospective := "a pending activation's number is read only by the Call's identity bound and the receiver order"
   [ ⟨`Kernel.State.emit, flow, tokens⟩,
     ⟨`Kernel.State.deferBegins, [`Kernel.Feature.MultiInstance], "deferred begins are stacked only by MultiInstance"⟩,
     ⟨`Kernel.State.setVariable, data, variables⟩,
@@ -71,7 +75,12 @@ def callRules : List CallRule :=
     ⟨`Kernel.Step.complete, [`Kernel.Step], "an Activity completes only through Step's one pipeline"⟩,
     ⟨`Kernel.InstanceName.textWith, spellers, spelling⟩,
     ⟨`Kernel.InstanceName.text, spellers, spelling⟩,
-    ⟨`Kernel.State.calledInstanceId, spellers, spelling⟩ ]
+    ⟨`Kernel.State.calledInstanceId, spellers, spelling⟩,
+    ⟨`Kernel.State.pendingNumber, [], prospective⟩,
+    ⟨`Kernel.State.numberCeiling, [], prospective⟩,
+    ⟨`Kernel.Ctx.provisional, [], prospective⟩,
+    ⟨`Kernel.Ctx.nameText, [`Kernel.Feature.Propagation.Throws], prospective⟩,
+    ⟨`Kernel.Ctx.nameFits, [`Kernel.Feature.Work.Call], prospective⟩ ]
 
 /-- The completion pipeline's hooks, idle completion and the lifecycle notifications, which only `Kernel.Step` calls
 (guard 17). Each must have a caller there, so a renamed hook fails rather than leaving its rule empty. -/
@@ -620,8 +629,11 @@ def text (number : Nat) : Nat := textWith number
 end InstanceName
 def State.calledInstanceId (number : Nat) : Nat := number
 def Hooks.spelled (number : Nat) : Nat := InstanceName.textWith (InstanceName.text (State.calledInstanceId number))
+def Ctx.nameText (number : Nat) : Nat := number
+def Ctx.nameFits (number : Nat) : Bool := Ctx.nameText number == 0
 namespace Feature.Work
 def seededSpell (number : Nat) : Nat := InstanceName.textWith number
+def seededProspective (number : Nat) : Nat := Ctx.nameText number
 def seededEmit (state : State) : State := state.emit
 def seededDefer (state : State) : State := state.deferBegins
 def seededWrite (state : State) : State := { state with batchTokens := [] }
@@ -707,6 +719,7 @@ def expectedInFixture : List String := [
   "Kernel.Feature.Work.seededSlots: writes Kernel.Compensations.runMap, a summarized field, outside its owner",
   "calls pipeline hook Kernel.Hooks.outflow outside Step",
   "calls Kernel.InstanceName.textWith (a called instance's identifier is spelled only at commit",
+  "Kernel.Feature.Work.seededProspective: calls Kernel.Ctx.nameText (a pending activation's number is read only",
   "2 match sites on Kernel.Element, above its budget of 1",
   "Kernel.Spine.seededNode: builds a Kernel.Spine.node outside Kernel.Spine.push",
   "KD7 Kernel.Spine.seededPathFirst: reads [Kernel.Spine.path, Kernel.Spine.depth, Kernel.Spine.fingerprint]",

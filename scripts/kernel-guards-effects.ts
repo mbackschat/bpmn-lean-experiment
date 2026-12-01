@@ -29,6 +29,8 @@ type CallRule = Readonly<{ name: string; callers: readonly string[]; label: stri
 /** KD5: the modules that spell a called instance's identifier, as `spellers` in scripts/kernel-effects.lean, State included. */
 const spellers = ["state", "step/commit", "publish", "host", "run", "population", "hooks", "step/inputs", "feature/correlation"];
 const spelling = "a called instance's identifier is spelled only at commit, in publication and by readers of committed names";
+/** KD5: a body reads a pending activation's number only through `hooks`' prospective identifier, as `prospective` in scripts/kernel-effects.lean. */
+const prospective = "a pending activation's number is read only by the Call's identity bound and the receiver order";
 
 const callRules: readonly CallRule[] = [
   { name: "emit", callers: ["feature/flow"], label: "flow tokens are emitted only by Flow" },
@@ -43,6 +45,9 @@ const callRules: readonly CallRule[] = [
   // `reserve` and `beginOccurrence` count activations, so a State call is what keeps the rule from reading nothing.
   { name: "activate", callers: ["step", "state"], label: "activations are counted only by Step and State" },
   ...["instanceTextWith", "instanceText", "calledInstanceId"].map((name) => ({ name, callers: spellers, label: spelling })),
+  { name: "ctxProvisional", callers: ["hooks"], label: prospective },
+  { name: "ctxNameText", callers: ["hooks", "feature/propagation/throws"], label: prospective },
+  { name: "ctxNameFits", callers: ["feature/work/call"], label: prospective },
 ];
 
 /** The completion pipeline, idle completion and the lifecycle notifications: only `Step` calls these hooks. */
