@@ -43,6 +43,7 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   busyCount: by(kernel.compareScopeOccurrenceId),
   idled: by(kernel.compareUnitKey),
   "idled[]": by(kernel.compareScopeOccurrenceId),
+  idleSeed: by(kernel.compareScopeOccurrenceId),
   tokensIn: by(kernel.compareScopeOccurrenceId),
   "tokensIn[]": by(kernel.compareUnitKey),
   owners: by(kernel.compareOccurrenceId),
@@ -383,6 +384,7 @@ export function checkStep(before: State, after: State): Violation[] {
 const leanNames: Readonly<Record<string, string>> = {
   "Kernel.State.scopes": "Kernel.State.scopeMap",
   "Kernel.State.occurrences": "Kernel.State.occurrenceMap",
+  "Kernel.State.idleSeed": "Kernel.State.idled",
   "Kernel.FeatureSlots.parked": "Kernel.FeatureSlots.parkedMap",
   "Kernel.FeatureSlots.held": "Kernel.FeatureSlots.heldMap",
   "Kernel.FeatureSlots.multiInstances": "Kernel.FeatureSlots.multiInstanceMap",

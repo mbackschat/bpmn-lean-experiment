@@ -58,6 +58,17 @@ reporting it would insert into the per-issuer map several times a micro-step (K1
 def idleReport (reports : IdleReports) (issuer : UnitKey) (scopes : List ScopeOccurrenceId) : IdleReports :=
   idleInsert reports issuer (scopes.filter (· != ScopeOccurrenceId.ofSegments []))
 
+/-- Every scope occurrence `reports` holds under any unit, a list whose every reader collects it into a set
+(`Step.IdleRanked.seeded`, `Step.idleCandidates`), so the order of the units, which is no order of entry, is read
+nowhere (KD7). -/
+def idleReportedScopes (reports : IdleReports) : List ScopeOccurrenceId :=
+  reports.toList.flatMap fun (_, reported) => reported.keys
+
+/-- A committed state's idle reports (`Laws.State.IdleTracked`): `scopes` other than the root that `count` holds idle,
+under the seed unit, which no micro-step runs as, so a closure's reports never land there. -/
+def idleSeed (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId) : IdleReports :=
+  idleReport ∅ (.ofRoot .seed) (scopes.filter fun scope => count.getD scope 0 == 0)
+
 /-- The token index's shape (`State.tokensIn`): under each scope occurrence, the keys of the queued tokens that keep it
 busy. -/
 abbrev TokenIndex := TreeMap ScopeOccurrenceId (TreeMap UnitKey Unit compare) compare

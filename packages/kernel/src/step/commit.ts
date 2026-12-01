@@ -17,7 +17,7 @@ import {
   compareScopeSlot, type FreshIssue, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
   ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
-  stands, reachUnmark, tokenReach,
+  stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, orderedFind,
   compareActivationSlot, compareInstanceName, sameInstanceName,
 } from "../state.js";
@@ -473,20 +473,32 @@ export function boundIdentities(bound: number, state: State): Outcome {
 }
 
 /**
+ * Lean's `idleCandidates`: the scope occurrences a settled closure may leave idle, those `state` reports under any unit
+ * (the seed unit's in `idleSeed`) and those its queued tokens, which the commit drops (`dropped`), kept busy; the ones
+ * standing.
+ */
+function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): ScopeOccurrenceId[] {
+  return [...orderedEntries(state.idleSeed).map(([scope]) => scope), ...idleReportedScopes(state.idled), ...dropped]
+    .filter((scope) => orderedGet(state.scopes, scope, compareScopeOccurrenceId) !== undefined);
+}
+
+/**
  * Lean's `orderJournal`: commit a settled closure, its transitions as the journal and its batches' intents as the input's
  * intents, each in the order its units ran, every family keyed by a unit key emptied, and every identity it issued
  * compacted (`compact`) against the counters of `start`, the state the closure began from. Queued work an instance that ended mid-closure left behind is dropped with them: no input runs
  * on an ended instance. The activation counters of every called instance the closure left go (DC24), and the draft goes
- * with the transitions.
+ * with the transitions. The idle reports leave only the committed state's idle scope occurrences (`idleSeed`), which
+ * the next input's closure starts its idle index from.
  */
 export function orderJournal(schedule: BranchSchedule, start: State, state: State, log: RunLog): Outcome {
   const position = runPositions(log);
+  const dropped = allTokens(state).slice(0, orderedSize(state.queuedTokens));
+  const busyCount = busyUnmark(state.busyCount, dropped.map((token) => token.scope));
   return compactAt(schedule, start, position, {
     ...state, journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
-    transitions: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft,
-    busyCount: busyUnmark(state.busyCount, allTokens(state).slice(0, orderedSize(state.queuedTokens)).map((token) => token.scope)),
-    reachIn: reachUnmark(state.reachIn, allTokens(state).slice(0, orderedSize(state.queuedTokens)).flatMap(tokenReach)),
-    idled: null, tokensIn: null,
+    transitions: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft, busyCount,
+    reachIn: reachUnmark(state.reachIn, dropped.flatMap(tokenReach)),
+    idled: null, idleSeed: idleSeedOf(busyCount, idleCandidates(state, dropped.map((token) => token.scope))), tokensIn: null,
     activations: pruneLeft(state), leftInstances: null,
   });
 }

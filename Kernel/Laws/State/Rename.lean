@@ -214,7 +214,8 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     failure := s.failure.map (renameFailure r)
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
-    reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn } := by
+    reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn
+    idled := (renameState r p c s).idled } := by
   unfold renameState; rfl
 
 @[simp] theorem renameState_scopeOrdinals (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
@@ -241,7 +242,8 @@ theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continua
     intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
-    reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn } := by
+    reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn
+    idled := (renameState r p c s).idled } := by
   unfold renameState; rfl
 
 /-- The renaming recounts the busy index from the busy list of the state it renames into, and rebuilds the owner index
@@ -251,7 +253,8 @@ theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Cont
       { renamed with busyCount := busyMark ∅ renamed.busyScopes, owners := ownersOf renamed.scopeMap
                      attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
                      reachIn := reachMark ∅ renamed.reachEntries
-                     calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance)) } := by
+                     calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
+                     idled := idleSeed (busyMark ∅ renamed.busyScopes) (renamed.scopes.map (·.id)) } := by
   unfold renameState; exact ⟨_, rfl⟩
 
 /-- The renaming leaves the owner index indexing the renamed scope occurrences, whatever the state it renames. -/

@@ -445,13 +445,23 @@ theorem reported_spec (schedule : BranchSchedule) (idle : IdleRanked) (log : Run
     idle.places
   exact ⟨keeps, fun entry reported => adds entry (Std.ExtTreeMap.mem_keys.mpr reported)⟩
 
-/-- The index a closure starts from covers its state. -/
-theorem ofState_covers (schedule : BranchSchedule) (log : RunLog) (state : State) (keyed : ScopesKeyed state.scopeMap) :
-    IdleCovered schedule log state (IdleRanked.ofState schedule log state).places := by
+/-- A scope occurrence reported under a unit is among every one reported. -/
+theorem mem_idleReportedScopes {reports : IdleReports} {unit : UnitKey} {x : ScopeOccurrenceId}
+    (reported : x ∈ reports.getD unit ∅) : x ∈ idleReportedScopes reports := by
+  obtain ⟨bucket, found⟩ : ∃ bucket, reports[unit]? = some bucket := by
+    cases present : reports[unit]? with
+    | none => rw [Std.ExtTreeMap.getD_eq_getD_getElem?, present] at reported; simp at reported
+    | some bucket => exact ⟨bucket, rfl⟩
+  rw [Std.ExtTreeMap.getD_eq_getD_getElem?, found] at reported
+  exact List.mem_flatMap.mpr ⟨(unit, bucket), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found,
+    Std.ExtTreeMap.mem_keys.mpr reported⟩
+
+/-- The index a closure starts from covers its state when the state reports every idle scope occurrence. -/
+theorem seeded_covers (schedule : BranchSchedule) (log : RunLog) (state : State) (keyed : ScopesKeyed state.scopeMap)
+    (tracked : IdleTracked state) : IdleCovered schedule log state (IdleRanked.seeded schedule log state).places := by
   intro entry member root idle
-  simp only [IdleRanked.ofState]
-  rw [← List.foldl_map (g := IdleRanked.addPlace schedule log state) (f := ScopeOccurrence.id)]
-  exact (foldl_addPlace _ ∅).2 entry (List.mem_map_of_mem member) ((mem_scopeList_keyed keyed).mp member) root idle
+  obtain ⟨_, reported⟩ := tracked entry member root idle
+  exact (foldl_addPlace _ ∅).2 entry (mem_idleReportedScopes reported) ((mem_scopeList_keyed keyed).mp member) root idle
 
 /-- A place keeps its rank once the log records a unit other than its fresh position's, which the log recorded. -/
 theorem idlePlace_record {schedule : BranchSchedule} {log : RunLog} {unit : UnitKey} {entry : ScopeOccurrence}

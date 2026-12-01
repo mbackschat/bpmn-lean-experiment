@@ -302,6 +302,12 @@ def boundIdentities (bound : Nat) (state : State) : Outcome :=
     .error (.unsupported "instance-identity-bound") -- dynamic-only: a Call's activation number grows with its closure
   else .ok state
 
+/-- The scope occurrences a settled closure may leave idle: those `state` reports under any unit and those its queued
+tokens, which the commit drops, kept busy; the ones standing. -/
+@[expose] def idleCandidates (state : State) : List ScopeOccurrenceId :=
+  (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
+    state.scopeMap.contains
+
 /-- Commit a settled closure: its transitions as the journal and its batches' intents as the input's intents, each in the
 order its units ran, every family keyed by a unit key emptied, so no unit key outlives its closure (DC4), and every
 identity it issued compacted (`compact`, DC12) against the counters of `start`, the state the closure began from.
@@ -309,13 +315,16 @@ Queued work an instance that ended mid-closure left behind is dropped with them:
 (`Step.onRunning`). The activation counters of every called instance the closure left go (DC24): no scope occurrence
 stands in it, so nothing activates in it again, and its start facts are the journal's, which counters no longer bound
 (`Laws.State.starts`). The draft goes with the transitions, as every micro-step's `conclude` already empties it, so the
-committed state holds no start fact a counter must bound. -/
+committed state holds no start fact a counter must bound. The idle reports leave only the committed state's idle scope
+occurrences (`idleSeed`), which the next input's closure starts its idle index from (`Step.settleFrom`). -/
 def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except Failure (State × RunLog)) : Outcome := do
   let (state, log) ← outcome
   compact schedule start log
     { state with
         journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
-        transitions := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}, idled := ∅
+        transitions := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}
+        idled := idleSeed (busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)))
+          (idleCandidates state)
         busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
         reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
         activations := pruneLeft state, leftInstances := ∅ }

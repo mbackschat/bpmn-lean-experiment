@@ -16,7 +16,7 @@ import {
   parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach, compareInstanceName, runTriggersOf,
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
-import { calledNames, countMark, itemByElement, itemsOf, ownersOf } from "./busy.js";
+import { calledNames, countMark, idleSeedOf, itemByElement, itemsOf, ownersOf } from "./busy.js";
 
 /** An issue renaming that fixes every committed issue. */
 export type Rename = (issue: Issue) => Issue;
@@ -162,15 +162,18 @@ export function reachEntries(state: State): ReachEntry[] {
 }
 
 /**
- * The busy, reach and called-instance indexes of `state` counted afresh from `busyEntries`, `reachEntries` and the scope
- * occurrences' called instances, Lean's `busyMark ∅ busyScopes`, `reachMark ∅ reachEntries` and
- * `countMark ∅ (scopes.filterMap (·.calledInstance))`: what `renameState` writes, and what the host restores a decoded
- * state's indexes to, since the wire carries no derived index.
+ * The busy, reach, called-instance and idle indexes of `state` counted afresh from `busyEntries`, `reachEntries` and the
+ * scope occurrences, Lean's `busyMark ∅ busyScopes`, `reachMark ∅ reachEntries`,
+ * `countMark ∅ (scopes.filterMap (·.calledInstance))` and `idleSeed` of the scope occurrences under the recounted busy
+ * index: what `renameState` writes, and what the host restores a decoded state's indexes to, since the wire carries no
+ * derived index.
  */
 export function recountBusy(state: State): State {
+  const busyCount = busyMark(null, busyEntries(state));
+  const scopes = scopeList(state.scopes);
   return {
-    ...state, busyCount: busyMark(null, busyEntries(state)), reachIn: reachMark(null, reachEntries(state)),
-    calledIn: countMark(null, calledNames(scopeList(state.scopes)), compareInstanceName),
+    ...state, busyCount, reachIn: reachMark(null, reachEntries(state)),
+    calledIn: countMark(null, calledNames(scopes), compareInstanceName), idleSeed: idleSeedOf(busyCount, scopes.map((entry) => entry.id)),
   };
 }
 
@@ -199,7 +202,7 @@ export function restoreIndexes(state: State): State {
  * instances' names), occurrences (their activations, their continuations through `continuation`, which `step/commit.ts`
  * supplies, since only the step matches on `Continuation`), variable sets, open items, slots, journal, intents and
  * failure. The counters are keyed by committed keys already (`advanceCounters` inserts renamed ones), and the families
- * keyed by unit keys are empty (`orderJournal`).
+ * keyed by unit keys are empty (`orderJournal`) but the idle reports' seed unit, which it rescans (`recountBusy`).
  */
 export function renameState(
   rename: Rename, position: Rename, continuation: (continuation: Continuation) => Continuation, state: State,

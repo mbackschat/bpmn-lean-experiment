@@ -291,7 +291,8 @@ def runLogRule : RunLogRule :=
 /-- No iteration-order read of a unit-keyed map (KD7): an operation of `map` applied at the key type `key` that is not
 in `orderFree` reads the map's iteration order, which is its key order and no order of entry, so only `owners` may
 apply one, each ordering by an explicit key or reading the result as a multiset: the token index's readers
-(`State.tokensOf`, `tokensTakeOne`) read one scope occurrence's keys as a set. -/
+(`State.tokensOf`, `tokensTakeOne`) read one scope occurrence's keys as a set, and every reader of the idle reports'
+scope occurrences (`idleReportedScopes`) collects them into a set. -/
 structure KeyedMapRule where
   map : Name
   key : Name
@@ -303,7 +304,7 @@ def keyedMapRule : KeyedMapRule :=
     ["insert", "insertIfNew", "erase", "get?", "getD", "get!", "get", "getKey?", "contains", "size", "isEmpty", "filter",
       "any", "all", "alter", "modify", "empty", "emptyc"],
     [`Kernel.Step.earliest, `Kernel.Step.latest, `Kernel.Step.firstBreadth, `Kernel.Step.byRun, `Kernel.State.allTokens,
-      `Kernel.Step.TokenQueue.ofQueued, `Kernel.State.tokensOf, `Kernel.tokensTakeOne]⟩
+      `Kernel.Step.TokenQueue.ofQueued, `Kernel.State.tokensOf, `Kernel.tokensTakeOne, `Kernel.idleReportedScopes]⟩
 
 /-- The operations of `rule.map` that `root` applies at `rule.key` and that read the map's iteration order. -/
 partial def keyedOrderReads (rule : KeyedMapRule) (root : Expr) : NameSet := Id.run do

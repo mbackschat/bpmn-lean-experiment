@@ -73,10 +73,10 @@ export {
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
 };
 import {
-  type AttachedIndex, busyMark, busyUnmark, type CalledIndex, calledNames, countUnmark, type ElementIndex, idleReport, itemIndexesMoved, type LeftInstances,
+  type AttachedIndex, busyMark, busyUnmark, type CalledIndex, calledNames, countUnmark, type ElementIndex, idleReport, idleReportedScopes, idleSeedOf, itemIndexesMoved, type LeftInstances,
   leftRecord, occurrenceBusy, openItemBusy, ownedIn, type OwnerIndex, openItemReach, ownersDrop, ownersPut, scopeReach, type TokenIndex, tokensAdd, tokensReplaced, tokensTake,
 } from "./state/busy.js";
-export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, openItemReach, scopeReach, type TokenIndex, tokensReplaced, tokensTake };
+export { busyMark, busyUnmark, idleReport, idleReportedScopes, idleSeedOf, occurrenceBusy, openItemBusy, openItemReach, scopeReach, type TokenIndex, tokensReplaced, tokensTake };
 import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./state/reach.js";
 export { reachKey, reachKeyParts, reachKeys, ReachKeyTag, type ReachEntry, type ReachIndex, type ReachKey, reachMark, reachUnmark } from "./state/reach.js";
 export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.js";
@@ -368,13 +368,13 @@ export interface State {
   readonly transitions: OrderedMap<UnitKey, Transition>;
   readonly draft: Draft;
   /**
-   * Lean's busy index (DC21, DC29): how many entries keep each scope occurrence busy, the multiplicity of each in
-   * `busyEntries`, with no entry for a count of zero. Written with the entries it counts, only by the State layer and
-   * `step`; `renameState` recounts it, and the host, which never carries it, recounts it on decode (`recountBusy`).
+   * Lean's busy index (DC21, DC29): each scope occurrence's multiplicity in `busyEntries`, no entry for zero. Written with
+   * the entries it counts, only by the State layer and `step`; `renameState` and the host's decode recount it (`recountBusy`).
    */
   readonly busyCount: OrderedMap<ScopeOccurrenceId, number>;
-  /** Lean's `State.idled` (`idleReport`): what the idle index in `step/idle.ts` adds after a micro-step; emptied at commit. */
+  /** Lean's `State.idled` (`idleReport`): what `step/idle.ts` indexes; at commit only the seed unit's, in `idleSeed` (`idleSeedOf`). */
   readonly idled: OrderedMap<UnitKey, OrderedMap<ScopeOccurrenceId, true>>;
+  readonly idleSeed: OrderedMap<ScopeOccurrenceId, true>;
   /** Lean's `State.tokensIn`: the keys of the queued tokens under the scope occurrence each keeps busy; empty at commit. */
   readonly tokensIn: TokenIndex;
   /** Lean's owner index `State.owners` (DC21), written by the State layer, rebuilt by `renameState` and on decode. */
@@ -463,7 +463,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null,
     draft: emptyDraft,
     busyCount: null,
-    idled: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, calledIn: null, leftInstances: null,
+    idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, calledIn: null, leftInstances: null,
   };
 }
 

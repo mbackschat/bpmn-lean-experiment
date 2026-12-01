@@ -6,9 +6,9 @@ public import Kernel.Step.Commit
 
 The idle index (`IdleRanked`, DC21, DC29): the place of every idle scope occurrence other than the root, in the order
 `Step.idleScope?` picks one in, which `Step.settleIndexed` threads beside the run log and never `State` holds, since the
-order it keeps reads the run log (DC4). Each micro-step adds the places of the scope occurrences the State layer reported
-under its unit (`State.idled`), so no read passes over the scope occurrences; a read skips and drops a place whose scope
-occurrence is gone, busy or moved. Its coherence is a settle invariant (`Laws.Step.IdleIndexed`). None matches a
+order it keeps reads the run log (DC4). A closure starts from the places of the scope occurrences its state reports
+(`IdleRanked.seeded`), and each micro-step adds those the State layer reported under its unit (`State.idled`), so no
+read passes over the scope occurrences; a read skips and drops a place whose scope occurrence is gone, busy or moved. Its coherence is a settle invariant (`Laws.Step.IdleIndexed`). None matches a
 guarded type.
 -/
 
@@ -67,16 +67,18 @@ def IdleRanked.addPlace (schedule : BranchSchedule) (log : RunLog) (state : Stat
   | some entry => if entry.id != State.root && state.idle entry.id then places.insert (idlePlace schedule log entry) () else places
   | none => places
 
-/-- The index of the idle scope occurrences `state` holds, under `log`: one pass, at a closure's start. -/
-def IdleRanked.ofState (schedule : BranchSchedule) (log : RunLog) (state : State) : IdleRanked :=
-  ⟨state.scopes.foldl (fun places entry => IdleRanked.addPlace schedule log state places entry.id) ∅⟩
-
 /-- The index once the unit `unit` ran and `log` recorded it: the places of the scope occurrences reported under `unit`
 that `after` holds idle. Every writer of the micro-step reports under it, the token it took included
 (`State.takeToken`). -/
 def IdleRanked.reported (schedule : BranchSchedule) (idle : IdleRanked) (log : RunLog) (unit : UnitKey) (after : State) :
     IdleRanked :=
   ⟨(after.idled.getD unit ∅).foldl (fun places scope _ => IdleRanked.addPlace schedule log after places scope) idle.places⟩
+
+/-- The index a closure starts from, under `log`: the places of the scope occurrences `state` reports under any unit
+that it holds idle, which are the committed state's idle ones (the seed unit's reports, `Step.orderJournal`) and those
+the input's first unit reported, so no pass over the scope occurrences (`Laws.Step.seeded_covers`). -/
+def IdleRanked.seeded (schedule : BranchSchedule) (log : RunLog) (state : State) : IdleRanked :=
+  ⟨(idleReportedScopes state.idled).foldl (IdleRanked.addPlace schedule log state) ∅⟩
 
 /-- The least place of `places` whose scope occurrence `state` holds idle, other than the root and at that place, that
 `accept` takes; the places before it of scope occurrences gone, busy or moved dropped, those `accept` refuses kept

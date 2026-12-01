@@ -226,7 +226,8 @@ structure State where
   /-- The idle reports (DC21, DC29): every scope occurrence a writer unmarked in `busyCount` or entered, under the
   issuer (`issuing`), so `Step.settleIndexed`'s idle index (`Step.IdleRanked`) reads the scope
   occurrences that may have turned idle without a pass over the scope occurrences. Written beside `busyCount`, only by
-  the State layer; emptied at commit. -/
+  the State layer; a commit leaves only the seed unit's, its idle scope occurrences other than the root
+  (`Step.orderJournal`, `Laws.State.IdleTracked`), which `State.renameState` rescans. -/
   idled : IdleReports := ∅
 
   /-- The token index (DC21, DC29): under each scope occurrence, the keys of the queued tokens that keep it busy

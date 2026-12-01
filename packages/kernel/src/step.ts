@@ -53,7 +53,7 @@ import { deferred, effectContinuation, timerJob } from "./step/jobs.js";
 import { advanceClock, admitChoicesThen, command, deliverEffectResult } from "./step/inputs.js";
 import { perform, requireScope, queuedNames, type SignalRun } from "./step/stale.js";
 import { reoffer } from "./step/offer.js";
-import { type IdleRanked, idleRankedPick, idleRankedOf, idleRankedReported } from "./step/idle.js";
+import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh } from "./step/finish.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
@@ -454,7 +454,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   let state = start;
   let log = runRecord(emptyRunLog, unit);
   let queue = tokenQueueOf(log, state.queuedTokens);
-  let idleIndex = idleRankedOf(ctx.program.options.branchSchedule, log, state);
+  let idleIndex = idleRankedSeeded(ctx.program.options.branchSchedule, log, state);
   let work = closureWorkBound;
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: a closure's length depends on the run

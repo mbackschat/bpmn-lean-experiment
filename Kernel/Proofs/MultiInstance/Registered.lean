@@ -843,9 +843,9 @@ theorem composed_stepKeeps {program : Program} {input : Input} {before after : S
     (fun _ => runs.unbegun) (fun _ => runs.queued.occurs)
     (composed_runBelow (composed_reset ⟨formed, ⟨runs.framed, fun _ => runs.numbered⟩, runs.continued⟩ committed)
       committed.issued) ran
-  obtain ⟨related, unbatched, made⟩ := more
+  obtain ⟨related, unbatched, tracked, made⟩ := more
   exact ⟨composed_runOrder kept related.2.1 unbatched (related.2.2) made,
-    Laws.Step.orderJournal_committed made related.2.2⟩
+    Laws.Step.orderJournal_committed made related.2.2 related.1.distinct.scopesKeyed tracked⟩
 
 /-- A committed start makes a `Composed` state under the registered hooks. -/
 theorem composed_start {program : Program} {input : Input} {after : State}
@@ -859,9 +859,9 @@ theorem composed_start {program : Program} {input : Input} {after : State}
     Proofs.State.initial_between (fun program instanceId variables businessKey =>
       composed_queueBatch _ _ (Laws.Step.groupsRoots_none _) (composed_initial program instanceId variables businessKey))
     ran
-  obtain ⟨related, unbatched, made⟩ := more
+  obtain ⟨related, unbatched, tracked, made⟩ := more
   exact ⟨composed_runOrder kept related.2.1 unbatched (related.2.2) made,
-    Laws.Step.orderJournal_committed made related.2.2⟩
+    Laws.Step.orderJournal_committed made related.2.2 related.1.distinct.scopesKeyed tracked⟩
 
 /-- The registered hooks keep the numbering: the numbering lane's supply. -/
 theorem registered_numberingKept : NumberingKept Registry.hooks :=

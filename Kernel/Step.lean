@@ -449,11 +449,12 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
               else .ok (state, log)
 
 /-- `settle` as the kernel runs it: `settleIndexed` from the token schedule index of the queued tokens `state` holds
-(DC21), which equals `settle` from a state whose queued tokens the closure's first unit queued
+and the idle index of the scope occurrences it reports (DC21), which equals `settle` from a state whose queued tokens
+the closure's first unit queued and whose idle scope occurrences the commit or that unit reported
 (`Laws.Step.settleFrom_settle`). -/
 def settleFrom (hooks : Hooks) (ctx : Ctx) (fuel work : Nat) (log : RunLog) (state : State) : Except Failure (State × RunLog) :=
   settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens)
-    (IdleRanked.ofState ctx.program.options.branchSchedule log state) state
+    (IdleRanked.seeded ctx.program.options.branchSchedule log state) state
 
 /-- Run an input's transition on a running instance, then settle. The input starts from an empty per-input record
 (journal, intents, draft and write log), and the records it completes take the compensation counter as it stands as

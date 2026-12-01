@@ -188,7 +188,7 @@ theorem nextIndexed_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {queue : Token
 theorem settleFrom_eq {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog} {state : State} :
     settleFrom hooks ctx fuel work log state =
       settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens)
-        (IdleRanked.ofState ctx.program.options.branchSchedule log state) state := by
+        (IdleRanked.seeded ctx.program.options.branchSchedule log state) state := by
   unfold settleFrom; rfl
 
 /-- Two binds of one outcome agree when their continuations agree on its value. -/

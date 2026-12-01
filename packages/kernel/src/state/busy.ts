@@ -57,6 +57,23 @@ export function idleReport(
   return set === undefined ? reports : orderedInsert(reports, issuer, set, compareUnitKey);
 }
 
+/**
+ * Lean's `idleReportedScopes`: every scope occurrence `reports` holds under any unit, a list whose every reader collects
+ * it into a set, so the order of the units, which is no order of entry, is read nowhere (KD7).
+ */
+export function idleReportedScopes(reports: OrderedMap<UnitKey, OrderedMap<ScopeOccurrenceId, true>>): ScopeOccurrenceId[] {
+  return orderedEntries(reports).flatMap(([, reported]) => orderedEntries(reported).map(([scope]) => scope));
+}
+
+/**
+ * Lean's `idleSeed`, the seed unit's set (`State.idleSeed`): a committed state's idle scope occurrences, `scopes` other
+ * than the root that `count` holds idle.
+ */
+export function idleSeedOf(count: OrderedMap<ScopeOccurrenceId, number>, scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, true> {
+  return scopes.reduce<OrderedMap<ScopeOccurrenceId, true>>((seed, scope) => scope === rootScope || orderedGet(count, scope, compareScopeOccurrenceId) !== undefined
+    ? seed : orderedInsert(seed, scope, true, compareScopeOccurrenceId), null);
+}
+
 /** Lean's `TokenIndex` (`State.tokensIn`): under each scope occurrence, the keys of the queued tokens that keep it busy. */
 export type TokenIndex = OrderedMap<ScopeOccurrenceId, OrderedMap<UnitKey, true>>;
 

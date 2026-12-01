@@ -110,14 +110,16 @@ section Walk
 variable {hooks : Hooks} {inv : Program → State → Prop} {base : Program → State → Prop}
 
 /-- What a micro-step of the unit `unit` leaves queued and journalled: the tokens the state queued, less those it took
-or removed, and the `count` tokens of its batch under `unit`'s keys; `unit`'s transition beside the state's. -/
+or removed, and the `count` tokens of its batch under `unit`'s keys; `unit`'s transition beside the state's; every
+scope occurrence other than the root it holds idle idle before or reported under `unit`, and every report kept. -/
 def QueuedBy (unit : UnitKey) (state after : State) : Prop :=
   ∃ count, ((∀ i < count, after.queuedTokens.contains (unit.tokenUnit i) = true) ∧
       ∀ key ∈ after.queuedTokens, key ∈ state.queuedTokens ∨ ∃ i < count, key = unit.tokenUnit i) ∧
     ((∀ key ∈ state.transitions, key ∈ after.transitions) ∧ unit ∈ after.transitions ∧
       ∀ key ∈ after.transitions, key ∈ state.transitions ∨ key = unit) ∧
-    ∀ entry ∈ after.scopes, entry.id ≠ State.root → after.idle entry.id = true →
-      (entry ∈ state.scopes ∧ state.idle entry.id = true) ∨ entry.id ∈ after.idled.getD unit ∅
+    (∀ entry ∈ after.scopes, entry.id ≠ State.root → after.idle entry.id = true →
+      (entry ∈ state.scopes ∧ state.idle entry.id = true) ∨ entry.id ∈ after.idled.getD unit ∅) ∧
+    ∀ u x, x ∈ state.idled.getD u ∅ → x ∈ after.idled.getD u ∅
 
 /-- A conclusion from a state the hooks framed since the body began at `state` leaves what `QueuedBy` says: the
 journal and the hooks it runs keep what the body reported (`Laws.State.IdleReported`), and the reset of the issuer
@@ -147,7 +149,7 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
     rw [queuedTransitions, writtenTransitions, transitions]
   have idleQueued := framing.queueIdle _ _ unit grouped ((idleMid.kept rfl rfl (.same rfl rfl)).trans idleWritten)
   refine ⟨written.batchTokens.length, ⟨fun i below => ?_, fun key inside => ?_⟩, ⟨fun key inside => ?_, ?_,
-    fun key inside => ?_⟩, fun entry member root idle => ?_⟩
+    fun key inside => ?_⟩, fun entry member root idle => ?_, idleQueued.2.1⟩
   · show (written.queueBatch unit grouped).queuedTokens.contains _ = true
     rw [queued, ← Std.ExtTreeMap.mem_iff_contains, mem_foldl_insert]
     exact .inr ⟨(written.batchTokens[i], i), List.mem_zipIdx_iff_getElem?.mpr (List.getElem?_eq_getElem below), rfl⟩
@@ -205,6 +207,31 @@ theorem microStep_queued (contract : HookContract hooks inv) (phases : ClosurePh
       byBody _ (framing.contract _) (framing.body _) framed next ran⟩) ran
   exact conclude_queued framing framedMid unrun concluded
 
+/-- A micro-step keeps every idle scope occurrence reported. -/
+theorem QueuedBy.tracked {unit : UnitKey} {state after : State} (queued : QueuedBy unit state after)
+    (tracked : Laws.State.IdleTracked state) : Laws.State.IdleTracked after := by
+  obtain ⟨_, -, -, idleness⟩ := queued
+  obtain ⟨reports, kept⟩ := idleness
+  intro entry member root idle
+  rcases reports entry member root idle with ⟨old, idleOld⟩ | reported
+  · obtain ⟨u, inside⟩ := tracked entry old root idleOld
+    exact ⟨u, kept u _ inside⟩
+  · exact ⟨unit, reported⟩
+
+/-- The closure keeps every idle scope occurrence reported. -/
+theorem settle_tracked (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
+    ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), inv ctx.program state →
+      Between state → Laws.State.IdleTracked state → settle hooks ctx fuel work log state = .ok after →
+        Laws.State.IdleTracked after.1 :=
+  fun fuel work log state after holds between tracked ran =>
+    (settle_induction (fun s => (inv ctx.program s ∧ Between s) ∧ Laws.State.IdleTracked s)
+      (fun _ _ _ _ related step =>
+        ⟨closureStep_carries contract phases facts pipeline framing based related.1.1 related.1.2 step,
+          (closureStep_queued contract phases facts pipeline framing based related.1.1 related.1.2 step).tracked related.2⟩)
+      fuel work log state after ⟨⟨holds, between⟩, tracked⟩ ran).2
+
 /-- A closure micro-step keeps the index covering the queue once the index adds the places of the tokens it queued. -/
 theorem closureStep_indexed (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
@@ -255,7 +282,8 @@ theorem closureStep_idleIndexed (contract : HookContract hooks inv) (phases : Cl
     (step : ClosureStep hooks ctx log unit state after) :
     IdleIndexed ctx.program.options.branchSchedule (log.record unit)
       (idle.reported ctx.program.options.branchSchedule (log.record unit) unit after) after := by
-  obtain ⟨_, -, ⟨-, -, origin⟩, reports⟩ := closureStep_queued contract phases facts pipeline framing based holds between step
+  obtain ⟨_, -, ⟨-, -, origin⟩, idleness⟩ := closureStep_queued contract phases facts pipeline framing based holds between step
+  have reports := idleness.1
   have unlogged : unit ∉ log.positions := fun logged => by
     have := Std.ExtTreeMap.mem_iff_contains.mp (indexed.ran unit logged)
     rw [(closureStep_fresh step).1] at this
@@ -334,10 +362,13 @@ theorem indexed_first {unit : UnitKey} {start moved : State} (unqueued : start.q
     · exact journalled
     · simp at none
 
-/-- The idle index built from the state a closure's first unit `unit` left, from a state that ran no unit, covers it. -/
+/-- The idle index built from the reports of the state a closure's first unit `unit` left, from a state that ran no
+unit and reported every idle scope occurrence, covers it. -/
 theorem idleIndexed_first {schedule : BranchSchedule} {unit : UnitKey} {start moved : State}
-    (untransitioned : start.transitions = ∅) (queued : QueuedBy unit start moved) (keyed : Laws.State.ScopesKeyed moved.scopeMap) :
-    IdleIndexed schedule (RunLog.record {} unit) (IdleRanked.ofState schedule (RunLog.record {} unit) moved) moved := by
+    (untransitioned : start.transitions = ∅) (queued : QueuedBy unit start moved) (keyed : Laws.State.ScopesKeyed moved.scopeMap)
+    (tracked : Laws.State.IdleTracked start) :
+    IdleIndexed schedule (RunLog.record {} unit) (IdleRanked.seeded schedule (RunLog.record {} unit) moved) moved := by
+  have movedTracked := queued.tracked tracked
   obtain ⟨_, -, ⟨-, -, origin⟩, -⟩ := queued
   have only : ∀ key ∈ (RunLog.record {} unit).positions, key = unit := fun key inside => by
     rcases mem_record.mp inside with same | none
@@ -346,7 +377,7 @@ theorem idleIndexed_first {schedule : BranchSchedule} {unit : UnitKey} {start mo
   have position : (RunLog.record {} unit).runPosition unit = 0 := by
     rw [runPosition_record {} unit unit (.inl rfl)]
     simp
-  refine ⟨ofState_covers schedule _ moved keyed, fun key contains => ?_, fun key inside => ?_,
+  refine ⟨seeded_covers schedule _ moved keyed movedTracked, fun key contains => ?_, fun key inside => ?_,
     fun u inU v inV _ => (only u inU).trans (only v inV).symm⟩
   · rcases origin key (Std.ExtTreeMap.mem_iff_contains.mpr contains) with old | rfl
     · rw [untransitioned] at old; simp at old
@@ -355,15 +386,15 @@ theorem idleIndexed_first {schedule : BranchSchedule} {unit : UnitKey} {start mo
     rw [position, size_record (by simp)]
     simp
 
-/-- What `Step.settleFrom` commits after a closure's first micro-step, from a state that queued no token and ran no
-unit, is what `Step.settle` commits: the indexes it builds cover the queue and the idle scope occurrences
+/-- What `Step.settleFrom` commits after a closure's first micro-step, from a state that queued no token, ran no
+unit and reported every idle scope occurrence, is what `Step.settle` commits: the indexes it builds cover the queue and the idle scope occurrences
 (`indexed_first`, `idleIndexed_first`), and `settleIndexed_eq`. -/
 theorem settleFrom_settle (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
     (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
     {fuel work : Nat} (holds : inv ctx.program start) (between : Between start)
-    (unqueued : start.queuedTokens = ∅ ∧ start.transitions = ∅)
+    (unqueued : start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start)
     (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
       keep ctx.program { start with issuing := unit, issueNext := 0 } →
       ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
@@ -374,14 +405,30 @@ theorem settleFrom_settle (contract : HookContract hooks inv) (phases : ClosureP
   have queued := microStep_queued contract phases pipeline framing based holds between byBody stepped
   exact settleIndexed_eq contract phases facts pipeline framing based _ _ _ _ _ _ movedHolds.1 movedHolds.2
     (indexed_first unqueued.1 queued)
-    (idleIndexed_first unqueued.2 queued (framing.formed _ _ (based _ _ movedHolds.1)).distinct.scopesKeyed)
+    (idleIndexed_first unqueued.2.1 queued (framing.formed _ _ (based _ _ movedHolds.1)).distinct.scopesKeyed unqueued.2.2)
 
-/-- `Step.settleFrom` settles as `Step.settle` after an input's transition, from a state that keeps `inv` and queues no
-token: what a walk generic in its hooks takes as a premise where it reads the closure through `Step.settle`. -/
+/-- A closure's first micro-step and the closure after it keep every idle scope occurrence reported. -/
+theorem first_tracked (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+    {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
+    {fuel work : Nat} {log : RunLog} {settled : State × RunLog} (holds : inv ctx.program start) (between : Between start)
+    (tracked : Laws.State.IdleTracked start)
+    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+      keep ctx.program { start with issuing := unit, issueNext := 0 } →
+      ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
+    (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)
+    (settling : settle hooks ctx fuel work log moved = .ok settled) : Laws.State.IdleTracked settled.1 :=
+  have movedHolds := microStep_carries contract phases pipeline framing based holds between byBody stepped
+  settle_tracked contract phases facts pipeline framing based _ _ _ _ _ movedHolds.1 movedHolds.2
+    ((microStep_queued contract phases pipeline framing based holds between byBody stepped).tracked tracked) settling
+
+/-- `Step.settleFrom` settles as `Step.settle` after an input's transition, from a state that keeps `inv`, queues no
+token and reports every idle scope occurrence: what a walk generic in its hooks takes as a premise where it reads the closure through `Step.settle`. -/
 abbrev SettlesFrom (hooks : Hooks) (inv : Program → State → Prop) : Prop :=
   ∀ (ctx : Ctx) (unit : UnitKey) (cause : Cause) (transition : State → Outcome) (start moved : State) (fuel work : Nat),
     RunsTransition hooks ctx transition → inv ctx.program start → Between start →
-    start.queuedTokens = ∅ ∧ start.transitions = ∅ →
+    start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start →
     microStep hooks ctx unit cause none State.root transition start = .ok moved →
     settleFrom hooks ctx fuel work (RunLog.record {} unit) moved = settle hooks ctx fuel work (RunLog.record {} unit) moved
 
@@ -392,19 +439,26 @@ theorem settlesFrom_of (contract : HookContract hooks inv) (phases : ClosurePhas
     settleFrom_settle contract phases facts pipeline framing based holds between unqueued
       (fun _ keeps keepPhases kept _ transitioned => transition_keeps keeps keepPhases runs kept transitioned) stepped
 
-/-- An input's start on a committed state queues no token and has run no unit. -/
+/-- An input's start on a committed state queues no token, has run no unit and reports every idle scope occurrence. -/
 theorem reset_unqueued {before start : State} {at? : Option Nat} (committed : Laws.State.Committed before)
     (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } = .ok start) :
-    start.queuedTokens = ∅ ∧ start.transitions = ∅ := by
-  rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact ⟨committed.unqueued, rfl⟩
+    start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start := by
+  rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact ⟨committed.unqueued, rfl, committed.tracked⟩
 
-/-- A fresh instance queues no token and has run no unit before its start micro-step. -/
+/-- A fresh instance queues no token, has run no unit and holds no scope occurrence but the root before its start
+micro-step. -/
 theorem initial_unqueued {payload : StartInput} {initial : State}
     (clocked : advanceClock payload.atMs
       (((State.initial payload.instanceId payload.variables payload.businessKey).signal (.armScope State.root)).queueBatch
-        (.ofRoot .seed)) = .ok initial) : initial.queuedTokens = ∅ ∧ initial.transitions = ∅ := by
+        (.ofRoot .seed)) = .ok initial) :
+    initial.queuedTokens = ∅ ∧ initial.transitions = ∅ ∧ Laws.State.IdleTracked initial := by
   rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;>
-    simp [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq, Laws.State.initial_eq]
+    refine ⟨by simp [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq, Laws.State.initial_eq],
+      by simp [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq, Laws.State.initial_eq],
+      fun entry member root _ => ?_⟩ <;>
+    simp only [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq, Laws.State.initial_eq, Laws.State.scopes_eq,
+      Laws.State.mem_scopeList_single] at member <;>
+    exact absurd (by rw [member]) root
 
 /-- `Step.step` on a running instance settles in a state that keeps `inv` of the program it runs, whose journal and
 intents ordered by the run log (`Step.orderJournal`) are the committed state's, for hooks that keep their contract,

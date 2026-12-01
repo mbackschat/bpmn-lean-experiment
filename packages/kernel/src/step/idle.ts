@@ -1,16 +1,16 @@
 /**
  * The closure's idle index, transcribed from `Kernel/Step/Idle.lean` (DC21, DC29): the place of every idle scope
  * occurrence other than the root, in the order Lean's `idleScope?` picks one in, which `settle` in `step.ts` threads beside the
- * run log and never `State` holds, since the order it keeps reads the run log (DC4). Each micro-step adds the places of
- * the scope occurrences the State layer reported under its unit (`State.idled`), so no read passes over the scope
- * occurrences; a read skips and drops a place whose scope occurrence is gone, busy or moved.
+ * run log and never `State` holds, since the order it keeps reads the run log (DC4). A closure starts from the places of
+ * the scope occurrences its state reports (`idleRankedSeeded`), and each micro-step adds those the State layer reported
+ * under its unit (`State.idled`), so no read passes over the scope occurrences; a read skips and drops a place whose
+ * scope occurrence is gone, busy or moved.
  */
 import { type BranchSchedule } from "../il/types.js";
 import {
   breadthUnitKey, compareScopeOccurrenceId, freshIssue, idle, orderedEntries, orderedErase, orderedGet, orderedInsert,
   orderedMinKey, type OrderedMap, positionUnit, root, type ScopeOccurrence, type ScopeOccurrenceId, seedUnit, type State, type UnitKey,
-  compareUnitKey,
-  scopeList,
+  compareUnitKey, idleReportedScopes,
 } from "../state.js";
 import { type RunLog } from "./order.js";
 import { issueRank } from "./commit.js";
@@ -49,9 +49,14 @@ function idleAddPlace(schedule: BranchSchedule, log: RunLog, state: State, place
   return entry !== null && entry.id !== root && idle(state, entry.id) ? orderedInsert(places, idlePlace(schedule, log, state, entry), true, compareIdlePlace) : places;
 }
 
-/** Lean's `IdleRanked.ofState`: the index of the idle scope occurrences `state` holds, under `log`, at a closure's start. */
-export function idleRankedOf(schedule: BranchSchedule, log: RunLog, state: State): IdleRanked {
-  return { places: scopeList(state.scopes).reduce<OrderedMap<IdlePlace, true>>((places, entry) => idleAddPlace(schedule, log, state, places, entry.id), null) };
+/**
+ * Lean's `IdleRanked.seeded`: the index a closure starts from, under `log`, with the places of the scope occurrences
+ * `state` reports under any unit that it holds idle: the committed state's idle ones (`idleSeed`, the seed unit's) and those
+ * the input's first unit reported.
+ */
+export function idleRankedSeeded(schedule: BranchSchedule, log: RunLog, state: State): IdleRanked {
+  const reported = [...orderedEntries(state.idleSeed).map(([scope]) => scope), ...idleReportedScopes(state.idled)];
+  return { places: reported.reduce<OrderedMap<IdlePlace, true>>((places, scope) => idleAddPlace(schedule, log, state, places, scope), null) };
 }
 
 /**
