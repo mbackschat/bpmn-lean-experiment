@@ -5,7 +5,7 @@ public import Kernel.Laws.State.ReachKept
 /-! # Laws of the parking order index (DC14, DC21)
 
 `FeatureSlots.parkedIndex` holds exactly the rank-0 places of the parked arrivals (`ParkedIndexed`, a `WellFormed`
-clause): every writer keeps it (`park_indexed`, `unpark_indexed`, `clear_indexed`, `parkedIndexOf_covers` for the
+clause): every writer keeps it (`park_indexed`, `unpark_indexed`, `clear_indexed`, `renameParkedIndex_covers` for the
 commit's renaming), the host's decode rebuilds it (`parkedIndexOf_restores`), and its bucket reads are the
 filter-and-`leastBy` reads they replace: `leastParked_eq` under `orderInvariant`, `committedParked_or` for the committed
 part under any unit order.

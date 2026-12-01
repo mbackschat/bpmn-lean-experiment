@@ -135,7 +135,7 @@ export function parkedIndexClear(index: ParkedIndex, scope: ScopeOccurrenceId): 
 
 /**
  * Lean's `parkedIndexOf`: the index built from a parked map, every arrival at rank 0, a fresh issue's unit read by
- * `unitOf`: what a commit's renaming and the host's decode rebuild.
+ * `unitOf`: what the host's decode rebuilds.
  */
 export function parkedIndexOf(parked: readonly Readonly<{ occurrence: OccurrenceId; flow: FlowId }>[], unitOf: (issue: FreshIssue) => UnitKey): ParkedIndex {
   return parked.reduce<ParkedIndex>((index, waiting) =>

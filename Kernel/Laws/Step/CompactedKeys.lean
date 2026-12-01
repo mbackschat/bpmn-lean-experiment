@@ -402,6 +402,31 @@ theorem compact_reservations (ran : compact schedule start log s = .ok t) (none 
     rw [← compact_starts ran]; exact List.mem_map_of_mem (f := StartedFact.occurrence) started
   rw [none] at recorded; cases recorded
 
+/-- The commit's renaming moves no parked arrival but a touched one (`State.touchedArrivals`): a committed
+key's scope occurrence is committed throughout, so the renaming keeps it (`renameScope_committed`), and a fresh key is
+touched, its issue tabled under its own scope occurrence and element (`OrdinalIssued`, `mem_touchedArrivals`). -/
+theorem parked_kept (settled : SlotsSettled s) (o : OccurrenceId) (f : FlowId) (found : s.slots.parkedMap[o]? = some f)
+    (untouched : o ∉ touchedArrivals s.slots.parkedMap s.issued) : renameId (commitRenaming schedule start log s) o = o := by
+  obtain ⟨⟨H, history, held⟩, owner, -, tabled⟩ := (settled.parked { occurrence := o, flow := f } (mem_parkedList.mpr found)).1
+  cases ho : o.ordinal with
+  | committed n =>
+    have scope := (renameScope_committed (schedule := schedule) (start := start) (log := log) history held (owner n ho)).1
+    rw [renameId_eq]
+    obtain ⟨sc, el, ord⟩ := o
+    simp only at ho scope ⊢
+    rw [scope, ho, commitRenaming_committed]
+  | fresh unit index => exact absurd (mem_touchedArrivals found ho (tabled unit index ho)) untouched
+
+/-- The commit's renaming keeps the parked arrivals' keys apart: each was issued, and its scope occurrence stands
+(`Owned.parkedScopes`), so `renameId_apart` applies. -/
+theorem parked_apart (counted : CountersFrom start s) (owned : Owned s) (rooted : Rooted s) (settled : SlotsSettled s)
+    (a b : OccurrenceId) (fa fb : FlowId) (af : s.slots.parkedMap[a]? = some fa) (bf : s.slots.parkedMap[b]? = some fb)
+    (same : renameId (commitRenaming schedule start log s) a = renameId (commitRenaming schedule start log s) b) : a = b := by
+  obtain ⟨⟨H, history, held⟩, ai⟩ := (settled.parked { occurrence := a, flow := fa } (mem_parkedList.mpr af)).1
+  obtain ⟨-, bi⟩ := (settled.parked { occurrence := b, flow := fb } (mem_parkedList.mpr bf)).1
+  exact renameId_apart history counted (rooted_parents rooted) held ai bi
+    (owned.parkedScopes { occurrence := b, flow := fb } (mem_parkedList.mpr bf)) same
+
 end Keys
 
 /-! ## `WellFormed` across the commit -/
@@ -577,7 +602,8 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     reach := compact_reachCounted ran (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl)
     called := compact_called ran formed.called
     triggers := compact_triggers ran formed.triggers
-    parkedTargets := compact_parkedTargets ran formed.parkedTargets, parkedIndexed := compact_parkedIndexed ran formed.parkedIndexed }
+    parkedTargets := compact_parkedTargets ran formed.parkedTargets, parkedIndexed := compact_parkedIndexed ran formed.parkedIndexed (parked_kept settled)
+      (parked_apart counted owned rooted settled) }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/
 theorem orderJournal_wellFormed {program : Program} {start state : State} {log : RunLog} {after : State}

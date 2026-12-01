@@ -523,16 +523,32 @@ theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compac
   unfold compacted
   rw [frame, renameState_eq]
 
-/-- A commit keeps the parking order index indexing the arrivals: the renaming builds it afresh from the renamed arrivals
-(`renameSlots`), and a commit that renames nothing leaves the state as it was. -/
+/-- A commit keeps the parking order index indexing the arrivals: the renaming moves the places of the arrivals the
+closure touched (`State.renameParkedIndex`, `State.touchedArrivals`), which are all it renames (`kept`), keeping their keys apart (`apart`), and a
+commit that renames nothing leaves the state as it was. -/
 theorem compact_parkedIndexed {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
-    (indexed : ParkedIndexed s) : ParkedIndexed t := by
+    (indexed : ParkedIndexed s)
+    (kept : ∀ o f, s.slots.parkedMap[o]? = some f → o ∉ touchedArrivals s.slots.parkedMap s.issued →
+      renameId (commitRenaming schedule start log s) o = o)
+    (apart : ∀ a b fa fb, s.slots.parkedMap[a]? = some fa → s.slots.parkedMap[b]? = some fb →
+      renameId (commitRenaming schedule start log s) a = renameId (commitRenaming schedule start log s) b → a = b) :
+    ParkedIndexed t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact indexed
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted ParkedIndexed
   rw [frame, renameState_eq, renameSlots_eq]
-  exact parkedIndexOf_covers _
+  split
+  · rename_i empty
+    have none : s.slots.parkedMap = ∅ := Std.ExtTreeMap.isEmpty_iff.mp empty
+    have covers : Covers s.slots.parkedIndex s.slots.parkedMap := indexed
+    have folded : (∅ : ParkedMap).foldl (fun (renamed : ParkedMap) occurrence flow =>
+        renamed.insert (renameId (commitRenaming schedule start log s) occurrence) flow) ∅ = ∅ := by
+      rw [Std.ExtTreeMap.foldl_eq_foldl_toList]; simp
+    rw [none] at covers ⊢
+    rw [folded]
+    exact covers
+  · exact renameParkedIndex_covers indexed kept apart
 
 /-- A commit keeps the running-context index coherent: the renaming builds it afresh from the renamed runs
 (`renameSlots`), and a commit that renames nothing leaves the state as it was. -/

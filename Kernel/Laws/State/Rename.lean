@@ -188,7 +188,10 @@ theorem renameState_openItems (r p : Issue → Issue) (c : Continuation → Cont
       renamed.insert item.id item) ∅ := by
   unfold renameState; rfl
 
-theorem renameState_slots (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : (renameState r p c s).slots = renameSlots r s.slots := by
+theorem renameState_slots (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : (renameState r p c s).slots =
+    { renameSlots r s.slots with
+      parkedIndex := if s.slots.parkedMap.isEmpty then s.slots.parkedIndex
+        else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedArrivals s.slots.parkedMap s.issued) } := by
   unfold renameState; rfl
 
 theorem renameState_journal (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
@@ -208,7 +211,9 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
                               attachedTo := item.attachedTo.map (renameId r) }
       renamed.insert item.id item) ∅
-    slots := renameSlots r s.slots
+    slots := { renameSlots r s.slots with
+      parkedIndex := if s.slots.parkedMap.isEmpty then s.slots.parkedIndex
+        else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedArrivals s.slots.parkedMap s.issued) }
     journal := s.journal.map (renameTransition r)
     intents := s.intents.map fun intent => { intent with origin := renameName r intent.origin }
     failure := s.failure.map (renameFailure r)
@@ -310,11 +315,10 @@ section Identity
 variable {r : Issue → Issue} (same : ∀ issue, r issue = issue)
 include same
 
-/-- The renaming that fixes every issue fixes the slots but for the parking order index and the running-context and resume
-indexes, which it builds afresh from the arrivals and the runs (`parkedIndexOf`, `holdersOf`, `resumesOf`). -/
+/-- The renaming that fixes every issue fixes the slots but for the running-context and resume indexes, which it builds
+afresh from the runs (`holdersOf`, `resumesOf`). -/
 theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
     { slots with
-      parkedIndex := parkedIndexOf slots.parkedMap
       compensation := { slots.compensation with holders := holdersOf slots.compensation.runMap
                                                 resumes := resumesOf slots.compensation.runMap
                                                 triggers := runTriggersOf slots.compensation.runMap } } := by
@@ -406,7 +410,7 @@ theorem renameTransition_eq (r : Issue → Issue) (transition : Transition) :
 
 theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlots r slots =
     { parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
-      parkedIndex := parkedIndexOf (slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅)
+      parkedIndex := slots.parkedIndex
       parkedBy := slots.parkedBy
       heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
       multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
@@ -564,5 +568,121 @@ theorem renameId_keep {r : Issue → Issue} (fixes : Fixes r) {id : OccurrenceId
   subst ordinal
   rw [renameId_eq]
   simp only [scope, fixes m]
+
+/-! ## The parking order index across the commit -/
+
+/-- A fresh occurrence issue's key, from its claim, is among the closure's fresh occurrence keys. -/
+theorem mem_freshOccurrences {issued : TreeMap Issue ClaimSlot compare} {unit : UnitKey} {index : Nat}
+    {slot : ScopeSlot} (found : issued[Issue.fresh unit index]? = some (.occurrence slot)) :
+    { scope := slot.parent, element := slot.element, ordinal := .fresh unit index } ∈ freshOccurrences issued := by
+  unfold freshOccurrences
+  exact List.mem_filterMap.mpr ⟨(_, _), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, rfl⟩
+
+/-- A parked arrival of fresh issue, its issue tabled under its own scope occurrence and element, is touched. -/
+theorem mem_touchedArrivals {parked : ParkedMap} {issued : TreeMap Issue ClaimSlot compare} {o : OccurrenceId}
+    {f : FlowId} {unit : UnitKey} {index : Nat} (found : parked[o]? = some f) (fresh : o.ordinal = .fresh unit index)
+    (tabled : issued[Issue.fresh unit index]? = some (.occurrence { parent := o.scope, element := o.element })) :
+    o ∈ touchedArrivals parked issued := by
+  unfold touchedArrivals
+  split
+  · refine List.mem_filterMap.mpr ⟨(o, f), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, ?_⟩
+    simp [fresh]
+  · have issuedKey := mem_freshOccurrences tabled
+    rw [← fresh] at issuedKey
+    exact issuedKey
+
+/-- The erasing pass of `renameParkedIndex` keeps exactly the places of no touched arrival `parked` holds. -/
+theorem renameParkedIndex_erased (parked : ParkedMap) (p : ParkedPlace) :
+    ∀ (touched : List OccurrenceId) (index : ParkedIndex),
+      ((touched.foldl (fun index id => (parked[id]?).elim index fun flow =>
+          index.erase (Parked.placeAt 0 { occurrence := id, flow })) index)[p]?).isSome = true ↔
+        (index[p]?).isSome = true ∧ ∀ id ∈ touched, ∀ flow, parked[id]? = some flow →
+          p ≠ Parked.placeAt 0 { occurrence := id, flow }
+  | [], index => by simp
+  | id :: rest, index => by
+    rw [List.foldl_cons, renameParkedIndex_erased parked p rest]
+    cases found : parked[id]? with
+    | none => simp [found]
+    | some f =>
+      simp only [Option.elim, Std.ExtTreeMap.getElem?_erase, List.mem_cons, forall_eq_or_imp, found, Option.some.injEq,
+        forall_eq']
+      by_cases same : Parked.placeAt 0 { occurrence := id, flow := f } = p
+      · subst same; simp [Std.ReflCmp.compare_self]
+      · have ne : compare (Parked.placeAt 0 { occurrence := id, flow := f }) p ≠ .eq :=
+          fun eq => same (Std.LawfulEqCmp.eq_of_compare eq)
+        simp only [ne, ite_false]
+        exact ⟨fun ⟨i, all⟩ => ⟨i, fun eq => same eq.symm, all⟩, fun ⟨i, _, all⟩ => ⟨i, all⟩⟩
+
+/-- The inserting pass of `renameParkedIndex` adds exactly the renamed places of the touched arrivals `parked` holds. -/
+theorem renameParkedIndex_inserted (r : Issue → Issue) (parked : ParkedMap) (p : ParkedPlace) :
+    ∀ (touched : List OccurrenceId) (index : ParkedIndex),
+      ((touched.foldl (fun index id => (parked[id]?).elim index fun flow =>
+          index.insert (Parked.placeAt 0 { occurrence := renameId r id, flow }) ()) index)[p]?).isSome = true ↔
+        (index[p]?).isSome = true ∨ ∃ id ∈ touched, ∃ flow, parked[id]? = some flow ∧
+          p = Parked.placeAt 0 { occurrence := renameId r id, flow }
+  | [], index => by simp
+  | id :: rest, index => by
+    rw [List.foldl_cons, renameParkedIndex_inserted r parked p rest]
+    cases found : parked[id]? with
+    | none =>
+      simp only [found, Option.elim, List.mem_cons, exists_eq_or_imp, reduceCtorEq, false_and, exists_false, false_or]
+    | some f =>
+      simp only [Option.elim, Std.ExtTreeMap.getElem?_insert, List.mem_cons, exists_eq_or_imp, found, Option.some.injEq,
+        exists_eq_left']
+      by_cases same : Parked.placeAt 0 { occurrence := renameId r id, flow := f } = p
+      · subst same; simp [Std.ReflCmp.compare_self]
+      · have ne : compare (Parked.placeAt 0 { occurrence := renameId r id, flow := f }) p ≠ .eq :=
+          fun eq => same (Std.LawfulEqCmp.eq_of_compare eq)
+        simp only [ne, ite_false]
+        constructor
+        · intro h
+          rcases h with i | later
+          · exact .inl i
+          · exact .inr (.inr later)
+        · intro h
+          rcases h with i | e | later
+          · exact .inl i
+          · exact absurd e.symm same
+          · exact .inr later
+
+/-- **The touched renaming of the parking order index covers the renamed arrivals**: an index covering `m` renamed at
+`touched` covers `m` renamed by `r`, where `r` moves no untouched arrival and keeps the arrivals' keys apart. Each
+untouched place stays, its arrival's key kept; each touched arrival's place moves to its renamed key's. -/
+theorem renameParkedIndex_covers {r : Issue → Issue} {m : ParkedMap} {index : ParkedIndex} {touched : List OccurrenceId}
+    (covers : Covers index m) (kept : ∀ o f, m[o]? = some f → o ∉ touched → renameId r o = o)
+    (apart : ∀ a b fa fb, m[a]? = some fa → m[b]? = some fb → renameId r a = renameId r b → a = b) :
+    Covers (renameParkedIndex r m index touched)
+      (m.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅) := by
+  have moved : ∀ {o : OccurrenceId} {f : FlowId}, m[o]? = some f →
+      (m.foldl (fun (renamed : ParkedMap) occurrence flow => renamed.insert (renameId r occurrence) flow) ∅)[renameId r o]? =
+        some f :=
+    fun found => Keyed.rekey_getElem?_of (g := fun flow => flow) apart found
+  have placed : ∀ {o : OccurrenceId} {f : FlowId} {w : Parked}, Parked.placeAt 0 w = Parked.placeAt 0 { occurrence := o, flow := f } →
+      w.occurrence = o ∧ w.flow = f := fun same =>
+    ⟨congrArg ParkedPlace.occurrence same, congrArg ParkedPlace.flow same⟩
+  intro p
+  unfold renameParkedIndex
+  rw [renameParkedIndex_inserted, renameParkedIndex_erased]
+  constructor
+  · rintro (⟨inside, untouched⟩ | ⟨id, _, f, ⟨found, rfl⟩⟩)
+    · obtain ⟨w, wIn, rfl⟩ := (covers p).mp inside
+      have wf := mem_parkedList.mp wIn
+      have notTouched : w.occurrence ∉ touched := fun t => untouched _ t _ wf rfl
+      refine ⟨w, mem_parkedList.mpr ?_, rfl⟩
+      have := moved wf
+      rwa [kept _ _ wf notTouched] at this
+    · exact ⟨{ occurrence := renameId r id, flow := f }, mem_parkedList.mpr (moved found), rfl⟩
+  · rintro ⟨w, wIn, rfl⟩
+    obtain ⟨o, f, found, ⟨named, flowed⟩⟩ := Keyed.rekey_getElem? (g := fun flow => flow) (mem_parkedList.mp wIn)
+    have wIs : w = { occurrence := renameId r o, flow := f } := by cases w; simp_all
+    by_cases t : o ∈ touched
+    · exact .inr ⟨o, t, f, found, by rw [wIs]⟩
+    · have same := kept o f found t
+      refine .inl ⟨(covers _).mpr ⟨{ occurrence := o, flow := f }, mem_parkedList.mpr found, by rw [wIs, same]⟩, ?_⟩
+      intro id idIn f' _ eq
+      obtain ⟨occ, _⟩ := placed eq
+      rw [wIs] at occ
+      simp only [same] at occ
+      exact t (occ ▸ idIn)
 
 end Kernel.Laws.State

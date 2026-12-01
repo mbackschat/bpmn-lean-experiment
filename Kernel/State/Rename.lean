@@ -64,8 +64,9 @@ def renameIteration : Iteration → Iteration
 def renameSlots (slots : FeatureSlots) : FeatureSlots :=
   let parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
   { parkedMap
-    -- the parking order index ranks fresh issues the renaming numbers: rebuilt, as the renaming walks every arrival
-    parkedIndex := parkedIndexOf parkedMap
+    -- the parking order index moves only at the arrivals the closure issued, which `renameState` reads off the issue
+    -- table (`renameParkedIndex`)
+    parkedIndex := slots.parkedIndex
     -- keyed by unit keys, so empty at the commit (`Step.orderJournal`), as `renameState` says of every such family
     parkedBy := slots.parkedBy
     heldMap := slots.heldMap.foldl (fun renamed occurrence scope => renamed.insert (renameId r occurrence) (renameScope r scope)) ∅
@@ -82,6 +83,30 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
       { retained := slots.compensation.retained.map (renameCompensable r), runMap, holders := holdersOf runMap
         resumes := resumesOf runMap, triggers := runTriggersOf runMap }
     instances := slots.instances.map fun data => { data with root := renameScope r data.root } }
+
+/-- The occurrence keys of the fresh occurrence issues of `issued`, each from its claim's scope occurrence and element,
+as `Laws.State.OrdinalIssued` ties a fresh ordinal to them: the only keys the commit's renaming moves. -/
+def freshOccurrences (issued : TreeMap Issue ClaimSlot compare) : List OccurrenceId :=
+  issued.toList.filterMap fun (issue, slot) => match issue, slot with
+    | .fresh _ _, .occurrence slot => some { scope := slot.parent, element := slot.element, ordinal := issue }
+    | _, _ => none
+
+/-- The arrivals of `parked` the commit's renaming may move, from the smaller source: the map's keys of fresh issue when
+it is no larger than the issue table `issued`, else the table's fresh occurrence keys (`freshOccurrences`), so a commit
+pays for the fewer of its parked arrivals and its issues. Either holds every key the renaming moves. -/
+def touchedArrivals (parked : ParkedMap) (issued : TreeMap Issue ClaimSlot compare) : List OccurrenceId :=
+  if parked.size ≤ issued.size then
+    parked.toList.filterMap fun (occurrence, _) => if occurrence.ordinal.isFresh then some occurrence else none
+  else freshOccurrences issued
+
+/-- The parking order index `index` of `parked` renamed at the arrivals `touched`: their places erased, then their
+renamed places inserted, every other place kept, so a commit pays for the closure's issues, not for the map
+(`Laws.State.renameParkedIndex_covers`, where `r` moves no untouched arrival). -/
+def renameParkedIndex (parked : ParkedMap) (index : ParkedIndex) (touched : List OccurrenceId) : ParkedIndex :=
+  touched.foldl (fun index id => (parked[id]?).elim index fun flow =>
+      index.insert (Parked.placeAt 0 { occurrence := renameId r id, flow }) ())
+    (touched.foldl (fun index id => (parked[id]?).elim index fun flow =>
+      index.erase (Parked.placeAt 0 { occurrence := id, flow })) index)
 
 def renameCause : Cause → Cause
   | .idle scope => .idle (renameScope r scope)
@@ -119,7 +144,10 @@ def renameState (position : Issue → Issue) (continuation : Continuation → Co
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
                               attachedTo := item.attachedTo.map (renameId r) }
       renamed.insert item.id item) ∅
-    slots := renameSlots r state.slots
+    -- with no arrival parked there is nothing to move, and the issue table is not walked
+    slots := { renameSlots r state.slots with
+      parkedIndex := if state.slots.parkedMap.isEmpty then state.slots.parkedIndex
+        else renameParkedIndex r state.slots.parkedMap state.slots.parkedIndex (touchedArrivals state.slots.parkedMap state.issued) }
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
     failure := state.failure.map (renameFailure r) }

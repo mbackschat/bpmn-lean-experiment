@@ -10,15 +10,15 @@ import {
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
   busyMark, reachMark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, parkedMapOf, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
-  type RunMap, runList, orderedMapValues,
+  type RunMap, runList, orderedMapValues, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
   scopeList,
   insertItem, itemList, type OpenItems, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
   parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach, compareInstanceName, runTriggersOf,
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
 import { calledNames, countMark, idleSeedOf, itemByElement, itemsOf, ownersOf } from "./busy.js";
-import { parkedIndexOf } from "./parked-order.js";
-import { positionUnit, type IssueTable } from "./issue.js";
+import { compareParkedPlace, type ParkedIndex, parkedIndexOf, placeOfArrival } from "./parked-order.js";
+import { ClaimSlotTag, positionUnit, type IssueTable } from "./issue.js";
 
 /** An issue renaming that fixes every committed issue. */
 export type Rename = (issue: Issue) => Issue;
@@ -86,6 +86,43 @@ function renameIteration(rename: Rename, iteration: Iteration): Iteration {
   return assertNever(iteration);
 }
 
+/**
+ * Lean's `freshOccurrences`: the occurrence keys of the fresh occurrence issues of `issued`, each from its claim's scope
+ * occurrence and element: the only keys the commit's renaming moves.
+ */
+function freshOccurrences(issued: IssueTable): OccurrenceId[] {
+  return orderedEntries(issued).flatMap(([issue, entry]) =>
+    freshIssue(issue) !== null && entry.slot.tag === ClaimSlotTag.Occurrence ? [occurrenceId(entry.slot.slot.parent, entry.slot.slot.element, issue)] : []);
+}
+
+/**
+ * Lean's `touchedArrivals`: the arrivals of `parked` the commit's renaming may move, from the smaller source: the map's
+ * keys of fresh issue when it is no larger than the issue table `issued`, else the table's fresh occurrence keys, so a
+ * commit pays for the fewer of its parked arrivals and its issues.
+ */
+function touchedArrivals(parked: ParkedMap, issued: IssueTable): OccurrenceId[] {
+  return orderedSize(parked) <= orderedSize(issued)
+    ? parkedList(parked).flatMap((waiting) => freshIssue(occurrenceIdParts(waiting.occurrence).ordinal) === null ? [] : [waiting.occurrence])
+    : freshOccurrences(issued);
+}
+
+/**
+ * Lean's `renameParkedIndex`: the parking order index `index` of `parked` renamed at the arrivals `touched`, their places
+ * erased, then their renamed places inserted, every other place kept, so a commit pays for the closure's issues, not for
+ * the map. A fresh place names its issue's unit, which the closure's issue table `issued` holds.
+ */
+function renameParkedIndex(rename: Rename, issued: IssueTable, parked: ParkedMap, index: ParkedIndex, touched: readonly OccurrenceId[]): ParkedIndex {
+  const unitOf = (issue: Issue): UnitKey => positionUnit(issued, issue);
+  const kept = touched.reduce((places, id) => {
+    const waiting = orderedGet(parked, id, compareOccurrenceId);
+    return waiting === undefined ? places : orderedErase(places, placeOfArrival(0, id, waiting.flow, unitOf), compareParkedPlace);
+  }, index);
+  return touched.reduce((places, id) => {
+    const waiting = orderedGet(parked, id, compareOccurrenceId);
+    return waiting === undefined ? places : orderedInsert(places, placeOfArrival(0, renameId(rename, id), waiting.flow, unitOf), true, compareParkedPlace);
+  }, kept);
+}
+
 function renameSlots(rename: Rename, issued: IssueTable, slots: FeatureSlots): FeatureSlots {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
@@ -99,9 +136,9 @@ function renameSlots(rename: Rename, issued: IssueTable, slots: FeatureSlots): F
   return {
     // Renamed arrivals are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
     parked: parkedMapOf(renamedParked),
-    // The parking order index ranks fresh issues the renaming numbers: rebuilt, as the renaming walks every arrival. An
-    // issue the renaming leaves fresh is one the closure's issue table holds.
-    parkedIndex: parkedIndexOf(renamedParked, (issue) => positionUnit(issued, issue)),
+    // The parking order index moves only at the arrivals the closure issued, which `renameState` reads off the issue table
+    // (`renameParkedIndex`).
+    parkedIndex: slots.parkedIndex,
     // Keyed by unit keys, so empty at the commit (`orderJournal`), as `renameState` says of every such family.
     parkedBy: slots.parkedBy,
     // Renamed held occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
@@ -186,10 +223,11 @@ export function recountBusy(state: State): State {
 }
 
 /**
- * Every derived index of `state` rebuilt from the content it summarizes, as `renameState` rebuilds them: the busy and reach
- * indexes recounted (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`) and the
- * running-context, resume and trigger indexes built afresh (`holdersOf`, `resumesOf`, `runTriggersOf`), and the parking order
- * index built afresh (`parkedIndexOf`). What the host restores a decoded state to, since the wire carries no derived index.
+ * Every derived index of `state` rebuilt from the content it summarizes: the busy and reach indexes recounted
+ * (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`) and the running-context,
+ * resume and trigger indexes built afresh (`holdersOf`, `resumesOf`, `runTriggersOf`), as `renameState` rebuilds them, and
+ * the parking order index built afresh (`parkedIndexOf`), which `renameState` renames at the closure's arrivals instead.
+ * What the host restores a decoded state to, since the wire carries no derived index.
  */
 export function restoreIndexes(state: State): State {
   const compensation = state.slots.compensation;
@@ -240,7 +278,12 @@ export function renameState(
       ...item, id: renameItemKey(rename, item.id), position: rename(item.position), scope: scope(item.scope),
       attachedTo: item.attachedTo === null ? null : id(item.attachedTo),
     }), null),
-    slots: renameSlots(rename, state.issued, state.slots),
+    slots: {
+      ...renameSlots(rename, state.issued, state.slots),
+      // With no arrival parked there is nothing to move, and the issue table is not walked.
+      parkedIndex: state.slots.parked === null ? state.slots.parkedIndex
+        : renameParkedIndex(rename, state.issued, state.slots.parked, state.slots.parkedIndex, touchedArrivals(state.slots.parked, state.issued)),
+    },
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
     failure: state.failure === null ? null : renameFailure(rename, state.failure),

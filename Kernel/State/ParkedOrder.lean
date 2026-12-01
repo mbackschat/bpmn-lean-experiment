@@ -139,7 +139,7 @@ def ParkedIndex.buckets (index : ParkedIndex) : List ParkedPlace :=
 def ParkedIndex.clearScope (index : ParkedIndex) (scope : ScopeOccurrenceId) : ParkedIndex :=
   eraseRange index (.bucketEdge 0 scope ⟨""⟩ ⟨""⟩) (·.scope == scope)
 
-/-- The index built from a parked map, every arrival at rank 0: what a commit's renaming and the host's decode rebuild. -/
+/-- The index built from a parked map, every arrival at rank 0: what the host's decode rebuilds. -/
 def parkedIndexOf (parked : TreeMap OccurrenceId FlowId compare) : ParkedIndex :=
   parked.foldl (fun index occurrence flow => index.insert (.ofArrival 0 occurrence flow) ()) ∅
 
