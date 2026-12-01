@@ -272,21 +272,20 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
       rw [queued, List.append_nil] at member
       have live : instanceLive after (triggerKey trigger).processInstanceId = true := by
         obtain ⟨run, runIn, rfl⟩ := List.mem_map.mp member
-        simp only [instanceLive, Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
-        exact .inr ⟨run, runIn, rfl⟩
+        exact instanceLive_of_run (compact_triggers ran formed.triggers) runIn
       replace member := runTriggers.mem_iff.mp member
       obtain ⟨run, runIn, rfl⟩ := List.mem_map.mp member
       rw [triggerRenamed] at live ⊢
-      -- The commit keeps the counters a run's trigger names (`Step.countLive`), so its key stays counted.
+      -- The commit keeps the counters a run's trigger names (`Step.instanceLive`), so its key stays counted.
       have before := held.triggers.counted _ (List.mem_append_left _ (List.mem_map_of_mem runIn))
       refine compact_counted ran (ordered_activations formed.activations) slotsNamed live ?_
       cases activation : (triggerKey run.trigger).activation with
       | committed n =>
         simp only [Counted, activation] at before ⊢
         obtain ⟨count, kept, rest⟩ := before
-        refine ⟨count, List.mem_filter.mpr ⟨kept, ?_⟩, rest⟩
-        simp only [countLive, instanceLive, Bool.or_eq_true, List.any_eq_true, beq_iff_eq]
-        exact .inr ⟨run, runIn, rest.1.symm⟩
+        refine ⟨count, ordered_counts_live kept ?_, rest⟩
+        rw [rest.1]
+        exact instanceLive_of_run formed.triggers runIn
       | fresh unit index => simp only [Counted, activation] at before ⊢; exact before
     case raised => intro origin member; rw [quiet, Laws.Step.triggersOf_nil] at member; cases member
     case unreserved =>

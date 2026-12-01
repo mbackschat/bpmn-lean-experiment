@@ -5,8 +5,10 @@
  */
 import { type DefinitionRef, type Program, programPublicId } from "../il/types.js";
 import {
-  type Binding, calledBy, compareScopeOccurrenceId, enterScope, instanceOf, type Occurrence, orderedModify, type ScopeOccurrenceId, type State,
+  type Binding, calledBy, compareInstanceName, compareScopeOccurrenceId, enterScope, instanceOf, type Occurrence, orderedModify, type ScopeOccurrenceId,
+  type State,
 } from "../state.js";
+import { countMark } from "./busy.js";
 
 /**
  * Enter the called process instance of the Call occurrence `call`, with the given variables: a scope occurrence that
@@ -28,6 +30,7 @@ export function enterCalled(
     {
       ...entered,
       scopes: orderedModify(entered.scopes, id, compareScopeOccurrenceId, (occurrence) => ({ ...occurrence, calledInstance })),
+      calledIn: countMark(entered.calledIn, [calledInstance], compareInstanceName),
       slots: { ...entered.slots, instances: [...entered.slots.instances, { root: id, businessKey: null, definition }] },
     },
     id,

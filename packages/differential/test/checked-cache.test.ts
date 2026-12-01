@@ -15,7 +15,7 @@
  * Every index row has a hand-built mutant (`checked-cache-mutant.ts`) that drops one writer's upkeep of it, and a
  * witness that reaches the writer: the same build must run the witness clean and flag the mutant on that index, at the
  * micro-step that made the change. The corpus never removes a compensation run that holds a running context, so
- * `holders`' witness, and `resumes`', is a hand-built state checked in full, its run holding a context and a resume. The dropped erases of `tokensIn` and `holders` change no
+ * `holders`' witness, and `resumes`' and `triggers`', is a hand-built state checked in full, its run holding a context and a resume. The dropped erases of `tokensIn` and `holders` change no
  * answer of the corpus (spike S13g, 2026-11-30), which only this check sees. `fieldTableGaps` fails a state field or Lean
  * index row that has no row or check here.
  */
@@ -156,11 +156,13 @@ const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.State.attached": "scenarios/activity-boundary-message/message-wins.scenario.json",
   "Kernel.State.elements": "scenarios/activity-boundary-message/message-wins.scenario.json",
   "Kernel.State.reachIn": "scenarios/embedded-subprocess-completion/a-then-b.scenario.json",
+  "Kernel.State.calledIn": "scenarios/called-process-call-activity/scenario.json",
   "Kernel.MultiInstanceRecord.begun": "scenarios/parallel-multi-instance/all.scenario.json",
   "Kernel.MultiInstanceRecord.completed": "scenarios/parallel-multi-instance/all.scenario.json",
   "Kernel.MultiInstanceRecord.active": "scenarios/parallel-multi-instance/all.scenario.json",
   "Kernel.Compensations.holders": null,
   "Kernel.Compensations.resumes": null,
+  "Kernel.Compensations.triggers": null,
 };
 
 for (const row of indexRows) {

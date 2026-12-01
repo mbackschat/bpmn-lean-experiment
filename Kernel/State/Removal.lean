@@ -75,6 +75,11 @@ the occurrences held inside; the compensation runs' resumes go with the runs (`C
     (state.slots.parked.filter (inside.contains ·.occurrence.scope)).flatMap Parked.reach ++
     (state.slots.held.filter (inside.contains ·.scope)).flatMap Held.reach
 
+/-- The instances the scope occurrences below `scope` call: what clearing it unmarks from the called-instance index
+(`calledIn`), read off the one key range it cuts (`scopesBelow`, DC21), never by a membership test per entry. -/
+@[expose] def calledBelow (state : State) (scope : ScopeOccurrenceId) : List InstanceName :=
+  (state.scopesBelow scope).filterMap (·.calledInstance)
+
 /-- Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
 ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
 names; its queued tokens are read off the token index (`tokensTake`), never by a pass over the queue, its nested
@@ -89,6 +94,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
   let removed := state.clearedOccurrences le scope keep
   let items := state.clearedItems le scope keep
   let journalled := recordCancelled state removed
+  let called := state.calledBelow scope
   let taken := tokensTake journalled.tokensIn inside
   let gone := taken.2.2 ++ (journalled.batchTokens.filter (inside.contains ·.busyScope)).map (·.busyScope) ++
     items.flatMap OpenItem.busy ++
@@ -114,6 +120,8 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       slots := journalled.slots.clear inside nested
       busyCount := busyUnmark journalled.busyCount gone
       reachIn := reachUnmark journalled.reachIn (state.clearedReach scope inside items taken.2.1)
+      calledIn := countUnmark journalled.calledIn called
+      leftInstances := leftRecord journalled.leftInstances called
       idled := idleReport journalled.idled journalled.issuing gone }
 
 /-- Leave `scope`: clear it and remove the occurrence, its variables and the compensation records it retains, so the
@@ -123,12 +131,15 @@ instance's root takes its instance entry with it, which every reader finds only 
 (`State.instanceRoot`), so a completed call retains nothing (DC24, #169). -/
 def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) : State :=
   let cleared := state.clearInside le scope
+  let left := cleared.calledAt scope
   { cleared with
       scopeMap := cleared.scopeMap.erase scope
       owners := ownersDrop cleared.owners scope ((cleared.scopeMap[scope]?).bind (·.occurrence))
       busyCount := busyUnmark cleared.busyCount ((cleared.scopeMap[scope]?).toList.filterMap (·.parent))
       reachIn := reachUnmark cleared.reachIn ((cleared.scopeMap[scope]?).toList.flatMap ScopeOccurrence.elementReach)
       idled := idleReport cleared.idled cleared.issuing ((cleared.scopeMap[scope]?).toList.filterMap (·.parent))
+      calledIn := countUnmark cleared.calledIn left
+      leftInstances := leftRecord cleared.leftInstances left
       scopeOrdinals := eraseCounters cleared.scopeOrdinals scope
       occurrenceOrdinals := eraseCounters cleared.occurrenceOrdinals scope
       variables := cleared.variables.erase scope

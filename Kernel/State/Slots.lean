@@ -340,16 +340,23 @@ commit's rename) writes. -/
 @[expose] def resumesOf (runs : RunMap) : ReachIndex :=
   runs.foldl (fun index _ record => reachMark index record.reach) ∅
 
+/-- The trigger index of `runs` built afresh: how many runs each process instance name throws in. -/
+@[expose] def runTriggersOf (runs : RunMap) : TreeMap InstanceName Nat compare :=
+  countMark ∅ (runs.keys.map (·.trigger.processInstanceId))
+
 /-- `Kernel.Feature.Compensation`'s data: the retained records and the triggers in progress, with the running-context
-index `holders` of the runs and their resume index `resumes` (DC21): under each scope occurrence, how many of the
+index `holders` of the runs, their resume index `resumes` (DC21): under each scope occurrence, how many of the
 occurrences the runs' resumes hold suspended there are positions of each key (`RunRecord.reach`), which an Inclusive
-join's reach counts beside `State.reachIn` (`Feature.Flow.positions`, `Laws.State.ResumesCounted`). It lives in the
-slot, as the runs do, so a compensation primitive writes the slot alone. -/
+join's reach counts beside `State.reachIn` (`Feature.Flow.positions`, `Laws.State.ResumesCounted`), and their trigger
+index `triggers` (DC21, DC24): how many runs each process instance name throws in, which the commit reads where it asks
+whether a closure still names an instance (`Step.instanceLive`, `Laws.State.TriggersCounted`). It lives in the slot,
+as the runs do, so a compensation primitive writes the slot alone. -/
 structure Compensations where
   retained : List Compensable := []
   runMap : RunMap := ∅
   holders : Holders := ∅
   resumes : ReachIndex := ∅
+  triggers : TreeMap InstanceName Nat compare := ∅
 
 /-- The runs in key order (`runList`). -/
 abbrev Compensations.runs (compensation : Compensations) : List CompensationRun := runList compensation.runMap
@@ -362,14 +369,17 @@ held go, the ones `run` holds come. -/
       runMap := compensation.runMap.put run
       holders := holdersMark (holdersUnmark compensation.holders run.key replaced) run.key (run.running.map (·.1))
       resumes := reachUnmark (reachMark compensation.resumes run.toRecord.reach)
-        ((compensation.runMap[run.key]?).toList.flatMap RunRecord.reach) }
+        ((compensation.runMap[run.key]?).toList.flatMap RunRecord.reach)
+      triggers := countUnmark (countMark compensation.triggers [run.trigger.processInstanceId])
+        ((compensation.runMap[run.key]?).toList.map fun _ => run.trigger.processInstanceId) }
 
 /-- The run of key `key` gone, with the contexts and the resume it held. -/
 @[expose] def Compensations.removeRun (compensation : Compensations) (key : RunKey) : Compensations :=
   { compensation with
       runMap := compensation.runMap.erase key
       holders := holdersUnmark compensation.holders key ((compensation.runMap[key]?).toList.flatMap (·.contexts))
-      resumes := reachUnmark compensation.resumes ((compensation.runMap[key]?).toList.flatMap RunRecord.reach) }
+      resumes := reachUnmark compensation.resumes ((compensation.runMap[key]?).toList.flatMap RunRecord.reach)
+      triggers := countUnmark compensation.triggers ((compensation.runMap[key]?).toList.map fun _ => key.trigger.processInstanceId) }
 
 /-- The context `context` no longer running in the run of key `key`: that run's record alone, found by its key. -/
 @[expose] def Compensations.unholdContext (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) : Compensations :=
@@ -380,7 +390,7 @@ held go, the ones `run` holds come. -/
 /-- The runs whose scope occurrence lies in `inside` gone, the indexes built afresh from the runs that stay. -/
 @[expose] def Compensations.dropScopes (compensation : Compensations) (inside : List ScopeOccurrenceId) : Compensations :=
   let runMap := compensation.runMap.filter fun key _ => !inside.contains key.scope
-  { compensation with runMap, holders := holdersOf runMap, resumes := resumesOf runMap }
+  { compensation with runMap, holders := holdersOf runMap, resumes := resumesOf runMap, triggers := runTriggersOf runMap }
 
 /-- The run holding the context `context`, the first in key order: the run under the index's least key there, which
 the read checks holds `context`, so an incoherent index finds no run rather than a wrong one (DC29: read as the first run

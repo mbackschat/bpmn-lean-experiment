@@ -72,7 +72,7 @@ section Compose
 variable {program : Program} {s u t : State}
 
 theorem countsGrow_same (same : t.activations = s.activations) : CountsGrow s t :=
-  fun count member => ⟨count, same ▸ member, rfl, rfl, rfl, Nat.le_refl _⟩
+  fun count member => ⟨count, Laws.State.counts_congr same ▸ member, rfl, rfl, rfl, Nat.le_refl _⟩
 
 /-- A counter step keeps the counters. -/
 theorem countsGrow_activated {inst : InstanceName} {element : ElementId} {role : ActivationRole} {a : Issue}
@@ -500,7 +500,9 @@ private theorem leaveOwned_frame {record : Occurrence} :
         (Laws.State.leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (Laws.State.leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (Laws.State.leaveScope_elements formed.rangeKeyed formed.elements first.id) (Laws.State.leaveScope_resumes t first.id)
-        (Laws.State.leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id)) ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
+        (Laws.State.leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id)
+        (Laws.State.leaveScope_called formed.called formed.rangeKeyed first.id) (Laws.State.leaveScope_triggers t first.id))
+      ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
       restPlaced
     obtain ⟨within, recorded, fewer, rest⟩ := rest
     obtain ⟨stands, instances⟩ := rest

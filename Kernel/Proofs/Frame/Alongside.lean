@@ -407,7 +407,8 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
         (Laws.State.leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (Laws.State.leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (Laws.State.leaveScope_elements formed.rangeKeyed formed.elements first.id) (Laws.State.leaveScope_resumes t first.id)
-        (Laws.State.leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id))
+        (Laws.State.leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id)
+        (Laws.State.leaveScope_called formed.called formed.rangeKeyed first.id) (Laws.State.leaveScope_triggers t first.id))
         ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2 restPlaced restUnowned
         (side.leaveScope le t first.id formed present (.inl ⟨first, firstMember, rfl, record.id, firstOwned⟩) kept)
       simp only [List.foldl_cons]

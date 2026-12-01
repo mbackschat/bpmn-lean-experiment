@@ -128,7 +128,7 @@ structure Activations (state : State) (rename : OccurrenceKey → OccurrenceKey)
   surjective : ∀ target, ∃ source, rename source = target
   keeps : ∀ key, (rename key).processInstanceId = key.processInstanceId ∧ (rename key).element = key.element ∧
     (rename key).role = key.role
-  fixed : ∀ key n, key.activation = .committed n → (∃ count ∈ state.activations,
+  fixed : ∀ key n, key.activation = .committed n → (∃ count ∈ state.counts,
     count.processInstance = key.processInstanceId ∧ count.element = key.element ∧ count.role = key.role ∧
     n ≤ count.count) → rename key = key
 

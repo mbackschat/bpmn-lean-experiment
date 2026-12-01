@@ -451,14 +451,14 @@ leave one index. -/
 
 theorem busyUnmark_append (count : TreeMap ScopeOccurrenceId Nat compare) (first second : List ScopeOccurrenceId) :
     busyUnmark (busyUnmark count first) second = busyUnmark count (first ++ second) := by
-  simp only [busyUnmark, List.foldl_append]
+  simp only [busyUnmark, countUnmark, List.foldl_append]
 
 theorem busyUnmark_getElem? (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId)
     (x : ScopeOccurrenceId) : (busyUnmark count scopes)[x]? =
       if scopes.count x = 0 then count[x]?
       else if scopes.count x < count.getD x 0 then some (count.getD x 0 - scopes.count x) else none := by
   induction scopes generalizing count with
-  | nil => simp [busyUnmark]
+  | nil => simp [busyUnmark, countUnmark]
   | cons y rest ih =>
     show (busyUnmark (if count.getD y 0 ≤ 1 then count.erase y else count.insert y (count.getD y 0 - 1)) rest)[x]? = _
     rw [ih, List.count_cons]
@@ -504,7 +504,7 @@ theorem busyMark_getElem? (count : TreeMap ScopeOccurrenceId Nat compare) (scope
     (x : ScopeOccurrenceId) :
     (busyMark count scopes)[x]? = if scopes.count x = 0 then count[x]? else some (count.getD x 0 + scopes.count x) := by
   induction scopes generalizing count with
-  | nil => simp [busyMark]
+  | nil => simp [busyMark, countMark]
   | cons y rest ih =>
     show (busyMark (count.insert y (count.getD y 0 + 1)) rest)[x]? = _
     rw [ih, List.count_cons, Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getD_insert]

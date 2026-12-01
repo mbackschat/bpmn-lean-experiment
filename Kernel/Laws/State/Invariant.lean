@@ -7,6 +7,7 @@ public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.TokenIndex
 public import Kernel.Laws.State.Owned
 public import Kernel.Laws.State.Reach
+public import Kernel.Laws.State.ActivationCounts
 
 /-! # Laws of the kernel state: the invariant
 
@@ -305,22 +306,6 @@ theorem Distinct.occurrences {s : State} (distinct : Distinct s) : (occurrenceId
 and the input's journal keeps the closure's facts (`Laws.Step.orderJournal_journalOnce`) ([scopes, SRE-FRESH-01](../../../docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md#concurrent-activations-and-re-entry)). -/
 def StartedOnce (s : State) : Prop :=
   ((starts s).map (·.occurrence)).Nodup
-
-/-- One activation counter per process instance, element and role (R8), each at least 1 once recorded. -/
-structure ActivationsKeyed (s : State) : Prop where
-  keys : (s.activations.map fun count => (count.processInstance, count.element, count.role)).Nodup
-  positive : ∀ count ∈ s.activations, 0 < count.count
-  /-- Only a commit writes a counter, under the name it resolved (KD5). -/
-  resolved : ∀ count ∈ s.activations, count.processInstance.unresolved = false
-
-/-- The activation of `key` was issued: a committed one by its counter (the counter of its process instance, element
-and role has reached it), a pending one in the issue table, under its key's slot (K12g). -/
-def Counted (s : State) (key : OccurrenceKey) : Prop :=
-  match key.activation with
-  | .committed n => ∃ count ∈ s.activations, count.processInstance = key.processInstanceId ∧ count.element = key.element ∧
-      count.role = key.role ∧ n ≤ count.count
-  | .fresh unit index => s.issued[Issue.fresh unit index]? =
-      some (.activation { processInstance := key.processInstanceId, element := key.element, role := key.role })
 
 /-- An unbegun reservation keeps no start fact: a subscription's flow node runs only when its trigger arrives
 ([scopes, Event Sub-Processes](../../../docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md#event-sub-processes)). The
@@ -647,6 +632,17 @@ absent, so a reader may take the index for the list. Every writer of a family th
 (`Kernel.Laws.State.Busy`). -/
 def BusyCounted (s : State) : Prop := ∀ scope, s.busyCount.getD scope 0 = s.busyScopes.count scope
 
+/-- The called-instance index counts the instances the scope occurrences call (DC21, DC29): each name's count is how
+many standing scope occurrences call it, zero when absent, so the commit's liveness read (`Step.instanceLive`) takes the
+index for the scope occurrences. Every writer of the scope occurrences moves it with them
+(`Kernel.Laws.State.CalledKept`). -/
+def CalledIndexed (s : State) : Prop := ∀ name, s.calledIn.getD name 0 = (s.scopes.flatMap (·.calledInstance.toList)).count name
+
+/-- A writer of neither the index nor the scope occurrences keeps it counted. -/
+theorem CalledIndexed.frame {s t : State} (indexed : CalledIndexed s) (index : t.calledIn = s.calledIn)
+    (scopes : t.scopeMap = s.scopeMap) : CalledIndexed t := fun x => by
+  rw [index, scopes_congr scopes]; exact indexed x
+
 /-- `State.tokensIn` indexes `State.queuedTokens` (`TokensIndexedBy`). -/
 abbrev TokensIndexed (s : State) : Prop := TokensIndexedBy s.tokensIn s.queuedTokens
 
@@ -694,6 +690,8 @@ structure WellFormed (program : Program) (s : State) : Prop where
   holders : HoldersIndexed s.slots.compensation
   resumes : ResumesCounted s.slots.compensation
   reach : ReachCounted s
+  called : CalledIndexed s
+  triggers : TriggersCounted s.slots.compensation
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
 stands (`Owned.itemOccurrences`). -/
@@ -868,9 +866,8 @@ def sample (kind : OpenKind) : State :=
     itemOrdinals := ((∅ : Std.ExtTreeMap OccurrenceId Nat compare).insert innerKey 1).insert outerKey 1
     occurrenceOrdinals := sampleCounters
     scopeOrdinals := (∅ : Std.ExtTreeMap ScopeSlot Nat compare).insert { parent := processRoot, element := ⟨"Sub"⟩ } 1
-    activations := [{ processInstance := .named "p", element := ⟨"Sub"⟩, role := .element, count := 1 },
-      { processInstance := .named "p", element := ⟨"Inner"⟩, role := .element, count := 1 },
-      { processInstance := .named "p", element := ⟨"Outer"⟩, role := .element, count := 1 }]
+    activations := (((∅ : TreeMap ActivationSlot Nat compare).insert ⟨.named "p", ⟨"Inner"⟩, .element⟩ 1).insert
+      ⟨.named "p", ⟨"Outer"⟩, .element⟩ 1).insert ⟨.named "p", ⟨"Sub"⟩, .element⟩ 1
     busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2
     reachIn := reachMark ∅ [(subScope, .element ⟨"Inner"⟩), (processRoot, .element ⟨"Outer"⟩), (processRoot, .element ⟨"Sub"⟩)]
     owners := ownersOf sampleScopes, attached := itemsOf (·.attachedTo) (ofItems [innerItem kind, outerItem kind])

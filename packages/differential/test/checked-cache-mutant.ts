@@ -28,6 +28,11 @@ const mutants: Readonly<Record<string, Mutant>> = {
     from: "reachIn: reachUnmark(cleared.reachIn, scopeReach(entry)),",
     to: "reachIn: cleared.reachIn,",
   },
+  "Kernel.State.calledIn": {
+    module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "leaveScope",
+    from: "calledIn: countUnmark(cleared.calledIn, left, compareInstanceName),",
+    to: "calledIn: cleared.calledIn,",
+  },
   "Kernel.State.owners": {
     module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "leaveScope",
     from: "owners: ownersDrop(cleared.owners, scope, entry?.occurrence ?? null),",
@@ -64,6 +69,11 @@ const mutants: Readonly<Record<string, Mutant>> = {
     module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "compensationsRemoveRun",
     from: "resumes: reachUnmark(compensation.resumes, runReach(erased)),",
     to: "resumes: compensation.resumes,",
+  },
+  "Kernel.Compensations.triggers": {
+    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "compensationsRemoveRun",
+    from: "triggers: countUnmark(compensation.triggers, [key.trigger.processInstanceId], compareInstanceName),",
+    to: "triggers: compensation.triggers,",
   },
 };
 

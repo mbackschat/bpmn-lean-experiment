@@ -262,6 +262,21 @@ theorem scopesBelow_filter {s : State} (keyed : ScopesKeyed s.scopeMap) (scope :
       rw [← keyed k entry found]; exact beneath entry selected,
     scopes_eq, scopeList_toList]
 
+/-- The entries `State.scopesBelow` reads are those keyed strictly below the scope occurrence, each under its own key. -/
+theorem mem_scopesBelow {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) {entry : ScopeOccurrence} :
+    entry ∈ s.scopesBelow scope ↔ s.scopeMap[entry.id]? = some entry ∧ State.below scope.segments entry.id.segments = true := by
+  rw [scopesBelow_def, Range.rangeValues_eq_filter _ (RangeScopes.below_interval scope)]
+  simp only [List.mem_map, List.mem_filter]
+  constructor
+  · rintro ⟨⟨key, found⟩, ⟨member, inside⟩, rfl⟩
+    have at_ := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp member
+    have named := keyed key found at_
+    simp only at named inside
+    subst named
+    exact ⟨at_, inside⟩
+  · rintro ⟨at_, inside⟩
+    exact ⟨(entry.id, entry), ⟨Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr at_, inside⟩, rfl⟩
+
 /-- The occurrences a clearing removes, read level by level as key ranges, are those the filter of all occurrences
 selects. -/
 theorem clearedOccurrences_eq {s : State} (ready : RangeKeyed s) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :

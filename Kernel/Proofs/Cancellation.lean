@@ -551,7 +551,7 @@ theorem removedEndOnce {hooks : Hooks} (kept : MicroStepsKeepEnds hooks)
     · rename_i n activation
       obtain ⟨count, held, named, more⟩ := counted
       obtain ⟨elemented, roled, bound⟩ := more
-      have up := Laws.State.le_activationCount formed.activations held
+      have up := Laws.State.le_activationCount held
       rw [named, elemented, roled] at up
       exact ⟨n, activation, named ▸ formed.activations.resolved count held, by
         rw [startCount]; exact Nat.le_trans bound up⟩

@@ -10,7 +10,7 @@
  * order by its field path (`keyOrders`).
  */
 import type { MultiInstanceRun, State, UnitKey } from "../../kernel/src/state.ts";
-import { rename, state as kernel, slots, types } from "./checked-cache-kernel.ts";
+import { busy, rename, state as kernel, slots, types } from "./checked-cache-kernel.ts";
 
 type Weights = Map<string, number>;
 
@@ -35,6 +35,7 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   itemOrdinals: by(kernel.compareOccurrenceId),
   scopeOrdinals: by(kernel.compareScopeSlot),
   occurrenceOrdinals: by(kernel.compareScopeSlot),
+  activations: by(kernel.compareActivationSlot),
   issued: by(kernel.compareIssue),
   queuedSignals: by(kernel.compareUnitKey),
   outboxes: by(kernel.compareUnitKey),
@@ -52,6 +53,8 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "elements[]": by(kernel.compareItemKey),
   reachIn: by(kernel.compareScopeOccurrenceId),
   "reachIn[]": by(types.compareStrings),
+  calledIn: by(kernel.compareInstanceName),
+  leftInstances: by(kernel.compareInstanceName),
   "slots.parked": by(kernel.compareOccurrenceId),
   "slots.held": by(kernel.compareOccurrenceId),
   "slots.multiInstances": by(kernel.compareOccurrenceId),
@@ -60,6 +63,7 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "slots.compensation.holders[]": by(slots.compareRunKey),
   "slots.compensation.resumes": by(kernel.compareScopeOccurrenceId),
   "slots.compensation.resumes[]": by(types.compareStrings),
+  "slots.compensation.triggers": by(kernel.compareInstanceName),
 };
 
 function keyOrderAt(path: string): Order {
@@ -265,6 +269,10 @@ export const indexRows: readonly IndexRow[] = [
     law: (state) => reachWeights(kernel.reachMark(null, rename.reachEntries(state))),
   },
   {
+    lean: "Kernel.State.calledIn", read: (state) => state.calledIn, index: busyWeights,
+    law: (state) => busyWeights(busy.countMark(null, busy.calledNames(kernel.scopeList(state.scopes)), kernel.compareInstanceName)),
+  },
+  {
     lean: "Kernel.State.tokensIn", read: (state) => state.tokensIn, index: pairWeights,
     law: (state) => {
       const weights: Weights = new Map();
@@ -326,6 +334,10 @@ export const indexRows: readonly IndexRow[] = [
   {
     lean: "Kernel.Compensations.resumes", read: (state) => state.slots.compensation.resumes, index: reachWeights,
     law: (state) => reachWeights(kernel.resumesOf(state.slots.compensation.runs)),
+  },
+  {
+    lean: "Kernel.Compensations.triggers", read: (state) => state.slots.compensation.triggers, index: busyWeights,
+    law: (state) => busyWeights(slots.runTriggersOf(state.slots.compensation.runs)),
   },
 ];
 

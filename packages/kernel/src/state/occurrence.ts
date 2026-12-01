@@ -5,12 +5,15 @@
  */
 import { type ElementId, type FlowId } from "../il/types.js";
 import {
-  type ActivationRole, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue, type OccurrenceId,
+  type ActivationRole, compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue, type OccurrenceId,
   rootScope, type ScopeOccurrenceId, scopeParent, type UnitKey, compareScopeSlot, type ScopeSlot,
 } from "./key.js";
 import { type OrderedMap, orderedInsert, orderedOfSortedChecked, orderedValues } from "./map.js";
 /** Re-exported for `busy.ts`, as Lean's `Kernel.State.Busy` sees `Kernel.State.Key` only through this module. */
-export { compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type OccurrenceId, rootScope, type ScopeOccurrenceId, type UnitKey };
+export {
+  compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type OccurrenceId, rootScope,
+  type ScopeOccurrenceId, type UnitKey,
+};
 /** Re-exported for `state.ts` and `range.ts`, as Lean's `Kernel.State` and `Kernel.State.Range` see `Kernel.State.Map` only
  * through the modules they import. */
 export {

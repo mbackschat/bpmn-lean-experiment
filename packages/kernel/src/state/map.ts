@@ -213,6 +213,22 @@ export function orderedInsertIfNew<K, V>(map: OrderedMap<K, V>, key: K, value: V
   return orderedHas(map, key, cmp) ? map : orderedInsert(map, key, value, cmp);
 }
 
+/**
+ * Lean's `countMark`: `count` with one more mark on each of `keys`, repeats counted: a count map with no entry for a
+ * count of zero (`State.busyCount`, `State.calledIn`, `Compensations.triggers`).
+ */
+export function countMark<K>(count: OrderedMap<K, number>, keys: readonly K[], cmp: (left: K, right: K) => number): OrderedMap<K, number> {
+  return keys.reduce<OrderedMap<K, number>>((current, key) => orderedInsert(current, key, (orderedGet(current, key, cmp) ?? 0) + 1, cmp), count);
+}
+
+/** Lean's `countUnmark`: `count` with one mark fewer on each of `keys`, a count reaching zero erased. */
+export function countUnmark<K>(count: OrderedMap<K, number>, keys: readonly K[], cmp: (left: K, right: K) => number): OrderedMap<K, number> {
+  return keys.reduce<OrderedMap<K, number>>((current, key) => {
+    const n = orderedGet(current, key, cmp) ?? 0;
+    return n <= 1 ? orderedErase(current, key, cmp) : orderedInsert(current, key, n - 1, cmp);
+  }, count);
+}
+
 /** Lean's `TreeMap.getD`: the value under `key`, `fallback` when there is none. */
 export function orderedGetD<K, V>(map: OrderedMap<K, V>, key: K, cmp: (left: K, right: K) => number, fallback: V): V {
   const value = orderedGet(map, key, cmp);

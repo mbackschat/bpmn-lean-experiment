@@ -256,14 +256,14 @@ theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccur
           owners := ownersPut (ownersDrop state.owners (parent.child element (.fresh state.issuing state.issueNext))
             (ownerIn state.scopeMap (parent.child element (.fresh state.issuing state.issueNext))))
             (parent.child element (.fresh state.issuing state.issueNext)) occurrence
-          variables := state.variables.insert (parent.child element (.fresh state.issuing state.issueNext))
-            (Variables.ofBindings locals),
+          variables := state.variables.insert (parent.child element (.fresh state.issuing state.issueNext)) (Variables.ofBindings locals),
           busyCount := busyUnmark (busyMark state.busyCount (parent.child element (.fresh state.issuing state.issueNext)).parent?.toList) ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
           idled := idleReport state.idled state.issuing (parent.child element (.fresh state.issuing state.issueNext) :: (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
           reachIn := reachUnmark (reachMark state.reachIn ({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach)
-            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach) },
+            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach),
+          calledIn := countUnmark state.calledIn (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))), leftInstances := leftRecord state.leftInstances (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))) },
         parent.child element (.fresh state.issuing state.issueNext)) := by
-  simp only [State.enterScope, State.issuePosition, State.issue, ownerIn]
+  simp only [State.enterScope, State.issuePosition, State.issue, ownerIn, State.calledAt]
 
 theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     state.recordEnd key terminal = { state with draft := { state.draft with ended := state.draft.ended ++ [(key, terminal)] } } := by

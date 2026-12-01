@@ -424,7 +424,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const started = commit(decoded.commandId, decoded.input);
     if (!started.committed) return startFailed(started.capacity ? "rejected" : started.outcome, started.code);
   } else {
-    const state = port.decodeState(args.state);
+    const state = port.decodeState(program, args.state);
     instance = { state, view: port.hostView(program, state) };
   }
 

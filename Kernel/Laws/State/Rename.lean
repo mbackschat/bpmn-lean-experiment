@@ -214,7 +214,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     failure := s.failure.map (renameFailure r)
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
-    reachIn := (renameState r p c s).reachIn } := by
+    reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn } := by
   unfold renameState; rfl
 
 @[simp] theorem renameState_scopeOrdinals (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
@@ -241,7 +241,7 @@ theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continua
     intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
-    reachIn := (renameState r p c s).reachIn } := by
+    reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn } := by
   unfold renameState; rfl
 
 /-- The renaming recounts the busy index from the busy list of the state it renames into, and rebuilds the owner index
@@ -250,7 +250,8 @@ theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Cont
     ∃ renamed : State, renameState r p c s =
       { renamed with busyCount := busyMark ∅ renamed.busyScopes, owners := ownersOf renamed.scopeMap
                      attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
-                     reachIn := reachMark ∅ renamed.reachEntries } := by
+                     reachIn := reachMark ∅ renamed.reachEntries
+                     calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance)) } := by
   unfold renameState; exact ⟨_, rfl⟩
 
 /-- The renaming leaves the owner index indexing the renamed scope occurrences, whatever the state it renames. -/
@@ -310,7 +311,8 @@ include same
 afresh from the runs (`holdersOf`, `resumesOf`). -/
 theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
     { slots with compensation := { slots.compensation with holders := holdersOf slots.compensation.runMap
-                                                           resumes := resumesOf slots.compensation.runMap } } := by
+                                                           resumes := resumesOf slots.compensation.runMap
+                                                           triggers := runTriggersOf slots.compensation.runMap } } := by
   have ids : renameId r = id := funext (renameId_id same)
   have scopes : renameScope r = id := funext (renameScope_id same)
   have keys : renameKey r = id := funext fun key => by simp [renameKey, same, rename_id same]
@@ -322,13 +324,13 @@ theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
   have iteration : renameIteration r = id := funext fun iteration => by
     cases iteration <;> simp [renameIteration, renameScope_id same]
   cases slots with | mk parked heldMap multiInstanceMap compensation instances =>
-  cases compensation with | mk retained runMap holders resumes =>
+  cases compensation with | mk retained runMap holders resumes triggers =>
   have mapId : ∀ m : TreeMap Nat Iteration compare, m.map (fun _ => (id : Iteration → Iteration)) = m :=
     fun _ => Std.ExtTreeMap.map_id
   simp [renameSlots, ids, compensable, resume, iteration, names, renameScope_id same, Keyed.rebuild_self, mapId,
     activeRenamed_id]
   have runs := Keyed.rebuild_self runMap
-  exact ⟨Keyed.rebuild_self _, runs, by rw [runs]; exact ⟨rfl, rfl⟩⟩
+  exact ⟨Keyed.rebuild_self _, runs, by rw [runs]; exact ⟨rfl, rfl, rfl⟩⟩
 
 end Identity
 
@@ -416,6 +418,11 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
                         running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
                         leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅)
         resumes := resumesOf (slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
+          { scope := renameScope r key.scope, trigger := renameName r key.trigger }
+          { record with pending := record.pending.map (renameCompensable r)
+                        running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
+                        leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅)
+        triggers := runTriggersOf (slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
           { scope := renameScope r key.scope, trigger := renameName r key.trigger }
           { record with pending := record.pending.map (renameCompensable r)
                         running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)

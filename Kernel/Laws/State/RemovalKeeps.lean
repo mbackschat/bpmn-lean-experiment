@@ -142,7 +142,8 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
         (leaveScope_tokensIn formed.tokensIn child.id) (leaveScope_owners formed.rangeKeyed formed.owners child.id)
         (leaveScope_attached formed.rangeKeyed formed.attached child.id)
         (leaveScope_elements formed.rangeKeyed formed.elements child.id) (leaveScope_resumes s child.id)
-        (leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed child.id),
+        (leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed child.id)
+        (leaveScope_called formed.called formed.rangeKeyed child.id) (leaveScope_triggers s child.id),
     List.mem_map.mpr ⟨entry, (left.scopes entry).mpr
     ⟨inside, fun within => parent_not_within formed member link (named ▸ within)⟩, named⟩, left⟩
 
@@ -240,7 +241,8 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         (leaveScope_tokensIn formed.tokensIn first.id) (leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (leaveScope_elements formed.rangeKeyed formed.elements first.id) (leaveScope_resumes t first.id)
-        (leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id))
+        (leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id)
+        (leaveScope_called formed.called formed.rangeKeyed first.id) (leaveScope_triggers t first.id))
       ((left.occurrences record).mpr ⟨member, outside⟩)
       (fun occurrence inside same => only occurrence (left.occurrencesSublist.subset inside) same)
       (List.nodup_cons.mp nodup).2 restPlaced restUnowned

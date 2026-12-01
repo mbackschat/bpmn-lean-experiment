@@ -12,7 +12,7 @@ import {
   type IssuerLead, issuerLead, type IssuerText, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, type ScopeSlot, type UnitKey, unitRoot, UnitRootTag,
   UnitStepTag,
 } from "./key.js";
-import { orderedGet, type OrderedMap, orderedSize } from "./map.js";
+import { orderedGet, type OrderedMap, orderedOfSortedChecked, orderedSize } from "./map.js";
 import type { State } from "../state.js";
 
 /**
@@ -166,9 +166,14 @@ function roleRank(role: ActivationRole): number {
 }
 
 /** Lean's `Ord ActivationSlot`: by process instance, element, then role. */
-function compareActivationSlot(left: ActivationSlot, right: ActivationSlot): number {
+export function compareActivationSlot(left: ActivationSlot, right: ActivationSlot): number {
   return compareInstanceName(left.processInstance, right.processInstance) ||
     compareStrings(left.element, right.element) || roleRank(left.role) - roleRank(right.role);
+}
+
+/** The activation counters whose list view is `entries`, `undefined` when they are not in key order: the decode. */
+export function activationsOf(entries: readonly (readonly [ActivationSlot, number])[]): OrderedMap<ActivationSlot, number> | undefined {
+  return orderedOfSortedChecked(entries, compareActivationSlot);
 }
 
 /** Lean's `ClaimSlot.rank`: the counter map a slot counts in. */

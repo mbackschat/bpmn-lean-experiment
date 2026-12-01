@@ -180,13 +180,12 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
         parkedMap := s.slots.parkedMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
         heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held
         multiInstanceMap := s.slots.multiInstanceMap.filter fun _ record => !(s.subtree le scope).contains record.scope
-        compensation := {
-          retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope)
-          runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope
-          holders := holdersOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope)
-          resumes := resumesOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) }
+        compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
+          retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope) }
         instances := s.slots.instances.filter (!((s.subtree le scope).filter (· != scope)).contains ·.root) }
       draft
+      calledIn := countUnmark s.calledIn (s.calledBelow scope)
+      leftInstances := leftRecord s.leftInstances (s.calledBelow scope)
       busyCount := busyUnmark s.busyCount
         ((tokensTake s.tokensIn (s.subtree le scope)).2.2 ++
           (s.batchTokens.filter ((s.subtree le scope).contains ·.busyScope)).map (·.busyScope) ++
@@ -239,13 +238,12 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
         parkedMap := s.slots.parkedMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
         heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held
         multiInstanceMap := s.slots.multiInstanceMap.filter fun _ record => !(s.subtree le scope).contains record.scope
-        compensation := {
-          retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope)
-          runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope
-          holders := holdersOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope)
-          resumes := resumesOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) }
+        compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
+          retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope) }
         instances := s.slots.instances.filter (!((s.subtree le scope).filter (· != scope)).contains ·.root) }
       draft
+      calledIn := countUnmark s.calledIn (s.calledBelow scope)
+      leftInstances := leftRecord s.leftInstances (s.calledBelow scope)
       busyCount := busyUnmark s.busyCount ((tokensTake s.tokensIn (s.subtree le scope)).2.2 ++
           (s.batchTokens.filter ((s.subtree le scope).contains ·.busyScope)).map (·.busyScope) ++
           ((itemList s.openItems).filter fun item =>
@@ -498,7 +496,7 @@ theorem clearInside_indexed (s : State) (scope : ScopeOccurrenceId) (keep : List
     HoldersIndexed (s.clearInside le scope keep).slots.compensation := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made]
-  exact holdersOf_indexed _ _ _
+  exact holdersOf_indexed _ _ _ _
 
 /-- Leaving a scope occurrence keeps the index its clearing builds. -/
 theorem leaveScope_indexed (s : State) (scope : ScopeOccurrenceId) :
@@ -523,7 +521,9 @@ theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
       reachIn := reachUnmark (s.clearInside le scope).reachIn
         (((s.clearInside le scope).scopeMap[scope]?).toList.flatMap ScopeOccurrence.elementReach)
       idled := idleReport (s.clearInside le scope).idled (s.clearInside le scope).issuing
-        (((s.clearInside le scope).scopeMap[scope]?).toList.filterMap (·.parent)) } ∧
+        (((s.clearInside le scope).scopeMap[scope]?).toList.filterMap (·.parent))
+      calledIn := countUnmark (s.clearInside le scope).calledIn ((s.clearInside le scope).calledAt scope)
+      leftInstances := leftRecord (s.clearInside le scope).leftInstances ((s.clearInside le scope).calledAt scope) } ∧
     (s.leaveScope le scope).instanceId = s.instanceId := by
   simp [State.leaveScope, State.clearInside, State.recordCancelled, eraseCounters_eq, ownerIn]
 
@@ -825,7 +825,8 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
     have items := clearedItems_congr (le := le) (s := s) (t := State.withoutRecord s id) (by rw [withoutRecord_eq])
       (by rw [withoutRecord_eq]) scope []
     simp only [State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, tree, keyOf, cleared, items,
-      foldl_eraseCounters, eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter]
+      foldl_eraseCounters, eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter, State.calledAt,
+      State.calledBelow]
     simp only [withoutRecord_eq, filter_erase_comm, scopesBelow_def]
   exact (show _ = { { (State.withoutRecord s id).leaveScope le scope with busyCount := ∅, idled := ∅ } with
       busyCount := ((State.withoutRecord s id).leaveScope le scope).busyCount

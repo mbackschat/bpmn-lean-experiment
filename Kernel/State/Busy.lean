@@ -21,16 +21,25 @@ one element within a scope occurrence are one key range. Its TypeScript pair is 
 namespace Kernel
 
 /-- `count` with one more busy mark on each of `scopes`, repeats counted (`State.busyCount`). -/
-def busyMark (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId) :
+abbrev busyMark (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId) :
     TreeMap ScopeOccurrenceId Nat compare :=
-  scopes.foldl (fun count scope => count.insert scope (count.getD scope 0 + 1)) count
+  countMark count scopes
 
 /-- `count` with one busy mark fewer on each of `scopes`, a count reaching zero erased (`State.busyCount`). -/
-def busyUnmark (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId) :
+abbrev busyUnmark (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId) :
     TreeMap ScopeOccurrenceId Nat compare :=
-  scopes.foldl (fun count scope =>
-    let n := count.getD scope 0
-    if n ≤ 1 then count.erase scope else count.insert scope (n - 1)) count
+  countUnmark count scopes
+
+/-- The called-instance index's shape (`State.calledIn`, DC21, DC24): how many standing scope occurrences call each process
+instance name, with no entry for a count of zero, so whether a name is called is one lookup. -/
+abbrev CalledIndex := TreeMap InstanceName Nat compare
+
+/-- The names the process instances a closure left had (`State.leftInstances`): a set, emptied at commit. -/
+abbrev LeftInstances := TreeMap InstanceName Unit compare
+
+/-- `left` with `names` added. -/
+def leftRecord (left : LeftInstances) (names : List InstanceName) : LeftInstances :=
+  names.foldl (fun left name => left.insert name ()) left
 
 /-- The idle reports' shape (`State.idled`): under each issuer (`State.issuing`), the scope occurrences a writer
 unmarked or entered while it issued. Keyed by the issuer, not by when, so two units' reports land alike in either

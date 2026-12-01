@@ -7,9 +7,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
-import { activity, append, base, callWork, definitionRef, end, flow, start, task, withFlows, withOptions, wired } from "./admission-refusal-support.ts";
+import {
+  activity, append, base, callWork, definitionRef, end, eventSubProcess, flow, gateway, model, scope, signal, signalThrow, start, task, throwing,
+  userWork, withFlows, withOptions, wired,
+} from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
 const bounds = (instanceIdentityBytes: number): Json => ({
@@ -33,4 +36,40 @@ test("a Call whose called instance's identifier exceeds the bound is refused as 
 
 test("a Call whose called instance's identifier takes exactly the bound starts it", () => {
   assert.equal(started(14).ok, true);
+});
+
+/**
+ * Under `orderInvariant` the commit numbers one closure's activations of `C` in its schedule-free order, so the commit
+ * can raise the number a Call measured its instance by: the start forks to the Signal throw `X` and the Tasks `T1`..`T9`,
+ * each leading to `C`, whose called process waits in `CU`; the root's Event Sub-Process `H` catches the Signal. `C`
+ * through `X` runs first, so its invoke measures `call:1:I:1:C:1`, 14 bytes, but its unit is the deepest, so the commit
+ * numbers it 10: `call:1:I:1:C:10`, 15 bytes, which the commit's check refuses past a 14-byte bound.
+ */
+function forked(instanceIdentityBytes: number) {
+  const tasks = Array.from({ length: 9 }, (_, at) => `T${String(at + 1)}`);
+  const json = model([
+    start("S"), gateway("P", "parallel"), throwing("X", signalThrow), ...tasks.map((id) => activity(id, "manual")), activity("C", callWork()),
+    end("E"), scope("H", eventSubProcess(signal(), false)), start("HS", signal(), [], "H"), end("HE", "none", "H"), start("CS"),
+    activity("CU", userWork()), end("CE"),
+  ], [
+    flow("s", "S", "P"), flow("px", "P", "X"), flow("x", "X", "C"), ...tasks.flatMap((id) => [flow(`p${id}`, "P", id), flow(`c${id}`, id, "C")]),
+    flow("c", "C", "E"), flow("h", "HS", "HE"), flow("cs", "CS", "CU"), flow("cu", "CU", "CE"),
+  ])(base());
+  const program = { ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true }] };
+  const decoded = decodeProgram(wired(withOptions(program, { ...bounds(instanceIdentityBytes), branchSchedule: "orderInvariant" })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  const stimulus = stimulusFromJson({ commandId: "c", kind: "start", instanceId: "I", variables: [] });
+  assert.ok(stimulus.ok, stimulus.ok ? "" : stimulus.refusal);
+  return step(decoded.value, null, stimulus.value[1]);
+}
+
+test("under orderInvariant the commit refuses a called instance its activation's committed number takes past the bound", () => {
+  assert.deepEqual(forked(14), { ok: false, failure: { tag: "unsupported", code: "instance-identity-bound" } });
+});
+
+test("under orderInvariant the commit keeps called instances whose committed numbers fit the bound", () => {
+  const outcome = forked(15);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
+  assert.deepEqual(valuesOf(outcome.value.scopes).flatMap((entry) => entry.calledInstance ?? []).filter((name) => name === "call:1:I:1:C:10"),
+    ["call:1:I:1:C:10"]);
 });

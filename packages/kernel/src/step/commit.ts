@@ -18,9 +18,10 @@ import {
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
   ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach,
-  occurrenceOf, orderedFind, runList,
-  orderedAny, scopeList,
+  occurrenceOf, orderedFind,
+  compareActivationSlot, compareInstanceName, sameInstanceName,
 } from "../state.js";
+import { eraseRange } from "../state/range.js";
 import { instanceCallDepth } from "../state/call-depth.js";
 import { renameId, type Rename, renameScope, renameState } from "../state/rename.js";
 import { orderKey, runPositions, type RunLog } from "./order.js";
@@ -338,11 +339,11 @@ function raiseCounter<K>(counters: OrderedMap<K, number>, slot: K, ordinal: numb
 }
 
 /**
- * One advanced slot's next ordinal raised into its renamed counter, where its renamed owner stands in `renamed`, whose
- * live instances are `live`. An activation counter keeps the last activation numbered, one below the slot's next,
- * under the instance's committed name; an instance the closure left keeps none (DC24's prune).
+ * One advanced slot's next ordinal raised into its renamed counter, where its renamed owner stands in `renamed`. An
+ * activation counter keeps the last activation numbered, one below the slot's next, under the instance's committed
+ * name; an instance the closure left keeps none (DC24's prune, `instanceLive`).
  */
-function advanceSlot(rename: Rename, renamed: State, live: ReadonlySet<string>, state: State, claim: ClaimSlot, ordinal: number): State {
+function advanceSlot(rename: Rename, renamed: State, state: State, claim: ClaimSlot, ordinal: number): State {
   switch (claim.tag) {
     case ClaimSlotTag.Scope:
     case ClaimSlotTag.Occurrence: {
@@ -361,10 +362,8 @@ function advanceSlot(rename: Rename, renamed: State, live: ReadonlySet<string>, 
       return { ...state, nextOrder: Math.max(ordinal, state.nextOrder) };
     case ClaimSlotTag.Activation: {
       const slot = { ...claim.slot, processInstance: renameInstanceName(claim.slot.processInstance, rename) };
-      if (typeof slot.processInstance !== "string" || !live.has(slot.processInstance)) return state;
-      const count = Math.max(ordinal - 1, activationCount(state, slot));
-      return { ...state, activations: [{ ...slot, count }, ...state.activations.filter((entry) =>
-        !(entry.processInstance === slot.processInstance && entry.element === slot.element && entry.role === slot.role))] };
+      if (!instanceLive(renamed, slot.processInstance)) return state;
+      return { ...state, activations: raiseCounter(state.activations, slot, ordinal - 1, compareActivationSlot) };
     }
   }
   return assertNever(claim);
@@ -376,8 +375,7 @@ function advanceSlot(rename: Rename, renamed: State, live: ReadonlySet<string>, 
  * closure removed goes, as it went with its owner.
  */
 function advanceCounters(rename: Rename, next: readonly (readonly [ClaimSlot, number])[], renamed: State): State {
-  const live = liveInstances(renamed);
-  return next.reduce((state, [claim, ordinal]) => advanceSlot(rename, renamed, live, state, claim, ordinal), renamed);
+  return next.reduce((state, [claim, ordinal]) => advanceSlot(rename, renamed, state, claim, ordinal), renamed);
 }
 
 /** Lean's `sameIssuerName`: whether two fresh issues share their index and their units agree on depth, fingerprint and root. */
@@ -435,27 +433,40 @@ function compactAt(schedule: BranchSchedule, start: State, position: (unit: Unit
 }
 
 /**
- * The process instances Lean's `countLive` keeps the activation counters of: the process instance itself, every one a
- * standing scope occurrence calls, and the thrower's of every compensation run in progress, which in an admitted model
- * is the run's own instance and so adds none. A counter's instance is committed, so only committed names can be its: a
- * pending name equals no committed one (Lean's `InstanceName` equality), and the set holds identifiers.
+ * Lean's `instanceLive`: whether `state` still names the process instance `name`, so the commit keeps its activation
+ * counters (DC24): the process instance itself, one a standing scope occurrence calls, or the thrower's of a
+ * compensation run in progress, which in an admitted model is the run's own instance and so adds none. Read off the
+ * called-instance and trigger indexes, each a lookup.
  */
-function liveInstances(state: State): ReadonlySet<string> {
-  const live = new Set<string>([state.instanceId]);
-  const add = (name: InstanceName | null): void => { if (typeof name === "string") live.add(name); };
-  for (const scope of scopeList(state.scopes)) add(scope.calledInstance);
-  for (const run of runList(state.slots.compensation.runs)) add(run.trigger.processInstanceId);
-  return live;
+function instanceLive(state: State, name: InstanceName): boolean {
+  return sameInstanceName(name, state.instanceId) || orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0 ||
+    orderedGetD(state.slots.compensation.triggers, name, compareInstanceName, 0) !== 0;
+}
+
+/**
+ * Lean's `pruneLeft`: the activation counters once the commit prunes the instances the closure left (DC24): for each
+ * name a writer recorded leaving (`leftInstances`) that `state` no longer names, its counters as the one key range they
+ * form, since a slot leads with its process instance (`compareActivationSlot`), never a pass over the counters.
+ */
+function pruneLeft(state: State): State["activations"] {
+  return orderedEntries(state.leftInstances).reduce((counters, [name]) => instanceLive(state, name) ? counters
+    : eraseRange(counters, { processInstance: name, element: "", role: ActivationRole.Element },
+      (slot) => sameInstanceName(slot.processInstance, name), compareActivationSlot), state.activations);
 }
 
 /**
  * Lean's `boundIdentities`: refuse a committed state that names a called instance past `Bounds.instanceIdentityBytes`
  * (OD14). A Call refuses such an instance when it invokes it (`invoke`) by the number its activation takes if no unit
  * yet to run issues another of its counter before it, which under `orderInvariant` the commit may raise
- * (`ctxProvisional`); this refuses that rest once the commit has resolved the name.
+ * (`ctxProvisional`); this refuses that rest once the commit has resolved the name. It reads only the names the
+ * closure's journal starts an occurrence in that a standing scope occurrence still calls (`calledIn`), each a lookup,
+ * and none when the state calls no instance: a called instance the closure entered that still stands began its none
+ * start in this closure under its name (`invoke` signals that begin in the root it enters), and every name its start
+ * state calls is within the bound, as the commit that made that state, or the host's decode of it, checked.
  */
 export function boundIdentities(bound: number, state: State): Outcome {
-  if (orderedAny(state.scopes, (_, scope) => scope.calledInstance !== null && utf8ByteSize(instanceText(scope.calledInstance)) > bound)) {
+  if (state.calledIn !== null && state.journal.some((transition) => transition.started.some(({ occurrence: { processInstanceId: name } }) =>
+    orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound))) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only: a Call's activation number grows with its closure
   }
   return committed(state);
@@ -469,7 +480,6 @@ export function boundIdentities(bound: number, state: State): Outcome {
  * with the transitions.
  */
 export function orderJournal(schedule: BranchSchedule, start: State, state: State, log: RunLog): Outcome {
-  const live = liveInstances(state);
   const position = runPositions(log);
   return compactAt(schedule, start, position, {
     ...state, journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
@@ -477,6 +487,6 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
     busyCount: busyUnmark(state.busyCount, allTokens(state).slice(0, orderedSize(state.queuedTokens)).map((token) => token.scope)),
     reachIn: reachUnmark(state.reachIn, allTokens(state).slice(0, orderedSize(state.queuedTokens)).flatMap(tokenReach)),
     idled: null, tokensIn: null,
-    activations: state.activations.filter((count) => typeof count.processInstance === "string" && live.has(count.processInstance)),
+    activations: pruneLeft(state), leftInstances: null,
   });
 }

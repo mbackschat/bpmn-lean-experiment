@@ -298,10 +298,10 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
   slotsIssued s holds := ops.slotsIssued s holds.1
-  store s compensation holds kept contexts resumes provenance indexed counted :=
+  store s compensation holds kept contexts resumes provenance indexed counted triggered :=
     have stored := ops.store s compensation holds.1 kept contexts (fun run member element at_ leave resumed =>
       (resumes run member element at_ leave resumed).imp fun _ => And.imp_left And.left)
-      (provenance.weaken fun _ => And.left) indexed counted
+      (provenance.weaken fun _ => And.left) indexed counted triggered
     ⟨⟨stored.1, side.storeRuns s compensation holds.1 (fun run member context running =>
       (contexts run member context running).imp_right fun none ⟨body, inside, active⟩ => none body inside active)
       (fun run member element at_ leave resumed => .inr ((resumes run member element at_ leave resumed).imp
@@ -486,8 +486,8 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
 theorem compensationOps_alongside {program : Program} (side : StoresAlongside program rel)
     (ops : Laws.Compensation.CompensationOps program (WellFormed program)) :
     Laws.Compensation.CompensationOps program fun s => WellFormed program s ∧ rel s where
-  store s compensation holds runs provenance indexed counted :=
-    ⟨ops.store s compensation holds.1 runs provenance indexed counted, side.storeRuns s compensation holds.1
+  store s compensation holds runs provenance indexed counted triggered :=
+    ⟨ops.store s compensation holds.1 runs provenance indexed counted triggered, side.storeRuns s compensation holds.1
       (fun run member _ inside => .inl ⟨run, runs run member, inside⟩)
       (fun run member _ at_ leave resumed => .inl (.inr (.inr ⟨run, runs run member, at_, leave, resumed⟩)))
       (provenance.mono fun _ => False.elim) holds.2⟩

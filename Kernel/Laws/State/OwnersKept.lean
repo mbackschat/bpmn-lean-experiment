@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.ReachKept
+public import Kernel.Laws.State.CalledKept
 
 /-! # Laws of the kernel state: the owner index's writers
 
@@ -33,21 +33,6 @@ theorem enterCalled_owners {s : State} (indexed : OwnersIndexed s) (program : Pr
   rw [enterCalled_eq]
   dsimp only [OwnersIndexed]
   exact indexed.enter _ ⟨_, _, _, some call.id, _⟩
-
-/-- The entries `State.scopesBelow` reads are those keyed strictly below the scope occurrence, each under its own key. -/
-theorem mem_scopesBelow {s : State} (keyed : ScopesKeyed s.scopeMap) (scope : ScopeOccurrenceId) {entry : ScopeOccurrence} :
-    entry ∈ s.scopesBelow scope ↔ s.scopeMap[entry.id]? = some entry ∧ State.below scope.segments entry.id.segments = true := by
-  rw [scopesBelow_def, Range.rangeValues_eq_filter _ (RangeScopes.below_interval scope)]
-  simp only [List.mem_map, List.mem_filter]
-  constructor
-  · rintro ⟨⟨key, found⟩, ⟨member, inside⟩, rfl⟩
-    have at_ := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp member
-    have named := keyed key found at_
-    simp only at named inside
-    subst named
-    exact ⟨at_, inside⟩
-  · rintro ⟨at_, inside⟩
-    exact ⟨(entry.id, entry), ⟨Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr at_, inside⟩, rfl⟩
 
 /-- Clearing inside a scope occurrence keeps the owner index coherent: it drops the entries it cuts from under their owners. -/
 theorem clearInside_owners {s : State} (ready : RangeKeyed s) (indexed : OwnersIndexed s) (scope : ScopeOccurrenceId)

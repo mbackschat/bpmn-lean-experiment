@@ -85,10 +85,10 @@ theorem misfiled_item_rejected (kind : OpenKind) :
 
 /-- A start fact pending without its counter breaks `StartsCounted`. -/
 theorem uncounted_start_rejected (kind : OpenKind) :
-    ¬ StartsCounted { sample kind with draft := { started := [startFact innerTask] }, activations := [] } :=
+    ¬ StartsCounted { sample kind with draft := { started := [startFact innerTask] }, activations := ∅ } :=
   fun counted => by
     obtain ⟨_, member, _⟩ := counted (startFact innerTask) (by simp [starts])
-    simp at member
+    simp [mem_counts] at member
 
 /-- A Sub-Process scope owned by an occurrence of another scope occurrence breaks `OwnedBelow`. -/
 theorem misplaced_owner_rejected (kind : OpenKind) :
@@ -146,9 +146,9 @@ theorem reservation_owner_rejected (kind : OpenKind) :
 
 /-- An occurrence the counters never numbered breaks `OccurrencesCounted`, so a fresh activation could repeat it. -/
 theorem uncounted_occurrence_rejected (kind : OpenKind) :
-    ¬ OccurrencesCounted { sample kind with activations := [] } := fun counted => by
+    ¬ OccurrencesCounted { sample kind with activations := ∅ } := fun counted => by
   obtain ⟨_, member, _⟩ := counted subProcess (by simp [sample])
-  simp at member
+  simp [mem_counts] at member
 
 /-- Two occurrences of one key break `Distinct`. -/
 theorem rekeyed_rejected (kind : OpenKind) :

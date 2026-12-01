@@ -94,7 +94,7 @@ def InterruptingCatch (interrupting : Bool) (inside : ScopeOccurrenceId → Prop
     (∀ scope ∈ after.scopes, ¬ inside scope.id) ∧
     (∃ kept, Laws.State.allQueuedTokens after = kept ++ flows.map (Token.flow · parent) ∧
       ∀ token ∈ kept, token ∈ Laws.State.allQueuedTokens before ∧ ¬ inside token.busyScope) ∧
-    ∀ counter ∈ before.activations, ∃ later ∈ after.activations, later.processInstance = counter.processInstance ∧
+    ∀ counter ∈ before.counts, ∃ later ∈ after.counts, later.processInstance = counter.processInstance ∧
       later.element = counter.element ∧ later.role = counter.role ∧ counter.count ≤ later.count
 
 /-! ## Events no catcher takes -/

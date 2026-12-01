@@ -176,7 +176,10 @@ structure State where
   /-- Every identity issued in the closure in progress, with the slot it takes its committed ordinal in: written at issue,
   emptied by the commit's compaction, which renames each to its ordinal (`Step.compact`, DC12). Empty at commit. -/
   issued : TreeMap Issue ClaimSlot compare := ∅
-  activations : List ActivationCount := []
+  /-- The activation counters (R8, DC24 form C): under each (process instance, element, role) slot, the last activation
+  the commit numbered on it. Keyed by the slot, process instance first, so one instance's counters are one key range
+  the commit prunes when the instance is left (`Step.orderJournal`). Only the commit writes it (`Step.advanceCounters`). -/
+  activations : TreeMap ActivationSlot Nat compare := ∅
   /-- The next compensation completion number (`takeCompletion`), taken in run order as a record completes, which only the
   sites that order records read. -/
   nextCompletion : Nat := 1
@@ -248,6 +251,14 @@ structure State where
   keys (`Feature.Flow.positions`) without a pass over the tokens, items, scope occurrences and slots. Written with the
   entries it counts, only by the State layer and `Kernel.Step`; `State.renameState` recounts it. -/
   reachIn : ReachIndex := ∅
+  /-- The called-instance index (DC21, DC24): under each process instance name, how many standing scope occurrences call
+  it (`Laws.State.CalledIndexed`), so whether a closure still names an instance (`Step.instanceLive`) is a lookup.
+  Written with the scope occurrences, only by the State layer; `State.renameState` recounts it. -/
+  calledIn : CalledIndex := ∅
+  /-- The names of the process instances whose root scope occurrence a writer removed in the closure in progress, so the
+  commit prunes the activation counters of the instances the closure left (DC24, `Step.orderJournal`) by key range,
+  without a pass over the counters. Written beside `calledIn`, only by the State layer; emptied at commit. -/
+  leftInstances : LeftInstances := ∅
 
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader of
@@ -357,6 +368,11 @@ key it is the list view's search (`Laws.State.scopeOf?_find`). -/
 @[expose] def scopeOf? (state : State) (id : ScopeOccurrenceId) : Option ScopeOccurrence :=
   (state.scopeMap[id]?).filter (·.id == id)
 
+/-- The instance the scope occurrence keyed `id` calls, as a list: empty when it calls none or is absent; what a writer
+that replaces or removes the entry unmarks from the called-instance index (`calledIn`). -/
+@[expose] def calledAt (state : State) (id : ScopeOccurrenceId) : List InstanceName :=
+  (state.scopeMap[id]?).toList.filterMap (·.calledInstance)
+
 /-- Whether `scope` is the root of a called process instance, which hides its caller's variables. -/
 def calledRoot (state : State) (scope : ScopeOccurrenceId) : Bool :=
   ((state.scopeOf? scope).bind (·.calledInstance)).isSome
@@ -423,8 +439,7 @@ def instanceOf (state : State) (scope : ScopeOccurrenceId) : InstanceName :=
 
 /-- The last activation `slot`'s counter in `state` issued, 0 if it has none. -/
 @[expose] def activationCount (state : State) (slot : ActivationSlot) : Nat :=
-  ((state.activations.find? fun count =>
-    count.processInstance == slot.processInstance && count.element == slot.element && count.role == slot.role).map (·.count)).getD 0
+  state.activations.getD slot 0
 
 /-- A fresh activation of `element` under `role` in `processInstance`: the running unit's next issue, which the commit
 numbers on the (process instance, element, role) counter in the closure's issue order (`Step.compact`, KD5), so no hook
@@ -565,6 +580,7 @@ def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId
   let (state, ordinal) := state.issue (.scope { parent, element })
   let id := parent.child element ordinal
   let (state, position) := state.issuePosition
+  let left := state.calledAt id
   ({ state with
       scopeMap := state.scopeMap.insert id { id, element := some element, position, occurrence }
       owners := ownersPut (ownersDrop state.owners id ((state.scopeMap[id]?).bind (·.occurrence))) id occurrence
@@ -573,6 +589,8 @@ def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId
         ((state.scopeMap[id]?).toList.filterMap (·.parent))
       reachIn := reachUnmark (reachMark state.reachIn ({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach)
         ((state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach)
+      calledIn := countUnmark state.calledIn left
+      leftInstances := leftRecord state.leftInstances left
       idled := idleReport state.idled state.issuing (id :: (state.scopeMap[id]?).toList.filterMap (·.parent)) }, id)
 
 /-- The elements the scope occurrence `scope` declares: for a called root, the process-level elements of the process its

@@ -2,7 +2,7 @@ module
 
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Committed
-public import Kernel.Laws.State.ReachKept
+public import Kernel.Laws.State.CalledKept
 
 /-! # Laws of the kernel state: the fresh instance
 
@@ -47,7 +47,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   distinct := ⟨by simp only [initial_eq]; exact occurrencesKeyed_empty, by simp [initial_eq, keyedBy_empty],
     by simp only [initial_eq]; exact scopesKeyed_insert_at scopesKeyed_empty rfl, by simp [initial_eq]⟩
   startedOnce := by simp [StartedOnce, starts, initial_eq]
-  activations := ⟨by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
+  activations := ⟨by simp [State.counts, initial_eq], by simp [State.counts, initial_eq]⟩
   reservations := by simp [ReservationsUnstarted, initial_eq]
   owned := ⟨by simp [initial_eq], by simp [initial_eq, itemList_empty], by simp [initial_eq, itemList_empty], by simp [initial_eq, itemList_empty],
     by simp [initial_eq], by simp [scopeIds, initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
@@ -77,6 +77,8 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   holders := fun _ _ => by simp [initial_eq]
   resumes := by rw [initial_eq]; exact resumesOf_counts ∅
   reach := initial_reach instanceId variables businessKey
+  called := initial_called instanceId variables businessKey
+  triggers := fun _ => by simp [initial_eq]
   tokensIn := fun _ _ => by simp [initial_eq]
   owners := by
     rw [OwnersIndexed, initial_eq]

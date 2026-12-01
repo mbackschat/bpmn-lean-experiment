@@ -43,7 +43,7 @@ export { definitionCapabilities, hostRequirements, hostView, refusesSignalVariab
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
   TimerScheduleTag, TriggerTag, WorkTag, assertNever, elementActivity, elementHeader, elementScope, programBoundary,
-  programElement, programTarget,
+  programElement, programTarget, utf8ByteSize,
 } from "./il/types.js";
 export type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,
@@ -56,8 +56,9 @@ export {
   insertScope, scopeList, scopeMapOf, insertItem, itemList, openItemsOf, variablesList, variablesMapOf, orderedInsert, variableList, variableSetOf,
 } from "./state.js";
 export type { Compensable, CompensableChild, CompensationRun, Compensations, FeatureSlots, Held, Iteration, MultiInstanceRun, Occurrence, OpenItem, Parked, ScopeOccurrence, Variables } from "./state.js";
-export { compareScopeOccurrenceId, rootScope, scopeParent } from "./state/key.js";
+export { compareScopeOccurrenceId, instanceText, rootScope, scopeParent } from "./state/key.js";
 export type { OccurrenceId, ScopeSlot } from "./state/key.js";
+export { activationsOf, type ActivationSlot } from "./state/issue.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
 export { recountBusy, restoreIndexes } from "./state/rename.js";
 export type {

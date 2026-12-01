@@ -75,9 +75,11 @@ theorem clearInside_compensation (s : State) (scope : ScopeOccurrenceId) (keep :
       { retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope)
         runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope
         holders := holdersOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope)
-        resumes := resumesOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) } := by
+        resumes := resumesOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope)
+        triggers := runTriggersOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope) } := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made]
+  rfl
 
 /-- The list view of `clearInside_compensation`'s runs: the runs outside the scope occurrence, in order. -/
 theorem clearInside_runs (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :

@@ -62,7 +62,8 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
         retained := slots.compensation.retained.filter (!nested.contains ·.scope)
         runMap := slots.compensation.runMap.filter fun key _ => !inside.contains key.scope
         holders := holdersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
-        resumes := resumesOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope) }
+        resumes := resumesOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
+        triggers := runTriggersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope) }
       instances := slots.instances.filter (!nested.contains ·.root) } := by
   simp only [FeatureSlots.clear, Compensations.dropScopes, parked_eraseScopes]
 
@@ -154,8 +155,9 @@ theorem key_eq_iff {run other : CompensationRun} : run.key = other.key ↔ run.s
   simp only [CompensationRun.key, RunKey.mk.injEq]
 
 /-- The list view of a literal's map. -/
-@[simp] theorem runs_mk (retained : List Compensable) (runMap : RunMap) (holders : Holders) (resumes : ReachIndex) :
-    ({ retained, runMap, holders, resumes } : Compensations).runs = runList runMap := rfl
+@[simp] theorem runs_mk (retained : List Compensable) (runMap : RunMap) (holders : Holders) (resumes : ReachIndex)
+    (triggers : TreeMap InstanceName Nat compare) :
+    ({ retained, runMap, holders, resumes, triggers } : Compensations).runs = runList runMap := rfl
 
 theorem mem_runList {m : RunMap} {run : CompensationRun} : run ∈ runList m ↔ m[run.key]? = some run.toRecord := by
   simp only [runList, List.mem_map]
@@ -546,6 +548,11 @@ theorem keptAlive_eq (slots : FeatureSlots) :
 theorem contexts_eq (record : RunRecord) : record.contexts = record.running.map (·.1) := by
   unfold RunRecord.contexts; rfl
 
+/-- The trigger index counts the process instances the runs' triggers name (DC21, DC29): each name's count is how many
+runs throw in it, zero when absent, so the commit's liveness read (`Step.instanceLive`) takes the index for the runs. -/
+def TriggersCounted (compensation : Compensations) : Prop :=
+  ∀ name, compensation.triggers.getD name 0 = (compensation.runMap.keys.map (·.trigger.processInstanceId)).count name
+
 /-- The running-context index holds, under each context, exactly the keys of the runs whose `running` holds it: the
 coherence law of `Compensations.holders` (DC29), so a reader may take the index for a search of the runs (`holder?_find`,
 `held_any`). Every compensation primitive keeps it (`putRun_indexed` and its siblings), so no feature proves it. -/
@@ -687,8 +694,9 @@ theorem putRun_runs (compensation : Compensations) (run : CompensationRun) :
   unfold Compensations.dropScopes; rfl
 
 /-- A compensation with the index built afresh from its runs is indexed, whatever its resume index. -/
-theorem holdersOf_indexed (retained : List Compensable) (runMap : RunMap) (resumes : ReachIndex) :
-    HoldersIndexed { retained, runMap, holders := holdersOf runMap, resumes } :=
+theorem holdersOf_indexed (retained : List Compensable) (runMap : RunMap) (resumes : ReachIndex)
+    (triggers : TreeMap InstanceName Nat compare) :
+    HoldersIndexed { retained, runMap, holders := holdersOf runMap, resumes, triggers } :=
   fun context key => mem_holdersOf runMap context key
 
 /-- Replacing the retained records keeps the index: it summarizes the runs alone. -/

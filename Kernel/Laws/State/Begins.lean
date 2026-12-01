@@ -173,8 +173,7 @@ theorem Activated.of_issue_issue {before after : State} {first : ClaimSlot} {ins
 
 theorem Activated.keyed {before after : State} {inst : InstanceName} {element : ElementId} {role : ActivationRole} {a : Issue}
     (activated : Activated before after inst element role a) (keyed : ActivationsKeyed before) : ActivationsKeyed after := by
-  exact ⟨by rw [activated.activations]; exact keyed.keys, by rw [activated.activations]; exact keyed.positive,
-    by rw [activated.activations]; exact keyed.resolved⟩
+  exact keyed.congr activated.activations
 
 /-- A counter step keeps every count. -/
 theorem Activated.counted {before after : State} {inst : InstanceName} {element : ElementId} {role : ActivationRole} {a : Issue}
@@ -284,6 +283,7 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   ownersIndex : after.owners = before.owners := by rfl
   attachedIndex : after.attached = before.attached := by rfl
   elementsIndex : after.elements = before.elements := by rfl
+  calledIndex : after.calledIn = before.calledIn := by rfl
   /-- Every begun occurrence is keyed in the scope occurrence it begins in (DC26). -/
   keyed : begun.id.scope = request.scope
   /-- A fresh order position of the begun occurrence is a standing reservation's, or its identity's issue, which the
@@ -498,7 +498,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach⟩
+    ?resumes, ?reach, ?called, ?triggers⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | ⟨old, _⟩
@@ -551,10 +551,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     exact factNew fact inside
   case activations =>
     rcases begins.source with ⟨_, reservation⟩ | ⟨_, rekeyed⟩ | fresh
-    · exact ⟨reservation.activations ▸ formed.activations.keys, reservation.activations ▸ formed.activations.positive,
-      reservation.activations ▸ formed.activations.resolved⟩
-    · exact ⟨rekeyed.activations ▸ formed.activations.keys, rekeyed.activations ▸ formed.activations.positive,
-      rekeyed.activations ▸ formed.activations.resolved⟩
+    · exact formed.activations.congr reservation.activations
+    · exact formed.activations.congr rekeyed.activations
     · exact fresh.activated.keyed formed.activations
   case reservations =>
     exact fun occurrence member unbegun fact started => by
@@ -717,6 +715,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case busy => exact busy
   case holders => exact begins.slots ▸ formed.holders
   case resumes => exact begins.slots ▸ formed.resumes
+  case called => exact formed.called.frame begins.calledIndex begins.scopeMap
+  case triggers => exact begins.slots ▸ formed.triggers
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, begins.queued, begins.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, begins.ownersIndex, begins.scopeMap]; exact formed.owners

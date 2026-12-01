@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, rootScope, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import { decodeProgram, entriesOf, rootScope, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 import {
@@ -59,6 +59,6 @@ test("a loop of completed calls keeps the process root's instance entry alone", 
 
 test("a loop of completed calls keeps the process instance's activation counters alone", () => {
   const one = afterCalls(1);
-  assert.deepEqual([...new Set(one.activations.map((count) => count.processInstance))], ["I"]);
-  assert.deepEqual(afterCalls(4).activations.length, one.activations.length);
+  assert.deepEqual([...new Set(entriesOf(one.activations).map(([slot]) => slot.processInstance))], ["I"]);
+  assert.deepEqual(entriesOf(afterCalls(4).activations).length, entriesOf(one.activations).length);
 });

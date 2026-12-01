@@ -190,7 +190,8 @@ export interface KernelPort<P, S, I> {
   /** The canonical state observation (`Kernel.Run.observationJson`). */
   readonly observation: (program: P, state: S) => JsonValue;
   readonly encodeState: (state: S) => JsonValue;
-  readonly decodeState: (json: JsonValue) => S;
+  /** A state `encodeState` wrote for `program`, which the decode checks against that program's identity bound. */
+  readonly decodeState: (program: P, json: JsonValue) => S;
   /** The Script Task an effect wait runs, `null` for any other effect. */
   readonly scriptOf: (program: P, wait: WaitView) => ScriptSource | null;
 }

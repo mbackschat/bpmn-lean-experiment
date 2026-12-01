@@ -73,6 +73,10 @@ import {
   type ScopeOccurrence,
   type ScopeOccurrenceId,
   type ScopeSlot,
+  type ActivationSlot,
+  activationsOf,
+  instanceText,
+  utf8ByteSize,
   type State,
 } from "@bpmn-lean/kernel";
 
@@ -164,7 +168,9 @@ export type HostInput = Readonly<{ input: Input; firing: TimerFiring | null }>;
 export { defaultBounds, isJavascriptFormat } from "@bpmn-lean/kernel";
 
 /** A committed state as `encodeState` writes it: every keyed family as its list view. */
-type WireState = Omit<State, "scopes" | "occurrences" | "variables" | "openItems" | "itemOrdinals" | "scopeOrdinals" | "occurrenceOrdinals" | "slots"> & {
+type WireState = Omit<
+  State, "scopes" | "occurrences" | "variables" | "openItems" | "itemOrdinals" | "scopeOrdinals" | "occurrenceOrdinals" | "activations" | "slots"
+> & {
   readonly scopes: readonly ScopeOccurrence[];
   readonly occurrences: readonly Occurrence[];
   readonly variables: readonly (readonly [ScopeOccurrenceId, readonly KernelBinding[]])[];
@@ -172,11 +178,12 @@ type WireState = Omit<State, "scopes" | "occurrences" | "variables" | "openItems
   readonly itemOrdinals: readonly (readonly [KernelOccurrenceId, number])[];
   readonly scopeOrdinals: readonly (readonly [ScopeSlot, number])[];
   readonly occurrenceOrdinals: readonly (readonly [ScopeSlot, number])[];
+  readonly activations: readonly (readonly [ActivationSlot, number])[];
   readonly slots: Omit<FeatureSlots, "parked" | "held" | "multiInstances" | "compensation"> & {
     readonly parked: readonly Parked[];
     readonly held: readonly Held[];
     readonly multiInstances: readonly WireMultiInstanceRun[];
-    readonly compensation: Omit<Compensations, "retained" | "runs" | "holders" | "resumes"> & {
+    readonly compensation: Omit<Compensations, "retained" | "runs" | "holders" | "resumes" | "triggers"> & {
       readonly retained: readonly WireCompensable[];
       readonly runs: readonly WireRun[];
     };
@@ -277,20 +284,24 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // every committed state holds them empty, the issuer the seed's (`orderJournal`, DC4; `queueBatch`; `compact`, DC12),
   // and a unit key is never a wire value. Nor the busy and reach indexes, which `busyScopes` and `reachEntries` derive
   // (DC21), nor the owner, attachment and element indexes, which the scope occurrences and the open items determine (DC21),
-  // nor the running-context and resume indexes, which the runs determine (DC29): decoding rebuilds them (`restoreIndexes`). Nor the idle reports and the
-  // token index, empty at commit (`orderJournal`). Every keyed family travels as its list view in key order, the decode
+  // nor the called-instance index, which the scope occurrences determine, nor the running-context, resume and trigger indexes, which
+  // the runs determine (DC29): decoding rebuilds them (`restoreIndexes`). Nor the idle reports, the token index and the instances
+  // the closure left, empty at commit (`orderJournal`). Every keyed family travels as its list view in key order, the decode
   // rebuilding its map (`keyed`).
   encodeState: (state) => {
     const {
       queuedTokens, queuedSignals, outboxes, transitions, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
-      idled, tokensIn, owners, attached, elements, reachIn, ...committed
+      idled, tokensIn, owners, attached, elements, reachIn, calledIn, leftInstances, ...committed
     } = state;
-    if (queuedTokens !== null || queuedSignals !== null || outboxes !== null || transitions !== null || idled !== null || tokensIn !== null) {
+    if (
+      queuedTokens !== null || queuedSignals !== null || outboxes !== null || transitions !== null || idled !== null || tokensIn !== null ||
+      leftInstances !== null
+    ) {
       throw new Error("a committed state holds a unit key");
     }
     if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
     if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
-    const { holders, resumes, ...compensation } = committed.slots.compensation;
+    const { holders, resumes, triggers, ...compensation } = committed.slots.compensation;
     const slots = {
       ...committed.slots, parked: parkedList(committed.slots.parked), held: heldList(committed.slots.held),
       multiInstances: multiInstanceList(committed.slots.multiInstances).map(wireMultiInstanceRun),
@@ -302,28 +313,38 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     const variables = variablesList(committed.variables);
     const ordinals = {
       itemOrdinals: orderedEntries(committed.itemOrdinals), scopeOrdinals: orderedEntries(committed.scopeOrdinals),
-      occurrenceOrdinals: orderedEntries(committed.occurrenceOrdinals),
+      occurrenceOrdinals: orderedEntries(committed.occurrenceOrdinals), activations: orderedEntries(committed.activations),
     };
     return internStrings(toWire({ ...committed, scopes, occurrences, variables, openItems, ...ordinals, slots, journal: [], intents: [] }));
   },
-  // The host decodes only what `encodeState` produced for this program.
-  decodeState: (json): State => {
+  // The host decodes only what `encodeState` produced for this program. A committed state calls no instance past the
+  // program's identity bound (OD14), which the commit's `boundIdentities` checks only for the names its closure started
+  // in, relying on its start state's: the decode checks every name once, so a restored state meets that as a committed
+  // one does.
+  decodeState: (program, json): State => {
     const wire = fromWire(expandStrings(json)) as WireState;
     const compensation = {
       ...wire.slots.compensation, retained: wire.slots.compensation.retained.map(stateRecord),
       runs: keyed("slots.compensation.runs", runMapOf(wire.slots.compensation.runs.map(stateRun))), holders: null, resumes: null,
+      triggers: null,
     };
     const slots: FeatureSlots = {
       ...wire.slots, parked: parkedMapOf(wire.slots.parked), held: keyed("slots.held", heldMapOf(wire.slots.held)),
       multiInstances: keyed("slots.multiInstances", multiInstanceMapOf(wire.slots.multiInstances.map(({ instances, ...run }) => ({ ...run, ...runIndexes(instances) })))), compensation,
     };
+    const bound = program.options.bounds.instanceIdentityBytes;
+    if (wire.scopes.some((scope) => scope.calledInstance !== null && utf8ByteSize(instanceText(scope.calledInstance)) > bound)) {
+      throw new Error("state-decode-instance-identity-bound");
+    }
     return restoreIndexes({
       ...wire, scopes: keyed("scopes", scopeMapOf(wire.scopes)), occurrences: keyed("occurrences", occurrenceMapOf(wire.occurrences)),
       variables: keyed("variables", variablesMapOf(wire.variables)), openItems: keyed("openItems", openItemsOf(wire.openItems)), slots, batchTokens: [], batchSignals: [], batchIntents: [],
       itemOrdinals: keyed("itemOrdinals", itemOrdinalsOf(wire.itemOrdinals)), scopeOrdinals: keyed("scopeOrdinals", slotOrdinalsOf(wire.scopeOrdinals)),
       occurrenceOrdinals: keyed("occurrenceOrdinals", slotOrdinalsOf(wire.occurrenceOrdinals)),
+      activations: keyed("activations", activationsOf(wire.activations)),
       queuedTokens: null, queuedSignals: null, outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null,
-      busyCount: null, idled: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null,
+      busyCount: null, idled: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, calledIn: null,
+      leftInstances: null,
     });
   },
   scriptOf,

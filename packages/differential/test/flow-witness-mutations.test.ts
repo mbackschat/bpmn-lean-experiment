@@ -25,7 +25,7 @@ import {
 } from "@bpmn-lean/differential";
 import {
   FailureTag, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson, occurrenceList,
-  itemList, programElement, step, stimulusFromJson,
+  itemList, orderedEntries, programElement, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, State } from "@bpmn-lean/kernel";
 
@@ -145,8 +145,8 @@ test("PC-CF-03: a join that loses the tokens beyond its arity is noticed", async
   const lostMultiplicity: Hooks = {
     ...hooks,
     arriveGateway: (ctx, header, payload, occurrence, state) => {
-      const committed = state.activations.find((count) => count.processInstance === state.instanceId &&
-        count.element === occurrence.element && count.role === occurrence.role)?.count ?? 0;
+      const committed = orderedEntries(state.activations).find(([slot]) => slot.processInstance === state.instanceId &&
+        slot.element === occurrence.element && slot.role === occurrence.role)?.[1] ?? 0;
       const pending = occurrenceList(state.occurrences).filter((other) => other.element === occurrence.element && typeof other.activation !== "number");
       const arrival = typeof occurrence.activation === "number" ? occurrence.activation : committed + pending.length;
       return payload.incoming.length > 1 && arrival > payload.incoming.length

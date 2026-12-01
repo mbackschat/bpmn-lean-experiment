@@ -32,7 +32,7 @@ theorem Counted.congr {before after : State} (same : after.activations = before.
     {k : OccurrenceKey} (counted : Counted before k) : Counted after k := by
   unfold Counted at counted ⊢
   split at counted
-  · simpa [same] using counted
+  · simpa [State.counts, same] using counted
   · exact table _ _ counted
 
 /-- The claims stay single through a change that adds no item, occurrence, queued begin or completion, issues
@@ -404,6 +404,7 @@ structure SlotsOnly (s t : State) : Prop where
   owners : t.owners = s.owners := by rfl
   attached : t.attached = s.attached := by rfl
   elements : t.elements = s.elements := by rfl
+  calledIn : t.calledIn = s.calledIn := by rfl
 
 /-- `t` with the fields `SlotsOnly` names taken from `s`. -/
 abbrev SlotsOnly.onto (s t : State) : State :=
@@ -413,7 +414,7 @@ abbrev SlotsOnly.onto (s t : State) : State :=
            issuing := s.issuing, issueNext := s.issueNext, issued := s.issued, activations := s.activations
            batchSignals := s.batchSignals, queuedSignals := s.queuedSignals, failure := s.failure
            transitions := s.transitions, draft := s.draft, tokensIn := s.tokensIn, owners := s.owners
-           attached := s.attached, elements := s.elements }
+           attached := s.attached, elements := s.elements, calledIn := s.calledIn }
 
 theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s t := by
   unfold SlotsOnly.onto
@@ -421,7 +422,7 @@ theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s
     ← same.queuedTokens, ← same.variables, ← same.openItems, ← same.itemOrdinals, ← same.scopeOrdinals,
     ← same.occurrenceOrdinals, ← same.issuing, ← same.issueNext, ← same.issued, ← same.activations,
     ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.draft, ← same.tokensIn,
-    ← same.owners, ← same.attached, ← same.elements]
+    ← same.owners, ← same.attached, ← same.elements, ← same.calledIn]
 
 /-! ## Narrowing -/
 
@@ -454,6 +455,11 @@ structure Narrows (before after : State) : Prop where
   holders : HoldersIndexed before.slots.compensation → HoldersIndexed after.slots.compensation := by exact id
   /-- The resume index stays counted (`ResumesCounted`), by default as the running-context index does. -/
   resumes : ResumesCounted before.slots.compensation → ResumesCounted after.slots.compensation := by exact id
+  /-- The trigger index stays counted (`TriggersCounted`), by default as the running-context index does. -/
+  triggers : TriggersCounted before.slots.compensation → TriggersCounted after.slots.compensation := by exact id
+  /-- The called-instance index is kept with the scope map (`CalledIndexed`); a change that leaves it alone proves it
+  by default. -/
+  calledIn : after.calledIn = before.calledIn := by rfl
   /-- The token index stays coherent (`TokensIndexed`); a change that leaves the queue and the index alone proves it by
   default. -/
   tokensIn : TokensIndexedBy before.tokensIn before.queuedTokens → TokensIndexedBy after.tokensIn after.queuedTokens := by
@@ -550,11 +556,12 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   holders := narrows.holders formed.holders
   resumes := narrows.resumes formed.resumes
   reach := reach
+  called := formed.called.frame narrows.calledIn narrows.scopeMap
+  triggers := narrows.triggers formed.triggers
   distinct := distinct
   startedOnce := once
-  activations := ⟨by simpa [narrows.activations] using formed.activations.keys,
-    by simpa [narrows.activations] using formed.activations.positive,
-    by simpa [narrows.activations] using formed.activations.resolved⟩
+  activations := ⟨by simpa [State.counts, narrows.activations] using formed.activations.positive,
+    by simpa [State.counts, narrows.activations] using formed.activations.resolved⟩
   reservations := fun occurrence member unbegun fact started => by
     rw [keys]
     exact formed.reservations occurrence (narrows.occurrences ▸ member) unbegun fact (narrows.starts fact started)
@@ -640,6 +647,7 @@ structure SameButVariables (before after : State) : Prop where
   attached : after.attached = before.attached := by rfl
   elements : after.elements = before.elements := by rfl
   reachIn : after.reachIn = before.reachIn := by rfl
+  calledIn : after.calledIn = before.calledIn := by rfl
 
 theorem SameButVariables.scopes {before after : State} (same : SameButVariables before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, same.scopeMap]
@@ -662,7 +670,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       starts := by simp [starts, same.transitions, same.draft],
       slots := .same same.slots, issued := same.issued, issuing := same.issuing, issueNext := same.issueNext,
       ran := fun _ held => same.transitions ▸ held, holders := fun held => same.slots ▸ held,
-      resumes := fun held => same.slots ▸ held,
+      resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn,
       tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners,
       attached := fun held => by rw [same.attached, same.items]; exact held,
       elements := fun held => by rw [same.elements, same.items]; exact held }

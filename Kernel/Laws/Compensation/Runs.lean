@@ -66,6 +66,7 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
       Laws.Step.PendingIn inv element) → StoredFrom program state (ResumeQueued inv state) compensation →
     (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
     (Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) →
+    (Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation) →
     inv { state with slots := { state.slots with compensation } } ∧
       ∀ id, settled state id → settled { state with slots := { state.slots with compensation } } id
   /-- A context entered below a scope occurrence that stands, for a pending record's subject or handler there. -/
@@ -378,11 +379,12 @@ theorem ended_store {inv : State → Prop} {settled : State → OccurrenceId →
     (kept : ∀ run ∈ state.slots.compensation.runs, run.scope ≠ scope → run ∈ compensation.runs)
     (retained : compensation.retained = state.slots.compensation.retained)
     (indexed : Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation)
-    (counted : Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) :
+    (counted : Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation)
+    (triggered : Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation) :
     Ended inv settled scope state { state with slots := { state.slots with compensation } } :=
   have stored := ops.store state compensation holds (fun run member => .inl (held run member)) (held_running held)
     (held_resumes holds held) (.held (fun _ member => retained ▸ member) fun run member =>
-      ⟨run, held run member, rfl, rfl, fun _ => id⟩) indexed counted
+      ⟨run, held run member, rfl, rfl, fun _ => id⟩) indexed counted triggered
   ⟨stored.1, .same stored.2 rfl (.refl _) rfl (.refl _), rfl, held, kept⟩
 
 theorem ended_cancel {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) {state : State}
@@ -392,9 +394,10 @@ theorem ended_cancel {inv : State → Prop} {settled : State → OccurrenceId �
     (retained : compensation.retained = state.slots.compensation.retained)
     (indexed : Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation)
     (counted : Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation)
+    (triggered : Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation)
     (occurrence : OccurrenceId) :
     Ended inv settled scope state (({ state with slots := { state.slots with compensation } } : State).signal (.cancel occurrence)) :=
-  have stored := ended_store ops holds scope compensation held kept retained indexed counted
+  have stored := ended_store ops holds scope compensation held kept retained indexed counted triggered
   have cancelled := ops.cancel _ occurrence stored.1
   have shape := ops.signalled { state with slots := { state.slots with compensation } } (.cancel occurrence)
   ⟨cancelled.1, stored.2.1.trans (.same cancelled.2 shape.1 shape.2.1 (congrArg (·.multiInstances) shape.2.2)
@@ -417,7 +420,9 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
     (indexed : Laws.State.HoldersIndexed (state.enterScope handler scope locals none).1.slots.compensation →
       Laws.State.HoldersIndexed compensation)
     (counted : Laws.State.ResumesCounted (state.enterScope handler scope locals none).1.slots.compensation →
-      Laws.State.ResumesCounted compensation) :
+      Laws.State.ResumesCounted compensation)
+    (triggered : Laws.State.TriggersCounted (state.enterScope handler scope locals none).1.slots.compensation →
+      Laws.State.TriggersCounted compensation) :
     Begun inv settled scope state ({ (state.enterScope handler scope locals none).1 with
       slots := { (state.enterScope handler scope locals none).1.slots with compensation } }.signal (.begin
         { element := handler, scope := (state.enterScope handler scope locals none).2, continuation := .compensation scope }))
@@ -426,11 +431,11 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
   obtain ⟨⟨unissued, issuedAfter, grows⟩, -⟩ := ops.fresh state handler scope locals holds stands
   have enter := ops.enter state handler scope locals holds stands anchor
   generalize entering : state.enterScope handler scope locals none = entered
-    at link issuedNext scopesEq slotsEq unissued issuedAfter grows enter runs provenance indexed counted
+    at link issuedNext scopesEq slotsEq unissued issuedAfter grows enter runs provenance indexed counted triggered
   have fresh : ∀ entry ∈ state.scopes, entry.id ≠ entered.2 := fun entry member same =>
     unissued (same ▸ ops.issued state holds entry member)
   have stored := ops.store entered.1 compensation enter.1 (fun run member => .inl (runs ▸ member))
-    (held_running fun run member => runs ▸ member) (held_resumes enter.1 fun run member => runs ▸ member) provenance indexed counted
+    (held_running fun run member => runs ▸ member) (held_resumes enter.1 fun run member => runs ▸ member) provenance indexed counted triggered
   have standsEntered : entered.2 ∈ ({ entered.1 with slots := { entered.1.slots with compensation } } : State).scopes.map (·.id) := by
     change _ ∈ entered.1.scopes.map _
     rw [Laws.State.scopes_eq, scopesEq]

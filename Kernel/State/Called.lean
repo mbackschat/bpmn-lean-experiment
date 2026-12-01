@@ -22,9 +22,10 @@ def enterCalled (state : State) (program : Program) (call : Occurrence) (variabl
     (definition : DefinitionRef) : State × ScopeOccurrenceId :=
   let caller := state.instanceOf call.scope
   let (state, id) := state.enterScope call.element call.scope variables (some call.id)
+  let name := caller.calledBy (program.publicId call.element) call.activation
   ({ state with
-      scopeMap := state.scopeMap.modify id fun occurrence =>
-        { occurrence with calledInstance := some (caller.calledBy (program.publicId call.element) call.activation) }
+      scopeMap := state.scopeMap.modify id fun occurrence => { occurrence with calledInstance := some name }
+      calledIn := countMark state.calledIn [name]
       slots := { state.slots with instances := state.slots.instances ++ [{ root := id, definition := some definition }] } }, id)
 
 end State

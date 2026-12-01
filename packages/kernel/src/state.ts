@@ -33,7 +33,7 @@ export {
 import {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropScopes, compensationsGet, compensationsHeld,
   compensationsHolder, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
-  featureSlotsClear, holdersOf, resumesOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
+  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
@@ -42,15 +42,15 @@ import {
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
 import {
-  type ActivationCount, type Cause, CauseTag, marks, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, marks, type StartedFact, Terminal, type Transition,
 } from "./state/journal.js";
 export {
-  type ActivationCount, type Cause, CauseTag, type StartedFact, Terminal, type Transition,
+  type Cause, CauseTag, type StartedFact, Terminal, type Transition,
 };
 export {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropScopes, compensationsGet, compensationsHeld,
   compensationsHolder, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
-  featureSlotsClear, holdersOf, resumesOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
+  featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
@@ -58,7 +58,7 @@ export {
 };
 
 import {
-  ActivationRole, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue,
+  ActivationRole, childScope, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue,
   occurrenceId, type OccurrenceId, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, rootScope, sameInstanceName, scopeParent, type ScopeSlot,
   freshIssueOf, signalUnit, tokenUnit, type UnitKey,
 } from "./state/key.js";
@@ -73,14 +73,14 @@ export {
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
 };
 import {
-  type AttachedIndex, busyMark, busyUnmark, type ElementIndex, idleReport, itemIndexesMoved, occurrenceBusy, openItemBusy, ownedIn, type OwnerIndex,
-  openItemReach, ownersDrop, ownersPut, scopeReach, type TokenIndex, tokensAdd, tokensReplaced, tokensTake,
+  type AttachedIndex, busyMark, busyUnmark, type CalledIndex, calledNames, countUnmark, type ElementIndex, idleReport, itemIndexesMoved, type LeftInstances,
+  leftRecord, occurrenceBusy, openItemBusy, ownedIn, type OwnerIndex, openItemReach, ownersDrop, ownersPut, scopeReach, type TokenIndex, tokensAdd, tokensReplaced, tokensTake,
 } from "./state/busy.js";
 export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, openItemReach, scopeReach, type TokenIndex, tokensReplaced, tokensTake };
 import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./state/reach.js";
 export { reachKey, reachKeyParts, reachKeys, ReachKeyTag, type ReachEntry, type ReachIndex, type ReachKey, reachMark, reachUnmark } from "./state/reach.js";
 export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.js";
-import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
+import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
 } from "./state/items.js";
@@ -94,10 +94,10 @@ export {
   committedOrdinal, type FreshIssue, freshIssue, occurrenceAnchor, tokenUnit,
   type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
   type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
-  compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey,
+  compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, sameInstanceName,
 } from "./state/key.js";
 export {
-  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareClaimSlot, compareIssuePlace, committedScope, finishUnit, idleUnit, type Issued, type Issuer, issuerFor, issuerUnit,
+  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, committedScope, finishUnit, idleUnit, type Issued, type Issuer, issuerFor, issuerUnit,
   type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, positionUnit, offersOccurrence, offerUnit, readyUnit, scopeFresh, seedUnit,
 } from "./state/issue.js";
 export {
@@ -329,7 +329,7 @@ export interface State {
    * Empty at commit.
    */
   readonly issued: IssueTable;
-  readonly activations: readonly ActivationCount[];
+  readonly activations: OrderedMap<ActivationSlot, number>;
   /** The next compensation completion number (`takeCompletion`), taken in run order as a record completes. */
   readonly nextCompletion: number;
   /**
@@ -385,6 +385,10 @@ export interface State {
   readonly elements: ElementIndex;
   /** Lean's reach index `State.reachIn` (DC21), written by the State layer and the step, recounted by `renameState` and on decode. */
   readonly reachIn: ReachIndex;
+  /** Lean's called-instance index `State.calledIn` (DC21, DC24): how many standing scope occurrences call each name. */
+  readonly calledIn: CalledIndex;
+  /** Lean's `State.leftInstances`: the called instances the closure's scope removals left, read by the commit's prune; emptied at commit. */
+  readonly leftInstances: LeftInstances;
 }
 
 /**
@@ -436,8 +440,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     occurrenceOrdinals: null,
     issuing: null,
     issueNext: 0,
-    issued: null,
-    activations: [],
+    issued: null, activations: null,
     nextCompletion: 1,
     completionBase: 1,
     nextOrder: 1,
@@ -451,7 +454,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       parked: null,
       held: null,
       multiInstances: null,
-      compensation: { retained: [], runs: null, holders: null, resumes: null },
+      compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null },
       instances: [{ root, businessKey, definition: null }],
     },
     failure: null,
@@ -460,7 +463,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null,
     draft: emptyDraft,
     busyCount: null,
-    idled: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null,
+    idled: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, calledIn: null, leftInstances: null,
   };
 }
 
@@ -612,8 +615,7 @@ export function instanceOf(state: State, scope: ScopeOccurrenceId): InstanceName
 
 /** Lean's `State.activationCount`: the last activation `slot`'s counter in `state` issued, 0 if it has none. */
 export function activationCount(state: State, slot: ActivationSlot): number {
-  return state.activations.find((entry) => sameInstanceName(entry.processInstance, slot.processInstance) &&
-    entry.element === slot.element && entry.role === slot.role)?.count ?? 0;
+  return orderedGet(state.activations, slot, compareActivationSlot) ?? 0;
 }
 
 /**
@@ -799,16 +801,17 @@ export function enterScope(
   const [issued, ordinal] = issue(state, { tag: ClaimSlotTag.Scope, slot: { parent, element } });
   const id = childScope(parent, element, ordinal);
   const [positioned, position] = issuePosition(issued);
-  const unmarked = [scopeOccurrenceParent(scopeOf(state, id))].flatMap((parent) => parent ?? []);
+  const replaced = scopeOf(state, id), unmarked = [scopeOccurrenceParent(replaced)].flatMap((parent) => parent ?? []);
   const entry: ScopeOccurrence = { id, element, position, occurrence, calledInstance: null };
   return [
     {
       ...positioned,
       scopes: insertScope(state.scopes, entry),
-      owners: ownersPut(ownersDrop(state.owners, id, orderedGet(state.scopes, id, compareScopeOccurrenceId)?.occurrence ?? null), id, occurrence),
+      owners: ownersPut(ownersDrop(state.owners, id, replaced?.occurrence ?? null), id, occurrence),
       variables: orderedInsert(state.variables, id, variablesOfBindings(locals), compareScopeOccurrenceId),
       busyCount: busyUnmark(busyMark(state.busyCount, [parent]), unmarked),
-      reachIn: reachUnmark(reachMark(state.reachIn, scopeReach(entry)), scopeReach(scopeOf(state, id))),
+      reachIn: reachUnmark(reachMark(state.reachIn, scopeReach(entry)), scopeReach(replaced)),
+      calledIn: countUnmark(state.calledIn, calledNames([replaced]), compareInstanceName), leftInstances: leftRecord(state.leftInstances, calledNames([replaced])),
       idled: idleReport(state.idled, issuerUnit(state), [id, ...unmarked]),
     },
     id,

@@ -43,7 +43,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
     formed.issued.slotsGrow table fun issue slot held => (slots issue slot held).imp id (·.grow table)⟩
   distinct := ⟨formed.distinct.occurrencesKeyed, formed.distinct.items, formed.distinct.scopesKeyed, keys ▸ formed.distinct.keys⟩
   startedOnce := formed.startedOnce
-  activations := ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩
+  activations := formed.activations.congr rfl
   reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
   owned := ⟨formed.owned.occurrenceScopes, fun item member => formed.owned.itemScopes item (items_same member rfl),
     fun item member => formed.owned.itemOccurrences item (items_same member rfl),
@@ -81,7 +81,8 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   raises := formed.raises.transport (fun _ _ queued => queued) grows issuedGrows fun _ member _ => member
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
-  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl }
+  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
+  triggers := formed.triggers }
 
 
 /-- Taking the running unit's next issue keeps a state well-formed under its fresh issuer (DC12): the table only

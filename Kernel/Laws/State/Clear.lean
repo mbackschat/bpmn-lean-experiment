@@ -100,7 +100,8 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
         ¬ Within before occurrence.scope scope ∨ host ∈ keep) (busy : BusyCounted after)
     (holders : HoldersIndexed after.slots.compensation) (tokensIn : TokensIndexed after) (owners : OwnersIndexed after)
     (attachedIndex : AttachedIndexed after) (elementsIndex : ElementsIndexed after)
-    (resumes : ResumesCounted after.slots.compensation) (reach : ReachCounted after) : WellFormed program after := by
+    (resumes : ResumesCounted after.slots.compensation) (reach : ReachCounted after) (called : CalledIndexed after)
+    (triggers : TriggersCounted after.slots.compensation) : WellFormed program after := by
   have sameStarts : starts after = starts before := by simp [starts, cleared.transitions, cleared.started]
   -- A scope occurrence of `before` that is no strict descendant of `scope` stands after the clearing.
   have stays : ∀ id, id ∈ scopeIds before → ¬ StrictlyWithin before id scope → id ∈ scopeIds after := fun id member outside => by
@@ -139,8 +140,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     unfold StartedOnce at once ⊢
     rw [sameStarts]
     exact once
-  · exact ⟨cleared.activations ▸ formed.activations.keys, cleared.activations ▸ formed.activations.positive,
-    cleared.activations ▸ formed.activations.resolved⟩
+  · exact formed.activations.congr cleared.activations
   · intro occurrence member unbegun fact started
     rw [keys occurrence member]
     exact formed.reservations occurrence (cleared.occurrencesSublist.subset member) unbegun fact
@@ -249,6 +249,8 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
   · exact holders
   · exact resumes
   · exact reach
+  · exact called
+  · exact triggers
 
 /-! ## Pruning occurrences and items -/
 
@@ -285,6 +287,7 @@ structure Prunes (before after : State) : Prop where
   queued : after.queuedTokens = before.queuedTokens := by rfl
   index : after.tokensIn = before.tokensIn := by rfl
   ownersIndex : after.owners = before.owners := by rfl
+  calledIn : after.calledIn = before.calledIn := by rfl
 
 theorem Prunes.scopes {before after : State} (prunes : Prunes before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, prunes.scopeMap]
@@ -303,7 +306,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach⟩
+    ?resumes, ?reach, ?called, ?triggers⟩
   case issued =>
     exact ⟨fun occurrence member => prunes.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport prunes.items (fun _ member => prunes.occurrences.subset member) prunes.ordinals
@@ -320,8 +323,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
     rw [funext keys]
     exact formed.distinct.keys.sublist (prunes.occurrences.map _)
   case startedOnce => simpa [StartedOnce, sameStarts] using formed.startedOnce
-  case activations => exact ⟨prunes.activations ▸ formed.activations.keys, prunes.activations ▸ formed.activations.positive,
-    prunes.activations ▸ formed.activations.resolved⟩
+  case activations => exact formed.activations.congr prunes.activations
   case reservations =>
     intro occurrence member unbegun fact started
     rw [keys]
@@ -385,6 +387,8 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case issuer => exact formed.issuer.same prunes.issued prunes.issuing prunes.issueNext prunes.transitions
   case holders => exact prunes.slots ▸ formed.holders
   case resumes => exact prunes.slots ▸ formed.resumes
+  case called => exact formed.called.frame prunes.calledIn prunes.scopeMap
+  case triggers => exact prunes.slots ▸ formed.triggers
   case busy => exact busy
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, prunes.queued, prunes.index]; exact formed.tokensIn
@@ -457,7 +461,8 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     (left : Left before after scope) (present : scope ∈ scopeIds before) (notRoot : scope ≠ State.root)
     (busy : BusyCounted after) (holders : HoldersIndexed after.slots.compensation) (tokensIn : TokensIndexed after)
     (owners : OwnersIndexed after) (attached : AttachedIndexed after) (elements : ElementsIndexed after)
-    (resumes : ResumesCounted after.slots.compensation) (reach : ReachCounted after) : WellFormed program after := by
+    (resumes : ResumesCounted after.slots.compensation) (reach : ReachCounted after) (called : CalledIndexed after)
+    (triggers : TriggersCounted after.slots.compensation) : WellFormed program after := by
   have sameStarts : starts after = starts before := by simp [starts, left.transitions, left.started]
   have grows := left.scopeGrows
   have stays : ∀ id, id ∈ scopeIds before → ¬ Within before id scope → id ∈ scopeIds after := fun id member outside => by
@@ -472,7 +477,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach⟩
+    ?resumes, ?reach, ?called, ?triggers⟩
   case issued =>
     exact ⟨fun occurrence member => left.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport left.openItemsSub (fun _ member => left.occurrencesSublist.subset member) left.ordinals
@@ -489,8 +494,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     rw [List.map_congr_left keys]
     exact formed.distinct.keys.sublist (left.occurrencesSublist.map _)
   case startedOnce => simpa [StartedOnce, sameStarts] using formed.startedOnce
-  case activations => exact ⟨left.activations ▸ formed.activations.keys, left.activations ▸ formed.activations.positive,
-    left.activations ▸ formed.activations.resolved⟩
+  case activations => exact formed.activations.congr left.activations
   case reservations =>
     intro occurrence member unbegun fact started
     rw [keys occurrence member]
@@ -572,6 +576,8 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   case issuer => exact formed.issuer.same left.issued left.issuing left.issueNext left.transitions
   case holders => exact holders
   case resumes => exact resumes
+  case called => exact called
+  case triggers => exact triggers
   case busy => exact busy
   case reach => exact reach
   case tokensIn => exact tokensIn

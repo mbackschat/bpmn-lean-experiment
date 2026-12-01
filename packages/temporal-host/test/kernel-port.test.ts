@@ -87,7 +87,7 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
     state = result.state;
   }
   const encoded = kernelPort.encodeState(state!);
-  const carried = kernelPort.decodeState(JSON.parse(JSON.stringify(encoded)));
+  const carried = kernelPort.decodeState(program, JSON.parse(JSON.stringify(encoded)));
   // The owner index travels as nothing and the decode rebuilds it (Lean `ownersOf_restores`); the surviving Call owns
   // its called root, so the index rebuilt here is not empty.
   assert.notEqual(state!.owners, null);
@@ -101,6 +101,10 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
     if (!late.committed) assert.equal(late.rejected, true, `${commandId} is rejected`);
   }
   assert.deepEqual(kernelPort.encodeState(carried), encoded);
+  // The commit checks the identity bound only for the names its closure started in (`boundIdentities`), so the decode
+  // checks every name the state calls against the program's bound once: the surviving Call's instance outgrows one byte.
+  const tight = { ...program, options: { ...program.options, bounds: { ...program.options.bounds, instanceIdentityBytes: 1 } } };
+  assert.throws(() => kernelPort.decodeState(tight, JSON.parse(JSON.stringify(encoded))), /state-decode-instance-identity-bound/u);
   // A keyed family travels as its list view in key order, and the decode builds its tree without comparing keys, so a
   // list out of order would build a tree whose searches miss entries it holds: the decode refuses it instead.
   const body = (encoded as { body: Record<string, unknown> }).body;
@@ -117,7 +121,7 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
     let list: unknown = body;
     for (const key of path) list = (list as Record<string, unknown>)[key];
     if (!Array.isArray(list) || list.length < 2) continue;
-    assert.throws(() => kernelPort.decodeState(reversed(path) as never), new RegExp(`state-decode-unsorted: ${path.join(".")}`, "u"));
+    assert.throws(() => kernelPort.decodeState(program, reversed(path) as never), new RegExp(`state-decode-unsorted: ${path.join(".")}`, "u"));
     refused += 1;
   }
   assert.ok(refused >= 1, `the witness state holds a keyed family with two entries (${String(refused)})`);
@@ -135,9 +139,9 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
     return copy;
   };
   assert.ok((body.variables as unknown[]).length >= 1, "the witness state holds a variable set");
-  assert.deepEqual(kernelPort.encodeState(kernelPort.decodeState(withSets(bindings, bindings) as never)), withSets(bindings, bindings));
-  assert.throws(() => kernelPort.decodeState(withSets([...bindings].reverse(), bindings) as never), /state-decode-unsorted: variables/u);
-  assert.throws(() => kernelPort.decodeState(withSets(bindings, [...bindings].reverse()) as never), /state-decode-unsorted: slots\.compensation\.snapshot/u);
+  assert.deepEqual(kernelPort.encodeState(kernelPort.decodeState(program, withSets(bindings, bindings) as never)), withSets(bindings, bindings));
+  assert.throws(() => kernelPort.decodeState(program, withSets([...bindings].reverse(), bindings) as never), /state-decode-unsorted: variables/u);
+  assert.throws(() => kernelPort.decodeState(program, withSets(bindings, [...bindings].reverse()) as never), /state-decode-unsorted: slots\.compensation\.snapshot/u);
 });
 
 // CIB-LIM-0053: an input the host makes states no ranking of competing Conditional items, so a contest its closure
@@ -238,7 +242,7 @@ test("a business Map keyed `$` round-trips through the interned continuation cod
     } as never).input);
     assert.ok(started.committed, `map ${String(index)} commits`);
     const encoded = kernelPort.encodeState(started.state);
-    const carried = kernelPort.decodeState(JSON.parse(JSON.stringify(encoded)));
+    const carried = kernelPort.decodeState(program, JSON.parse(JSON.stringify(encoded)));
     assert.equal(JSON.stringify(kernelPort.encodeState(carried)), JSON.stringify(encoded), `map ${String(index)} re-encodes byte-identically`);
     assert.deepEqual(entriesOf(carried), entriesOf({ ...started.state, journal: [], intents: [] }));
     assert.doesNotMatch(JSON.stringify(encoded), /batchTokens|batchSignals|batchIntents/u, "a committed state's running batches, always empty, are not encoded");

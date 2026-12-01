@@ -10,12 +10,12 @@ import { compareScopeOccurrenceId, type ScopeOccurrenceId } from "./key.js";
 /** Re-exported for `slots.ts`, as Lean's `Kernel.State.Slots` sees `Kernel.State.Key` and `Kernel.State.Map` only through
  * this module. */
 export {
-  ActivationRole, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText, type OccurrenceId,
-  occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
+  ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
+  type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
   compareScopeOccurrenceId,
 } from "./key.js";
 export {
-  type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
+  countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
   orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
 } from "./map.js";
 

@@ -71,7 +71,7 @@ def stateRows : List Field := [
   content ``Kernel.State.issuing,
   content ``Kernel.State.issueNext,
   content ``Kernel.State.issued,
-  ordered ``Kernel.State.activations "only the commit writes a counter, each closure's in its slot order (`Step.advanceCounters`), never an order of entry across units",
+  content ``Kernel.State.activations,
   content ``Kernel.State.nextCompletion,
   content ``Kernel.State.completionBase,
   content ``Kernel.State.nextOrder,
@@ -96,7 +96,9 @@ def stateRows : List Field := [
   ⟨``Kernel.State.attached, .index [``Kernel.State.openItems] fun state => { state with attached := ∅ }⟩,
   ⟨``Kernel.State.elements, .index [``Kernel.State.openItems] fun state => { state with elements := ∅ }⟩,
   ⟨``Kernel.State.reachIn, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
-      ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap] fun state => { state with reachIn := ∅ }⟩]
+      ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap] fun state => { state with reachIn := ∅ }⟩,
+  ⟨``Kernel.State.calledIn, .index [``Kernel.State.scopeMap] fun state => { state with calledIn := ∅ }⟩,
+  content ``Kernel.State.leftInstances]
 
 /-- The rows of the entries of `State`'s collections. -/
 def entryRows : List Field := [
@@ -124,11 +126,6 @@ def entryRows : List Field := [
   content ``Kernel.OpenItem.scope,
   content ``Kernel.OpenItem.attachedTo,
   content ``Kernel.OpenItem.passive,
-  -- `ActivationCount`
-  content ``Kernel.ActivationCount.processInstance,
-  content ``Kernel.ActivationCount.element,
-  content ``Kernel.ActivationCount.role,
-  content ``Kernel.ActivationCount.count,
   -- `WriteEvent`
   content ``Kernel.WriteEvent.scope,
   content ``Kernel.WriteEvent.name,
@@ -196,6 +193,8 @@ def slotRows : List Field := [
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with holders := ∅ } } }⟩,
   ⟨``Kernel.Compensations.resumes, .index [``Kernel.Compensations.runMap]
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with resumes := ∅ } } }⟩,
+  ⟨``Kernel.Compensations.triggers, .index [``Kernel.Compensations.runMap]
+    fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with triggers := ∅ } } }⟩,
   -- `InstanceData`
   content ``Kernel.InstanceData.root,
   content ``Kernel.InstanceData.businessKey,

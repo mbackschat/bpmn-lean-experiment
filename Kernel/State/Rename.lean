@@ -75,7 +75,7 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
                       leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅
       -- Every key, context and resume may be renamed: the indexes are built afresh, as the renaming walks every run anyway.
       { retained := slots.compensation.retained.map (renameCompensable r), runMap, holders := holdersOf runMap
-        resumes := resumesOf runMap }
+        resumes := resumesOf runMap, triggers := runTriggersOf runMap }
     instances := slots.instances.map fun data => { data with root := renameScope r data.root } }
 
 def renameCause : Cause → Cause
@@ -118,11 +118,11 @@ def renameState (position : Issue → Issue) (continuation : Continuation → Co
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
     failure := state.failure.map (renameFailure r) }
-  -- The busy, owner, attachment, element and reach indexes are keyed by identities `r` may rename: recounted and
+  -- The busy, owner, attachment, element, reach and called-instance indexes are keyed by identities `r` may rename: recounted and
   -- rebuilt, in one pass over the renamed state, as the renaming itself walks every entry.
   { renamed with busyCount := busyMark ∅ renamed.busyScopes, owners := ownersOf renamed.scopeMap
                  attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
-                 reachIn := reachMark ∅ renamed.reachEntries }
+                 reachIn := reachMark ∅ renamed.reachEntries, calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance)) }
 
 end Rename
 

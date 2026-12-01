@@ -8,9 +8,9 @@ import {
   busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
   occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
-  parkedReach, heldReach, parkedList, heldList, type ReachEntry, type UnitKey,
+  parkedReach, heldReach, parkedList, heldList, type ReachEntry, type UnitKey, compareInstanceName,
 } from "../state.js";
-import { itemIndexesCut, itemsIn, ownersDrop } from "./busy.js";
+import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, itemsInside, occurrencesWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
@@ -121,6 +121,8 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
   const journalled = recordCancelled(state, removed);
   const [tokensIn, takenUnits, takenScopes] = tokensTake(journalled.tokensIn, inside);
   const belowScope = scopesBelow(state, scope);
+  // Lean's `calledBelow`: the instances the key range below `scope` calls, which is the nested scope occurrences.
+  const called = calledNames(belowScope);
   const gone = [
     ...takenScopes, ...journalled.batchTokens.filter((token) => inside.includes(token.scope)).map((token) => token.scope),
     ...items.flatMap(openItemBusy),
@@ -146,6 +148,8 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     slots: featureSlotsClear(journalled.slots, inside, nested),
     busyCount: busyUnmark(journalled.busyCount, gone),
     reachIn: reachUnmark(journalled.reachIn, clearedReach(state, scope, inside, items, takenUnits)),
+    calledIn: countUnmark(journalled.calledIn, called, compareInstanceName),
+    leftInstances: leftRecord(journalled.leftInstances, called),
     idled: idleReport(journalled.idled, issuerUnit(journalled), gone),
   };
 }
@@ -162,6 +166,7 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
   const entry = orderedGet(cleared.scopes, scope, compareScopeOccurrenceId);
   const parent = scopeOccurrenceParent(entry);
   const unmarked = parent === null ? [] : [parent];
+  const left = calledNames([entry]);
   return {
     ...cleared,
     scopes: orderedErase(cleared.scopes, scope, compareScopeOccurrenceId),
@@ -169,6 +174,8 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
     busyCount: busyUnmark(cleared.busyCount, unmarked),
     reachIn: reachUnmark(cleared.reachIn, scopeReach(entry)),
     idled: idleReport(cleared.idled, issuerUnit(cleared), unmarked),
+    calledIn: countUnmark(cleared.calledIn, left, compareInstanceName),
+    leftInstances: leftRecord(cleared.leftInstances, left),
     scopeOrdinals: eraseCounters(cleared.scopeOrdinals, scope),
     occurrenceOrdinals: eraseCounters(cleared.occurrenceOrdinals, scope),
     variables: orderedErase(cleared.variables, scope, compareScopeOccurrenceId),

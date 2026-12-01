@@ -198,11 +198,27 @@ committed counter, so this changes no value, and the laws need no premise that t
 def raiseCounter {α : Type} [Ord α] [Std.TransOrd α] (counters : TreeMap α Nat compare) (slot : α) (ordinal : Nat) : TreeMap α Nat compare :=
   counters.insert slot (max ordinal (counters.getD slot 0))
 
-/-- Whether `state` still names the process instance `name`: itself, or one a standing scope occurrence calls, or the
-thrower's of a compensation run in progress (`countLive`). -/
+/-- Whether `state` still names the process instance `name`, so the commit keeps its activation counters (DC24): the
+process instance itself, or one a standing scope occurrence calls, which `State.instanceOf` gives every standing scope
+occurrence, or the thrower's of a compensation run in progress, whose key the counter keeps bounding
+(`Proofs.Compensation.TriggersApart.counted`). Read off the called-instance and trigger indexes, each a lookup, which
+count the scope occurrences' called instances and the runs' throwers (`Laws.State.CalledIndexed`,
+`Laws.State.TriggersCounted`), so a name either counts is live (`Laws.Step.instanceLive_of_called`). In an admitted
+model a run's thrower runs in the run's own instance, so the last clause keeps no counter the first two drop; the lane
+does not prove that relation, which would tie a caught Cancel's trigger to its Transaction's instance
+(`Feature.Propagation.leaveOccurrence`). -/
 @[expose] def instanceLive (state : State) (name : InstanceName) : Bool :=
-  name == .named state.instanceId || state.scopes.any (·.calledInstance == some name) ||
-    state.slots.compensation.runs.any (·.trigger.processInstanceId == name)
+  name == .named state.instanceId || state.calledIn.getD name 0 != 0 ||
+    state.slots.compensation.triggers.getD name 0 != 0
+
+/-- The activation counters once the commit prunes the instances the closure left (DC24): for each name a writer
+recorded leaving (`State.leftInstances`) that `state` no longer names (`instanceLive`), its counters as the one key
+range they form, since a slot leads with its process instance (`Ord ActivationSlot`), never a pass over the counters. -/
+def pruneLeft (state : State) : TreeMap ActivationSlot Nat compare :=
+  state.leftInstances.foldl (fun counters name _ =>
+    if instanceLive state name then counters
+    else eraseRange counters { processInstance := name, element := ⟨""⟩, role := .element } (·.processInstance == name))
+    state.activations
 
 def advanceCounters (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) : State :=
   next.foldl (fun state slot ordinal =>
@@ -224,14 +240,10 @@ def advanceCounters (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare)
     | .position => { state with nextOrder := max ordinal state.nextOrder }
     | .activation slot =>
       -- The counter keeps the last activation numbered, one below the slot's next, under the instance's committed name;
-      -- an instance the closure left keeps none (DC24's prune, `countLive`).
+      -- an instance the closure left keeps none (DC24's prune, `instanceLive`).
       let slot := { slot with processInstance := slot.processInstance.rename r }
       if instanceLive renamed slot.processInstance then
-        let same (count : ActivationCount) :=
-          count.processInstance == slot.processInstance && count.element == slot.element && count.role == slot.role
-        { state with activations := { processInstance := slot.processInstance, element := slot.element, role := slot.role
-                                      count := max (ordinal - 1) (state.activationCount slot) } ::
-                                    state.activations.filter (!same ·) }
+        { state with activations := raiseCounter state.activations slot (ordinal - 1) }
       else state) renamed
 
 /-- Whether two fresh issues share their index and their units agree on depth, fingerprint and root. -/
@@ -274,21 +286,19 @@ def compact (schedule : BranchSchedule) (start : State) (log : RunLog) (state : 
     .ok { advanceCounters r next (renameState r (renameBy (positionsOf schedule start log state))
             (Continuation.rekey (renameId r) (renameScope r)) state) with issued := ∅, issuing := .ofRoot .seed, issueNext := 0 }
 
-/-- Whether a record of `state` still names the process instance of the activation counter `count`: the process
-instance itself, one a standing scope occurrence calls, which `State.instanceOf` gives every standing scope occurrence,
-or the thrower's of a compensation run in progress, whose key the counter keeps bounding
-(`Proofs.Compensation.TriggersApart.counted`). In an admitted model a run's thrower runs in the run's own instance, so the
-last clause keeps no counter the first two drop; the lane does not prove that relation, which would tie a caught
-Cancel's trigger to its Transaction's instance (`Feature.Propagation.leaveOccurrence`). -/
-@[expose] def countLive (state : State) (count : ActivationCount) : Bool :=
-  instanceLive state count.processInstance
-
 /-- Refuse a committed state that names a called instance past `Bounds.instanceIdentityBytes` (OD14). A Call refuses
 such an instance when it invokes it (`Feature.Work.invoke`) by the number its activation takes if no unit yet to run
 issues another of its counter before it, which under `orderInvariant` the commit may raise (`Ctx.provisional`); this
-refuses that rest once the commit has resolved the name. -/
+refuses that rest once the commit has resolved the name. It reads only the names the closure's journal starts an
+occurrence in that a standing scope occurrence still calls (`State.calledIn`), each a lookup, not every scope
+occurrence, and none when the state calls no instance: a called instance the closure entered that still stands began
+its none start in this closure under its name (`Feature.Work.Call.invoke` signals that begin in the root it enters),
+and every name its start state calls is within the bound, as the commit that made that state, or the host's decode of
+it, checked. -/
 def boundIdentities (bound : Nat) (state : State) : Outcome :=
-  if state.scopeMap.any fun _ scope => scope.calledInstance.any (·.text.utf8ByteSize > bound) then
+  if !state.calledIn.isEmpty && state.journal.any fun transition => transition.started.any fun fact =>
+      state.calledIn.getD fact.occurrence.processInstanceId 0 != 0 &&
+        fact.occurrence.processInstanceId.text.utf8ByteSize > bound then
     .error (.unsupported "instance-identity-bound") -- dynamic-only: a Call's activation number grows with its closure
   else .ok state
 
@@ -308,6 +318,6 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
         transitions := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}, idled := ∅
         busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
         reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
-        activations := state.activations.filter (countLive state) }
+        activations := pruneLeft state, leftInstances := ∅ }
 
 end Kernel.Step

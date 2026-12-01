@@ -91,12 +91,14 @@ public import Kernel.Laws.Registry
 public import Kernel.Laws.Scopes
 public import Kernel.Laws.Starts
 public import Kernel.Laws.State
+public import Kernel.Laws.State.ActivationCounts
 public import Kernel.Laws.State.Attached
 public import Kernel.Laws.State.Begin
 public import Kernel.Laws.State.Begins
 public import Kernel.Laws.State.Busy
 public import Kernel.Laws.State.CallDepth
 public import Kernel.Laws.State.Called
+public import Kernel.Laws.State.CalledKept
 public import Kernel.Laws.State.Chain
 public import Kernel.Laws.State.Claim
 public import Kernel.Laws.State.Clear
@@ -169,6 +171,7 @@ public import Kernel.Laws.Step.Keeps
 public import Kernel.Laws.Step.Offer
 public import Kernel.Laws.Step.Order
 public import Kernel.Laws.Step.Pair
+public import Kernel.Laws.Step.Prune
 public import Kernel.Laws.Step.Raised
 public import Kernel.Laws.Step.Ran
 public import Kernel.Laws.Step.ScopeEntry

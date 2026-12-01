@@ -4,26 +4,41 @@
  * position of `State.reachIn` an open item or a scope occurrence is. Part of `state.ts`, which re-exports it.
  */
 import { compareStrings } from "../il/types.js";
-import { type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
+import { countMark, countUnmark, type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
 import { compareItemKey, type ItemKey, type OpenItem, type OpenItems } from "./items.js";
 import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./reach.js";
 import {
-  compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type Occurrence, type OccurrenceId, rootScope, type ScopeMap,
+  compareInstanceName, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Occurrence, type OccurrenceId,
+  rootScope, type ScopeMap,
   type ScopeOccurrence, type ScopeOccurrenceId, type UnitKey, scopeOccurrenceParent,
 } from "./occurrence.js";
 
 /** Lean's `busyMark`: `count` with one more busy mark on each of `scopes`, repeats counted. */
 export function busyMark(count: OrderedMap<ScopeOccurrenceId, number>, scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, number> {
-  return scopes.reduce<OrderedMap<ScopeOccurrenceId, number>>((current, scope) =>
-    orderedInsert(current, scope, (orderedGet(current, scope, compareScopeOccurrenceId) ?? 0) + 1, compareScopeOccurrenceId), count);
+  return countMark(count, scopes, compareScopeOccurrenceId);
 }
 
 /** Lean's `busyUnmark`: `count` with one busy mark fewer on each of `scopes`, a count reaching zero erased. */
 export function busyUnmark(count: OrderedMap<ScopeOccurrenceId, number>, scopes: readonly ScopeOccurrenceId[]): OrderedMap<ScopeOccurrenceId, number> {
-  return scopes.reduce<OrderedMap<ScopeOccurrenceId, number>>((current, scope) => {
-    const n = orderedGet(current, scope, compareScopeOccurrenceId) ?? 0;
-    return n <= 1 ? orderedErase(current, scope, compareScopeOccurrenceId) : orderedInsert(current, scope, n - 1, compareScopeOccurrenceId);
-  }, count);
+  return countUnmark(count, scopes, compareScopeOccurrenceId);
+}
+
+/** Re-exported for `called.ts`, `removal.ts` and `rename.ts`, which write the called-instance index. */
+export { countMark, countUnmark };
+/** Lean's `CalledIndex` (`State.calledIn`): how many standing scope occurrences call each instance name. */
+export type CalledIndex = OrderedMap<InstanceName, number>;
+
+/** Lean's `LeftInstances` (`State.leftInstances`): the called instances a closure's scope removals left, a set. */
+export type LeftInstances = OrderedMap<InstanceName, true>;
+
+/** Lean's `leftRecord`: `left` with `names` recorded. */
+export function leftRecord(left: LeftInstances, names: readonly InstanceName[]): LeftInstances {
+  return names.reduce<LeftInstances>((recorded, name) => orderedInsert(recorded, name, true, compareInstanceName), left);
+}
+
+/** The instance a scope occurrence calls, as a list: none, or its one name (Lean's `(·.calledInstance)` filterMap). */
+export function calledNames(entries: readonly (ScopeOccurrence | null | undefined)[]): InstanceName[] {
+  return entries.flatMap((entry) => entry?.calledInstance ?? []);
 }
 
 /**

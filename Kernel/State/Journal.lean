@@ -56,11 +56,4 @@ def marks (program : Program) (key : OccurrenceKey) : Bool × Bool :=
     | .element, some loop => (loop.asyncBefore, loop.asyncAfter)
     | .element, none => (envelope.asyncBefore, envelope.asyncAfter)
 
-/-- One activation counter (R8: per process instance, element and role). -/
-structure ActivationCount where
-  processInstance : InstanceName
-  element : ElementId
-  role : ActivationRole
-  count : Nat
-
 end Kernel

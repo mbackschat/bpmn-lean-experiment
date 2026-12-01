@@ -427,6 +427,7 @@ structure CompensationOps (program : Program) (inv : State → Prop) : Prop wher
     StoredFrom program state (fun _ => False) compensation →
     (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
     (Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) →
+    (Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation) →
     inv { state with slots := { state.slots with compensation } }
   takeCompletion : ∀ state, inv state → inv state.takeCompletion.1
   /-- Taking a position keeps the scope occurrences, the occurrences, the open items and the slots. -/

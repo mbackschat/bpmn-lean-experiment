@@ -177,7 +177,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
   have ids : (fun item => (change item).id) = (·.id) := funext fun item => by rw [kept item]
   have keeps : ∀ x, (change x).id.occurrence = x.id.occurrence ∧ (change x).element = x.element ∧
       (change x).scope = x.scope ∧ (change x).attachedTo = x.attachedTo := fun x => by rw [kept x]; simp
-  refine ⟨?issued, ?distinct, formed.startedOnce, ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩, ?reservations,
+  refine ⟨?issued, ?distinct, formed.startedOnce, formed.activations.congr rfl, ?reservations,
     ?owned, ?rooted, formed.failure,
     ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes⟩, formed.counted,
     ?occurrencesCounted, formed.ownedBelow, ?claimed,
@@ -188,7 +188,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [(keeps _).2.2.2],
     formed.elements.same fun key => by
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [OpenItem.byElement, keeps],
-    formed.holders, formed.resumes, reach⟩
+    formed.holders, formed.resumes, reach, formed.called, formed.triggers⟩
   case itemRoles =>
     refine formed.itemRoles.transport (fun item member => ?_) fun _ _ occurrence present _ => ⟨occurrence, present, rfl, rfl⟩
     obtain ⟨old, inside, rfl⟩ := back item member
@@ -277,7 +277,7 @@ theorem takeCompletion_wellFormed {s : State} (formed : WellFormed program s) : 
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩
   distinct := ⟨formed.distinct.occurrencesKeyed, formed.distinct.items, formed.distinct.scopesKeyed, keys ▸ formed.distinct.keys⟩
   startedOnce := formed.startedOnce
-  activations := ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩
+  activations := formed.activations.congr rfl
   reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
   owned := { formed.owned with
     itemScopes := fun item member => formed.owned.itemScopes item (items_same member rfl), itemOccurrences := fun item member => formed.owned.itemOccurrences item (items_same member rfl), attachments := fun item member => formed.owned.attachments item (items_same member rfl) }
@@ -303,19 +303,21 @@ theorem takeCompletion_wellFormed {s : State} (formed : WellFormed program s) : 
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
-  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl }
+  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
+  triggers := formed.triggers }
 
 /-- Replacing the retained compensation records, and the runs by some of them, with the running-context index coherent,
 keeps a state well-formed: a run that stays completes what it completed. -/
 theorem compensation_wellFormed {s : State} (formed : WellFormed program s) {compensation : Compensations}
     (runs : ∀ run ∈ compensation.runs, run ∈ s.slots.compensation.runs) (indexed : HoldersIndexed compensation)
-    (resumes : ResumesCounted compensation) :
+    (resumes : ResumesCounted compensation) (triggers : TriggersCounted compensation) :
     WellFormed program { s with slots := { s.slots with compensation } } :=
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun _ => id, slots := ⟨fun _ member => member, fun _ member => member, runs⟩,
-      issued := rfl, issuing := rfl, issueNext := rfl, holders := fun _ => indexed, resumes := fun _ => resumes } rfl
+      issued := rfl, issuing := rfl, issueNext := rfl, holders := fun _ => indexed, resumes := fun _ => resumes
+      triggers := fun _ => triggers } rfl
     formed.startedOnce (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Queuing a signal keeps a state well-formed when the queue stays sound and the claims single, and, should it be a
@@ -337,7 +339,7 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩
   distinct := ⟨formed.distinct.occurrencesKeyed, formed.distinct.items, formed.distinct.scopesKeyed, keys ▸ formed.distinct.keys⟩
   startedOnce := formed.startedOnce
-  activations := ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩
+  activations := formed.activations.congr rfl
   reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
   owned := { formed.owned with
     itemScopes := fun item member => formed.owned.itemScopes item (items_same member rfl), itemOccurrences := fun item member => formed.owned.itemOccurrences item (items_same member rfl),
@@ -370,7 +372,8 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
     exact carried
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
-  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl }
+  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
+  triggers := formed.triggers }
 
 /-- A queued signal other than a begin keeps the slots settled when, should it be a compensation, it may end as it
 asks (`Resumable`). Which signal it is, `Kernel.Proofs.Step` tells. -/
@@ -535,7 +538,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
   have busy := putItem_busy formed.busy formed.distinct.items item
   have reach := putItem_reach formed.reach formed.distinct.items item
   rw [putItem_eq] at members instances keys shared busy reach ⊢
-  refine ⟨?issued, ?distinct, formed.startedOnce, ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩,
+  refine ⟨?issued, ?distinct, formed.startedOnce, formed.activations.congr rfl,
     by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations, ?owned, ?rooted,
     formed.failure,
     ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes⟩, formed.counted,
@@ -543,7 +546,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
     formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders,
-    formed.resumes, reach⟩
+    formed.resumes, reach, formed.called, formed.triggers⟩
   case itemRoles =>
     intro found inside
     rcases members found inside with old | rfl
@@ -725,9 +728,9 @@ no other clause reads them, and `t` keeps every field one reads (`SlotsOnly`), s
 law as it is (DC29). -/
 theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled : SlotsSettled t) (busy : BusyCounted t)
     (reach : ReachCounted t) (holders : HoldersIndexed t.slots.compensation) (resumes : ResumesCounted t.slots.compensation)
-    (parked : ∀ waiting ∈ t.slots.parked, waiting.occurrence.scope ∈ scopeIds s)
+    (triggers : TriggersCounted t.slots.compensation) (parked : ∀ waiting ∈ t.slots.parked, waiting.occurrence.scope ∈ scopeIds s)
     (same : SlotsOnly s t := by exact {}) : WellFormed program t := by
-  rw [same.eq] at settled busy reach holders resumes parked ⊢
+  rw [same.eq] at settled busy reach holders resumes triggers parked ⊢
   have keys : key (SlotsOnly.onto s t) = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList (SlotsOnly.onto s t).openItems) = itemList s.openItems := items_congr rfl
   exact {
@@ -737,7 +740,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩
   distinct := ⟨formed.distinct.occurrencesKeyed, formed.distinct.items, formed.distinct.scopesKeyed, keys ▸ formed.distinct.keys⟩
   startedOnce := formed.startedOnce
-  activations := ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩
+  activations := formed.activations.congr rfl
   reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
   owned := { formed.owned with
     itemScopes := fun item member => formed.owned.itemScopes item (items_same member rfl), itemOccurrences := fun item member => formed.owned.itemOccurrences item (items_same member rfl),
@@ -762,7 +765,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := busy
   tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := holders
-  resumes := resumes, reach := reach }
+  resumes := resumes, reach := reach, called := formed.called, triggers := triggers }
 
 /-- Holding an occurrence keeps a state well-formed: no clause reads the held occurrences. -/
 theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurrence : Occurrence) :
@@ -773,7 +776,7 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurren
     formed.settled.raised⟩
     (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b)
     (by have r := putHeld_reach formed.reach occurrence; rw [putHeld_eq] at r; exact r) formed.holders formed.resumes
-    formed.owned.parkedScopes
+    formed.triggers formed.owned.parkedScopes
 
 /-- `State.emit` queues its flow tokens after the queued ones. -/
 theorem allQueuedTokens_emit (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) :
@@ -799,7 +802,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
     formed.issued.positions, formed.issued.occurrencePositions,
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩,
     ⟨formed.distinct.occurrencesKeyed, formed.distinct.items, formed.distinct.scopesKeyed, keys ▸ formed.distinct.keys⟩,
-    formed.startedOnce, ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩,
+    formed.startedOnce, formed.activations.congr rfl,
     by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations,
     { formed.owned with
       itemScopes := fun item member => formed.owned.itemScopes item (items_same member rfl), itemOccurrences := fun item member => formed.owned.itemOccurrences item (items_same member rfl), attachments := fun item member => formed.owned.attachments item (items_same member rfl), tokenScopes := fun token member => ?_ },
@@ -822,7 +825,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩), (fun item member => formed.worked item (items_same member rfl)),
     formed.roles, formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, (fun item member => formed.itemRoles item (items_same member rfl)),
     formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached, formed.elements, formed.holders,
-    formed.resumes, reach⟩
+    formed.resumes, reach, formed.called, formed.triggers⟩
   · rcases List.mem_append.mp (tokens ▸ member) with old | new
     · exact formed.owned.tokenScopes token old
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp new

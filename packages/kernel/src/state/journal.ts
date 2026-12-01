@@ -51,11 +51,3 @@ export function marks(program: Program, key: OccurrenceKey): readonly [boolean, 
   const loop = key.role === ActivationRole.Element ? envelope.multiInstance : null;
   return loop === null ? [envelope.asyncBefore, envelope.asyncAfter] : [loop.asyncBefore, loop.asyncAfter];
 }
-
-/** One activation counter (R8: per process instance, element and role). */
-export interface ActivationCount {
-  readonly processInstance: InstanceName;
-  readonly element: ElementId;
-  readonly role: ActivationRole;
-  readonly count: number;
-}

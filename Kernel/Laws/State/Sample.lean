@@ -2,7 +2,7 @@ module
 
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Witnesses
-public import Kernel.Laws.State.ReachKept
+public import Kernel.Laws.State.CalledKept
 
 /-! # Laws of the kernel state: the sample's witnesses that read `State.root` or the program
 
@@ -59,7 +59,13 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     scopesKeyed_ofScopes _,
     (sampleOccurrences_perm.map _).nodup_iff.mpr (by simp [key, sample, subProcess, innerTask, outerTask])⟩
   startedOnce := by simp [StartedOnce, starts, sample]
-  activations := ⟨by simp [sample], by simp [sample], by simp [sample]⟩
+  activations := ActivationsKeyed.iff.mpr fun slot n found => by
+    simp only [sample, Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getElem?_empty] at found
+    repeat' split at found
+    all_goals first
+      | (cases found; done)
+      | (rename_i same; obtain rfl := Std.LawfulEqOrd.eq_of_compare same; cases found
+         exact ⟨by decide +kernel, unresolved_named _⟩)
   reservations := by simp [ReservationsUnstarted, sample, subProcess, innerTask, outerTask]
   owned := {
     occurrenceScopes := by simp [sample, scopeIds, subProcess, innerTask, outerTask, rootScope, childScope]
@@ -87,7 +93,8 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     intro occurrence member
     simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
     rcases member with rfl | rfl | rfl <;> simp only [Counted, key, subProcess, innerTask, outerTask, root, sub] <;>
-      simp [sample]
+      refine ⟨⟨_, _, _, 1⟩, mem_counts.mpr ?_, rfl, rfl, rfl, by decide +kernel⟩ <;>
+      simp only [sample, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqOrd.compare_eq_iff_eq] <;> simp
   ownedBelow := by
     simp only [OwnedBelow, sample, scopes_eq, mem_sampleScopes, occurrences_eq, mem_sampleOccurrences]
     rintro scope (rfl | rfl) occurrence (rfl | rfl | rfl) owner <;>
@@ -130,6 +137,13 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     rw [show subScope.parent? = some processRoot from ScopeOccurrenceId.parent?_cons _ _]
     simp only [List.count_cons, List.count_nil]
     omega
+  called := fun x => by
+    have scopes : (sample kind).scopes.Perm [rootScope, childScope] :=
+      (List.perm_ext_iff_of_nodup (Keyed.nodup_of_map (scopeList_nodup (scopesKeyed_ofScopes _)))
+        (by simp [rootScope, childScope, processRoot, subScope])).mpr fun _ => by simp
+    rw [(scopes.flatMap_right _).count_eq]
+    simp [sample, rootScope, childScope]
+  triggers := fun _ => by simp [sample]
   tokensIn := fun _ _ => by simp [sample]
   owners := ownersOf_indexed sampleScopes
   attached := itemsOf_indexed (·.attachedTo) (ofItems [innerItem kind, outerItem kind])

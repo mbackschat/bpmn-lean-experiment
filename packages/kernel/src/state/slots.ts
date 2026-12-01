@@ -9,9 +9,9 @@ import { type Binding } from "./wait.js";
 export { type Binding };
 import { eraseRange } from "./range.js";
 import {
-  ActivationRole, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText, type OccurrenceId,
-  occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
-  compareScopeOccurrenceId,
+  ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
+  type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
+  compareScopeOccurrenceId, countMark, countUnmark,
   type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
   orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
   reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark,
@@ -268,6 +268,14 @@ export function resumesOf(runs: RunMap): ReachIndex {
   return runList(runs).reduce<ReachIndex>((index, run) => reachMark(index, runReach(run)), null);
 }
 
+/** Lean's `runTriggersOf`: the trigger index of `runs` built afresh, how many runs each process instance name throws in. */
+export function runTriggersOf(runs: RunMap): TriggerIndex {
+  return countMark(null, orderedEntries(runs).map(([key]) => key.trigger.processInstanceId), compareInstanceName);
+}
+
+/** Lean's trigger index shape `TreeMap InstanceName Nat`: how many runs each process instance name throws in. */
+export type TriggerIndex = OrderedMap<InstanceName, number>;
+
 /**
  * `feature/compensation.ts`'s data: the retained records and the triggers in progress, `runs` Lean's `runMap`;
  * `holders` is the running-context index of `runs`.
@@ -278,6 +286,11 @@ export interface Compensations {
   readonly holders: Holders;
   /** Lean's resume index `Compensations.resumes` (DC21): the positions the runs' resumes hold, rebuilt on decode. */
   readonly resumes: ReachIndex;
+  /**
+   * Lean's trigger index `Compensations.triggers` (DC21, DC24): how many runs each process instance name throws in, which
+   * the commit reads where it asks whether a closure still names an instance (`instanceLive`); rebuilt on decode.
+   */
+  readonly triggers: TriggerIndex;
 }
 
 /** Lean's `runMap.get?`: the run of key `key`, found by its key. */
@@ -294,6 +307,8 @@ export function compensationsPutRun(compensation: Compensations, run: Compensati
     runs: putRun(compensation.runs, run),
     holders: holdersMark(holdersUnmark(compensation.holders, key, replaced === null ? [] : runContexts(replaced)), key, runContexts(run)),
     resumes: reachUnmark(reachMark(compensation.resumes, runReach(run)), runReach(replaced ?? undefined)),
+    triggers: countUnmark(countMark(compensation.triggers, [run.trigger.processInstanceId], compareInstanceName),
+      replaced === null ? [] : [run.trigger.processInstanceId], compareInstanceName),
   };
 }
 
@@ -306,6 +321,7 @@ export function compensationsRemoveRun(compensation: Compensations, key: RunKey)
     runs: orderedErase(compensation.runs, key, compareRunKey),
     holders: holdersUnmark(compensation.holders, key, runContexts(erased)),
     resumes: reachUnmark(compensation.resumes, runReach(erased)),
+    triggers: countUnmark(compensation.triggers, [key.trigger.processInstanceId], compareInstanceName),
   };
 }
 
@@ -321,7 +337,7 @@ export function compensationsUnholdContext(compensation: Compensations, key: Run
 /** Lean's `Compensations.dropScopes`: the runs whose scope occurrence lies in `inside` gone, the indexes built afresh. */
 export function compensationsDropScopes(compensation: Compensations, inside: readonly ScopeOccurrenceId[]): Compensations {
   const runs = orderedFilter(compensation.runs, (run) => !inside.includes(run.scope));
-  return { ...compensation, runs, holders: holdersOf(runs), resumes: resumesOf(runs) };
+  return { ...compensation, runs, holders: holdersOf(runs), resumes: resumesOf(runs), triggers: runTriggersOf(runs) };
 }
 
 /**

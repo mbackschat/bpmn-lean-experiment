@@ -133,4 +133,69 @@ theorem count_flatMap_erase_pair {κ α β : Type} [Ord κ] [Std.TransOrd κ] [S
     simp only [Option.toList_some, List.flatMap_cons, List.flatMap_nil, List.append_nil]
     omega
 
+/-! ## A count map's two writers
+
+`countMark` and `countUnmark` move a count map by a list's multiplicities, so a count map that counts a family before
+a writer counts it after when the writer moves it by the entries it adds and removes (`countMark_shift`). -/
+
+section Counts
+
+variable {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] [DecidableEq κ]
+
+theorem countMark_getD (count : TreeMap κ Nat compare) (keys : List κ) (x : κ) :
+    (countMark count keys).getD x 0 = count.getD x 0 + keys.count x := by
+  induction keys generalizing count with
+  | nil => rfl
+  | cons y rest ih =>
+    show (countMark (count.insert y (count.getD y 0 + 1)) rest).getD x 0 = _
+    rw [ih, Std.ExtTreeMap.getD_insert, List.count_cons]
+    by_cases same : y = x
+    · subst same; simp; omega
+    · have apart : ¬ compare y x = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+      simp [apart, same]
+
+theorem countUnmark_getD (count : TreeMap κ Nat compare) (keys : List κ) (x : κ) :
+    (countUnmark count keys).getD x 0 = count.getD x 0 - keys.count x := by
+  induction keys generalizing count with
+  | nil => rfl
+  | cons y rest ih =>
+    show (countUnmark (if count.getD y 0 ≤ 1 then count.erase y else count.insert y (count.getD y 0 - 1)) rest).getD x 0 = _
+    rw [ih, List.count_cons]
+    by_cases same : y = x
+    · subst same
+      split
+      · rw [Std.ExtTreeMap.getD_erase_self]; simp; omega
+      · rw [Std.ExtTreeMap.getD_insert_self]; simp; omega
+    · have apart : ¬ compare y x = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+      split
+      · rw [Std.ExtTreeMap.getD_erase]; simp [apart, same]
+      · rw [Std.ExtTreeMap.getD_insert]; simp [apart, same]
+
+/-- A writer that adds the entries `added` and removes `removed` of a counted family, and moves its count map by them,
+keeps it counted. -/
+theorem countMark_shift {count : TreeMap κ Nat compare} {before after : List κ}
+    (counted : ∀ x, count.getD x 0 = before.count x) (added removed : List κ)
+    (moved : ∀ x, after.count x + removed.count x = before.count x + added.count x) :
+    ∀ x, (countUnmark (countMark count added) removed).getD x 0 = after.count x := fun x => by
+  rw [countUnmark_getD, countMark_getD, counted x]
+  have := moved x
+  omega
+
+/-- As `countMark_shift`, unmarking first: the removed entries are some of the family's. -/
+theorem countUnmark_shift {count : TreeMap κ Nat compare} {before after : List κ}
+    (counted : ∀ x, count.getD x 0 = before.count x) (added removed : List κ)
+    (within : ∀ x, removed.count x ≤ before.count x)
+    (moved : ∀ x, after.count x + removed.count x = before.count x + added.count x) :
+    ∀ x, (countMark (countUnmark count removed) added).getD x 0 = after.count x := fun x => by
+  rw [countMark_getD, countUnmark_getD, counted x]
+  have := moved x
+  have := within x
+  omega
+
+/-- A count map built afresh counts its list. -/
+theorem countMark_empty (keys : List κ) (x : κ) : (countMark (∅ : TreeMap κ Nat compare) keys).getD x 0 = keys.count x := by
+  rw [countMark_getD]; simp
+
+end Counts
+
 end Kernel.Laws.State

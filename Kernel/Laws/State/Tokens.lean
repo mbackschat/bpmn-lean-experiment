@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.ReachKept
+public import Kernel.Laws.State.CalledKept
 
 /-! # Laws of the kernel state: the token index
 

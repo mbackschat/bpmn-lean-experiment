@@ -43,8 +43,21 @@ the draft emptied, so no unit key outlives its closure (DC4), the counters of th
 abbrev ordered (log : RunLog) (state : State) : State :=
   { state with journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
                transitions := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}, idled := ∅
-               activations := state.activations.filter (countLive state), busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
+               activations := pruneLeft state, leftInstances := ∅, busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
                reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach) }
+
+/-! ## The prune of the counters the closure left -/
+
+/-- One step of the commit's prune (`Step.pruneLeft`): the counters of `name` cut by key range unless `state` still
+names it. -/
+abbrev pruneStep (state : State) (counters : TreeMap ActivationSlot Nat compare) (left : InstanceName × Unit) :
+    TreeMap ActivationSlot Nat compare :=
+  if instanceLive state left.1 then counters
+  else eraseRange counters { processInstance := left.1, element := ⟨""⟩, role := .element } (·.processInstance == left.1)
+
+theorem pruneLeft_eq (state : State) : pruneLeft state = state.leftInstances.toList.foldl (pruneStep state) state.activations := by
+  unfold pruneLeft
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
 
 /-- The identity bound passes a commit on as it is, or refuses it (`Step.boundIdentities`). -/
 theorem bounded_ok {bound : Nat} {committed : Outcome} {after : State}
@@ -457,39 +470,17 @@ theorem raiseCounter_self {α : Type} [Ord α] [Std.TransOrd α] [Std.LawfulEqOr
   rw [Std.ExtTreeMap.getD_insert_self]
   exact Nat.le_max_left _ _
 
-theorem find?_filter_of {α : Type} {p q : α → Bool} (implied : ∀ x, p x = true → q x = true) :
-    ∀ l : List α, (l.filter q).find? p = l.find? p
-  | [] => rfl
-  | x :: xs => by
-    have ih := find?_filter_of implied xs
-    by_cases hp : p x = true
-    · simp [implied x hp, hp]
-    · by_cases hq : q x = true <;> simp [hp, hq, ih]
-
 /-- An activation counter's step (K12g) lowers no counter: the slot's own rises to at least its count, every other is
-kept, since the filter drops only the slot's entry. -/
+kept. -/
 theorem activation_raise_ge (state : State) (slot key : ActivationSlot) (ordinal : Nat) :
     state.activationCount key ≤ ({ state with
-        activations := { processInstance := slot.processInstance, element := slot.element, role := slot.role, count := max (ordinal - 1) (state.activationCount slot) } ::
-      state.activations.filter (fun count => !(count.processInstance == slot.processInstance && count.element == slot.element &&
-        count.role == slot.role)) } : State).activationCount key := by
-  by_cases same : key = slot
-  · subst same
-    simp only [State.activationCount, List.find?_cons, beq_self_eq_true, Bool.and_self, Option.map_some, Option.getD_some]
+        activations := state.activations.insert slot (max (ordinal - 1) (state.activationCount slot)) } : State).activationCount key := by
+  simp only [State.activationCount, Std.ExtTreeMap.getD_insert]
+  split
+  · rename_i same
+    rw [← Std.LawfulEqOrd.eq_of_compare same]
     exact Nat.le_max_right _ _
-  · have apart : ¬ (slot.processInstance = key.processInstance ∧ slot.element = key.element ∧ slot.role = key.role) :=
-      fun ⟨a, b, c⟩ => same (by cases slot; cases key; simp_all)
-    have miss : (slot.processInstance == key.processInstance && slot.element == key.element && slot.role == key.role) = false := by
-      simp only [Bool.and_eq_false_iff, beq_eq_false_iff_ne]
-      by_cases a : slot.processInstance = key.processInstance <;> by_cases b : slot.element = key.element <;> simp_all
-    simp only [State.activationCount, List.find?_cons, miss]
-    rw [find?_filter_of (fun x hit => by
-      simp only [Bool.and_eq_true, beq_iff_eq] at hit
-      obtain ⟨⟨a, b⟩, c⟩ := hit
-      simp only [Bool.not_eq_true', Bool.and_eq_false_iff, beq_eq_false_iff_ne, a, b, c]
-      by_cases x1 : key.processInstance = slot.processInstance <;> by_cases x2 : key.element = slot.element <;>
-        by_cases x3 : key.role = slot.role <;> simp_all)]
-    exact Nat.le_refl _
+  · exact Nat.le_refl _
 
 /-- One advance step raises: it changes one counter, never lowering it. -/
 theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : ClaimSlot) (ordinal : Nat) :
@@ -512,11 +503,7 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
       | .activation slot =>
         let slot := { slot with processInstance := slot.processInstance.rename r }
         if instanceLive renamed slot.processInstance then
-          let same (count : ActivationCount) :=
-            count.processInstance == slot.processInstance && count.element == slot.element && count.role == slot.role
-          { state with activations := { processInstance := slot.processInstance, element := slot.element, role := slot.role
-                                        count := max (ordinal - 1) (state.activationCount slot) } ::
-                                      state.activations.filter (!same ·) }
+          { state with activations := state.activations.insert slot (max (ordinal - 1) (state.activationCount slot)) }
         else state) := by
   cases slot <;> dsimp only <;> try split
   all_goals first
@@ -525,7 +512,7 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
     | exact ⟨rfl, rfl, rfl, fun key => raiseCounter_ge _ _ key _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
     | exact ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun key => raiseCounter_ge _ _ key _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
     | exact ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun key => raiseCounter_ge _ _ key _, fun _ => Nat.le_refl _⟩
-    | exact ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun key => activation_raise_ge _ ⟨_, _, _⟩ key _⟩
+    | exact ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun key => activation_raise_ge _ _ key _⟩
 
 theorem advance_raised (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
     Raised renamed (advanceCounters r next renamed) := by
@@ -570,8 +557,8 @@ theorem advance_activation {r : Issue → Issue} {next : TreeMap ClaimSlot Nat c
     (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr advanced)
   dsimp only
   rw [ite_eq_left live]
-  simp [State.activationCount]
-  omega
+  simp only [State.activationCount, Std.ExtTreeMap.getD_insert_self]
+  exact Nat.le_max_left _ _
 
 theorem advance_occurrence {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare} {renamed : State}
     {slot : ScopeSlot} {ordinal : Nat} (advanced : next[ClaimSlot.occurrence slot]? = some ordinal)
@@ -599,16 +586,14 @@ theorem advance_item {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare
   rw [ite_eq_left present]
   exact raiseCounter_self _ _ _
 
-/-- **What advancing writes to the activation counters**: a property of the counter list that each activation slot's
+/-- **What advancing writes to the activation counters**: a property of the counters that each activation slot's
 write keeps holds after the commit; the write puts the slot's counter, at least one below its next ordinal, under the
-renamed name in front of the other slots' counters. -/
-theorem advance_activations {P : List ActivationCount → Prop} (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare)
-    (renamed : State) (held : P renamed.activations)
-    (write : ∀ (counts : List ActivationCount) (slot : ActivationSlot) (ordinal count : Nat),
+renamed name. -/
+theorem advance_activations {P : TreeMap ActivationSlot Nat compare → Prop} (r : Issue → Issue)
+    (next : TreeMap ClaimSlot Nat compare) (renamed : State) (held : P renamed.activations)
+    (write : ∀ (counts : TreeMap ActivationSlot Nat compare) (slot : ActivationSlot) (ordinal count : Nat),
       (ClaimSlot.activation slot, ordinal) ∈ next.toList → ordinal - 1 ≤ count → P counts →
-      P ({ processInstance := slot.processInstance.rename r, element := slot.element, role := slot.role, count } ::
-        counts.filter fun other => !(other.processInstance == slot.processInstance.rename r &&
-          other.element == slot.element && other.role == slot.role))) :
+      P (counts.insert { slot with processInstance := slot.processInstance.rename r } count)) :
     P (advanceCounters r next renamed).activations := by
   unfold advanceCounters
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]

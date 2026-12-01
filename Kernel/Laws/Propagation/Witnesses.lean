@@ -108,10 +108,13 @@ attribute [local simp] Laws.State.scopes_eq
 def boundaryFlow : FlowId := ⟨"ToRecovery"⟩
 def counter : ActivationCount := { processInstance := .named "p", element := exact, role := .element, count := 2 }
 
+/-- The counter's slot. -/
+def counterSlot : ActivationSlot := { processInstance := counter.processInstance, element := counter.element, role := counter.role }
+
 def running : State :=
   { instanceId := "p", scopeMap := Laws.State.ofScopes [{ id := triggerScope, element := none, position := 0 },
       { id := raising, element := some ⟨"Sub"⟩, position := 0 }],
-    batchTokens := [.flow ⟨"Inner"⟩ raising], activations := [counter] }
+    batchTokens := [.flow ⟨"Inner"⟩ raising], activations := (∅ : TreeMap ActivationSlot Nat compare).insert counterSlot 2 }
 
 def recovered : State :=
   { running with
@@ -137,13 +140,17 @@ theorem no_boundary_token_rejected :
 /-- Resetting an activation counter is rejected. -/
 theorem counter_reset_rejected :
     ¬ InterruptingCatch true (· = raising) triggerScope [boundaryFlow] running
-      { recovered with activations := [{ counter with count := 0 }] } := fun law => by
+      { recovered with activations := (∅ : TreeMap ActivationSlot Nat compare).insert counterSlot 0 } := fun law => by
   obtain ⟨_, _, monotonic⟩ := law rfl
-  obtain ⟨later, mem, same⟩ := monotonic counter (by simp [running])
-  obtain ⟨_, _, _, le⟩ := same
-  simp at mem
-  subst mem
+  obtain ⟨later, mem, same⟩ := monotonic counter (Laws.State.mem_counts.mpr Std.ExtTreeMap.getElem?_insert_self)
+  obtain ⟨instance_, element, role, le⟩ := same
+  have found := Laws.State.mem_counts.mp mem
+  simp only [instance_, element, role] at found
+  rw [show ({ processInstance := counter.processInstance, element := counter.element, role := counter.role } : ActivationSlot) =
+    counterSlot from rfl, Std.ExtTreeMap.getElem?_insert_self] at found
+  have zero := Option.some.inj found
   simp [counter] at le
+  omega
 
 def failed : State := { instanceId := "p", status := .failed }
 

@@ -202,7 +202,7 @@ attribute [local simp] Laws.State.scopes_eq
 /-- A state holding `compensation` and queuing `signals`, its root scope occurrence and the counter of `T` at 1. -/
 def holdingState (compensation : Compensations) (signals : List Signal) : State :=
   { instanceId := "p", scopeMap := Laws.State.ofScopes [{ id := rootScope, element := none, position := 0 }], nextCompletion := 8, batchSignals := signals,
-    activations := [{ processInstance := .named "p", element := thrower, role := .element, count := 1 }],
+    activations := (∅ : TreeMap ActivationSlot Nat compare).insert ⟨.named "p", thrower, .element⟩ 1,
     slots := { compensation } }
 
 /-- Two records of one completion number break `CompletionsApart`. -/
@@ -253,18 +253,24 @@ theorem uncounted_trigger_rejected :
     ¬ TriggersApart (holdingState { runMap := (∅ : RunMap).put { pendingRun with trigger := { thrownBy with activation := 2 } } } []) :=
   fun apart => by
     obtain ⟨count, member, named⟩ := apart.counted { thrownBy with activation := 2 } (by simp [holdingState])
-    obtain ⟨_, _, _, below⟩ := named
-    simp [holdingState] at member
-    simp [member] at below
+    obtain ⟨instance_, element, role, below⟩ := named
+    have found := Laws.State.mem_counts.mp member
+    simp only [instance_, element, role, holdingState, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqOrd.compare_eq_iff_eq] at found
+    simp [thrownBy] at found
+    simp at below
+    omega
 
 /-- So does a group's nested run whose trigger's activation was not issued, though no held trigger names it. -/
 theorem uncounted_group_rejected :
     ¬ TriggersApart (holdingState { runMap := (∅ : RunMap).put { groupRun with trigger := { thrownBy with activation := 2 } } } []) :=
   fun apart => by
     obtain ⟨count, member, named⟩ := apart.counted { thrownBy with activation := 2 } (by simp [holdingState])
-    obtain ⟨_, _, _, below⟩ := named
-    simp [holdingState] at member
-    simp [member] at below
+    obtain ⟨instance_, element, role, below⟩ := named
+    have found := Laws.State.mem_counts.mp member
+    simp only [instance_, element, role, holdingState, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqOrd.compare_eq_iff_eq] at found
+    simp [thrownBy] at found
+    simp at below
+    omega
 
 /-- A queued Cancel raise from a scope occurrence not yet issued breaks `TriggersApart`. -/
 theorem unissued_raise_rejected :

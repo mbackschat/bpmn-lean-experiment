@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.Step.Compact
 public import Kernel.Laws.Step.Activations
 public import Kernel.Laws.State.Frames
+public import Kernel.Laws.Step.Prune
 
 /-! # Laws of the step function: `WellFormed` across compaction at commit (DC12)
 
@@ -217,30 +218,20 @@ theorem advance_keyed {start : State} {log : RunLog} {s : State} (r : Issue → 
     (resolves : ∀ slot m, (assign schedule start log s).2[ClaimSlot.activation slot]? = some m →
       (slot.processInstance.rename r).unresolved = false) :
     ActivationsKeyed (advanceCounters r (assign schedule start log s).2 renamed) := by
-  obtain ⟨keys, positive, resolved⟩ := advance_activations
-    (P := fun counts => (counts.map fun count => (count.processInstance, count.element, count.role)).Nodup ∧
-      (∀ count ∈ counts, 0 < count.count) ∧ ∀ count ∈ counts, count.processInstance.unresolved = false)
-    r (assign schedule start log s).2 renamed ⟨keyed.keys, keyed.positive, keyed.resolved⟩
-    fun counts slot ordinal count member low held => by
-      have found := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp member
-      have two := assign_activation_next found
-      obtain ⟨unique, positive, resolved⟩ := held
-      refine ⟨?_, ?_, ?_⟩
-      · simp only [List.map_cons, List.nodup_cons]
-        refine ⟨fun inside => ?_, (unique.sublist (List.Sublist.map _ List.filter_sublist))⟩
-        obtain ⟨other, kept, same⟩ := List.mem_map.mp inside
-        have apart := (List.mem_filter.mp kept).2
-        simp only [Prod.mk.injEq] at same
-        simp [same.1, same.2.1, same.2.2] at apart
-      · intro other inside
-        rcases List.mem_cons.mp inside with rfl | later
-        · simp only; omega
-        · exact positive other (List.mem_filter.mp later).1
-      · intro other inside
-        rcases List.mem_cons.mp inside with rfl | later
-        · exact resolves _ _ found
-        · exact resolved other (List.mem_filter.mp later).1
-  exact ⟨keys, positive, resolved⟩
+  refine ActivationsKeyed.iff.mpr (advance_activations
+    (P := fun counts => ∀ (slot : ActivationSlot) n, counts[slot]? = some n → 0 < n ∧ slot.processInstance.unresolved = false)
+    r (assign schedule start log s).2 renamed (ActivationsKeyed.iff.mp keyed)
+    fun counts slot ordinal count member low held => ?_)
+  have found := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp member
+  have two := assign_activation_next found
+  intro other n inside
+  rw [Std.ExtTreeMap.getElem?_insert] at inside
+  split at inside
+  · rename_i same
+    cases inside
+    rw [← Std.LawfulEqOrd.eq_of_compare same]
+    exact ⟨by omega, resolves _ _ found⟩
+  · exact held other n inside
 
 /-- **`ActivationsKeyed` across the commit** (`activations`). -/
 theorem compact_activations (ran : compact schedule start log s = .ok t) (keyed : ActivationsKeyed s)
@@ -249,7 +240,7 @@ theorem compact_activations (ran : compact schedule start log s = .ok t) (keyed 
   · exact keyed
   have k := advance_keyed (schedule := schedule) (start := start) (log := log) (s := s) (commitRenaming schedule start log s)
     (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
-    (by rw [renameState_eq]; exact ⟨keyed.1, keyed.2, keyed.3⟩) fun slot m found => by
+    (by rw [renameState_eq]; exact ⟨keyed.1, keyed.2⟩) fun slot m found => by
       obtain ⟨issue, tabled, held, rfl⟩ := assign_activationSlot issued.slots found
       have resolved : (tabled.processInstance.rename (commitRenaming schedule start log s)).unresolved = false :=
         (issued.slots issue tabled held).rename_resolved (fun n => commitRenaming_committed start log s n)
@@ -258,7 +249,7 @@ theorem compact_activations (ran : compact schedule start log s = .ok t) (keyed 
               (issue := activation) fun unit index same => ⟨_, same ▸ tabled⟩
             rw [renamed]; exact isFresh_committed n
       simpa [rename_resolved _ resolved] using resolved
-  exact ⟨k.1, k.2, k.3⟩
+  exact ⟨k.1, k.2⟩
 
 /-- **`FailureRecorded` across the commit** (`failure`). -/
 theorem compact_failure (ran : compact schedule start log s = .ok t) (recorded : FailureRecorded s) : FailureRecorded t := by
@@ -860,7 +851,7 @@ theorem ordered_facts {program : Program} {start state : State} (log : RunLog) (
   have quiet : allSignals (ordered log state) = [] ∧ allQueuedTokens (ordered log state) = [] := by
     simp [allSignals, allQueuedTokens, batches.1, batches.2.1]
   refine ⟨⟨counted.1, counted.2, counted.3, counted.4,
-      fun slot => Nat.le_trans (filter_activationCount formed.activations _ slot) (counted.5 slot)⟩, ⟨formed.issued.1, formed.issued.2, formed.issued.3, formed.issued.4, formed.issued.5,
+      fun slot => Nat.le_trans (pruneLeft_activationCount _ slot) (counted.5 slot)⟩, ⟨formed.issued.1, formed.issued.2, formed.issued.3, formed.issued.4, formed.issued.5,
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩,
     { formed.owned with tokenScopes := fun _ member => by rw [quiet.2] at member; cases member },
     ⟨formed.rooted.1, formed.rooted.2.1,

@@ -39,7 +39,7 @@ structure IssuesFresh (before after : State) : Prop where
 /-- Activation counters only grow, so a re-entered element's next occurrence has a number no earlier one had (R8,
 [scopes, SRE-FRESH-01](../../../docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md#concurrent-activations-and-re-entry)). -/
 def CountsGrow (before after : State) : Prop :=
-  ∀ count ∈ before.activations, ∃ grown ∈ after.activations, grown.processInstance = count.processInstance ∧
+  ∀ count ∈ before.counts, ∃ grown ∈ after.counts, grown.processInstance = count.processInstance ∧
     grown.element = count.element ∧ grown.role = count.role ∧ count.count ≤ grown.count
 
 /-- Clearing the scope occurrence `scope`, keeping the occurrences `keep`: what a Terminate End does to its scope, keeping
@@ -268,9 +268,10 @@ theorem counts_grow (kind : OpenKind) : CountsGrow (sample kind) (sample kind) :
   exact ⟨count, member, rfl, rfl, rfl, Nat.le_refl _⟩
 
 theorem counts_shrink_rejected (kind : OpenKind) :
-    ¬ CountsGrow (sample kind) { sample kind with activations := [] } := fun grow => by
-  have := grow { processInstance := .named "p", element := ⟨"Sub"⟩, role := .element, count := 1 } (by simp [sample])
-  simp at this
+    ¬ CountsGrow (sample kind) { sample kind with activations := ∅ } := fun grow => by
+  obtain ⟨_, member, -⟩ := grow { processInstance := .named "p", element := ⟨"Sub"⟩, role := .element, count := 1 }
+    (mem_counts.mpr (by simp only [sample]; exact Std.ExtTreeMap.getElem?_insert_self))
+  simp [mem_counts] at member
 
 /-- A hook that queues one signal `Queues` it; dropping a queued signal does not. -/
 theorem queues_one (kind : OpenKind) :
@@ -298,34 +299,16 @@ theorem cancel_without_end_rejected (kind : OpenKind) :
 
 /-- A committed count's activation stands at or below its slot's `activationCount`, the counters keyed: `find?` meets
 the one entry of the slot. -/
-theorem le_activationCount {u : State} {count : ActivationCount} (keyed : ActivationsKeyed u) (member : count ∈ u.activations) :
+theorem le_activationCount {u : State} {count : ActivationCount} (member : count ∈ u.counts) :
     count.count ≤ u.activationCount { processInstance := count.processInstance, element := count.element, role := count.role } := by
-  simp only [State.activationCount]
-  cases found : u.activations.find? (fun other => other.processInstance == count.processInstance &&
-      other.element == count.element && other.role == count.role) with
-  | none =>
-    have := List.find?_eq_none.mp found count member
-    simp at this
-  | some other =>
-    have hit := List.find?_some found
-    simp only [Bool.and_eq_true, beq_iff_eq] at hit
-    have same : other = count := nodup_map_eq keyed.keys (List.mem_of_find?_eq_some found) member
-      (by simp [hit.1.1, hit.1.2, hit.2])
-    simp [same]
+  simp [State.activationCount, Std.ExtTreeMap.getD_eq_getD_getElem?, mem_counts.mp member]
 
-/-- Pruning keyed counters lowers every slot's count. -/
-theorem filter_activationCount {u : State} (keyed : ActivationsKeyed u) (p : ActivationCount → Bool) (slot : ActivationSlot) :
+/-- Pruning counters lowers every slot's count. -/
+theorem filter_activationCount {u : State} (p : ActivationSlot → Nat → Bool) (slot : ActivationSlot) :
     ({ u with activations := u.activations.filter p } : State).activationCount slot ≤ u.activationCount slot := by
-  simp only [State.activationCount]
-  cases found : (u.activations.filter p).find? (fun other => other.processInstance == slot.processInstance &&
-      other.element == slot.element && other.role == slot.role) with
+  simp only [State.activationCount, Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.getElem?_filter']
+  cases u.activations[slot]? with
   | none => simp
-  | some c =>
-    have hit := List.find?_some found
-    simp only [Bool.and_eq_true, beq_iff_eq] at hit
-    have inside := (List.mem_filter.mp (List.mem_of_find?_eq_some found)).1
-    have := le_activationCount keyed inside
-    simp only [hit.1.1, hit.1.2, hit.2] at this
-    simpa [State.activationCount] using this
+  | some n => simp only [Option.filter]; split <;> simp
 
 end Kernel.Laws.State

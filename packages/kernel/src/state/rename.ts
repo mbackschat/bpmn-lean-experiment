@@ -13,10 +13,10 @@ import {
   type RunMap, runList, orderedMapValues,
   scopeList,
   insertItem, itemList, type OpenItems, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
-  parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach,
+  parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach, compareInstanceName, runTriggersOf,
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
-import { itemByElement, itemsOf, ownersOf } from "./busy.js";
+import { calledNames, countMark, itemByElement, itemsOf, ownersOf } from "./busy.js";
 
 /** An issue renaming that fixes every committed issue. */
 export type Rename = (issue: Issue) => Issue;
@@ -105,7 +105,10 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
       active: orderedEntries(run.active).reduce<ActiveIndex>((renamed, [key, items]) => activeMerge(renamed, scope(key), items), null),
     }), null),
     // Every key and context may be renamed: the index is built afresh, as the renaming walks every run anyway.
-    compensation: { retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs), resumes: resumesOf(runs) },
+    compensation: {
+      retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs),
+      resumes: resumesOf(runs), triggers: runTriggersOf(runs),
+    },
     instances: slots.instances.map((data) => ({ ...data, root: scope(data.root) })),
   };
 }
@@ -159,26 +162,35 @@ export function reachEntries(state: State): ReachEntry[] {
 }
 
 /**
- * The busy and reach indexes of `state` counted afresh from `busyEntries` and `reachEntries`, Lean's `busyMark ∅ busyScopes`
- * and `reachMark ∅ reachEntries`: what `renameState` writes, and what the host restores a decoded state's indexes to, since
- * the wire carries no derived index.
+ * The busy, reach and called-instance indexes of `state` counted afresh from `busyEntries`, `reachEntries` and the scope
+ * occurrences' called instances, Lean's `busyMark ∅ busyScopes`, `reachMark ∅ reachEntries` and
+ * `countMark ∅ (scopes.filterMap (·.calledInstance))`: what `renameState` writes, and what the host restores a decoded
+ * state's indexes to, since the wire carries no derived index.
  */
 export function recountBusy(state: State): State {
-  return { ...state, busyCount: busyMark(null, busyEntries(state)), reachIn: reachMark(null, reachEntries(state)) };
+  return {
+    ...state, busyCount: busyMark(null, busyEntries(state)), reachIn: reachMark(null, reachEntries(state)),
+    calledIn: countMark(null, calledNames(scopeList(state.scopes)), compareInstanceName),
+  };
 }
 
 /**
  * Every derived index of `state` rebuilt from the content it summarizes, as `renameState` rebuilds them: the busy and reach
  * indexes recounted (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`) and the
- * running-context and resume indexes built afresh (`holdersOf`, `resumesOf`). What the host restores a decoded state to, since the wire carries no
- * derived index.
+ * running-context, resume and trigger indexes built afresh (`holdersOf`, `resumesOf`, `runTriggersOf`). What the host restores a decoded
+ * state to, since the wire carries no derived index.
  */
 export function restoreIndexes(state: State): State {
   const compensation = state.slots.compensation;
   return recountBusy({
     ...state, owners: ownersOf(state.scopes), attached: itemsOf((item) => item.attachedTo, state.openItems, compareOccurrenceId),
     elements: itemsOf(itemByElement, state.openItems, compareStrings),
-    slots: { ...state.slots, compensation: { ...compensation, holders: holdersOf(compensation.runs), resumes: resumesOf(compensation.runs) } },
+    slots: {
+      ...state.slots,
+      compensation: {
+        ...compensation, holders: holdersOf(compensation.runs), resumes: resumesOf(compensation.runs), triggers: runTriggersOf(compensation.runs),
+      },
+    },
   });
 }
 

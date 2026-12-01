@@ -282,6 +282,7 @@ theorem clearInside_wellFormed {s : State} (formed : WellFormed program s) {scop
     (clearInside_attached formed.rangeKeyed formed.attached scope keep)
     (clearInside_elements formed.rangeKeyed formed.elements scope keep) (clearInside_resumes s scope keep)
     (clearInside_reach formed.reach formed.tokensIn formed.rangeKeyed scope keep)
+    (clearInside_called formed.called formed.rangeKeyed scope keep) (clearInside_triggers s scope keep)
 
 /-- Clearing everything inside a present scope occurrence keeps a state well-formed: what hangs on an occurrence lies in
 its scope occurrence, so nothing left outside hangs on one removed. -/

@@ -3,7 +3,7 @@ module
 public import Kernel.Laws.Step.Compacted
 public import Kernel.Laws.Step.Activations
 public import Kernel.Laws.State
-public import Kernel.Laws.State.ReachKept
+public import Kernel.Laws.State.CalledKept
 
 /-! # Laws of the step function: occurrence keys and `WellFormed` across the commit (DC12)
 
@@ -22,6 +22,26 @@ namespace Kernel.Laws.Step
 variable {schedule : BranchSchedule}
 
 open Kernel Kernel.Step Kernel.Laws.State
+
+/-- A name a standing scope occurrence calls is live, where the called-instance index counts the scope occurrences. -/
+theorem instanceLive_of_called {state : State} (indexed : CalledIndexed state) {entry : ScopeOccurrence}
+    (member : entry ∈ state.scopes) {name : InstanceName} (called : entry.calledInstance = some name) :
+    instanceLive state name = true := by
+  have counted : 0 < (state.scopes.flatMap (·.calledInstance.toList)).count name :=
+    List.count_pos_iff.mpr (List.mem_flatMap.mpr ⟨entry, member, by simp [called]⟩)
+  simp only [instanceLive, Bool.or_eq_true, bne_iff_ne, ne_eq, indexed name]
+  exact .inl (.inr (by omega))
+
+/-- A run's thrower is live, where the trigger index counts the runs. -/
+theorem instanceLive_of_run {state : State} (counted : TriggersCounted state.slots.compensation) {run : CompensationRun}
+    (member : run ∈ state.slots.compensation.runs) : instanceLive state run.trigger.processInstanceId = true := by
+  have present : run.key ∈ state.slots.compensation.runMap.keys :=
+    Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [mem_runList.mp member]; rfl))
+  have positive : 0 < (state.slots.compensation.runMap.keys.map (·.trigger.processInstanceId)).count
+      run.trigger.processInstanceId :=
+    List.count_pos_iff.mpr (List.mem_map.mpr ⟨run.key, present, by rw [key_trigger]⟩)
+  simp only [instanceLive, Bool.or_eq_true, bne_iff_ne, ne_eq, counted run.trigger.processInstanceId]
+  exact .inr (by omega)
 
 section Keys
 
@@ -96,25 +116,48 @@ theorem compact_key {program : Program} {u : State} (ran : compact schedule star
   simp only [key, scope, element, role, activation, renameKey_eq,
     compact_instanceOf ran counted formed scopeMap named issued rooted distinct (owned.occurrenceScopes old inside)]
 
-/-- A standing scope occurrence's process instance is live (`Step.countLive`): the process instance, or the one its
+/-- The ordered state's counters are some of the settled state's (`pruneLeft_sub`). -/
+theorem ordered_counts {log : RunLog} {state : State} {count : ActivationCount} (member : count ∈ (ordered log state).counts) :
+    count ∈ state.counts :=
+  mem_counts.mpr (pruneLeft_sub (mem_counts.mp member))
+
+/-- The ordered state keeps every counter of a process instance the settled state still names (`pruneLeft_live`). -/
+theorem ordered_counts_live {log : RunLog} {state : State} {count : ActivationCount} (member : count ∈ state.counts)
+    (live : instanceLive state count.processInstance = true) : count ∈ (ordered log state).counts :=
+  mem_counts.mpr (by show (pruneLeft state)[_]? = _; rw [pruneLeft_live live]; exact mem_counts.mp member)
+
+/-- A commit keeps the called-instance index counted: an empty closure's state as it is, a renamed one recounted. -/
+theorem compact_called {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+    (indexed : CalledIndexed s) : CalledIndexed t := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact indexed
+  have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
+    (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  obtain ⟨renamed, recounted⟩ := renameState_recounted (commitRenaming schedule start log s)
+    (commitPositioning schedule start log s) (commitRekey schedule start log s) s
+  rw [same, recounted]
+  exact (CalledIndexed.recount renamed).frame rfl rfl
+
+/-- A standing scope occurrence's process instance is live (`Step.instanceLive`): the process instance, or the one its
 instance root calls, so the commit keeps the counters it activates under (DC24). -/
-theorem countLive_instanceOf (state : State) (scope : ScopeOccurrenceId) {count : ActivationCount}
-    (named : count.processInstance = state.instanceOf scope) : countLive state count = true := by
+theorem instanceLive_of_instanceOf {state : State} (indexed : CalledIndexed state) (scope : ScopeOccurrenceId)
+    {name : InstanceName} (named : name = state.instanceOf scope) : instanceLive state name = true := by
   rw [instanceOf_root] at named
-  simp only [countLive, instanceLive, Bool.or_eq_true, beq_iff_eq, List.any_eq_true]
+  have self : name = .named state.instanceId → instanceLive state name = true := fun same => by simp [instanceLive, same]
   cases found : state.scopeOf? (state.instanceRoot scope) with
-  | none => simp only [found, Option.bind_none, Option.getD_none] at named; exact .inl (.inl named)
+  | none => simp only [found, Option.bind_none, Option.getD_none] at named; exact self named
   | some y =>
     cases called : y.calledInstance with
-    | none => simp only [found, called, Option.bind_some, Option.getD_none] at named; exact .inl (.inl named)
+    | none => simp only [found, called, Option.bind_some, Option.getD_none] at named; exact self named
     | some q =>
       simp only [found, called, Option.bind_some, Option.getD_some] at named
-      exact .inl (.inr ⟨y, (Laws.State.scopeOf?_some found).1, by rw [called, named]⟩)
+      exact named ▸ instanceLive_of_called indexed (Laws.State.scopeOf?_some found).1 called
 
 /-- A scope occurrence's process instance is live. -/
-theorem instanceLive_instanceOf (state : State) (scope : ScopeOccurrenceId) :
+theorem instanceLive_instanceOf {state : State} (indexed : CalledIndexed state) (scope : ScopeOccurrenceId) :
     instanceLive state (state.instanceOf scope) = true :=
-  countLive_instanceOf state scope (count := { processInstance := state.instanceOf scope, element := default, role := .element, count := 0 }) rfl
+  instanceLive_of_instanceOf indexed scope rfl
 
 /-- The slot a key counts under. -/
 abbrev slotOf (key : OccurrenceKey) : ActivationSlot :=
@@ -122,17 +165,14 @@ abbrev slotOf (key : OccurrenceKey) : ActivationSlot :=
 
 /-- A slot counted at least `n`, `n` positive, holds an entry of at least `n`. -/
 theorem counted_of_count {u : State} {slot : ActivationSlot} {n : Nat} (positive : 0 < n) (below : n ≤ u.activationCount slot) :
-    ∃ count ∈ u.activations, count.processInstance = slot.processInstance ∧ count.element = slot.element ∧
+    ∃ count ∈ u.counts, count.processInstance = slot.processInstance ∧ count.element = slot.element ∧
       count.role = slot.role ∧ n ≤ count.count := by
-  simp only [State.activationCount] at below
-  cases found : u.activations.find? (fun other => other.processInstance == slot.processInstance &&
-      other.element == slot.element && other.role == slot.role) with
-  | none => simp only [found, Option.map_none, Option.getD_none] at below; omega
+  simp only [State.activationCount, Std.ExtTreeMap.getD_eq_getD_getElem?] at below
+  cases found : u.activations[slot]? with
+  | none => simp only [found, Option.getD_none] at below; omega
   | some c =>
-    have hit := List.find?_some found
-    simp only [Bool.and_eq_true, beq_iff_eq] at hit
-    simp only [found, Option.map_some, Option.getD_some] at below
-    exact ⟨c, List.mem_of_find?_eq_some found, hit.1.1, hit.1.2, hit.2, below⟩
+    simp only [found, Option.getD_some] at below
+    exact ⟨⟨slot.processInstance, slot.element, slot.role, c⟩, mem_counts.mpr found, rfl, rfl, rfl, below⟩
 
 /-- The slot a key counts under once the commit resolves its process instance's name. -/
 abbrev resolvedSlotOf (r : Issue → Issue) (key : OccurrenceKey) : ActivationSlot :=
@@ -157,7 +197,7 @@ theorem renamed_cases {u : State} (counters : CountersFrom start u) (keyed : Act
     obtain ⟨count, member, named, more⟩ := counted
     obtain ⟨elemented, roled, below⟩ := more
     refine .inl ⟨n, activation, named ▸ keyed.resolved count member, Nat.le_trans below (Nat.le_trans ?_ (counters.activations _))⟩
-    have := le_activationCount keyed member
+    have := le_activationCount member
     rw [named, elemented, roled] at this
     exact this
   · rename_i unit index activation
@@ -286,7 +326,7 @@ theorem compact_counted (ran : compact schedule start log s = .ok t) (keyed : Ac
     rw [← live]
     unfold compacted
     rw [advance_frame]
-    simp only [instanceLive, State.scopes, renameKey_eq]
+    simp only [instanceLive, renameKey_eq]
   rw [renameKey_eq]
   unfold Counted at held
   split at held
@@ -295,7 +335,7 @@ theorem compact_counted (ran : compact schedule start log s = .ok t) (keyed : Ac
     obtain ⟨elemented, roled, below⟩ := more
     have fixed : k.processInstanceId.rename (commitRenaming schedule start log s) = k.processInstanceId :=
       rename_resolved _ (named ▸ keyed.resolved count member)
-    have up := Nat.le_trans (le_activationCount keyed member) (raised _)
+    have up := Nat.le_trans (le_activationCount member) (raised _)
     obtain ⟨c, inside, cn, more⟩ := counted_of_count (keyed.positive count member) up
     obtain ⟨ce, cr, cc⟩ := more
     simp only [Counted, activation, renameBy_committed, commitRenaming, fixed]
@@ -345,12 +385,13 @@ theorem compact_keysDistinct {program : Program} {u : State} (ran : compact sche
 theorem compact_occurrencesCounted {program : Program} {u : State} (ran : compact schedule start log s = .ok t)
     (counted : CountersFrom start s) (formed : WellFormed program u) (scopeMap : s.scopeMap = u.scopeMap)
     (named : s.instanceId = u.instanceId) (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
-    (distinct : (scopeIds s).Nodup) (keyed : ActivationsKeyed s) (occurrences : OccurrencesCounted s) :
-    OccurrencesCounted t := by
+    (distinct : (scopeIds s).Nodup) (keyed : ActivationsKeyed s) (occurrences : OccurrencesCounted s)
+    (called : CalledIndexed s) : OccurrencesCounted t := by
   intro occurrence member
   obtain ⟨old, inside, same, -⟩ := compact_key ran counted formed scopeMap named issued owned rooted distinct member
   rw [same]
-  exact compact_counted ran keyed issued.slots (by rw [← same]; exact instanceLive_instanceOf t occurrence.scope)
+  exact compact_counted ran keyed issued.slots
+    (by rw [← same]; exact instanceLive_instanceOf (compact_called ran called) occurrence.scope)
     (occurrences old inside)
 
 /-- **`ReservationsUnstarted` across the commit** (`reservations`). -/
@@ -369,12 +410,12 @@ end Keys
 state's. -/
 theorem ordered_activations {log : RunLog} {state : State} (keyed : ActivationsKeyed state) :
     ActivationsKeyed (ordered log state) :=
-  ⟨keyed.keys.sublist (List.filter_sublist.map _), fun count member => keyed.positive count (List.mem_filter.mp member).1,
-    fun count member => keyed.resolved count (List.mem_filter.mp member).1⟩
+  ⟨fun count member => keyed.positive count (ordered_counts member),
+    fun count member => keyed.resolved count (ordered_counts member)⟩
 
 /-- Every occurrence's activation stays counted in the ordered state: its counter names the process instance its scope
-occurrence stands in, which the commit keeps (`countLive_instanceOf`). -/
-theorem ordered_counted {log : RunLog} {state : State} (counted : OccurrencesCounted state) :
+occurrence stands in, which the commit keeps (`instanceLive_of_instanceOf`). -/
+theorem ordered_counted {log : RunLog} {state : State} (counted : OccurrencesCounted state) (indexed : CalledIndexed state) :
     ∀ occurrence ∈ state.occurrences, Counted (ordered log state) (key state occurrence) := by
   intro occurrence member
   have held := counted occurrence member
@@ -382,7 +423,7 @@ theorem ordered_counted {log : RunLog} {state : State} (counted : OccurrencesCou
   | committed n =>
     simp only [Counted, key, activation] at held ⊢
     obtain ⟨count, held, rest⟩ := held
-    exact ⟨count, List.mem_filter.mpr ⟨held, countLive_instanceOf state occurrence.scope rest.1⟩, rest⟩
+    exact ⟨count, ordered_counts_live held (instanceLive_of_instanceOf indexed occurrence.scope rest.1), rest⟩
   | fresh unit index => simp only [Counted, key, activation] at held ⊢; exact held
 
 /-- A commit keeps the index counted: an empty closure's state as it is, a renamed one recounted. -/
@@ -502,7 +543,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     distinct := ⟨compact_occurrencesKeyed ran distinct.occurrencesKeyed,
       compact_keyed ran distinct.items, compact_scopesKeyed ran distinct.scopesKeyed,
       compact_keysDistinct ran counted formed rfl rfl issued owned rooted distinct (ordered_activations formed.activations)
-        fun occurrence member => by rw [keyed]; exact ordered_counted formed.occurrencesCounted occurrence member⟩
+        fun occurrence member => by rw [keyed]; exact ordered_counted formed.occurrencesCounted formed.called occurrence member⟩
     startedOnce := compact_startedOnce ran once
     activations := compact_activations ran (ordered_activations formed.activations) issued
     reservations := compact_reservations ran none
@@ -513,7 +554,8 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     counted := compact_startsCounted ran none
     occurrencesCounted := compact_occurrencesCounted ran counted formed rfl rfl issued owned rooted distinct.scopes
       (ordered_activations formed.activations)
-      fun occurrence member => by rw [keyed]; exact ordered_counted formed.occurrencesCounted occurrence member
+      (fun occurrence member => by rw [keyed]; exact ordered_counted formed.occurrencesCounted formed.called occurrence member)
+      formed.called
     ownedBelow := compact_ownedBelow ran counted issued owned rooted keys formed.ownedBelow
     claimed := compact_claimed ran counted issued owned rooted keys quiet claimed
     settled := compact_slotsSettled ran counted issued owned rooted keys quiet settled
@@ -532,7 +574,9 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     elements := compact_elements ran formed.elements
     holders := compact_holders ran formed.holders
     resumes := compact_resumes ran formed.resumes
-    reach := compact_reachCounted ran (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl) }
+    reach := compact_reachCounted ran (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl)
+    called := compact_called ran formed.called
+    triggers := compact_triggers ran formed.triggers }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/
 theorem orderJournal_wellFormed {program : Program} {start state : State} {log : RunLog} {after : State}

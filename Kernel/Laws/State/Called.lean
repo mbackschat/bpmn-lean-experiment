@@ -48,9 +48,14 @@ theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (
           reachIn := reachUnmark (reachMark state.reachIn
               ({ id := call.scope.child call.element (.fresh state.issuing state.issueNext), element := some call.element,
                  position := .fresh state.issuing (state.issueNext + 1), occurrence := some call.id } : ScopeOccurrence).elementReach)
-            ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach) },
+            ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach)
+          calledIn := countMark (countUnmark state.calledIn
+            ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.calledInstance)))
+            [(state.instanceOf call.scope).calledBy (program.publicId call.element) call.activation]
+          leftInstances := leftRecord state.leftInstances
+            ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.calledInstance)) },
         call.scope.child call.element (.fresh state.issuing state.issueNext)) := by
-  simp only [State.enterCalled, enterScope_eq, Keyed.modify_insert_self]
+  simp only [State.enterCalled, enterScope_eq, Keyed.modify_insert_self, State.calledAt]
 
 /-- A Call's called root calls an instance and has the instance entry recording the definition the Call bound, whatever
 identifiers stood before. -/

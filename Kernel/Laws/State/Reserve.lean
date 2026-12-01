@@ -68,6 +68,7 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   attachedIndex : after.attached = before.attached := by rfl
   elementsIndex : after.elements = before.elements := by rfl
   reachIndex : after.reachIn = before.reachIn := by rfl
+  calledIndex : after.calledIn = before.calledIn := by rfl
   /-- A fresh order position of the reservation is its identity's issue, which the issue table records (DC25). -/
   positioned : ∀ unit index, reserved.position = .fresh unit index →
     ∃ slot, after.issued[Issue.fresh unit index]? = some (.occurrence slot)
@@ -172,7 +173,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach⟩
+    ?resumes, ?reach, ?called, ?triggers⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | old
@@ -345,6 +346,8 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   case busy => exact busy
   case holders => exact reserves.slots ▸ formed.holders
   case resumes => exact reserves.slots ▸ formed.resumes
+  case called => exact formed.called.frame reserves.calledIndex reserves.scopeMap
+  case triggers => exact reserves.slots ▸ formed.triggers
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, reserves.queued, reserves.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, reserves.ownersIndex, reserves.scopeMap]; exact formed.owners
@@ -398,6 +401,7 @@ structure StartsReserved (before after : State) (occurrence : Occurrence) (sourc
   attachedIndex : after.attached = before.attached := by rfl
   elementsIndex : after.elements = before.elements := by rfl
   reachIndex : after.reachIn = before.reachIn := by rfl
+  calledIndex : after.calledIn = before.calledIn := by rfl
 
 theorem StartsReserved.scopes {before after : State} {occurrence : Occurrence} {sourceType : String} (starts_ : StartsReserved before after occurrence sourceType) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, starts_.scopeMap]
@@ -474,7 +478,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach⟩
+    ?resumes, ?reach, ?called, ?triggers⟩
   case issued =>
     exact ⟨fun found inside => by
         rcases members found inside with rfl | ⟨old, _⟩
@@ -515,8 +519,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
     simp at new
     subst named new
     exact formed.reservations occurrence member unbegun fact inside
-  case activations => exact ⟨starts_.activations ▸ formed.activations.keys, starts_.activations ▸ formed.activations.positive,
-    starts_.activations ▸ formed.activations.resolved⟩
+  case activations => exact formed.activations.congr starts_.activations
   case reservations =>
     exact fun found inside unbegunFound fact started => by
       rcases members found inside with rfl | ⟨old, other⟩
@@ -669,6 +672,8 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   case busy => exact busy
   case holders => exact starts_.slots ▸ formed.holders
   case resumes => exact starts_.slots ▸ formed.resumes
+  case called => exact formed.called.frame starts_.calledIndex starts_.scopeMap
+  case triggers => exact starts_.slots ▸ formed.triggers
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, starts_.queued, starts_.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, starts_.ownersIndex, starts_.scopeMap]; exact formed.owners
