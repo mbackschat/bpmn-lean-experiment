@@ -395,6 +395,20 @@ section Clearing
 
 variable {le : Issue → Issue → Bool}
 
+/-- `State.clearedReach` as the filters its lookups and key-range reads replace: the running batch, the nested scope
+occurrences, the parked arrivals and the held occurrences inside the subtree (`State.subtree`), under every position
+order. -/
+theorem clearedReach_eq (s : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (items : List OpenItem)
+    (taken : List UnitKey) : s.clearedReach scope items taken =
+      taken.flatMap (fun unit => (s.queuedTokens[unit]?).toList.flatMap Token.flowReach) ++
+        (s.batchTokens.filter ((s.subtree le scope).contains ·.busyScope)).flatMap Token.flowReach ++
+        items.flatMap OpenItem.elementReach ++
+        ((s.scopesBelow scope).filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).flatMap
+          ScopeOccurrence.elementReach ++
+        (s.slots.parked.filter ((s.subtree le scope).contains ·.occurrence.scope)).flatMap Parked.reach ++
+        (s.slots.held.filter ((s.subtree le scope).contains ·.scope)).flatMap Held.reach := by
+  simp only [State.clearedReach, insideHas_fun s le scope, contains_filter_ne, parkedWithin_subtree s le scope]
+
 /-- Clearing the subtree of `scope` moves the index by every position inside it: its tokens, the items it does not
 keep, its nested scope occurrences, and the parked and held entries there. -/
 theorem clearInside_reach {s : State} (counted : ReachCounted s) (indexed : TokensIndexed s) (ready : RangeKeyed s)
@@ -424,7 +438,7 @@ theorem clearInside_reach {s : State} (counted : ReachCounted s) (indexed : Toke
     rw [made, heldList_filter]
   rw [reachEntries_count, reachEntries_count, ← scopes_eq, ← scopes_eq, clearInside_queued indexed, clearInside_items ready,
     clearInside_scopes ready.scopes, afterParked, afterHeld]
-  simp only [State.clearedReach, nested, insideHas_eq s le scope, allQueuedTokens, parked_eq, held_eq, List.filter_append,
+  simp only [clearedReach_eq s le, nested, allQueuedTokens, parked_eq, held_eq, List.filter_append,
     List.flatMap_append, List.count_append, List.count_nil, Bool.not_and, Bool.not_not] at *
   omega
 

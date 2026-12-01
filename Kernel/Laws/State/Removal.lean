@@ -165,9 +165,9 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
       batchTokens := s.batchTokens.filter (!(s.subtree le scope).contains ·.busyScope)
       queuedTokens := (tokensTake s.tokensIn (s.subtree le scope)).2.1.foldl (·.erase ·) s.queuedTokens
       tokensIn := (tokensTake s.tokensIn (s.subtree le scope)).1
-      openItems := s.openItems.filter fun key _ => !(s.clearedItems le scope keep).any (·.id == key)
-      attached := (s.clearedItems le scope keep).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached
-      elements := (s.clearedItems le scope keep).foldl (fun index item => itemsDrop index item.id item.byElement) s.elements
+      openItems := s.openItems.filter fun key _ => !(s.clearedItems scope keep).any (·.id == key)
+      attached := (s.clearedItems scope keep).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached
+      elements := (s.clearedItems scope keep).foldl (fun index item => itemsDrop index item.id item.byElement) s.elements
       itemOrdinals := s.itemOrdinals.filter fun id _ => !(s.clearedOccurrences le scope keep).any (·.id == id)
       occurrenceMap := s.occurrenceMap.filter fun key _ => !(s.clearedOccurrences le scope keep).any (·.id == key)
       scopeMap := s.scopeMap.filter fun key _ => !State.below scope.segments key.segments
@@ -189,23 +189,24 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
       busyCount := busyUnmark s.busyCount
         ((tokensTake s.tokensIn (s.subtree le scope)).2.2 ++
           (s.batchTokens.filter ((s.subtree le scope).contains ·.busyScope)).map (·.busyScope) ++
-          (s.clearedItems le scope keep).flatMap OpenItem.busy ++
+          (s.clearedItems scope keep).flatMap OpenItem.busy ++
           ((s.occurrencesWithin scope).filter fun occurrence =>
             (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
           ((s.scopesBelow scope).filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).filterMap (·.parent) ++
           s.slots.keptAlive.filter (s.subtree le scope).contains)
-      reachIn := reachUnmark s.reachIn (s.clearedReach scope (s.subtree le scope) (s.clearedItems le scope keep)
+      reachIn := reachUnmark s.reachIn (s.clearedReach scope (s.clearedItems scope keep)
         (tokensTake s.tokensIn (s.subtree le scope)).2.1)
       idled := idleReport s.idled s.issuing
         ((tokensTake s.tokensIn (s.subtree le scope)).2.2 ++
           (s.batchTokens.filter ((s.subtree le scope).contains ·.busyScope)).map (·.busyScope) ++
-          (s.clearedItems le scope keep).flatMap OpenItem.busy ++
+          (s.clearedItems scope keep).flatMap OpenItem.busy ++
           ((s.occurrencesWithin scope).filter fun occurrence =>
             (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
           ((s.scopesBelow scope).filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).filterMap (·.parent) ++
           s.slots.keptAlive.filter (s.subtree le scope).contains) } :=
   ⟨_, by
-    simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq,
+    simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, insideHas_fun s le scope,
+      contains_filter_ne, keptAlive_subtree s le scope,
       Range.eraseRange_eq_filter _ (RangeScopes.below_interval scope), foldl_eraseCounters, Range.foldl_erase_eq_filter,
       Range.foldl_erase_map_eq_filter]
     rfl⟩
@@ -252,7 +253,7 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
             (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
           (s.scopes.filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).filterMap (·.parent) ++
           s.slots.keptAlive.filter (s.subtree le scope).contains)
-      reachIn := reachUnmark s.reachIn (s.clearedReach scope (s.subtree le scope) ((itemList s.openItems).filter fun item =>
+      reachIn := reachUnmark s.reachIn (s.clearedReach scope ((itemList s.openItems).filter fun item =>
         (s.subtree le scope).contains item.scope && !keep.contains item.id.occurrence) (tokensTake s.tokensIn (s.subtree le scope)).2.1)
       idled := idleReport s.idled s.issuing ((tokensTake s.tokensIn (s.subtree le scope)).2.2 ++
           (s.batchTokens.filter ((s.subtree le scope).contains ·.busyScope)).map (·.busyScope) ++
@@ -418,7 +419,8 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
     · simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, multiInstances_eq,
         multiInstanceList_filter_map, record_scope, runs_eq, runList_filter, parked_eq, parkedList_filter_outside] at member
       exact (List.mem_filter.mp member).1
-  all_goals simp [↓cutList, ↓cutItems, State.clearInside, State.recordCancelled, mem, mem_itemList_filter formed.distinct.items,
+  all_goals simp [↓cutList, ↓cutItems, State.clearInside, State.recordCancelled, insideHas_fun s le scope, mem,
+    mem_itemList_filter formed.distinct.items,
     allQueuedTokens, formed.tokensIn.erase_taken, Std.ExtTreeMap.toList_filter, or_and_right, occurrences_eq,
     occurrenceList_filter_val]
 
@@ -822,11 +824,11 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
         (by rw [withoutRecord_eq]) _)
     have cleared : (State.withoutRecord s id).clearedOccurrences le scope [] = s.clearedOccurrences le scope [] := by
       rw [clearedOccurrences_eq ready', clearedOccurrences_eq ready, tree, recorded]; exact removed
-    have items := clearedItems_congr (le := le) (s := s) (t := State.withoutRecord s id) (by rw [withoutRecord_eq])
+    have items := clearedItems_congr (s := s) (t := State.withoutRecord s id) (by rw [withoutRecord_eq])
       (by rw [withoutRecord_eq]) scope []
     simp only [State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, tree, keyOf, cleared, items,
       foldl_eraseCounters, eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter, State.calledAt,
-      State.calledBelow, insideHas_def]
+      State.calledBelow, insideHas_def, parkedWithin_def]
     simp only [withoutRecord_eq, filter_erase_comm, scopesBelow_def]
   exact (show _ = { { (State.withoutRecord s id).leaveScope le scope with busyCount := ∅, idled := ∅ } with
       busyCount := ((State.withoutRecord s id).leaveScope le scope).busyCount

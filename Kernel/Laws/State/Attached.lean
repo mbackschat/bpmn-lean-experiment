@@ -203,8 +203,8 @@ theorem clearInside_attached {s : State} (ready : RangeKeyed s) (indexed : Attac
     (keep : List OccurrenceId) : AttachedIndexed (s.clearInside le scope keep) := by
   obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
   rw [made]
-  have cut := indexed.cut (s.clearedItems le scope keep) (listed_present ready.items fun item member => by
-    rw [clearedItems_eq ready] at member; exact (List.mem_filter.mp member).1)
+  have cut := indexed.cut (s.clearedItems scope keep) (listed_present ready.items fun item member => by
+    rw [clearedItems_eq (le := le) ready] at member; exact (List.mem_filter.mp member).1)
   rwa [Range.foldl_erase_map_eq_filter] at cut
 
 theorem leaveScope_attached {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed s) (scope : ScopeOccurrenceId) :
@@ -256,8 +256,8 @@ theorem clearInside_elements {s : State} (ready : RangeKeyed s) (indexed : Eleme
     (keep : List OccurrenceId) : ElementsIndexed (s.clearInside le scope keep) := by
   obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
   rw [made]
-  have cut := indexed.cut (s.clearedItems le scope keep) (listed_present ready.items fun item member => by
-    rw [clearedItems_eq ready] at member; exact (List.mem_filter.mp member).1)
+  have cut := indexed.cut (s.clearedItems scope keep) (listed_present ready.items fun item member => by
+    rw [clearedItems_eq (le := le) ready] at member; exact (List.mem_filter.mp member).1)
   rwa [Range.foldl_erase_map_eq_filter] at cut
 
 theorem leaveScope_elements {s : State} (ready : RangeKeyed s) (indexed : ElementsIndexed s) (scope : ScopeOccurrenceId) :

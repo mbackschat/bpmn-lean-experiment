@@ -10,8 +10,8 @@
  */
 import {
   compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, type ItemKey, ItemRole, type Occurrence, type OccurrenceId,
-  occurrenceAnchor, occurrenceIdParts, type OpenItem, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeEncloses, scopeOf,
-  scopeParent, type State, type OrderedMap,
+  occurrenceAnchor, occurrenceIdParts, type OpenItem, type Parked, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeEncloses,
+  scopeOf, scopeParent, type State, type OrderedMap,
 } from "../state.js";
 import { rangeKeys, rangeValues } from "./range.js";
 
@@ -103,6 +103,14 @@ export function occurrencesWithin(state: State, scope: ScopeOccurrenceId): Occur
   return rangeValues(state.occurrences, occurrenceAnchor(scope), (key) => atOrBelow(scope, occurrenceIdParts(key).scope), compareOccurrenceId);
 }
 
+/**
+ * The arrivals parked within `scope`, its own and those below it, in key order: one key range, since a parked key is its
+ * occurrence's (`State.parkedWithin`, DC21).
+ */
+export function parkedWithin(state: State, scope: ScopeOccurrenceId): Parked[] {
+  return rangeValues(state.slots.parked, occurrenceAnchor(scope), (key) => atOrBelow(scope, occurrenceIdParts(key).scope), compareOccurrenceId);
+}
+
 /** The open items keyed within `scope`, in key order: one key range (`State.itemsWithin`). */
 function itemsWithin(state: State, scope: ScopeOccurrenceId): OpenItem[] {
   return rangeValues(state.openItems, { occurrence: occurrenceAnchor(scope), role: ItemRole.Wait, ordinal: 0 },
@@ -118,10 +126,12 @@ export function itemKeysWithin<V>(items: OrderedMap<ItemKey, V>, scope: ScopeOcc
     (key) => atOrBelow(scope, occurrenceIdParts(key.occurrence).scope), compareItemKey);
 }
 
-/** The open items inside `scope`, in key order: the key range within it (`State.itemsInside`). */
+/**
+ * The open items inside `scope`, in key order: the key range within it, each asked whether it lies inside by one lookup
+ * (`State.itemsInside`).
+ */
 export function itemsInside(state: State, scope: ScopeOccurrenceId): OpenItem[] {
-  const within = inside(state, scope);
-  return itemsWithin(state, scope).filter((item) => within.includes(item.scope));
+  return itemsWithin(state, scope).filter((item) => insideHas(state, scope, item.scope));
 }
 
 /** The scope occurrences strictly below `scope`, in key order: one key range (`State.scopesBelow`). */
@@ -144,8 +154,10 @@ export function clearedOccurrences(state: State, le: (left: Issue, right: Issue)
     byPosition(le, occurrencesAt(state, current).filter((occurrence) => occurrence.scope === current && !keep.includes(occurrence.id))));
 }
 
-/** The open items a clearing of `scope` closes, all but those of the occurrences `keep` names (`State.clearedItems`). */
-export function clearedItems(state: State, le: (left: Issue, right: Issue) => boolean, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[]): OpenItem[] {
-  const within = subtree(state, le, scope);
-  return itemsWithin(state, scope).filter((item) => within.includes(item.scope) && !keep.includes(item.id.occurrence));
+/**
+ * The open items a clearing of `scope` closes, all but those of the occurrences `keep` names, each asked whether it lies
+ * inside by one lookup, never against the subtree's list (`State.clearedItems`).
+ */
+export function clearedItems(state: State, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[]): OpenItem[] {
+  return itemsWithin(state, scope).filter((item) => insideHas(state, scope, item.scope) && !keep.includes(item.id.occurrence));
 }

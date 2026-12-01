@@ -8,13 +8,13 @@ import {
   busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
   occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
-  parkedReach, heldReach, parkedList, heldList, type ReachEntry, type UnitKey, compareInstanceName,
+  parkedReach, heldReach, heldList, type ReachEntry, type UnitKey, compareInstanceName,
 } from "../state.js";
 import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDrop } from "./busy.js";
-import { below, clearedItems, clearedOccurrences, insideHas, itemsInside, occurrencesWithin, scopesBelow, subtree } from "./tree.js";
+import { below, clearedItems, clearedOccurrences, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
-import { featureSlotsClear, featureSlotsKeptAlive, type ScopeOccurrenceId } from "./slots.js";
+import { featureSlotsClear, type ScopeOccurrenceId } from "./slots.js";
 
 /** The closure's order of positions (`ctxPositionLe`), which orders the scope occurrences a removal leaves (DC25). */
 type PositionLe = (left: Issue, right: Issue) => boolean;
@@ -88,18 +88,18 @@ function recordCancelled(state: State, occurrences: readonly Occurrence[]): Stat
 }
 
 /**
- * Lean's `clearedReach`: the positions `clearInside` removes inside `scope`, whose subtree is `inside`: the queued tokens
- * under `taken` and the running batch's inside, the open items `items` it closes, the nested scope occurrences, and the
- * arrivals parked and the occurrences held inside; the compensation runs' resumes go with the runs.
+ * Lean's `clearedReach`: the positions `clearInside` removes inside `scope`: the queued tokens under `taken` and the
+ * running batch's inside, the open items `items` it closes, the nested scope occurrences, and the arrivals parked and the
+ * occurrences held inside; the compensation runs' resumes go with the runs. Whether a scope occurrence lies inside is one
+ * lookup (`insideHas`), and the parked arrivals are read as the key range within `scope` (`parkedWithin`), so no pass
+ * tests an entry against the subtree's list (DC21).
  */
-function clearedReach(
-  state: State, scope: ScopeOccurrenceId, inside: readonly ScopeOccurrenceId[], items: readonly OpenItem[], taken: readonly UnitKey[],
-): ReachEntry[] {
+function clearedReach(state: State, scope: ScopeOccurrenceId, items: readonly OpenItem[], taken: readonly UnitKey[]): ReachEntry[] {
   return [
     ...taken.flatMap((unit) => { const token = orderedGet(state.queuedTokens, unit, compareUnitKey); return token === undefined ? [] : tokenReach(token); }),
-    ...state.batchTokens.filter((token) => inside.includes(token.scope)).flatMap(tokenReach), ...items.flatMap(openItemReach),
-    ...scopesBelow(state, scope).filter((candidate) => candidate.id !== scope && inside.includes(candidate.id)).flatMap(scopeReach),
-    ...parkedList(state.slots.parked).filter((waiting) => inside.includes(waiting.scope)).flatMap(parkedReach),
+    ...state.batchTokens.filter((token) => insideHas(state, scope, token.scope)).flatMap(tokenReach), ...items.flatMap(openItemReach),
+    ...scopesBelow(state, scope).filter((candidate) => candidate.id !== scope && insideHas(state, scope, candidate.id)).flatMap(scopeReach),
+    ...parkedWithin(state, scope).filter((waiting) => insideHas(state, scope, waiting.scope)).flatMap(parkedReach),
     ...heldList(state.slots.held).filter((held) => insideHas(state, scope, held.scope)).flatMap(heldReach),
   ];
 }
@@ -110,30 +110,33 @@ function clearedReach(
  * names; its nested scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21) and dropped from
  * under their owners, and the occurrences and items it removes are read as key ranges (`clearedOccurrences`,
  * `clearedItems`) and cut by key, with their variable sets, ordinal counters and item counters, never by a pass over
- * the map. Each begun occurrence is journalled cancelled in the order `clearedOccurrences` lists them;
- * `Hooks.cancelled` tells the owning features afterwards.
+ * the map. Whether an entry lies inside is one lookup (`insideHas`), never a test against the subtree's list, and the
+ * parked arrivals it releases are the key range within `scope` (`parkedWithin`). Each begun occurrence is journalled
+ * cancelled in the order `clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features afterwards.
  */
 export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrenceId, keep: readonly OccurrenceId[] = []): State {
   const inside = subtree(state, le, scope);
   const nested = inside.filter((id) => id !== scope);
   const removed = clearedOccurrences(state, le, scope, keep);
-  const items = clearedItems(state, le, scope, keep);
+  const items = clearedItems(state, scope, keep);
   const journalled = recordCancelled(state, removed);
   const [tokensIn, takenUnits, takenScopes] = tokensTake(journalled.tokensIn, inside);
   const belowScope = scopesBelow(state, scope);
   // Lean's `calledBelow`: the instances the key range below `scope` calls, which is the nested scope occurrences.
   const called = calledNames(belowScope);
   const gone = [
-    ...takenScopes, ...journalled.batchTokens.filter((token) => inside.includes(token.scope)).map((token) => token.scope),
+    ...takenScopes, ...journalled.batchTokens.filter((token) => insideHas(state, scope, token.scope)).map((token) => token.scope),
     ...items.flatMap(openItemBusy),
-    ...occurrencesWithin(state, scope).filter((occurrence) => inside.includes(occurrence.scope) && !keep.includes(occurrence.id))
+    ...occurrencesWithin(state, scope).filter((occurrence) => insideHas(state, scope, occurrence.scope) && !keep.includes(occurrence.id))
       .flatMap(occurrenceBusy),
-    ...belowScope.filter((candidate) => nested.includes(candidate.id)).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
-    ...featureSlotsKeptAlive(journalled.slots).filter((scope) => inside.includes(scope)),
+    ...belowScope.filter((candidate) => candidate.id !== scope && insideHas(state, scope, candidate.id))
+      .flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
+    ...[...parkedWithin(state, scope).map((waiting) => waiting.scope), ...heldList(state.slots.held).map((held) => held.scope)]
+      .filter((within) => insideHas(state, scope, within)),
   ];
   return {
     ...journalled,
-    batchTokens: journalled.batchTokens.filter((token) => !inside.includes(token.scope)),
+    batchTokens: journalled.batchTokens.filter((token) => !insideHas(state, scope, token.scope)),
     queuedTokens: takenUnits.reduce((queued, unit) => orderedErase(queued, unit, compareUnitKey), journalled.queuedTokens),
     tokensIn,
     openItems: items.reduce((open, item) => orderedErase(open, item.id, compareItemKey), journalled.openItems),
@@ -147,7 +150,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     variables: nested.reduce((variables, within) => orderedErase(variables, within, compareScopeOccurrenceId), journalled.variables),
     slots: featureSlotsClear(journalled.slots, inside, nested),
     busyCount: busyUnmark(journalled.busyCount, gone),
-    reachIn: reachUnmark(journalled.reachIn, clearedReach(state, scope, inside, items, takenUnits)),
+    reachIn: reachUnmark(journalled.reachIn, clearedReach(state, scope, items, takenUnits)),
     calledIn: countUnmark(journalled.calledIn, called, compareInstanceName),
     leftInstances: leftRecord(journalled.leftInstances, called),
     idled: idleReport(journalled.idled, issuerUnit(journalled), gone),

@@ -44,6 +44,24 @@ theorem insideHas_eq (s : State) (le : Issue → Issue → Bool) (scope x : Scop
   simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true]
   exact or_congr_right and_comm
 
+/-- `State.insideHas` at `scope` is `State.inside`'s membership test, as a function. -/
+theorem insideHas_inside (s : State) (scope : ScopeOccurrenceId) : s.insideHas scope = (s.inside scope).contains := by
+  funext x
+  rw [insideHas_def, Bool.eq_iff_iff, List.contains_iff_mem, mem_inside, mem_nestedKeys,
+    Std.ExtTreeMap.contains_eq_isSome_getElem?]
+  simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true]
+  exact or_congr_right and_comm
+
+/-- `State.insideHas` at `scope` is `State.subtree`'s membership test, as a function, under every position order. -/
+theorem insideHas_fun (s : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) :
+    s.insideHas scope = (s.subtree le scope).contains :=
+  funext (insideHas_eq s le scope)
+
+/-- Asking a list without `a` for `x` asks whether `x` is not `a` and the list holds it. -/
+theorem contains_filter_ne {α : Type} [BEq α] [LawfulBEq α] (l : List α) (a x : α) :
+    (l.filter (· != a)).contains x = (x != a && l.contains x) := by
+  rw [Bool.eq_iff_iff, List.contains_iff_mem, List.mem_filter, Bool.and_eq_true, List.contains_iff_mem, and_comm]
+
 end Kernel.Laws.State
 
 namespace Kernel.Laws.State.RangeScopes
@@ -230,12 +248,53 @@ theorem itemWithin_interval (scope : ScopeOccurrenceId) :
     (atOrBelow_iff _ _).mp (by rcases hc with rfl | h <;> simp_all [atOrBelow_def, OccurrenceId.anchor_scope])
   exact .inr ((atOrBelow_iff _ _).mpr (RangeScopes.item_convex scope a b c ia ic hab hbc))
 
+/-- **The arrivals parked within a scope occurrence, read by key range** (`State.parkedWithin`), are the filter of all
+parked arrivals, whatever the state: a parked arrival is its key's occurrence. -/
+theorem parkedWithin_eq (s : State) (scope : ScopeOccurrenceId) :
+    s.parkedWithin scope = (parkedList s.slots.parkedMap).filter (State.atOrBelow scope ·.occurrence.scope) := by
+  rw [parkedWithin_def, Range.rangeKeys_eq_filter _ (occurrenceWithin_interval scope)]
+  suffices read : ∀ l : List (OccurrenceId × FlowId), (∀ e ∈ l, e ∈ s.slots.parkedMap.toList) →
+      ((l.map (·.1)).filter (State.atOrBelow scope ·.scope)).filterMap (fun occurrence =>
+        (s.slots.parkedMap[occurrence]?).map fun flow => ({ occurrence, flow } : Parked)) =
+      (l.map fun (occurrence, flow) => ({ occurrence, flow } : Parked)).filter (State.atOrBelow scope ·.occurrence.scope) from
+    read _ fun _ h => h
+  intro l
+  induction l with
+  | nil => intro _; rfl
+  | cons e rest ih =>
+    intro listed
+    have here : s.slots.parkedMap[e.1]? = some e.2 :=
+      Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (listed e (List.mem_cons_self ..))
+    rw [List.map_cons, List.map_cons, List.filter_cons, List.filter_cons]
+    cases within : State.atOrBelow scope e.1.scope <;>
+      simp [ih fun x hx => listed x (List.mem_cons_of_mem _ hx), here]
+
 /-- A member of the subtree lies within its root. -/
 theorem subtree_atOrBelow {s : State} {scope x : ScopeOccurrenceId} (member : x ∈ s.subtree le scope) :
     State.atOrBelow scope x = true := by
   rcases (mem_subtree s le scope x).mp member with rfl | nested
   · simp [atOrBelow_def]
   · simp [atOrBelow_def, ((mem_nestedKeys s scope x).mp nested).2]
+
+/-- The arrivals parked within `scope` that lie in its subtree are all the parked arrivals that do. -/
+theorem parkedWithin_subtree (s : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) :
+    (s.parkedWithin scope).filter ((s.subtree le scope).contains ·.occurrence.scope) =
+      s.slots.parked.filter ((s.subtree le scope).contains ·.occurrence.scope) := by
+  rw [parkedWithin_eq, List.filter_filter, parked_eq]
+  refine List.filter_congr fun waiting _ => ?_
+  cases member : (s.subtree le scope).contains waiting.occurrence.scope
+  · simp
+  · simp [subtree_atOrBelow (List.contains_iff_mem.mp member)]
+
+/-- The scope occurrences in `scope`'s subtree that a slot keeps alive, the parked arrivals read within `scope` by key
+range: those of all the slots' (`FeatureSlots.keptAlive`). -/
+theorem keptAlive_subtree (s : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) :
+    ((s.parkedWithin scope).map (·.occurrence.scope) ++ s.slots.held.map (·.scope)).filter (s.subtree le scope).contains =
+      s.slots.keptAlive.filter (s.subtree le scope).contains := by
+  rw [keptAlive_eq, List.filter_append, List.filter_append]
+  congr 1
+  rw [List.filter_map, List.filter_map, ← parked_eq]
+  exact congrArg (List.map _) (parkedWithin_subtree s le scope)
 
 /-- **The occurrences a clearing reads at a scope occurrence by key range** (`State.occurrencesAt`) are, under any
 filter that selects only occurrences standing there, that filter of all occurrences. -/
@@ -300,9 +359,9 @@ theorem clearedOccurrences_eq {s : State} (ready : RangeKeyed s) (scope : ScopeO
 /-- The open items a clearing closes, read as the key range within the scope occurrence, are those the filter of all
 items selects. -/
 theorem clearedItems_eq {s : State} (ready : RangeKeyed s) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
-    s.clearedItems le scope keep = (itemList s.openItems).filter fun item =>
+    s.clearedItems scope keep = (itemList s.openItems).filter fun item =>
       (s.subtree le scope).contains item.scope && !keep.contains item.id.occurrence := by
-  rw [clearedItems_def]
+  rw [clearedItems_def, insideHas_fun s le scope]
   exact itemsWithin_filter ready scope fun _ selected =>
     subtree_atOrBelow (List.contains_iff_mem.mp (Bool.and_eq_true _ _ ▸ selected).1)
 
@@ -381,7 +440,7 @@ theorem clearedItems_cut_eq {s : State} (ready : RangeKeyed s) (scope : ScopeOcc
 /-- What a clearing unmarks, its reads by key range read as the filters they replace. -/
 theorem cleared_gone_eq {s : State} (ready : RangeKeyed s) (scope : ScopeOccurrenceId) (keep : List OccurrenceId)
     (taken : List ScopeOccurrenceId) (rest : List ScopeOccurrenceId) :
-    taken ++ (s.clearedItems le scope keep).flatMap OpenItem.busy ++
+    taken ++ (s.clearedItems scope keep).flatMap OpenItem.busy ++
         ((s.occurrencesWithin scope).filter fun occurrence =>
           (s.subtree le scope).contains occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
         ((s.scopesBelow scope).filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).filterMap (·.parent) ++
@@ -402,8 +461,8 @@ theorem cleared_gone_eq {s : State} (ready : RangeKeyed s) (scope : ScopeOccurre
 
 /-- What a clearing reads of the open items and the scope occurrences, it reads alike in two states that agree on them. -/
 theorem clearedItems_congr {s t : State} (items : t.openItems = s.openItems) (scopes : t.scopeMap = s.scopeMap)
-    (scope : ScopeOccurrenceId) (keep : List OccurrenceId) : t.clearedItems le scope keep = s.clearedItems le scope keep := by
-  simp only [clearedItems_def, itemsWithin_def, items, subtree_congr scopes le scope]
+    (scope : ScopeOccurrenceId) (keep : List OccurrenceId) : t.clearedItems scope keep = s.clearedItems scope keep := by
+  simp only [clearedItems_def, itemsWithin_def, items, insideHas_def, scopes]
 
 /-- A member of what lies inside lies within its root. -/
 theorem inside_atOrBelow {s : State} {scope x : ScopeOccurrenceId} (member : x ∈ s.inside scope) :
@@ -416,7 +475,7 @@ theorem inside_atOrBelow {s : State} {scope x : ScopeOccurrenceId} (member : x �
 selects. -/
 theorem itemsInside_eq {s : State} (ready : RangeKeyed s) (scope : ScopeOccurrenceId) :
     s.itemsInside scope = (itemList s.openItems).filter fun item => (s.inside scope).contains item.scope := by
-  rw [itemsInside_def]
+  rw [itemsInside_def, insideHas_inside s scope]
   exact itemsWithin_filter ready scope fun _ selected => inside_atOrBelow (List.contains_iff_mem.mp selected)
 
 /-- A key lies within whatever its parent's key lies within. -/

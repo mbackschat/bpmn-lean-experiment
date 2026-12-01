@@ -76,14 +76,21 @@ def occurrencesAt (state : State) (scope : ScopeOccurrenceId) : List Occurrence 
 def occurrencesWithin (state : State) (scope : ScopeOccurrenceId) : List Occurrence :=
   rangeValues state.occurrenceMap (OccurrenceId.anchor scope) (atOrBelow scope ·.scope)
 
+/-- The arrivals parked within `scope`, its own and those below it, in key order: one key range, since a parked key is
+its occurrence's (DC21). -/
+def parkedWithin (state : State) (scope : ScopeOccurrenceId) : List Parked :=
+  (rangeKeys state.slots.parkedMap (OccurrenceId.anchor scope) (atOrBelow scope ·.scope)).filterMap fun occurrence =>
+    (state.slots.parkedMap[occurrence]?).map fun flow => { occurrence, flow }
+
 /-- The open items keyed within `scope`, in key order: one key range, since an item key leads with its occurrence's
 (`Ord ItemKey`). -/
 def itemsWithin (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=
   rangeValues state.openItems ⟨OccurrenceId.anchor scope, .wait, default⟩ (atOrBelow scope ·.occurrence.scope)
 
-/-- The open items inside `scope`, in key order: the key range within it (`itemsWithin`). -/
+/-- The open items inside `scope`, in key order: the key range within it (`itemsWithin`), each asked whether it lies
+inside by one lookup (`insideHas`). -/
 def itemsInside (state : State) (scope : ScopeOccurrenceId) : List OpenItem :=
-  (state.itemsWithin scope).filter fun item => (state.inside scope).contains item.scope
+  (state.itemsWithin scope).filter fun item => state.insideHas scope item.scope
 
 /-- The scope occurrences strictly below `scope`, in key order: one key range (`State.nestedKeys`' walk). -/
 def scopesBelow (state : State) (scope : ScopeOccurrenceId) : List ScopeOccurrence :=
@@ -101,10 +108,10 @@ def clearedOccurrences (state : State) (le : Issue → Issue → Bool) (scope : 
       fun a b => le a.position b.position
 
 /-- The open items a clearing of `scope` closes, all but those of the occurrences `keep` names, in key order: the key
-range within `scope` (`itemsWithin`). -/
-def clearedItems (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
-    List OpenItem :=
-  (state.itemsWithin scope).filter fun item => (state.subtree le scope).contains item.scope && !keep.contains item.id.occurrence
+range within `scope` (`itemsWithin`), each asked whether it lies inside by one lookup (`insideHas`), never against the
+subtree's list. -/
+def clearedItems (state : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) : List OpenItem :=
+  (state.itemsWithin scope).filter fun item => state.insideHas scope item.scope && !keep.contains item.id.occurrence
 
 end State
 

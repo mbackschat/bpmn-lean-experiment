@@ -64,15 +64,18 @@ def disarm (state : State) (host : OccurrenceId) : State :=
       reachIn := reachUnmark state.reachIn (attached.flatMap OpenItem.elementReach)
       idled := idleReport state.idled state.issuing (attached.flatMap OpenItem.busy) }
 
-/-- The positions `clearInside` removes inside `scope`, whose subtree is `inside`: the queued tokens under `taken` and
-the running batch's inside, the open items `items` it closes, the nested scope occurrences, and the arrivals parked and
-the occurrences held inside; the compensation runs' resumes go with the runs (`Compensations.dropScopes`). -/
-@[expose] def clearedReach (state : State) (scope : ScopeOccurrenceId) (inside : List ScopeOccurrenceId) (items : List OpenItem)
-    (taken : List UnitKey) : List (ScopeOccurrenceId × ReachKey) :=
+/-- The positions `clearInside` removes inside `scope`: the queued tokens under `taken` and the running batch's inside,
+the open items `items` it closes, the nested scope occurrences, and the arrivals parked and the occurrences held inside;
+the compensation runs' resumes go with the runs (`Compensations.dropScopes`). Whether a scope occurrence lies inside is
+one lookup (`State.insideHas`), and the parked arrivals are read as the key range within `scope` (`parkedWithin`), so
+no pass tests an entry against the subtree's list (DC21). -/
+@[expose] def clearedReach (state : State) (scope : ScopeOccurrenceId) (items : List OpenItem) (taken : List UnitKey) :
+    List (ScopeOccurrenceId × ReachKey) :=
   taken.flatMap (fun unit => (state.queuedTokens[unit]?).toList.flatMap Token.flowReach) ++
-    (state.batchTokens.filter (inside.contains ·.busyScope)).flatMap Token.flowReach ++ items.flatMap OpenItem.elementReach ++
-    ((state.scopesBelow scope).filter ((inside.filter (· != scope)).contains ·.id)).flatMap ScopeOccurrence.elementReach ++
-    (state.slots.parked.filter (inside.contains ·.occurrence.scope)).flatMap Parked.reach ++
+    (state.batchTokens.filter (state.insideHas scope ·.busyScope)).flatMap Token.flowReach ++ items.flatMap OpenItem.elementReach ++
+    ((state.scopesBelow scope).filter fun entry => entry.id != scope && state.insideHas scope entry.id).flatMap
+      ScopeOccurrence.elementReach ++
+    ((state.parkedWithin scope).filter (state.insideHas scope ·.occurrence.scope)).flatMap Parked.reach ++
     (state.slots.held.filter (state.insideHas scope ·.scope)).flatMap Held.reach
 
 /-- The instances the scope occurrences below `scope` call: what clearing it unmarks from the called-instance index
@@ -85,25 +88,27 @@ ordinal counters of the removed scope occurrences and occurrences, keeping `scop
 names; its queued tokens are read off the token index (`tokensTake`), never by a pass over the queue, its nested
 scope occurrences are cut as the one key range below `scope` (`eraseRange`, DC21) and dropped from under their
 owners, and the occurrences and items it removes are read as key ranges (`clearedOccurrences`, `clearedItems`) and cut
-by key, with their variable sets, ordinal counters and item counters, never by a pass over the map. Each begun
-occurrence is journalled cancelled in the order `clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features afterwards. -/
+by key, with their variable sets, ordinal counters and item counters, never by a pass over the map. Whether an entry
+lies inside is one lookup (`State.insideHas`), never a test against the subtree's list, and the parked arrivals it
+releases are the key range within `scope` (`parkedWithin`). Each begun occurrence is journalled cancelled in the order
+`clearedOccurrences` lists them; `Hooks.cancelled` tells the owning features afterwards. -/
 def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (keep : List OccurrenceId := []) :
     State :=
   let inside := state.subtree le scope
   let nested := inside.filter (· != scope)
   let removed := state.clearedOccurrences le scope keep
-  let items := state.clearedItems le scope keep
+  let items := state.clearedItems scope keep
   let journalled := recordCancelled state removed
   let called := state.calledBelow scope
   let taken := tokensTake journalled.tokensIn inside
-  let gone := taken.2.2 ++ (journalled.batchTokens.filter (inside.contains ·.busyScope)).map (·.busyScope) ++
+  let gone := taken.2.2 ++ (journalled.batchTokens.filter (state.insideHas scope ·.busyScope)).map (·.busyScope) ++
     items.flatMap OpenItem.busy ++
     ((state.occurrencesWithin scope).filter fun occurrence =>
-      inside.contains occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
-    ((state.scopesBelow scope).filter (nested.contains ·.id)).filterMap (·.parent) ++
-    (journalled.slots.keptAlive.filter inside.contains)
+      state.insideHas scope occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
+    ((state.scopesBelow scope).filter fun entry => entry.id != scope && state.insideHas scope entry.id).filterMap (·.parent) ++
+    ((state.parkedWithin scope).map (·.occurrence.scope) ++ state.slots.held.map (·.scope)).filter (state.insideHas scope)
   { journalled with
-      batchTokens := journalled.batchTokens.filter (!inside.contains ·.busyScope)
+      batchTokens := journalled.batchTokens.filter (!state.insideHas scope ·.busyScope)
       queuedTokens := taken.2.1.foldl (·.erase ·) journalled.queuedTokens
       tokensIn := taken.1
       openItems := items.foldl (fun cut item => cut.erase item.id) journalled.openItems
@@ -119,7 +124,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       variables := nested.foldl (·.erase ·) journalled.variables
       slots := journalled.slots.clear inside nested
       busyCount := busyUnmark journalled.busyCount gone
-      reachIn := reachUnmark journalled.reachIn (state.clearedReach scope inside items taken.2.1)
+      reachIn := reachUnmark journalled.reachIn (state.clearedReach scope items taken.2.1)
       calledIn := countUnmark journalled.calledIn called
       leftInstances := leftRecord journalled.leftInstances called
       idled := idleReport journalled.idled journalled.issuing gone }

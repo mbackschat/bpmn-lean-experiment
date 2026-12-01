@@ -133,13 +133,19 @@ theorem occurrencesWithin_def (s : State) (scope : ScopeOccurrenceId) :
     s.occurrencesWithin scope = rangeValues s.occurrenceMap (OccurrenceId.anchor scope) (State.atOrBelow scope ·.scope) := by
   simp only [State.occurrencesWithin]
 
+theorem parkedWithin_def (s : State) (scope : ScopeOccurrenceId) :
+    s.parkedWithin scope =
+      (rangeKeys s.slots.parkedMap (OccurrenceId.anchor scope) (State.atOrBelow scope ·.scope)).filterMap fun occurrence =>
+        (s.slots.parkedMap[occurrence]?).map fun flow => { occurrence, flow } := by
+  simp only [State.parkedWithin]
+
 theorem itemsWithin_def (s : State) (scope : ScopeOccurrenceId) :
     s.itemsWithin scope =
       rangeValues s.openItems ⟨OccurrenceId.anchor scope, .wait, default⟩ (State.atOrBelow scope ·.occurrence.scope) := by
   simp only [State.itemsWithin]
 
 theorem itemsInside_def (s : State) (scope : ScopeOccurrenceId) :
-    s.itemsInside scope = (s.itemsWithin scope).filter fun item => (s.inside scope).contains item.scope := by
+    s.itemsInside scope = (s.itemsWithin scope).filter fun item => s.insideHas scope item.scope := by
   simp only [State.itemsInside]
 
 theorem scopesBelow_def (s : State) (scope : ScopeOccurrenceId) :
@@ -152,9 +158,9 @@ theorem clearedOccurrences_def (s : State) (le : Issue → Issue → Bool) (scop
         fun a b => le a.position b.position := by
   simp only [State.clearedOccurrences]
 
-theorem clearedItems_def (s : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
-    s.clearedItems le scope keep = (s.itemsWithin scope).filter fun item =>
-      (s.subtree le scope).contains item.scope && !keep.contains item.id.occurrence := by
+theorem clearedItems_def (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    s.clearedItems scope keep = (s.itemsWithin scope).filter fun item =>
+      s.insideHas scope item.scope && !keep.contains item.id.occurrence := by
   simp only [State.clearedItems]
 
 end Kernel.Laws.State
