@@ -14,7 +14,7 @@ import {
   scopeOf, scopeParent, type State, type OrderedMap,
 } from "../state.js";
 import { rangeKeys, rangeValues } from "./range.js";
-import { parkedFirst, placeLive } from "./parked-order.js";
+import { parkedFirst, type ParkedPlace, placeLive } from "./parked-order.js";
 import { type ElementId, type FlowId } from "../il/types.js";
 
 /**
@@ -120,6 +120,11 @@ export function parkedWithin(state: State, scope: ScopeOccurrenceId): Parked[] {
 export function leastParked(state: State, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): Parked | null {
   const place = parkedFirst(state.slots.parkedIndex, scope, element, flow);
   return place !== null && placeLive(state.slots.parked, place) ? { occurrence: place.occurrence, flow: place.flow, scope: place.scope } : null;
+}
+
+/** Lean's `State.placeArrival?`: the arrival a place of the parking order index names, when the parked map still holds it. */
+export function placeArrival(state: State, place: ParkedPlace): Parked | null {
+  return placeLive(state.slots.parked, place) ? { occurrence: place.occurrence, flow: place.flow, scope: place.scope } : null;
 }
 
 /**

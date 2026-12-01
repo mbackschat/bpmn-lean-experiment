@@ -118,6 +118,30 @@ export function parkedLastLive(index: ParkedIndex, parked: ParkedFlows, scope: S
   return null;
 }
 
+/** Lean's `ParkedPlace.freshEdge`: above a bucket's committed places, which rank 0, below its fresh ones. */
+function parkedFreshEdge(scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): ParkedPlace {
+  return { scope, element, flow, tie: { tag: 1, rank: 1, unit: null, number: 0 }, occurrence: occurrenceAnchor(scope) };
+}
+
+/** Lean's `ParkedIndex.freshPlaces`: a bucket's fresh places, in key order, one successor lookup each. */
+export function parkedFreshPlaces(index: ParkedIndex, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): ParkedPlace[] {
+  const found: ParkedPlace[] = [];
+  let cursor = parkedFreshEdge(scope, element, flow);
+  for (let fuel = orderedSize(index); fuel > 0; fuel -= 1) {
+    const place = orderedKeyAbove(index, cursor, compareParkedPlace);
+    if (place === undefined || !inBucket(place, scope, element, flow)) break;
+    found.push(place);
+    cursor = place;
+  }
+  return found;
+}
+
+/** Lean's `ParkedIndex.lastCommitted?`: a bucket's last committed place, one predecessor lookup. */
+export function parkedLastCommitted(index: ParkedIndex, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): ParkedPlace | null {
+  const place = orderedKeyBelow(index, parkedFreshEdge(scope, element, flow), compareParkedPlace);
+  return place !== undefined && inBucket(place, scope, element, flow) ? place : null;
+}
+
 /** Lean's `ParkedIndex.buckets`: the first place of each bucket, in key order, one successor lookup per bucket. */
 export function parkedBuckets(index: ParkedIndex): ParkedPlace[] {
   const found: ParkedPlace[] = [];

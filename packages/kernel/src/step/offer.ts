@@ -7,15 +7,19 @@
  * offers keep parking order, read as order positions (DC14).
  */
 import {
-  BranchSchedule, assertNever, compareStrings, elementGateway, mergeSort, programElement, programTarget, type ElementId,
+  BranchSchedule, assertNever, elementGateway, mergeSort, programElement, programTarget, type ElementId,
 } from "../il/types.js";
 import {
-  SemanticCause, committed, compareScopeOccurrenceId, issuerFor, occurrenceIdParts, occurrenceOf,
+  SemanticCause, committed, issuerFor, occurrenceIdParts, occurrenceOf,
   offersOccurrence, offerUnit,
-  orderedCount, parkedLeastBy, parkedList, semanticFailure, type Issue, type OccurrenceId, type Parked, type Result,
+  orderedCount, parkedLeastBy, semanticFailure, type Issue, type OccurrenceId, type Parked, type Result,
   type ScopeOccurrenceId, type State, type UnitKey,
 } from "../state.js";
 import { ctxPositionLe, type Ctx, type Hooks } from "../hooks.js";
+import {
+  type ParkedIndex, type ParkedPlace, parkedBuckets, parkedFreshPlaces, parkedLast, parkedLastCommitted,
+} from "../state/parked-order.js";
+import { placeArrival } from "../state/tree.js";
 
 export type Reoffered = Readonly<{ gateway: ElementId; scope: ScopeOccurrenceId; occurrence: OccurrenceId; unit: UnitKey; state: State }>;
 
@@ -67,49 +71,68 @@ function parkedPosition(state: State, waiting: Parked): Issue {
 }
 
 /**
- * Lean's `joinSlots`: the arrivals of `parked` grouped by scope occurrence, then by gateway, in that order, each group in
- * the order `parked` lists it. The gateway is read once per arrival.
+ * Lean's `bucketCandidates`: a bucket's candidates for its join slot's least and greatest arrival, `first` its first place
+ * in the parking order index: under `orderInvariant` its last place, of greatest order position (the places rank 0); under
+ * `declarationDepthFirst` its first and last committed places and every fresh one, which the run order ranks (DC13).
  */
-function joinSlots(ctx: Ctx, parked: readonly Parked[]): readonly (readonly Parked[])[] {
-  type Keyed = readonly [Parked, string];
-  const slotCompare = (left: Keyed, right: Keyed): number =>
-    compareScopeOccurrenceId(left[0].scope, right[0].scope) || compareStrings(left[1], right[1]);
-  const keyed: readonly Keyed[] = parked.map((waiting) => [waiting, programTarget(ctx.program, waiting.flow) ?? ""]);
+function bucketCandidates(ctx: Ctx, state: State, first: ParkedPlace): Parked[] {
+  return candidatePlaces(ctx, state.slots.parkedIndex, first).flatMap((place) => {
+    const arrival = place === null ? null : placeArrival(state, place);
+    return arrival === null ? [] : [arrival];
+  });
+}
+
+/** `bucketCandidates`' places under the program's schedule. */
+function candidatePlaces(ctx: Ctx, index: ParkedIndex, first: ParkedPlace): readonly (ParkedPlace | null)[] {
+  const schedule = ctx.program.options.branchSchedule;
+  switch (schedule) {
+    case BranchSchedule.OrderInvariant:
+      return [parkedLast(index, first.scope, first.element, first.flow)];
+    case BranchSchedule.DeclarationDepthFirst:
+      return [first, parkedLastCommitted(index, first.scope, first.element, first.flow),
+        ...parkedFreshPlaces(index, first.scope, first.element, first.flow)];
+  }
+  return assertNever(schedule);
+}
+
+/**
+ * Lean's `joinSlots`: the join slots, each as its buckets' candidates, in key order: an arrival waits on its flow's target,
+ * so a join slot is a run of the index's buckets sharing scope occurrence and join, read one lookup per bucket.
+ */
+function joinSlots(ctx: Ctx, state: State): Parked[][] {
   const slots: Parked[][] = [];
-  let previous: Keyed | undefined;
-  for (const entry of mergeSort(keyed, (left, right) => slotCompare(left, right) <= 0)) {
+  let previous: ParkedPlace | undefined;
+  for (const first of parkedBuckets(state.slots.parkedIndex)) {
     const last = slots.at(-1);
-    if (last !== undefined && previous !== undefined && slotCompare(previous, entry) === 0) last.push(entry[0]);
-    else slots.push([entry[0]]);
-    previous = entry;
+    const candidates = bucketCandidates(ctx, state, first);
+    if (last !== undefined && previous !== undefined && previous.scope === first.scope && previous.element === first.element) last.push(...candidates);
+    else slots.push(candidates);
+    previous = first;
   }
   return slots;
 }
 
 /**
- * Lean's `offerSlots`: the join slots `reoffer` offers, each as its parked arrivals, once each (DC14) and in the order it
- * offers them, of `parked` listed in key order. Under `declarationDepthFirst` parking order, read as the order positions
- * of their first arrivals (`parkedPosition`), since each arrival parks in the unit that issued its occurrence and the
- * commit numbers positions in that order: a join arrival is an occurrence of the join's element in its scope occurrence,
- * so a slot is one run of keys sharing scope occurrence and element, its first the least by its key's issue
- * (`parkedLeastBy`, DC13), and one position is read per slot. Under `orderInvariant` by join slot (`joinSlots`), since
- * parking order is the order the closure ran the arrivals in and which ready join fires first decides what the next
- * firing sees (DC16).
+ * Lean's `offerSlots`: the arrival `reoffer` offers each join slot (`slotOffer`), once each (DC14) and in the order it
+ * offers them. Under `declarationDepthFirst` parking order, read as the order positions of the slots' first arrivals
+ * (`parkedPosition`), since each arrival parks in the unit that issued its occurrence and the commit numbers positions in
+ * that order: a slot's first is the least by its key's issue (`parkedLeastBy`, DC13), and one position is read per slot.
+ * Under `orderInvariant` by join slot, in key order, since parking order is the order the closure ran the arrivals in and
+ * which ready join fires first decides what the next firing sees (DC16).
  */
-function offerSlots(ctx: Ctx, state: State, parked: readonly Parked[]): readonly (readonly Parked[])[] {
+function offerSlots(ctx: Ctx, state: State): Parked[] {
+  return orderedSlots(ctx, state, joinSlots(ctx, state)).flatMap((slot) => {
+    const offer = slotOffer(ctx, state, slot);
+    return offer === null ? [] : [offer];
+  });
+}
+
+/** `offerSlots`' order of the join slots under the program's schedule. */
+function orderedSlots(ctx: Ctx, state: State, slots: readonly (readonly Parked[])[]): readonly (readonly Parked[])[] {
   const schedule = ctx.program.options.branchSchedule;
   switch (schedule) {
     case BranchSchedule.DeclarationDepthFirst: {
       const le = ctxPositionLe(ctx, state);
-      const slots: Parked[][] = [];
-      let previous: Readonly<{ scope: ScopeOccurrenceId; element: ElementId }> | undefined;
-      for (const waiting of parked) {
-        const parts = occurrenceIdParts(waiting.occurrence);
-        const last = slots.at(-1);
-        if (last !== undefined && previous !== undefined && previous.scope === parts.scope && previous.element === parts.element) last.push(waiting);
-        else slots.push([waiting]);
-        previous = parts;
-      }
       const firsts = slots.map((slot): readonly [readonly Parked[], Issue] => {
         const first = parkedLeastBy(le, slot);
         return [slot, first === null ? 0 : parkedPosition(state, first)];
@@ -117,7 +140,7 @@ function offerSlots(ctx: Ctx, state: State, parked: readonly Parked[]): readonly
       return mergeSort(firsts, (left, right) => le(left[1], right[1])).map((entry) => entry[0]);
     }
     case BranchSchedule.OrderInvariant:
-      return joinSlots(ctx, parked);
+      return slots;
   }
   return assertNever(schedule);
 }
@@ -131,10 +154,8 @@ function offerSlots(ctx: Ctx, state: State, parked: readonly Parked[]): readonly
  * under `orderInvariant` every join fires here (`parksOnly` in `Feature.Flow`).
  */
 export function reoffer(hooks: Hooks, ctx: Ctx, state: State): Result<Reoffered | null> {
-  for (const slot of offerSlots(ctx, state, parkedList(state.slots.parked))) {
-    const waiting = slot[0];
-    if (waiting === undefined) continue;
-    const offered = offerParked(hooks, ctx, state, waiting, slot);
+  for (const offer of offerSlots(ctx, state)) {
+    const offered = offerParked(hooks, ctx, state, offer, [offer]);
     if (!offered.ok || offered.value !== null) return offered;
   }
   return committed(null);

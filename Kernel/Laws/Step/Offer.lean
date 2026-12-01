@@ -35,33 +35,40 @@ theorem flatten_splitBy {α : Type} (R : α → α → Bool) (l : List α) : (l.
       unfold List.splitBy.loop
       split <;> simp [ih]
 
-/-- `joinSlots` groups only parked arrivals. -/
-theorem mem_joinSlots {ctx : Ctx} {parked : List Parked} {slot : List Parked} {waiting : Parked}
-    (grouped : slot ∈ joinSlots ctx parked) (member : waiting ∈ slot) : waiting ∈ parked := by
-  unfold joinSlots at grouped
-  obtain ⟨group, inGroups, rfl⟩ := List.mem_map.mp grouped
-  obtain ⟨pair, inGroup, rfl⟩ := List.mem_map.mp member
-  have sorted := List.mem_flatten.mpr ⟨group, inGroups, inGroup⟩
-  rw [flatten_splitBy] at sorted
-  obtain ⟨x, listed, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp sorted)
-  exact listed
-
-/-- `offerSlots` offers only parked arrivals. -/
-theorem mem_offerSlots {ctx : Ctx} {state : State} {parked : List Parked} {slot : List Parked} {waiting : Parked}
-    (offered : slot ∈ offerSlots ctx state parked) (member : waiting ∈ slot) : waiting ∈ parked := by
-  unfold offerSlots at offered
-  split at offered
-  · obtain ⟨pair, sorted, rfl⟩ := List.mem_map.mp offered
-    obtain ⟨group, grouped, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp sorted)
-    rw [← flatten_splitBy _ parked]
-    exact List.mem_flatten.mpr ⟨_, grouped, member⟩
-  · exact mem_joinSlots offered member
-
 /-- The arrival `slotOffer` picks is one of the slot's. -/
 theorem slotOffer_mem {ctx : Ctx} {slot : List Parked} {offered : Parked} (found : slotOffer ctx slot = some offered) :
     offered ∈ slot := by
   unfold slotOffer at found
   exact Laws.State.leastBy_mem found
+
+/-- `joinSlots` groups only parked arrivals: each candidate is a live place's arrival (`State.placeArrival?`). -/
+theorem mem_joinSlots {ctx : Ctx} {state : State} {slot : List Parked} {waiting : Parked}
+    (grouped : slot ∈ joinSlots ctx state) (member : waiting ∈ slot) : waiting ∈ state.slots.parked := by
+  unfold joinSlots at grouped
+  obtain ⟨group, _, rfl⟩ := List.mem_map.mp grouped
+  obtain ⟨first, _, candidate⟩ := List.mem_flatMap.mp member
+  unfold bucketCandidates at candidate
+  obtain ⟨place, _, found⟩ := List.mem_filterMap.mp candidate
+  unfold State.placeArrival? at found
+  split at found
+  · rename_i live
+    cases found
+    simp only [ParkedPlace.live, Bool.and_eq_true, beq_iff_eq] at live
+    exact Laws.State.mem_parkedList.mpr live.1
+  · cases found
+
+/-- `offerSlots` offers only parked arrivals. -/
+theorem mem_offerSlots {ctx : Ctx} {state : State} {waiting : Parked} (offered : waiting ∈ offerSlots ctx state) :
+    waiting ∈ state.slots.parked := by
+  unfold offerSlots at offered
+  obtain ⟨slot, ordered, picked⟩ := List.mem_filterMap.mp offered
+  have grouped : slot ∈ joinSlots ctx state := by
+    split at ordered
+    · obtain ⟨pair, sorted, rfl⟩ := List.mem_map.mp ordered
+      obtain ⟨group, grouped, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp sorted)
+      exact grouped
+    · exact ordered
+  exact mem_joinSlots grouped (slotOffer_mem picked)
 
 /-- A parked join offered again ran its gateway's hook on the state the closure reached, for an occurrence it found,
 under the offer's unit as the issuer (DC12). -/
@@ -80,12 +87,10 @@ theorem reoffer_ok {hooks : Hooks} {ctx : Ctx} {state : State} {gateway : Elemen
       ∃ unit, UnitKey.offerUnit? occurrence.id (offerRound state occurrence.id) = some unit ∧
         hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } = .ok found.2.2.2)
     _ (fun found slot result offeredSlot kept stepped => ?_) none _ (by simp) ran _ rfl
-  have listed : ∀ x ∈ slot, x ∈ state.slots.parked := fun x member => mem_offerSlots offeredSlot member
+  have listed : ∀ x ∈ [slot], x ∈ state.slots.parked := fun x member => by
+    rw [List.mem_singleton.mp member]; exact mem_offerSlots offeredSlot
   split at stepped
   · exact (Except.ok.inj stepped) ▸ kept
-  rotate_left
-  · intro _ same; rw [← Except.ok.inj stepped] at same; cases same
-  rename_i waiting _
   unfold offerParked at stepped
   split at stepped
   · simp at stepped
@@ -99,7 +104,7 @@ theorem reoffer_ok {hooks : Hooks} {ctx : Ctx} {state : State} {gateway : Elemen
       obtain ⟨offeredState, offering, made⟩ := bind_ok stepped
       obtain ⟨last, isLast, found⟩ := Option.bind_eq_some_iff.mp lookup
       have kept := List.mem_filter.mp (slotOffer_mem isLast)
-      have sameTarget : ctx.program.target? last.flow = ctx.program.target? waiting.flow := by
+      have sameTarget : ctx.program.target? last.flow = ctx.program.target? slot.flow := by
         have matched := kept.2
         simp only [Bool.and_eq_true, beq_iff_eq] at matched
         exact matched.2

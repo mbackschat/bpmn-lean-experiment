@@ -89,6 +89,10 @@ def leastParked (state : State) (scope : ScopeOccurrenceId) (element : ElementId
   ((state.slots.parkedIndex.first? scope element flow).filter (·.live state.slots.parkedMap)).map
     fun place => { occurrence := place.occurrence, flow := place.flow }
 
+/-- The arrival the place `place` of the parking order index names, when the parked map still holds it. -/
+@[expose] def placeArrival? (state : State) (place : ParkedPlace) : Option Parked :=
+  if place.live state.slots.parkedMap then some { occurrence := place.occurrence, flow := place.flow } else none
+
 /-- `leastParked` when its arrival's issue is committed: a committed position comes before every fresh one under either
 schedule (`Issue.notAfter`). -/
 def committedParked (state : State) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) : Option Parked :=

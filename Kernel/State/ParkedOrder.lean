@@ -127,6 +127,31 @@ def ParkedIndex.lastLive (index : ParkedIndex) (parked : TreeMap OccurrenceId Fl
         if place.live parked then some place else ParkedIndex.lastLive index parked scope element flow fuel place
       else none
 
+/-- The lower bound of a bucket's fresh places: above its committed places, which rank 0, below its fresh ones. -/
+def ParkedPlace.freshEdge (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) : ParkedPlace :=
+  ⟨scope, element, flow, ⟨1, 1, .ofRoot .seed, 0⟩, OccurrenceId.anchor scope⟩
+
+/-- The places of the bucket (`scope`, `element`, `flow`) above `cursor`, in key order: one successor lookup each;
+`fuel` bounds the walk by the index's size. -/
+def ParkedIndex.placesFrom (index : ParkedIndex) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    Nat → ParkedPlace → List ParkedPlace
+  | 0, _ => []
+  | fuel + 1, cursor =>
+    match index.getKeyGT? cursor with
+    | none => []
+    | some place =>
+      if place.inBucket scope element flow then place :: ParkedIndex.placesFrom index scope element flow fuel place else []
+
+/-- A bucket's fresh places, in key order. -/
+def ParkedIndex.freshPlaces (index : ParkedIndex) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    List ParkedPlace :=
+  index.placesFrom scope element flow index.size (.freshEdge scope element flow)
+
+/-- A bucket's last committed place: one predecessor lookup. -/
+def ParkedIndex.lastCommitted? (index : ParkedIndex) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    Option ParkedPlace :=
+  (index.getKeyLT? (.freshEdge scope element flow)).filter (·.inBucket scope element flow)
+
 /-- The first place of each bucket from `start` on, in key order: one successor lookup per bucket. -/
 def ParkedIndex.bucketsFrom (index : ParkedIndex) : Nat → Option ParkedPlace → List ParkedPlace
   | 0, _ => []
