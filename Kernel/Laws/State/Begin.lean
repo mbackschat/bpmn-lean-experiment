@@ -34,6 +34,7 @@ theorem begin_wellFormed {state : State} (formed : WellFormed program state) (re
     WellFormed program (state.beginOccurrence request role sourceType).1 :=
   (beginOccurrence_begins (state := state) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).wellFormed formed stands admitted roled bodied
     (beginOccurrence_busy formed.busy formed.distinct.occurrencesKeyed request role sourceType)
+    (beginOccurrence_reach formed.reach request role sourceType)
 
 /-- The occurrence a request whose reservations are beginnable begins in a scope occurrence that stands owns no scope
 occurrence: a fresh one is issued there under a key never issued, and a reservation is unbegun, while a scope
@@ -116,6 +117,7 @@ theorem reserve_wellFormed {state : State} (formed : WellFormed program state) (
       ∀ request, Queued (state.reserve element scope).1 request → (state.reserve element scope).2.id ∉ names request :=
   (reserve_reserves state element scope).wellFormed formed stands
     ((reserve_reserves state element scope).busy formed.busy formed.distinct.occurrencesKeyed)
+    ((reserve_reserves state element scope).reach formed.reach)
 
 /-- Starting an occurrence that no queued begin names and no open item waits on. -/
 theorem startReserved_wellFormed {state : State} (formed : WellFormed program state) {occurrence : Occurrence}
@@ -126,6 +128,7 @@ theorem startReserved_wellFormed {state : State} (formed : WellFormed program st
   cases begun : occurrence.begun
   · exact (startReserved_starts state sourceType begun).wellFormed formed member begun unnamed waitless
       (startReserved_busy formed.busy formed.distinct.occurrencesKeyed occurrence sourceType)
+      (startReserved_reach formed.reach occurrence sourceType)
   · rw [startReserved_begun state sourceType begun]
     exact formed
 
@@ -149,7 +152,8 @@ theorem StartsReserved.closeOwnItems {before after : State} {occurrence : Occurr
     instances, started, itemMap := ⟨(by rw [starts_.itemMap.1]), starts_.itemMap.2⟩
     queues := ⟨starts_.queues.signals, starts_.queues.tokens, starts_.queues.queuedSignals, starts_.queues.queuedTokens⟩
     attachedIndex := by rw [starts_.itemMap.1, starts_.attachedIndex]
-    elementsIndex := by rw [starts_.itemMap.1, starts_.elementsIndex] }
+    elementsIndex := by rw [starts_.itemMap.1, starts_.elementsIndex]
+    reachIndex := by rw [starts_.itemMap.1, starts_.reachIndex] }
 
 /-- Starting an occurrence that no queued begin names, then closing the items that wait for it, as the completion
 pipeline does: the closing leaves no item on what began, so the start begins nothing an item holds. -/
@@ -163,6 +167,8 @@ theorem startReserved_closeOwnItems_wellFormed {state : State} (formed : WellFor
   · refine ((startReserved_starts state sourceType begun).closeOwnItems occurrence.id).wellFormed closed
       (occurrences ▸ member) begun (fun request queued => unnamed request ?_) waitless
       (closeOwnItems_busy (startReserved_busy formed.busy formed.distinct.occurrencesKeyed occurrence sourceType)
+        (by rw [(startReserved_starts state sourceType begun).itemMap.1]; exact formed.distinct.items) _)
+      (closeOwnItems_reach (startReserved_reach formed.reach occurrence sourceType)
         (by rw [(startReserved_starts state sourceType begun).itemMap.1]; exact formed.distinct.items) _)
     rw [closeOwnItems_def] at queued
     exact queued
@@ -274,7 +280,8 @@ theorem clearInside_wellFormed {s : State} (formed : WellFormed program s) {scop
     (clearInside_indexed s scope keep) (clearInside_tokensIn formed.tokensIn scope keep)
     (clearInside_owners formed.rangeKeyed formed.owners scope keep)
     (clearInside_attached formed.rangeKeyed formed.attached scope keep)
-    (clearInside_elements formed.rangeKeyed formed.elements scope keep)
+    (clearInside_elements formed.rangeKeyed formed.elements scope keep) (clearInside_resumes s scope keep)
+    (clearInside_reach formed.reach formed.tokensIn formed.rangeKeyed scope keep)
 
 /-- Clearing everything inside a present scope occurrence keeps a state well-formed: what hangs on an occurrence lies in
 its scope occurrence, so nothing left outside hangs on one removed. -/
@@ -294,6 +301,7 @@ theorem endInstance_wellFormed {s : State} (formed : WellFormed program s) {stat
   obtain ⟨rootPresent, _, reach⟩ := formed.rooted
   refine (clearInside_wellFormed formed rootPresent (fun _ _ none => by simp at none) ?_).withStatus (fun _ => by apply instanceOf_congr <;> rfl) recorded
     ((clearInside_busy formed.busy formed.tokensIn formed.rangeKeyed State.root []).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
+    ((clearInside_reach formed.reach formed.tokensIn formed.rangeKeyed State.root []).kept rfl rfl rfl rfl rfl rfl)
   intro item member left
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.itemScopes item member)
   rcases left with outside | none

@@ -104,13 +104,15 @@ def summarizedFields : List Name :=
 
 /-- The ruled fields, and the modules that may write them through a structure update. The owner, attachment and element
 indexes (DC21) are written only beside the scope occurrences and open items they index, by the State layer's owner primitives and
-the commit's renaming. -/
+the commit's renaming; the reach index beside the tokens, items, scope occurrences and slots it counts, also by the commit,
+and the resume index beside the compensation runs, by the State layer alone. -/
 def fieldWriters : List (Name × List Name) :=
   let lifecycle := [`Kernel.State, `Kernel.Step]
   summarizedFields.map (·, lifecycle) ++
   [(`Kernel.State.activations, lifecycle), (`Kernel.State.variables, [`Kernel.State]), (`Kernel.State.writes, lifecycle),
    (`Kernel.State.draft, [`Kernel.State, `Kernel.Step, `Kernel.Hooks]), (`Kernel.State.owners, [`Kernel.State]),
-   (`Kernel.State.attached, [`Kernel.State]), (`Kernel.State.elements, [`Kernel.State])]
+   (`Kernel.State.attached, [`Kernel.State]), (`Kernel.State.elements, [`Kernel.State]),
+   (`Kernel.State.reachIn, lifecycle), (`Kernel.Compensations.resumes, [`Kernel.State])]
 
 /-- Maximum match sites per guarded type across the kernel, codecs excluded (guard 18). Values measured 2026-11-08 on
 the mid-rewrite tree; the owner sets them once the W0.1 shape lands, and only by owner decision after. -/

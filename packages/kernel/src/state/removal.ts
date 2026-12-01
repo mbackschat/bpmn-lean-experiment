@@ -7,7 +7,8 @@
 import {
   busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
   occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, scopeOccurrenceParent, type State, orderedErase, orderedGet,
-  idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot,
+  idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
+  parkedReach, heldReach, parkedList, heldList, type ReachEntry, type UnitKey,
 } from "../state.js";
 import { itemIndexesCut, itemsIn, ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, itemsInside, occurrencesWithin, scopesBelow, subtree } from "./tree.js";
@@ -36,6 +37,7 @@ export function closeOwnItems(state: State, id: OccurrenceId): State {
     openItems: eraseRange(state.openItems, anchor, (key) => key.occurrence === id, compareItemKey),
     ...itemIndexesCut(state, own),
     busyCount: busyUnmark(state.busyCount, closed),
+    reachIn: reachUnmark(state.reachIn, own.flatMap(openItemReach)),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };
 }
@@ -62,6 +64,7 @@ export function disarm(state: State, host: OccurrenceId): State {
     itemOrdinals: dropped.reduce((ordinals, id) => orderedErase(ordinals, id, compareOccurrenceId), state.itemOrdinals),
     // The occurrences dropped are unbegun, so they kept nothing busy.
     busyCount: busyUnmark(state.busyCount, closed),
+    reachIn: reachUnmark(state.reachIn, items.flatMap(openItemReach)),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };
 }
@@ -82,6 +85,23 @@ function recordCancelled(state: State, occurrences: readonly Occurrence[]): Stat
     ...state,
     draft: { ...state.draft, ended: [...state.draft.ended, ...ended], cancelled: [...state.draft.cancelled, ...begun] },
   };
+}
+
+/**
+ * Lean's `clearedReach`: the positions `clearInside` removes inside `scope`, whose subtree is `inside`: the queued tokens
+ * under `taken` and the running batch's inside, the open items `items` it closes, the nested scope occurrences, and the
+ * arrivals parked and the occurrences held inside; the compensation runs' resumes go with the runs.
+ */
+function clearedReach(
+  state: State, scope: ScopeOccurrenceId, inside: readonly ScopeOccurrenceId[], items: readonly OpenItem[], taken: readonly UnitKey[],
+): ReachEntry[] {
+  return [
+    ...taken.flatMap((unit) => { const token = orderedGet(state.queuedTokens, unit, compareUnitKey); return token === undefined ? [] : tokenReach(token); }),
+    ...state.batchTokens.filter((token) => inside.includes(token.scope)).flatMap(tokenReach), ...items.flatMap(openItemReach),
+    ...scopesBelow(state, scope).filter((candidate) => candidate.id !== scope && inside.includes(candidate.id)).flatMap(scopeReach),
+    ...parkedList(state.slots.parked).filter((waiting) => inside.includes(waiting.scope)).flatMap(parkedReach),
+    ...heldList(state.slots.held).filter((held) => inside.includes(held.scope)).flatMap(heldReach),
+  ];
 }
 
 /**
@@ -125,6 +145,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     variables: nested.reduce((variables, within) => orderedErase(variables, within, compareScopeOccurrenceId), journalled.variables),
     slots: featureSlotsClear(journalled.slots, inside, nested),
     busyCount: busyUnmark(journalled.busyCount, gone),
+    reachIn: reachUnmark(journalled.reachIn, clearedReach(state, scope, inside, items, takenUnits)),
     idled: idleReport(journalled.idled, issuerUnit(journalled), gone),
   };
 }
@@ -146,6 +167,7 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
     scopes: orderedErase(cleared.scopes, scope, compareScopeOccurrenceId),
     owners: ownersDrop(cleared.owners, scope, entry?.occurrence ?? null),
     busyCount: busyUnmark(cleared.busyCount, unmarked),
+    reachIn: reachUnmark(cleared.reachIn, scopeReach(entry)),
     idled: idleReport(cleared.idled, issuerUnit(cleared), unmarked),
     scopeOrdinals: eraseCounters(cleared.scopeOrdinals, scope),
     occurrenceOrdinals: eraseCounters(cleared.occurrenceOrdinals, scope),
@@ -210,6 +232,7 @@ export function withdrawInside(state: State, scope: ScopeOccurrenceId): State {
     openItems: items.reduce((open, item) => orderedErase(open, item.id, compareItemKey), state.openItems),
     ...itemIndexesCut(state, items),
     busyCount: busyUnmark(state.busyCount, closed),
+    reachIn: reachUnmark(state.reachIn, items.flatMap(openItemReach)),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };
 }

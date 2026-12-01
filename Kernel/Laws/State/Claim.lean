@@ -231,11 +231,13 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
   have cleared := clearInside_cleared (le := le) formed present (occurrence.id :: inner.toList)
   have busy := clearInside_busy (le := le) formed.busy formed.tokensIn formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have holders := clearInside_indexed (le := le) s occurrence.scope (occurrence.id :: inner.toList)
+  have resumes := clearInside_resumes (le := le) s occurrence.scope (occurrence.id :: inner.toList)
+  have reach := clearInside_reach (le := le) formed.reach formed.tokensIn formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have tokensIn := clearInside_tokensIn (le := le) formed.tokensIn occurrence.scope (occurrence.id :: inner.toList)
   have owners := clearInside_owners (le := le) formed.rangeKeyed formed.owners occurrence.scope (occurrence.id :: inner.toList)
   have attachedIndex := clearInside_attached (le := le) formed.rangeKeyed formed.attached occurrence.scope (occurrence.id :: inner.toList)
   have elementsIndex := clearInside_elements (le := le) formed.rangeKeyed formed.elements occurrence.scope (occurrence.id :: inner.toList)
-  generalize s.clearInside le occurrence.scope (occurrence.id :: inner.toList) = after at cleared busy holders tokensIn owners attachedIndex elementsIndex ⊢
+  generalize s.clearInside le occurrence.scope (occurrence.id :: inner.toList) = after at cleared busy holders tokensIn owners attachedIndex elementsIndex resumes reach ⊢
   have notStrict : ¬ StrictlyWithin s occurrence.scope occurrence.scope := fun strict => strict.2 rfl
   have kept : ∀ found ∈ s.occurrences, found.id ∈ occurrence.id :: inner.toList →
       ¬ StrictlyWithin s found.scope occurrence.scope := by
@@ -263,6 +265,7 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
         obtain ⟨_, facts⟩ := (ready _ innerId).1
         exact ((facts waited waitedIn waitedId).2.1 item inside).1 rfl
   have formedAfter := cleared.wellFormed formed present kept attached busy holders tokensIn owners attachedIndex elementsIndex
+    resumes reach
   refine ⟨formedAfter, (cleared.occurrences occurrence).mpr ⟨member, .inr (List.mem_cons_self ..)⟩,
     fun id innerId => ?_⟩
   obtain ⟨⟨below, facts⟩, ⟨unnamed, uncompleted, unslotted⟩, _⟩ := ready id innerId

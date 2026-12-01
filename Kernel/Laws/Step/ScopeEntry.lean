@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.Step
 public import Kernel.Laws.State
+public import Kernel.Laws.State.Reach
 
 /-! # Laws of the step function: scope entries commute
 
@@ -101,6 +102,9 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     | (simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
         List.filterMap_nil, idleReport_nil]
        exact idleReport_comm ..)
+    | (simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
+        List.flatMap_nil, reachUnmark_nil]
+       exact reachMark_swap ..)
     | (simp only [ownerIn, Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.bind_none,
         ownersDrop, ownersPut]; done)
     | skip

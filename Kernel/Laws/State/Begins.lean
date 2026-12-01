@@ -432,7 +432,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
-    (busy : BusyCounted after) : WellFormed program after := by
+    (busy : BusyCounted after) (reach : ReachCounted after) : WellFormed program after := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (begins.instances _)
   have grows : ScopeGrows before after :=
     .of_same (congrArg (List.map ScopeOccurrence.id) begins.scopes) begins.scopeOrdinals (begins.table formed.issuer)
@@ -497,7 +497,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     · exact formed.owned.occurrenceScopes occurrence old
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
+    ?resumes, ?reach⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | ⟨old, _⟩
@@ -715,6 +716,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case issuer => exact begins.issuer formed.issuer
   case busy => exact busy
   case holders => exact begins.slots ▸ formed.holders
+  case resumes => exact begins.slots ▸ formed.resumes
+  case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, begins.queued, begins.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, begins.ownersIndex, begins.scopeMap]; exact formed.owners
   case attached => exact by rw [AttachedIndexed, begins.attachedIndex, begins.itemMap.1]; exact formed.attached

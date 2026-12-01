@@ -61,21 +61,30 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
       compensation := {
         retained := slots.compensation.retained.filter (!nested.contains ·.scope)
         runMap := slots.compensation.runMap.filter fun key _ => !inside.contains key.scope
-        holders := holdersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope) }
+        holders := holdersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
+        resumes := resumesOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope) }
       instances := slots.instances.filter (!nested.contains ·.root) } := by
   simp only [FeatureSlots.clear, Compensations.dropScopes, parked_eraseScopes]
 
+/-- The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`Feature.Flow.positions`,
+CIB-INT-0016): each held occurrence, which leaves by its outgoing flows once its InputSet is available, and each
+compensation run's resume (`Resume.suspended?`). The positions the reach indexes count stand for them
+(`Laws.Flow.Reach.suspended_mem_positions`). -/
+def suspendedOf (slots : FeatureSlots) : List Suspended :=
+  slots.held.map (fun held => { element := held.occurrence.element, scope := held.scope, leave := .outgoing }) ++
+    slots.compensation.runs.filterMap (·.resume.bind Resume.suspended?)
+
 /-- A held occurrence is suspended, leaving by its outgoing flows. -/
 theorem held_suspended {slots : FeatureSlots} {held : Held} (mem : held ∈ slots.held) :
-    { element := held.occurrence.element, scope := held.scope, leave := .outgoing : Suspended } ∈ slots.suspended :=
+    { element := held.occurrence.element, scope := held.scope, leave := .outgoing : Suspended } ∈ suspendedOf slots :=
   List.mem_append_left _ (List.mem_map.mpr ⟨held, mem, rfl⟩)
 
 /-- A compensation run that completes an existing occurrence once its handlers end, as a waiting Compensation throw's
 does, holds that occurrence suspended. -/
 theorem resume_suspended {slots : FeatureSlots} {run : CompensationRun} {occurrence : OccurrenceId} {leave : Leave}
     (mem : run ∈ slots.compensation.runs) (resume : run.resume = some (.complete occurrence leave)) :
-    { element := occurrence.element, scope := occurrence.scope, leave : Suspended } ∈ slots.suspended :=
-  List.mem_append_right _ (List.mem_filterMap.mpr ⟨run, mem, by simp [resume]⟩)
+    { element := occurrence.element, scope := occurrence.scope, leave : Suspended } ∈ suspendedOf slots :=
+  List.mem_append_right _ (List.mem_filterMap.mpr ⟨run, mem, by simp [resume, Resume.suspended?]⟩)
 
 /-- `Parked.leastBy` picks one of the arrivals, under any order. -/
 theorem leastBy_mem {le : Issue → Issue → Bool} {entries : List Parked} {least : Parked}
@@ -145,8 +154,8 @@ theorem key_eq_iff {run other : CompensationRun} : run.key = other.key ↔ run.s
   simp only [CompensationRun.key, RunKey.mk.injEq]
 
 /-- The list view of a literal's map. -/
-@[simp] theorem runs_mk (retained : List Compensable) (runMap : RunMap) (holders : Holders) :
-    ({ retained, runMap, holders } : Compensations).runs = runList runMap := rfl
+@[simp] theorem runs_mk (retained : List Compensable) (runMap : RunMap) (holders : Holders) (resumes : ReachIndex) :
+    ({ retained, runMap, holders, resumes } : Compensations).runs = runList runMap := rfl
 
 theorem mem_runList {m : RunMap} {run : CompensationRun} : run ∈ runList m ↔ m[run.key]? = some run.toRecord := by
   simp only [runList, List.mem_map]
@@ -157,6 +166,9 @@ theorem mem_runList {m : RunMap} {run : CompensationRun} : run ∈ runList m ↔
     exact ⟨(run.key, run.toRecord), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, toRun_toRecord run⟩
 
 /-- One run per key: the list view's keys are the map's distinct keys. -/
+theorem runList_eq (m : RunMap) : runList m = m.toList.map fun entry => entry.2.toRun entry.1 := by
+  unfold runList; rfl
+
 theorem runList_nodup (m : RunMap) : ((runList m).map (·.key)).Nodup := by
   have keys : (runList m).map (·.key) = m.toList.map (·.1) := by
     simp only [runList, List.map_map]
@@ -399,6 +411,13 @@ theorem mem_heldList {m : HeldMap} {h : Held} : h ∈ heldList m ↔ m[h.occurre
 theorem heldList_scopes (m : HeldMap) : (heldList m).map (·.scope) = m.toList.map (·.2) := by
   simp only [heldList, List.map_map]
   rfl
+
+theorem heldList_reach (m : HeldMap) :
+    (heldList m).flatMap Held.reach = m.toList.flatMap fun p => Held.reach { occurrence := p.1, scope := p.2 } := by
+  simp only [heldList, List.flatMap_map]
+
+theorem RunMap.put_eq (runs : RunMap) (run : CompensationRun) : runs.put run = runs.insert run.key run.toRecord := by
+  rw [RunMap.put]
 
 theorem heldList_empty : heldList (∅ : HeldMap) = [] := by simp [heldList]
 
@@ -667,9 +686,9 @@ theorem putRun_runs (compensation : Compensations) (run : CompensationRun) :
     (compensation.dropScopes inside).retained = compensation.retained := by
   unfold Compensations.dropScopes; rfl
 
-/-- A compensation with the index built afresh from its runs is indexed. -/
-theorem holdersOf_indexed (retained : List Compensable) (runMap : RunMap) :
-    HoldersIndexed { retained, runMap, holders := holdersOf runMap } :=
+/-- A compensation with the index built afresh from its runs is indexed, whatever its resume index. -/
+theorem holdersOf_indexed (retained : List Compensable) (runMap : RunMap) (resumes : ReachIndex) :
+    HoldersIndexed { retained, runMap, holders := holdersOf runMap, resumes } :=
   fun context key => mem_holdersOf runMap context key
 
 /-- Replacing the retained records keeps the index: it summarizes the runs alone. -/

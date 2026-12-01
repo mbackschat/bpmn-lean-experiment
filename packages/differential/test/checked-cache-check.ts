@@ -10,7 +10,7 @@
  * order by its field path (`keyOrders`).
  */
 import type { MultiInstanceRun, State, UnitKey } from "../../kernel/src/state.ts";
-import { state as kernel, slots, types } from "./checked-cache-kernel.ts";
+import { rename, state as kernel, slots, types } from "./checked-cache-kernel.ts";
 
 type Weights = Map<string, number>;
 
@@ -50,12 +50,16 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "attached[]": by(kernel.compareItemKey),
   elements: by(types.compareStrings),
   "elements[]": by(kernel.compareItemKey),
+  reachIn: by(kernel.compareScopeOccurrenceId),
+  "reachIn[]": by(types.compareStrings),
   "slots.parked": by(kernel.compareOccurrenceId),
   "slots.held": by(kernel.compareOccurrenceId),
   "slots.multiInstances": by(kernel.compareOccurrenceId),
   "slots.compensation.runs": by(slots.compareRunKey),
   "slots.compensation.holders": by(kernel.compareScopeOccurrenceId),
   "slots.compensation.holders[]": by(slots.compareRunKey),
+  "slots.compensation.resumes": by(kernel.compareScopeOccurrenceId),
+  "slots.compensation.resumes[]": by(types.compareStrings),
 };
 
 function keyOrderAt(path: string): Order {
@@ -221,6 +225,12 @@ const busyWeights = (count: unknown): Weights => {
   return weights;
 };
 
+const reachWeights = (outer: unknown): Weights => {
+  const weights: Weights = new Map();
+  for (const [scope, inner] of entriesOf(outer)) for (const [key, n] of entriesOf(inner)) add(weights, `${keyText(scope)}|${keyText(key)}`, n as number);
+  return weights;
+};
+
 const pairWeights = (outer: unknown): Weights => {
   const weights: Weights = new Map();
   for (const [key, inner] of entriesOf(outer)) {
@@ -248,7 +258,11 @@ const activeTuples = (body: unknown, active: unknown): (readonly [string, number
 export const indexRows: readonly IndexRow[] = [
   {
     lean: "Kernel.State.busyCount", read: (state) => state.busyCount, index: busyWeights,
-    law: (state) => busyWeights(kernel.busyMark(null, kernel.busyEntries(state))),
+    law: (state) => busyWeights(kernel.busyMark(null, rename.busyEntries(state))),
+  },
+  {
+    lean: "Kernel.State.reachIn", read: (state) => state.reachIn, index: reachWeights,
+    law: (state) => reachWeights(kernel.reachMark(null, rename.reachEntries(state))),
   },
   {
     lean: "Kernel.State.tokensIn", read: (state) => state.tokensIn, index: pairWeights,
@@ -308,6 +322,10 @@ export const indexRows: readonly IndexRow[] = [
   {
     lean: "Kernel.Compensations.holders", read: (state) => state.slots.compensation.holders, index: pairWeights,
     law: (state) => pairWeights(kernel.holdersOf(state.slots.compensation.runs)),
+  },
+  {
+    lean: "Kernel.Compensations.resumes", read: (state) => state.slots.compensation.resumes, index: reachWeights,
+    law: (state) => reachWeights(kernel.resumesOf(state.slots.compensation.runs)),
   },
 ];
 

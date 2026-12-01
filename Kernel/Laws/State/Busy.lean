@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.State.Summarized
 public import Kernel.Laws.State.Attached
 public import Kernel.Laws.State.Called
+public import Kernel.Laws.State.Count
 
 /-! # Laws of the kernel state: the busy index
 
@@ -21,9 +22,6 @@ open Kernel
 open Kernel.Laws.State.Keyed
 
 /-! ## The index's two writers -/
-
-theorem compare_eq_iff_scope {x y : ScopeOccurrenceId} : compare x y = .eq ↔ x = y :=
-  ⟨Std.LawfulEqCmp.eq_of_compare, fun h => h ▸ Std.ReflCmp.compare_self⟩
 
 theorem busyUnmark_getD (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId)
     (x : ScopeOccurrenceId) : (busyUnmark count scopes).getD x 0 = count.getD x 0 - scopes.count x := by
@@ -96,67 +94,6 @@ theorem busyScopes_count (s : State) (x : ScopeOccurrenceId) : s.busyScopes.coun
     | cons occurrence rest ih => cases h : occurrence.begun <;> simp [h, Occurrence.busy, ih]
   rw [busyScopes_eq, items, occurrences]
   simp only [List.count_append]
-
-theorem count_flatMap_filter {α : Type} (l : List α) (p : α → Bool) (f : α → List ScopeOccurrenceId) (x : ScopeOccurrenceId) :
-    ((l.filter p).flatMap f).count x + ((l.filter fun a => !p a).flatMap f).count x = (l.flatMap f).count x := by
-  induction l with
-  | nil => rfl
-  | cons a rest ih => cases h : p a <;> simp [h, List.count_append] <;> omega
-
-/-- A keyed map's values under one key are its lookup there. -/
-theorem values_filter_key {κ : Type} [DecidableEq κ] [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {ν : Type}
-    {key : ν → κ} {m : TreeMap κ ν compare} (keyed : KeyedOn key m) (k : κ) :
-    ((values m).filter fun v => key v == k).Perm (m[k]?).toList := by
-  have nodup : (values m).Nodup := nodup_of_map (values_nodup keyed)
-  rw [List.perm_ext_iff_of_nodup (nodup.filter _) (by cases m[k]? <;> simp)]
-  intro v
-  rw [List.mem_filter, mem_values_keyed keyed, beq_iff_eq]
-  constructor
-  · rintro ⟨found, rfl⟩; simp [found]
-  · intro member
-    cases h : m[k]? with
-    | none => simp [h] at member
-    | some w =>
-      simp only [h, Option.toList_some, List.mem_singleton] at member
-      subst member
-      exact ⟨keyed k v h ▸ h, keyed k v h⟩
-
-/-- Inserting under a key moves a keyed map's busy entries by the new value's, less the replaced one's. -/
-theorem count_flatMap_insert {κ : Type} [DecidableEq κ] [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {ν : Type}
-    {key : ν → κ} {m : TreeMap κ ν compare} (keyed : KeyedOn key m) {k : κ} {new : ν} (named : key new = k)
-    (f : ν → List ScopeOccurrenceId) (x : ScopeOccurrenceId) :
-    ((values (m.insert k new)).flatMap f).count x + ((m[k]?).toList.flatMap f).count x =
-      ((values m).flatMap f).count x + (f new).count x := by
-  rw [(List.Perm.flatMap_right f (Keyed.values_insert_perm keyed named)).count_eq,
-    ← (List.Perm.flatMap_right f (values_filter_key keyed k)).count_eq,
-    ← count_flatMap_filter (values m) (fun v => key v == k) f x]
-  simp only [List.flatMap_append, List.count_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, bne]
-  omega
-
-/-- Erasing a key drops a keyed map's busy entries by the erased value's. -/
-theorem count_flatMap_erase {κ : Type} [DecidableEq κ] [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {ν : Type}
-    {key : ν → κ} {m : TreeMap κ ν compare} (keyed : KeyedOn key m) (k : κ) (f : ν → List ScopeOccurrenceId)
-    (x : ScopeOccurrenceId) :
-    ((values (m.erase k)).flatMap f).count x + ((m[k]?).toList.flatMap f).count x = ((values m).flatMap f).count x := by
-  have erased : values (m.erase k) = (values m).filter fun v => !(key v == k) := by
-    rw [← values_filter_val]
-    congr 1
-    apply Std.ExtTreeMap.ext_getElem?
-    intro a
-    rw [Std.ExtTreeMap.getElem?_erase, Std.ExtTreeMap.getElem?_filter']
-    by_cases same : compare k a = .eq
-    · have := Std.LawfulEqCmp.eq_of_compare same; subst this
-      cases found : m[k]? with
-      | none => simp
-      | some v => simp [Option.filter, keyed k v found]
-    · simp only [same, ite_false]
-      cases found : m[a]? with
-      | none => rfl
-      | some v =>
-        have apart : key v ≠ k := fun h => same (by rw [← h, keyed a v found]; exact Std.ReflCmp.compare_self)
-        simp [Option.filter, apart]
-  rw [erased, ← (List.Perm.flatMap_right f (values_filter_key keyed k)).count_eq, Nat.add_comm]
-  exact count_flatMap_filter (values m) (fun v => key v == k) f x
 
 theorem count_map_filter {α : Type} (l : List α) (p : α → Bool) (f : α → ScopeOccurrenceId) (x : ScopeOccurrenceId) :
     ((l.filter p).map f).count x + ((l.filter fun a => !p a).map f).count x = (l.map f).count x := by
@@ -279,8 +216,9 @@ theorem rekindItem_busy {s : State} (counted : BusyCounted s) (id : ItemKey) (ki
   omega
 
 /-- `Kernel.Step`'s take of the queued token under `unit`, which moves the index by that token's busy scope. -/
-theorem take_busy {s : State} (counted : BusyCounted s) (unit : UnitKey) (reports : IdleReports) (index : TokenIndex) :
-    BusyCounted { s with queuedTokens := s.queuedTokens.erase unit, idled := reports, tokensIn := index
+theorem take_busy {s : State} (counted : BusyCounted s) (unit : UnitKey) (reports : IdleReports) (index : TokenIndex)
+    (reach : ReachIndex) :
+    BusyCounted { s with queuedTokens := s.queuedTokens.erase unit, idled := reports, tokensIn := index, reachIn := reach
                          busyCount := busyUnmark s.busyCount ((s.queuedTokens[unit]?).toList.map (·.busyScope)) } := by
   refine counted.shift [] ((s.queuedTokens[unit]?).toList.map (·.busyScope)) rfl fun x => ?_
   rw [busyScopes_count, busyScopes_count]
@@ -386,18 +324,6 @@ theorem putHeld_busy {s : State} (counted : BusyCounted s) (occurrence : Occurre
     List.count_append] at *
   omega
 
-/-- Dropping, from a list, only elements with no busy entries keeps its busy count. -/
-theorem count_flatMap_filter_nil {α : Type} (l : List α) (p : α → Bool) (f : α → List ScopeOccurrenceId)
-    (empty : ∀ a ∈ l, p a = false → f a = []) (x : ScopeOccurrenceId) :
-    ((l.filter p).flatMap f).count x = (l.flatMap f).count x := by
-  induction l with
-  | nil => rfl
-  | cons a rest ih =>
-    have tail := ih fun b inside => empty b (List.mem_cons_of_mem _ inside)
-    cases h : p a
-    · simp [h, empty a (List.mem_cons_self ..) h, tail]
-    · simp [h, List.count_append, tail]
-
 /-- Disarming a host moves the index by its attached items' busy entries; the reservations it drops are unbegun. -/
 theorem disarm_busy {s : State} (counted : BusyCounted s) (ready : RangeKeyed s) (indexed : AttachedIndexed s)
     (host : OccurrenceId) : BusyCounted (s.disarm host) := by
@@ -449,7 +375,7 @@ theorem withoutRecord_busy {s : State} (counted : BusyCounted s) (keyed : Occurr
 /-- The closure's take of the token queued under `unit` moves the index by that token's busy scope. -/
 theorem takeToken_busy {s : State} (counted : BusyCounted s) (unit : UnitKey) : BusyCounted (s.takeToken unit) := by
   rw [takeToken_eq]
-  exact take_busy counted unit _ _
+  exact take_busy counted unit _ _ _
 
 /-- Queueing a micro-step's batch moves its tokens into the queue, the index by each queued token one replaces. -/
 theorem queueBatch_busy {s : State} (counted : BusyCounted s) (unit : UnitKey) (grouped : Nat → Option UnitKey) :
@@ -559,6 +485,19 @@ theorem startReserved_busy {s : State} (counted : BusyCounted s) (keyed : Occurr
 section Clearing
 
 variable {le : Issue → Issue → Bool}
+
+/-- What clearing keeps of each family the busy list reads: the queued tokens, open items, occurrences, scope
+occurrences and slot waits outside the subtree, and the items and occurrences `keep` names. -/
+theorem clearInside_items {s : State} (ready : RangeKeyed s) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    itemList (s.clearInside le scope keep).openItems = (itemList s.openItems).filter fun item =>
+      !(s.subtree le scope).contains item.scope || keep.contains item.id.occurrence := by
+  obtain ⟨_, made⟩ := clearInside_eq_of (le := le) ready scope keep
+  rw [made]; simp only [itemList_toList]; exact Keyed.values_filter_val _ _
+
+theorem clearInside_keptAlive (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    (s.clearInside le scope keep).slots.keptAlive = s.slots.keptAlive.filter (!(s.subtree le scope).contains ·) := by
+  obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
+  rw [made]; simp only [keptAlive_eq, heldList_filter, parkedList_filter_outside, List.filter_append, List.filter_map]; rfl
 
 /-- Clearing the subtree of `scope` moves the index by every busy entry inside it: its tokens, the items and
 occurrences it does not keep, the parents of its nested scope occurrences, and the slots' waits there. -/

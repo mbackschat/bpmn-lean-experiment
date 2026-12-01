@@ -3,7 +3,7 @@ module
 public import Kernel.Laws.Step.Compacted
 public import Kernel.Laws.Step.Activations
 public import Kernel.Laws.State
-public import Kernel.Laws.State.Busy
+public import Kernel.Laws.State.ReachKept
 
 /-! # Laws of the step function: occurrence keys and `WellFormed` across the commit (DC12)
 
@@ -398,6 +398,19 @@ theorem compact_busy {start : State} {log : RunLog} {s t : State} (ran : compact
   rw [same, recounted]
   exact (BusyCounted.recount renamed).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)
 
+/-- A commit keeps the reach index counted: an empty closure's state as it is, a renamed one recounted. -/
+theorem compact_reachCounted {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+    (counted : ReachCounted s) : ReachCounted t := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact counted
+  have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
+    (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  obtain ⟨renamed, recounted⟩ := renameState_recounted (commitRenaming schedule start log s)
+    (commitPositioning schedule start log s) (commitRekey schedule start log s) s
+  rw [same, recounted]
+  exact (ReachCounted.recount renamed).kept rfl rfl rfl rfl rfl rfl
+
 /-- Compaction moves no token and leaves the token index alone. -/
 theorem compact_tokensIn {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
     (indexed : TokensIndexed s) : TokensIndexed t := by
@@ -517,7 +530,9 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     owners := compact_owners ran formed.owners
     attached := compact_attached ran formed.attached
     elements := compact_elements ran formed.elements
-    holders := compact_holders ran formed.holders }
+    holders := compact_holders ran formed.holders
+    resumes := compact_resumes ran formed.resumes
+    reach := compact_reachCounted ran (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl) }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/
 theorem orderJournal_wellFormed {program : Program} {start state : State} {log : RunLog} {after : State}

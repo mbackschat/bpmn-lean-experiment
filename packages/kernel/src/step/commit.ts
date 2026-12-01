@@ -17,7 +17,7 @@ import {
   compareScopeSlot, type FreshIssue, freshIssue, type Issue, type ClaimSlot, ClaimSlotTag, compareClaimSlot,
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
   ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
-  stands,
+  stands, reachUnmark, tokenReach,
   occurrenceOf, orderedFind, runList,
   orderedAny, scopeList,
 } from "../state.js";
@@ -475,6 +475,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
     ...state, journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
     transitions: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft,
     busyCount: busyUnmark(state.busyCount, allTokens(state).slice(0, orderedSize(state.queuedTokens)).map((token) => token.scope)),
+    reachIn: reachUnmark(state.reachIn, allTokens(state).slice(0, orderedSize(state.queuedTokens)).flatMap(tokenReach)),
     idled: null, tokensIn: null,
     activations: state.activations.filter((count) => typeof count.processInstance === "string" && live.has(count.processInstance)),
   });

@@ -3,10 +3,10 @@ module
 public import Kernel.State.Tree
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.History
-public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.TokenIndex
 public import Kernel.Laws.State.Owned
+public import Kernel.Laws.State.Reach
 
 /-! # Laws of the kernel state: the invariant
 
@@ -692,6 +692,8 @@ structure WellFormed (program : Program) (s : State) : Prop where
   attached : AttachedIndexed s
   elements : ElementsIndexed s
   holders : HoldersIndexed s.slots.compensation
+  resumes : ResumesCounted s.slots.compensation
+  reach : ReachCounted s
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
 stands (`Owned.itemOccurrences`). -/
@@ -870,6 +872,7 @@ def sample (kind : OpenKind) : State :=
       { processInstance := .named "p", element := ⟨"Inner"⟩, role := .element, count := 1 },
       { processInstance := .named "p", element := ⟨"Outer"⟩, role := .element, count := 1 }]
     busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2
+    reachIn := reachMark ∅ [(subScope, .element ⟨"Inner"⟩), (processRoot, .element ⟨"Outer"⟩), (processRoot, .element ⟨"Sub"⟩)]
     owners := ownersOf sampleScopes, attached := itemsOf (·.attachedTo) (ofItems [innerItem kind, outerItem kind])
     elements := itemsOf (·.byElement) (ofItems [innerItem kind, outerItem kind]) }
 

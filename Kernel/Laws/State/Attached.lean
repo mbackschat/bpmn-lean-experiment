@@ -51,6 +51,7 @@ theorem closeOwnItems_eq (state : State) (id : OccurrenceId) (keyed : KeyedBy st
       elements := ((itemList state.openItems).filter (·.id.occurrence == id)).foldl
         (fun index item => itemsDrop index item.id item.byElement) state.elements
       busyCount := busyUnmark state.busyCount (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy)
+      reachIn := reachUnmark state.reachIn (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.elementReach)
       idled := idleReport state.idled state.issuing (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy) } := by
   rw [closeOwnItems_def, closeOwnItems_own keyed, Range.eraseRange_eq_filter _ (RangeScopes.own_interval id _ _),
     Range.filter_congr_entries state.openItems (q := fun _ item => item.id.occurrence != id)
@@ -77,6 +78,7 @@ theorem disarm_eq {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed 
     itemOrdinals := s.itemOrdinals.filter fun id _ => !s.occurrences.any fun occurrence =>
       occurrence.id == id && !occurrence.begun && ((itemList s.openItems).filter (·.attachedTo == some host)).any (·.id.occurrence == occurrence.id)
     busyCount := busyUnmark s.busyCount (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy)
+    reachIn := reachUnmark s.reachIn (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.elementReach)
     idled := idleReport s.idled s.issuing
       (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy) } := by
   have dropped : ∀ id, (((itemList s.openItems).filter (·.attachedTo == some host)).filterMap fun item =>
@@ -168,6 +170,8 @@ theorem withdrawInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOc
         (fun index item => itemsDrop index item.id item.byElement) s.elements
       busyCount := busyUnmark s.busyCount
         ((itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).flatMap OpenItem.busy)
+      reachIn := reachUnmark s.reachIn
+        ((itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).flatMap OpenItem.elementReach)
       idled := idleReport s.idled s.issuing
         ((itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).flatMap OpenItem.busy) } := by
   rw [withdrawInside_eq, itemsInside_eq ready, openItems_cut_eq ready.items]

@@ -22,6 +22,7 @@ public import Kernel.Feature.Data.Juel
 public import Kernel.Feature.Data.Juel.Coercion
 public import Kernel.Feature.Decision
 public import Kernel.Feature.Flow
+public import Kernel.Feature.Flow.Reach
 public import Kernel.Feature.MultiInstance
 public import Kernel.Feature.MultiInstance.Opening
 public import Kernel.Feature.Propagation
@@ -68,6 +69,7 @@ public import Kernel.Laws.Decision
 public import Kernel.Laws.Except
 public import Kernel.Laws.Flow
 public import Kernel.Laws.Flow.Concurrent
+public import Kernel.Laws.Flow.Reach
 public import Kernel.Laws.Flow.Rules
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Flow.Walk
@@ -99,6 +101,7 @@ public import Kernel.Laws.State.Chain
 public import Kernel.Laws.State.Claim
 public import Kernel.Laws.State.Clear
 public import Kernel.Laws.State.Committed
+public import Kernel.Laws.State.Count
 public import Kernel.Laws.State.Counters
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Enter
@@ -124,11 +127,14 @@ public import Kernel.Laws.State.Owners
 public import Kernel.Laws.State.OwnersKept
 public import Kernel.Laws.State.Range
 public import Kernel.Laws.State.RangeScopes
+public import Kernel.Laws.State.Reach
+public import Kernel.Laws.State.ReachKept
 public import Kernel.Laws.State.Removal
 public import Kernel.Laws.State.RemovalIssuer
 public import Kernel.Laws.State.RemovalKeeps
 public import Kernel.Laws.State.Rename
 public import Kernel.Laws.State.Reserve
+public import Kernel.Laws.State.Resumes
 public import Kernel.Laws.State.Root
 public import Kernel.Laws.State.Sample
 public import Kernel.Laws.State.Slots
@@ -254,6 +260,7 @@ public import Kernel.State.Map
 public import Kernel.State.Occurrence
 public import Kernel.State.Raise
 public import Kernel.State.Range
+public import Kernel.State.Reach
 public import Kernel.State.Removal
 public import Kernel.State.Rename
 public import Kernel.State.Root

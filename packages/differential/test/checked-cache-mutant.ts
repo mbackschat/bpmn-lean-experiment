@@ -23,6 +23,11 @@ const mutants: Readonly<Record<string, Mutant>> = {
     from: "busyCount: record === null ? state.busyCount : busyUnmark(state.busyCount, occurrenceBusy(record)),",
     to: "busyCount: state.busyCount,",
   },
+  "Kernel.State.reachIn": {
+    module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "leaveScope",
+    from: "reachIn: reachUnmark(cleared.reachIn, scopeReach(entry)),",
+    to: "reachIn: cleared.reachIn,",
+  },
   "Kernel.State.owners": {
     module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "leaveScope",
     from: "owners: ownersDrop(cleared.owners, scope, entry?.occurrence ?? null),",
@@ -54,6 +59,11 @@ const mutants: Readonly<Record<string, Mutant>> = {
     module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "compensationsRemoveRun",
     from: "holders: holdersUnmark(compensation.holders, key, runContexts(erased)),",
     to: "holders: compensation.holders,",
+  },
+  "Kernel.Compensations.resumes": {
+    module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "compensationsRemoveRun",
+    from: "resumes: reachUnmark(compensation.resumes, runReach(erased)),",
+    to: "resumes: compensation.resumes,",
   },
 };
 

@@ -68,7 +68,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
     unfold OccurrencesCounted; rw [keys]
     exact fun occurrence member => Counted.congr (before := s) (after := { s with issuing := unit, issueNext := next, issued := tabled })
       rfl table (formed.occurrencesCounted occurrence member)
-  ownedBelow := formed.ownedBelow
+  ownedBelow := formed.ownedBelow, issuer := fresh
   claimed := formed.claimed.shrink (fun _ member => items_same member rfl) (fun _ member => member)
     formed.owned.occurrenceScopes (fun _ member => member) (fun _ _ => by apply instanceOf_congr <;> rfl) issuedGrows
     grows (.refl _) (.refl _)
@@ -77,12 +77,11 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   attachedReserved := by unfold AttachedReserved; rw [sameItems]; exact formed.attachedReserved
   typed := by unfold Typed; rw [sameItems]; exact formed.typed
   worked := by unfold Worked; rw [sameItems]; exact formed.worked
-  roles := formed.roles
-  bodyRoles := formed.bodyRoles
+  roles := formed.roles, bodyRoles := formed.bodyRoles
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   raises := formed.raises.transport (fun _ _ queued => queued) grows issuedGrows fun _ member _ => member
-  issuer := fresh
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders }
+  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
+  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl }
 
 
 /-- Taking the running unit's next issue keeps a state well-formed under its fresh issuer (DC12): the table only

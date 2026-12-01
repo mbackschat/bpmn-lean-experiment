@@ -1,9 +1,8 @@
 module
 
 public import Kernel.State.Input
-public import Kernel.State.Key
-public import Kernel.State.Map
 public import Kernel.State.Range
+public import Kernel.State.Reach
 
 /-! # Feature slots
 
@@ -273,6 +272,34 @@ def CompensationRun.toRecord (run : CompensationRun) : RunRecord :=
   { pending := run.pending, running := run.running, leave := run.leave, resume := run.resume, joins := run.joins
     readied := run.readied }
 
+/-- An occurrence a slot holds suspended: neither an open item nor a token, yet it continues in scope occurrence
+`scope` once its wait ends, leaving as `leave` says. -/
+structure Suspended where
+  element : ElementId
+  scope : ScopeOccurrenceId
+  leave : Leave
+
+/-- The occurrence a compensation run's resume holds suspended, a waiting Compensation throw's or a caught Cancel's
+boundary, which continues once the run's handlers have completed; none for a group's nested run, which resumes the run
+holding it, whose own resume counts. -/
+def Resume.suspended? : Resume → Option Suspended
+  | .complete occurrence leave => some { element := occurrence.element, scope := occurrence.scope, leave }
+  | .occur element scope leave => some { element, scope, leave }
+  | .group _ => none
+
+/-- A suspended occurrence is a position an Inclusive join's reach starts from (CIB-INT-0016): of the element it leaves
+from by its outgoing flows, or of each flow it leaves on, in its scope occurrence; one that leaves raising continues on
+none. -/
+@[expose] def Suspended.reach (waiting : Suspended) : List (ScopeOccurrenceId × ReachKey) :=
+  match waiting.leave with
+  | .outgoing => [(waiting.scope, .element waiting.element)]
+  | .flows selected => selected.map fun sequenceFlow => (waiting.scope, .flow sequenceFlow)
+  | .raised => []
+
+/-- A compensation run's record is the positions of the occurrence its resume holds suspended (`Resume.suspended?`). -/
+@[expose] def RunRecord.reach (record : RunRecord) : List (ScopeOccurrenceId × ReachKey) :=
+  (record.resume.bind Resume.suspended?).toList.flatMap Suspended.reach
+
 /-- The compensation runs in progress, each its record under its key. Every reader looks a run up by its key
 (`Feature.Compensation.advance`) or by a context it runs, or filters or searches all of them; none takes an order from
 the map. -/
@@ -308,29 +335,41 @@ drop, the commit's rename) writes. -/
 def holdersOf (runs : RunMap) : Holders :=
   runs.foldl (fun holders key record => holdersMark holders key record.contexts) ∅
 
+/-- The resume index of `runs`, counted afresh: what a writer that rewrites every run anyway (a clearing, a drop, the
+commit's rename) writes. -/
+@[expose] def resumesOf (runs : RunMap) : ReachIndex :=
+  runs.foldl (fun index _ record => reachMark index record.reach) ∅
+
 /-- `Kernel.Feature.Compensation`'s data: the retained records and the triggers in progress, with the running-context
-index `holders` of the runs. -/
+index `holders` of the runs and their resume index `resumes` (DC21): under each scope occurrence, how many of the
+occurrences the runs' resumes hold suspended there are positions of each key (`RunRecord.reach`), which an Inclusive
+join's reach counts beside `State.reachIn` (`Feature.Flow.positions`, `Laws.State.ResumesCounted`). It lives in the
+slot, as the runs do, so a compensation primitive writes the slot alone. -/
 structure Compensations where
   retained : List Compensable := []
   runMap : RunMap := ∅
   holders : Holders := ∅
+  resumes : ReachIndex := ∅
 
 /-- The runs in key order (`runList`). -/
 abbrev Compensations.runs (compensation : Compensations) : List CompensationRun := runList compensation.runMap
 
-/-- `run` in place of the run under its key, the index moved with it: the contexts the replaced run held go, the ones
-`run` holds come. -/
+/-- `run` in place of the run under its key, the indexes moved with it: the contexts and the resume the replaced run
+held go, the ones `run` holds come. -/
 @[expose] def Compensations.putRun (compensation : Compensations) (run : CompensationRun) : Compensations :=
   let replaced := (compensation.runMap[run.key]?).toList.flatMap (·.contexts)
   { compensation with
       runMap := compensation.runMap.put run
-      holders := holdersMark (holdersUnmark compensation.holders run.key replaced) run.key (run.running.map (·.1)) }
+      holders := holdersMark (holdersUnmark compensation.holders run.key replaced) run.key (run.running.map (·.1))
+      resumes := reachUnmark (reachMark compensation.resumes run.toRecord.reach)
+        ((compensation.runMap[run.key]?).toList.flatMap RunRecord.reach) }
 
-/-- The run of key `key` gone, with the contexts it held. -/
+/-- The run of key `key` gone, with the contexts and the resume it held. -/
 @[expose] def Compensations.removeRun (compensation : Compensations) (key : RunKey) : Compensations :=
   { compensation with
       runMap := compensation.runMap.erase key
-      holders := holdersUnmark compensation.holders key ((compensation.runMap[key]?).toList.flatMap (·.contexts)) }
+      holders := holdersUnmark compensation.holders key ((compensation.runMap[key]?).toList.flatMap (·.contexts))
+      resumes := reachUnmark compensation.resumes ((compensation.runMap[key]?).toList.flatMap RunRecord.reach) }
 
 /-- The context `context` no longer running in the run of key `key`: that run's record alone, found by its key. -/
 @[expose] def Compensations.unholdContext (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) : Compensations :=
@@ -338,10 +377,10 @@ abbrev Compensations.runs (compensation : Compensations) : List CompensationRun 
       runMap := compensation.runMap.modify key fun record => { record with running := record.running.filter (·.1 != context) }
       holders := holdersUnmark compensation.holders key [context] }
 
-/-- The runs whose scope occurrence lies in `inside` gone, the index built afresh from the runs that stay. -/
+/-- The runs whose scope occurrence lies in `inside` gone, the indexes built afresh from the runs that stay. -/
 @[expose] def Compensations.dropScopes (compensation : Compensations) (inside : List ScopeOccurrenceId) : Compensations :=
   let runMap := compensation.runMap.filter fun key _ => !inside.contains key.scope
-  { compensation with runMap, holders := holdersOf runMap }
+  { compensation with runMap, holders := holdersOf runMap, resumes := resumesOf runMap }
 
 /-- The run holding the context `context`, the first in key order: the run under the index's least key there, which
 the read checks holds `context`, so an incoherent index finds no run rather than a wrong one (DC29: read as the first run
@@ -365,6 +404,10 @@ structure Parked where
   occurrence : OccurrenceId
   flow : FlowId
   deriving DecidableEq
+
+/-- A parked arrival is a position of its flow, parked, in its scope occurrence (`State.reachIn`). -/
+@[expose] def Parked.reach (waiting : Parked) : List (ScopeOccurrenceId × ReachKey) :=
+  [(waiting.occurrence.scope, .parked waiting.flow)]
 
 /-- The parked arrival of `entries` whose occurrence's issue comes first under `le`, the first of those tied. The
 arrivals at one join in one scope occurrence are occurrences of one element there, so their issues are their order
@@ -390,6 +433,10 @@ not a token began it, and only its scope occurrence's clearing ends the wait. -/
 structure Held where
   occurrence : OccurrenceId
   scope : ScopeOccurrenceId
+
+/-- A held occurrence is a position of its element in its scope occurrence (`State.reachIn`), which it leaves by its
+outgoing flows once its InputSet is available. -/
+@[expose] def Held.reach (held : Held) : List (ScopeOccurrenceId × ReachKey) := [(held.scope, .element held.occurrence.element)]
 
 /-- The held occurrences, each its scope occurrence under its occurrence's key (DC21), so one entry per occurrence
 holds by type. The Ready list a micro-step journals stays per occurrence (PD2). -/
@@ -452,26 +499,5 @@ def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurre
     compensation := { slots.compensation.dropScopes inside with
       retained := slots.compensation.retained.filter (!nested.contains ·.scope) }
     instances := slots.instances.filter (!nested.contains ·.root) }
-
-/-- An occurrence a slot holds suspended: neither an open item nor a token, yet it continues in scope occurrence
-`scope` once its wait ends, leaving as `leave` says. -/
-structure Suspended where
-  element : ElementId
-  scope : ScopeOccurrenceId
-  leave : Leave
-
-/-- The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`Feature.Flow.positions`,
-CIB-INT-0016): each held occurrence, which leaves by its outgoing flows once its InputSet is available, and each
-compensation run's resume, a waiting Compensation throw or a caught Cancel's boundary, which continues once its handlers
-have completed. A group's nested run resumes the run holding it, whose own resume counts. The third place that
-enumerates the slots. -/
-def FeatureSlots.suspended (slots : FeatureSlots) : List Suspended :=
-  slots.held.map (fun held => { element := held.occurrence.element, scope := held.scope, leave := .outgoing }) ++
-    slots.compensation.runs.filterMap fun run =>
-      match run.resume with
-      | some (.complete occurrence leave) => some { element := occurrence.element, scope := occurrence.scope, leave }
-      | some (.occur element scope leave) => some ({ element, scope, leave } : Suspended)
-      | some (.group _) => none
-      | none => none
 
 end Kernel

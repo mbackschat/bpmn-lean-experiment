@@ -5,15 +5,15 @@ public import Kernel.Feature.Flow
 public import Kernel.Laws.State
 public import Kernel.Laws.Flow.Rules
 public import Kernel.Laws.Flow.Sources
-public import Kernel.Laws.IL
+public import Kernel.Laws.Flow.Reach
 import Kernel.Laws.State.Summarized
 import all Kernel.Feature.Flow
 
 /-! # Laws of flow: Flow's hooks against the rules
 
 What `Kernel.Feature.Flow`'s hooks do, stated by the rules of `Kernel.Laws.Flow.Rules` (which flows a split takes,
-when a join may fire, what a firing consumes, the reach as a path relation), Flow's share of the state invariant, and
-the reach search's own laws. Nothing executable imports this module.
+when a join may fire, what a firing consumes, the reach as a path relation) and Flow's share of the state invariant;
+`Kernel.Laws.Flow.Reach`, which it re-exports, holds the reach search's own laws. Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -280,20 +280,6 @@ theorem select_eq {ctx : Ctx} {occurrence : Occurrence} {leave : Leave} {state :
   simp only [Laws.State.ownedBy_head? indexed]
   rfl
 
-/-- The catching Links `Feature.Flow.linkCatches` finds lie on the throwing Link's level. -/
-theorem linkCatches_siblings {program : Program} {header found : Header} {name : String} {payload : EventPayload}
-    (member : (found, payload) ∈ Feature.Flow.linkCatches program header name) :
-    ∃ link ∈ program.siblings header, link.event? = some (found, payload) := by
-  obtain ⟨link, inside, made⟩ := List.mem_filterMap.mp member
-  refine ⟨link, inside, ?_⟩
-  cases event : link.event? with
-  | none => simp [event] at made
-  | some pair =>
-    simp only [event, Option.bind_some] at made
-    split at made
-    · cases made; rfl
-    · cases made
-
 /-- `Hooks.arriveLink` keeps `inv`: a Link completes its own begun occurrence, a throwing one by the flows of the
 catching Link on its level. -/
 theorem arriveLink_keeps {inv : State → Prop} {ctx : Ctx} (ops : FlowOps ctx.program inv) {header : Header}
@@ -557,199 +543,5 @@ theorem arriveGateway_keeps {inv : State → Prop} {settled : State → Occurren
       · exact listing flow (.inl outgoing)) ran
   · cases ran
     exact ops.armGateway _ _ _ _ holds member begun named
-
-/-! ## The reach search (DC3) and suspended positions (DC19)
-
-`Feature.Flow.reaches` answers exactly whether a path of `reachNext` steps leads from a member of its start list to a
-target (`reaches_iff`), so it answers from the members of the start list alone: more members answer at least as much
-(`reaches_mono`) and duplicates change nothing (`reaches_congr`). Before DC3 a fuel figure bounded the search, and an
-exhausted fuel answered "reachable" whatever the graph, which no such law admits. `ReachPath` is the search's own step
-relation; relating it to `CanReach` above is the proof wave's. A suspended occurrence of the slots is a position
-(`suspended_mem_positions`), so it keeps a join waiting while it can reach an empty input (`suspended_keeps_waiting`). -/
-
-section Reach
-
-open Kernel.Feature.Flow
-
-/-- A path of the reach query's steps from `flow` to `target`, passing no join `gateway`. -/
-inductive ReachPath (ctx : Ctx) (gateway : ElementId) : FlowId → FlowId → Prop where
-  | here (flow : FlowId) : ReachPath ctx gateway flow flow
-  | step {flow after target : FlowId} :
-      after ∈ reachNext ctx gateway flow → ReachPath ctx gateway after target → ReachPath ctx gateway flow target
-
-/-- A flow the program does not declare leads nowhere. -/
-theorem reachNext_undeclared {ctx : Ctx} {gateway : ElementId} {flow : FlowId}
-    (undeclared : ¬(ctx.program.flows.map (·.id)).contains flow = true) : reachNext ctx gateway flow = [] := by
-  simp [reachNext, Laws.IL.target?_undeclared undeclared]
-
-/-- Some target is at the end of a path from `start`. -/
-def ReachLeads (ctx : Ctx) (gateway : ElementId) (targets : List FlowId) (start : FlowId) : Prop :=
-  ∃ target ∈ targets, ReachPath ctx gateway start target
-
-/-- What the search answers "reachable" for is reachable: some frontier flow leads to a target. -/
-theorem reachSearch_sound {ctx : Ctx} {gateway : ElementId} {targets seen frontier : List FlowId}
-    (found : reachSearch ctx gateway targets seen frontier = true) :
-    ∃ start ∈ frontier, ReachLeads ctx gateway targets start := by
-  fun_induction reachSearch ctx gateway targets seen frontier with
-  | case1 => simp at found
-  | case2 _ flow rest hit => exact ⟨flow, by simp, flow, by simpa using hit, .here flow⟩
-  | case3 _ flow rest _ _ ih =>
-    obtain ⟨start, mem, leads⟩ := ih found
-    exact ⟨start, List.mem_cons_of_mem _ mem, leads⟩
-  | case4 _ flow rest _ _ _ ih =>
-    obtain ⟨start, mem, leads⟩ := ih found
-    obtain ⟨target, isTarget, path⟩ := leads
-    rcases List.mem_append.mp mem with inRest | after
-    · exact ⟨start, List.mem_cons_of_mem _ inRest, target, isTarget, path⟩
-    · exact ⟨flow, by simp, target, isTarget, .step after path⟩
-  | case5 _ flow rest _ _ _ ih =>
-    obtain ⟨start, mem, leads⟩ := ih found
-    exact ⟨start, List.mem_cons_of_mem _ mem, leads⟩
-
-/-- What the search answers "unreachable" for is unreachable: when it ends without a target, no path from a seen or
-frontier flow reaches one, given that no seen flow is a target and every step out of a seen flow lands on a seen flow,
-a frontier flow or a non-target flow that leads nowhere. -/
-theorem reachSearch_complete {ctx : Ctx} {gateway : ElementId} {targets seen frontier : List FlowId}
-    (missed : reachSearch ctx gateway targets seen frontier = false)
-    (seenFree : ∀ flow ∈ seen, flow ∉ targets)
-    (closed : ∀ flow ∈ seen, ∀ after ∈ reachNext ctx gateway flow,
-      after ∈ seen ∨ after ∈ frontier ∨ (reachNext ctx gateway after = [] ∧ after ∉ targets)) :
-    ∀ start, (start ∈ seen ∨ start ∈ frontier) → ∀ target, ReachPath ctx gateway start target → target ∉ targets := by
-  fun_induction reachSearch ctx gateway targets seen frontier with
-  | case1 seen =>
-    -- Every path from a seen flow stays among seen flows and dead ends, none a target.
-    have safe : ∀ start target, ReachPath ctx gateway start target →
-        start ∈ seen ∨ (reachNext ctx gateway start = [] ∧ start ∉ targets) → target ∉ targets := by
-      intro start target path
-      induction path with
-      | here flow =>
-        rintro (mem | ⟨_, free⟩)
-        · exact seenFree flow mem
-        · exact free
-      | step after _ ih =>
-        rintro (mem | ⟨dead, _⟩)
-        · rcases closed _ mem _ after with seenAfter | none | dead
-          · exact ih (.inl seenAfter)
-          · simp at none
-          · exact ih (.inr dead)
-        · simp [dead] at after
-    intro start inSome target path
-    exact safe start target path (.inl (by simpa using inSome))
-  | case2 => simp at missed
-  | case3 seen flow rest _ old ih =>
-    have inSeen : flow ∈ seen := by simpa using old
-    intro start inSome
-    refine ih missed seenFree (fun x mem after step => ?_) start ?_
-    · rcases closed x mem after step with s | f | d
-      · exact .inl s
-      · rcases List.mem_cons.mp f with same | r
-        · exact .inl (same ▸ inSeen)
-        · exact .inr (.inl r)
-      · exact .inr (.inr d)
-    · rcases inSome with s | f
-      · exact .inl s
-      · rcases List.mem_cons.mp f with same | r
-        · exact .inl (same ▸ inSeen)
-        · exact .inr r
-  | case4 seen flow rest hit _ _ ih =>
-    have free : flow ∉ targets := by simpa using hit
-    intro start inSome
-    refine ih missed ?_ (fun x mem after step => ?_) start ?_
-    · intro x mem
-      rcases List.mem_cons.mp mem with same | s
-      · exact same ▸ free
-      · exact seenFree x s
-    · rcases List.mem_cons.mp mem with same | s
-      · subst same
-        exact .inr (.inl (List.mem_append_right _ step))
-      · rcases closed x s after step with s' | f | d
-        · exact .inl (List.mem_cons_of_mem _ s')
-        · rcases List.mem_cons.mp f with same | r
-          · exact .inl (same ▸ List.mem_cons_self)
-          · exact .inr (.inl (List.mem_append_left _ r))
-        · exact .inr (.inr d)
-    · rcases inSome with s | f
-      · exact .inl (List.mem_cons_of_mem _ s)
-      · rcases List.mem_cons.mp f with same | r
-        · exact .inl (same ▸ List.mem_cons_self)
-        · exact .inr (List.mem_append_left _ r)
-  | case5 seen flow rest hit _ undeclared ih =>
-    have free : flow ∉ targets := by simpa using hit
-    have dead : reachNext ctx gateway flow = [] := reachNext_undeclared undeclared
-    intro start inSome target path
-    -- The undeclared flow leads nowhere, so a path from it ends where it starts.
-    have fromDead : start = flow → target ∉ targets := by
-      rintro rfl
-      cases path with
-      | here => exact free
-      | step after _ => simp [dead] at after
-    refine (Classical.em (start = flow)).elim fromDead fun other => ?_
-    refine ih missed seenFree (fun x mem after step => ?_) start ?_ target path
-    · rcases closed x mem after step with s | f | d
-      · exact .inl s
-      · rcases List.mem_cons.mp f with same | r
-        · exact .inr (.inr (same ▸ ⟨dead, free⟩))
-        · exact .inr (.inl r)
-      · exact .inr (.inr d)
-    · rcases inSome with s | f
-      · exact .inl s
-      · rcases List.mem_cons.mp f with same | r
-        · exact absurd same other
-        · exact .inr r
-
-/-- `reaches` answers exactly whether some member of `start` leads to a target. -/
-theorem reaches_iff {ctx : Ctx} {gateway : ElementId} {targets start : List FlowId} :
-    reaches ctx gateway targets start = true ↔ ∃ flow ∈ start, ReachLeads ctx gateway targets flow := by
-  constructor
-  · exact reachSearch_sound
-  · rintro ⟨flow, mem, leads⟩
-    obtain ⟨target, isTarget, path⟩ := leads
-    cases answer : reaches ctx gateway targets start with
-    | true => rfl
-    | false =>
-      exact absurd isTarget (reachSearch_complete answer (by simp) (by simp) flow (.inr mem) target path)
-
-/-- **Monotone reach (DC3).** A start list holding at least the members of another answers "reachable" whenever that
-one does, so more positions never let a join fire that fewer would keep waiting. -/
-theorem reaches_mono {ctx : Ctx} {gateway : ElementId} {targets start more : List FlowId}
-    (sub : ∀ flow ∈ start, flow ∈ more) (reached : reaches ctx gateway targets start = true) :
-    reaches ctx gateway targets more = true := by
-  obtain ⟨flow, mem, leads⟩ := reaches_iff.mp reached
-  exact reaches_iff.mpr ⟨flow, sub flow mem, leads⟩
-
-/-- Start lists with the same members answer alike: a duplicate entry changes nothing, the defect class DC3 removed. -/
-theorem reaches_congr {ctx : Ctx} {gateway : ElementId} {targets start other : List FlowId}
-    (same : ∀ flow, flow ∈ start ↔ flow ∈ other) :
-    reaches ctx gateway targets start = reaches ctx gateway targets other := by
-  cases answer : reaches ctx gateway targets start with
-  | true => exact (reaches_mono (fun flow mem => (same flow).mp mem) answer).symm
-  | false =>
-    cases answer' : reaches ctx gateway targets other with
-    | false => rfl
-    | true => rw [reaches_mono (fun flow mem => (same flow).mpr mem) answer'] at answer; cases answer
-
-/-- A start list that repeats one flow answers as that flow alone, however many times it repeats. -/
-theorem reaches_duplicate {ctx : Ctx} {gateway : ElementId} {targets : List FlowId} (flow : FlowId) :
-    reaches ctx gateway targets [flow, flow] = reaches ctx gateway targets [flow] :=
-  reaches_congr fun _ => by simp
-
-/-- Every flow a suspended occurrence of `scope` leaves on is a position of `scope` (DC19). -/
-theorem suspended_mem_positions {ctx : Ctx} {state : State} {gateway : ElementId} {scope : ScopeOccurrenceId}
-    {waiting : Suspended} {flow : FlowId} (mem : waiting ∈ state.slots.suspended) (here : waiting.scope = scope)
-    (leaves : flow ∈ suspendedFlows ctx waiting) : flow ∈ positions ctx state gateway scope := by
-  unfold positions
-  simp only [List.mem_append, List.mem_flatMap, List.mem_filter]
-  exact .inr ⟨waiting, ⟨mem, by simp [here]⟩, leaves⟩
-
-/-- **A join waits for its suspended occurrences (DC19).** While a held occurrence or a compensation resume of the
-join's scope occurrence leaves on a flow with a path to an empty incoming flow, the reach answers "reachable", so the
-join keeps waiting (CIB-INT-0016). -/
-theorem suspended_keeps_waiting {ctx : Ctx} {state : State} {gateway : ElementId} {scope : ScopeOccurrenceId}
-    {waiting : Suspended} {flow target : FlowId} {empty : List FlowId} (mem : waiting ∈ state.slots.suspended)
-    (here : waiting.scope = scope) (leaves : flow ∈ suspendedFlows ctx waiting) (path : ReachPath ctx gateway flow target)
-    (isEmpty : target ∈ empty) : reaches ctx gateway empty (positions ctx state gateway scope) = true :=
-  reaches_iff.mpr ⟨flow, suspended_mem_positions mem here leaves, target, isEmpty, path⟩
-
-end Reach
 
 end Kernel.Laws.Flow

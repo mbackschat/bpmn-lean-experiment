@@ -94,7 +94,9 @@ def stateRows : List Field := [
   ⟨``Kernel.State.tokensIn, .index [``Kernel.State.queuedTokens] fun state => { state with tokensIn := ∅ }⟩,
   ⟨``Kernel.State.owners, .index [``Kernel.State.scopeMap] fun state => { state with owners := ∅ }⟩,
   ⟨``Kernel.State.attached, .index [``Kernel.State.openItems] fun state => { state with attached := ∅ }⟩,
-  ⟨``Kernel.State.elements, .index [``Kernel.State.openItems] fun state => { state with elements := ∅ }⟩]
+  ⟨``Kernel.State.elements, .index [``Kernel.State.openItems] fun state => { state with elements := ∅ }⟩,
+  ⟨``Kernel.State.reachIn, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
+      ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap] fun state => { state with reachIn := ∅ }⟩]
 
 /-- The rows of the entries of `State`'s collections. -/
 def entryRows : List Field := [
@@ -192,6 +194,8 @@ def slotRows : List Field := [
   content ``Kernel.Compensations.runMap,
   ⟨``Kernel.Compensations.holders, .index [``Kernel.Compensations.runMap]
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with holders := ∅ } } }⟩,
+  ⟨``Kernel.Compensations.resumes, .index [``Kernel.Compensations.runMap]
+    fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with resumes := ∅ } } }⟩,
   -- `InstanceData`
   content ``Kernel.InstanceData.root,
   content ``Kernel.InstanceData.businessKey,

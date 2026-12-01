@@ -28,28 +28,20 @@ import {
   BranchSchedule,
   ConditionOrder,
   GatewayKindTag,
-  InclusiveJoinReach,
   ValueTag,
   assertNever,
   elementEnvelope,
-  elementEvent,
   elementOutgoing,
-  eventPayloadLinkCatch,
   eventPayloadLinkThrow,
   programElement,
   programFlow,
-  programSiblings,
-  programTarget,
   type Element,
-  type ElementId,
   type EventPayload,
   type FlowId,
   type GatewayPayload,
   type Header,
-  type Program,
 } from "../il/types.js";
 import {
-  scopeOccurrenceParent,
   FailureTag,
   LeaveTag,
   SignalTag,
@@ -59,11 +51,9 @@ import {
   emit,
   failed,
   failedWith,
-  featureSlotsSuspended,
   leaveFlows,
   leaveOutgoing,
   signal,
-  tokenArrivalFlow,
   type EvalContext,
   type Leave,
   type Occurrence,
@@ -72,13 +62,13 @@ import {
   type Result,
   type ScopeOccurrenceId,
   type State,
-  type Suspended,
   SemanticCause,
   semanticFailure, type OccurrenceId, parkedLeastBy, parkedList, orderedHas, compareOccurrenceId,
-  orderedSelect, ownedBy,
+  ownedBy,
 } from "../state.js";
 import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
-import { park, tokensOf, unpark } from "../state/summarized.js";
+import { park, unpark } from "../state/summarized.js";
+import { linkCatches, positions, reaches } from "./flow/reach.js";
 
 function signalComplete(state: State, id: OccurrenceId, leave: Leave): State {
   return signal(state, completeSignal(id, leave, [], WriteRule.Outward));
@@ -254,111 +244,6 @@ function selectBeforeOutputs(ctx: Ctx, occurrence: Occurrence, leave: Leave, sta
     }
   }
   return assertNever(leave);
-}
-
-/**
- * The flows a position held by `element` continues on: its outgoing flows and, under the standards reach, its Boundary
- * Events' flows, since an attached Event can still fire (BPMN 2.0.2 §10.5.4); CIB's `isReachable` follows outgoing
- * transitions only (CIB-INT-0020).
- */
-function leaving(ctx: Ctx, element: Element): readonly FlowId[] {
-  const envelope = elementEnvelope(element);
-  if (envelope === null) return elementOutgoing(element);
-  switch (ctx.program.options.inclusiveJoinReach) {
-    case InclusiveJoinReach.WithBoundaries:
-      return [...envelope.outgoing, ...envelope.boundaries.flatMap((boundary) => boundary.outgoing)];
-    case InclusiveJoinReach.OutgoingOnly:
-      return envelope.outgoing;
-  }
-  return assertNever(ctx.program.options.inclusiveJoinReach);
-}
-
-/** The Link catch Events named `name` on the level of `header`'s element. */
-function linkCatches(program: Program, header: Header, name: string): readonly (readonly [Header, EventPayload])[] {
-  return programSiblings(program, header).flatMap((element) => {
-    const event = elementEvent(element);
-    return event !== null && eventPayloadLinkCatch(event[1]) === name ? [event] : [];
-  });
-}
-
-/** The flows a token continues on after reaching `element`; a throwing Link continues at its catching Links. */
-function successors(ctx: Ctx, element: Element): readonly FlowId[] {
-  const event = elementEvent(element);
-  const name = event === null ? null : eventPayloadLinkThrow(event[1]);
-  if (event === null || name === null) return leaving(ctx, element);
-  return linkCatches(ctx.program, event[0], name).flatMap(([, payload]) => payload.outgoing);
-}
-
-/**
- * The flows a token on `flow` continues on in the reach query: none past the join `gateway`, and none after a flow the
- * program does not declare.
- */
-function reachNext(ctx: Ctx, gateway: ElementId, flow: FlowId): readonly FlowId[] {
-  const target = programTarget(ctx.program, flow);
-  const element = target === null || target === gateway ? null : programElement(ctx.program, target);
-  return element === null ? [] : successors(ctx, element);
-}
-
-/**
- * Whether a token on one of `start` can reach one of `targets` without passing through `gateway`: the search of
- * `Feature.Flow.reachSearch`, which expands each declared flow once and needs no fuel, so a duplicate start entry costs
- * one membership test and the answer depends only on the members of `start` (DC3).
- */
-function reaches(ctx: Ctx, gateway: ElementId, targets: readonly FlowId[], start: readonly FlowId[]): boolean {
-  const declared = new Set(ctx.program.flows.map((flow) => flow.id));
-  const seen = new Set<FlowId>();
-  const frontier = [...start];
-  for (let index = 0; index < frontier.length; index += 1) {
-    const flow = frontier[index] as FlowId;
-    if (targets.includes(flow)) return true;
-    if (seen.has(flow) || !declared.has(flow)) continue;
-    seen.add(flow);
-    frontier.push(...reachNext(ctx, gateway, flow));
-  }
-  return false;
-}
-
-/** The flows a suspended occurrence leaves on once its wait ends. */
-function suspendedFlows(ctx: Ctx, waiting: Suspended): readonly FlowId[] {
-  switch (waiting.leave.tag) {
-    case LeaveTag.Outgoing: {
-      const element = programElement(ctx.program, waiting.element);
-      return element === null ? [] : successors(ctx, element);
-    }
-    case LeaveTag.Flows:
-      return waiting.leave.selected;
-    case LeaveTag.Raised:
-      return [];
-  }
-  return assertNever(waiting.leave);
-}
-
-/**
- * The flows from which the remaining work of scope occurrence `scope` continues, excluding the tokens parked at
- * `gateway`: queued tokens, the elements of open items and child scope occurrences, tokens parked at other joins, and
- * the suspended occurrences of the slots (`featureSlotsSuspended`), by the flows each leaves on. A passive item keeps
- * nothing alive and is no position; a boundary item is no element, and its host's position covers the boundary's flows
- * as far as `leaving` follows them.
- */
-function positions(ctx: Ctx, state: State, gateway: ElementId, scope: ScopeOccurrenceId): readonly FlowId[] {
-  const program = ctx.program;
-  const continuing = (element: ElementId): readonly FlowId[] => {
-    const found = programElement(program, element);
-    return found === null ? [] : successors(ctx, found);
-  };
-  const queued = tokensOf(state, scope).flatMap((token) => tokenArrivalFlow(token) ?? []);
-  const items = orderedSelect(state.openItems, (item) => item.scope === scope && !item.passive).flatMap((item) => continuing(item.element));
-  const children = orderedSelect(state.scopes, (child) => scopeOccurrenceParent(child) === scope)
-    .flatMap((child) => (child.element === null ? [] : continuing(child.element)));
-  const parked = parkedList(state.slots.parked)
-    .filter((waiting) => waiting.scope === scope && programTarget(program, waiting.flow) !== gateway)
-    .flatMap((waiting) => {
-      const target = programTarget(program, waiting.flow);
-      return target === null ? [] : continuing(target);
-    });
-  const suspended = featureSlotsSuspended(state.slots).filter((waiting) => waiting.scope === scope)
-    .flatMap((waiting) => suspendedFlows(ctx, waiting));
-  return [...queued, ...items, ...children, ...parked, ...suspended];
 }
 
 /** Lean's `filled`: the incoming flows holding an arrival parked in `scope`, read in one pass over the parked map. */

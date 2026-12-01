@@ -1,14 +1,15 @@
 /**
  * The busy index's counting, transcribed from `Kernel/State/Busy.lean`: how `State.busyCount` (DC21, DC29) moves, and
- * which scope occurrence an open item or an occurrence keeps busy; how the token, owner and item indexes move. Part of
- * `state.ts`, which re-exports it.
+ * which scope occurrence an open item or an occurrence keeps busy; how the token, owner and item indexes move; which
+ * position of `State.reachIn` an open item or a scope occurrence is. Part of `state.ts`, which re-exports it.
  */
 import { compareStrings } from "../il/types.js";
 import { type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
 import { compareItemKey, type ItemKey, type OpenItem, type OpenItems } from "./items.js";
+import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./reach.js";
 import {
   compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type Occurrence, type OccurrenceId, rootScope, type ScopeMap,
-  type ScopeOccurrence, type ScopeOccurrenceId, type UnitKey,
+  type ScopeOccurrence, type ScopeOccurrenceId, type UnitKey, scopeOccurrenceParent,
 } from "./occurrence.js";
 
 /** Lean's `busyMark`: `count` with one more busy mark on each of `scopes`, repeats counted. */
@@ -124,16 +125,18 @@ export function itemByElement(item: OpenItem): string {
 }
 
 /**
- * The attachment and element indexes with the item `old` under `key`, if any, replaced by `item`, if any: Lean's
- * `putItem` and `closeItem` upkeep of `State.attached` and `State.elements`, field by field.
+ * The attachment, element and reach indexes with the item `old` under `key`, if any, replaced by `item`, if any: Lean's
+ * `putItem` and `closeItem` upkeep of `State.attached`, `State.elements` and `State.reachIn`, field by field.
  */
 export function itemIndexesMoved(
-  indexes: { readonly attached: AttachedIndex; readonly elements: ElementIndex }, key: ItemKey, old: OpenItem | undefined, item: OpenItem | undefined,
-): { attached: AttachedIndex; elements: ElementIndex } {
+  indexes: { readonly attached: AttachedIndex; readonly elements: ElementIndex; readonly reachIn: ReachIndex }, key: ItemKey, old: OpenItem | undefined,
+  item: OpenItem | undefined,
+): { attached: AttachedIndex; elements: ElementIndex; reachIn: ReachIndex } {
   const attached = itemsDrop(indexes.attached, key, old?.attachedTo ?? null, compareOccurrenceId);
   const elements = itemsDrop(indexes.elements, key, old === undefined ? null : itemByElement(old), compareStrings);
-  return item === undefined ? { attached, elements } : {
-    attached: itemsPut(attached, key, item.attachedTo, compareOccurrenceId), elements: itemsPut(elements, key, itemByElement(item), compareStrings),
+  const reachIn = reachUnmark(reachMark(indexes.reachIn, openItemReach(item)), openItemReach(old));
+  return item === undefined ? { attached, elements, reachIn } : {
+    attached: itemsPut(attached, key, item.attachedTo, compareOccurrenceId), elements: itemsPut(elements, key, itemByElement(item), compareStrings), reachIn,
   };
 }
 
@@ -193,4 +196,15 @@ export function openItemBusy(item: OpenItem): ScopeOccurrenceId[] {
 /** Lean's `Occurrence.busy`: the scope occurrence an occurrence keeps busy once begun. */
 export function occurrenceBusy(occurrence: Occurrence): ScopeOccurrenceId[] {
   return occurrence.begun ? [occurrence.scope] : [];
+}
+
+/** Lean's `OpenItem.elementReach`: a non-passive open item is a position of its element in its scope occurrence. */
+export function openItemReach(item: OpenItem | undefined): ReachEntry[] {
+  return item === undefined || item.passive ? [] : [[item.scope, reachKey(ReachKeyTag.Element, item.element)]];
+}
+
+/** Lean's `ScopeOccurrence.elementReach`: a child scope occurrence with an element is a position of that element in its parent. */
+export function scopeReach(entry: ScopeOccurrence | null | undefined): ReachEntry[] {
+  const parent = scopeOccurrenceParent(entry);
+  return entry === null || entry === undefined || parent === null || entry.element === null ? [] : [[parent, reachKey(ReachKeyTag.Element, entry.element)]];
 }

@@ -43,6 +43,7 @@ def closeOwnItems (state : State) (id : OccurrenceId) : State :=
       attached := own.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached
       elements := own.foldl (fun index item => itemsDrop index item.id item.byElement) state.elements
       busyCount := busyUnmark state.busyCount (own.flatMap OpenItem.busy)
+      reachIn := reachUnmark state.reachIn (own.flatMap OpenItem.elementReach)
       idled := idleReport state.idled state.issuing (own.flatMap OpenItem.busy) }
 
 /-- Remove the items attached to the occurrence `host`, with the reservations they hold: the items are read off the
@@ -60,7 +61,19 @@ def disarm (state : State) (host : OccurrenceId) : State :=
       occurrenceMap := dropped.foldl (·.erase ·) state.occurrenceMap
       itemOrdinals := dropped.foldl (·.erase ·) state.itemOrdinals
       busyCount := busyUnmark state.busyCount (attached.flatMap OpenItem.busy)
+      reachIn := reachUnmark state.reachIn (attached.flatMap OpenItem.elementReach)
       idled := idleReport state.idled state.issuing (attached.flatMap OpenItem.busy) }
+
+/-- The positions `clearInside` removes inside `scope`, whose subtree is `inside`: the queued tokens under `taken` and
+the running batch's inside, the open items `items` it closes, the nested scope occurrences, and the arrivals parked and
+the occurrences held inside; the compensation runs' resumes go with the runs (`Compensations.dropScopes`). -/
+@[expose] def clearedReach (state : State) (scope : ScopeOccurrenceId) (inside : List ScopeOccurrenceId) (items : List OpenItem)
+    (taken : List UnitKey) : List (ScopeOccurrenceId × ReachKey) :=
+  taken.flatMap (fun unit => (state.queuedTokens[unit]?).toList.flatMap Token.flowReach) ++
+    (state.batchTokens.filter (inside.contains ·.busyScope)).flatMap Token.flowReach ++ items.flatMap OpenItem.elementReach ++
+    ((state.scopesBelow scope).filter ((inside.filter (· != scope)).contains ·.id)).flatMap ScopeOccurrence.elementReach ++
+    (state.slots.parked.filter (inside.contains ·.occurrence.scope)).flatMap Parked.reach ++
+    (state.slots.held.filter (inside.contains ·.scope)).flatMap Held.reach
 
 /-- Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the
 ordinal counters of the removed scope occurrences and occurrences, keeping `scope` itself and the occurrences `keep`
@@ -100,6 +113,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       variables := nested.foldl (·.erase ·) journalled.variables
       slots := journalled.slots.clear inside nested
       busyCount := busyUnmark journalled.busyCount gone
+      reachIn := reachUnmark journalled.reachIn (state.clearedReach scope inside items taken.2.1)
       idled := idleReport journalled.idled journalled.issuing gone }
 
 /-- Leave `scope`: clear it and remove the occurrence, its variables and the compensation records it retains, so the
@@ -113,6 +127,7 @@ def leaveScope (state : State) (le : Issue → Issue → Bool) (scope : ScopeOcc
       scopeMap := cleared.scopeMap.erase scope
       owners := ownersDrop cleared.owners scope ((cleared.scopeMap[scope]?).bind (·.occurrence))
       busyCount := busyUnmark cleared.busyCount ((cleared.scopeMap[scope]?).toList.filterMap (·.parent))
+      reachIn := reachUnmark cleared.reachIn ((cleared.scopeMap[scope]?).toList.flatMap ScopeOccurrence.elementReach)
       idled := idleReport cleared.idled cleared.issuing ((cleared.scopeMap[scope]?).toList.filterMap (·.parent))
       scopeOrdinals := eraseCounters cleared.scopeOrdinals scope
       occurrenceOrdinals := eraseCounters cleared.occurrenceOrdinals scope
@@ -147,6 +162,7 @@ def withdrawInside (state : State) (scope : ScopeOccurrenceId) : State :=
       attached := items.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached
       elements := items.foldl (fun index item => itemsDrop index item.id item.byElement) state.elements
       busyCount := busyUnmark state.busyCount (items.flatMap OpenItem.busy)
+      reachIn := reachUnmark state.reachIn (items.flatMap OpenItem.elementReach)
       idled := idleReport state.idled state.issuing (items.flatMap OpenItem.busy) }
 
 /-- Close the open items `cancelOccurrence` removes with the occurrence `id`: its own, those attached to it with

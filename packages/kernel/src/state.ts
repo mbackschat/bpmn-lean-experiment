@@ -33,7 +33,7 @@ export {
 import {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropScopes, compensationsGet, compensationsHeld,
   compensationsHolder, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
-  featureSlotsClear, holdersOf, featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, IterationTag,
+  featureSlotsClear, holdersOf, resumesOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
@@ -50,7 +50,7 @@ export {
 export {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropScopes, compensationsGet, compensationsHeld,
   compensationsHolder, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
-  featureSlotsClear, holdersOf, featureSlotsKeptAlive, featureSlotsSuspended, type InstanceData, type Iteration, IterationTag,
+  featureSlotsClear, holdersOf, resumesOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
   type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
@@ -74,9 +74,12 @@ export {
 };
 import {
   type AttachedIndex, busyMark, busyUnmark, type ElementIndex, idleReport, itemIndexesMoved, occurrenceBusy, openItemBusy, ownedIn, type OwnerIndex,
-  ownersDrop, ownersPut, type TokenIndex, tokensAdd, tokensReplaced, tokensTake,
+  openItemReach, ownersDrop, ownersPut, scopeReach, type TokenIndex, tokensAdd, tokensReplaced, tokensTake,
 } from "./state/busy.js";
-export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, type TokenIndex, tokensReplaced, tokensTake };
+export { busyMark, busyUnmark, idleReport, occurrenceBusy, openItemBusy, openItemReach, scopeReach, type TokenIndex, tokensReplaced, tokensTake };
+import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./state/reach.js";
+export { reachKey, reachKeyParts, reachKeys, ReachKeyTag, type ReachEntry, type ReachIndex, type ReachKey, reachMark, reachUnmark } from "./state/reach.js";
+export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.js";
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
@@ -173,6 +176,9 @@ export function tokenArrivalFlow(token: Token): FlowId | null {
   }
   return assertNever(token);
 }
+
+/** Lean's `Token.flowReach`: a flow token is a position of its flow in its scope occurrence; a deferred begin is none. */
+export function tokenReach(token: Token): ReachEntry[] { return token.tag === TokenTag.Flow ? [[token.scope, reachKey(ReachKeyTag.Flow, token.flow)]] : []; }
 
 /** A `BeginRequest` with Lean's field defaults. */
 export function beginRequest(fields: Pick<BeginRequest, "element" | "scope"> & Partial<BeginRequest>): BeginRequest {
@@ -377,6 +383,8 @@ export interface State {
   readonly attached: AttachedIndex;
   /** Lean's element index `State.elements` (DC21), written by the State layer, rebuilt by `renameState` and on decode. */
   readonly elements: ElementIndex;
+  /** Lean's reach index `State.reachIn` (DC21), written by the State layer and the step, recounted by `renameState` and on decode. */
+  readonly reachIn: ReachIndex;
 }
 
 /**
@@ -443,7 +451,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       parked: null,
       held: null,
       multiInstances: null,
-      compensation: { retained: [], runs: null, holders: null },
+      compensation: { retained: [], runs: null, holders: null, resumes: null },
       instances: [{ root, businessKey, definition: null }],
     },
     failure: null,
@@ -452,13 +460,14 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null,
     draft: emptyDraft,
     busyCount: null,
-    idled: null, tokensIn: null, owners: null, attached: null, elements: null,
+    idled: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null,
   };
 }
 
 export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurrenceId): State {
   const tokens = flows.map((flow): Token => ({ tag: TokenTag.Flow, flow, scope }));
-  return { ...state, batchTokens: [...state.batchTokens, ...tokens], busyCount: busyMark(state.busyCount, tokens.map((token) => token.scope)) };
+  return { ...state, batchTokens: [...state.batchTokens, ...tokens], busyCount: busyMark(state.busyCount, tokens.map((token) => token.scope)),
+    reachIn: reachMark(state.reachIn, tokens.flatMap(tokenReach)) };
 }
 
 /**
@@ -513,18 +522,19 @@ export function allTokens(state: State): readonly Token[] {
 
 /** Lean's `State.queueBatch`: the running micro-step's batches under its unit key `unit` (DC4), each signal and token keyed
  * by its batch index unless `grouped` gives the signal a root of its own (`finishKey`, DC30), the intents as one entry; a
- * token queued over another under its key unmarks the one it replaces from `busyCount` and `tokensIn`. */
+ * token queued over another under its key unmarks the one it replaces from `busyCount`, `tokensIn` and `reachIn`. */
 export function queueBatch(state: State, unit: UnitKey, grouped: (index: number) => UnitKey | null = () => null): State {
-  let { queuedTokens, busyCount, idled, tokensIn } = state; // each token goes in the one descent that finds the token it replaces
+  let { queuedTokens, busyCount, idled, tokensIn, reachIn } = state; // each token goes in the one descent that finds the token it replaces
   state.batchTokens.forEach((token, index) => {
     const key = tokenUnit(unit, index);
     const [queued, replaced] = orderedPut(queuedTokens, key, token, compareUnitKey);
     queuedTokens = queued;
     tokensIn = tokensAdd(tokensReplaced(tokensIn, replaced?.scope, key), token.scope, key);
-    if (replaced !== undefined) [busyCount, idled] = [busyUnmark(busyCount, [replaced.scope]), idleReport(idled, issuerUnit(state), [replaced.scope])];
+    if (replaced === undefined) return;
+    [busyCount, idled, reachIn] = [busyUnmark(busyCount, [replaced.scope]), idleReport(idled, issuerUnit(state), [replaced.scope]), reachUnmark(reachIn, tokenReach(replaced))];
   });
   return {
-    ...state, queuedTokens, busyCount, idled, tokensIn,
+    ...state, queuedTokens, busyCount, idled, tokensIn, reachIn,
     queuedSignals: state.batchSignals.reduce(
       (queued, next, index) => orderedInsert(queued, grouped(index) ?? signalUnit(unit, index), next, compareUnitKey), state.queuedSignals),
     outboxes: state.batchIntents.length === 0 ? state.outboxes : orderedInsert(state.outboxes, unit, state.batchIntents, compareUnitKey),
@@ -579,23 +589,8 @@ export function instanceRoot(state: State, scope: ScopeOccurrenceId): ScopeOccur
 }
 
 /**
- * Lean's `busyScopes`, one entry per thing that keeps a scope occurrence busy: a queued token, an open item that keeps it
- * alive, a begun occurrence, a child scope occurrence or a feature slot entry, which `busyCount` counts. The queued
- * signals that keep a scope occurrence busy are `idleIndexed`'s in `step.ts`, which alone builds a signal's work (DC5).
- */
-export function busyEntries(state: State): ScopeOccurrenceId[] {
-  return [
-    ...allTokens(state).map((token) => token.scope),
-    ...itemList(state.openItems).flatMap(openItemBusy),
-    ...occurrenceList(state.occurrences).flatMap(occurrenceBusy),
-    ...scopeList(state.scopes).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
-    ...featureSlotsKeptAlive(state.slots),
-  ];
-}
-
-/**
  * Whether nothing remains in `scope`, read from the busy index as the content it summarizes (DC29): Lean's `idle`, equal
- * to the absence of `scope` from `busyEntries` wherever the index counts them (`Laws.State.idle_busyScopes`).
+ * to the absence of `scope` from `busyEntries` (`state/rename.ts`) wherever the index counts them (`Laws.State.idle_busyScopes`).
  */
 export function idle(state: State, scope: ScopeOccurrenceId): boolean {
   return (orderedGet(state.busyCount, scope, compareScopeOccurrenceId) ?? 0) === 0;
@@ -805,13 +800,15 @@ export function enterScope(
   const id = childScope(parent, element, ordinal);
   const [positioned, position] = issuePosition(issued);
   const unmarked = [scopeOccurrenceParent(scopeOf(state, id))].flatMap((parent) => parent ?? []);
+  const entry: ScopeOccurrence = { id, element, position, occurrence, calledInstance: null };
   return [
     {
       ...positioned,
-      scopes: insertScope(state.scopes, { id, element, position, occurrence, calledInstance: null }),
+      scopes: insertScope(state.scopes, entry),
       owners: ownersPut(ownersDrop(state.owners, id, orderedGet(state.scopes, id, compareScopeOccurrenceId)?.occurrence ?? null), id, occurrence),
       variables: orderedInsert(state.variables, id, variablesOfBindings(locals), compareScopeOccurrenceId),
       busyCount: busyUnmark(busyMark(state.busyCount, [parent]), unmarked),
+      reachIn: reachUnmark(reachMark(state.reachIn, scopeReach(entry)), scopeReach(scopeOf(state, id))),
       idled: idleReport(state.idled, issuerUnit(state), [id, ...unmarked]),
     },
     id,

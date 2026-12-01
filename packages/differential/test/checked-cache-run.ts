@@ -6,7 +6,8 @@
  * - `checked-cache-run.ts shard <cases.json> <out.json> <index> <count>` does the same for the `index`th of `count`
  *   contiguous shards of the cases, so the corpus test holds one shard's run in a process at a time;
  * - `checked-cache-run.ts compensation-witness` removes the one compensation run of a hand-built state that holds a
- *   running context and prints the violations the whole check finds, as the corpus never removes a run that holds one.
+ *   running context and a resume and prints the violations the whole check finds, as the corpus never removes a run
+ *   that holds a context.
  */
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -87,7 +88,7 @@ function compensationWitness(): { afterPut: number; afterRemove: unknown } {
   };
   const run: CompensationRun = {
     trigger: { processInstanceId: "i", element: "Throw", activation: 1 }, scope, pending: [], running: [["1:a#0/" as ScopeOccurrenceId, handler]],
-    leave: null, resume: null, joins: [], readied: [],
+    leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Boundary", scope, leave: kernel.leaveOutgoing }, joins: [], readied: [],
   };
   const put = kernel.compensationsPutRun(fresh.slots.compensation, run);
   const removed = kernel.compensationsRemoveRun(put, { scope: run.scope, trigger: run.trigger });

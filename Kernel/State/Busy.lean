@@ -152,4 +152,14 @@ def OpenItem.busy (item : OpenItem) : List ScopeOccurrenceId := if item.passive 
 /-- The scope occurrence an occurrence keeps busy once begun (`State.busyScopes`). -/
 def Occurrence.busy (occurrence : Occurrence) : List ScopeOccurrenceId := if occurrence.begun then [occurrence.scope] else []
 
+/-- A non-passive open item is a position of its element in its scope occurrence (`State.reachIn`). -/
+def OpenItem.elementReach (item : OpenItem) : List (ScopeOccurrenceId × ReachKey) :=
+  if item.passive then [] else [(item.scope, .element item.element)]
+
+/-- A child scope occurrence with an element is a position of that element in its parent (`State.reachIn`). -/
+def ScopeOccurrence.elementReach (scope : ScopeOccurrence) : List (ScopeOccurrenceId × ReachKey) :=
+  match scope.parent, scope.element with
+  | some parent, some element => [(parent, .element element)]
+  | _, _ => []
+
 end Kernel

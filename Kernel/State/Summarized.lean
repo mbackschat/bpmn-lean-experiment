@@ -27,7 +27,8 @@ def takeToken (state : State) (unit : UnitKey) : State :=
       queuedTokens := state.queuedTokens.erase unit
       busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope))
       idled := idleReport state.idled unit ((state.queuedTokens[unit]?).toList.map (·.busyScope))
-      tokensIn := tokensReplaced state.tokensIn ((state.queuedTokens[unit]?).map (·.busyScope)) unit }
+      tokensIn := tokensReplaced state.tokensIn ((state.queuedTokens[unit]?).map (·.busyScope)) unit
+      reachIn := reachUnmark state.reachIn ((state.queuedTokens[unit]?).toList.flatMap Token.flowReach) }
 
 /-- The tokens that keep `scope` busy, read off the token index (`State.tokensIn`) and the running batch: as a set, those
 of `State.allTokens` that keep it busy (`Laws.State.tokensOf_mem`), with no pass over the queue. -/
@@ -51,7 +52,9 @@ def park (state : State) (waiting : Parked) : State :=
       busyCount := busyUnmark (busyMark state.busyCount [waiting.occurrence.scope])
         ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
       idled := idleReport state.idled state.issuing
-        ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope) }
+        ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
+      reachIn := reachUnmark (reachMark state.reachIn waiting.reach)
+        ((state.slots.parkedMap[waiting.occurrence]?).toList.flatMap fun flow => Parked.reach { occurrence := waiting.occurrence, flow }) }
 
 /-- Take the arrivals `consumed` off their joins. -/
 def unpark (state : State) (consumed : List Parked) : State :=
@@ -59,14 +62,17 @@ def unpark (state : State) (consumed : List Parked) : State :=
       slots := { state.slots with
         parkedMap := state.slots.parkedMap.filter fun occurrence flow => !consumed.contains { occurrence, flow } }
       busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
-      idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope)) }
+      idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
+      reachIn := reachUnmark state.reachIn ((state.slots.parked.filter (consumed.contains ·)).flatMap Parked.reach) }
 
 /-- Hold `occurrence` in its scope occurrence, under its key, until its InputSet is available (`FeatureSlots.held`). -/
 def putHeld (state : State) (occurrence : Occurrence) : State :=
   { state with
       slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
       busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList
-      idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList }
+      idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList
+      reachIn := reachUnmark (reachMark state.reachIn (Held.reach { occurrence := occurrence.id, scope := occurrence.scope }))
+        ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }) }
 
 /-- The retained compensation records replaced by `retained`, the runs kept. -/
 def retain (state : State) (retained : List Compensable) : State :=

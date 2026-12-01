@@ -4,19 +4,18 @@
  */
 import { assertNever, compareStrings, type DefinitionRef, type ElementId, type FlowId, type Value } from "../il/types.js";
 import { type OccurrenceRef } from "./input.js";
-import {
-  type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
-  orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
-} from "./map.js";
 import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
+import { eraseRange } from "./range.js";
 import {
   ActivationRole, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText, type OccurrenceId,
   occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
   compareScopeOccurrenceId,
-} from "./key.js";
-import { eraseRange } from "./range.js";
+  type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
+  orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
+  reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark,
+} from "./reach.js";
 /** Re-exported for `items.ts`, `raise.ts` and `journal.ts`, as Lean's `Kernel.State.Items`, `Kernel.State.Raise` and
  * `Kernel.State.Journal` see `Kernel.State.Key` only through this module. */
 export {
@@ -264,6 +263,11 @@ export function holdersOf(runs: RunMap): Holders {
   return runList(runs).reduce<Holders>((holders, run) => holdersMark(holders, runKeyOf(run), runContexts(run)), null);
 }
 
+/** Lean's `resumesOf`: the resume index of `runs`, counted afresh. */
+export function resumesOf(runs: RunMap): ReachIndex {
+  return runList(runs).reduce<ReachIndex>((index, run) => reachMark(index, runReach(run)), null);
+}
+
 /**
  * `feature/compensation.ts`'s data: the retained records and the triggers in progress, `runs` Lean's `runMap`;
  * `holders` is the running-context index of `runs`.
@@ -272,6 +276,8 @@ export interface Compensations {
   readonly retained: readonly Compensable[];
   readonly runs: RunMap;
   readonly holders: Holders;
+  /** Lean's resume index `Compensations.resumes` (DC21): the positions the runs' resumes hold, rebuilt on decode. */
+  readonly resumes: ReachIndex;
 }
 
 /** Lean's `runMap.get?`: the run of key `key`, found by its key. */
@@ -279,7 +285,7 @@ export function compensationsGet(compensation: Compensations, key: RunKey): Comp
   return orderedGet(compensation.runs, key, compareRunKey) ?? null;
 }
 
-/** Lean's `Compensations.putRun`: `run` in place of the run under its key, the index moved with it. */
+/** Lean's `Compensations.putRun`: `run` in place of the run under its key, the indexes moved with it. */
 export function compensationsPutRun(compensation: Compensations, run: CompensationRun): Compensations {
   const key = runKeyOf(run);
   const replaced = orderedGet(compensation.runs, key, compareRunKey) ?? null;
@@ -287,10 +293,11 @@ export function compensationsPutRun(compensation: Compensations, run: Compensati
     ...compensation,
     runs: putRun(compensation.runs, run),
     holders: holdersMark(holdersUnmark(compensation.holders, key, replaced === null ? [] : runContexts(replaced)), key, runContexts(run)),
+    resumes: reachUnmark(reachMark(compensation.resumes, runReach(run)), runReach(replaced ?? undefined)),
   };
 }
 
-/** Lean's `Compensations.removeRun`: the run of key `key` gone, with the contexts it held. */
+/** Lean's `Compensations.removeRun`: the run of key `key` gone, with the contexts and the resume it held. */
 export function compensationsRemoveRun(compensation: Compensations, key: RunKey): Compensations {
   const erased = orderedGet(compensation.runs, key, compareRunKey);
   if (erased === undefined) return compensation;
@@ -298,6 +305,7 @@ export function compensationsRemoveRun(compensation: Compensations, key: RunKey)
     ...compensation,
     runs: orderedErase(compensation.runs, key, compareRunKey),
     holders: holdersUnmark(compensation.holders, key, runContexts(erased)),
+    resumes: reachUnmark(compensation.resumes, runReach(erased)),
   };
 }
 
@@ -310,10 +318,10 @@ export function compensationsUnholdContext(compensation: Compensations, key: Run
   };
 }
 
-/** Lean's `Compensations.dropScopes`: the runs whose scope occurrence lies in `inside` gone, the index built afresh. */
+/** Lean's `Compensations.dropScopes`: the runs whose scope occurrence lies in `inside` gone, the indexes built afresh. */
 export function compensationsDropScopes(compensation: Compensations, inside: readonly ScopeOccurrenceId[]): Compensations {
   const runs = orderedFilter(compensation.runs, (run) => !inside.includes(run.scope));
-  return { ...compensation, runs, holders: holdersOf(runs) };
+  return { ...compensation, runs, holders: holdersOf(runs), resumes: resumesOf(runs) };
 }
 
 /**
@@ -485,29 +493,54 @@ export function featureSlotsClear(
 export interface Suspended { readonly element: ElementId; readonly scope: ScopeOccurrenceId; readonly leave: Leave; }
 
 /**
- * The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`positions` in
- * `feature/flow.ts`, CIB-INT-0016): each held occurrence and each compensation run's resume; a group's nested run resumes
- * the run holding it, whose own resume counts. The third place that enumerates the slots.
+ * Lean's `Resume.suspended?`: the occurrence a compensation run's resume holds suspended, a waiting Compensation throw's
+ * or a caught Cancel's boundary, which continues once the run's handlers have completed; `null` for a group's nested run,
+ * which resumes the run holding it, whose own resume counts.
  */
-export function featureSlotsSuspended(slots: FeatureSlots): readonly Suspended[] {
-  const resumed = runList(slots.compensation.runs).flatMap((run): Suspended[] => {
-    const resume = run.resume;
-    if (resume === null) return [];
-    switch (resume.tag) {
-      case ResumeTag.Complete: {
-        const { element, scope } = occurrenceIdParts(resume.occurrence);
-        return [{ element, scope, leave: resume.leave }];
-      }
-      case ResumeTag.Occur:
-        return [{ element: resume.element, scope: resume.scope, leave: resume.leave }];
-      case ResumeTag.Group:
-        return [];
+export function resumeSuspended(resume: Resume): Suspended | null {
+  switch (resume.tag) {
+    case ResumeTag.Complete: {
+      const { element, scope } = occurrenceIdParts(resume.occurrence);
+      return { element, scope, leave: resume.leave };
     }
-    return assertNever(resume);
-  });
-  const held = heldList(slots.held).map((entry): Suspended =>
-    ({ element: occurrenceIdParts(entry.occurrence).element, scope: entry.scope, leave: leaveOutgoing }));
-  return [...held, ...resumed];
+    case ResumeTag.Occur:
+      return { element: resume.element, scope: resume.scope, leave: resume.leave };
+    case ResumeTag.Group:
+      return null;
+  }
+  return assertNever(resume);
+}
+
+/**
+ * Lean's `Suspended.reach`: a suspended occurrence is a position of the element it leaves from by its outgoing flows,
+ * or of each flow it leaves on, in its scope occurrence; one that leaves raising continues on none.
+ */
+export function suspendedReach(waiting: Suspended): ReachEntry[] {
+  switch (waiting.leave.tag) {
+    case LeaveTag.Outgoing:
+      return [[waiting.scope, reachKey(ReachKeyTag.Element, waiting.element)]];
+    case LeaveTag.Flows:
+      return waiting.leave.selected.map((flow): ReachEntry => [waiting.scope, reachKey(ReachKeyTag.Flow, flow)]);
+    case LeaveTag.Raised:
+      return [];
+  }
+  return assertNever(waiting.leave);
+}
+
+/** Lean's `RunRecord.reach`: a compensation run is the positions of the occurrence its resume holds suspended. */
+export function runReach(run: CompensationRun | undefined): ReachEntry[] {
+  const suspended = run === undefined || run.resume === null ? null : resumeSuspended(run.resume);
+  return suspended === null ? [] : suspendedReach(suspended);
+}
+
+/** Lean's `Parked.reach`: a parked arrival is a position of its flow, parked, in its scope occurrence. */
+export function parkedReach(waiting: Parked | undefined): ReachEntry[] {
+  return waiting === undefined ? [] : [[waiting.scope, reachKey(ReachKeyTag.Parked, waiting.flow)]];
+}
+
+/** Lean's `Held.reach`: a held occurrence is a position of its element in its scope occurrence. */
+export function heldReach(held: Held | undefined): ReachEntry[] {
+  return held === undefined ? [] : [[held.scope, reachKey(ReachKeyTag.Element, occurrenceIdParts(held.occurrence).element)]];
 }
 
 /** Lean's `HeldMap.insert` under the held occurrence's own key: it replaces the one there. */

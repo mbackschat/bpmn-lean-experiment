@@ -43,8 +43,8 @@ the draft emptied, so no unit key outlives its closure (DC4), the counters of th
 abbrev ordered (log : RunLog) (state : State) : State :=
   { state with journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
                transitions := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}, idled := ∅
-               activations := state.activations.filter (countLive state)
-               busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)) }
+               activations := state.activations.filter (countLive state), busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
+               reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach) }
 
 /-- The identity bound passes a commit on as it is, or refuses it (`Step.boundIdentities`). -/
 theorem bounded_ok {bound : Nat} {committed : Outcome} {after : State}

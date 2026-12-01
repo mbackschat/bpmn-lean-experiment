@@ -303,6 +303,34 @@ theorem pair_of_getElem? {α : Type} : ∀ {l : List α} {a b : Nat} {x y : α},
   | _ :: _, _ + 1, 0, _, _, lower, _, _ => by omega
   | _ :: _, 0, 0, _, _, lower, _, _ => by omega
 
+/-- A pair of a list with one entry appended lies in the list, unless its second entry is the appended one. -/
+theorem pair_of_append {α : Type} {a b c : α} {l : List α} (pair : [a, b].Sublist (l ++ [c])) (other : b ≠ c) :
+    [a, b].Sublist l := by
+  obtain ⟨first, second, split, rest⟩ := List.sublist_append_iff.mp pair
+  obtain ⟨inFirst, inSecond⟩ := rest
+  match second, inSecond with
+  | [], _ => rw [List.append_nil] at split; exact split ▸ inFirst
+  | [_], sub =>
+    obtain rfl := List.mem_singleton.mp (List.singleton_sublist.mp sub)
+    have := congrArg List.reverse split
+    simp at this
+    exact absurd this.1 other
+  | _ :: _ :: _, sub => have := sub.length_le; simp at this
+
+/-- A pair of a list with entries appended lies in the list when neither of its entries is appended. -/
+theorem pair_of_append_absent {α : Type} {a b : α} {l m : List α} (pair : [a, b].Sublist (l ++ m))
+    (first : a ∉ m) (second : b ∉ m) : [a, b].Sublist l := by
+  obtain ⟨front, back, split, rest⟩ := List.sublist_append_iff.mp pair
+  obtain ⟨inFront, inBack⟩ := rest
+  match back, inBack with
+  | [], _ => rw [List.append_nil] at split; exact split ▸ inFront
+  | x :: _, sub =>
+    have inPair : x ∈ [a, b] := split ▸ List.mem_append_right _ (List.mem_cons_self ..)
+    have inM : x ∈ m := sub.subset (List.mem_cons_self ..)
+    rcases List.mem_cons.mp inPair with rfl | later
+    · exact absurd inM first
+    · exact absurd ((List.mem_singleton.mp later) ▸ inM) second
+
 /-- Taking an entry off a map keeps fewer values. -/
 theorem values_erase_fewer {m : TreeMap UnitKey β compare} {unit : UnitKey} :
     Fewer ((m.erase unit).toList.map (·.2)) (m.toList.map (·.2)) := by

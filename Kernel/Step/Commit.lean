@@ -307,6 +307,7 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
         journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
         transitions := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}, idled := ∅
         busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
+        reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
         activations := state.activations.filter (countLive state) }
 
 end Kernel.Step

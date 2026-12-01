@@ -9,10 +9,11 @@ import {
   type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
-  busyEntries, busyMark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, parkedMapOf, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
+  busyMark, reachMark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, parkedMapOf, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
   type RunMap, runList, orderedMapValues,
   scopeList,
-  insertItem, itemList, type OpenItems,
+  insertItem, itemList, type OpenItems, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
+  parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach,
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
 import { itemByElement, itemsOf, ownersOf } from "./busy.js";
@@ -104,7 +105,7 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
       active: orderedEntries(run.active).reduce<ActiveIndex>((renamed, [key, items]) => activeMerge(renamed, scope(key), items), null),
     }), null),
     // Every key and context may be renamed: the index is built afresh, as the renaming walks every run anyway.
-    compensation: { retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs) },
+    compensation: { retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs), resumes: resumesOf(runs) },
     instances: slots.instances.map((data) => ({ ...data, root: scope(data.root) })),
   };
 }
@@ -131,17 +132,45 @@ function renameTransition(rename: Rename, transition: Transition): Transition {
 }
 
 /**
- * The busy index of `state` counted afresh from `busyEntries`, Lean's `busyMark ∅ busyScopes`: what `renameState` writes,
- * and what the host restores a decoded state's index to, since the wire carries no derived index.
+ * Lean's `busyScopes`, one entry per thing that keeps a scope occurrence busy: a queued token, an open item that keeps it
+ * alive, a begun occurrence, a child scope occurrence or a feature slot entry, which `busyCount` counts. The queued
+ * signals that keep a scope occurrence busy are `idleIndexed`'s in `step.ts`, which alone builds a signal's work (DC5).
  */
-export function recountBusy(state: State): State {
-  return { ...state, busyCount: busyMark(null, busyEntries(state)) };
+export function busyEntries(state: State): ScopeOccurrenceId[] {
+  return [
+    ...allTokens(state).map((token) => token.scope),
+    ...itemList(state.openItems).flatMap(openItemBusy),
+    ...occurrenceList(state.occurrences).flatMap(occurrenceBusy),
+    ...scopeList(state.scopes).flatMap((candidate) => scopeOccurrenceParent(candidate) ?? []),
+    ...featureSlotsKeptAlive(state.slots),
+  ];
 }
 
 /**
- * Every derived index of `state` rebuilt from the content it summarizes, as `renameState` rebuilds them: the busy index
- * recounted (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`) and the
- * running-context index built afresh (`holdersOf`). What the host restores a decoded state to, since the wire carries no
+ * Lean's `reachEntries`, one entry per position `reachIn` counts: flow tokens, non-passive open items, child scope
+ * occurrences with an element, parked arrivals and held occurrences; the compensation runs' resumes are
+ * `Compensations.resumes`'.
+ */
+export function reachEntries(state: State): ReachEntry[] {
+  return [
+    ...allTokens(state).flatMap(tokenReach), ...itemList(state.openItems).flatMap(openItemReach), ...scopeList(state.scopes).flatMap(scopeReach),
+    ...parkedList(state.slots.parked).flatMap(parkedReach), ...heldList(state.slots.held).flatMap(heldReach),
+  ];
+}
+
+/**
+ * The busy and reach indexes of `state` counted afresh from `busyEntries` and `reachEntries`, Lean's `busyMark ∅ busyScopes`
+ * and `reachMark ∅ reachEntries`: what `renameState` writes, and what the host restores a decoded state's indexes to, since
+ * the wire carries no derived index.
+ */
+export function recountBusy(state: State): State {
+  return { ...state, busyCount: busyMark(null, busyEntries(state)), reachIn: reachMark(null, reachEntries(state)) };
+}
+
+/**
+ * Every derived index of `state` rebuilt from the content it summarizes, as `renameState` rebuilds them: the busy and reach
+ * indexes recounted (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`) and the
+ * running-context and resume indexes built afresh (`holdersOf`, `resumesOf`). What the host restores a decoded state to, since the wire carries no
  * derived index.
  */
 export function restoreIndexes(state: State): State {
@@ -149,7 +178,7 @@ export function restoreIndexes(state: State): State {
   return recountBusy({
     ...state, owners: ownersOf(state.scopes), attached: itemsOf((item) => item.attachedTo, state.openItems, compareOccurrenceId),
     elements: itemsOf(itemByElement, state.openItems, compareStrings),
-    slots: { ...state.slots, compensation: { ...compensation, holders: holdersOf(compensation.runs) } },
+    slots: { ...state.slots, compensation: { ...compensation, holders: holdersOf(compensation.runs), resumes: resumesOf(compensation.runs) } },
   });
 }
 

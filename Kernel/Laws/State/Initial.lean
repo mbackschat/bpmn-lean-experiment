@@ -2,7 +2,7 @@ module
 
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Committed
-public import Kernel.Laws.State.Busy
+public import Kernel.Laws.State.ReachKept
 
 /-! # Laws of the kernel state: the fresh instance
 
@@ -75,6 +75,8 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   raises := by simp [RaisesSound, initial_eq]
   busy := initial_busy instanceId variables businessKey
   holders := fun _ _ => by simp [initial_eq]
+  resumes := by rw [initial_eq]; exact resumesOf_counts ∅
+  reach := initial_reach instanceId variables businessKey
   tokensIn := fun _ _ => by simp [initial_eq]
   owners := by
     rw [OwnersIndexed, initial_eq]

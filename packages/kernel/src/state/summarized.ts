@@ -43,6 +43,11 @@ import {
   type Token,
   tokensReplaced,
   orderedMapValues,
+  reachMark,
+  reachUnmark,
+  tokenReach,
+  parkedReach,
+  heldReach,
 } from "../state.js";
 
 /** Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. */
@@ -51,7 +56,7 @@ export function takeToken(state: State, unit: UnitKey): State {
   // reported under `unit`, which the micro-step that moves the token then issues under (Lean's `State.takeToken`)
   return taken === undefined ? { ...state, queuedTokens } : {
     ...state, queuedTokens, busyCount: busyUnmark(state.busyCount, [taken.scope]), idled: idleReport(state.idled, unit, [taken.scope]),
-    tokensIn: tokensReplaced(state.tokensIn, taken.scope, unit),
+    tokensIn: tokensReplaced(state.tokensIn, taken.scope, unit), reachIn: reachUnmark(state.reachIn, tokenReach(taken)),
   };
 }
 
@@ -83,6 +88,7 @@ export function park(state: State, waiting: Parked): State {
   return {
     ...state, slots: { ...state.slots, parked }, busyCount: busyUnmark(busyMark(state.busyCount, [waiting.scope]), unmarked),
     idled: idleReport(state.idled, issuerUnit(state), unmarked),
+    reachIn: reachUnmark(reachMark(state.reachIn, parkedReach(waiting)), parkedReach(replaced)),
   };
 }
 
@@ -90,9 +96,11 @@ export function park(state: State, waiting: Parked): State {
 export function unpark(state: State, consumed: readonly Parked[]): State {
   const taken = (waiting: Parked): boolean => consumed.some((entry) => parkedEquals(entry, waiting));
   const parked = orderedFilter(state.slots.parked, (waiting) => !taken(waiting));
-  const unmarked = parkedList(state.slots.parked).filter(taken).map((waiting) => waiting.scope);
+  const gone = parkedList(state.slots.parked).filter(taken);
+  const unmarked = gone.map((waiting) => waiting.scope);
   return {
     ...state, slots: { ...state.slots, parked }, busyCount: busyUnmark(state.busyCount, unmarked),
+    reachIn: reachUnmark(state.reachIn, gone.flatMap(parkedReach)),
     idled: idleReport(state.idled, issuerUnit(state), unmarked),
   };
 }
@@ -105,6 +113,7 @@ export function putHeld(state: State, occurrence: Occurrence): State {
     ...state,
     slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope }) },
     busyCount: busyUnmark(busyMark(state.busyCount, [occurrence.scope]), replaced),
+    reachIn: reachUnmark(reachMark(state.reachIn, heldReach({ occurrence: occurrence.id, scope: occurrence.scope })), heldReach(held)),
     idled: idleReport(state.idled, issuerUnit(state), replaced),
   };
 }

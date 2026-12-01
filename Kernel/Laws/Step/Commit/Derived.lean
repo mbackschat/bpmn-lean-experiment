@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Step.Commit
+public import Kernel.Laws.State.Reach
 
 /-! # Laws of the step function: what the commit's equations imply
 
@@ -511,7 +512,7 @@ theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compac
 theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) :
     t.slots = { renameSlots (commitRenaming schedule start log s) s.slots with
       compensation := { (renameSlots (commitRenaming schedule start log s) s.slots).compensation with
-        holders := t.slots.compensation.holders } } := by
+        holders := t.slots.compensation.holders, resumes := t.slots.compensation.resumes } } := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
   · rw [renameSlots_id (commitRenaming_empty empty)]
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
@@ -527,7 +528,17 @@ theorem compact_holders {start : State} {log : RunLog} {s t : State} (ran : comp
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
   rw [frame, renameState_eq, renameSlots_eq]
-  exact holdersOf_indexed _ _
+  exact holdersOf_indexed _ _ _
+
+/-- A commit keeps the resume index counted, as it keeps the running-context index (`compact_holders`). -/
+theorem compact_resumes {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+    (counted : ResumesCounted s.slots.compensation) : ResumesCounted t.slots.compensation := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact counted
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq, renameSlots_eq]
+  exact resumesOf_counts _
 
 /-- A renamed continuation into a body is the renaming of a continuation into a body. -/
 theorem _root_.Kernel.Continuation.rekey_eq_multiInstance {continuation : Continuation}

@@ -21,7 +21,8 @@ theorem takeToken_eq (state : State) (unit : UnitKey) :
       queuedTokens := state.queuedTokens.erase unit
       busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope))
       idled := idleReport state.idled unit ((state.queuedTokens[unit]?).toList.map (·.busyScope))
-      tokensIn := tokensReplaced state.tokensIn ((state.queuedTokens[unit]?).map (·.busyScope)) unit } := by
+      tokensIn := tokensReplaced state.tokensIn ((state.queuedTokens[unit]?).map (·.busyScope)) unit
+      reachIn := reachUnmark state.reachIn ((state.queuedTokens[unit]?).toList.flatMap Token.flowReach) } := by
   simp only [State.takeToken]
 
 theorem tokensOf_eq (state : State) (scope : ScopeOccurrenceId) : state.tokensOf scope =
@@ -48,7 +49,9 @@ theorem park_eq (state : State) (waiting : Parked) :
       busyCount := busyUnmark (busyMark state.busyCount [waiting.occurrence.scope])
         ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
       idled := idleReport state.idled state.issuing
-        ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope) } := by
+        ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
+      reachIn := reachUnmark (reachMark state.reachIn waiting.reach)
+        ((state.slots.parkedMap[waiting.occurrence]?).toList.flatMap fun flow => Parked.reach { occurrence := waiting.occurrence, flow }) } := by
   unfold State.park; rfl
 
 theorem unpark_eq (state : State) (consumed : List Parked) :
@@ -57,7 +60,8 @@ theorem unpark_eq (state : State) (consumed : List Parked) :
         slots := { state.slots with
           parkedMap := state.slots.parkedMap.filter fun occurrence flow => !consumed.contains { occurrence, flow } }
         busyCount := busyUnmark state.busyCount ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
-        idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope)) } := by
+        idled := idleReport state.idled state.issuing ((state.slots.parked.filter (consumed.contains ·)).map (·.occurrence.scope))
+        reachIn := reachUnmark state.reachIn ((state.slots.parked.filter (consumed.contains ·)).flatMap Parked.reach) } := by
   unfold State.unpark; rfl
 
 theorem putHeld_eq (state : State) (occurrence : Occurrence) :
@@ -65,7 +69,9 @@ theorem putHeld_eq (state : State) (occurrence : Occurrence) :
       { state with
         slots := { state.slots with heldMap := state.slots.heldMap.insert occurrence.id occurrence.scope }
         busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList
-        idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList } := by
+        idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList
+        reachIn := reachUnmark (reachMark state.reachIn (Held.reach { occurrence := occurrence.id, scope := occurrence.scope }))
+          ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }) } := by
   unfold State.putHeld; rfl
 
 theorem retain_eq (state : State) (retained : List Compensable) :

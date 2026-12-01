@@ -2,7 +2,7 @@ module
 
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Witnesses
-public import Kernel.Laws.State.Busy
+public import Kernel.Laws.State.ReachKept
 
 /-! # Laws of the kernel state: the sample's witnesses that read `State.root` or the program
 
@@ -111,6 +111,25 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
   holders := fun _ _ => by simp [sample]
+  resumes := resumesOf_counts ∅
+  reach := by
+    -- `Inner`'s item in `Sub#0`; `Outer`'s item and the child `Sub#0` in the root.
+    refine (ReachCounts.recount [(subScope, .element ⟨"Inner"⟩), (processRoot, .element ⟨"Outer"⟩),
+      (processRoot, .element ⟨"Sub"⟩)]).congr fun x => ?_
+    have items : (itemList (sample kind).openItems).Perm [innerItem kind, outerItem kind] := by
+      refine (List.perm_ext_iff_of_nodup ?_ (by simp [innerItem, outerItem])).mpr fun _ =>
+        mem_ofItems (by simp [innerItem, outerItem])
+      rw [itemList_toList]
+      exact Keyed.nodup_of_map (key := OpenItem.id) (Keyed.values_nodup (keyedBy_ofItems _))
+    have scopes : (sample kind).scopes.Perm [rootScope, childScope] :=
+      (List.perm_ext_iff_of_nodup (Keyed.nodup_of_map (scopeList_nodup (scopesKeyed_ofScopes _)))
+        (by simp [rootScope, childScope, processRoot, subScope])).mpr fun _ => by simp
+    rw [reachEntries_count, (items.flatMap_right _).count_eq, ← scopes_eq, (scopes.flatMap_right _).count_eq]
+    simp [sample, allQueuedTokens, OpenItem.elementReach, ScopeOccurrence.elementReach, innerItem, outerItem, rootScope, childScope,
+      parkedList_empty, heldList_empty]
+    rw [show subScope.parent? = some processRoot from ScopeOccurrenceId.parent?_cons _ _]
+    simp only [List.count_cons, List.count_nil]
+    omega
   tokensIn := fun _ _ => by simp [sample]
   owners := ownersOf_indexed sampleScopes
   attached := itemsOf_indexed (·.attachedTo) (ofItems [innerItem kind, outerItem kind])

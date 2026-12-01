@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Busy
+public import Kernel.Laws.State.ReachKept
 
 /-! # Laws of the kernel state: the owner index's writers
 

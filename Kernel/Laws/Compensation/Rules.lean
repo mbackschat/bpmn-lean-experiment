@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.Resumes
 
 /-! # Laws of compensation and Transaction cancellation: the rules
 
@@ -425,6 +426,7 @@ structure CompensationOps (program : Program) (inv : State → Prop) : Prop wher
   store : ∀ state compensation, inv state → (∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs) →
     StoredFrom program state (fun _ => False) compensation →
     (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
+    (Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) →
     inv { state with slots := { state.slots with compensation } }
   takeCompletion : ∀ state, inv state → inv state.takeCompletion.1
   /-- Taking a position keeps the scope occurrences, the occurrences, the open items and the slots. -/

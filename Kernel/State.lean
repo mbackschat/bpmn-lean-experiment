@@ -6,6 +6,7 @@ public import Kernel.State.Journal
 public import Kernel.State.Failure
 public import Kernel.State.Occurrence
 public import Kernel.State.Busy
+public import Kernel.State.Reach
 
 /-! # Kernel runtime state
 
@@ -74,13 +75,18 @@ inductive Token where
   | flow (flow : FlowId) (scope : ScopeOccurrenceId)
   | begin (request : BeginRequest)
 
+/-- A flow token is a position of its flow in its scope occurrence; a deferred begin is none. -/
+@[expose] def Token.flowReach : Token → List (ScopeOccurrenceId × ReachKey)
+  | .flow sequenceFlow scope => [(scope, .flow sequenceFlow)]
+  | .begin _ => []
+
 /-- The scope occurrence an entry keeps busy: a flow token's own, a deferred begin's the one its request begins in. -/
 def Token.busyScope : Token → ScopeOccurrenceId
   | .flow _ scope => scope
   | .begin request => request.scope
 
 /-- The flow a token arrives on; a deferred begin arrives on none. -/
-def Token.arrivalFlow? : Token → Option FlowId
+@[expose] def Token.arrivalFlow? : Token → Option FlowId
   | .flow sequenceFlow _ => some sequenceFlow
   | .begin _ => none
 
@@ -237,6 +243,11 @@ structure State where
   (`Feature.Subscriptions.writeCandidates`), without a pass over the open items. Written with the open items, only by the State
   layer; `State.renameState` rebuilds it. -/
   elements : ItemIndex String := ∅
+  /-- The reach index (DC21): under each scope occurrence, how many of its positions an Inclusive join's reach starts
+  from hold each key (`State.reachEntries`, `Laws.State.ReachCounted`), so a join reads a scope occurrence's distinct
+  keys (`Feature.Flow.positions`) without a pass over the tokens, items, scope occurrences and slots. Written with the
+  entries it counts, only by the State layer and `Kernel.Step`; `State.renameState` recounts it. -/
+  reachIn : ReachIndex := ∅
 
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader of
@@ -276,7 +287,8 @@ def initial (instanceId : String) (variables : List (String × Value)) (business
 
 def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : State :=
   let tokens := flows.map (Token.flow · scope)
-  { state with batchTokens := state.batchTokens ++ tokens, busyCount := busyMark state.busyCount (tokens.map (·.busyScope)) }
+  { state with batchTokens := state.batchTokens ++ tokens, busyCount := busyMark state.busyCount (tokens.map (·.busyScope))
+               reachIn := reachMark state.reachIn (tokens.flatMap Token.flowReach) }
 
 /-- Defer the begins `requests` onto the work stack, the first on top: above every token queued before them, so under
 `declarationDepthFirst` each begins, and runs to its next wait, join or end, before the next. -/
@@ -329,6 +341,8 @@ def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKe
       queuedTokens := state.batchTokens.zipIdx.foldl (fun queued (token, index) => queued.insert (unit.tokenUnit index) token)
         state.queuedTokens
       busyCount := busyUnmark state.busyCount (replaced state)
+      reachIn := reachUnmark state.reachIn (state.batchTokens.zipIdx.flatMap fun (_, index) =>
+        (state.queuedTokens[unit.tokenUnit index]?).toList.flatMap Token.flowReach)
       idled := idleReport state.idled state.issuing (replaced state)
       tokensIn := state.batchTokens.zipIdx.foldl (fun tokens (token, index) =>
           tokensAdd (tokensReplaced tokens ((state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope)) (unit.tokenUnit index))
@@ -382,6 +396,13 @@ scope occurrence busy are `Step.idleScope?`'s, which alone builds a signal's wor
 def busyScopes (state : State) : List ScopeOccurrenceId :=
   state.allTokens.map (·.busyScope) ++ ((itemList state.openItems).filter fun item => !item.passive).map (·.scope) ++
     (state.occurrences.filter (·.begun)).map (·.scope) ++ state.scopes.filterMap (·.parent) ++ state.slots.keptAlive
+
+/-- One entry per position `State.reachIn` counts: flow tokens, non-passive open items, child scope occurrences with an
+element, parked arrivals and held occurrences, in one pass over the state; what `State.renameState` counts it from. The
+compensation runs' resumes are `Compensations.resumes`'. -/
+@[expose] def reachEntries (state : State) : List (ScopeOccurrenceId × ReachKey) :=
+  state.allTokens.flatMap Token.flowReach ++ (itemList state.openItems).flatMap OpenItem.elementReach ++
+    state.scopes.flatMap ScopeOccurrence.elementReach ++ state.slots.parked.flatMap Parked.reach ++ state.slots.held.flatMap Held.reach
 
 /-- Whether nothing remains in `scope`: no token, no open item that keeps it alive, no begun occurrence, no child
 scope occurrence and no feature slot entry. It reads the busy index, which counts them: a read of the content the index
@@ -506,6 +527,7 @@ def putItem (state : State) (item : OpenItem) : State :=
       elements := itemsPut (itemsDrop state.elements item.id ((state.openItems[item.id]?).bind (·.byElement))) item.id
         item.byElement
       busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy)
+      reachIn := reachUnmark (reachMark state.reachIn item.elementReach) ((state.openItems[item.id]?).toList.flatMap OpenItem.elementReach)
       idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) }
 
 /-- An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. -/
@@ -533,6 +555,7 @@ def closeItem (state : State) (id : ItemKey) : State :=
       attached := itemsDrop state.attached id ((state.openItems[id]?).bind (·.attachedTo))
       elements := itemsDrop state.elements id ((state.openItems[id]?).bind (·.byElement))
       busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy)
+      reachIn := reachUnmark state.reachIn ((state.openItems[id]?).toList.flatMap OpenItem.elementReach)
       idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) }
 
 /-- Enter a new scope occurrence of `element` inside `parent`, with the given local variables (`Variables.ofBindings`). The scope
@@ -548,6 +571,8 @@ def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId
       variables := state.variables.insert id (Variables.ofBindings locals)
       busyCount := busyUnmark (busyMark state.busyCount id.parent?.toList)
         ((state.scopeMap[id]?).toList.filterMap (·.parent))
+      reachIn := reachUnmark (reachMark state.reachIn ({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach)
+        ((state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach)
       idled := idleReport state.idled state.issuing (id :: (state.scopeMap[id]?).toList.filterMap (·.parent)) }, id)
 
 /-- The elements the scope occurrence `scope` declares: for a called root, the process-level elements of the process its

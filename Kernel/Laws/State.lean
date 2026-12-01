@@ -259,7 +259,9 @@ theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccur
           variables := state.variables.insert (parent.child element (.fresh state.issuing state.issueNext))
             (Variables.ofBindings locals),
           busyCount := busyUnmark (busyMark state.busyCount (parent.child element (.fresh state.issuing state.issueNext)).parent?.toList) ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
-          idled := idleReport state.idled state.issuing (parent.child element (.fresh state.issuing state.issueNext) :: (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)) },
+          idled := idleReport state.idled state.issuing (parent.child element (.fresh state.issuing state.issueNext) :: (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
+          reachIn := reachUnmark (reachMark state.reachIn ({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach)
+            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach) },
         parent.child element (.fresh state.issuing state.issueNext)) := by
   simp only [State.enterScope, State.issuePosition, State.issue, ownerIn]
 
@@ -289,6 +291,7 @@ theorem queueBatch_grouped_eq (state : State) (unit : UnitKey) (grouped : Nat �
     busyCount := busyUnmark state.busyCount (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
     idled := idleReport state.idled state.issuing (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
     tokensIn := state.batchTokens.zipIdx.foldl (fun tokens (token, index) => tokensAdd (tokensReplaced tokens ((state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope)) (unit.tokenUnit index)) token.busyScope (unit.tokenUnit index)) state.tokensIn
+    reachIn := reachUnmark state.reachIn (state.batchTokens.zipIdx.flatMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).toList.flatMap Token.flowReach)
     outboxes := if state.batchIntents.isEmpty then state.outboxes else state.outboxes.insert unit state.batchIntents
     batchSignals := [], batchTokens := [], batchIntents := [] } := by
   simp only [State.queueBatch]
@@ -313,7 +316,7 @@ theorem deferBegins_eq (state : State) (requests : List BeginRequest) : state.de
 
 theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : state.emit flows scope = { state with
       batchTokens := state.batchTokens ++ flows.map (Token.flow · scope)
-      busyCount := busyMark state.busyCount ((flows.map (Token.flow · scope)).map (·.busyScope)) } := by
+      busyCount := busyMark state.busyCount ((flows.map (Token.flow · scope)).map (·.busyScope)), reachIn := reachMark state.reachIn ((flows.map (Token.flow · scope)).flatMap Token.flowReach) } := by
   simp only [State.emit]
 
 theorem putItem_eq (state : State) (item : OpenItem) : state.putItem item = { state with
@@ -322,14 +325,16 @@ theorem putItem_eq (state : State) (item : OpenItem) : state.putItem item = { st
         item.attachedTo
       elements := itemsPut (itemsDrop state.elements item.id ((state.openItems[item.id]?).bind (·.byElement))) item.id
         item.byElement
-      busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) } := by
+      busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy)
+      reachIn := reachUnmark (reachMark state.reachIn item.elementReach) ((state.openItems[item.id]?).toList.flatMap OpenItem.elementReach) } := by
   simp only [State.putItem]
 
 theorem closeItem_eq (state : State) (id : ItemKey) : state.closeItem id = { state with
       openItems := state.openItems.erase id
       attached := itemsDrop state.attached id ((state.openItems[id]?).bind (·.attachedTo))
       elements := itemsDrop state.elements id ((state.openItems[id]?).bind (·.byElement))
-      busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) } := by
+      busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy)
+      reachIn := reachUnmark state.reachIn ((state.openItems[id]?).toList.flatMap OpenItem.elementReach) } := by
   simp only [State.closeItem]
 
 /-- `startReserved` keeps the open items, so a premise on them carries to the state it begins. -/

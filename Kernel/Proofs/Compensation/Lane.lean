@@ -510,25 +510,27 @@ theorem moves_withRetained {s : State} (tame : Tame s) (element : ElementId) {pa
     exact ⟨other, inside, rfl⟩
 
 /-- Fewer runs, the retained records kept: what a tame state keeps. -/
-theorem tame_fewer {s : State} (tame : Tame s) {runs : RunMap} {holders : Holders}
+theorem tame_fewer {s : State} (tame : Tame s) {runs : RunMap} {holders : Holders} {resumes : ReachIndex}
     (fewer : (runList runs).Sublist s.slots.compensation.runs) :
-    Tame (stored s { s.slots.compensation with runMap := runs, holders }) :=
+    Tame (stored s { s.slots.compensation with runMap := runs, holders, resumes }) :=
   ⟨tame.retained, runsKeyed _, fun run inside => tame.runsIssued run (fewer.subset inside),
     fun run inside => tame.running run (fewer.subset inside), tame.scopes,
     fun run inside => tame.grouped run (fewer.subset inside), tame.parents,
     fun run inside => tame.runningIn run (fewer.subset inside), tame.issuer.same rfl rfl rfl rfl,
     fun run inside => tame.groupsStanding run (fewer.subset inside), tame.scopesKeyed⟩
 
-theorem moves_fewer (s : State) {runs : RunMap} {holders : Holders} (fewer : (runList runs).Sublist s.slots.compensation.runs) :
-    Moves s (stored s { s.slots.compensation with runMap := runs, holders }) :=
+theorem moves_fewer (s : State) {runs : RunMap} {holders : Holders} {resumes : ReachIndex}
+    (fewer : (runList runs).Sublist s.slots.compensation.runs) :
+    Moves s (stored s { s.slots.compensation with runMap := runs, holders, resumes }) :=
   ⟨Nat.le_refl _, .of_same rfl rfl (.of_eq rfl), fun _ inside => .inl inside, rfl, rfl, ⟨[], by simp [stored, Laws.State.allSignals], by simp⟩,
-    ungrouped_sublist (t := stored s { s.slots.compensation with runMap := runs, holders }) fewer,
+    ungrouped_sublist (t := stored s { s.slots.compensation with runMap := runs, holders, resumes }) fewer,
     fun run inside => ⟨run, fewer.subset inside, rfl⟩, fun _ inside => inside, .of_eq rfl⟩
 
-theorem counted_fewer (s : State) {runs : RunMap} {holders : Holders} (fewer : (runList runs).Sublist s.slots.compensation.runs)
-    (n : Nat) : (completions (stored s { s.slots.compensation with runMap := runs, holders }).slots.compensation).count n ≤
+theorem counted_fewer (s : State) {runs : RunMap} {holders : Holders} {resumes : ReachIndex}
+    (fewer : (runList runs).Sublist s.slots.compensation.runs)
+    (n : Nat) : (completions (stored s { s.slots.compensation with runMap := runs, holders, resumes }).slots.compensation).count n ≤
       (completions s.slots.compensation).count n :=
-  count_completions_le (before := s.slots.compensation) (after := { s.slots.compensation with runMap := runs, holders })
+  count_completions_le (before := s.slots.compensation) (after := { s.slots.compensation with runMap := runs, holders, resumes })
     (List.Sublist.refl _) fewer n
 
 /-- A state `t` is `s` or `s` with one untriggered signal queued. -/

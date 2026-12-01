@@ -43,14 +43,14 @@ theorem reset_wellFormed {s : State} (formed : WellFormed program s) (committed 
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun fact member => (starts_reset s).subset member, slots := .same rfl, issued := rfl,
       issuing := rfl, issueNext := rfl, ran := fun _ held => by simp [committed.closed] at held } rfl
-    (formed.startedOnce.sublist ((starts_reset s).map _)) (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
+    (formed.startedOnce.sublist ((starts_reset s).map _)) (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- `Step.advanceClock` moves the logical time. -/
 theorem clock_wellFormed {s : State} (formed : WellFormed program s) (atMs : Nat) : WellFormed program { s with logicalTimeMs := atMs } :=
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
-      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
+      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- `Step.conclude` journals the draft, whose start facts the transition carries, as the transition of a unit the
 closure has not run, and empties the draft and the write log. -/
@@ -67,7 +67,7 @@ theorem journal_wellFormed {s : State} (formed : WellFormed program s) {unit : U
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun _ => perm.mem_iff.mp, slots := .same rfl, issued := rfl, issuing := rfl,
-      issueNext := rfl, ran := fun _ held => by simp [Std.ExtTreeMap.contains_insert, held] } rfl perm (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
+      issueNext := rfl, ran := fun _ held => by simp [Std.ExtTreeMap.contains_insert, held] } rfl perm (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- `State.recordEnd` journals an end fact. -/
 theorem recordEnd_wellFormed {s : State} (formed : WellFormed program s) (key : OccurrenceKey) (terminal : Terminal) :
@@ -75,7 +75,7 @@ theorem recordEnd_wellFormed {s : State} (formed : WellFormed program s) (key : 
   recordEnd_eq s key terminal ▸ formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
-      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
+      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- A micro-step's sole completion leaves its running batch (`Step.absorb`). -/
 theorem dequeue_wellFormed {s : State} (formed : WellFormed program s) {signals : List Signal} (fewer : signals.Sublist s.batchSignals) :
@@ -83,7 +83,7 @@ theorem dequeue_wellFormed {s : State} (formed : WellFormed program s) {signals 
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
-      signals := (Fewer.of_sublist fewer).append_left _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
+      signals := (Fewer.of_sublist fewer).append_left _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- The closure takes its next signal off the queue. -/
 theorem unqueue_wellFormed {s : State} (formed : WellFormed program s) (unit : UnitKey) :
@@ -91,7 +91,7 @@ theorem unqueue_wellFormed {s : State} (formed : WellFormed program s) (unit : U
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
-      signals := values_erase_fewer.append_right _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
+      signals := values_erase_fewer.append_right _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Taking a token off the queue keeps only queued tokens. -/
 theorem allQueuedTokens_untoken {s : State} {unit : UnitKey} :
@@ -110,6 +110,7 @@ theorem untoken_wellFormed {s : State} (formed : WellFormed program s) (unit : U
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _,
       tokens := values_erase_fewer.append_right _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl, tokensIn := fun _ => by have t := takeToken_tokensIn formed.tokensIn unit; rw [takeToken_eq] at t; exact t } rfl
     formed.startedOnce (by have b := takeToken_busy formed.busy unit; rw [takeToken_eq] at b; exact b)
+    (by have r := takeToken_reach formed.reach unit; rw [takeToken_eq] at r; exact r)
 
 /-- `Step.conclude` moves a micro-step's signals under its unit key (`State.queueBatch`): the queue keeps them, at
 most. -/
@@ -137,6 +138,7 @@ theorem queueBatch_wellFormed {s : State} (formed : WellFormed program s) (unit 
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens, signals, starts := fun _ => id,
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl, tokensIn := fun _ => by have t := queueBatch_tokensIn formed.tokensIn unit grouped; rw [queueBatch_grouped_eq] at t; exact t } rfl formed.startedOnce (by have b := queueBatch_busy formed.busy unit grouped; rw [queueBatch_grouped_eq] at b; exact b)
+    (by have r := queueBatch_reach formed.reach unit grouped; rw [queueBatch_grouped_eq] at r; exact r)
 
 /-- `State.closeOwnItems` closes the items waiting for an occurrence. -/
 theorem closeOwnItems_wellFormed {s : State} (formed : WellFormed program s) (occurrence : OccurrenceId) :
@@ -149,7 +151,9 @@ theorem closeOwnItems_wellFormed {s : State} (formed : WellFormed program s) (oc
       elements := fun indexed => indexed.filter formed.distinct.items _ } rfl
     formed.startedOnce (by
       have b := closeOwnItems_busy formed.busy formed.distinct.items occurrence
-      rw [closeOwnItems_eq _ _ formed.distinct.items] at b; exact b)
+      rw [closeOwnItems_eq _ _ formed.distinct.items] at b; exact b) (by
+      have r := closeOwnItems_reach formed.reach formed.distinct.items occurrence
+      rw [closeOwnItems_eq _ _ formed.distinct.items] at r; exact r)
 
 /-- Replacing what open items wait for, each keeping its identity, element, scope occurrence, occurrence and
 attachment, keeps a state well-formed when a start Event's item still waits for a trigger and an item that waited for a
@@ -159,7 +163,8 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     (waits : ∀ item ∈ itemList s.openItems, ((program.element? item.element).bind (·.start?)).isSome = true →
       AwaitsTrigger (change item).kind)
     (working : ∀ item ∈ itemList s.openItems, AwaitsTrigger item.kind → AwaitsTrigger (change item).kind)
-    (busy : BusyCounted { s with openItems := s.openItems.map fun _ item => change item }) :
+    (busy : BusyCounted { s with openItems := s.openItems.map fun _ item => change item })
+    (reach : ReachCounted { s with openItems := s.openItems.map fun _ item => change item }) :
     WellFormed program { s with openItems := s.openItems.map fun _ item => change item } := by
   have keys : key { s with openItems := s.openItems.map fun _ item => change item } = key s :=
     funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
@@ -183,7 +188,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [(keeps _).2.2.2],
     formed.elements.same fun key => by
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [OpenItem.byElement, keeps],
-    formed.holders⟩
+    formed.holders, formed.resumes, reach⟩
   case itemRoles =>
     refine formed.itemRoles.transport (fun item member => ?_) fun _ _ occurrence present _ => ⟨occurrence, present, rfl, rfl⟩
     obtain ⟨old, inside, rfl⟩ := back item member
@@ -297,19 +302,21 @@ theorem takeCompletion_wellFormed {s : State} (formed : WellFormed program s) : 
   itemRoles := by unfold ItemRoles; rw [sameItems]; exact formed.itemRoles
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders }
+  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
+  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl }
 
 /-- Replacing the retained compensation records, and the runs by some of them, with the running-context index coherent,
 keeps a state well-formed: a run that stays completes what it completed. -/
 theorem compensation_wellFormed {s : State} (formed : WellFormed program s) {compensation : Compensations}
-    (runs : ∀ run ∈ compensation.runs, run ∈ s.slots.compensation.runs) (indexed : HoldersIndexed compensation) :
+    (runs : ∀ run ∈ compensation.runs, run ∈ s.slots.compensation.runs) (indexed : HoldersIndexed compensation)
+    (resumes : ResumesCounted compensation) :
     WellFormed program { s with slots := { s.slots with compensation } } :=
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun _ => id, slots := ⟨fun _ member => member, fun _ member => member, runs⟩,
-      issued := rfl, issuing := rfl, issueNext := rfl, holders := fun _ => indexed } rfl formed.startedOnce
-    (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [keptAlive_eq]))
+      issued := rfl, issuing := rfl, issueNext := rfl, holders := fun _ => indexed, resumes := fun _ => resumes } rfl
+    formed.startedOnce (formed.busy.kept rfl rfl rfl rfl rfl (by simp only [keptAlive_eq])) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Queuing a signal keeps a state well-formed when the queue stays sound and the claims single, and, should it be a
 completion, it completes no start Event's reservation an item holds. -/
@@ -362,7 +369,8 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
       · exact raisable raised origin (List.mem_singleton.mp new).symm
     exact carried
   issuer := formed.issuer.same rfl rfl rfl rfl
-  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders }
+  busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
+  resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl }
 
 /-- A queued signal other than a begin keeps the slots settled when, should it be a compensation, it may end as it
 asks (`Resumable`). Which signal it is, `Kernel.Proofs.Step` tells. -/
@@ -430,20 +438,6 @@ theorem signal_queueSound {s : State} {signal : Signal} (formed : WellFormed pro
     · exact formed.queue.completes id leave writes rule old
     · exact completes id leave writes rule (List.mem_singleton.mp new).symm }
 
-/-- A pair of a list with one entry appended lies in the list, unless its second entry is the appended one. -/
-theorem pair_of_append {α : Type} {a b c : α} {l : List α} (pair : [a, b].Sublist (l ++ [c])) (other : b ≠ c) :
-    [a, b].Sublist l := by
-  obtain ⟨first, second, split, rest⟩ := List.sublist_append_iff.mp pair
-  obtain ⟨inFirst, inSecond⟩ := rest
-  match second, inSecond with
-  | [], _ => rw [List.append_nil] at split; exact split ▸ inFirst
-  | [_], sub =>
-    obtain rfl := List.mem_singleton.mp (List.singleton_sublist.mp sub)
-    have := congrArg List.reverse split
-    simp at this
-    exact absurd this.1 other
-  | _ :: _ :: _, sub => have := sub.length_le; simp at this
-
 /-- Queuing a signal that is no begin, and if a completion, then of an occurrence no queued begin names, keeps the
 claims single. Which signal it is, `Kernel.Proofs.Step` tells. -/
 theorem signal_claimed {s : State} {signal : Signal} (formed : WellFormed program s)
@@ -496,7 +490,7 @@ theorem bumpItem_wellFormed {s : State} (formed : WellFormed program s) (occurre
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id,
       items := ⟨fun _ _ h => h, fun o => getD_bump s.itemOrdinals occurrence o⟩, tokens := .refl _, signals := .refl _,
       starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl
-    formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl))
+    formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- An item added under an issued key no open item has, waiting for an occurrence that stands in its own scope
 occurrence and hanging, if at all, on a begun occurrence there, keeps a state well-formed when nothing queued begins
@@ -539,7 +533,8 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     · simp [apart second secondOld same.symm occurrence present named] at unbegun
     · exact differ rfl
   have busy := putItem_busy formed.busy formed.distinct.items item
-  rw [putItem_eq] at members instances keys shared busy ⊢
+  have reach := putItem_reach formed.reach formed.distinct.items item
+  rw [putItem_eq] at members instances keys shared busy reach ⊢
   refine ⟨?issued, ?distinct, formed.startedOnce, ⟨formed.activations.keys, formed.activations.positive, formed.activations.resolved⟩,
     by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations, ?owned, ?rooted,
     formed.failure,
@@ -547,7 +542,8 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted, formed.ownedBelow, ?claimed,
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
-    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders⟩
+    formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders,
+    formed.resumes, reach⟩
   case itemRoles =>
     intro found inside
     rcases members found inside with old | rfl
@@ -676,6 +672,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
   rw [openSubscription_eq]
   have reserves := reserve_reserves s element scope
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
+    (reserves.reach formed.reach)
   generalize s.reserve element scope = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves reserved unnamed ⊢
@@ -727,9 +724,10 @@ theorem Settled.signal {s : State} {id : OccurrenceId} (settled : Settled s id) 
 no other clause reads them, and `t` keeps every field one reads (`SlotsOnly`), so an index added to `State` leaves this
 law as it is (DC29). -/
 theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled : SlotsSettled t) (busy : BusyCounted t)
-    (holders : HoldersIndexed t.slots.compensation) (parked : ∀ waiting ∈ t.slots.parked, waiting.occurrence.scope ∈ scopeIds s)
+    (reach : ReachCounted t) (holders : HoldersIndexed t.slots.compensation) (resumes : ResumesCounted t.slots.compensation)
+    (parked : ∀ waiting ∈ t.slots.parked, waiting.occurrence.scope ∈ scopeIds s)
     (same : SlotsOnly s t := by exact {}) : WellFormed program t := by
-  rw [same.eq] at settled busy holders parked ⊢
+  rw [same.eq] at settled busy reach holders resumes parked ⊢
   have keys : key (SlotsOnly.onto s t) = key s := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList (SlotsOnly.onto s t).openItems) = itemList s.openItems := items_congr rfl
   exact {
@@ -763,7 +761,8 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   raises := formed.raises.same rfl rfl rfl rfl rfl rfl
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := busy
-  tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := holders }
+  tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := holders
+  resumes := resumes, reach := reach }
 
 /-- Holding an occurrence keeps a state well-formed: no clause reads the held occurrences. -/
 theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurrence : Occurrence) :
@@ -772,21 +771,9 @@ theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurren
   exact slots_wellFormed formed ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed, formed.settled.queued,
     formed.settled.placed, formed.settled.coherent, formed.settled.runsPlaced, formed.settled.grouped,
     formed.settled.raised⟩
-    (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b) formed.holders formed.owned.parkedScopes
-
-/-- A pair of a list with entries appended lies in the list when neither of its entries is appended. -/
-theorem pair_of_append_absent {α : Type} {a b : α} {l m : List α} (pair : [a, b].Sublist (l ++ m))
-    (first : a ∉ m) (second : b ∉ m) : [a, b].Sublist l := by
-  obtain ⟨front, back, split, rest⟩ := List.sublist_append_iff.mp pair
-  obtain ⟨inFront, inBack⟩ := rest
-  match back, inBack with
-  | [], _ => rw [List.append_nil] at split; exact split ▸ inFront
-  | x :: _, sub =>
-    have inPair : x ∈ [a, b] := split ▸ List.mem_append_right _ (List.mem_cons_self ..)
-    have inM : x ∈ m := sub.subset (List.mem_cons_self ..)
-    rcases List.mem_cons.mp inPair with rfl | later
-    · exact absurd inM first
-    · exact absurd ((List.mem_singleton.mp later) ▸ inM) second
+    (by have b := putHeld_busy formed.busy occurrence; rw [putHeld_eq] at b; exact b)
+    (by have r := putHeld_reach formed.reach occurrence; rw [putHeld_eq] at r; exact r) formed.holders formed.resumes
+    formed.owned.parkedScopes
 
 /-- `State.emit` queues its flow tokens after the queued ones. -/
 theorem allQueuedTokens_emit (s : State) (flows : List FlowId) (scope : ScopeOccurrenceId) :
@@ -806,7 +793,8 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
   have keys : key (s.emit flows scope) = key s :=
     funext fun _ => key_congr (instanceOf_congr (s := s) (t := s.emit flows scope) (by rw [emit_eq]) (by rw [emit_eq]) _)
   have busy := emit_busy formed.busy flows scope
-  rw [emit_eq] at tokens old queuedOld keys busy ⊢
+  have reach := emit_reach formed.reach flows scope
+  rw [emit_eq] at tokens old queuedOld keys busy reach ⊢
   refine ⟨⟨formed.issued.occurrences, (fun item member => formed.issued.items item (items_same member rfl)), formed.issued.scopes,
     formed.issued.positions, formed.issued.occurrencePositions,
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩,
@@ -833,7 +821,8 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
       (fun _ member => member) (fun _ member => .inl member), (fun item member => formed.attachedReserved item (items_same member rfl)), (fun item member started => (formed.typed item (items_same member rfl) started).imp id fun rest =>
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩), (fun item member => formed.worked item (items_same member rfl)),
     formed.roles, formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, (fun item member => formed.itemRoles item (items_same member rfl)),
-    formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached, formed.elements, formed.holders⟩
+    formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached, formed.elements, formed.holders,
+    formed.resumes, reach⟩
   · rcases List.mem_append.mp (tokens ▸ member) with old | new
     · exact formed.owned.tokenScopes token old
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp new
