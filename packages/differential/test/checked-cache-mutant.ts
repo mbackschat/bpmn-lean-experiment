@@ -29,9 +29,14 @@ const mutants: Readonly<Record<string, Mutant>> = {
     to: "owners: cleared.owners,",
   },
   "Kernel.State.attached": {
-    module: /\/packages\/kernel\/dist\/state\.js$/u, writer: "closeItem",
-    from: "const attached = itemsDrop(state.attached, id, open?.attachedTo ?? null, compareOccurrenceId);",
-    to: "const attached = state.attached;",
+    module: /\/packages\/kernel\/dist\/state\/busy\.js$/u, writer: "itemIndexesMoved",
+    from: "const attached = itemsDrop(indexes.attached, key, old?.attachedTo ?? null, compareOccurrenceId);",
+    to: "const attached = indexes.attached;",
+  },
+  "Kernel.State.elements": {
+    module: /\/packages\/kernel\/dist\/state\/busy\.js$/u, writer: "itemIndexesMoved",
+    from: "const elements = itemsDrop(indexes.elements, key, old === undefined ? null : itemByElement(old), compareStrings);",
+    to: "const elements = indexes.elements;",
   },
   "Kernel.MultiInstanceRecord.begun": {
     module: /\/packages\/kernel\/dist\/state\/slots\.js$/u, writer: "runBeginAt",

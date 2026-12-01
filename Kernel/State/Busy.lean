@@ -12,7 +12,8 @@ the key of each queued token under the scope occurrence it keeps busy, so a clea
 occurrence, and a reader the tokens of one, without a pass over the queue; it is read only as sets, never for an order
 (KD7). How `State.owners` moves: each scope occurrence an occurrence owns under its owner, so an owner's scope
 occurrences are one lookup; how `State.attached` moves: each open item's key under the occurrence it is attached to, so
-a host's attached items are one lookup. Its TypeScript pair is `state/busy.ts`.
+a host's attached items are one lookup, and `State.elements`, each open item's key under its element's, so the items of
+one element within a scope occurrence are one key range. Its TypeScript pair is `state/busy.ts`.
 -/
 
 @[expose] public section
@@ -109,7 +110,7 @@ def ownersOf (scopes : ScopeMap) : OwnerIndex :=
 
 /-- An index of the open items by a key each may name (DC21): under each key, the keys of the open items that name it,
 as `OwnerIndex` keeps an owner's scope occurrences; no key keeps an empty set. `State.attached` indexes the items by the
-occurrence they are attached to. -/
+occurrence they are attached to, `State.elements` by their element (`OpenItem.byElement`). -/
 abbrev ItemIndex (κ : Type) [Ord κ] := TreeMap κ (TreeMap ItemKey Unit compare) compare
 
 section ItemIndex
@@ -141,6 +142,9 @@ def itemsOf (named : OpenItem → Option κ) (items : OpenItems) : ItemIndex κ 
   items.foldl (fun index key item => itemsPut index key (named item)) ∅
 
 end ItemIndex
+
+/-- The key `State.elements` indexes an open item under: its element's identifier. -/
+def OpenItem.byElement (item : OpenItem) : Option String := some item.element.value
 
 /-- The scope occurrence an open item keeps busy, none for a passive one (`State.busyScopes`). -/
 def OpenItem.busy (item : OpenItem) : List ScopeOccurrenceId := if item.passive then [] else [item.scope]

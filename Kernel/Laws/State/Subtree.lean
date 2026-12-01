@@ -396,4 +396,27 @@ theorem itemsInside_eq {s : State} (ready : RangeKeyed s) (scope : ScopeOccurren
   rw [itemsInside_def]
   exact itemsWithin_filter ready scope fun _ selected => inside_atOrBelow (List.contains_iff_mem.mp selected)
 
+/-- A key lies within whatever its parent's key lies within. -/
+theorem atOrBelow_child {w p c : ScopeOccurrenceId} (up : c.parent? = some p) (within : State.atOrBelow w p = true) :
+    State.atOrBelow w c = true := by
+  obtain ⟨segment, segments⟩ := ScopeOccurrenceId.parent?_eq_some.mp up
+  rw [atOrBelow_def] at within ⊢
+  rw [segments, below_cons]
+  simp only [Bool.or_eq_true, beq_iff_eq] at within ⊢
+  rcases within with rfl | below
+  · exact .inr (.inl rfl)
+  · exact .inr (.inr below)
+
+/-- A key other than `w` within `w` has a parent within `w`. -/
+theorem atOrBelow_parent {w p c : ScopeOccurrenceId} (up : c.parent? = some p) (within : State.atOrBelow w c = true)
+    (other : c ≠ w) : State.atOrBelow w p = true := by
+  obtain ⟨segment, segments⟩ := ScopeOccurrenceId.parent?_eq_some.mp up
+  rw [atOrBelow_def] at within ⊢
+  rw [segments, below_cons] at within
+  simp only [Bool.or_eq_true, beq_iff_eq] at within ⊢
+  rcases within with same | parent | below
+  · exact absurd same other
+  · exact .inl (ScopeOccurrenceId.ext parent)
+  · exact .inr below
+
 end Kernel.Laws.State

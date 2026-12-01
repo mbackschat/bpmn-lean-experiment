@@ -9,9 +9,9 @@
  * it to the features.
  */
 import {
-  compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, ItemRole, type Occurrence, type OccurrenceId,
+  compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, type ItemKey, ItemRole, type Occurrence, type OccurrenceId,
   occurrenceAnchor, occurrenceIdParts, type OpenItem, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeEncloses, scopeOf,
-  scopeParent, type State,
+  scopeParent, type State, type OrderedMap,
 } from "../state.js";
 import { rangeKeys, rangeValues } from "./range.js";
 
@@ -98,6 +98,15 @@ export function occurrencesWithin(state: State, scope: ScopeOccurrenceId): Occur
 /** The open items keyed within `scope`, in key order: one key range (`State.itemsWithin`). */
 function itemsWithin(state: State, scope: ScopeOccurrenceId): OpenItem[] {
   return rangeValues(state.openItems, { occurrence: occurrenceAnchor(scope), role: ItemRole.Wait, ordinal: 0 },
+    (key) => atOrBelow(scope, occurrenceIdParts(key.occurrence).scope), compareItemKey);
+}
+
+/**
+ * The keys of `items` keyed within `scope`, in key order: `itemsWithin`'s key range, read off a set of item keys, as
+ * `Feature.Subscriptions.conditionalWithin` reads one element's keys in the element index (DC21).
+ */
+export function itemKeysWithin<V>(items: OrderedMap<ItemKey, V>, scope: ScopeOccurrenceId): ItemKey[] {
+  return rangeKeys(items, { occurrence: occurrenceAnchor(scope), role: ItemRole.Wait, ordinal: 0 },
     (key) => atOrBelow(scope, occurrenceIdParts(key.occurrence).scope), compareItemKey);
 }
 

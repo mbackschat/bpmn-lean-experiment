@@ -92,8 +92,9 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
   // its called root, so the index rebuilt here is not empty.
   assert.notEqual(state!.owners, null);
   assert.deepEqual(entriesOf(carried.owners), entriesOf(state!.owners));
-  // So does the attachment index (Lean `itemsOf_restores`).
+  // So do the attachment and element indexes (Lean `itemsOf_restores`).
   assert.deepEqual(entriesOf(carried.attached), entriesOf(state!.attached));
+  assert.deepEqual(entriesOf(carried.elements), entriesOf(state!.elements));
   for (const commandId of ["s03-late-count-north", "s04-late-notify-north"]) {
     const late = kernelPort.step(program, carried, stimulus(commandId));
     assert.equal(late.committed, false, `${commandId} is not committed`);

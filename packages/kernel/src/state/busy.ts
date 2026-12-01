@@ -3,6 +3,7 @@
  * which scope occurrence an open item or an occurrence keeps busy; how the token, owner and item indexes move. Part of
  * `state.ts`, which re-exports it.
  */
+import { compareStrings } from "../il/types.js";
 import { type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedInsert } from "./map.js";
 import { compareItemKey, type ItemKey, type OpenItem, type OpenItems } from "./items.js";
 import {
@@ -114,6 +115,28 @@ type ItemSet = OrderedMap<ItemKey, true>;
 /** Lean's `ItemIndex OccurrenceId` (`State.attached`): the open items by the occurrence they are attached to. */
 export type AttachedIndex = OrderedMap<OccurrenceId, ItemSet>;
 
+/** Lean's `ItemIndex String` (`State.elements`): the open items by their element (`OpenItem.byElement`). */
+export type ElementIndex = OrderedMap<string, ItemSet>;
+
+/** Lean's `OpenItem.byElement`: the key `State.elements` indexes an open item under, its element's identifier. */
+export function itemByElement(item: OpenItem): string {
+  return item.element;
+}
+
+/**
+ * The attachment and element indexes with the item `old` under `key`, if any, replaced by `item`, if any: Lean's
+ * `putItem` and `closeItem` upkeep of `State.attached` and `State.elements`, field by field.
+ */
+export function itemIndexesMoved(
+  indexes: { readonly attached: AttachedIndex; readonly elements: ElementIndex }, key: ItemKey, old: OpenItem | undefined, item: OpenItem | undefined,
+): { attached: AttachedIndex; elements: ElementIndex } {
+  const attached = itemsDrop(indexes.attached, key, old?.attachedTo ?? null, compareOccurrenceId);
+  const elements = itemsDrop(indexes.elements, key, old === undefined ? null : itemByElement(old), compareStrings);
+  return item === undefined ? { attached, elements } : {
+    attached: itemsPut(attached, key, item.attachedTo, compareOccurrenceId), elements: itemsPut(elements, key, itemByElement(item), compareStrings),
+  };
+}
+
 /** Lean's `itemsPut`: `index` with the item key `item` under `key`, if it names one (`ownersPut`'s shape). */
 export function itemsPut<K>(index: OrderedMap<K, ItemSet>, item: ItemKey, key: K | null, cmp: (left: K, right: K) => number): OrderedMap<K, ItemSet> {
   if (key === null) return index;
@@ -146,6 +169,20 @@ export function itemsIn<K>(
 /** Lean's `itemsOf`: the index of `items` by `named`, built in one pass, what the renaming writes and the host restores. */
 export function itemsOf<K>(named: (item: OpenItem) => K | null, items: OpenItems, cmp: (left: K, right: K) => number): OrderedMap<K, ItemSet> {
   return orderedEntries(items).reduce<OrderedMap<K, ItemSet>>((index, [key, item]) => itemsPut(index, key, named(item), cmp), null);
+}
+
+/**
+ * The attachment and element indexes without the open items `items`, each dropped from under the keys it names: the
+ * upkeep of `State.attached` and `State.elements` by Lean's cuts of the open items (`closeOwnItems`, `disarm`,
+ * `clearInside`, `withdrawInside`).
+ */
+export function itemIndexesCut(
+  indexes: { readonly attached: AttachedIndex; readonly elements: ElementIndex }, items: readonly OpenItem[],
+): { attached: AttachedIndex; elements: ElementIndex } {
+  return {
+    attached: items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), indexes.attached),
+    elements: items.reduce((index, item) => itemsDrop(index, item.id, itemByElement(item), compareStrings), indexes.elements),
+  };
 }
 
 /** Lean's `OpenItem.busy`: the scope occurrence an open item keeps busy, none for a passive one. */

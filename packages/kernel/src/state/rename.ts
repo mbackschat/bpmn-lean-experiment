@@ -14,8 +14,8 @@ import {
   scopeList,
   insertItem, itemList, type OpenItems,
 } from "../state.js";
-import { assertNever } from "../il/types.js";
-import { itemsOf, ownersOf } from "./busy.js";
+import { assertNever, compareStrings } from "../il/types.js";
+import { itemByElement, itemsOf, ownersOf } from "./busy.js";
 
 /** An issue renaming that fixes every committed issue. */
 export type Rename = (issue: Issue) => Issue;
@@ -141,7 +141,7 @@ export function recountBusy(state: State): State {
 
 /**
  * Every derived index of `state` rebuilt from the content it summarizes, as `renameState` rebuilds them: the busy index
- * recounted (`recountBusy`), the owner and attachment indexes built afresh (`ownersOf`, `itemsOf`) and the
+ * recounted (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`) and the
  * running-context index built afresh (`holdersOf`). What the host restores a decoded state to, since the wire carries no
  * derived index.
  */
@@ -149,6 +149,7 @@ export function restoreIndexes(state: State): State {
   const compensation = state.slots.compensation;
   return recountBusy({
     ...state, owners: ownersOf(state.scopes), attached: itemsOf((item) => item.attachedTo, state.openItems, compareOccurrenceId),
+    elements: itemsOf(itemByElement, state.openItems, compareStrings),
     slots: { ...state.slots, compensation: { ...compensation, holders: holdersOf(compensation.runs) } },
   });
 }
@@ -165,8 +166,8 @@ export function renameState(
 ): State {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
-  // The busy, owner and attachment indexes are keyed by identities `rename` may rename: recounted and rebuilt, in one
-  // pass over the renamed state, as the renaming itself walks every entry.
+  // The busy, owner, attachment and element indexes are keyed by identities `rename` may rename: recounted and rebuilt,
+  // in one pass over the renamed state, as the renaming itself walks every entry.
   const renamed = recountBusy({
     ...state,
     // Renamed scope occurrences are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
@@ -194,5 +195,6 @@ export function renameState(
   });
   return {
     ...renamed, owners: ownersOf(renamed.scopes), attached: itemsOf((item) => item.attachedTo, renamed.openItems, compareOccurrenceId),
+    elements: itemsOf(itemByElement, renamed.openItems, compareStrings),
   };
 }

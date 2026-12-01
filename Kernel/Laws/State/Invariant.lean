@@ -690,6 +690,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   tokensIn : TokensIndexed s
   owners : OwnersIndexed s
   attached : AttachedIndexed s
+  elements : ElementsIndexed s
   holders : HoldersIndexed s.slots.compensation
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
@@ -720,13 +721,6 @@ theorem Within.depth {s : State} {scope : ScopeOccurrenceId} (within : Within s 
   | parent child parent _ member link _ ih =>
     obtain ⟨n, depth⟩ := ih rooted
     exact ⟨n + 1, .child child parent n member link depth⟩
-
-/-- A property every step of a left fold keeps over the list's members holds of the fold. -/
-theorem foldl_keeps {α β : Type} (P : α → Prop) (f : α → β → α) :
-    ∀ (l : List β) (a : α), (∀ a b, b ∈ l → P a → P (f a b)) → P a → P (l.foldl f a)
-  | [], _, _, holds => holds
-  | b :: l, a, step, holds =>
-    foldl_keeps P f l (f a b) (fun a' b' member => step a' b' (List.mem_cons_of_mem _ member)) (step a b (by simp) holds)
 
 /-- Two scope occurrences of a state whose identifiers are distinct and which share an identifier are one. -/
 theorem scope_unique {s : State} (distinct : Distinct s) {first second : ScopeOccurrence} (one : first ∈ s.scopes)
@@ -876,7 +870,8 @@ def sample (kind : OpenKind) : State :=
       { processInstance := .named "p", element := ⟨"Inner"⟩, role := .element, count := 1 },
       { processInstance := .named "p", element := ⟨"Outer"⟩, role := .element, count := 1 }]
     busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2
-    owners := ownersOf sampleScopes, attached := itemsOf (·.attachedTo) (ofItems [innerItem kind, outerItem kind]) }
+    owners := ownersOf sampleScopes, attached := itemsOf (·.attachedTo) (ofItems [innerItem kind, outerItem kind])
+    elements := itemsOf (·.byElement) (ofItems [innerItem kind, outerItem kind]) }
 
 /-- The sample's standing keys are its history. -/
 theorem sample_historic (kind : OpenKind) : Historic (sample kind) :=

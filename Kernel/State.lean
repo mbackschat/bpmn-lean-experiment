@@ -232,6 +232,11 @@ structure State where
   (`Laws.State.AttachedIndexed`), so disarming a host reads its items (`State.attachedItems`) without a pass over the open
   items. Written with the open items, only by the State layer; `State.renameState` rebuilds it. -/
   attached : ItemIndex OccurrenceId := ∅
+  /-- The element index (DC21): under each element's identifier, the keys of its open items (`Laws.State.ElementsIndexed`),
+  so a write is offered to the Conditional items within a scope occurrence as one key range per Conditional element
+  (`Feature.Subscriptions.writeCandidates`), without a pass over the open items. Written with the open items, only by the State
+  layer; `State.renameState` rebuilds it. -/
+  elements : ItemIndex String := ∅
 
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader of
@@ -498,6 +503,8 @@ def putItem (state : State) (item : OpenItem) : State :=
       openItems := state.openItems.insert item.id item
       attached := itemsPut (itemsDrop state.attached item.id ((state.openItems[item.id]?).bind (·.attachedTo))) item.id
         item.attachedTo
+      elements := itemsPut (itemsDrop state.elements item.id ((state.openItems[item.id]?).bind (·.byElement))) item.id
+        item.byElement
       busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) }
 
@@ -524,6 +531,7 @@ def closeItem (state : State) (id : ItemKey) : State :=
   { state with
       openItems := state.openItems.erase id
       attached := itemsDrop state.attached id ((state.openItems[id]?).bind (·.attachedTo))
+      elements := itemsDrop state.elements id ((state.openItems[id]?).bind (·.byElement))
       busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) }
 

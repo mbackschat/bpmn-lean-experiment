@@ -335,4 +335,92 @@ end ItemIndex
 clause of the attachment index. -/
 abbrev AttachedIndexed (s : State) : Prop := ItemsIndexedBy s.attached s.openItems (·.attachedTo)
 
+/-- `State.elements` indexes the open items by their element (`ItemsIndexedBy`): the `WellFormed` clause of the element
+index. -/
+abbrev ElementsIndexed (s : State) : Prop := ItemsIndexedBy s.elements s.openItems (·.byElement)
+
+/-! ## Key sets read by lookup -/
+
+/-- A read, by lookup, of the keys of a set that holds every key whose item `f` selects is `f`'s filter of the open
+items, in key order. -/
+theorem keys_filterMap_complete {α : Type} {items : OpenItems} {keys : TreeMap ItemKey Unit compare}
+    (f : OpenItem → Option α) (complete : ∀ k item, items[k]? = some item → (f item).isSome → k ∈ keys) :
+    keys.keys.filterMap (fun k => (items[k]?).bind f) = (itemList items).filterMap f := by
+  have drop : ∀ l : List ItemKey, l.filterMap (fun k => (items[k]?).bind f) =
+      (l.filter fun k => ((items[k]?).bind f).isSome).filterMap (fun k => (items[k]?).bind f) := by
+    intro l
+    induction l with
+    | nil => rfl
+    | cons k rest ih =>
+      cases h : (items[k]?).bind f with
+      | none => simp [h, ih]
+      | some v => simp [h, ih]
+  have whole : (itemList items).filterMap f = (items.toList.map (·.1)).filterMap (fun k => (items[k]?).bind f) := by
+    rw [itemList_toList]
+    suffices read : ∀ l : List (ItemKey × OpenItem), (∀ e ∈ l, e ∈ items.toList) →
+        (l.map (·.2)).filterMap f = (l.map (·.1)).filterMap (fun k => (items[k]?).bind f) from read _ fun _ h => h
+    intro l
+    induction l with
+    | nil => intro _; rfl
+    | cons e rest ih =>
+      intro listed
+      have here : items[e.1]? = some e.2 :=
+        Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (listed e (List.mem_cons_self ..))
+      simp only [List.map_cons, List.filterMap_cons, here, Option.bind_some,
+        ih fun x h => listed x (List.mem_cons_of_mem _ h)]
+  rw [whole, drop keys.keys, drop (items.toList.map (·.1))]
+  congr 1
+  apply eq_of_sorted_mem (Std.ExtTreeMap.ordered_keys.filter _) ((Range.keys_sorted items).filter _)
+  intro k
+  rw [List.mem_filter, List.mem_filter, Std.ExtTreeMap.mem_keys, Range.mem_keys]
+  constructor
+  · rintro ⟨_, selected⟩
+    refine ⟨?_, selected⟩
+    cases found : items[k]? with
+    | none => simp [found] at selected
+    | some item => rfl
+  · rintro ⟨_, selected⟩
+    refine ⟨?_, selected⟩
+    cases found : items[k]? with
+    | none => simp [found] at selected
+    | some item => exact complete k item found (by simpa [found] using selected)
+
+/-- Inserting keys into a key set holds what it held and the keys inserted. -/
+theorem mem_foldl_insert {keys : TreeMap ItemKey Unit compare} {k : ItemKey} :
+    ∀ l : List ItemKey, k ∈ l.foldl (fun (t : TreeMap ItemKey Unit compare) key => t.insert key ()) keys ↔ k ∈ l ∨ k ∈ keys
+  | [] => by simp
+  | key :: rest => by
+    rw [List.foldl_cons, mem_foldl_insert (keys := keys.insert key ()) rest, Std.ExtTreeMap.mem_insert,
+      Std.LawfulEqCmp.compare_eq_iff_eq, List.mem_cons]
+    constructor
+    · rintro (inside | rfl | held)
+      · exact .inl (.inr inside)
+      · exact .inl (.inl rfl)
+      · exact .inr held
+    · rintro ((rfl | inside) | held)
+      · exact .inr (.inl rfl)
+      · exact .inl inside
+      · exact .inr (.inr held)
+
+/-- Inserting the open items' keys into a key set holds what it held and the keys inserted. -/
+theorem mem_foldl_insert_id {keys : TreeMap ItemKey Unit compare} {k : ItemKey} (l : List OpenItem) :
+    k ∈ l.foldl (fun (t : TreeMap ItemKey Unit compare) (item : OpenItem) => t.insert item.id ()) keys ↔
+      k ∈ l.map (·.id) ∨ k ∈ keys := by
+  rw [← mem_foldl_insert (keys := keys) (l.map (·.id)), List.foldl_map]
+
+/-- A fold whose every step keeps a key holds it once one step of it does, whatever that step started from. -/
+theorem mem_foldl_grows {β : Type} (g : TreeMap ItemKey Unit compare → β → TreeMap ItemKey Unit compare) {k : ItemKey}
+    (grows : ∀ acc b, k ∈ acc → k ∈ g acc b) :
+    ∀ (l : List β) (acc : TreeMap ItemKey Unit compare), (k ∈ acc ∨ ∃ b ∈ l, ∀ acc, k ∈ g acc b) → k ∈ l.foldl g acc
+  | [], _, .inl held => held
+  | [], _, .inr ⟨_, member, _⟩ => absurd member List.not_mem_nil
+  | b :: rest, acc, held => by
+    rw [List.foldl_cons]
+    refine mem_foldl_grows g grows rest _ ?_
+    rcases held with held | ⟨b', member, adds⟩
+    · exact .inl (grows acc b held)
+    · rcases List.mem_cons.mp member with rfl | later
+      · exact .inl (adds acc)
+      · exact .inr ⟨b', later, adds⟩
+
 end Kernel.Laws.State

@@ -4,6 +4,8 @@ public import Kernel.Hooks
 public import Kernel.Laws.State.Invariant
 public import Kernel.Laws.Hooks
 import Kernel.Laws.State.Counters
+import Kernel.Laws.State.Attached
+public import Kernel.Laws.State.Subtree
 public import Kernel.Laws.Except
 public import Kernel.Laws.Step.Contract
 import Kernel.Laws.Step.Elements
@@ -19,7 +21,7 @@ import all Kernel.Feature.Subscriptions.Delivery
 /-! # Laws of subscriptions: the hooks
 
 What `Kernel.Feature.Subscriptions`' hooks do and keep of an invariant, under the operations record
-`SubscriptionsOps`. The rules of the subscriptions semantics over open items and their non-vacuity witnesses are
+`SubscriptionsOps`, and that a write is offered by index to the items a scan would offer it to (`offered_eq`). The rules of the subscriptions semantics over open items and their non-vacuity witnesses are
 `Kernel.Laws.Subscriptions.Rules`', and the Timer lexeme laws, which read no state,
 `Kernel.Laws.Subscriptions.Timers`'. Nothing executable imports this module.
 -/
@@ -660,5 +662,138 @@ theorem region_host {state : State} (indexed : Laws.State.OwnersIndexed state) (
     Feature.Subscriptions.Withdrawal.region state (.host occurrence) =
       (state.scopes.filter (·.occurrence == some occurrence)).flatMap fun scope => state.inside scope.id := by
   rw [Feature.Subscriptions.Withdrawal.region, Laws.State.ownedBy_eq indexed]
+
+/-! ## Offering a write by index (DC21)
+
+`Feature.Subscriptions.writeCandidates` reads the open items a write is offered to off the element and attachment indexes;
+`offered_eq` proves it the filter of every open item it replaces, in the same key order, in every well-formed state. -/
+
+section Offered
+
+open Kernel.Laws.State
+
+/-- What `inSubtree`'s walk (`climbsTo`) accepts lies within the owner's key: it climbs parent links, each a key's parent. -/
+theorem climbsTo_within {s : State} {w : ScopeOccurrenceId} :
+    ∀ fuel x, Feature.Subscriptions.climbsTo s w fuel x = true → State.atOrBelow w x = true
+  | 0, _, walked => by simp [Feature.Subscriptions.climbsTo] at walked
+  | fuel + 1, x, walked => by
+    rw [Feature.Subscriptions.climbsTo] at walked
+    split at walked
+    · rename_i same
+      rw [beq_iff_eq.mp same, atOrBelow_def]
+      simp
+    · split at walked
+      · cases walked
+      · split at walked
+        · rename_i parent found
+          obtain ⟨entry, at_, link⟩ := Option.bind_eq_some_iff.mp found
+          have named := (scopeOf?_some at_).2
+          have up : x.parent? = some parent := by rw [← named]; exact link
+          exact atOrBelow_child up (climbsTo_within fuel parent walked)
+        · cases walked
+
+theorem inSubtree_within {s : State} {w x : ScopeOccurrenceId} (walked : Feature.Subscriptions.inSubtree s w x = true) :
+    State.atOrBelow w x = true :=
+  climbsTo_within _ _ walked
+
+/-- An open item of a Conditional element whose trigger passes the write, keyed within the write's scope occurrence, is
+among `conditionalWithin`'s keys, wherever the element index indexes the open items. -/
+theorem mem_conditionalWithin {ctx : Ctx} {s : State} {write : WriteEvent} (ready : RangeKeyed s)
+    (indexed : ElementsIndexed s) {k : ItemKey} {item : OpenItem} (found : s.openItems[k]? = some item)
+    {trigger : ConditionTrigger} (condition : Feature.Subscriptions.conditionOf? ctx item.element = some trigger)
+    (passed : Feature.Subscriptions.passes trigger write = true) (within : State.atOrBelow write.scope item.scope = true) :
+    k ∈ Feature.Subscriptions.conditionalWithin ctx s write := by
+  have member : k ∈ s.elements.getD item.element.value ∅ :=
+    (indexed.members _ k).mpr (by simp [namedIn, found, OpenItem.byElement])
+  rw [Std.ExtTreeMap.getD_eq_getD_getElem?] at member
+  cases at_ : s.elements[item.element.value]? with
+  | none => simp [at_] at member
+  | some inner =>
+    rw [at_, Option.getD_some] at member
+    unfold Feature.Subscriptions.conditionalWithin
+    rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
+    refine mem_foldl_grows _ (fun acc b held => ?_) _ _
+      (.inr ⟨(item.element.value, inner), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr at_, fun acc => ?_⟩)
+    · split
+      · split
+        · exact (mem_foldl_insert _).mpr (.inr held)
+        · exact held
+      · exact held
+    · have element : ({ value := item.element.value } : ElementId) = item.element := rfl
+      dsimp only
+      rw [element, condition]
+      simp only [passed, ite_true]
+      refine (mem_foldl_insert _).mpr (.inl ?_)
+      rw [Range.rangeKeys_eq_filter _ (itemWithin_interval write.scope), List.mem_filter, Range.mem_keys]
+      refine ⟨Std.ExtTreeMap.mem_iff_isSome_getElem?.mp member, ?_⟩
+      rw [ready.item_scope found]
+      exact within
+
+/-- `candidateKeys` holds `conditionalWithin`'s keys. -/
+theorem conditionalWithin_offered {ctx : Ctx} {s : State} {write : WriteEvent} {k : ItemKey}
+    (held : k ∈ Feature.Subscriptions.conditionalWithin ctx s write) : k ∈ Feature.Subscriptions.candidateKeys ctx s write := by
+  unfold Feature.Subscriptions.candidateKeys
+  split
+  · exact (mem_foldl_insert_id _).mpr (.inr held)
+  · exact held
+
+/-- **Offering a write by index** (`Feature.Subscriptions.writeCandidates`) offers it to today's filter of the open items, in
+the same key order, in every well-formed state: an item whose home scope lies in the write's subtree is keyed within the
+write's scope occurrence, or is attached to the occurrence that owns it (`Owned.attachments`, `OwnedBelow`). -/
+theorem offered_eq {program : Program} (ctx : Ctx) {s : State} (formed : WellFormed program s) (write : WriteEvent) :
+    Feature.Subscriptions.writeCandidates ctx s write = (itemList s.openItems).filterMap (Feature.Subscriptions.offer ctx s write) := by
+  unfold Feature.Subscriptions.writeCandidates
+  apply keys_filterMap_complete
+  intro k item found selected
+  have ready := formed.rangeKeyed
+  have listed : item ∈ itemList s.openItems := mem_itemList.mpr ⟨k, found⟩
+  have keyed : item.id = k := formed.distinct.items k item found
+  obtain ⟨trigger, condition, passed, walked⟩ : ∃ trigger, Feature.Subscriptions.conditionOf? ctx item.element = some trigger ∧
+      Feature.Subscriptions.passes trigger write = true ∧
+      Feature.Subscriptions.inSubtree s write.scope (Feature.Subscriptions.homeScope s item) = true := by
+    unfold Feature.Subscriptions.offer Feature.Subscriptions.itemCondition? at selected
+    cases c : Feature.Subscriptions.conditionOf? ctx item.element with
+    | none => simp [c] at selected
+    | some trigger =>
+      simp only [c, Option.bind_some] at selected
+      split at selected
+      · rename_i both
+        simp only [Bool.and_eq_true] at both
+        exact ⟨trigger, rfl, both.1, both.2⟩
+      · simp at selected
+  have byRange := fun (within : State.atOrBelow write.scope item.scope = true) =>
+    conditionalWithin_offered (mem_conditionalWithin ready formed.elements found condition passed within)
+  unfold Feature.Subscriptions.homeScope at walked
+  cases hung : item.attachedTo with
+  | none =>
+    simp only [hung] at walked
+    exact byRange (inSubtree_within walked)
+  | some host =>
+    simp only [hung, ownScope_eq] at walked
+    cases local_ : (s.ownedBy host).find? (·.calledInstance.isNone) with
+    | none =>
+      rw [local_] at walked
+      exact byRange (inSubtree_within walked)
+    | some entry =>
+      rw [local_] at walked
+      simp only [Option.map_some, Option.getD_some] at walked
+      have within := inSubtree_within walked
+      obtain ⟨inScopes, owner⟩ := mem_ownedBy (List.mem_of_find?_eq_some local_)
+      by_cases same : entry.id = write.scope
+      · have stands : s.scopeOf? write.scope = some entry := by
+          rw [← same]; exact scopeOf?_of_mem formed.distinct.scopesKeyed inScopes
+        unfold Feature.Subscriptions.candidateKeys
+        rw [stands, Option.bind_some, owner]
+        refine (mem_foldl_insert_id _).mpr (.inl ?_)
+        rw [attachedItems_eq formed.attached host]
+        refine List.mem_map.mpr ⟨item, List.mem_filter.mpr ⟨listed, by simp [hung]⟩, keyed⟩
+      · obtain ⟨occurrence, present, named, facts⟩ := formed.owned.attachments item listed host hung
+        have placed := facts.2
+        have link := formed.ownedBelow entry inScopes occurrence present (by rw [owner, named])
+        have up : entry.id.parent? = some item.scope := by rw [← placed]; exact link
+        exact byRange (atOrBelow_parent up within same)
+
+end Offered
+
 
 end Kernel.Laws.Subscriptions

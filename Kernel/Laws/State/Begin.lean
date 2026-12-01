@@ -148,7 +148,8 @@ theorem StartsReserved.closeOwnItems {before after : State} {occurrence : Occurr
   exact { starts_ with
     instances, started, itemMap := ⟨(by rw [starts_.itemMap.1]), starts_.itemMap.2⟩
     queues := ⟨starts_.queues.signals, starts_.queues.tokens, starts_.queues.queuedSignals, starts_.queues.queuedTokens⟩
-    attachedIndex := by rw [starts_.itemMap.1, starts_.attachedIndex] }
+    attachedIndex := by rw [starts_.itemMap.1, starts_.attachedIndex]
+    elementsIndex := by rw [starts_.itemMap.1, starts_.elementsIndex] }
 
 /-- Starting an occurrence that no queued begin names, then closing the items that wait for it, as the completion
 pipeline does: the closing leaves no item on what began, so the start begins nothing an item holds. -/
@@ -273,6 +274,7 @@ theorem clearInside_wellFormed {s : State} (formed : WellFormed program s) {scop
     (clearInside_indexed s scope keep) (clearInside_tokensIn formed.tokensIn scope keep)
     (clearInside_owners formed.rangeKeyed formed.owners scope keep)
     (clearInside_attached formed.rangeKeyed formed.attached scope keep)
+    (clearInside_elements formed.rangeKeyed formed.elements scope keep)
 
 /-- Clearing everything inside a present scope occurrence keeps a state well-formed: what hangs on an occurrence lies in
 its scope occurrence, so nothing left outside hangs on one removed. -/

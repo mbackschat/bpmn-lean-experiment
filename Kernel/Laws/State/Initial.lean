@@ -84,6 +84,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
       · cases Option.some.inj found; rfl
       · cases found
   attached := by rw [AttachedIndexed, initial_eq]; exact .empty _
+  elements := by rw [ElementsIndexed, initial_eq]; exact .empty _
 
 /-- The fresh instance's root was issued. -/
 theorem initial_rootIssued (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :

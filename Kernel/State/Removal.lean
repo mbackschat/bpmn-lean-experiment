@@ -41,6 +41,7 @@ def closeOwnItems (state : State) (id : OccurrenceId) : State :=
   { state with
       openItems := eraseRange state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)
       attached := own.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached
+      elements := own.foldl (fun index item => itemsDrop index item.id item.byElement) state.elements
       busyCount := busyUnmark state.busyCount (own.flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing (own.flatMap OpenItem.busy) }
 
@@ -55,6 +56,7 @@ def disarm (state : State) (host : OccurrenceId) : State :=
   { state with
       openItems := attached.foldl (fun cut item => cut.erase item.id) state.openItems
       attached := attached.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached
+      elements := attached.foldl (fun index item => itemsDrop index item.id item.byElement) state.elements
       occurrenceMap := dropped.foldl (·.erase ·) state.occurrenceMap
       itemOrdinals := dropped.foldl (·.erase ·) state.itemOrdinals
       busyCount := busyUnmark state.busyCount (attached.flatMap OpenItem.busy)
@@ -87,6 +89,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       tokensIn := taken.1
       openItems := items.foldl (fun cut item => cut.erase item.id) journalled.openItems
       attached := items.foldl (fun index item => itemsDrop index item.id item.attachedTo) journalled.attached
+      elements := items.foldl (fun index item => itemsDrop index item.id item.byElement) journalled.elements
       itemOrdinals := removed.foldl (fun ordinals occurrence => ordinals.erase occurrence.id) journalled.itemOrdinals
       occurrenceMap := removed.foldl (fun occurrences occurrence => occurrences.erase occurrence.id) journalled.occurrenceMap
       scopeMap := eraseRange journalled.scopeMap scope fun key => below scope.segments key.segments
@@ -142,6 +145,7 @@ def withdrawInside (state : State) (scope : ScopeOccurrenceId) : State :=
   { state with
       openItems := items.foldl (fun cut item => cut.erase item.id) state.openItems
       attached := items.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached
+      elements := items.foldl (fun index item => itemsDrop index item.id item.byElement) state.elements
       busyCount := busyUnmark state.busyCount (items.flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing (items.flatMap OpenItem.busy) }
 

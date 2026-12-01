@@ -9,7 +9,7 @@ import {
   occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot,
 } from "../state.js";
-import { itemsDrop, itemsIn, ownersDrop } from "./busy.js";
+import { itemIndexesCut, itemsIn, ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, itemsInside, occurrencesWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
@@ -34,7 +34,7 @@ export function closeOwnItems(state: State, id: OccurrenceId): State {
   return {
     ...state,
     openItems: eraseRange(state.openItems, anchor, (key) => key.occurrence === id, compareItemKey),
-    attached: own.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), state.attached),
+    ...itemIndexesCut(state, own),
     busyCount: busyUnmark(state.busyCount, closed),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };
@@ -57,7 +57,7 @@ export function disarm(state: State, host: OccurrenceId): State {
   return {
     ...state,
     openItems: items.reduce((open, item) => orderedErase(open, item.id, compareItemKey), state.openItems),
-    attached: items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), state.attached),
+    ...itemIndexesCut(state, items),
     occurrences: dropped.reduce((occurrences, id) => orderedErase(occurrences, id, compareOccurrenceId), state.occurrences),
     itemOrdinals: dropped.reduce((ordinals, id) => orderedErase(ordinals, id, compareOccurrenceId), state.itemOrdinals),
     // The occurrences dropped are unbegun, so they kept nothing busy.
@@ -115,7 +115,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     queuedTokens: takenUnits.reduce((queued, unit) => orderedErase(queued, unit, compareUnitKey), journalled.queuedTokens),
     tokensIn,
     openItems: items.reduce((open, item) => orderedErase(open, item.id, compareItemKey), journalled.openItems),
-    attached: items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), journalled.attached),
+    ...itemIndexesCut(journalled, items),
     itemOrdinals: removed.reduce((ordinals, occurrence) => orderedErase(ordinals, occurrence.id, compareOccurrenceId), journalled.itemOrdinals),
     occurrences: removed.reduce((occurrences, occurrence) => orderedErase(occurrences, occurrence.id, compareOccurrenceId), journalled.occurrences),
     scopes: eraseRange(journalled.scopes, scope, (key) => below(scope, key), compareScopeOccurrenceId),
@@ -208,7 +208,7 @@ export function withdrawInside(state: State, scope: ScopeOccurrenceId): State {
   return {
     ...state,
     openItems: items.reduce((open, item) => orderedErase(open, item.id, compareItemKey), state.openItems),
-    attached: items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), state.attached),
+    ...itemIndexesCut(state, items),
     busyCount: busyUnmark(state.busyCount, closed),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };

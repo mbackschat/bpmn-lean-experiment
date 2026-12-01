@@ -32,6 +32,7 @@ by key, whatever the state; `disarm_eq` reads it as the filters it replaces. -/
 theorem disarm_def (s : State) (host : OccurrenceId) : s.disarm host = { s with
     openItems := (s.attachedItems host).foldl (fun cut item => cut.erase item.id) s.openItems
     attached := (s.attachedItems host).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached
+    elements := (s.attachedItems host).foldl (fun index item => itemsDrop index item.id item.byElement) s.elements
     occurrenceMap := ((s.attachedItems host).filterMap fun item =>
       ((s.occurrenceMap[item.id.occurrence]?).filter (!·.begun)).map fun _ => item.id.occurrence).foldl (·.erase ·)
         s.occurrenceMap
@@ -48,6 +49,8 @@ theorem closeOwnItems_def (state : State) (id : OccurrenceId) : state.closeOwnIt
       openItems := eraseRange state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)
       attached := (rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)).foldl
         (fun index item => itemsDrop index item.id item.attachedTo) state.attached
+      elements := (rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)).foldl
+        (fun index item => itemsDrop index item.id item.byElement) state.elements
       busyCount := busyUnmark state.busyCount
         ((rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)).flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing
@@ -161,6 +164,7 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
       tokensIn := (tokensTake s.tokensIn (s.subtree le scope)).1
       openItems := s.openItems.filter fun key _ => !(s.clearedItems le scope keep).any (·.id == key)
       attached := (s.clearedItems le scope keep).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached
+      elements := (s.clearedItems le scope keep).foldl (fun index item => itemsDrop index item.id item.byElement) s.elements
       itemOrdinals := s.itemOrdinals.filter fun id _ => !(s.clearedOccurrences le scope keep).any (·.id == id)
       occurrenceMap := s.occurrenceMap.filter fun key _ => !(s.clearedOccurrences le scope keep).any (·.id == key)
       scopeMap := s.scopeMap.filter fun key _ => !State.below scope.segments key.segments
@@ -213,6 +217,9 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
       attached := ((itemList s.openItems).filter fun item =>
         (s.subtree le scope).contains item.scope && !keep.contains item.id.occurrence).foldl
           (fun index item => itemsDrop index item.id item.attachedTo) s.attached
+      elements := ((itemList s.openItems).filter fun item =>
+        (s.subtree le scope).contains item.scope && !keep.contains item.id.occurrence).foldl
+          (fun index item => itemsDrop index item.id item.byElement) s.elements
       itemOrdinals := s.itemOrdinals.filter fun id _ => !((s.subtree le scope).reverse.flatMap fun current =>
         (s.occurrences.filter fun occurrence => occurrence.scope == current && !keep.contains occurrence.id).mergeSort
           fun a b => le a.position b.position).any (·.id == id)
@@ -838,6 +845,7 @@ theorem withdrawInside_eq (s : State) (scope : ScopeOccurrenceId) :
     s.withdrawInside scope = { s with
       openItems := s.openItems.filter fun key _ => !(s.itemsInside scope).any (·.id == key)
       attached := (s.itemsInside scope).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached
+      elements := (s.itemsInside scope).foldl (fun index item => itemsDrop index item.id item.byElement) s.elements
       busyCount := busyUnmark s.busyCount ((s.itemsInside scope).flatMap OpenItem.busy)
       idled := idleReport s.idled s.issuing ((s.itemsInside scope).flatMap OpenItem.busy) } := by
   simp only [State.withdrawInside, Range.foldl_erase_map_eq_filter]

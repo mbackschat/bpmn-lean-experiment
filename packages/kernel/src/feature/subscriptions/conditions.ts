@@ -45,11 +45,12 @@ import {
   itemKeyText, itemsInOrder, sameItemKey, type OccurrenceId,
   scopeOf,
   orderedSize, ownedBy,
-  itemList,
+  compareItemKey, itemList, type ItemKey, type OrderedMap, orderedEntries, orderedGet, orderedInsert,
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
-  EvaluationTag, ctxPositionLe, disarm, evalContext, inside, subscriptionOf, withdrawInside, withdrawOccurrence, type Ctx,
+  EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inside, itemKeysWithin, subscriptionOf, withdrawInside,
+  withdrawOccurrence, type Ctx,
 } from "../../hooks.js";
 
 /** `ownScope` of an open item: its host's own scope, else the item's scope. */
@@ -364,6 +365,40 @@ function depth(state: State, item: OpenItem): number {
 }
 
 /**
+ * Lean's `candidateKeys`: the keys of the open items of each element whose Conditional trigger passes `write`, keyed
+ * within the write's scope occurrence (one key range of the element index per such element, DC21), with those of the
+ * items attached to the occurrence that owns it, whose home scope it may be (`homeScope`), each once, in key order.
+ */
+function candidateKeys(ctx: Ctx, state: State, write: WriteEvent): ItemKey[] {
+  const add = (keys: OrderedMap<ItemKey, true>, key: ItemKey): OrderedMap<ItemKey, true> =>
+    orderedInsert(keys, key, true, compareItemKey);
+  const within = orderedEntries(state.elements).reduce<OrderedMap<ItemKey, true>>((keys, [element, items]) => {
+    const condition = conditionOfElement(ctx, element);
+    return condition !== null && passes(condition, write) ? itemKeysWithin(items, write.scope).reduce(add, keys) : keys;
+  }, null);
+  const host = scopeOf(state, write.scope)?.occurrence ?? null;
+  const keys = host === null ? within : attachedItems(state, host).map((item) => item.id).reduce(add, within);
+  return orderedEntries(keys).map(([key]) => key);
+}
+
+/**
+ * Lean's `writeCandidates`: the open Conditional items a write is offered to, with their triggers, in key order, read
+ * off the element and attachment indexes (`candidateKeys`) without a pass over the open items, and each kept only if its
+ * filters pass the write and its home scope lies in the subtree of the write's scope occurrence
+ * (`Laws.Subscriptions.offered_eq`).
+ */
+function writeCandidates(ctx: Ctx, state: State, write: WriteEvent): Array<readonly [OpenItem, ConditionTrigger]> {
+  return candidateKeys(ctx, state, write).flatMap((key): Array<readonly [OpenItem, ConditionTrigger]> => {
+    const item = orderedGet(state.openItems, key, compareItemKey);
+    const condition = item === undefined ? null : conditionOf(ctx, item);
+    return item !== undefined && condition !== null && passes(condition, write) &&
+      inSubtree(state, write.scope, homeScope(state, item))
+      ? [[item, condition]]
+      : [];
+  });
+}
+
+/**
  * `Hooks.written`: offer each write, in order, to the open Conditional items in the subtree of the scope that owns the
  * variable whose filters it passes, outermost first and then in opening order, CIB's top-down walk
  * (`ExecutionEntity.java:1731-1755`), and fire what each write's contests resolve to. All writes of a micro-step land
@@ -374,15 +409,9 @@ export function offerWrites(ctx: Ctx, writes: readonly WriteEvent[], state: Stat
   let current = state;
   const earlier: OpenItem[] = [];
   for (const write of writes) {
-    const offered = itemList(current.openItems).flatMap((item): Array<readonly [OpenItem, ConditionTrigger]> => {
-      const condition = conditionOf(ctx, item);
-      return condition !== null && passes(condition, write) && inSubtree(current, write.scope, homeScope(current, item))
-        ? [[item, condition]]
-        : [];
-    });
     const at = current;
     const positionLe = ctxPositionLe(ctx, at);
-    const ordered = [...offered].sort(([left], [right]) => depth(at, left) - depth(at, right) ||
+    const ordered = writeCandidates(ctx, at, write).sort(([left], [right]) => depth(at, left) - depth(at, right) ||
       (positionLe(left.position, right.position) ? (positionLe(right.position, left.position) ? 0 : -1) : 1));
     const fired: OpenItem[] = [];
     for (const [item, condition] of ordered) {

@@ -320,12 +320,15 @@ theorem putItem_eq (state : State) (item : OpenItem) : state.putItem item = { st
       openItems := state.openItems.insert item.id item
       attached := itemsPut (itemsDrop state.attached item.id ((state.openItems[item.id]?).bind (·.attachedTo))) item.id
         item.attachedTo
+      elements := itemsPut (itemsDrop state.elements item.id ((state.openItems[item.id]?).bind (·.byElement))) item.id
+        item.byElement
       busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) } := by
   simp only [State.putItem]
 
 theorem closeItem_eq (state : State) (id : ItemKey) : state.closeItem id = { state with
       openItems := state.openItems.erase id
       attached := itemsDrop state.attached id ((state.openItems[id]?).bind (·.attachedTo))
+      elements := itemsDrop state.elements id ((state.openItems[id]?).bind (·.byElement))
       busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) } := by
   simp only [State.closeItem]
 
@@ -360,6 +363,11 @@ theorem localScope?_stands {state : State} {host : OccurrenceId} {scope : ScopeO
     (found : state.localScope? host = some scope) : ∃ entry ∈ state.scopes, entry.id = scope := by
   obtain ⟨entry, member, same⟩ := Option.map_eq_some_iff.mp (by simpa only [State.localScope?] using found)
   exact ⟨entry, (mem_ownedBy (List.mem_of_find?_eq_some member)).1, same⟩
+
+/-- An occurrence's own scope is the first scope occurrence it owns that no called instance roots, else `scope`. -/
+theorem ownScope_eq (state : State) (host : OccurrenceId) (scope : ScopeOccurrenceId) :
+    state.ownScope host scope = (((state.ownedBy host).find? (·.calledInstance.isNone)).map (·.id)).getD scope := by
+  simp only [State.ownScope, State.localScope?]
 
 /-- A frame shows every name but an item of a Scope other than its own element. -/
 theorem shows_eq (state : State) (program : Program) (scope : ScopeOccurrenceId) (name : String) :

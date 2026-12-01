@@ -195,20 +195,22 @@ def passes (trigger : ConditionTrigger) (write : WriteEvent) : Bool :=
   trigger.variableName.all (· == write.name) &&
     (trigger.variableEvents.isEmpty || trigger.variableEvents.contains write.kind.name)
 
+/-- Whether `current` climbs to `owner` by parent links within `fuel` steps, no called instance's root on the way
+(`inSubtree`'s walk). -/
+def climbsTo (state : State) (owner : ScopeOccurrenceId) : Nat → ScopeOccurrenceId → Bool
+  | 0, _ => false
+  | fuel + 1, current =>
+    if current == owner then true
+    else if state.calledRoot current then false
+    else match (state.scopeOf? current).bind (·.parent) with
+      | some parent => climbsTo state owner fuel parent
+      | none => false
+
 /-- Whether `scope` lies in `owner`'s subtree, no called instance's root between them: CIB offers a write to the
 subscriptions under the scope that owns the variable (`VariableListenerInvocationListener.java:75-80`), whatever
 shadows it there, and a called instance has its own variables. -/
 def inSubtree (state : State) (owner scope : ScopeOccurrenceId) : Bool :=
-  let rec go (fuel : Nat) (current : ScopeOccurrenceId) : Bool :=
-    match fuel with
-    | 0 => false
-    | fuel + 1 =>
-      if current == owner then true
-      else if state.calledRoot current then false
-      else match (state.scopeOf? current).bind (·.parent) with
-        | some parent => go fuel parent
-        | none => false
-  go (state.scopeMap.size + 1) scope
+  climbsTo state owner (state.scopeMap.size + 1) scope
 
 /-- How deep an item's subscription sits: an Event Sub-Process start on its scope, any other item one level below. -/
 def depth (state : State) (item : OpenItem) : Nat :=
@@ -218,6 +220,39 @@ def depth (state : State) (item : OpenItem) : Nat :=
     | fuel + 1, some parent => go fuel parent (levels + 1)
   go state.scopeMap.size item.scope (if item.passive then 0 else 1)
 
+/-- The trigger of an open Conditional item a write is offered to: its filters pass the write and its home scope
+(`homeScope`) lies in the subtree of the scope occurrence that owns the variable (`inSubtree`). -/
+def offer (ctx : Ctx) (state : State) (write : WriteEvent) (item : OpenItem) : Option (OpenItem × ConditionTrigger) :=
+  (itemCondition? ctx item).bind fun trigger =>
+    if passes trigger write && inSubtree state write.scope (homeScope state item) then some (item, trigger) else none
+
+/-- The keys of the open items of each element whose Conditional trigger passes `write`, keyed within the write's scope
+occurrence: one key range of the element index (DC21) per such element. -/
+def conditionalWithin (ctx : Ctx) (state : State) (write : WriteEvent) : TreeMap ItemKey Unit compare :=
+  state.elements.foldl (fun (keys : TreeMap ItemKey Unit compare) element items =>
+    match conditionOf? ctx ⟨element⟩ with
+    | some trigger =>
+      if passes trigger write then
+        (rangeKeys items ⟨OccurrenceId.anchor write.scope, .wait, default⟩ (State.atOrBelow write.scope ·.occurrence.scope)).foldl
+          (fun (keys : TreeMap ItemKey Unit compare) key => keys.insert key ()) keys
+      else keys
+    | none => keys) ∅
+
+/-- `conditionalWithin` with the keys of the items attached to the owner of the write's scope occurrence, whose home
+scope it may be (`homeScope`). -/
+def candidateKeys (ctx : Ctx) (state : State) (write : WriteEvent) : TreeMap ItemKey Unit compare :=
+  match (state.scopeOf? write.scope).bind (·.occurrence) with
+  | some host =>
+    (state.attachedItems host).foldl (fun (keys : TreeMap ItemKey Unit compare) (item : OpenItem) => keys.insert item.id ())
+      (conditionalWithin ctx state write)
+  | none => conditionalWithin ctx state write
+
+/-- The open items a write is offered to (`offer`), in key order, read off the element and attachment indexes
+(`candidateKeys`, DC21) without a pass over the open items: `Laws.Subscriptions.offered_eq`. A called instance's keys lie
+within its Call's range, so its items of an element the caller's range reads are read too, and `offer` drops them. -/
+def writeCandidates (ctx : Ctx) (state : State) (write : WriteEvent) : List (OpenItem × ConditionTrigger) :=
+  (candidateKeys ctx state write).keys.filterMap fun key => (state.openItems[key]?).bind (offer ctx state write)
+
 /-- `Hooks.written`: offer each write, in order, to the open Conditional items in the subtree of the scope that owns
 the variable whose filters it passes, outermost first and then in opening order, CIB's top-down walk
 (`ExecutionEntity.java:1731-1755`), and fire what each write's contests resolve to. All writes of a micro-step land
@@ -225,9 +260,7 @@ before they are offered, so a later write can find true again an item whose inte
 enqueued: that firing runs first and decides the later write's contest, as the explicit write order makes it do. -/
 def offerWrites (ctx : Ctx) (writes : List WriteEvent) (state : State) : Outcome := do
   let (state, _) ← writes.foldlM (fun (state, earlier) write => do
-    let offered := (itemList state.openItems).filterMap fun item =>
-      (itemCondition? ctx item).bind fun trigger =>
-        if passes trigger write && inSubtree state write.scope (homeScope state item) then some (item, trigger) else none
+    let offered := writeCandidates ctx state write
     let ordered := offered.mergeSort fun (left, _) (right, _) =>
       depth state left < depth state right || (depth state left == depth state right && ctx.positionLe left.position right.position)
     let (state, fired) ← ordered.foldlM (fun (state, fired) (item, trigger) => do

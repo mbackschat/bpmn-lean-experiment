@@ -7,10 +7,11 @@ public import Kernel.Laws.State.Removal
 What the item cuts read by key (DC21) are, as the filters they replace: an occurrence's items, cut as one key range
 (`closeOwnItems_eq`), a host's attached items, read off the attachment index (`attachedItems_eq`, `disarm_eq`), and the
 items inside a scope occurrence (`withdrawInside_eq_of`), with what the cuts keep. The equations that see the bodies stay
-in `Kernel.Laws.State.Removal` (`closeOwnItems_def`, `disarm_def`). Every State-layer writer of the open items keeps the attachment index coherent with them
-(`AttachedIndexed`, DC21): putting and closing an item, closing an occurrence's items, disarming a host, clearing inside a
-scope occurrence and leaving it, removing an occurrence and withdrawing the items inside a scope occurrence; the
-renaming's rebuild is `Kernel.Laws.State.Rename`'s (`renameState_attached`). Nothing executable imports this module.
+in `Kernel.Laws.State.Removal` (`closeOwnItems_def`, `disarm_def`). Every State-layer writer of the open items keeps the
+attachment and element indexes coherent with them (`AttachedIndexed`, `ElementsIndexed`, DC21): putting and closing an
+item, closing an occurrence's items, disarming a host, clearing inside a scope occurrence and leaving it, removing an
+occurrence and withdrawing the items inside a scope occurrence; the renaming's rebuild is `Kernel.Laws.State.Rename`'s
+(`renameState_attached`, `renameState_elements`). Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -47,6 +48,8 @@ theorem closeOwnItems_eq (state : State) (id : OccurrenceId) (keyed : KeyedBy st
       openItems := state.openItems.filter fun _ item => item.id.occurrence != id
       attached := ((itemList state.openItems).filter (·.id.occurrence == id)).foldl
         (fun index item => itemsDrop index item.id item.attachedTo) state.attached
+      elements := ((itemList state.openItems).filter (·.id.occurrence == id)).foldl
+        (fun index item => itemsDrop index item.id item.byElement) state.elements
       busyCount := busyUnmark state.busyCount (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy)
       idled := idleReport state.idled state.issuing (((itemList state.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy) } := by
   rw [closeOwnItems_def, closeOwnItems_own keyed, Range.eraseRange_eq_filter _ (RangeScopes.own_interval id _ _),
@@ -67,6 +70,8 @@ theorem disarm_eq {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed 
     openItems := s.openItems.filter fun _ item => item.attachedTo != some host
     attached := ((itemList s.openItems).filter (·.attachedTo == some host)).foldl
       (fun index item => itemsDrop index item.id item.attachedTo) s.attached
+    elements := ((itemList s.openItems).filter (·.attachedTo == some host)).foldl
+      (fun index item => itemsDrop index item.id item.byElement) s.elements
     occurrenceMap := s.occurrenceMap.filter fun _ occurrence =>
       occurrence.begun || !((itemList s.openItems).filter (·.attachedTo == some host)).any (·.id.occurrence == occurrence.id)
     itemOrdinals := s.itemOrdinals.filter fun id _ => !s.occurrences.any fun occurrence =>
@@ -159,6 +164,8 @@ theorem withdrawInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOc
       openItems := s.openItems.filter fun _ item => !(s.inside scope).contains item.scope
       attached := (itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).foldl
         (fun index item => itemsDrop index item.id item.attachedTo) s.attached
+      elements := (itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).foldl
+        (fun index item => itemsDrop index item.id item.byElement) s.elements
       busyCount := busyUnmark s.busyCount
         ((itemList s.openItems |>.filter fun (item : OpenItem) => (s.inside scope).contains item.scope).flatMap OpenItem.busy)
       idled := idleReport s.idled s.issuing
@@ -216,6 +223,59 @@ theorem removeOccurrence_attached {s : State} (ready : RangeKeyed s) (indexed : 
 
 theorem withdrawInside_attached {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed s) (scope : ScopeOccurrenceId) :
     AttachedIndexed (s.withdrawInside scope) := by
+  rw [withdrawInside_eq]
+  have cut := indexed.cut (s.itemsInside scope) (listed_present ready.items fun item member => by
+    rw [itemsInside_eq ready] at member; exact (List.mem_filter.mp member).1)
+  rwa [Range.foldl_erase_map_eq_filter] at cut
+
+/-! ## The element index's writers -/
+
+theorem putItem_elements {s : State} (indexed : ElementsIndexed s) (item : OpenItem) : ElementsIndexed (s.putItem item) := by
+  rw [putItem_eq]
+  exact indexed.put item
+
+theorem closeItem_elements {s : State} (indexed : ElementsIndexed s) (id : ItemKey) : ElementsIndexed (s.closeItem id) := by
+  rw [closeItem_eq]
+  exact indexed.erase id fun _ found => found
+
+theorem closeOwnItems_elements {s : State} (keyed : KeyedBy s.openItems) (indexed : ElementsIndexed s) (id : OccurrenceId) :
+    ElementsIndexed (s.closeOwnItems id) := by
+  rw [closeOwnItems_eq s id keyed]
+  exact indexed.filter keyed _
+
+theorem disarm_elements {s : State} (ready : RangeKeyed s) (attached : AttachedIndexed s) (indexed : ElementsIndexed s)
+    (host : OccurrenceId) : ElementsIndexed (s.disarm host) := by
+  rw [disarm_eq ready attached]
+  exact indexed.filter ready.items _
+
+theorem clearInside_elements {s : State} (ready : RangeKeyed s) (indexed : ElementsIndexed s) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) : ElementsIndexed (s.clearInside le scope keep) := by
+  obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
+  rw [made]
+  have cut := indexed.cut (s.clearedItems le scope keep) (listed_present ready.items fun item member => by
+    rw [clearedItems_eq ready] at member; exact (List.mem_filter.mp member).1)
+  rwa [Range.foldl_erase_map_eq_filter] at cut
+
+theorem leaveScope_elements {s : State} (ready : RangeKeyed s) (indexed : ElementsIndexed s) (scope : ScopeOccurrenceId) :
+    ElementsIndexed (s.leaveScope le scope) := by
+  rw [(leaveScope_eq s scope).1]
+  exact clearInside_elements (le := le) ready indexed scope []
+
+theorem leaveAll_elements : ∀ (scopes : List ScopeOccurrence) (t : State), RangeKeyed t → ElementsIndexed t →
+    ElementsIndexed (scopes.foldl (fun t entry => t.leaveScope le entry.id) t)
+  | [], _, _, indexed => indexed
+  | entry :: rest, _, ready, indexed =>
+    leaveAll_elements rest _ (leaveScope_rangeKeyed ready entry.id) (leaveScope_elements ready indexed entry.id)
+
+/-- Removing an occurrence keeps the element index coherent: its record goes, and each scope occurrence it owns is
+left. -/
+theorem removeOccurrence_elements {s : State} (ready : RangeKeyed s) (indexed : ElementsIndexed s) (id : OccurrenceId) :
+    ElementsIndexed (s.removeOccurrence le id) := by
+  rw [removeOccurrence_def]
+  exact leaveAll_elements _ _ (withoutRecord_rangeKeyed ready id) (by rw [withoutRecord_eq]; exact indexed)
+
+theorem withdrawInside_elements {s : State} (ready : RangeKeyed s) (indexed : ElementsIndexed s) (scope : ScopeOccurrenceId) :
+    ElementsIndexed (s.withdrawInside scope) := by
   rw [withdrawInside_eq]
   have cut := indexed.cut (s.itemsInside scope) (listed_present ready.items fun item member => by
     rw [itemsInside_eq ready] at member; exact (List.mem_filter.mp member).1)

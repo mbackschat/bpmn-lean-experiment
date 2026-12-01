@@ -275,15 +275,15 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // and continuation bounds with a second copy of the publication (2,066,022 of long-burst's 2,067,466 bytes, 2026-11-13).
   // Nor the closure's unit-keyed families, the running micro-step's batches and the closure's issuer and issue table:
   // every committed state holds them empty, the issuer the seed's (`orderJournal`, DC4; `queueBatch`; `compact`, DC12),
-  // and a unit key is never a wire value. Nor the busy index, which `busyScopes` derives (DC21), nor the owner and
-  // attachment indexes, which the scope occurrences and the open items determine (DC21), nor the running-context index,
+  // and a unit key is never a wire value. Nor the busy index, which `busyScopes` derives (DC21), nor the owner,
+  // attachment and element indexes, which the scope occurrences and the open items determine (DC21), nor the running-context index,
   // which the runs determine (DC29): decoding rebuilds them (`restoreIndexes`). Nor the idle reports and the
   // token index, empty at commit (`orderJournal`). Every keyed family travels as its list view in key order, the decode
   // rebuilding its map (`keyed`).
   encodeState: (state) => {
     const {
       queuedTokens, queuedSignals, outboxes, transitions, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
-      idled, tokensIn, owners, attached, ...committed
+      idled, tokensIn, owners, attached, elements, ...committed
     } = state;
     if (queuedTokens !== null || queuedSignals !== null || outboxes !== null || transitions !== null || idled !== null || tokensIn !== null) {
       throw new Error("a committed state holds a unit key");
@@ -323,7 +323,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
       itemOrdinals: keyed("itemOrdinals", itemOrdinalsOf(wire.itemOrdinals)), scopeOrdinals: keyed("scopeOrdinals", slotOrdinalsOf(wire.scopeOrdinals)),
       occurrenceOrdinals: keyed("occurrenceOrdinals", slotOrdinalsOf(wire.occurrenceOrdinals)),
       queuedTokens: null, queuedSignals: null, outboxes: null, transitions: null, issuing: null, issueNext: 0, issued: null,
-      busyCount: null, idled: null, tokensIn: null, owners: null, attached: null,
+      busyCount: null, idled: null, tokensIn: null, owners: null, attached: null, elements: null,
     });
   },
   scriptOf,

@@ -429,6 +429,16 @@ theorem compact_attached {start : State} {log : RunLog} {s t : State} (ran : com
   rw [frame]
   exact renameState_attached _ _ _ s
 
+/-- A commit keeps the element index coherent, as it keeps the attachment index (`compact_attached`). -/
+theorem compact_elements {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+    (indexed : ElementsIndexed s) : ElementsIndexed t := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact indexed
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame]
+  exact renameState_elements _ _ _ s
+
 /-- **`WellFormed` across the commit** (`Phases.runOrder`'s compaction, DC12): a settled closure's state, ordered and
 compacted onto the counters of the state the closure started from, is well-formed when the settled state is, its
 counters are at most the start's (`CountersFrom`), its batches are empty, and its occurrences' keys lead with the scope
@@ -506,6 +516,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     tokensIn := compact_tokensIn ran fun _ _ => by simp
     owners := compact_owners ran formed.owners
     attached := compact_attached ran formed.attached
+    elements := compact_elements ran formed.elements
     holders := compact_holders ran formed.holders }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/

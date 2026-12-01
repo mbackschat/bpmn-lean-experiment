@@ -283,6 +283,7 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   index : after.tokensIn = before.tokensIn := by rfl
   ownersIndex : after.owners = before.owners := by rfl
   attachedIndex : after.attached = before.attached := by rfl
+  elementsIndex : after.elements = before.elements := by rfl
   /-- Every begun occurrence is keyed in the scope occurrence it begins in (DC26). -/
   keyed : begun.id.scope = request.scope
   /-- A fresh order position of the begun occurrence is a standing reservation's, or its identity's issue, which the
@@ -496,7 +497,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     · exact formed.owned.occurrenceScopes occurrence old
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
-    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?holders⟩
+    ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | ⟨old, _⟩
@@ -717,6 +718,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case tokensIn => exact by rw [TokensIndexed, begins.queued, begins.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, begins.ownersIndex, begins.scopeMap]; exact formed.owners
   case attached => exact by rw [AttachedIndexed, begins.attachedIndex, begins.itemMap.1]; exact formed.attached
+  case elements => exact by rw [ElementsIndexed, begins.elementsIndex, begins.itemMap.1]; exact formed.elements
   case itemRoles =>
     intro item member found inside named
     rcases members found inside with rfl | ⟨old, _⟩

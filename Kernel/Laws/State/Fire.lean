@@ -40,7 +40,8 @@ theorem closeItem_fired {s : State} (formed : WellFormed program s) {item : Open
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .erase _, tokens := .refl _,
       signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl,
-      attached := fun _ => by have a := closeItem_attached formed.attached item.id; rw [closeItem_eq] at a; exact a }
+      attached := fun _ => by have a := closeItem_attached formed.attached item.id; rw [closeItem_eq] at a; exact a,
+      elements := fun _ => by have a := closeItem_elements formed.elements item.id; rw [closeItem_eq] at a; exact a }
       rfl formed.startedOnce  (by have b := closeItem_busy formed.busy formed.distinct.items item.id; rw [closeItem_eq] at b; exact b), ?_⟩
   obtain ⟨waited, present, named, ⟨_, placed⟩⟩ := formed.owned.itemOccurrences item member
   have closed : ∀ other ∈ itemList ({ s with openItems := s.openItems.erase item.id } : State).openItems,
@@ -168,6 +169,9 @@ theorem withdrawInside_fired {s : State} (formed : WellFormed program s) {item :
       slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl,
       attached := fun _ => by
         have a := withdrawInside_attached formed.rangeKeyed formed.attached scope
+        rw [withdrawInside_eq_of formed.rangeKeyed] at a; exact a,
+      elements := fun _ => by
+        have a := withdrawInside_elements formed.rangeKeyed formed.elements scope
         rw [withdrawInside_eq_of formed.rangeKeyed] at a; exact a } rfl formed.startedOnce  (by have b := withdrawInside_busy formed.busy formed.rangeKeyed scope; rw [withdrawInside_eq_of formed.rangeKeyed] at b; exact b),
     fired.shrink rfl rfl rfl rfl (.refl _) rfl (fun _ inside => (mem_itemList_filter_val.mp (inside)).1) fun _ => id⟩
 

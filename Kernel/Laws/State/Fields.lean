@@ -93,7 +93,8 @@ def stateRows : List Field := [
   content ``Kernel.State.idled,
   ⟨``Kernel.State.tokensIn, .index [``Kernel.State.queuedTokens] fun state => { state with tokensIn := ∅ }⟩,
   ⟨``Kernel.State.owners, .index [``Kernel.State.scopeMap] fun state => { state with owners := ∅ }⟩,
-  ⟨``Kernel.State.attached, .index [``Kernel.State.openItems] fun state => { state with attached := ∅ }⟩]
+  ⟨``Kernel.State.attached, .index [``Kernel.State.openItems] fun state => { state with attached := ∅ }⟩,
+  ⟨``Kernel.State.elements, .index [``Kernel.State.openItems] fun state => { state with elements := ∅ }⟩]
 
 /-- The rows of the entries of `State`'s collections. -/
 def entryRows : List Field := [

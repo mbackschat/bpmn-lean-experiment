@@ -213,7 +213,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     intents := s.intents.map fun intent => { intent with origin := renameName r intent.origin }
     failure := s.failure.map (renameFailure r)
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
-    attached := (renameState r p c s).attached } := by
+    attached := (renameState r p c s).attached, elements := (renameState r p c s).elements } := by
   unfold renameState; rfl
 
 @[simp] theorem renameState_scopeOrdinals (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
@@ -239,15 +239,15 @@ theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continua
     slots := (renameState r p c s).slots, journal := (renameState r p c s).journal
     intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
-    attached := (renameState r p c s).attached } := by
+    attached := (renameState r p c s).attached, elements := (renameState r p c s).elements } := by
   unfold renameState; rfl
 
 /-- The renaming recounts the busy index from the busy list of the state it renames into, and rebuilds the owner index
-from its scope occurrences and the attachment index from its open items. -/
+from its scope occurrences and the attachment and element indexes from its open items. -/
 theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     ∃ renamed : State, renameState r p c s =
       { renamed with busyCount := busyMark ∅ renamed.busyScopes, owners := ownersOf renamed.scopeMap
-                     attached := itemsOf (·.attachedTo) renamed.openItems } := by
+                     attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems } := by
   unfold renameState; exact ⟨_, rfl⟩
 
 /-- The renaming leaves the owner index indexing the renamed scope occurrences, whatever the state it renames. -/
@@ -260,6 +260,13 @@ theorem renameState_owners (r p : Issue → Issue) (c : Continuation → Continu
 /-- The renaming leaves the attachment index indexing the renamed open items, whatever the state it renames. -/
 theorem renameState_attached (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     ItemsIndexedBy (renameState r p c s).attached (renameState r p c s).openItems (·.attachedTo) := by
+  obtain ⟨renamed, made⟩ := renameState_recounted r p c s
+  rw [made]
+  exact itemsOf_indexed _ renamed.openItems
+
+/-- The renaming leaves the element index indexing the renamed open items, whatever the state it renames. -/
+theorem renameState_elements (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
+    ItemsIndexedBy (renameState r p c s).elements (renameState r p c s).openItems (·.byElement) := by
   obtain ⟨renamed, made⟩ := renameState_recounted r p c s
   rw [made]
   exact itemsOf_indexed _ renamed.openItems

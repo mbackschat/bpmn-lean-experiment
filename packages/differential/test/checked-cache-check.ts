@@ -48,6 +48,8 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "owners[]": by(kernel.compareScopeOccurrenceId),
   attached: by(kernel.compareOccurrenceId),
   "attached[]": by(kernel.compareItemKey),
+  elements: by(types.compareStrings),
+  "elements[]": by(kernel.compareItemKey),
   "slots.parked": by(kernel.compareOccurrenceId),
   "slots.held": by(kernel.compareOccurrenceId),
   "slots.multiInstances": by(kernel.compareOccurrenceId),
@@ -274,6 +276,16 @@ export const indexRows: readonly IndexRow[] = [
       for (const [key, item] of entriesOf(state.openItems)) {
         const host = (item as { attachedTo: unknown }).attachedTo;
         if (host !== null) add(weights, `${keyText(host)}|${keyText(key)}`, 1);
+      }
+      return weights;
+    },
+  },
+  {
+    lean: "Kernel.State.elements", read: (state) => state.elements, index: pairWeights,
+    law: (state) => {
+      const weights: Weights = new Map();
+      for (const [key, item] of entriesOf(state.openItems)) {
+        add(weights, `${keyText((item as { element: unknown }).element)}|${keyText(key)}`, 1);
       }
       return weights;
     },
