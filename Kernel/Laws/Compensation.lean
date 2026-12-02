@@ -75,13 +75,13 @@ theorem precedes_congr {ctx other : Ctx} (same : ctx.program = other.program) :
 /-- `isRun` picks the run `Keyed` by the scope occurrence and the trigger. -/
 theorem isRun_iff (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (run : CompensationRun) :
     Feature.Compensation.isRun scope trigger run = true ↔ Keyed scope trigger run := by
-  simp [Feature.Compensation.isRun, Keyed]
+  simp only [Feature.Compensation.isRun, Bool.and_eq_true, beq_iff_eq, Keyed]
 
 /-- A run is `isRun` of a key exactly when it is the key's: the search `advance` runs over the list view. -/
 theorem isRun_key (scope : ScopeOccurrenceId) (trigger : OccurrenceName) (run : CompensationRun) :
     Feature.Compensation.isRun scope trigger run = (run.key == { scope, trigger }) := by
   rw [Bool.eq_iff_iff, isRun_iff, beq_iff_eq, Laws.State.key_mk]
-  simp [Keyed]
+  simp only [Keyed, RunKey.mk.injEq]
 
 /-- A run's lookup under its key is the list view's search for it (DC21): the map holds one run per key by type. -/
 theorem find?_isRun (m : RunMap) (key : RunKey) :
@@ -95,7 +95,8 @@ theorem find?_isRun (m : RunMap) (key : RunKey) :
     have found := Laws.State.mem_runList.mp member
     rw [hit, present] at found; cases found
   | some record =>
-    have member : record.toRun key ∈ runList m := Laws.State.mem_runList.mpr (by simpa using present)
+    have member : record.toRun key ∈ runList m := Laws.State.mem_runList.mpr (by simpa only [State.key_toRun,
+        State.toRecord_toRun] using present)
     have hit : ((runList m).find? (Feature.Compensation.isRun key.scope key.trigger)).isSome :=
       List.find?_isSome.mpr ⟨_, member, by rw [own, Laws.State.key_toRun]; exact beq_self_eq_true key⟩
     obtain ⟨run, found⟩ := Option.isSome_iff_exists.mp hit
@@ -154,8 +155,8 @@ theorem compensate_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opti
   · exact fun _ _ => eq_comm
   · intro _
     by_cases inside : record.scope ∈ Feature.Compensation.visibleScopes ctx state scope
-    · simp [inside, eq_comm]
-    · simp [inside]
+    · simp only [inside, not_true_eq_false, false_or, eq_comm, forall_const]
+    · simp only [inside, not_false_eq_true, true_or, false_implies]
 
 /-- The records of `pending` a test keeps back are those it does not keep, when the ones it keeps are exactly those
 `ready` holds of, each of them in `pending`. -/
@@ -202,7 +203,7 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
               completion))
             (begun.storeRun { Feature.Compensation.marked ctx run with pending := later, running := run.running ++ started })) := by
   cases fuel with
-  | zero => simp [Feature.Compensation.advance] at ran
+  | zero => simp only [ExceptT.stM_eq, Feature.Compensation.advance, reduceCtorEq] at ran
   | succ less =>
   simp only [Feature.Compensation.advance, bind, Except.bind] at ran
   split at ran
@@ -246,7 +247,8 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
           simp only [List.nil_append] at appended
           simp only [List.partition_eq_filter_filter] at progress mapped ⊢
           rw [appended]
-          refine .inr ⟨?later, started, result.1, ⟨fun record => ?_, fun record => ?_, by simp [Feature.Compensation.marked],
+          refine .inr ⟨?later, started, result.1, ⟨fun record => ?_, fun record => ?_, by simp only [List.map_append,
+              Feature.Compensation.marked],
             rfl⟩, ?_, ?_, ?_, own.2 ▸ begins, ?same⟩
           case same => rfl
           · rw [mapped, List.mem_mergeSort, List.mem_filter, Ready.any_iff]
@@ -255,14 +257,16 @@ theorem advance_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurren
             exact (List.perm_append_comm.trans ((List.mergeSort_perm _ _).append_right _)).trans
               (List.filter_append_perm _ _)
           · by_cases idle : run.pending = []
-            · exact .inr fun running => nonempty (by simp [Feature.Compensation.marked, idle, running])
+            · exact .inr fun running => nonempty (by simp only [Feature.Compensation.marked, idle, running,
+                List.isEmpty_nil, Bool.and_self])
             · exact .inl idle
           · refine Classical.or_iff_not_imp_left.mpr fun none => ?_
             rw [Classical.not_not.mp none, List.map_nil] at mapped
             have empty := List.perm_nil.mp ((List.mergeSort_perm _ _).symm.trans (.of_eq mapped.symm))
             rw [empty] at progress
             by_cases idle : run.running = []
-            · exact .inr (by simpa [Feature.Compensation.marked, idle] using progress)
+            · exact .inr (by simpa only [Feature.Compensation.marked, idle, ne_eq, List.append_eq_nil_iff, not_and,
+                List.isEmpty_nil, Bool.and_self, Bool.true_and, List.isEmpty_iff] using progress)
             · exact .inl idle
   · cases ran
 
@@ -285,7 +289,7 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
         after = (entered.retain (entered.slots.compensation.retained ++ Feature.Compensation.begunChildren record context)).signal
           (.begin { element := handler, scope := context, continuation := .compensation scope })) := by
   cases fuel with
-  | zero => simp [Feature.Compensation.beginHandler] at ran
+  | zero => simp only [Feature.Compensation.beginHandler, reduceCtorEq] at ran
   | succ less =>
   simp only [Feature.Compensation.beginHandler] at ran
   rcases handlerOf : record.handler with _ | handler <;> simp only [handlerOf] at ran
@@ -315,7 +319,7 @@ theorem release_spec {ctx : Ctx} {context : ScopeOccurrenceId} {state : State} {
       Feature.Compensation.advance ctx owner.scope owner.trigger
         ((state.leaveScope ctx.positionLe context).unholdRun owner.key context) less = .ok after := by
   cases fuel with
-  | zero => simp [Feature.Compensation.release] at ran
+  | zero => simp only [ExceptT.stM_eq, Feature.Compensation.release, reduceCtorEq] at ran
   | succ less =>
   simp only [Feature.Compensation.release, Feature.Compensation.leaveContext, Feature.Compensation.unhold] at ran
   split at ran
@@ -457,7 +461,7 @@ theorem ready_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurrence
       split at ran
       · cases ran
       · rename_i record pending
-        have same : record.completion = completion := by simpa using List.find?_some pending
+        have same : record.completion = completion := by simpa only [beq_iff_eq] using List.find?_some pending
         subst same
         split at ran
         · cases ran
@@ -470,7 +474,10 @@ theorem ready_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurrence
             · cases ran
             · rename_i result began
               cases ran
-              exact .inr (.inr ⟨owner, record, ⟨found, pending, by simpa using readied, by simpa using unblocked⟩,
+              exact .inr (.inr ⟨owner, record, ⟨found, pending, by simpa only [List.contains_eq_mem,
+                  Bool.not_eq_eq_eq_not, Bool.not_true, decide_eq_false_iff_not, Decidable.not_not] using readied, by simpa only [List.any_append,
+                      List.any_map, Bool.or_eq_false_iff, List.any_eq_false, Bool.not_eq_true, Function.comp_apply,
+                      Prod.forall, Bool.or_eq_true, List.any_eq_true, Prod.exists, not_or, not_exists, not_and] using unblocked⟩,
                 result.1, result.2, began, rfl⟩)
     · split at ran
       · rename_i context record held
@@ -510,7 +517,7 @@ theorem handlerEnded_spec {ctx : Ctx} {occurrence : Occurrence} {state after : S
     · cases ran
       exact .inr ⟨fun ⟨_, held⟩ => ‹¬ _› held, rfl⟩
   all_goals cases ran
-  all_goals exact .inr ⟨fun ⟨chosen, _⟩ => (by simp_all), rfl⟩
+  all_goals exact .inr ⟨fun ⟨chosen, _⟩ => (by simp_all only [reduceCtorEq]), rfl⟩
 
 /-- `Hooks.dropRuns` drops the runs whose scope occurrence lies in `scope`'s subtree and changes nothing else. -/
 theorem dropWithin_spec (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) :
@@ -522,7 +529,8 @@ theorem visibleScopes_mem {ctx : Ctx} {state : State} {scope x : ScopeOccurrence
     (seen : x ∈ Feature.Compensation.visibleScopes ctx state scope) :
     x = scope ∨ ∃ entry ∈ state.scopes, entry.id = scope := by
   rcases found : state.scopeOf? scope with _ | entry
-  · simp [Feature.Compensation.visibleScopes, Feature.Compensation.visibleScopes.go, found] at seen
+  · simp only [Feature.Compensation.visibleScopes, Feature.Compensation.visibleScopes.go, found,
+      State.ScopeOccurrence.parent_eq, Option.bind_none, List.mem_cons, List.not_mem_nil, or_false] at seen
     exact .inl seen
   · exact .inr ⟨entry, (Laws.State.scopeOf?_some found).1, (Laws.State.scopeOf?_some found).2⟩
 
@@ -535,7 +543,7 @@ theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccur
       InstanceLinked ctx.program state at_ id from climbs _ _ seen
   intro fuel
   induction fuel with
-  | zero => intro _ seen; simp [Feature.Compensation.visibleScopes.go] at seen
+  | zero => intro _ seen; simp only [Feature.Compensation.visibleScopes.go, List.not_mem_nil] at seen
   | succ fuel climbs =>
     intro id seen
     simp only [Feature.Compensation.visibleScopes.go] at seen
@@ -559,9 +567,10 @@ theorem visibleScopes_linked {ctx : Ctx} {state : State} {scope at_ : ScopeOccur
       simp only [Bool.and_eq_true, Option.any_eq_true] at climbing
       obtain ⟨-, payload, scopeOf, -⟩ := climbing
       rcases elementOf : entry.element with _ | element
-      · simp [elementOf] at scopeOf
+      · simp only [elementOf, Option.bind_none, reduceCtorEq] at scopeOf
       have uncalled : Uncalled ctx.program state entry :=
-        .inr (.inl ⟨element, elementOf, by simp only [elementOf, Option.bind_some] at scopeOf; simp [scopeOf]⟩)
+        .inr (.inl ⟨element, elementOf, by simp only [elementOf, Option.bind_some] at scopeOf; simp only [scopeOf,
+            Option.isSome_some]⟩)
       exact (climbs parent deeper).trans (named ▸ (InstanceLinked.parent entry parent member parentOf uncalled).symm)
     · simp only [List.mem_singleton] at seen
       rw [seen]
@@ -583,9 +592,9 @@ theorem placement_from {ctx : Ctx} {occurrence : Occurrence} {state : State} {ha
       (·.compensationHandlers.head?) = some chosen → ∃ element envelope, ctx.program.element? occurrence.element =
         some element ∧ element.envelope? = some envelope ∧ chosen ∈ envelope.compensationHandlers := fun chosen found => by
     rcases elementOf : ctx.program.element? occurrence.element with _ | element
-    · simp [elementOf] at found
+    · simp only [elementOf, Option.bind_none, reduceCtorEq] at found
     rcases envelopeOf : element.envelope? with _ | envelope
-    · simp [elementOf, envelopeOf] at found
+    · simp only [elementOf, Option.bind_some, envelopeOf, Option.bind_none, reduceCtorEq] at found
     simp only [elementOf, envelopeOf, Option.bind_some] at found
     exact ⟨element, envelope, rfl, envelopeOf, List.mem_of_head? found⟩
   split at placed
@@ -597,8 +606,9 @@ theorem placement_from {ctx : Ctx} {occurrence : Occurrence} {state : State} {ha
       obtain ⟨entry, found, element⟩ := Laws.Hooks.runsAsInstance_entry asInstance
       refine ⟨?_, handled⟩
       rcases parent : entry.parent with _ | above
-      · exact .inl (by simp [found, parent])
-      exact .inr ⟨entry, found, by simp [found, parent], element, isScope⟩
+      · exact .inl (by simp only [found, State.ScopeOccurrence.parent_eq, Option.bind_some, parent, Option.getD_none])
+      exact .inr ⟨entry, found, by simp only [parent, found, State.ScopeOccurrence.parent_eq, Option.bind_some,
+          Option.getD_some], element, isScope⟩
     · cases placed
   · split at placed <;> cases placed
     · exact ⟨.inl rfl, fun _ none => by cases none⟩
@@ -665,10 +675,10 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
       fun record inside => ?_, fun record outside owned found same => ?_, ?_⟩
     · have chosen := (List.mem_filter.mp ((List.mergeSort_perm _ _).mem_iff.mp inside)).2
       cases found : Feature.Compensation.ownedScope? ctx occurrence state with
-      | none => simp [found] at chosen
-      | some owned => exact ⟨owned, rfl, by simpa [found] using chosen⟩
+      | none => simp only [found, Option.any_none, Bool.false_eq_true] at chosen
+      | some owned => exact ⟨owned, rfl, by simpa only [found, Option.any_some, beq_iff_eq] using chosen⟩
     · have unchosen := (List.mem_filter.mp outside).2
-      simp [found, same] at unchosen
+      simp only [found, Option.any_some, same, BEq.rfl, Bool.not_true, Bool.false_eq_true] at unchosen
     · dsimp only at ran ⊢
       split at ran
       · rename_i plain
@@ -753,7 +763,7 @@ theorem Ended.group {inv : State → Prop} {settled : State → OccurrenceId →
   have released := releases scope ended after done.1 (done.2.2.1 ▸ stands) ran
   refine ⟨released.1, done.2.1.trans released.2, fun unheld => ?_⟩
   cases fuel with
-  | zero => simp [Feature.Compensation.release] at ran
+  | zero => simp only [ExceptT.stM_eq, Feature.Compensation.release, reduceCtorEq] at ran
   | succ fuel =>
     simp only [Feature.Compensation.release] at ran
     split at ran
@@ -914,9 +924,9 @@ theorem Ended.holdEnd {inv : State → Prop} {settled : State → OccurrenceId �
 
 theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled) (ctx : Ctx) :
     ∀ fuel, AdvanceKeeps inv settled ctx fuel ∧ ReleaseKeeps inv settled ctx fuel ∧ BeginKeeps inv settled ctx fuel
-  | 0 => ⟨fun _ _ _ _ _ _ ran => by simp [Feature.Compensation.advance] at ran,
-    fun _ _ _ _ _ ran => by simp [Feature.Compensation.release] at ran,
-    fun _ _ _ _ _ _ _ _ _ ran => by simp [Feature.Compensation.beginHandler] at ran⟩
+  | 0 => ⟨fun _ _ _ _ _ _ ran => by simp only [ExceptT.stM_eq, Feature.Compensation.advance, reduceCtorEq] at ran,
+    fun _ _ _ _ _ ran => by simp only [ExceptT.stM_eq, Feature.Compensation.release, reduceCtorEq] at ran,
+    fun _ _ _ _ _ _ _ _ _ ran => by simp only [Feature.Compensation.beginHandler, reduceCtorEq] at ran⟩
   | fuel + 1 => by
     obtain ⟨advances, releases, begins⟩ := runs_keep ops ctx fuel
     refine ⟨?_, ?_, ?_⟩
@@ -1030,7 +1040,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                       · exact oldPlaced entry inside named
                       · exact absurd oldBounds.2 (named ▸ fresh)
                     · exact ⟨⟨fun issued => bounds.1 (nowFollows.grows.issued issued), bounds.2⟩, placed⟩)
-                ⟨holds, .refl _, fun _ member => member, fun _ running => by simp at running,
+                ⟨holds, .refl _, fun _ member => member, fun _ running => by simp only [List.map_nil, List.not_mem_nil] at running,
                   fun _ member _ => member⟩ folded
               obtain ⟨keptHolds, keptFollows, keptScopes, rest⟩ := kept
               obtain ⟨keptPlaced, keptRuns⟩ := rest
@@ -1150,11 +1160,11 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                   · cases same
                   · cases same
                     rfl
-                  · simp at running
+                  · simp only [List.map_nil, List.not_mem_nil] at running
               · rcases Laws.State.mem_put_or member with old | new
                 · exact .inl ⟨run, old, running⟩
                 · rw [new] at running
-                  simp at running
+                  simp only [List.map_nil, List.not_mem_nil] at running
           have standsNested : key ∈ entered.scopes.map (·.id) := List.mem_map.mpr ⟨_, (scopes _).mpr (.inr rfl), rfl⟩
           rw [Laws.State.storeRun_eq] at nested
           obtain ⟨nestedHolds, nestedFollows, keeps⟩ := advances _ _ _ _ (stored _ children).1 standsNested nested
@@ -1164,7 +1174,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
             rcases Laws.State.mem_put_or member with old | new
             · exact unissued ((ops.fits state run holds (slotsEq ▸ old)).2.2 _ running).1
             · rw [new] at running
-              simp at running
+              simp only [List.map_nil, List.not_mem_nil] at running
           obtain ⟨keepsScopes, keepsRuns⟩ := keeps (unheld _)
           refine ⟨nestedHolds, entering.trans ((Follows.same (stored _ children).2 rfl (.refl _) rfl (.refl _)).trans nestedFollows),
             fun entry member => keepsScopes entry

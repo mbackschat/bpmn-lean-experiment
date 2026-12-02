@@ -274,11 +274,11 @@ def Appends (allowed : Signal → Prop) (before after : State) : Prop :=
   ∃ new, Laws.State.allSignals after = Laws.State.allSignals before ++ new ∧ ∀ signal ∈ new, allowed signal
 
 theorem Appends.refl {allowed : Signal → Prop} (state : State) : Appends allowed state state :=
-  ⟨[], by simp, by simp⟩
+  ⟨[], by simp only [List.append_nil], by simp only [List.not_mem_nil, false_implies, implies_true]⟩
 
 theorem Appends.same {allowed : Signal → Prop} {before after : State} (signals : Laws.State.allSignals after = Laws.State.allSignals before) :
     Appends allowed before after :=
-  ⟨[], by simp [signals], by simp⟩
+  ⟨[], by simp only [signals, List.append_nil], by simp only [List.not_mem_nil, false_implies, implies_true]⟩
 
 theorem Appends.trans {allowed : Signal → Prop} {first second third : State} (one : Appends allowed first second)
     (two : Appends allowed second third) : Appends allowed first third := by
@@ -294,7 +294,7 @@ theorem Appends.mono {allowed wider : Signal → Prop} {before after : State} (w
 
 theorem Appends.signal {allowed : Signal → Prop} {before after : State} {signal : Signal} (facts : RaiseFacts)
     (appends : Appends allowed before after) (good : allowed signal) : Appends allowed before (after.signal signal) :=
-  appends.trans ⟨[signal], facts.signal _ _, by simpa using good⟩
+  appends.trans ⟨[signal], facts.signal _ _, by simpa only [List.mem_cons, List.not_mem_nil, or_false, forall_eq] using good⟩
 
 /-- `quiet` admits every signal a raise's own steps queue but a compensation handler's failure: a thrower's leave, an
 Event Sub-Process's begin, a boundary's host cancellation and occurrence, an interrupted Scope's outputs, an uncaught

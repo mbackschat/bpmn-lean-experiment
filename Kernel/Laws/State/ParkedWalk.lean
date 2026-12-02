@@ -24,7 +24,7 @@ def placesAbove (m : ParkedIndex) (c : ParkedPlace) : Nat :=
 
 theorem filter_length_le {α : Type} {p q : α → Bool} :
     ∀ {l : List α}, (∀ x ∈ l, q x = true → p x = true) → (l.filter q).length ≤ (l.filter p).length
-  | [], _ => by simp
+  | [], _ => by simp only [List.filter_nil, List.length_nil, Std.le_refl]
   | x :: rest, imp => by
     have ih := filter_length_le (l := rest) fun y member => imp y (.tail _ member)
     by_cases hq : q x = true
@@ -55,9 +55,9 @@ theorem filter_length_lt {α : Type} {p q : α → Bool} {k : α} (pk : p k = tr
 theorem placesAbove_lt {m : ParkedIndex} {c k : ParkedPlace} (member : (m[k]?).isSome = true) (above : compare c k = .lt)
     (tag : k.tie.tag < 3) : placesAbove m (ParkedPlace.bucketEdge 3 k.scope k.element k.flow) < placesAbove m c := by
   have top := lt_top (p := k) ⟨rfl, rfl, rfl⟩ tag
-  refine filter_length_lt (k := k) (by simpa using above) ?_ (fun x _ ex => ?_) (Range.mem_keys.mpr member)
-  · simp [Std.OrientedCmp.gt_of_lt top]
-  · simpa using Std.TransCmp.lt_trans (Std.TransCmp.lt_trans above top) (by simpa using ex)
+  refine filter_length_lt (k := k) (by simpa only [beq_iff_eq] using above) ?_ (fun x _ ex => ?_) (Range.mem_keys.mpr member)
+  · simp only [Std.OrientedCmp.gt_of_lt top, Ordering.gt_beq_lt]
+  · simpa only [beq_iff_eq] using Std.TransCmp.lt_trans (Std.TransCmp.lt_trans above top) (by simpa only [beq_iff_eq] using ex)
 
 /-- With no place above it, a walk reads nothing. -/
 theorem getKeyGT?_none_of_placesAbove {m : ParkedIndex} {c : ParkedPlace} (none : placesAbove m c = 0) :
@@ -83,13 +83,13 @@ theorem bucketsAbove_fuel {m : ParkedIndex} {inside : ParkedPlace → Bool} (tag
     have none := getKeyGT?_none_of_placesAbove (Nat.le_zero.mp size)
     cases n' with
     | zero => rfl
-    | succ n' => simp [ParkedIndex.bucketsAbove, none]
+    | succ n' => simp only [ParkedIndex.bucketsAbove, none]
   | succ n ih =>
     intro n' c size size'
     cases n' with
     | zero =>
       have none := getKeyGT?_none_of_placesAbove (Nat.le_zero.mp size')
-      simp [ParkedIndex.bucketsAbove, none]
+      simp only [ParkedIndex.bucketsAbove, none]
     | succ n' =>
       simp only [ParkedIndex.bucketsAbove]
       cases got : m.getKeyGT? c with
@@ -108,12 +108,14 @@ theorem bucketsAbove_sorted {m : ParkedIndex} {inside : ParkedPlace → Bool} (t
       ∀ p ∈ m.bucketsAbove inside n c, (m[p]?).isSome = true ∧ compare c p = .lt ∧ inside p = true := by
   intro n
   induction n with
-  | zero => intro c; simp [ParkedIndex.bucketsAbove]
+  | zero => intro c; simp only [ParkedIndex.bucketsAbove, List.Pairwise.nil, List.not_mem_nil,
+      Std.ExtTreeMap.isSome_getElem?_eq_contains, Std.ExtTreeMap.contains_iff_mem, false_implies, implies_true, and_self]
   | succ n ih =>
     intro c
     simp only [ParkedIndex.bucketsAbove]
     cases got : m.getKeyGT? c with
-    | none => simp
+    | none => simp only [List.Pairwise.nil, List.not_mem_nil, Std.ExtTreeMap.isSome_getElem?_eq_contains,
+        Std.ExtTreeMap.contains_iff_mem, false_implies, implies_true, and_self]
     | some k =>
       obtain ⟨member, above, _⟩ := Range.getKeyGT?_some got
       simp only
@@ -127,7 +129,8 @@ theorem bucketsAbove_sorted {m : ParkedIndex} {inside : ParkedPlace → Bool} (t
         · exact ⟨member, above, admitted⟩
         · obtain ⟨m', a', i'⟩ := later p rest
           exact ⟨m', Std.TransCmp.lt_trans (Std.TransCmp.lt_trans above top) a', i'⟩
-      · simp
+      · simp only [List.Pairwise.nil, List.not_mem_nil, Std.ExtTreeMap.isSome_getElem?_eq_contains,
+          Std.ExtTreeMap.contains_iff_mem, false_implies, implies_true, and_self]
 
 /-- **A walk with fuel for the places above its cursor finds the bucket of every place it admits up to it.** -/
 theorem bucketsAbove_complete {m : ParkedIndex} {inside : ParkedPlace → Bool} (tagged : Tagged m) :
@@ -139,12 +142,13 @@ theorem bucketsAbove_complete {m : ParkedIndex} {inside : ParkedPlace → Bool} 
   | zero =>
     intro c size k member above _
     have none := getKeyGT?_none_of_placesAbove (Nat.le_zero.mp size)
-    exact absurd (Range.getKeyGT?_none none k member) (by simp [above])
+    exact absurd (Range.getKeyGT?_none none k member) (by simp only [above, ne_eq, not_true_eq_false, not_false_eq_true])
   | succ n ih =>
     intro c size k member above admits
     simp only [ParkedIndex.bucketsAbove]
     cases got : m.getKeyGT? c with
-    | none => exact absurd (Range.getKeyGT?_none got k member) (by simp [above])
+    | none => exact absurd (Range.getKeyGT?_none got k member) (by simp only [above, ne_eq, not_true_eq_false,
+        not_false_eq_true])
     | some p =>
       obtain ⟨pMember, pAbove, nearest⟩ := Range.getKeyGT?_some got
       have pk := nearest k member above
@@ -176,7 +180,8 @@ theorem getKeyGT?_filter_congr {m m' : ParkedIndex} {P : ParkedPlace → Bool} {
     obtain ⟨member, above, nearest⟩ := Range.getKeyGT?_some got
     have member' := (agree k admitted).mp member
     cases got' : m'.getKeyGT? c with
-    | none => exact absurd (Range.getKeyGT?_none got' k member') (by simp [above])
+    | none => exact absurd (Range.getKeyGT?_none got' k member') (by simp only [above, ne_eq, not_true_eq_false,
+        not_false_eq_true])
     | some k' =>
       obtain ⟨kMember', above', nearest'⟩ := Range.getKeyGT?_some got'
       have le' := nearest' k member' above
@@ -189,20 +194,21 @@ theorem getKeyGT?_filter_congr {m m' : ParkedIndex} {P : ParkedPlace → Bool} {
     | none => rfl
     | some k' =>
       cases admitted : P k'
-      · simp [Option.filter, admitted]
+      · simp only [Option.filter, admitted, Bool.false_eq_true, ↓reduceIte]
       · have := one (fun k a => (agree k a).symm) got' admitted
         rw [got] at this; cases this
   | some k =>
     cases admitted : P k
     · cases got' : m'.getKeyGT? c with
-      | none => simp [Option.filter, admitted]
+      | none => simp only [Option.filter, admitted, Bool.false_eq_true, ↓reduceIte]
       | some k' =>
         cases admitted' : P k'
-        · simp [Option.filter, admitted, admitted']
+        · simp only [Option.filter, admitted, Bool.false_eq_true, ↓reduceIte, admitted']
         · have := one (fun k a => (agree k a).symm) got' admitted'
           rw [got] at this
           cases this
-          simp_all
+          simp_all only [Std.ExtTreeMap.isSome_getElem?_eq_contains, Std.ExtTreeMap.contains_iff_mem, ne_eq,
+              Bool.true_eq_false]
     · rw [one agree got admitted]
 
 /-- The predecessor lookup, cut to the places a predicate admits, reads only those places, when the predicate admits
@@ -217,7 +223,8 @@ theorem getKeyLT?_filter_congr {m m' : ParkedIndex} {P : ParkedPlace → Bool} {
     obtain ⟨member, below, nearest⟩ := Range.getKeyLT?_some got
     have member' := (agree k admitted).mp member
     cases got' : m'.getKeyLT? c with
-    | none => exact absurd (Range.getKeyLT?_none got' k member') (by simp [below])
+    | none => exact absurd (Range.getKeyLT?_none got' k member') (by simp only [below, ne_eq, not_true_eq_false,
+        not_false_eq_true])
     | some k' =>
       obtain ⟨kMember', below', nearest'⟩ := Range.getKeyLT?_some got'
       have le' := nearest' k member' below
@@ -230,20 +237,21 @@ theorem getKeyLT?_filter_congr {m m' : ParkedIndex} {P : ParkedPlace → Bool} {
     | none => rfl
     | some k' =>
       cases admitted : P k'
-      · simp [Option.filter, admitted]
+      · simp only [Option.filter, admitted, Bool.false_eq_true, ↓reduceIte]
       · have := one (fun k a => (agree k a).symm) got' admitted
         rw [got] at this; cases this
   | some k =>
     cases admitted : P k
     · cases got' : m'.getKeyLT? c with
-      | none => simp [Option.filter, admitted]
+      | none => simp only [Option.filter, admitted, Bool.false_eq_true, ↓reduceIte]
       | some k' =>
         cases admitted' : P k'
-        · simp [Option.filter, admitted, admitted']
+        · simp only [Option.filter, admitted, Bool.false_eq_true, ↓reduceIte, admitted']
         · have := one (fun k a => (agree k a).symm) got' admitted'
           rw [got] at this
           cases this
-          simp_all
+          simp_all only [Std.ExtTreeMap.isSome_getElem?_eq_contains, Std.ExtTreeMap.contains_iff_mem, ne_eq,
+              Bool.true_eq_false]
     · rw [one agree got admitted]
 
 /-- **A scope occurrence's walk reads only its places**: two indexes holding the same places of `scope` walk it alike,
@@ -258,9 +266,10 @@ theorem bucketsAbove_congr {m m' : ParkedIndex} {scope : ScopeOccurrenceId}
   | succ n ih =>
     intro c inScope
     have filtered := getKeyGT?_filter_congr (m := m) (m' := m') (P := (·.scope == scope)) (c := c)
-      (fun k admitted => agree k (by simpa using admitted))
+      (fun k admitted => agree k (by simpa only [beq_iff_eq] using admitted))
       (fun k k' ck kk' admitted => by
-        simpa using scope_between inScope (by simpa using admitted) (by simp [ck]) kk')
+        simpa only [beq_iff_eq] using scope_between inScope (by simpa only [beq_iff_eq] using admitted) (by simp only [ck,
+            ne_eq, reduceCtorEq, not_false_eq_true]) kk')
     simp only [ParkedIndex.bucketsAbove]
     cases got : m.getKeyGT? c with
     | none =>
@@ -271,7 +280,7 @@ theorem bucketsAbove_congr {m m' : ParkedIndex} {scope : ScopeOccurrenceId}
         simp only [Option.filter] at filtered
         split at filtered
         · cases filtered
-        · rename_i out; simp [out]
+        · rename_i out; simp only [out, Bool.false_eq_true, ↓reduceIte]
     | some k =>
       cases got' : m'.getKeyGT? c with
       | none =>
@@ -279,7 +288,7 @@ theorem bucketsAbove_congr {m m' : ParkedIndex} {scope : ScopeOccurrenceId}
         simp only [Option.filter] at filtered
         split at filtered
         · cases filtered
-        · rename_i out; simp [out]
+        · rename_i out; simp only [out, Bool.false_eq_true, ↓reduceIte]
       | some k' =>
         rw [got, got'] at filtered
         simp only [Option.filter] at filtered
@@ -288,12 +297,12 @@ theorem bucketsAbove_congr {m m' : ParkedIndex} {scope : ScopeOccurrenceId}
           split at filtered
           · cases filtered
             simp only [admitted, ite_true]
-            rw [ih _ (by simpa [ParkedPlace.bucketEdge] using admitted)]
+            rw [ih _ (by simpa only [ParkedPlace.bucketEdge, beq_iff_eq] using admitted)]
           · cases filtered
         · rw [ite_eq_right admitted] at filtered
           split at filtered
           · cases filtered
           · rename_i out
-            simp [admitted, out]
+            simp only [admitted, Bool.false_eq_true, ↓reduceIte, out]
 
 end Kernel.Laws.State

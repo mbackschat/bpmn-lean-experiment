@@ -56,8 +56,8 @@ theorem mem_of_mem_activeGetD {index : ActiveIndex} {scope : ScopeOccurrenceId} 
     (held : item ∈ index.getD scope ∅) : scope ∈ index := by
   rw [Std.ExtTreeMap.getD_eq_getD_getElem?] at held
   cases found : index[scope]? with
-  | none => rw [found] at held; simp at held
-  | some _ => exact Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp [found])
+  | none => rw [found] at held; simp only [Option.getD_none, Std.ExtTreeMap.not_mem_empty] at held
+  | some _ => exact Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp only [found, Option.isSome_some])
 
 theorem mem_activeAdd {index : ActiveIndex} {scope scope' : ScopeOccurrenceId} {item item' : Nat} :
     item' ∈ (activeAdd index scope item).getD scope' ∅ ↔ (scope = scope' ∧ item' = item) ∨ item' ∈ index.getD scope' ∅ := by
@@ -74,7 +74,7 @@ theorem mem_activeAdd {index : ActiveIndex} {scope scope' : ScopeOccurrenceId} {
       · exact .inl Std.ReflCmp.compare_self
       · exact .inr h
   · have apart : ¬ compare scope scope' = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
-    simp [apart, same]
+    simp only [apart, ↓reduceIte, same, false_and, false_or]
 
 theorem mem_activeDrop {index : ActiveIndex} {scope scope' : ScopeOccurrenceId} {item item' : Nat} :
     item' ∈ (activeDrop index scope item).getD scope' ∅ ↔
@@ -93,8 +93,8 @@ theorem mem_activeDrop {index : ActiveIndex} {scope scope' : ScopeOccurrenceId} 
     · rw [Std.ExtTreeMap.getD_insert_self, rest]
   · have apart : ¬ compare scope scope' = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
     split
-    · rw [Std.ExtTreeMap.getD_erase]; simp [apart, same]
-    · rw [Std.ExtTreeMap.getD_insert]; simp [apart, same]
+    · rw [Std.ExtTreeMap.getD_erase]; simp only [apart, ↓reduceIte, same, false_and, not_false_eq_true, true_and]
+    · rw [Std.ExtTreeMap.getD_insert]; simp only [apart, ↓reduceIte, same, false_and, not_false_eq_true, true_and]
 
 theorem mem_activeMerge {index : ActiveIndex} {scope scope' : ScopeOccurrenceId} {items : TreeMap Nat Unit compare}
     {item : Nat} :
@@ -106,7 +106,7 @@ theorem mem_activeMerge {index : ActiveIndex} {scope scope' : ScopeOccurrenceId}
     simp only [Std.ReflCmp.compare_self, ↓reduceIte, Std.ExtTreeMap.mem_union_iff, true_and]
     exact Or.comm
   · have apart : ¬ compare scope scope' = .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
-    simp [apart, same]
+    simp only [apart, ↓reduceIte, same, false_and, false_or]
 
 theorem ActiveCompact.empty : ActiveCompact ∅ := fun _ member => absurd member Std.ExtTreeMap.not_mem_empty
 
@@ -169,7 +169,7 @@ theorem mem_activeRenamed {f : ScopeOccurrenceId → ScopeOccurrenceId} {index :
         item ∈ acc.getD scope ∅ ∨ ∃ entry ∈ entries, f entry.1 = scope ∧ item ∈ entry.2 := by
     intro entries
     induction entries with
-    | nil => intro acc; simp
+    | nil => intro acc; simp only [List.foldl_nil, List.not_mem_nil, false_and, exists_const, or_false]
     | cons entry rest ih =>
       intro acc
       rw [List.foldl_cons, ih, mem_activeMerge]
@@ -193,7 +193,7 @@ theorem mem_activeRenamed {f : ScopeOccurrenceId → ScopeOccurrenceId} {index :
   · rintro ⟨old, named, held⟩
     rw [Std.ExtTreeMap.getD_eq_getD_getElem?] at held
     cases found : index[old]? with
-    | none => rw [found] at held; simp at held
+    | none => rw [found] at held; simp only [Option.getD_none, Std.ExtTreeMap.not_mem_empty] at held
     | some items =>
       rw [found] at held
       exact ⟨(old, items), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, named, held⟩
@@ -206,7 +206,7 @@ theorem mem_keys_activeRenamed {f : ScopeOccurrenceId → ScopeOccurrenceId} {in
         scope ∈ acc ∨ ∃ entry ∈ entries, f entry.1 = scope := by
     intro entries
     induction entries with
-    | nil => intro acc; simp
+    | nil => intro acc; simp only [List.foldl_nil, List.not_mem_nil, false_and, exists_const, or_false]
     | cons entry rest ih =>
       intro acc
       rw [List.foldl_cons, ih, activeMerge, Std.ExtTreeMap.mem_insert]
@@ -225,7 +225,7 @@ theorem mem_keys_activeRenamed {f : ScopeOccurrenceId → ScopeOccurrenceId} {in
   constructor
   · rintro ⟨entry, inside, named⟩
     exact ⟨entry.1, Std.ExtTreeMap.isSome_getElem?_iff_mem.mp
-      (by simp [Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside]), named⟩
+      (by simp only [Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside, Option.isSome_some]), named⟩
   · rintro ⟨old, kept, named⟩
     obtain ⟨items, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mpr kept)
     exact ⟨(old, items), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, named⟩
@@ -264,7 +264,8 @@ theorem ActiveCompact.renamed {index : ActiveIndex} (compact : ActiveCompact ind
   rw [activeRenamed, Std.ExtTreeMap.foldl_eq_foldl_toList]
   refine step _ _ (fun entry inside => ?_) ActiveCompact.empty
   have found := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
-  obtain ⟨item, held⟩ := compact entry.1 (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp [found]))
+  obtain ⟨item, held⟩ := compact entry.1 (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp only [found,
+      Option.isSome_some]))
   rw [Std.ExtTreeMap.getD_eq_getD_getElem?, found] at held
   exact ⟨item, held⟩
 
@@ -290,30 +291,32 @@ theorem slotsOf_prefix (instances : List Iteration) (n : Nat) :
       ∀ i, ((List.range n).foldl (fun slots index => slots.insert index (instances[index]?.getD .waiting))
         (∅ : TreeMap Nat Iteration compare))[i]? = if i < n then some (instances[i]?.getD .waiting) else none := by
   induction n with
-  | zero => exact ⟨by simp [Std.ExtTreeMap.size_empty], fun i => by simp⟩
+  | zero => exact ⟨by simp only [List.range_zero, List.foldl_nil, Std.ExtTreeMap.size_empty], fun i => by simp only [List.range_zero,
+      List.foldl_nil, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, Nat.not_lt_zero, ↓reduceIte]⟩
   | succ n ih =>
     obtain ⟨size, get⟩ := ih
     rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil]
     have fresh : ¬ (List.foldl (fun slots index => slots.insert index (instances[index]?.getD .waiting))
         (∅ : TreeMap Nat Iteration compare) (List.range n)).contains n := by
-      rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, get n]; simp
+      rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, get n]; simp only [Nat.lt_irrefl, ↓reduceIte, Option.isSome_none,
+          Bool.false_eq_true, not_false_eq_true]
     refine ⟨by rw [Std.ExtTreeMap.size_insert, ite_eq_right fresh, size], fun i => ?_⟩
     rw [Std.ExtTreeMap.getElem?_insert, get i]
     by_cases same : n = i
-    · subst same; simp
+    · subst same; simp only [Std.compare_self, ↓reduceIte, Nat.lt_add_one]
     · have apart : compare n i ≠ .eq := fun eq => same (Std.LawfulEqCmp.eq_of_compare eq)
       rw [ite_eq_right apart]
       by_cases lower : i < n
-      · simp [lower, Nat.lt_succ_of_lt lower]
-      · simp [lower, show ¬ i < n + 1 by omega]
+      · simp only [lower, ↓reduceIte, Nat.lt_succ_of_lt lower]
+      · simp only [lower, ↓reduceIte, show ¬i < n + 1 by omega]
 
 /-- The instances keyed by item read back by item. -/
 theorem slotsOf_getElem? (instances : List Iteration) (i : Nat) :
     (Iteration.slotsOf instances)[i]? = instances[i]? := by
   rw [Iteration.slotsOf, (slotsOf_prefix instances instances.length).2 i]
   by_cases inside : i < instances.length
-  · simp [inside]
-  · simp [inside]
+  · simp only [inside, ↓reduceIte, getElem?_pos, Option.getD_some]
+  · simp only [inside, ↓reduceIte, not_false_eq_true, getElem?_neg]
 
 theorem slotsOf_size (instances : List Iteration) : (Iteration.slotsOf instances).size = instances.length :=
   (slotsOf_prefix instances instances.length).1
@@ -325,7 +328,8 @@ theorem instances_slotsOf (run : MultiInstanceRun) (instances : List Iteration) 
   intro i
   simp only [MultiInstanceRun.instances, slotsOf_size, List.getElem?_map]
   by_cases inside : i < instances.length
-  · simp [List.getElem?_range inside, slotsOf_getElem?, List.getElem?_eq_getElem inside]
+  · simp only [slotsOf_getElem?, List.getElem?_range inside, Option.map_some, List.getElem?_eq_getElem inside,
+      Option.getD_some]
   · rw [List.getElem?_eq_none (by simp only [List.length_range]; omega), List.getElem?_eq_none (by omega)]; rfl
 
 /-- A run literal holding the instances keyed from `instances` lists them. -/
@@ -337,7 +341,7 @@ theorem instances_slotsOf (run : MultiInstanceRun) (instances : List Iteration) 
   instances_slotsOf ⟨scope, element, occurrence, members, strings, ∅, begun, completed, active, results⟩ instances
 
 theorem instances_length (run : MultiInstanceRun) : run.instances.length = run.iterations.size := by
-  simp [MultiInstanceRun.instances]
+  simp only [MultiInstanceRun.instances, List.length_map, List.length_range]
 
 /-- Over items from `0` below the map's size, the list view reads the map. -/
 theorem instances_getElem? {run : MultiInstanceRun} (dense : ∀ i, i ∈ run.iterations ↔ i < run.iterations.size)
@@ -345,9 +349,9 @@ theorem instances_getElem? {run : MultiInstanceRun} (dense : ∀ i, i ∈ run.it
   simp only [MultiInstanceRun.instances, List.getElem?_map]
   by_cases below : i < run.iterations.size
   · obtain ⟨x, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mpr ((dense i).mpr below))
-    simp [below, found]
+    simp only [List.length_range, below, getElem?_pos, List.getElem_range, Option.map_some, found, Option.getD_some]
   · have absent : run.iterations[i]? = none := Std.ExtTreeMap.getElem?_eq_none fun member => below ((dense i).mp member)
-    simp [below, absent]
+    simp only [List.length_range, below, not_false_eq_true, getElem?_neg, Option.map_none, absent]
 
 /-- Over items from `0` below the map's size, the map is the one keyed from the list view. -/
 theorem iterations_slotsOf {run : MultiInstanceRun} (dense : ∀ i, i ∈ run.iterations ↔ i < run.iterations.size) :
@@ -366,11 +370,14 @@ theorem instances_insert_of {run : MultiInstanceRun} {index : Nat} (mem : index 
   simp only [MultiInstanceRun.instances, kept, List.getElem?_set, List.length_map, List.length_range,
     List.getElem?_map]
   by_cases same : index = i
-  · subst same; simp [below]
+  · subst same; simp only [List.length_range, below, getElem?_pos, List.getElem_range, Option.map_some,
+      Std.ExtTreeMap.mem_insert, Std.compare_self, true_or, Std.ExtTreeMap.getElem_insert_self, Option.getD_some,
+      ↓reduceIte]
   · simp only [Std.ExtTreeMap.getElem?_insert]
     by_cases inside : i < run.iterations.size
-    · simp [List.getElem?_range inside, same]
-    · rw [List.getElem?_eq_none (by simp only [List.length_range]; omega)]; simp [same]
+    · simp only [Std.LawfulEqCmp.compare_eq_iff_eq, List.getElem?_range inside, Option.map_some, same, ↓reduceIte]
+    · rw [List.getElem?_eq_none (by simp only [List.length_range]; omega)]; simp only [Std.LawfulEqCmp.compare_eq_iff_eq,
+        Option.map_none, same, ↓reduceIte]
 
 theorem instances_insert {run : MultiInstanceRun} (dense : ∀ i, i ∈ run.iterations ↔ i < run.iterations.size)
     {index : Nat} (below : index < run.iterations.size) (slot : Iteration) :
@@ -387,7 +394,7 @@ theorem held_of_instances {run : MultiInstanceRun} {index : Nat} {slot : Iterati
   · rw [List.getElem?_range below] at found
     refine ⟨Std.ExtTreeMap.isSome_getElem?_iff_mem.mp ?_, below⟩
     cases held : run.iterations[index]? with
-    | none => simp [held] at found; exact absurd found.symm real
+    | none => simp only [Option.map_some, held, Option.getD_none, Option.some.injEq] at found; exact absurd found.symm real
     | some _ => rfl
   · rw [List.getElem?_eq_none (by simp only [List.length_range]; omega)] at found
     cases found
@@ -396,7 +403,7 @@ theorem held_of_instances {run : MultiInstanceRun} {index : Nat} {slot : Iterati
 theorem fill_instances_of {run : MultiInstanceRun} {index : Nat} {scope : ScopeOccurrenceId}
     (found : run.instances[index]? = some (.active scope)) (output : Option Value) :
     (run.fill index output).instances = run.instances.set index (.completed output) := by
-  obtain ⟨mem, below⟩ := held_of_instances found (by simp)
+  obtain ⟨mem, below⟩ := held_of_instances found (by simp only [ne_eq, reduceCtorEq, not_false_eq_true])
   have view : (run.fill index output).instances =
       ({ run with iterations := run.iterations.insert index (.completed output) } : MultiInstanceRun).instances := rfl
   rw [view]
@@ -433,7 +440,7 @@ theorem Coherent.full {run : MultiInstanceRun} (coherent : Coherent run) :
 theorem filled_running_le (instances : List Iteration) :
     (instances.filter Iteration.isFilled).length + (instances.filter Iteration.isRunning).length ≤ instances.length := by
   induction instances with
-  | nil => simp
+  | nil => simp only [List.filter_nil, List.length_nil, Nat.add_zero, Std.le_refl]
   | cons slot rest ih => cases slot <;> simp [List.filter_cons, Iteration.isFilled, Iteration.isRunning] <;> omega
 
 /-- No more instances began than there are. -/
@@ -454,8 +461,8 @@ theorem Coherent.idle {run : MultiInstanceRun} (coherent : Coherent run) :
     have empty : run.instances.filter Iteration.isRunning = [] := List.filter_eq_nil_iff.mpr fun slot member => by
       cases slot with
       | active scope => exact absurd member (idle scope)
-      | waiting => simp [Iteration.isRunning]
-      | completed _ => simp [Iteration.isRunning]
+      | waiting => simp only [Iteration.isRunning, Bool.false_eq_true, not_false_eq_true]
+      | completed _ => simp only [Iteration.isRunning, Bool.false_eq_true, not_false_eq_true]
     rw [empty]; rfl
 
 /-- The instances of a body just entered, every one waiting. -/
@@ -466,19 +473,20 @@ theorem waitingFor_eq (count : Nat) : Iteration.waitingFor count = Iteration.slo
         (∅ : TreeMap Nat Iteration compare))[i]? = if i < n then some .waiting else none := by
       intro n
       induction n with
-      | zero => simp
+      | zero => simp only [List.range_zero, List.foldl_nil, Std.ExtTreeMap.not_mem_empty, not_false_eq_true,
+          getElem?_neg, Nat.not_lt_zero, ↓reduceIte]
       | succ n ih =>
         rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil, Std.ExtTreeMap.getElem?_insert, ih]
         by_cases same : n = i
-        · subst same; simp
+        · subst same; simp only [Std.compare_self, ↓reduceIte, Nat.lt_add_one]
         · rw [ite_eq_right fun eq => same (Std.LawfulEqCmp.eq_of_compare eq)]
           by_cases lower : i < n
-          · simp [lower, Nat.lt_succ_of_lt lower]
-          · simp [lower, show ¬ i < n + 1 by omega]
+          · simp only [lower, ↓reduceIte, Nat.lt_succ_of_lt lower]
+          · simp only [lower, ↓reduceIte, show ¬i < n + 1 by omega]
     rw [get]
     by_cases inside : i < count
-    · simp [inside]
-    · simp [inside]
+    · simp only [inside, ↓reduceIte, List.length_replicate, getElem?_pos, List.getElem_replicate]
+    · simp only [inside, ↓reduceIte, List.length_replicate, not_false_eq_true, getElem?_neg]
 
 /-- A body just entered, every instance waiting, none begun, is coherent. -/
 theorem waitingFor_coherent (run : MultiInstanceRun) (count : Nat) :
@@ -488,15 +496,17 @@ theorem waitingFor_coherent (run : MultiInstanceRun) (count : Nat) :
   rw [List.length_replicate] at size
   refine ⟨fun i => ?_, fun index => ?_, fun scope index => ?_, ActiveCompact.empty, ?_, ?_⟩ <;> dsimp only at *
   · rw [size, ← Std.ExtTreeMap.isSome_getElem?_iff_mem, slotsOf_getElem?]
-    simp [List.getElem?_replicate]
+    simp only [List.getElem?_replicate, Option.isSome_ite]
   · rw [size, slotsOf_getElem?, List.getElem?_replicate]
-    simp
+    simp only [ite_eq_left_iff, Nat.not_lt, reduceCtorEq, imp_false, Nat.not_le, Nat.zero_le, true_and]
   · rw [slotsOf_getElem?, List.getElem?_replicate]
-    simp
+    simp only [Option.ite_none_right_eq_some, Option.some.injEq, reduceCtorEq, and_false, Std.ExtTreeMap.getD_empty,
+        Std.ExtTreeMap.not_mem_empty]
   · rw [instances_mk_slotsOf]
-    simp [Iteration.isFilled]
+    simp only [Iteration.isFilled, Bool.false_eq_true, not_false_eq_true, List.filter_replicate_of_neg, List.length_nil]
   · rw [instances_mk_slotsOf]
-    simp [Iteration.isRunning]
+    simp only [Iteration.isRunning, Bool.false_eq_true, not_false_eq_true, List.filter_replicate_of_neg,
+        List.length_nil, Nat.add_zero]
 
 /-- A body just entered, its instances `instances` all waiting, none begun, is coherent. -/
 theorem waiting_coherent {run : MultiInstanceRun} {instances : List Iteration}
@@ -578,7 +588,7 @@ theorem beginAt_coherent {run : MultiInstanceRun} (coherent : Coherent run) {ind
     · rw [ite_eq_right fun eq => same (Std.LawfulEqCmp.eq_of_compare eq), coherent.running]
       exact ⟨.inr, fun | .inl ⟨_, eq⟩ => absurd eq.symm same | .inr listed => listed⟩
   · rw [inst, count_set_waiting length at_ _ (by rfl), coherent.counted]
-    simp [Iteration.isFilled]
+    simp only [Iteration.isFilled, Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
   · rw [inst, count_set_waiting length at_ _ (by rfl), coherent.counted, ← coherent.counted]
     have := coherent.begun
     simp only [Iteration.isRunning, ↓reduceIte]
@@ -596,7 +606,7 @@ theorem fill_instances {run : MultiInstanceRun} (coherent : Coherent run) {index
 /-- Completing a running instance keeps a run coherent. -/
 theorem fill_coherent {run : MultiInstanceRun} (coherent : Coherent run) {scope : ScopeOccurrenceId} {index : Nat}
     (held : run.iterations[index]? = some (.active scope)) (output : Option Value) : Coherent (run.fill index output) := by
-  have mem : index ∈ run.iterations := Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp [held])
+  have mem : index ∈ run.iterations := Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp only [held, Option.isSome_some])
   have below := (coherent.dense index).mp mem
   have size : (run.iterations.insert index (.completed output)).size = run.iterations.size := by
     rw [Std.ExtTreeMap.size_insert, ite_eq_left (Std.ExtTreeMap.contains_iff_mem.mpr mem)]
@@ -658,7 +668,7 @@ theorem instances_map {run next : MultiInstanceRun} (g : Iteration → Iteration
   | some k =>
     simp only [Option.map_some]
     cases run.iterations[k]? with
-    | none => simp [waiting]
+    | none => simp only [Option.map_none, Option.getD_none, waiting]
     | some slot => rfl
 
 /-- Renaming the scope occurrences a run's instances run in, as the commit does (`State.renameSlots`), keeps it
@@ -691,7 +701,7 @@ theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) 
     exact coherent.dense i
   · rw [get, size, begun, ← coherent.waiting i]
     cases run.iterations[i]? with
-    | none => simp
+    | none => simp only [Option.map_none, reduceCtorEq]
     | some slot => cases slot <;> simp [waiting, active, ended]
   · rw [rekeyed, mem_activeRenamed, get]
     constructor
@@ -725,7 +735,7 @@ theorem Coherent.contains_eq {run : MultiInstanceRun} (coherent : Coherent run) 
   constructor
   · intro member
     obtain ⟨index, listed⟩ := coherent.compact scope member
-    refine ⟨.active scope, List.mem_iff_getElem?.mpr ⟨index, ?_⟩, by simp⟩
+    refine ⟨.active scope, List.mem_iff_getElem?.mpr ⟨index, ?_⟩, by simp only [BEq.rfl]⟩
     rw [coherent.getElem?]
     exact (coherent.running scope index).mpr listed
   · rintro ⟨slot, inside, holds⟩

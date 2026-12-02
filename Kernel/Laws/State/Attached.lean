@@ -40,7 +40,7 @@ theorem closeOwnItems_own {state : State} (keyed : KeyedBy state.openItems) (id 
   congr 1
   refine List.filter_congr fun e member => ?_
   have named := keyed e.1 e.2 (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp member)
-  simp [named]
+  simp only [Function.comp_apply, named]
 
 /-- **Closing an occurrence's items by key range** (`State.closeOwnItems`) is the filter of the items it replaces, in
 every state whose items sit under their own keys. -/
@@ -91,7 +91,7 @@ theorem disarm_eq {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed 
     constructor
     · rintro ⟨item, member, found⟩
       cases at_ : s.occurrenceMap[item.id.occurrence]? with
-      | none => simp [at_] at found
+      | none => simp only [at_, Option.filter_none, Option.map_none, reduceCtorEq] at found
       | some occurrence =>
         rw [at_] at found
         cases begun : occurrence.begun <;> simp [Option.filter, begun] at found
@@ -99,7 +99,7 @@ theorem disarm_eq {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed 
         have named := ready.occurrences _ _ at_
         refine ⟨occurrence, by rw [occurrences_eq]; exact mem_occurrenceList.mpr ⟨_, at_⟩, ?_⟩
         simp only [named, beq_self_eq_true, begun, Bool.not_false, Bool.and_self, Bool.true_and, List.any_eq_true]
-        exact ⟨item, member, by simp⟩
+        exact ⟨item, member, by simp only [BEq.rfl]⟩
     · rintro ⟨occurrence, member, holds⟩
       simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_true] at holds
       obtain ⟨⟨named, unbegun⟩, item, inside, same⟩ := holds
@@ -110,7 +110,7 @@ theorem disarm_eq {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed 
       rw [← keyedHere] at at_
       refine ⟨item, inside, ?_⟩
       rw [same, at_]
-      simp [Option.filter, unbegun]
+      simp only [Option.filter, unbegun, Bool.not_false, ↓reduceIte, Option.map_some]
   rw [disarm_def, attachedItems_eq indexed, Range.foldl_erase_eq_filter, Range.foldl_erase_eq_filter,
     Range.foldl_erase_map_eq_filter]
   congr 1
@@ -127,11 +127,11 @@ theorem disarm_eq {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed 
       intro attachedOther
       cases same : other.id == k
       · rfl
-      · have : other = item := ready.items.eq_of_id (by simpa using inside) listed (by rw [named]; exact beq_iff_eq.mp same)
+      · have : other = item := ready.items.eq_of_id (by simpa only using inside) listed (by rw [named]; exact beq_iff_eq.mp same)
         subst this
-        simp [attachedHere] at attachedOther
+        simp only [attachedHere, Bool.false_eq_true] at attachedOther
     · simp only [bne, attachedHere, Bool.not_true, Bool.not_eq_false', List.any_eq_true, List.mem_filter]
-      exact ⟨item, ⟨listed, attachedHere⟩, by simp [named]⟩
+      exact ⟨item, ⟨listed, attachedHere⟩, by simp only [named, BEq.rfl]⟩
   case e_occurrenceMap =>
     refine Range.filter_congr_entries _ fun k occurrence found => ?_
     have named := ready.occurrences k occurrence found
@@ -147,7 +147,8 @@ theorem disarm_eq {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed 
         cases Option.some.inj at_
         exact holds.2
       · intro holds
-        exact ⟨occurrence, by rw [occurrences_eq]; exact mem_occurrenceList.mpr ⟨k, found⟩, by simp [named, holds]⟩
+        exact ⟨occurrence, by rw [occurrences_eq]; exact mem_occurrenceList.mpr ⟨k, found⟩, by simp only [named,
+            BEq.rfl, holds, Bool.and_self]⟩
     rw [dropped k, show (s.occurrences.any fun other => other.id == k && !other.begun &&
         ((itemList s.openItems).filter (·.attachedTo == some host)).any (·.id.occurrence == other.id)) =
         (s.occurrences.any fun other => other.id == k && (!other.begun &&
@@ -299,17 +300,17 @@ theorem disarm_keeps_begun (s : State) (host : OccurrenceId) {o : Occurrence} (m
     intro named
     obtain ⟨item, _, hit⟩ := List.mem_filterMap.mp named
     cases look : s.occurrenceMap[item.id.occurrence]? with
-    | none => simp [look] at hit
+    | none => simp only [look, Option.filter_none, Option.map_none, reduceCtorEq] at hit
     | some v =>
       cases flag : v.begun <;> simp [look, flag, Option.filter] at hit
       subst hit
       rw [found] at look
       cases look
-      simp [begun] at flag
+      simp only [begun, Bool.true_eq_false] at flag
   rw [disarm_def, occurrences_eq, Range.foldl_erase_eq_filter]
   refine mem_occurrenceList.mpr ⟨k, ?_⟩
   rw [Std.ExtTreeMap.getElem?_filter', found]
-  simp [absent]
+  simp only [List.contains_eq_mem, absent, decide_false, Bool.not_false, Option.filter_eq_some_iff, and_self]
 
 /-- Disarming keeps no open item the state did not hold. -/
 theorem disarm_items (s : State) (host : OccurrenceId) {item : OpenItem}
@@ -328,6 +329,6 @@ theorem closeOwnItems_facts (state : State) (id : OccurrenceId) (keyed : KeyedBy
   rw [closeOwnItems_eq _ _ keyed]
   refine ⟨rfl, rfl, fun item member => (mem_itemList_filter_val.mp (member)).1,
     fun item member => ?_⟩
-  simpa using (mem_itemList_filter_val.mp (member)).2
+  simpa only [ne_eq, bne_iff_ne] using (mem_itemList_filter_val.mp (member)).2
 
 end Kernel.Laws.State

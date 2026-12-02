@@ -47,7 +47,7 @@ theorem offerRound_eq {state : State} (counted : Laws.State.RoundsCounted state)
       rw [Laws.State.offers_iff, base, beq_iff_eq]
       exact ⟨fun ⟨_, found, offered⟩ => by cases found; exact offered, fun offered => ⟨_, rfl, offered⟩⟩
     rw [same, ← counted unit]
-    simp [Std.ExtTreeMap.getD_eq_getD_getElem?]
+    simp only [Option.bind_some, Std.ExtTreeMap.getD_eq_getD_getElem?]
 
 /-- `List.splitBy` cuts a list without losing or adding an element. -/
 theorem flatten_splitBy {α : Type} (R : α → α → Bool) (l : List α) : (l.splitBy R).flatten = l := by
@@ -56,10 +56,11 @@ theorem flatten_splitBy {α : Type} (R : α → α → Bool) (l : List α) : (l.
   | cons a as =>
     suffices ∀ (rest : List α) (b : α) (r : List α) (acc : List (List α)),
         (List.splitBy.loop R rest b r acc).flatten = acc.reverse.flatten ++ (b :: r).reverse ++ rest by
-      simpa [List.splitBy] using this as a [] []
+      simpa only [List.splitBy, List.reverse_nil, List.flatten_nil, List.reverse_cons, List.nil_append, List.cons_append] using this as a [] []
     intro rest
     induction rest with
-    | nil => intro b r acc; simp [List.splitBy.loop]
+    | nil => intro b r acc; simp only [List.splitBy.loop, List.reverse_cons, List.flatten_append, List.flatten_cons,
+        List.flatten_nil, List.append_nil]
     | cons c cs ih =>
       intro b r acc
       unfold List.splitBy.loop
@@ -175,20 +176,21 @@ theorem reoffer_ok {hooks : Hooks} {ctx : Ctx} {state : State} {gateway : Elemen
       element.gateway? = some (header, payload)) ∧ state.occurrence? id = some occurrence ∧ occurrence.id = found.2.2.1 ∧
       ∃ unit, UnitKey.offerUnit? occurrence.id (offerRound state occurrence.id) = some unit ∧
         hooks.arriveGateway ctx header payload occurrence { state with issuing := unit, issueNext := 0 } = .ok found.2.2.2)
-    _ (fun found slot result offeredSlot kept stepped => ?_) none _ (by simp) ran _ rfl
+    _ (fun found slot result offeredSlot kept stepped => ?_) none _ (by simp only [reduceCtorEq, ExceptT.stM_eq,
+        false_implies, implies_true]) ran _ rfl
   have listed : ∀ x ∈ [slot], x ∈ state.slots.parked := fun x member => by
     rw [List.mem_singleton.mp member]; exact mem_offerSlots offeredSlot
   split at stepped
   · exact (Except.ok.inj stepped) ▸ kept
   unfold offerParked at stepped
   split at stepped
-  · simp at stepped
+  · simp only [reduceCtorEq] at stepped
   · rename_i element targeted
     split at stepped
     · rename_i occurrence isGateway lookup
       split at stepped
       rotate_left
-      · simp at stepped
+      · simp only [reduceCtorEq] at stepped
       rename_i unit keyed
       obtain ⟨offeredState, offering, made⟩ := bind_ok stepped
       obtain ⟨last, isLast, found⟩ := Option.bind_eq_some_iff.mp lookup
@@ -200,11 +202,11 @@ theorem reoffer_ok {hooks : Hooks} {ctx : Ctx} {state : State} {gateway : Elemen
       intro result same
       rw [← Except.ok.inj made] at same
       split at same
-      · simp at same
+      · simp only [reduceCtorEq] at same
       · rw [← Option.some.inj same]
         exact ⟨_, _, _, _, ⟨last, listed _ kept.1, rfl, element, sameTarget ▸ targeted, isGateway⟩, found, rfl, unit, keyed,
           offering⟩
-    · simp at stepped
+    · simp only [reduceCtorEq] at stepped
 
 /-- A gateway hook refuses an offer of a parked occurrence (queues no signal) as a function of the program, the
 occurrence's incoming flow and what `Laws.State.OfferAgree` reads at its scope occurrence, and a refusal leaves the state
@@ -226,7 +228,8 @@ theorem occurrence_id {s : State} {id : OccurrenceId} {o : Occurrence} (found : 
 theorem slotOffer_single (ctx : Ctx) (program : Program) (w : Parked) :
     slotOffer ctx ([w].filter fun other => other.occurrence.scope == w.occurrence.scope &&
       program.target? other.flow == program.target? w.flow) = some w := by
-  simp [slotOffer, Parked.leastBy]
+  simp only [slotOffer, Parked.leastBy, BEq.rfl, Bool.and_self, List.filter_cons_of_pos, List.filter_nil,
+      List.foldl_cons, List.foldl_nil]
 
 /-- An offer `offerParked` refused in `s` finds the arrival's occurrence record there. -/
 theorem offerParked_found {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked}
@@ -238,7 +241,7 @@ theorem offerParked_found {hooks : Hooks} {ctx : Ctx} {s : State} {w : Parked}
   rename_i element _
   cases found : s.occurrence? w.occurrence with
   | some o => exact ⟨o, rfl⟩
-  | none => cases gateway : element.gateway? <;> simp [found, gateway] at refused
+  | none => cases gateway : element.gateway? <;> simp only [gateway, found, reduceCtorEq] at refused
 
 /-- An offer `offerParked` refused in an unbatched `s` is refused in every unbatched `t` that holds the arrival parked
 with an occurrence record of the same incoming flow and agrees with `s` at its scope occurrence, under a context of the
@@ -262,11 +265,11 @@ theorem offerParked_refused_congr {hooks : Hooks} (stable : OfferStable hooks) {
     cases isFound
     try simp only [isGateway]
     cases keyed : UnitKey.offerUnit? o.id (offerRound s o.id) with
-    | none => simp [keyed] at refused
+    | none => simp only [keyed, reduceCtorEq] at refused
     | some unit =>
     simp only [keyed, bind, Except.bind] at refused
     cases ran : hooks.arriveGateway ctx header payload o { s with issuing := unit, issueNext := 0 } with
-    | error failure => simp [ran] at refused
+    | error failure => simp only [ran, reduceCtorEq] at refused
     | ok r =>
     simp only [ran] at refused
     have same : r.batchSignals = s.batchSignals := by
@@ -280,13 +283,13 @@ theorem offerParked_refused_congr {hooks : Hooks} (stable : OfferStable hooks) {
       rw [eqid] at keyed'
       have := Laws.State.offerUnit_isSome o.id (offerRound s o.id) (offerRound t o.id)
       rw [keyed, keyed'] at this
-      simp at this
+      simp only [Option.isSome_none, Option.isSome_some, Bool.false_eq_true] at this
     | some unit' =>
     simp only [bind, Except.bind]
     rw [stable ctx ctx' header payload o o' { s with issuing := unit, issueNext := 0 }
       { t with issuing := unit', issueNext := 0 } r program incoming' agree parkedS parkedT ran same]
-    have empty : t.batchSignals.isEmpty = true := by simp [unbatchedT]
-    simp [empty]
+    have empty : t.batchSignals.isEmpty = true := by simp only [unbatchedT, List.isEmpty_nil]
+    simp only [empty, ↓reduceIte]
   · cases refused
 
 end Kernel.Laws.Step

@@ -108,7 +108,7 @@ theorem leaveScope_instances (s : State) (scope : ScopeOccurrenceId) :
   obtain ⟨_, made⟩ := clearInside_eq s scope []
   rw [leaveScope_slots_eq, made]
   refine ⟨List.filter_sublist.trans List.filter_sublist, fun entry member => ?_⟩
-  simpa using (List.mem_filter.mp member).2
+  simpa only [ne_eq, bne_iff_ne] using (List.mem_filter.mp member).2
 
 /-- Leaving a scope occurrence keeps a sublist of the occurrences. -/
 theorem leaveScope_occurrences (s : State) (scope : ScopeOccurrenceId) :
@@ -161,7 +161,7 @@ theorem childrenOf_mem {s : State} {program : Program} {scope : ScopeOccurrenceI
   split at member
   · rename_i _ definition _ _
     cases found : program.processes.find? (·.definition == definition) with
-    | none => simp [found] at member
+    | none => simp only [found, Option.map_none, Option.getD_none, List.not_mem_nil] at member
     | some process =>
       rw [found] at member
       exact .inl ⟨process, List.mem_of_find?_eq_some found, member⟩
@@ -184,16 +184,17 @@ theorem childrenOf_cases {s : State} {program : Program} {scope : ScopeOccurrenc
     obtain ⟨entry, found, named⟩ := Option.bind_eq_some_iff.mp called
     obtain ⟨bound, boundFound, binds⟩ := Option.bind_eq_some_iff.mp defined
     cases processOf : program.processes.find? (·.definition == definition) with
-    | none => simp [processOf] at member
+    | none => simp only [processOf, Option.map_none, Option.getD_none, List.not_mem_nil] at member
     | some process =>
       rw [processOf] at member
-      exact .inl ⟨entry, found, by simp [named], bound, boundFound, definition, binds, process, processOf, member⟩
+      exact .inl ⟨entry, found, by simp only [named, Option.isSome_some], bound, boundFound, definition, binds, process, processOf, member⟩
   · rename_i unbound
     refine .inr ⟨fun entry found called bound boundFound => ?_, member⟩
     obtain ⟨name, named⟩ := Option.isSome_iff_exists.mp called
     cases defined : bound.definition with
     | none => rfl
-    | some definition => exact (unbound name definition (by simp [found, named]) (by simp [boundFound, defined])).elim
+    | some definition => exact (unbound name definition (by simp only [found, Option.bind_some, named]) (by simp only [boundFound,
+        Option.bind_some, defined])).elim
 
 /-! ## Removing a record -/
 

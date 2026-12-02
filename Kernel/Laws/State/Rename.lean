@@ -31,8 +31,8 @@ theorem renameSegment_committed {r : Issue → Issue} (fixes : Fixes r) {segment
     (committed : segment.ordinal.isFresh = false) : renameSegment r segment = segment := by
   obtain ⟨element, ordinal⟩ := segment
   cases ordinal with
-  | committed n => simp [renameSegment, fixes n]
-  | fresh => simp at committed
+  | committed n => simp only [renameSegment, fixes n]
+  | fresh => simp only [isFresh_fresh, Bool.true_eq_false] at committed
 
 theorem map_committed {r : Issue → Issue} (fixes : Fixes r) {segments : List ScopeSegment}
     (committed : ∀ segment ∈ segments, segment.ordinal.isFresh = false) : segments.map (renameSegment r) = segments := by
@@ -52,13 +52,13 @@ theorem renameScope_go {r : Issue → Issue} (fixes : Fixes r) :
       have fixed := map_committed fixes (segments := segment :: rest)
         (fun c member => by
           rcases List.mem_cons.mp member with rfl | above
-          · rw [committed]; simp
-          · exact top (by rw [committed]; simp) c above)
+          · rw [committed]; simp only [isFresh_committed]
+          · exact top (by rw [committed]; simp only [isFresh_committed]) c above)
       rw [fixed]
       exact ScopeOccurrenceId.ext (by rw [same, ScopeOccurrenceId.ofSegments_segments])
     · rename_i unit index fresh
       rw [renameScope_go fixes rest _ rfl below]
-      exact ScopeOccurrenceId.ext (by simp [ScopeOccurrenceId.ofSegments_segments, renameSegment])
+      exact ScopeOccurrenceId.ext (by simp only [ScopeOccurrenceId.ofSegments_segments, List.map_cons, renameSegment])
 
 /-- **The renaming of a layered key** renames every segment. -/
 theorem renameScope_eq {r : Issue → Issue} (fixes : Fixes r) {scope : ScopeOccurrenceId} (layered : Layered scope.segments) :
@@ -171,7 +171,7 @@ theorem renameKeys_getElem? {β : Type} {f : ScopeOccurrenceId → ScopeOccurren
     ∃ x, f x = y ∧ m[x]? = some v := by
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList] at found
   rcases insertAll_getElem? f _ _ found with empty | ⟨⟨x, w⟩, member, renamed, rfl⟩
-  · simp at empty
+  · simp only [Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, reduceCtorEq] at empty
   · exact ⟨x, renamed, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp member⟩
 
 /-- A key of a key-renamed map is an original key renamed. -/
@@ -179,7 +179,7 @@ theorem renameKeys_mem {β : Type} {f : ScopeOccurrenceId → ScopeOccurrenceId}
     {y : ScopeOccurrenceId} (member : y ∈ m.foldl (fun (renamed : TreeMap ScopeOccurrenceId β compare) x v => renamed.insert (f x) v) ∅) : ∃ x ∈ m, f x = y := by
   obtain ⟨v, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp member)
   obtain ⟨x, renamed, was⟩ := renameKeys_getElem? found
-  exact ⟨x, Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp [was]), renamed⟩
+  exact ⟨x, Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp only [was, Option.isSome_some]), renamed⟩
 
 theorem renameState_openItems (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : (renameState r p c s).openItems = s.openItems.foldl
     (fun renamed _ item =>
@@ -298,18 +298,18 @@ theorem renameWalk_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) 
     split
     · rfl
     · rw [renameWalk_id same rest _ rfl, same]
-      exact ScopeOccurrenceId.ext (by simp [h])
+      exact ScopeOccurrenceId.ext (by simp only [h])
 
 theorem renameScope_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) (scope : ScopeOccurrenceId) :
     renameScope r scope = scope :=
   renameWalk_id same _ scope rfl
 
 theorem renameId_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) (id : OccurrenceId) : renameId r id = id := by
-  simp [renameId, renameScope_id same, same]
+  simp only [renameId, renameScope_id same, same]
 
 theorem renameItemKey_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) (key : ItemKey) :
     renameItemKey r key = key := by
-  simp [renameItemKey, renameId_id same, same]
+  simp only [renameItemKey, renameId_id same, same]
 
 section Identity
 
@@ -325,10 +325,10 @@ theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
                                                 triggers := runTriggersOf slots.compensation.runMap } } := by
   have ids : renameId r = id := funext (renameId_id same)
   have scopes : renameScope r = id := funext (renameScope_id same)
-  have keys : renameKey r = id := funext fun key => by simp [renameKey, same, rename_id same]
-  have names : renameName r = id := funext fun name => by simp [renameName, same, rename_id same]
+  have keys : renameKey r = id := funext fun key => by simp only [renameKey, rename_id same, same, id_eq]
+  have names : renameName r = id := funext fun name => by simp only [renameName, rename_id same, same, id_eq]
   have compensable : renameCompensable r = id := funext fun record => by
-    simp [renameCompensable, renameScope_id same, keys]
+    simp only [renameCompensable, renameScope_id same, keys, id_eq, List.map_id_fun']
   have resume : renameResume r = id := funext fun resume => by
     cases resume <;> simp [renameResume, renameScope_id same, renameId_id same]
   have iteration : renameIteration r = id := funext fun iteration => by
@@ -337,8 +337,9 @@ theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
   cases compensation with | mk retained runMap holders resumes triggers =>
   have mapId : ∀ m : TreeMap Nat Iteration compare, m.map (fun _ => (id : Iteration → Iteration)) = m :=
     fun _ => Std.ExtTreeMap.map_id
-  simp [renameSlots, ids, compensable, resume, iteration, names, renameScope_id same, Keyed.rebuild_self, mapId,
-    activeRenamed_id]
+  simp only [renameSlots, ids, id_eq, Keyed.rebuild_self, renameScope_id same, iteration, mapId, activeRenamed_id,
+      compensable, List.map_id_fun, names, List.map_id_fun', Option.map_id, resume, FeatureSlots.mk.injEq,
+      Compensations.mk.injEq, true_and, and_true]
   have runs := Keyed.rebuild_self runMap
   exact ⟨Keyed.rebuild_self _, runs, by rw [runs]; exact ⟨rfl, rfl, rfl⟩⟩
 
@@ -451,7 +452,8 @@ theorem renameSlots_parked_of {r : Issue → Issue} {slots : FeatureSlots} {wait
     (member : waiting ∈ (renameSlots r slots).parked) : ∃ old ∈ slots.parked, waiting = renamedParked r old := by
   rw [parked_eq, renameSlots_eq, mem_parkedList] at member
   obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? (g := fun flow => flow) member
-  exact ⟨{ occurrence := k, flow := v }, mem_parkedList.mpr found, by cases waiting; simp_all⟩
+  exact ⟨{ occurrence := k, flow := v }, mem_parkedList.mpr found, by cases waiting; simp_all only [Parked.mk.injEq,
+      and_self]⟩
 
 /-- A held occurrence renamed by a commit. -/
 abbrev renamedHeld (r : Issue → Issue) (held : Held) : Held :=
@@ -462,7 +464,7 @@ theorem renameSlots_held_of {r : Issue → Issue} {slots : FeatureSlots} {entry 
     (member : entry ∈ (renameSlots r slots).held) : ∃ old ∈ slots.held, entry = renamedHeld r old := by
   rw [held_eq, renameSlots_eq, mem_heldList] at member
   obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? member
-  exact ⟨{ occurrence := k, scope := v }, mem_heldList.mpr found, by cases entry; simp_all⟩
+  exact ⟨{ occurrence := k, scope := v }, mem_heldList.mpr found, by cases entry; simp_all only [Held.mk.injEq, and_self]⟩
 
 /-- A running Multi-Instance body renamed by a commit. -/
 abbrev renamedBody (r : Issue → Issue) (run : MultiInstanceRun) : MultiInstanceRun :=
@@ -504,9 +506,9 @@ theorem renameSlots_bodies_of {r : Issue → Issue} {slots : FeatureSlots} {run 
     ∃ old, old ∈ slots.multiInstances ∧ renamedBody r old = run := by
   rw [multiInstances_eq, renameSlots_eq, mem_multiInstanceList] at member
   obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? member
-  refine ⟨v.toRun k, mem_multiInstanceList.mpr (by simpa using found), ?_⟩
+  refine ⟨v.toRun k, mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found), ?_⟩
   rw [← run_record run, ← renamed.1, ← renamed.2]
-  simp [run_eq]
+  simp only [run_eq]
 
 /-- A compensation run renamed by a commit. -/
 abbrev renamedRun (r : Issue → Issue) (run : CompensationRun) : CompensationRun :=
@@ -520,9 +522,9 @@ theorem renameSlots_runs_of {r : Issue → Issue} {slots : FeatureSlots} {run : 
     ∃ old ∈ slots.compensation.runs, renamedRun r old = run := by
   rw [runs_eq, renameSlots_eq, mem_runList] at member
   obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? member
-  refine ⟨v.toRun k, mem_runList.mpr (by simpa using found), ?_⟩
+  refine ⟨v.toRun k, mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using found), ?_⟩
   rw [← toRun_toRecord run, ← renamed.1, ← renamed.2]
-  simp [toRun_eq]
+  simp only [toRun_eq]
 
 /-- The renamed runs are `slots`' runs renamed, up to order, when the renaming keeps their keys apart. -/
 theorem renameSlots_runs_perm {r : Issue → Issue} {slots : FeatureSlots}
@@ -531,8 +533,8 @@ theorem renameSlots_runs_perm {r : Issue → Issue} {slots : FeatureSlots}
     (renameSlots r slots).compensation.runs.Perm (slots.compensation.runs.map (renamedRun r)) := by
   have keysApart : ∀ a ∈ slots.compensation.runs, ∀ b ∈ slots.compensation.runs,
       renamedRun r a = renamedRun r b → a = b := fun a aIn b bIn same => by
-    obtain ⟨scopes, triggers⟩ := apart a aIn b bIn (by simpa using congrArg CompensationRun.scope same)
-      (by simpa using congrArg CompensationRun.trigger same)
+    obtain ⟨scopes, triggers⟩ := apart a aIn b bIn (by simpa only using congrArg CompensationRun.scope same)
+      (by simpa only using congrArg CompensationRun.trigger same)
     have keyed : a.key = b.key := key_eq_iff.mpr ⟨scopes, triggers⟩
     rw [runs_eq] at aIn bIn
     rw [← toRun_toRecord a, ← toRun_toRecord b, ← keyed, Option.some.inj ((mem_runList.mp aIn).symm.trans
@@ -553,10 +555,10 @@ theorem renameSlots_runs_perm {r : Issue → Issue} {slots : FeatureSlots}
                                                     leave := record.leave.map (renameId r)
                                                     resume := record.resume.map (renameResume r) })
       (fun a b a' b' aFound bFound same => ?_) found
-    · simpa [key_mk, toRecord_mk] using rekeyed
-    · have aIn : a'.toRun a ∈ slots.compensation.runs := mem_runList.mpr (by simpa using aFound)
-      have bIn : b'.toRun b ∈ slots.compensation.runs := mem_runList.mpr (by simpa using bFound)
-      have keys := apart _ aIn _ bIn (by simpa using congrArg RunKey.scope same) (by simpa using congrArg RunKey.trigger same)
+    · simpa only [key_mk, toRecord_mk] using rekeyed
+    · have aIn : a'.toRun a ∈ slots.compensation.runs := mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using aFound)
+      have bIn : b'.toRun b ∈ slots.compensation.runs := mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using bFound)
+      have keys := apart _ aIn _ bIn (by simpa only [scope_toRun] using congrArg RunKey.scope same) (by simpa only [trigger_toRun] using congrArg RunKey.trigger same)
       simp only [scope_toRun, trigger_toRun] at keys
       cases a; cases b
       simp only [RunKey.mk.injEq]
@@ -587,7 +589,7 @@ theorem mem_touchedArrivals {parked : ParkedMap} {issued : TreeMap Issue ClaimSl
   unfold touchedArrivals
   split
   · refine List.mem_filterMap.mpr ⟨(o, f), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, ?_⟩
-    simp [fresh]
+    simp only [fresh, isFresh_fresh, ↓reduceIte]
   · have issuedKey := mem_freshOccurrences tabled
     rw [← fresh] at issuedKey
     exact issuedKey
@@ -599,16 +601,20 @@ theorem renameParkedIndex_erased (parked : ParkedMap) (p : ParkedPlace) :
           index.erase (Parked.placeAt 0 { occurrence := id, flow })) index)[p]?).isSome = true ↔
         (index[p]?).isSome = true ∧ ∀ id ∈ touched, ∀ flow, parked[id]? = some flow →
           p ≠ Parked.placeAt 0 { occurrence := id, flow }
-  | [], index => by simp
+  | [], index => by simp only [List.foldl_nil, Std.ExtTreeMap.isSome_getElem?_eq_contains,
+      Std.ExtTreeMap.contains_iff_mem, List.not_mem_nil, ne_eq, false_implies, implies_true, and_true]
   | id :: rest, index => by
     rw [List.foldl_cons, renameParkedIndex_erased parked p rest]
     cases found : parked[id]? with
-    | none => simp [found]
+    | none => simp only [Option.elim_none, Std.ExtTreeMap.isSome_getElem?_eq_contains, Std.ExtTreeMap.contains_iff_mem,
+        ne_eq, List.mem_cons, forall_eq_or_imp, found, reduceCtorEq, false_implies, implies_true, true_and]
     | some f =>
       simp only [Option.elim, Std.ExtTreeMap.getElem?_erase, List.mem_cons, forall_eq_or_imp, found, Option.some.injEq,
         forall_eq']
       by_cases same : Parked.placeAt 0 { occurrence := id, flow := f } = p
-      · subst same; simp [Std.ReflCmp.compare_self]
+      · subst same; simp only [Std.ReflCmp.compare_self, ↓reduceIte, Option.isSome_none, Bool.false_eq_true, ne_eq,
+          false_and, Std.ExtTreeMap.isSome_getElem?_eq_contains, Std.ExtTreeMap.contains_iff_mem, not_true_eq_false,
+          and_false]
       · have ne : compare (Parked.placeAt 0 { occurrence := id, flow := f }) p ≠ .eq :=
           fun eq => same (Std.LawfulEqCmp.eq_of_compare eq)
         simp only [ne, ite_false]
@@ -621,7 +627,8 @@ theorem renameParkedIndex_inserted (r : Issue → Issue) (parked : ParkedMap) (p
           index.insert (Parked.placeAt 0 { occurrence := renameId r id, flow }) ()) index)[p]?).isSome = true ↔
         (index[p]?).isSome = true ∨ ∃ id ∈ touched, ∃ flow, parked[id]? = some flow ∧
           p = Parked.placeAt 0 { occurrence := renameId r id, flow }
-  | [], index => by simp
+  | [], index => by simp only [List.foldl_nil, Std.ExtTreeMap.isSome_getElem?_eq_contains,
+      Std.ExtTreeMap.contains_iff_mem, List.not_mem_nil, false_and, exists_const, or_false]
   | id :: rest, index => by
     rw [List.foldl_cons, renameParkedIndex_inserted r parked p rest]
     cases found : parked[id]? with
@@ -631,7 +638,8 @@ theorem renameParkedIndex_inserted (r : Issue → Issue) (parked : ParkedMap) (p
       simp only [Option.elim, Std.ExtTreeMap.getElem?_insert, List.mem_cons, exists_eq_or_imp, found, Option.some.injEq,
         exists_eq_left']
       by_cases same : Parked.placeAt 0 { occurrence := renameId r id, flow := f } = p
-      · subst same; simp [Std.ReflCmp.compare_self]
+      · subst same; simp only [Std.ReflCmp.compare_self, ↓reduceIte, Option.isSome_some, true_or,
+          Std.ExtTreeMap.isSome_getElem?_eq_contains, Std.ExtTreeMap.contains_iff_mem, or_true]
       · have ne : compare (Parked.placeAt 0 { occurrence := renameId r id, flow := f }) p ≠ .eq :=
           fun eq => same (Std.LawfulEqCmp.eq_of_compare eq)
         simp only [ne, ite_false]
@@ -675,7 +683,7 @@ theorem renameParkedIndex_covers {r : Issue → Issue} {m : ParkedMap} {index : 
     · exact ⟨{ occurrence := renameId r id, flow := f }, mem_parkedList.mpr (moved found), rfl⟩
   · rintro ⟨w, wIn, rfl⟩
     obtain ⟨o, f, found, ⟨named, flowed⟩⟩ := Keyed.rekey_getElem? (g := fun flow => flow) (mem_parkedList.mp wIn)
-    have wIs : w = { occurrence := renameId r o, flow := f } := by cases w; simp_all
+    have wIs : w = { occurrence := renameId r o, flow := f } := by cases w; simp_all only [Option.some.injEq]
     by_cases t : o ∈ touched
     · exact .inr ⟨o, t, f, found, by rw [wIs]⟩
     · have same := kept o f found t

@@ -103,7 +103,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     (attachedIndex : AttachedIndexed after) (elementsIndex : ElementsIndexed after)
     (resumes : ResumesCounted after.slots.compensation) (reach : ReachCounted after) (called : CalledIndexed after)
     (triggers : TriggersCounted after.slots.compensation) : WellFormed program after := by
-  have sameStarts : starts after = starts before := by simp [starts, cleared.transitions, cleared.started]
+  have sameStarts : starts after = starts before := by simp only [starts, cleared.transitions, cleared.started]
   -- A scope occurrence of `before` that is no strict descendant of `scope` stands after the clearing.
   have stays : ∀ id, id ∈ scopeIds before → ¬ StrictlyWithin before id scope → id ∈ scopeIds after := fun id member outside => by
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp member
@@ -184,7 +184,8 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     · intro x member
       obtain ⟨entries, held⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp member)
       obtain ⟨old, outside⟩ := (cleared.variables x entries).mp held
-      exact stays _ (formed.owned.variableScopes x (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp [old]))) outside
+      exact stays _ (formed.owned.variableScopes x (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp only [old,
+          Option.isSome_some]))) outside
     · intro token member
       obtain ⟨old, outside⟩ := (cleared.tokens token).mp member
       exact stays _ (formed.owned.tokenScopes token old) (notStrict _ outside)
@@ -198,11 +199,11 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
       (cleared.scopesSubset member), fun entry member => ?_⟩
     obtain ⟨old, outside⟩ := (cleared.scopes entry).mp member
     exact cleared.reaches formed (reach entry old) outside
-  · simpa [FailureRecorded, cleared.status, cleared.failure] using formed.failure
+  · simpa only [FailureRecorded, cleared.failure, cleared.status] using formed.failure
   · have queue := formed.queue
     refine ⟨fun host element scope queued => ?_,
       fun scope queued => cleared.scopeGrows.issued (queue.armScope scope (cleared.signals ▸ queued)),
-      fun occurrence gateway scope queued => ?_, by simpa [cleared.signals] using queue.ends,
+      fun occurrence gateway scope queued => ?_, by simpa only [cleared.signals] using queue.ends,
       fun id leave writes rule queued => cleared.occurrenceGrows _ (queue.completes id leave writes rule (cleared.signals ▸ queued))⟩
     · obtain ⟨host_, scope_, facts⟩ := queue.arm host element scope (cleared.signals ▸ queued)
       exact ⟨cleared.occurrenceGrows _ host_, cleared.scopeGrows.issued scope_,
@@ -303,11 +304,11 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (prunes.instances _)
   have grows : ScopeGrows before after :=
     .of_same (congrArg (List.map ScopeOccurrence.id) prunes.scopes) prunes.scopeOrdinals (.of_eq prunes.issued)
-  have sameStarts : starts after = starts before := by simp [starts, prunes.transitions, prunes.started]
+  have sameStarts : starts after = starts before := by simp only [starts, prunes.transitions, prunes.started]
   have kept := prunes.occurrences.subset
   have items : itemList after.openItems ⊆ itemList before.openItems := by exact prunes.items.subset
   have housed : ∀ occurrence ∈ after.occurrences, occurrence.scope ∈ scopeIds after := fun occurrence member => by
-    simpa [scopeIds, prunes.scopes] using formed.owned.occurrenceScopes occurrence (kept member)
+    simpa only [scopeIds, prunes.scopes, List.mem_map] using formed.owned.occurrenceScopes occurrence (kept member)
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
@@ -327,7 +328,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
       ?_⟩
     rw [funext keys]
     exact formed.distinct.keys.sublist (prunes.occurrences.map _)
-  case startedOnce => simpa [StartedOnce, sameStarts] using formed.startedOnce
+  case startedOnce => simpa only [StartedOnce, sameStarts] using formed.startedOnce
   case activations => exact formed.activations.congr prunes.activations
   case reservations =>
     intro occurrence member unbegun fact started
@@ -336,7 +337,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case owned =>
     refine ⟨housed, fun item member => ?_, fun item member => ?_, fun item member host attached => ?_,
       fun entry member owner owned => ?_, ?_, ?_, ?_, ?_⟩
-    · simpa [scopeIds, prunes.scopes] using formed.owned.itemScopes item (items member)
+    · simpa only [scopeIds, prunes.scopes, List.mem_map] using formed.owned.itemScopes item (items member)
     · obtain ⟨occurrence, inside, named, rest⟩ := formed.owned.itemOccurrences item (items member)
       exact ⟨occurrence, prunes.waited item member occurrence inside (.inl named), named, rest⟩
     · obtain ⟨occurrence, inside, named, rest⟩ := formed.owned.attachments item (items member) host attached
@@ -344,21 +345,22 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
     · obtain ⟨occurrence, inside, named, begunFlag⟩ :=
         formed.owned.scopeOwners entry (prunes.scopes ▸ member) owner owned
       exact ⟨occurrence, prunes.owners entry member occurrence inside (named ▸ owned), named, begunFlag⟩
-    · simpa [scopeIds, prunes.variables, prunes.scopes] using formed.owned.variableScopes
-    · simpa [scopeIds, prunes.tokens, prunes.scopes] using formed.owned.tokenScopes
+    · simpa only [prunes.variables, scopeIds, prunes.scopes, List.mem_map] using formed.owned.variableScopes
+    · simpa only [prunes.tokens, scopeIds, prunes.scopes, List.mem_map] using formed.owned.tokenScopes
     · exact fun occurrence member => formed.owned.occurrenceKeys occurrence (prunes.occurrences.subset member)
-    · simpa [scopeIds, prunes.slots, prunes.scopes] using formed.owned.parkedScopes
+    · simpa only [prunes.slots, scopeIds, prunes.scopes, List.mem_map] using formed.owned.parkedScopes
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted
-    refine ⟨by simpa [scopeIds, prunes.scopes] using present, by simpa [prunes.scopes] using parentless, ?_⟩
+    refine ⟨by simpa only [scopeIds, prunes.scopes, List.mem_map] using present, by simpa only [prunes.scopes,
+        ScopeOccurrence.parent_eq] using parentless, ?_⟩
     intro x member
     exact Within.congr prunes.scopes (reach x (prunes.scopes ▸ member))
-  case failure => simpa [FailureRecorded, prunes.failure, prunes.status] using formed.failure
+  case failure => simpa only [FailureRecorded, prunes.failure, prunes.status] using formed.failure
   case queue =>
     have queue := formed.queue
     refine ⟨fun host element scope queued => ?_,
       fun scope queued => grows.issued (queue.armScope scope (prunes.signals ▸ queued)),
-      fun occurrence gateway scope queued => ?_, by simpa [prunes.signals] using queue.ends,
+      fun occurrence gateway scope queued => ?_, by simpa only [prunes.signals] using queue.ends,
       fun id leave writes rule queued => prunes.occurrenceGrows _ (queue.completes id leave writes rule (prunes.signals ▸ queued))⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (prunes.signals ▸ queued)
       exact ⟨prunes.occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member => facts found (kept member)⟩
@@ -375,7 +377,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
       formed.ownedBelow entry (prunes.scopes ▸ member) occurrence (kept inside) owned
   case claimed =>
     exact formed.claimed.shrink (fun _ member => items member) (fun _ member => kept member) housed
-      (by simp [scopeIds, prunes.scopes]) (fun x _ => prunes.instances x) (prunes.occurrenceGrows) grows
+      (by simp only [scopeIds, prunes.scopes, List.mem_map, imp_self, implies_true]) (fun x _ => prunes.instances x) (prunes.occurrenceGrows) grows
       (by rw [prunes.signals]; exact .refl _) (by rw [prunes.tokens]; exact .refl _)
   case settled =>
     exact formed.settled.transport (.same prunes.slots) (prunes.occurrenceGrows) grows
@@ -472,7 +474,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     (owners : OwnersIndexed after) (attached : AttachedIndexed after) (elements : ElementsIndexed after)
     (resumes : ResumesCounted after.slots.compensation) (reach : ReachCounted after) (called : CalledIndexed after)
     (triggers : TriggersCounted after.slots.compensation) : WellFormed program after := by
-  have sameStarts : starts after = starts before := by simp [starts, left.transitions, left.started]
+  have sameStarts : starts after = starts before := by simp only [starts, left.transitions, left.started]
   have grows := left.scopeGrows
   have stays : ∀ id, id ∈ scopeIds before → ¬ Within before id scope → id ∈ scopeIds after := fun id member outside => by
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp member
@@ -502,7 +504,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
       left.scopesSub.keyed formed.distinct.scopesKeyed, ?_⟩
     rw [List.map_congr_left keys]
     exact formed.distinct.keys.sublist (left.occurrencesSublist.map _)
-  case startedOnce => simpa [StartedOnce, sameStarts] using formed.startedOnce
+  case startedOnce => simpa only [StartedOnce, sameStarts] using formed.startedOnce
   case activations => exact formed.activations.congr left.activations
   case reservations =>
     intro occurrence member unbegun fact started
@@ -528,7 +530,8 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
       exact .parent entry occurrence.scope scope old (formed.ownedBelow entry old occurrence inside (named ▸ owned)) within
     · obtain ⟨entries, held⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp member)
       obtain ⟨old, outside⟩ := (left.variables variables entries).mp held
-      exact stays _ (formed.owned.variableScopes variables (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp [old])))
+      exact stays _ (formed.owned.variableScopes variables (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp only [old,
+          Option.isSome_some])))
         outside
     · obtain ⟨old, outside⟩ := (left.tokens token).mp member
       exact stays _ (formed.owned.tokenScopes token old) outside
@@ -540,12 +543,12 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
       (left.scopesSubset member), fun entry member => ?_⟩
     obtain ⟨old, outside⟩ := (left.scopes entry).mp member
     exact left.reaches (reach entry old) outside
-  case failure => simpa [FailureRecorded, left.status, left.failure] using formed.failure
+  case failure => simpa only [FailureRecorded, left.failure, left.status] using formed.failure
   case queue =>
     have queue := formed.queue
     refine ⟨fun host element scope queued => ?_,
       fun scope queued => grows.issued (queue.armScope scope (left.signals ▸ queued)),
-      fun occurrence gateway scope queued => ?_, by simpa [left.signals] using queue.ends,
+      fun occurrence gateway scope queued => ?_, by simpa only [left.signals] using queue.ends,
       fun id leave writes rule queued => left.occurrenceGrows _ (queue.completes id leave writes rule (left.signals ▸ queued))⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (left.signals ▸ queued)
       exact ⟨left.occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member => facts found (kept member)⟩

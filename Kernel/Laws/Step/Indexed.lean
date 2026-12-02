@@ -92,7 +92,7 @@ private theorem mem_foldl_insert (unit : UnitKey) :
     ∀ (entries : List (Token × Nat)) (queued : TreeMap UnitKey Token compare) (key : UnitKey),
       key ∈ entries.foldl (fun queued (token, index) => queued.insert (unit.tokenUnit index) token) queued ↔
         key ∈ queued ∨ ∃ entry ∈ entries, key = unit.tokenUnit entry.2
-  | [], _, _ => by simp
+  | [], _, _ => by simp only [List.foldl_nil, List.not_mem_nil, false_and, exists_false, or_false]
   | (token, index) :: rest, queued, key => by
     rw [List.foldl_cons, mem_foldl_insert unit rest, Std.ExtTreeMap.mem_insert]
     constructor
@@ -135,7 +135,7 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
-    (by simp [transition]) (by simp [transition])
+    (by simp only [transition]) (by simp only [transition])
   have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
     (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
@@ -207,7 +207,7 @@ theorem conclude_parked (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
   have journalledBase := framing.phases.journal _ mid unit transition based' (Laws.State.getElem?_of_contains fresh)
-    (by simp [transition]) (by simp [transition])
+    (by simp only [transition]) (by simp only [transition])
   have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
     (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
@@ -366,7 +366,7 @@ theorem closureStep_idleIndexed (contract : HookContract hooks inv) (phases : Cl
     rw [runPosition_record log unit key (.inr old), ite_eq_right_iff.mpr fun same => absurd same apart]
   have newest : (log.record unit).runPosition unit = log.positions.size := by
     rw [runPosition_record log unit unit (.inl rfl)]
-    simp
+    simp only [↓reduceIte]
   refine ⟨fun entry member root idleE => ?_, fun key contains => ?_, fun key inside => ?_,
     fun u inU v inV same => ?_⟩
   · rcases reports entry member root idleE with ⟨old, idleOld⟩ | reported
@@ -453,14 +453,14 @@ theorem indexed_first {unit : UnitKey} {start moved : State} (unqueued : start.q
   obtain ⟨_, ⟨-, origin⟩, ⟨-, journalled, -⟩, -⟩ := queued
   have first : ∀ key ∈ moved.queuedTokens, orderUnit key = unit := fun key inside => by
     rcases origin key inside with old | ⟨i, _, rfl⟩
-    · rw [unqueued] at old; simp at old
+    · rw [unqueued] at old; simp only [Std.ExtTreeMap.not_mem_empty] at old
     · exact orderUnit_tokenUnit unit i
   refine ⟨fun place inside => ?_, fun key inside => ofQueued_mem.mpr ⟨key, inside, rfl⟩, fun key inside => ?_⟩
   · obtain ⟨key, member, rfl⟩ := ofQueued_mem.mp inside
     exact ⟨by rw [tokenPlace_unit], by rw [tokenPlace_unit, first key member]; exact mem_record.mpr (.inl rfl)⟩
   · rcases mem_record.mp inside with rfl | none
     · exact journalled
-    · simp at none
+    · simp only [Std.ExtTreeMap.not_mem_empty] at none
 
 /-- The idle index built from the reports of the state a closure's first unit `unit` left, from a state that ran no
 unit and reported every idle scope occurrence, covers it. -/
@@ -473,18 +473,18 @@ theorem idleIndexed_first {schedule : BranchSchedule} {unit : UnitKey} {start mo
   have only : ∀ key ∈ (RunLog.record {} unit).positions, key = unit := fun key inside => by
     rcases mem_record.mp inside with same | none
     · exact same
-    · simp at none
+    · simp only [Std.ExtTreeMap.not_mem_empty] at none
   have position : (RunLog.record {} unit).runPosition unit = 0 := by
     rw [runPosition_record {} unit unit (.inl rfl)]
-    simp
+    simp only [↓reduceIte, Std.ExtTreeMap.size_empty]
   refine ⟨seeded_covers schedule _ moved keyed movedTracked, fun key contains => ?_, fun key inside => ?_,
     fun u inU v inV _ => (only u inU).trans (only v inV).symm⟩
   · rcases origin key (Std.ExtTreeMap.mem_iff_contains.mpr contains) with old | rfl
-    · rw [untransitioned] at old; simp at old
+    · rw [untransitioned] at old; simp only [Std.ExtTreeMap.not_mem_empty] at old
     · exact mem_record.mpr (.inl rfl)
   · obtain rfl := only key inside
-    rw [position, size_record (by simp)]
-    simp
+    rw [position, size_record (by simp only [Std.ExtTreeMap.not_mem_empty, not_false_eq_true])]
+    simp only [Std.ExtTreeMap.size_empty, Nat.zero_add, Nat.lt_add_one]
 
 /-- The settle record built from the reports of the state a closure's first unit `unit` left is exact, from a
 well-formed state that ran no unit: every arrival it parks with a fresh issue that unit parked and reported, since the
@@ -508,7 +508,7 @@ theorem runsExact_first {schedule : BranchSchedule} {program : Program} {unit : 
       | fresh u i =>
         have issued := (formed.settled.parked w old).1.2.2.2 u i ordinal
         rcases formed.issuer.ran u i _ issued with ran | issuing
-        · rw [untransitioned] at ran; simp at ran
+        · rw [untransitioned] at ran; simp only [Std.ExtTreeMap.contains_empty, Bool.false_eq_true] at ran
         · rw [issuing, between.untabled i] at issued
           cases issued
     · exact reported
@@ -568,7 +568,7 @@ theorem first_journalled (contract : HookContract hooks inv) (phases : ClosurePh
       obtain ⟨_, -, ⟨-, added, -⟩, -⟩ := microStep_queued contract phases pipeline framing based holds between byBody stepped
       rcases mem_record.mp logged with rfl | empty
       · exact added
-      · simp at empty) settling
+      · simp only [Std.ExtTreeMap.not_mem_empty] at empty) settling
 
 /-- An input's start on a committed state queues no token, has run no unit and reports every idle scope occurrence. -/
 theorem reset_unqueued {before start : State} {at? : Option Nat} (committed : Laws.State.Committed before)
@@ -584,8 +584,16 @@ theorem initial_unqueued {payload : StartInput} {initial : State}
         (.ofRoot .seed)) = .ok initial) :
     initial.queuedTokens = ∅ ∧ initial.transitions = ∅ ∧ Laws.State.IdleTracked initial := by
   rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;>
-    refine ⟨by simp [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq, Laws.State.initial_eq],
-      by simp [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq, Laws.State.initial_eq],
+    refine ⟨by simp only [State.initial_eq, State.signal_eq, List.nil_append, State.queueBatch_grouped_eq,
+        List.zipIdx_nil, List.foldl_nil, Option.getD_none, List.zipIdx_cons, Nat.zero_add, List.foldl_cons,
+        List.isEmpty_nil, ↓reduceIte, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, Option.map_none,
+        List.filterMap_nil, State.busyUnmark_nil, State.idleReport_nil, Option.toList_none, List.flatMap_nil,
+        State.reachUnmark_nil, List.map_nil],
+      by simp only [State.initial_eq, State.signal_eq, List.nil_append, State.queueBatch_grouped_eq, List.zipIdx_nil,
+          List.foldl_nil, Option.getD_none, List.zipIdx_cons, Nat.zero_add, List.foldl_cons, List.isEmpty_nil,
+          ↓reduceIte, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, Option.map_none,
+          List.filterMap_nil, State.busyUnmark_nil, State.idleReport_nil, Option.toList_none, List.flatMap_nil,
+          State.reachUnmark_nil, List.map_nil],
       fun entry member root _ => ?_⟩ <;>
     simp only [Laws.State.queueBatch_grouped_eq, Laws.State.signal_eq, Laws.State.initial_eq, Laws.State.scopes_eq,
       Laws.State.mem_scopeList_single] at member <;>

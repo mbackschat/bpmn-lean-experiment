@@ -23,8 +23,14 @@ open Kernel
 /-- The fresh instance's one key, the root, is a history. -/
 private theorem initial_historic (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     Historic (State.initial instanceId variables businessKey) :=
-  historic_of_standing (by simp [initial_eq, root_eq, scopes_eq]) (by simp [initial_eq, root_eq, scopes_eq])
-    (by simp [initial_eq, root_eq, scopes_eq]) (by simp [initial_eq, root_eq, Layered, scopes_eq])
+  historic_of_standing (by simp only [initial_eq, root_eq, List.mem_map, scopes_eq, mem_scopeList_single,
+      exists_eq_left, ScopeOccurrenceId.ofSegments_inj, List.nil_eq, reduceCtorEq, false_implies, implies_true]) (by simp only [initial_eq,
+          root_eq, List.mem_map, scopes_eq, mem_scopeList_single, exists_eq_left, ScopeOccurrenceId.ofSegments_inj,
+          List.nil_eq, reduceCtorEq, false_implies, implies_true])
+    (by simp only [initial_eq, root_eq, List.mem_map, scopes_eq, mem_scopeList_single, exists_eq_left,
+        ScopeOccurrenceId.ofSegments_inj, List.nil_eq, reduceCtorEq, Std.ExtTreeMap.not_mem_empty, not_false_eq_true,
+        getElem?_neg, imp_false, false_implies, implies_true]) (by simp only [initial_eq, root_eq, List.mem_map,
+            scopes_eq, mem_scopeList_single, exists_eq_left, forall_eq', ScopeOccurrenceId.ofSegments_segments, Layered])
 
 section Initial
 
@@ -36,55 +42,122 @@ attribute [local simp] allSignals allQueuedTokens scopes_eq occurrences_eq occur
 is committed (`Laws.Step.orderJournal_committed` for every other). -/
 theorem initial_committed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     Committed (State.initial instanceId variables businessKey) :=
-  ⟨by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], fun entry member root _ => by
+  ⟨by simp only [initial_eq], by simp only [initial_eq], by simp only [initial_eq, occurrences_eq, occurrenceList_empty,
+      List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq], fun entry member root _ => by
     simp only [initial_eq, scopes_eq, mem_scopeList_single] at member
     exact absurd (by rw [member]) root⟩
 
 /-- A start's fresh instance; `Kernel.Proofs.Step` queues its root's arming (`signal_queueSound`). -/
 theorem initial_wellFormed (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     WellFormed program (State.initial instanceId variables businessKey) where
-  issued := ⟨by simp [initial_eq], by simp [initial_eq, itemList_empty],
-    fun _ member => (initial_historic instanceId variables businessKey).issued member, by simp [initial_eq],
-    by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
-  distinct := ⟨by simp only [initial_eq]; exact occurrencesKeyed_empty, by simp [initial_eq, keyedBy_empty],
-    by simp only [initial_eq]; exact scopesKeyed_insert_at scopesKeyed_empty rfl, by simp [initial_eq]⟩
-  startedOnce := by simp [StartedOnce, starts, initial_eq]
-  activations := ⟨by simp [State.counts, initial_eq], by simp [State.counts, initial_eq]⟩
-  reservations := by simp [ReservationsUnstarted, initial_eq]
-  owned := ⟨by simp [initial_eq], by simp [initial_eq, itemList_empty], by simp [initial_eq, itemList_empty], by simp [initial_eq, itemList_empty],
-    by simp [initial_eq], by simp [scopeIds, initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
-  rooted := ⟨by simp [scopeIds, initial_eq], by simp [initial_eq, root_eq], by
+  issued := ⟨by simp only [initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil, false_implies,
+      implies_true], by simp only [initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true],
+    fun _ member => (initial_historic instanceId variables businessKey).issued member, by simp only [initial_eq,
+        scopes_eq, mem_scopeList_single, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, reduceCtorEq,
+        imp_false, forall_eq, implies_true],
+    by simp only [initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil, Std.ExtTreeMap.not_mem_empty,
+        not_false_eq_true, getElem?_neg, reduceCtorEq, exists_false, imp_false, false_implies, implies_true], by simp only [initial_eq,
+            scopes_eq, mem_scopeList_single, forall_eq, reduceCtorEq, false_implies, implies_true], by simp only [initial_eq,
+                Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg, reduceCtorEq, false_implies, implies_true]⟩
+  distinct := ⟨by simp only [initial_eq]; exact occurrencesKeyed_empty, by simp only [initial_eq, keyedBy_empty],
+    by simp only [initial_eq]; exact scopesKeyed_insert_at scopesKeyed_empty rfl, by simp only [initial_eq,
+        occurrences_eq, occurrenceList_empty, List.map_nil, List.nodup_nil]⟩
+  startedOnce := by simp only [StartedOnce, starts, initial_eq, Keyed.toList_empty, List.map_nil, List.flatMap_nil,
+      List.append_nil, List.nodup_nil]
+  activations := ⟨by simp only [State.counts, initial_eq, Keyed.toList_empty, List.map_nil, List.not_mem_nil,
+      false_implies, implies_true], by simp only [State.counts, initial_eq, Keyed.toList_empty, List.map_nil,
+          List.not_mem_nil, false_implies, implies_true]⟩
+  reservations := by simp only [ReservationsUnstarted, initial_eq, occurrences_eq, occurrenceList_empty,
+      List.not_mem_nil, ne_eq, false_implies, implies_true]
+  owned := ⟨by simp only [initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil, false_implies,
+      implies_true], by simp only [initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq,
+          itemList_empty, List.not_mem_nil, occurrences_eq, occurrenceList_empty, false_and, exists_false, imp_self,
+          implies_true], by simp only [initial_eq, itemList_empty, List.not_mem_nil, occurrences_eq,
+              occurrenceList_empty, false_and, exists_false, imp_false, false_implies, implies_true],
+    by simp only [initial_eq, scopes_eq, mem_scopeList_single, occurrences_eq, occurrenceList_empty, List.not_mem_nil,
+        false_and, exists_false, imp_false, forall_eq, reduceCtorEq, not_false_eq_true, implies_true], by simp only [initial_eq,
+            Std.ExtTreeMap.mem_insert, Std.LawfulEqCmp.compare_eq_iff_eq, Std.ExtTreeMap.not_mem_empty, or_false,
+            scopeIds, scopes_eq, List.mem_map, mem_scopeList_single, exists_eq_left, imp_self, implies_true], by simp only [allQueuedTokens,
+                initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies,
+                implies_true], by simp only [initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil,
+                    false_implies, implies_true], by simp only [initial_eq, parked_mk, parkedList_empty,
+                        List.not_mem_nil, false_implies, implies_true]⟩
+  rooted := ⟨by simp only [scopeIds, initial_eq, scopes_eq, List.mem_map, mem_scopeList_single, exists_eq_left], by simp only [initial_eq,
+      root_eq, scopes_eq, mem_scopeList_single, ScopeOccurrence.parent_eq, forall_eq, ScopeOccurrenceId.parent?_nil], by
     simp only [initial_eq, scopes_eq, mem_scopeList_single]; rintro scope rfl; exact .refl _⟩
-  failure := by simp [FailureRecorded, initial_eq]
-  issuer := ⟨fun _ _ held => by simp [initial_eq] at held, fun _ _ held => by simp [initial_eq] at held,
-    fun _ _ _ held => by simp [initial_eq] at held⟩
-  queue := ⟨by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq],
-    by simp [initial_eq]⟩
-  counted := by simp [StartsCounted, starts, initial_eq]
-  occurrencesCounted := by simp [OccurrencesCounted, initial_eq]
-  ownedBelow := by simp [OwnedBelow, initial_eq]
-  claimed := ⟨by simp [initial_eq, itemList_empty], by simp [Queued, initial_eq], by simp [Precedes, initial_eq],
-    by simp [Precedes, initial_eq], by simp [initial_eq], by simp [Queued, initial_eq],
-    by simp [Queued, initial_eq], by simp [Queued, initial_eq]⟩
-  settled := ⟨by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq],
-    by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq], by simp [initial_eq]⟩
-  attachedReserved := by simp [AttachedReserved, initial_eq, itemList_empty]
-  typed := by simp [Typed, initial_eq, itemList_empty]
-  worked := by simp [Worked, initial_eq, itemList_empty]
-  roles := by simp [EventRoles, initial_eq]
-  bodyRoles := by simp [BodyRoles, initial_eq]
-  itemRoles := by simp [ItemRoles, initial_eq, itemList_empty]
-  raises := by simp [RaisesSound, initial_eq]
+  failure := by simp only [FailureRecorded, initial_eq, Option.isSome_none, Bool.false_eq_true, reduceCtorEq]
+  issuer := ⟨fun _ _ held => by simp only [initial_eq, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg,
+      reduceCtorEq] at held, fun _ _ held => by simp only [initial_eq, Std.ExtTreeMap.not_mem_empty, not_false_eq_true,
+          getElem?_neg, reduceCtorEq] at held,
+    fun _ _ _ held => by simp only [initial_eq, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg,
+        reduceCtorEq] at held⟩
+  queue := ⟨by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
+      occurrences_eq, occurrenceList_empty, false_implies, implies_true, and_true], by simp only [allSignals,
+          initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true], by simp only [allSignals,
+              initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, occurrences_eq,
+              occurrenceList_empty, false_implies, implies_true, and_true], by simp only [allSignals, initial_eq,
+                  Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true],
+    by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
+        false_implies, implies_true]⟩
+  counted := by simp only [StartsCounted, starts, initial_eq, Keyed.toList_empty, List.map_nil, List.flatMap_nil,
+      List.append_nil, List.not_mem_nil, false_implies, implies_true]
+  occurrencesCounted := by simp only [OccurrencesCounted, initial_eq, occurrences_eq, occurrenceList_empty,
+      List.not_mem_nil, false_implies, implies_true]
+  ownedBelow := by simp only [OwnedBelow, initial_eq, scopes_eq, mem_scopeList_single, occurrences_eq,
+      occurrenceList_empty, List.not_mem_nil, ScopeOccurrence.parent_eq, false_implies, implies_true]
+  claimed := ⟨by simp only [initial_eq, itemList_empty, List.not_mem_nil, occurrences_eq, occurrenceList_empty,
+      false_and, exists_false, false_implies, implies_true], by simp only [Queued, allSignals, initial_eq,
+          Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, allQueuedTokens, or_self, false_implies,
+          implies_true], by simp only [Precedes, allSignals, initial_eq, Keyed.toList_empty, List.map_nil,
+              List.append_nil, List.sublist_nil, reduceCtorEq, false_implies, implies_true],
+    by simp only [Precedes, allQueuedTokens, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
+        List.sublist_nil, reduceCtorEq, false_implies, implies_true], by simp only [allSignals, initial_eq,
+            Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, allQueuedTokens, false_implies,
+            implies_true], by simp only [Queued, allSignals, initial_eq, Keyed.toList_empty, List.map_nil,
+                List.append_nil, List.not_mem_nil, allQueuedTokens, or_self, not_false_eq_true, implies_true],
+    by simp only [Queued, allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
+        allQueuedTokens, or_self, false_implies, implies_true], by simp only [Queued, allSignals, initial_eq,
+            Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, allQueuedTokens, or_self,
+            false_implies, implies_true]⟩
+  settled := ⟨by simp only [initial_eq, parked_mk, parkedList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq,
+      multiInstances_mk, multiInstanceList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq,
+          runs_mk, runList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [allSignals, initial_eq,
+              Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true],
+    by simp only [initial_eq, multiInstances_mk, multiInstanceList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq,
+        multiInstances_mk, multiInstanceList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq,
+            runs_mk, runList_empty, List.not_mem_nil, false_implies, implies_true], by simp only [allSignals,
+                initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies,
+                implies_true], by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
+                    List.not_mem_nil, false_implies, implies_true]⟩
+  attachedReserved := by simp only [AttachedReserved, initial_eq, itemList_empty, List.not_mem_nil, false_implies,
+      implies_true]
+  typed := by simp only [Typed, initial_eq, itemList_empty, List.not_mem_nil, false_implies, implies_true, allSignals,
+      Keyed.toList_empty, List.map_nil, List.append_nil, not_false_eq_true, true_and]
+  worked := by simp only [Worked, initial_eq, itemList_empty, List.not_mem_nil, occurrences_eq, occurrenceList_empty,
+      false_implies, implies_true]
+  roles := by simp only [EventRoles, initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil, false_implies,
+      implies_true]
+  bodyRoles := by simp only [BodyRoles, initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil,
+      false_implies, implies_true]
+  itemRoles := by simp only [ItemRoles, initial_eq, itemList_empty, List.not_mem_nil, occurrences_eq,
+      occurrenceList_empty, false_implies, implies_true]
+  raises := by simp only [RaisesSound, allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil,
+      List.not_mem_nil, false_implies, implies_true]
   busy := initial_busy instanceId variables businessKey
-  holders := fun _ _ => by simp [initial_eq]
+  holders := fun _ _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty,
+      not_false_eq_true, getElem?_neg, reduceCtorEq, List.mem_map, Prod.exists, exists_and_right, exists_eq_right,
+      false_and, exists_false]
   resumes := by rw [initial_eq]; exact resumesOf_counts ∅
   reach := initial_reach instanceId variables businessKey
   called := initial_called instanceId variables businessKey
-  triggers := fun _ => by simp [initial_eq]
-  parkedTargets := fun _ member => by simp [initial_eq] at member
-  parkedIndexed := fun _ => by simp [initial_eq]
-  rounds := .empty (by simp [initial_eq]) (by simp [initial_eq])
-  tokensIn := fun _ _ => by simp [initial_eq]
+  triggers := fun _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, runMap_keys_empty, List.map_nil,
+      List.count_nil]
+  parkedTargets := fun _ member => by simp only [initial_eq, parkedList_empty, List.not_mem_nil] at member
+  parkedIndexed := fun _ => by simp only [initial_eq, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg,
+      Option.isSome_none, Bool.false_eq_true, parkedList_empty, List.not_mem_nil, false_and, exists_false]
+  rounds := .empty (by simp only [initial_eq]) (by simp only [initial_eq])
+  tokensIn := fun _ _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty,
+      not_false_eq_true, getElem?_neg, reduceCtorEq, false_and, exists_false]
   owners := by
     rw [OwnersIndexed, initial_eq]
     exact .empty fun scope entry found => by
@@ -98,17 +171,20 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
 /-- The fresh instance's root was issued. -/
 theorem initial_rootIssued (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     ScopeIssued (State.initial instanceId variables businessKey) State.root :=
-  (initial_historic instanceId variables businessKey).issued_key (by simp [initial_eq, root_eq])
+  (initial_historic instanceId variables businessKey).issued_key (by simp only [initial_eq, root_eq, List.mem_map,
+      scopes_eq, mem_scopeList_single, exists_eq_left])
 
 /-- The fresh instance runs no Multi-Instance body. -/
 theorem initial_bodies (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
-    (State.initial instanceId variables businessKey).slots.multiInstances = [] := by simp [initial_eq]
+    (State.initial instanceId variables businessKey).slots.multiInstances = [] := by simp only [initial_eq,
+        multiInstances_mk, multiInstanceList_empty]
 
 /-- The fresh instance holds no occurrence, queued signal or token, and no compensation run. -/
 theorem initial_empty (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     let s := State.initial instanceId variables businessKey
     s.occurrences = [] ∧ allSignals s = [] ∧ allQueuedTokens s = [] ∧ s.slots.compensation.runs = [] := by
-  simp [initial_eq, allSignals, allQueuedTokens]
+  simp only [initial_eq, occurrences_eq, occurrenceList_empty, allSignals, Keyed.toList_empty, List.map_nil,
+      List.append_nil, allQueuedTokens, runs_mk, runList_empty, and_self]
 
 end Initial
 

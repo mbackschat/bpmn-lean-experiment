@@ -33,7 +33,7 @@ theorem IssuerFresh.next_succ {s : State} (fresh : IssuerFresh s) (slot : ClaimS
   split
   · rename_i same
     have := Std.LawfulEqOrd.eq_of_compare same
-    simp at this
+    simp only [Issue.fresh.injEq, Nat.left_eq_add, Nat.succ_ne_self, and_false] at this
   · cases held : s.issued[Issue.fresh s.issuing (s.issueNext + 1)]? with
     | none => rfl
     | some slot' => exact absurd (fresh.below _ slot' held) (by omega)
@@ -353,7 +353,8 @@ private theorem Begins.keyNew {before after : State} {request : BeginRequest} {r
         key before occurrence ≠ key before begun) ∧
       (∀ fact ∈ starts before, fact.occurrence ≠ key before begun) ∧ Counted after (key before begun) := by
   rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | fresh
-  · obtain ⟨_, facts⟩ := (admitted reserved.id (by simp [names, reservation.named])).1
+  · obtain ⟨_, facts⟩ := (admitted reserved.id (by simp only [names, reservation.named, Option.toList_some,
+      List.cons_append, List.nil_append, List.mem_cons, Option.mem_toList, true_or])).1
     obtain ⟨unbegun, _, instance_⟩ := facts reserved reservation.member rfl
     have keyed : key before begun = key before reserved := by
       simp only [key, begins.scope, instance_ stands, reservation.element, reservation.activation, reservation.role]
@@ -363,7 +364,8 @@ private theorem Begins.keyNew {before after : State} {request : BeginRequest} {r
     · have := nodup_map_eq formed.distinct.keys inside reservation.member equal
       rw [this, reservation.id]
     · exact (formed.occurrencesCounted reserved reservation.member).congr reservation.activations (begins.table formed.issuer)
-  · obtain ⟨_, facts⟩ := (admitted reserved.id (by simp [names, rekeyed.named])).1
+  · obtain ⟨_, facts⟩ := (admitted reserved.id (by simp only [names, rekeyed.named, Option.toList_some,
+      List.cons_append, List.nil_append, List.mem_cons, Option.mem_toList, true_or])).1
     obtain ⟨unbegun, _, instance_⟩ := facts reserved rekeyed.member rfl
     have keyed : key before begun = key before reserved := by
       simp only [key, begins.scope, instance_ stands, rekeyed.element, rekeyed.activation, rekeyed.role]
@@ -376,7 +378,7 @@ private theorem Begins.keyNew {before after : State} {request : BeginRequest} {r
   · have keyed : key before begun =
         { processInstanceId := before.instanceOf request.scope, element := request.element,
           activation := begun.activation, role } := by
-      simp [key, begins.scope, fresh.element, fresh.roled]
+      simp only [key, begins.scope, fresh.element, fresh.roled]
     rw [keyed]
     refine ⟨fun occurrence inside _ _ => fresh.activated.fresh formed.issuer (formed.occurrencesCounted occurrence inside),
       fun fact started => fresh.activated.fresh formed.issuer (formed.counted fact started), ?_⟩
@@ -413,7 +415,8 @@ private theorem Begins.idNew {before after : State} {request : BeginRequest} {ro
       (∀ occurrence ∈ before.occurrences, occurrence.id = begun.id → occurrence.begun = false) ∧
       (∀ other, Queued before other → begun.id ∉ names other) ∧ OccurrenceGrows before after := by
   rcases begins.source with ⟨reserved, reservation⟩ | ⟨_, rekeyed⟩ | issuedFresh
-  · obtain ⟨⟨_, facts⟩, unclaimed⟩ := admitted reserved.id (by simp [names, reservation.named])
+  · obtain ⟨⟨_, facts⟩, unclaimed⟩ := admitted reserved.id (by simp only [names, reservation.named, Option.toList_some,
+      List.cons_append, List.nil_append, List.mem_cons, Option.mem_toList, true_or])
     obtain ⟨_, free, _⟩ := facts reserved reservation.member rfl
     refine ⟨reservation.id ▸ free, fun occurrence inside equal => ?_, reservation.id ▸ unclaimed.1,
       .of_same (congrArg (List.map ScopeOccurrence.id) begins.scopes) begins.scopeOrdinals reservation.occurrenceOrdinals
@@ -459,7 +462,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     fun host below armed same => by
     rcases begins.source with ⟨reserved, reservation⟩ | ⟨_, rekeyed⟩ | fresh
     · have := armed reserved reservation.member (reservation.id ▸ same)
-      simp [unbegunOnly reserved reservation.member reservation.id.symm] at this
+      simp only [unbegunOnly reserved reservation.member reservation.id.symm, Bool.false_eq_true] at this
     · exact rekeyed.fresh formed.issuer stands (same ▸ below)
     · exact fresh.fresh formed.issuer stands (same ▸ below)
   -- The reservation the request names is unbegun and holds no item: a re-keyed one goes (DC26).
@@ -467,7 +470,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       occurrence.begun = false ∧
         ∀ item ∈ itemList before.openItems, item.id.occurrence ≠ occurrence.id ∧ item.attachedTo ≠ some occurrence.id :=
     fun occurrence member same => by
-      obtain ⟨unbegun, free, _⟩ := (admitted occurrence.id (by simp [names, same])).1.2 occurrence member rfl
+      obtain ⟨unbegun, free, _⟩ := (admitted occurrence.id (by simp only [names, same, Option.toList_some,
+          List.cons_append, List.nil_append, List.mem_cons, Option.mem_toList, true_or])).1.2 occurrence member rfl
       exact ⟨unbegun, free⟩
   have perm := begins.occurrences formed.distinct.occurrencesKeyed
   have kept : ∀ occurrence ∈ after.occurrences, occurrence ≠ begun → occurrence ∈ before.occurrences ∧
@@ -483,14 +487,17 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     by_cases same : occurrence = begun
     · exact .inl same
     · exact .inr (kept occurrence member same)
-  have begunIn : begun ∈ after.occurrences := perm.mem_iff.mpr (by simp)
+  have begunIn : begun ∈ after.occurrences := perm.mem_iff.mpr (by simp only [List.mem_append, List.mem_filter,
+      bne_self_eq_false, Bool.false_and, Bool.false_eq_true, and_false, List.mem_cons, List.not_mem_nil, or_false,
+      or_true])
   have startsAfter : starts after = starts before ++ [{ occurrence := key after begun, owner := begun.scope, sourceType }] := by
-    simp [starts, begins.transitions, begins.started]
+    simp only [starts, begins.transitions, begins.started, List.append_assoc]
   -- An occurrence `before` held that is not the begun one stands after it.
   have stays : ∀ occurrence ∈ before.occurrences, occurrence.id ≠ begun.id → request.reserved ≠ some occurrence.id →
       occurrence ∈ after.occurrences :=
     fun occurrence member differs unnamed => by
-      exact perm.mem_iff.mpr (List.mem_append_left _ (List.mem_filter.mpr ⟨member, by simpa [differs] using unnamed⟩))
+      exact perm.mem_iff.mpr (List.mem_append_left _ (List.mem_filter.mpr ⟨member, by simpa only [Bool.and_eq_true,
+          bne_iff_ne, ne_eq, differs, not_false_eq_true, true_and] using unnamed⟩))
   have housed : ∀ occurrence ∈ after.occurrences, occurrence.scope ∈ scopeIds after := fun occurrence member => by
     rw [scopeIds, begins.scopes]
     rcases members occurrence member with rfl | ⟨old, _⟩
@@ -532,10 +539,11 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     refine ⟨begins.occurrencesKeyed formed.distinct.occurrencesKeyed, begins.itemMap.1 ▸ formed.distinct.items,
       begins.scopeMap ▸ formed.distinct.scopesKeyed, ?_⟩
     · rw [funext keys, (perm.map _).nodup_iff, List.map_append, List.nodup_append]
-      refine ⟨formed.distinct.keys.sublist (List.filter_sublist.map _), by simp, ?_⟩
+      refine ⟨formed.distinct.keys.sublist (List.filter_sublist.map _), by simp only [List.map_cons, List.map_nil,
+          List.nodup_cons, List.not_mem_nil, not_false_eq_true, List.nodup_nil, and_self], ?_⟩
       intro k old other new
       obtain ⟨occurrence, inside, named⟩ := List.mem_map.mp old
-      simp at new
+      simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at new
       subst named new
       obtain ⟨member, differs⟩ := List.mem_filter.mp inside
       simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at differs
@@ -543,10 +551,11 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case startedOnce =>
     unfold StartedOnce
     rw [startsAfter, List.map_append, List.nodup_append]
-    refine ⟨formed.startedOnce, by simp, ?_⟩
+    refine ⟨formed.startedOnce, by simp only [List.map_cons, List.map_nil, List.nodup_cons, List.not_mem_nil,
+        not_false_eq_true, List.nodup_nil, and_self], ?_⟩
     intro k old other new
     obtain ⟨fact, inside, named⟩ := List.mem_map.mp old
-    simp at new
+    simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at new
     subst named new
     rw [keys]
     exact factNew fact inside
@@ -558,12 +567,12 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case reservations =>
     exact fun occurrence member unbegun fact started => by
       rcases members occurrence member with rfl | ⟨old, differs, unnamed⟩
-      · simp [begins.isBegun] at unbegun
+      · simp only [begins.isBegun, Bool.true_eq_false] at unbegun
       · rw [startsAfter] at started
         rw [keys]
         rcases List.mem_append.mp started with earlier | new
         · exact formed.reservations occurrence old unbegun fact earlier
-        · simp at new
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at new
           subst new
           intro same
           exact keyNew occurrence old differs unnamed (by rw [← same, keys])
@@ -571,7 +580,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     exact {
       occurrenceScopes := housed
       itemScopes := fun item member => by
-        simpa [scopeIds, begins.scopes] using formed.owned.itemScopes item (begins.items ▸ member)
+        simpa only [scopeIds, begins.scopes, List.mem_map] using formed.owned.itemScopes item (begins.items ▸ member)
       itemOccurrences := fun item member => by
         rw [begins.items] at member
         obtain ⟨occurrence, inside, same, rest⟩ := formed.owned.itemOccurrences item member
@@ -588,21 +597,22 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
         rw [begins.scopes] at member
         obtain ⟨occurrence, inside, same, begunFlag⟩ := formed.owned.scopeOwners entry member owner owned
         refine ⟨occurrence, stays occurrence inside (fun hit => ?_) (fun reserved => ?_), same, begunFlag⟩
-        · simp [unbegunOnly occurrence inside hit] at begunFlag
-        · simp [(named occurrence inside reserved).1] at begunFlag
-      variableScopes := by simpa [scopeIds, begins.variables, begins.scopes] using formed.owned.variableScopes
-      tokenScopes := by simpa [scopeIds, begins.tokens, begins.scopes] using formed.owned.tokenScopes
+        · simp only [unbegunOnly occurrence inside hit, Bool.false_eq_true] at begunFlag
+        · simp only [(named occurrence inside reserved).1, Bool.false_eq_true] at begunFlag
+      variableScopes := by simpa only [begins.variables, scopeIds, begins.scopes, List.mem_map] using formed.owned.variableScopes
+      tokenScopes := by simpa only [begins.tokens, scopeIds, begins.scopes, List.mem_map] using formed.owned.tokenScopes
       occurrenceKeys := fun occurrence member => by
         rcases members occurrence member with rfl | ⟨old, _, _⟩
         · rw [begins.keyed, begins.scope]
         · exact formed.owned.occurrenceKeys occurrence old
-      parkedScopes := by simpa [scopeIds, begins.slots, begins.scopes] using formed.owned.parkedScopes }
+      parkedScopes := by simpa only [begins.slots, scopeIds, begins.scopes, List.mem_map] using formed.owned.parkedScopes }
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted
-    refine ⟨by simpa [scopeIds, begins.scopes] using present, by simpa [begins.scopes] using parentless, ?_⟩
+    refine ⟨by simpa only [scopeIds, begins.scopes, List.mem_map] using present, by simpa only [begins.scopes,
+        ScopeOccurrence.parent_eq] using parentless, ?_⟩
     intro scope member
     exact Within.congr begins.scopes (reach scope (begins.scopes ▸ member))
-  case failure => simpa [FailureRecorded, begins.failure, begins.status] using formed.failure
+  case failure => simpa only [FailureRecorded, begins.failure, begins.status] using formed.failure
   case queue =>
     have queue := formed.queue
     refine ⟨fun host element scope queued => ?_, fun scope queued => ?_, fun occurrence gateway scope queued => ?_,
@@ -624,9 +634,9 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       rw [startsAfter] at started
       rcases List.mem_append.mp started with earlier | new
       · exact counters _ (formed.counted fact earlier)
-      · simp at new
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at new
         subst new
-        simpa [keys] using keyCounted
+        simpa only [keys] using keyCounted
   case occurrencesCounted =>
     exact fun occurrence member => by
       rw [keys]
@@ -638,18 +648,18 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       rw [begins.scopes] at member
       rcases members occurrence inside with rfl | ⟨old, _⟩
       · obtain ⟨owner, held, named, begunFlag⟩ := formed.owned.scopeOwners entry member _ owned
-        simp [unbegunOnly owner held named] at begunFlag
+        simp only [unbegunOnly owner held named, Bool.false_eq_true] at begunFlag
       · exact formed.ownedBelow entry member occurrence old owned
   case claimed =>
     exact {
       attached := fun item member attached reserved other inside same => by
         obtain ⟨found, held, named, unbegun⟩ := reserved
         rcases members found held with rfl | ⟨old, _⟩
-        · simp [begins.isBegun] at unbegun
+        · simp only [begins.isBegun, Bool.true_eq_false] at unbegun
         · exact formed.claimed.attached item (begins.items ▸ member) attached ⟨found, old, named, unbegun⟩ other
             (begins.items ▸ inside) same
       named := fun other queued => by
-        have queuedBefore : Queued before other := by simpa [Queued, begins.signals, begins.tokens] using queued
+        have queuedBefore : Queued before other := by simpa only [Queued, begins.signals, begins.tokens] using queued
         obtain ⟨nodup, beginnable⟩ := formed.claimed.named other queuedBefore
         refine ⟨nodup, fun id named => ?_⟩
         obtain ⟨below, facts⟩ := beginnable id named
@@ -657,17 +667,17 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
         rcases members occurrence member with rfl | ⟨old, _⟩
         · exact absurd (same ▸ named) (unclaimed other queuedBefore)
         · obtain ⟨unbegun, free, instance_⟩ := facts occurrence old same
-          refine ⟨unbegun, by simpa [begins.items] using free, fun present => ?_⟩
+          refine ⟨unbegun, by simpa only [begins.items, ne_eq] using free, fun present => ?_⟩
           rw [begins.instances, begins.instances]
-          exact instance_ (by simpa [scopeIds, begins.scopes] using present)
-      signalsApart := by simpa [begins.signals] using formed.claimed.signalsApart
-      tokensApart := by simpa [begins.tokens] using formed.claimed.tokensApart
-      queuesApart := by simpa [begins.signals, begins.tokens] using formed.claimed.queuesApart
-      uncompleted := by simpa [Queued, begins.signals, begins.tokens] using formed.claimed.uncompleted
+          exact instance_ (by simpa only [scopeIds, List.mem_map, begins.scopes] using present)
+      signalsApart := by simpa only [begins.signals] using formed.claimed.signalsApart
+      tokensApart := by simpa only [begins.tokens] using formed.claimed.tokensApart
+      queuesApart := by simpa only [begins.signals, begins.tokens] using formed.claimed.queuesApart
+      uncompleted := by simpa only [Queued, begins.signals, begins.tokens] using formed.claimed.uncompleted
       scopesIssued := fun other queued =>
-        grows.issued (formed.claimed.scopesIssued other (by simpa [Queued, begins.signals, begins.tokens] using queued))
+        grows.issued (formed.claimed.scopesIssued other (by simpa only [Queued, begins.signals, begins.tokens] using queued))
       innerPlaced := fun other queued id named found member same => by
-        have queuedBefore : Queued before other := by simpa [Queued, begins.signals, begins.tokens] using queued
+        have queuedBefore : Queued before other := by simpa only [Queued, begins.signals, begins.tokens] using queued
         rcases members found member with rfl | ⟨old, _⟩
         · exact absurd (same ▸ (List.mem_append_right _ named : id ∈ names other)) (unclaimed other queuedBefore)
         · exact formed.claimed.innerPlaced other queuedBefore id named found old same }
@@ -675,9 +685,9 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     exact formed.settled.transport (.same begins.slots) issued grows
       (fun found inside unbegun => by
         rcases members found inside with rfl | ⟨old, _⟩
-        · simp [begins.isBegun] at unbegun
+        · simp only [begins.isBegun, Bool.true_eq_false] at unbegun
         · exact .inl old)
-      (fun _ queued => by simpa [Queued, begins.signals, begins.tokens] using queued)
+      (fun _ queued => by simpa only [Queued, begins.signals, begins.tokens] using queued)
       (fun _ member => begins.signals ▸ member) (fun _ member => .inl (begins.scopes ▸ member))
   -- No open item waits on the begun occurrence: a reservation's item went before it began, a fresh one has none.
   case attachedReserved | typed =>
@@ -692,7 +702,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case worked =>
     exact formed.worked.shrink (fun _ member => begins.items ▸ member) fun found inside unbegun => by
       rcases members found inside with rfl | ⟨old, _⟩
-      · simp [begins.isBegun] at unbegun
+      · simp only [begins.isBegun, Bool.true_eq_false] at unbegun
       · exact old
   case roles =>
     refine formed.roles.transport fun found inside => ?_
@@ -735,7 +745,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     refine formed.raises.transport (fun _ _ queued => begins.signals ▸ queued) grows issued
       fun found inside unbegun => ?_
     rcases members found inside with rfl | ⟨old, _⟩
-    · simp [begins.isBegun] at unbegun
+    · simp only [begins.isBegun, Bool.true_eq_false] at unbegun
     · exact old
 
 end Kernel.Laws.State

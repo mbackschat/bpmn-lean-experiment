@@ -73,8 +73,8 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
     rw [leaveScope_scopes formed.distinct.scopesKeyed]
     simp only [List.mem_filter, cleared.scopes entry, bne_iff_ne, ne_eq, StrictlyWithin]
     by_cases same : entry.id = scope
-    · simp [same, Within.refl]
-    · simp [same]
+    · simp only [same, Within.refl, not_true_eq_false, and_false, not_false_eq_true, and_true]
+    · simp only [same, not_false_eq_true, and_true]
   have fewer : ScopesSub (s.leaveScope le scope).scopeMap s.scopeMap := by
     rw [shape]
     exact cleared.scopesSub.trans (ScopesSub.erase _ _)
@@ -108,16 +108,17 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
         rw [leaveScope_slots_eq]
         exact kept⟩
   · rw [shape]
-    simpa using cleared.occurrences occurrence
+    simpa only [ScopeOccurrence.parent_eq, List.not_mem_nil, or_false] using cleared.occurrences occurrence
   · rw [shape]
-    simpa using cleared.items item
+    simpa only [List.not_mem_nil, or_false] using cleared.items item
   · rw [shape]
     exact cleared.tokens token
   · rw [shape]
     simp only [Std.ExtTreeMap.getElem?_erase, Std.LawfulEqCmp.compare_eq_iff_eq]
     by_cases same : x = scope
-    · subst same; simp [Within.refl]
-    · rw [ite_eq_right (Ne.symm same), cleared.variables x entries]; simp [StrictlyWithin, same]
+    · subst same; simp only [↓reduceIte, reduceCtorEq, Within.refl, not_true_eq_false, and_false]
+    · rw [ite_eq_right (Ne.symm same), cleared.variables x entries]; simp only [StrictlyWithin, ne_eq, same,
+        not_false_eq_true, and_true]
   · obtain ⟨entry, inside, named⟩ := List.mem_map.mp member
     obtain ⟨old, outside⟩ := (scopes entry).mp inside
     refine named ▸ instanceOf_kept formed (fewer.keyed formed.distinct.scopesKeyed)
@@ -140,7 +141,7 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
   have present : child.id ∈ scopeIds s := List.mem_map.mpr ⟨child, member, rfl⟩
   have notRoot : child.id ≠ State.root := fun same => by
     have := (formed.rooted.2.1 child member).mpr same
-    simp [this] at link
+    simp only [this, reduceCtorEq] at link
   have left := leaveScope_left (le := le) formed present
   obtain ⟨n, depth⟩ := (formed.rooted.2.2 child member).depth
   obtain ⟨_, _, parentDepth⟩ := Depth.parent formed member link depth
@@ -217,13 +218,13 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
   | nil =>
     intro t formed member _ _ _ unowned
     exact ⟨.refl _, formed, formed.owned.occurrenceScopes record member, .refl _,
-      fun entry inside owns => by simpa using unowned entry inside owns⟩
+      fun entry inside owns => by simpa only [List.not_mem_nil] using unowned entry inside owns⟩
   | cons first rest ih =>
     intro t formed member only nodup placed unowned
     obtain ⟨firstMember, firstLink⟩ := placed first (List.mem_cons_self ..)
     have present : first.id ∈ scopeIds t := List.mem_map.mpr ⟨first, firstMember, rfl⟩
     have notRoot : first.id ≠ State.root := fun same => by
-      simp [(formed.rooted.2.1 first firstMember).mpr same] at firstLink
+      simp only [(formed.rooted.2.1 first firstMember).mpr same, reduceCtorEq] at firstLink
     have left := leaveScope_left (le := le) formed present
     have outside : ¬ Within t record.scope first.id := parent_not_within formed firstMember firstLink
     have apart : ∀ occurrence ∈ t.occurrences, occurrence.id = id → occurrence.scope ∉ t.subtree le first.id :=
@@ -277,14 +278,14 @@ theorem removeOccurrence_wellFormed {s : State} (formed : WellFormed program s) 
   let owning := (s.scopes.filter (·.occurrence == some record.id)).mergeSort fun a b => le a.position b.position
   have owned : ∀ entry ∈ owning, entry ∈ s.scopes ∧ entry.parent = some record.scope := fun entry inside => by
     obtain ⟨entryMember, owns⟩ := List.mem_filter.mp (List.mem_mergeSort.mp inside)
-    exact ⟨entryMember, formed.ownedBelow entry entryMember record member (by simpa using owns)⟩
+    exact ⟨entryMember, formed.ownedBelow entry entryMember record member (by simpa only [beq_iff_eq] using owns)⟩
   have scopesNodup : s.scopes.Nodup := by
     have nodup : (s.scopes.map (·.id)).Nodup := formed.distinct.scopes
     exact List.Pairwise.of_map (R := (· ≠ ·)) (S := (· ≠ ·)) (·.id) (fun _ _ apart same => apart (congrArg _ same)) nodup
   obtain ⟨commutes, kept, stands, rest⟩ := leaveOwned (record := record) (id := record.id) owning s formed member
     (fun occurrence inside same => nodup_map_eq formed.distinct.occurrences inside member same)
     ((List.mergeSort_perm _ _).nodup_iff.mpr (scopesNodup.sublist List.filter_sublist)) owned
-    (fun entry inside owns => List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨inside, by simpa using owns⟩))
+    (fun entry inside owns => List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨inside, by simpa only [beq_iff_eq] using owns⟩))
   obtain ⟨fewer, none⟩ := rest
   obtain ⟨reports, _, realigned⟩ := commutes.symm
   rw [removeOccurrence_eq formed.owners, realigned]
@@ -311,8 +312,9 @@ theorem disarm_wellFormed {s : State} (formed : WellFormed program s) (host : Oc
     simp only [Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_false, Bool.and_eq_true, beq_iff_eq]
     rintro other held ⟨⟨same, unbegun⟩, attached⟩
     rw [nodup_map_eq formed.distinct.occurrences held present same] at unbegun attached
-    simp [unbegun] at kept
-    simp at attached
+    simp only [unbegun, List.any_filter, Bool.false_or, Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_false,
+        Bool.and_eq_true, beq_iff_eq, not_and] at kept
+    simp only [List.any_filter, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at attached
     obtain ⟨item, inside, hung, named⟩ := attached
     exact kept item inside hung named
   · obtain ⟨old, unattached⟩ := mem_itemList_filter_val.mp (member)
@@ -323,19 +325,20 @@ theorem disarm_wellFormed {s : State} (formed : WellFormed program s) (host : Oc
       · rw [Bool.false_or, Bool.not_eq_true', List.any_eq_false]
         intro reserving held same
         obtain ⟨heldOld, attached⟩ := List.mem_filter.mp held
-        have named : occurrence.id = reserving.id.occurrence := by simp at same; simp [same]
-        have equal := formed.claimed.attached reserving heldOld (by simp at attached; simp [attached])
+        have named : occurrence.id = reserving.id.occurrence := by simp only [beq_iff_eq] at same; simp only [same]
+        have equal := formed.claimed.attached reserving heldOld (by simp only [beq_iff_eq] at attached; simp only [attached,
+            Option.isSome_some])
           ⟨occurrence, inside, named, begunFlag⟩ item old (by rw [← waits, named])
         subst equal
-        simp at attached unattached
+        simp only [beq_iff_eq, bne_iff_ne, ne_eq] at attached unattached
         exact unattached attached
       · obtain ⟨found, held, named, rest⟩ := formed.owned.attachments item old _ hangs
         rw [nodup_map_eq formed.distinct.occurrences held inside named] at rest
-        simp [rest.1] at begunFlag
-    · simp
-  · obtain ⟨found, held, named, begunFlag⟩ := formed.owned.scopeOwners entry (by simpa using ‹entry ∈ _›) _ owned
+        simp only [rest.1, Bool.true_eq_false] at begunFlag
+    · simp only [List.any_filter, Bool.true_or]
+  · obtain ⟨found, held, named, begunFlag⟩ := formed.owned.scopeOwners entry (by simpa only using ‹entry ∈ _›) _ owned
     rw [nodup_map_eq formed.distinct.occurrences held inside named] at begunFlag
-    exact mem_occurrenceList_filter_val.mpr ⟨inside, by simp [begunFlag]⟩
+    exact mem_occurrenceList_filter_val.mpr ⟨inside, by simp only [begunFlag, List.any_filter, Bool.true_or]⟩
 
 /-- Withdrawing the items inside scope occurrences keeps a state well-formed and its occurrences. -/
 theorem withdrawAll : ∀ (scopes : List ScopeOccurrence) (t : State), WellFormed program t →
@@ -395,11 +398,11 @@ theorem cancel_wellFormed {s : State} (formed : WellFormed program s) (id : Occu
       · rw [Bool.false_or, Bool.not_eq_true', List.any_eq_false]
         intro reserving held _
         obtain ⟨heldOld, attached⟩ := List.mem_filter.mp held
-        obtain ⟨host, hosted, hostNamed, rest⟩ := closed.owned.attachments reserving heldOld _ (by simpa using attached)
+        obtain ⟨host, hosted, hostNamed, rest⟩ := closed.owned.attachments reserving heldOld _ (by simpa only [beq_iff_eq] using attached)
         rw [closeOwnItems_def] at hosted
         rw [nodup_map_eq formed.distinct.occurrences hosted member hostNamed] at rest
-        simp [rest.1] at begunFlag
-      · simp
+        simp only [rest.1, Bool.true_eq_false] at begunFlag
+      · simp only [List.any_filter, Bool.true_or]
     have free : ∀ item ∈ itemList (s.withdrawOccurrence occurrence.id).openItems,
         item.id.occurrence ≠ occurrence.id ∧ item.attachedTo ≠ some occurrence.id := fun item inside => by
       have disarmed := fewer.items inside
@@ -407,7 +410,7 @@ theorem cancel_wellFormed {s : State} (formed : WellFormed program s) (id : Occu
       obtain ⟨closedItem, unattached⟩ := mem_itemList_filter_val.mp (disarmed)
       rw [closeOwnItems_eq _ _ formed.distinct.items] at closedItem
       obtain ⟨_, own⟩ := mem_itemList_filter_val.mp closedItem
-      exact ⟨by simpa using own, by simpa using unattached⟩
+      exact ⟨by simpa only [ne_eq, bne_iff_ne] using own, by simpa only [ne_eq, bne_iff_ne] using unattached⟩
     rw [cancels]
     exact draftEnds_wellFormed (removeOccurrence_wellFormed withdrawn stays free).1 ended cancelled
 
@@ -449,8 +452,8 @@ private theorem withdrawAll_shrinks : ∀ (scopes : List ScopeOccurrence) (t : S
   | [], _ => ⟨rfl, rfl, rfl, rfl⟩
   | entry :: rest, t => by
     obtain ⟨scopes, position, ordinals, table⟩ := withdrawAll_shrinks rest (t.withdrawInside entry.id)
-    exact ⟨scopes.trans (by simp [withdrawInside_eq, State.scopes]), position.trans (by simp [withdrawInside_eq]),
-      ordinals.trans (by simp [withdrawInside_eq]), table.trans (by simp [withdrawInside_eq])⟩
+    exact ⟨scopes.trans (by simp only [State.scopes, withdrawInside_eq]), position.trans (by simp only [withdrawInside_eq]),
+      ordinals.trans (by simp only [withdrawInside_eq]), table.trans (by simp only [withdrawInside_eq])⟩
 
 /-- What withdrawing items keeps of `before` in `after`: every open item of `after` was one of `before`, and the scope
 occurrences, the occurrences, the instance, the counters, the issue table, the queues, the slots, the transitions and

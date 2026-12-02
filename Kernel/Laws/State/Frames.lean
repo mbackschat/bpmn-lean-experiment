@@ -26,13 +26,13 @@ open Kernel
 /-- An occurrence whose scope occurrence keeps its process instance keeps its key. -/
 theorem key_congr {before after : State} {occurrence : Occurrence}
     (same : after.instanceOf occurrence.scope = before.instanceOf occurrence.scope) : key after occurrence = key before occurrence := by
-  simp [key, same]
+  simp only [key, same]
 
 theorem Counted.congr {before after : State} (same : after.activations = before.activations) (table : TableGrows before after)
     {k : OccurrenceKey} (counted : Counted before k) : Counted after k := by
   unfold Counted at counted ⊢
   split at counted
-  · simpa [State.counts, same] using counted
+  · simpa only [State.counts, same, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some] using counted
   · exact table _ _ counted
 
 /-- The claims stay single through a change that adds no item, occurrence, queued begin or completion, issues
@@ -91,7 +91,7 @@ theorem Settled.transport {before after : State} {id : OccurrenceId} (settled : 
     unnamed request (queued request named)⟩
   cases flag : occurrence.begun
   · rcases occurrences occurrence member flag with old | fresh
-    · simpa [flag] using begun occurrence old same
+    · simpa only [Bool.false_eq_true, flag] using begun occurrence old same
     · exact absurd (same ▸ below) fresh
   · rfl
 
@@ -168,23 +168,23 @@ inductive InstanceIn (s : State) : ScopeOccurrenceId → InstanceName → List S
 theorem InstanceIn.mem {s : State} {x : ScopeOccurrenceId} {name : InstanceName} {chain : List ScopeOccurrence}
     (reading : InstanceIn s x name chain) : ∀ entry ∈ chain, entry ∈ s.scopes := by
   induction reading with
-  | called entry _ member _ => simpa using member
+  | called entry _ member _ => simpa only [List.mem_cons, List.not_mem_nil, or_false, forall_eq] using member
   | up entry _ _ _ member _ _ _ ih =>
     intro other inside
     rcases List.mem_cons.mp inside with rfl | later
     · exact member
     · exact ih other later
-  | root entry member _ _ => simpa using member
+  | root entry member _ _ => simpa only [List.mem_cons, List.not_mem_nil, or_false, forall_eq] using member
 
 /-- A state holding the chain, of the same instance, reads the same process instance. -/
 theorem InstanceIn.transport {s t : State} {x : ScopeOccurrenceId} {name : InstanceName} {chain : List ScopeOccurrence}
     (reading : InstanceIn s x name chain) (held : ∀ entry ∈ chain, entry ∈ t.scopes) (same : t.instanceId = s.instanceId) :
     InstanceIn t x name chain := by
   induction reading with
-  | called entry name _ called => exact .called entry name (held entry (by simp)) called
+  | called entry name _ called => exact .called entry name (held entry (by simp only [List.mem_cons, List.not_mem_nil, or_false])) called
   | up entry parent name chain _ uncalled link _ ih =>
-    exact .up entry parent name chain (held entry (by simp)) uncalled link (ih fun other inside => held other (by simp [inside]))
-  | root entry _ uncalled parentless => exact same ▸ .root entry (held entry (by simp)) uncalled parentless
+    exact .up entry parent name chain (held entry (by simp only [List.mem_cons, true_or])) uncalled link (ih fun other inside => held other (by simp only [List.mem_cons, inside, or_true]))
+  | root entry _ uncalled parentless => exact same ▸ .root entry (held entry (by simp only [List.mem_cons, List.not_mem_nil, or_false])) uncalled parentless
 
 /-- Every scope occurrence of a well-formed state reads a process instance, up a chain of distinct scope occurrences it
 lies within. -/
@@ -201,13 +201,13 @@ theorem instanceIn_exists {s : State} (formed : WellFormed program s) {x : Scope
     have parentless := (formed.rooted.2.1 entry member).mpr named
     rw [← named]
     cases called : entry.calledInstance with
-    | none => exact ⟨_, _, InstanceIn.root entry member called parentless, by simp, by simp; exact .refl _⟩
-    | some name => exact ⟨_, _, InstanceIn.called entry name member called, by simp, by simp; exact .refl _⟩
+    | none => exact ⟨_, _, InstanceIn.root entry member called parentless, by simp only [List.map_cons, List.map_nil, List.nodup_cons, List.not_mem_nil, not_false_eq_true, List.nodup_nil, and_self], by simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]; exact .refl _⟩
+    | some name => exact ⟨_, _, InstanceIn.called entry name member called, by simp only [List.map_cons, List.map_nil, List.nodup_cons, List.not_mem_nil, not_false_eq_true, List.nodup_nil, and_self], by simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]; exact .refl _⟩
   | parent child parent _ member link _ ih =>
     obtain ⟨name, chain, reading, rest⟩ := ih rooted
     obtain ⟨nodup, within⟩ := rest
     cases called : child.calledInstance with
-    | some name => exact ⟨_, _, InstanceIn.called child name member called, by simp, by simp; exact .refl _⟩
+    | some name => exact ⟨_, _, InstanceIn.called child name member called, by simp only [List.map_cons, List.map_nil, List.nodup_cons, List.not_mem_nil, not_false_eq_true, List.nodup_nil, and_self], by simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]; exact .refl _⟩
     | none =>
       refine ⟨name, child :: chain, .up child parent name chain member called link reading, ?_, ?_⟩
       · refine List.nodup_cons.mpr ⟨fun inside => ?_, nodup⟩
@@ -231,7 +231,7 @@ theorem Beginnable.congr {before after : State} {scope : ScopeOccurrenceId} {id 
   obtain ⟨unbegun, free, instance_⟩ := facts occurrence (occurrences ▸ member) same
   refine ⟨unbegun, items ▸ free, fun present => ?_⟩
   rw [instances, instances]
-  exact instance_ (by simpa [scopeIds, scopes] using present)
+  exact instance_ (by simpa only [scopeIds, List.mem_map, scopes] using present)
 
 /-! ## What an open item waits on -/
 
@@ -240,7 +240,7 @@ identity after it was one before. -/
 theorem Unbegun.transport {before after : State} {id : OccurrenceId} (unbegun : Unbegun before id)
     (begun : ∀ occurrence ∈ after.occurrences, occurrence.id = id → occurrence.begun = true →
       occurrence ∈ before.occurrences) : Unbegun after id := fun occurrence member named =>
-  Bool.eq_false_iff.mpr fun flag => by simp [unbegun occurrence (begun occurrence member named flag) named] at flag
+  Bool.eq_false_iff.mpr fun flag => by simp only [unbegun occurrence (begun occurrence member named flag) named, Bool.false_eq_true] at flag
 
 /-- What an attached item waits on stays unbegun through a change that adds no open item and begins none of what an
 open item waits on. -/
@@ -289,7 +289,7 @@ theorem Worked.transport {before after : State} (worked : Worked before)
   fun item member working occurrence present named => by
     cases flag : occurrence.begun
     · rcases occurrences occurrence present flag with old | fresh
-      · simpa [flag] using worked item (items item member) working occurrence old named
+      · simpa only [Bool.false_eq_true, flag] using worked item (items item member) working occurrence old named
       · exact absurd (named ▸ waited item (items item member)) fresh
     · rfl
 
@@ -298,7 +298,7 @@ theorem Worked.shrink {before after : State} (worked : Worked before)
     (occurrences : ∀ occurrence ∈ after.occurrences, occurrence.begun = false → occurrence ∈ before.occurrences) :
     Worked after := fun item member working occurrence present named => by
   cases flag : occurrence.begun
-  · simpa [flag] using worked item (items item member) working occurrence (occurrences occurrence present flag) named
+  · simpa only [Bool.false_eq_true, flag] using worked item (items item member) working occurrence (occurrences occurrence present flag) named
   · rfl
 
 /-- An Event's occurrences keep their role through a change each of whose occurrences, an Event's, numbers under the
@@ -363,7 +363,7 @@ theorem RaisesSound.transport {program : Program} {before after : State} (raises
   obtain ⟨below, thrower, begun⟩ := raises raised origin (signals raised origin queued) event
   refine ⟨grows.issued below, issued _ thrower, fun occurrence member named => ?_⟩
   cases flag : occurrence.begun
-  · simpa [flag] using begun occurrence (occurrences occurrence member flag) named
+  · simpa only [Bool.false_eq_true, flag] using begun occurrence (occurrences occurrence member flag) named
   · rfl
 
 /-- `RaisesSound` reads the queue, the scope occurrences, the counters and the occurrences. -/
@@ -518,7 +518,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
       issued _ (formed.queue.completes id leave writes rule (narrows.signals.subset queued)) }
   have rooted : Rooted after := by
     obtain ⟨present, parentless, reach⟩ := formed.rooted
-    refine ⟨by simpa [scopeIds, narrows.scopes] using present, by simpa [narrows.scopes] using parentless, ?_⟩
+    refine ⟨by simpa only [scopeIds, narrows.scopes, List.mem_map] using present, by simpa only [narrows.scopes, ScopeOccurrence.parent_eq] using parentless, ?_⟩
     intro scope member
     exact Within.congr narrows.scopes (reach scope (narrows.scopes ▸ member))
   have raises : RaisesSound program after := formed.raises.transport (fun _ _ queued => narrows.signals.subset queued)
@@ -540,18 +540,18 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
       occurrencePositions, formed.issued.namesKept (fun _ member => narrows.scopes ▸ member) (.of_eq narrows.issued),
       formed.issued.slotsKept narrows.issued⟩
   have owned : Owned after := {
-    occurrenceScopes := by simpa [scopeIds, narrows.occurrences, narrows.scopes] using formed.owned.occurrenceScopes
+    occurrenceScopes := by simpa only [narrows.occurrences, scopeIds, narrows.scopes, List.mem_map] using formed.owned.occurrenceScopes
     itemScopes := fun item member => by
-      simpa [scopeIds, narrows.scopes] using formed.owned.itemScopes item (items member)
-    itemOccurrences := fun item member => by simpa [narrows.occurrences] using formed.owned.itemOccurrences item (items member)
-    attachments := fun item member => by simpa [narrows.occurrences] using formed.owned.attachments item (items member)
-    scopeOwners := by simpa [narrows.scopes, narrows.occurrences] using formed.owned.scopeOwners
+      simpa only [scopeIds, narrows.scopes, List.mem_map] using formed.owned.itemScopes item (items member)
+    itemOccurrences := fun item member => by simpa only [narrows.occurrences] using formed.owned.itemOccurrences item (items member)
+    attachments := fun item member => by simpa only [narrows.occurrences] using formed.owned.attachments item (items member)
+    scopeOwners := by simpa only [narrows.scopes, narrows.occurrences] using formed.owned.scopeOwners
     variableScopes := located
     tokenScopes := fun token member => by
-      simpa [scopeIds, narrows.scopes] using formed.owned.tokenScopes token (narrows.tokens.subset member)
-    occurrenceKeys := by simpa [narrows.occurrences] using formed.owned.occurrenceKeys
+      simpa only [scopeIds, narrows.scopes, List.mem_map] using formed.owned.tokenScopes token (narrows.tokens.subset member)
+    occurrenceKeys := by simpa only [narrows.occurrences] using formed.owned.occurrenceKeys
     parkedScopes := fun waiting member => by
-      simpa [scopeIds, narrows.scopes] using formed.owned.parkedScopes waiting (narrows.slots.parked waiting member) }
+      simpa only [scopeIds, narrows.scopes, List.mem_map] using formed.owned.parkedScopes waiting (narrows.slots.parked waiting member) }
   exact {
   issued := issuedAfter
   issuer := issuer
@@ -570,8 +570,8 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   rounds := narrows.rounds formed.rounds
   distinct := distinct
   startedOnce := once
-  activations := ⟨by simpa [State.counts, narrows.activations] using formed.activations.positive,
-    by simpa [State.counts, narrows.activations] using formed.activations.resolved⟩
+  activations := ⟨by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.positive,
+    by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.resolved⟩
   reservations := fun occurrence member unbegun fact started => by
     rw [keys]
     exact formed.reservations occurrence (narrows.occurrences ▸ member) unbegun fact (narrows.starts fact started)
@@ -583,10 +583,10 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   occurrencesCounted := fun occurrence member => by
     rw [keys]
     exact (formed.occurrencesCounted occurrence (narrows.occurrences ▸ member)).congr narrows.activations (fun _ _ held => narrows.issued ▸ held)
-  ownedBelow := by simpa [OwnedBelow, narrows.scopes, narrows.occurrences] using formed.ownedBelow
+  ownedBelow := by simpa only [OwnedBelow, narrows.scopes, narrows.occurrences, ScopeOccurrence.parent_eq] using formed.ownedBelow
   claimed := formed.claimed.shrink (fun _ member => items member) (fun _ member => narrows.occurrences ▸ member)
-    (by simpa [scopeIds, narrows.occurrences, narrows.scopes] using formed.owned.occurrenceScopes)
-    (by simp [scopeIds, narrows.scopes]) (fun x _ => narrows.instances x) issued grows
+    (by simpa only [narrows.occurrences, scopeIds, narrows.scopes, List.mem_map] using formed.owned.occurrenceScopes)
+    (by simp only [scopeIds, narrows.scopes, List.mem_map, imp_self, implies_true]) (fun x _ => narrows.instances x) issued grows
     narrows.signals narrows.tokens
   settled := settled
   attachedReserved := formed.attachedReserved.shrink (fun _ member => items member)
@@ -604,7 +604,7 @@ twice. -/
 theorem WellFormed.narrow {before after : State} (formed : WellFormed program before) (narrows : Narrows before after)
     (variables : after.variables = before.variables) (once : StartedOnce after) (busy : BusyCounted after)
     (reach : ReachCounted after) : WellFormed program after :=
-  formed.reshape narrows once (by simpa [scopeIds, variables, narrows.scopes] using formed.owned.variableScopes) busy reach
+  formed.reshape narrows once (by simpa only [variables, scopeIds, narrows.scopes, List.mem_map] using formed.owned.variableScopes) busy reach
 
 /-- Start facts that are a permutation of a well-formed state's, with nothing else but the journal and the draft
 changed, keep it well-formed. -/
@@ -676,10 +676,10 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
   formed.reshape {
       scopeMap := same.scopeMap, scopeOrdinals := same.scopeOrdinals, occurrenceMap := same.occurrenceMap, activations := same.activations,
       occurrenceOrdinals := same.occurrenceOrdinals, instances := same.instances,
-      recorded := by simp [FailureRecorded, same.failure, same.status],
+      recorded := by simp only [FailureRecorded, same.failure, same.status, imp_self],
       items := by rw [same.items, same.ordinals]; exact .refl _, tokens := by rw [same.tokens]; exact .refl _,
       signals := by rw [same.signals]; exact .refl _,
-      starts := by simp [starts, same.transitions, same.draft],
+      starts := by simp only [starts, same.transitions, same.draft, List.mem_append, List.mem_flatMap, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, exists_eq_right, imp_self, implies_true],
       slots := .same same.slots, issued := same.issued, issuing := same.issuing, issueNext := same.issueNext,
       ran := fun _ held => same.transitions ▸ held, rounds := fun held => held.frame same.offerRounds same.transitions,
       holders := fun held => same.slots ▸ held,
@@ -687,7 +687,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners,
       attached := fun held => by rw [same.attached, same.items]; exact held,
       elements := fun held => by rw [same.elements, same.items]; exact held }
-    (by simpa [StartedOnce, starts, same.journal, same.transitions, same.draft] using formed.startedOnce) located busy reach
+    (by simpa only [StartedOnce, starts, same.transitions, same.draft, List.map_append] using formed.startedOnce) located busy reach
 
 /-! ## Where a queued trigger comes from
 
@@ -719,7 +719,7 @@ structure Steady (before after : State) : Prop where
   table : TableGrows before after
 
 theorem Steady.refl (state : State) : Steady state state :=
-  ⟨rfl, rfl, .refl _, rfl, fun _ => id, fun _ => rfl, rfl, fun _ => id, ⟨[], by simp, by simp⟩, .refl _⟩
+  ⟨rfl, rfl, .refl _, rfl, fun _ => id, fun _ => rfl, rfl, fun _ => id, ⟨[], by simp only [List.append_nil], by simp only [List.not_mem_nil, false_implies, implies_true]⟩, .refl _⟩
 
 theorem Steady.trans {first second third : State} (one : Steady first second) (two : Steady second third) :
     Steady first third := by
