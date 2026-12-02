@@ -637,13 +637,13 @@ theorem ownedScope?_eq {ctx : Ctx} {occurrence : Occurrence} {state : State} (in
   rw [Feature.Compensation.ownedScope?, Laws.State.ownedBy_head? indexed]
 
 /-- A committed `Hooks.completed` retained what `Retains` says, with `grouped` for its implicit group: for a
-Multi-Instance Task or Call instance, nothing (`placement` none); otherwise, with the records retained in the
-occurrence's owned scope occurrence (`ownedScope_spec`) as `inner`, either moved them to the target scope occurrence
-`placement` gives (`placement_target`), or retained there one record of the subject, numbered by a fresh issue, holding
-them as its children. -/
+Multi-Instance Task or Call instance (`placement` none), or with no handler and no record to move, nothing; otherwise,
+with the records retained in the occurrence's owned scope occurrence (`ownedScope_spec`) as `inner`, either moved them
+to the target scope occurrence `placement` gives (`placement_target`), or retained there one record of the subject,
+numbered by a fresh issue, holding them as its children. -/
 theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : State}
     (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
-    (Feature.Compensation.placement ctx occurrence state = none ∧ after = state) ∨
+    ((Feature.Compensation.placement ctx occurrence state).all (·.1.isNone) ∧ after = state) ∨
       ∃ handler target inner outer, Feature.Compensation.placement ctx occurrence state = some (handler, target) ∧
         (inner ++ outer).Perm state.slots.compensation.retained ∧
         (∀ record ∈ inner, ∃ owned, Feature.Compensation.ownedScope? ctx occurrence state = some owned ∧ owned.id = record.scope) ∧
@@ -659,9 +659,12 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
   split at ran
   · rename_i none
     cases ran
-    exact .inl ⟨none, rfl⟩
+    exact .inl ⟨by simp [none], rfl⟩
   · rename_i handler target placed
     simp only [List.partition_eq_filter_filter] at ran
+    split at ran
+    · cases ran
+      exact .inl ⟨by simp_all, rfl⟩
     refine .inr ⟨handler, target,
       (state.slots.compensation.retained.filter fun record =>
         (Feature.Compensation.ownedScope? ctx occurrence state).any (·.id == record.scope)).mergeSort

@@ -158,6 +158,8 @@ export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outco
   const compensation = state.slots.compensation;
   const isInner = (record: Compensable): boolean => owned !== null && owned.id === record.scope;
   const inner = mergeSort(compensation.retained.filter(isInner), retainedBefore(ctx));
+  // Moving no record leaves the retained list unwritten, so the commit renames none of it (`retain`'s mark).
+  if (handler === null && inner.length === 0) return committed(state);
   const outer = compensation.retained.filter((record) => !isInner(record));
   const element = programElement(ctx.program, occurrence.element);
   const body = ((element === null ? null : elementEnvelope(element))?.multiInstance ?? null) !== null;

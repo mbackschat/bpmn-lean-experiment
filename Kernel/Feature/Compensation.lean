@@ -99,6 +99,8 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
     let compensation := state.slots.compensation
     let (inner, outer) := compensation.retained.partition fun record => owned.any (·.id == record.scope)
     let inner := inner.mergeSort (retainedBefore ctx)
+    -- Moving no record leaves the retained list unwritten, so the commit renames none of it (`State.retain`'s mark).
+    if handler.isNone && inner.isEmpty then .ok state else
     let body := ((ctx.program.element? occurrence.element).bind (·.envelope?)).any (·.multiInstance.isSome)
     let grouped := (ctx.program.options.implicitCompensation == .everySubProcess || body) && !inner.isEmpty
     if handler.isNone && !grouped then
