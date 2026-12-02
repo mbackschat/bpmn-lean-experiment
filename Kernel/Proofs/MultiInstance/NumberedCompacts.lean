@@ -189,6 +189,7 @@ theorem orderJournal_occurPending (formed : WellFormed program state) (counted :
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) {element : ElementId}
     (pending : OccurPending after element) : OccurPending state element := by
   have ran := orderJournal_spec formed counted batches made
+  have moved := ordered_moved (schedule := schedule) (log := log) formed counted batches
   have facts := ordered_facts log formed counted batches
   have quietSignals := facts.quietSignals
   have quietTokens := facts.quietTokens
@@ -196,7 +197,7 @@ theorem orderJournal_occurPending (formed : WellFormed program state) (counted :
   simp only [OccurPending, quiet, List.not_mem_nil, exists_false, false_or] at pending
   obtain ⟨run, member, resume⟩ := pending
   obtain ⟨at_, leave, resumed⟩ := resume
-  obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+  obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
   rcases was : run.resume with _ | (⟨_, _⟩ | ⟨element', scope', leave'⟩ | _) <;> simp [was] at resumed
   exact .inr (.inr ⟨run, runIn, scope', leave', by rw [was, resumed.1]⟩)
 

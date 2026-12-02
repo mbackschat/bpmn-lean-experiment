@@ -59,10 +59,14 @@ structure Cleared (before after : State) (scope : ScopeOccurrenceId) (keep : Lis
   parkedOutside : ∀ waiting ∈ after.slots.parked, ¬ Within before waiting.occurrence.scope scope
   /-- The closure's Multi-Instance marks stay. -/
   marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true
+  /-- The closure's compensation marks stay, and no retained record is added. -/
+  compensationMarks : MarksKept before.slots.compensation after.slots.compensation
   /-- No occurrence stays held, and no Multi-Instance record stays, within `scope`. -/
   heldOutside : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → ¬ Within before v scope
   recordsOutside : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), after.slots.multiInstanceMap[k]? = some v →
     ¬ Within before v.scope scope
+  /-- No compensation run stays within `scope` (`Compensations.dropScopes`). -/
+  runsOutside : ∀ run ∈ after.slots.compensation.runs, ¬ Within before run.scope scope
   /-- The Multi-Instance bodies that stay are those whose scope occurrence does not lie within `scope`. -/
   bodies : after.slots.multiInstances = before.slots.multiInstances.filter (!(before.inside scope).contains ·.scope)
   issued : after.issued = before.issued
@@ -128,6 +132,8 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     exact occurrenceStays occurrence old left
   have keys : ∀ occurrence ∈ after.occurrences, key after occurrence = key before occurrence := fun occurrence member =>
     key_congr (cleared.instances _ (housed occurrence member))
+  have counts : ∀ k, Counted before k → Counted after k := fun _ counted =>
+    counted.congr cleared.activations (fun _ _ held => cleared.issued ▸ held)
   have covered : RenameCovered after := formed.covered.shrink (fun _ member => cleared.scopesSubset member)
     (fun _ member => cleared.occurrencesSublist.subset member) (fun item member => ((cleared.items item).mp member).1)
     (.of_eq cleared.issued) cleared.scopeGrows cleared.occurrenceGrows
@@ -140,6 +146,9 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
       exact ⟨was, stays _ (formed.covered.bodies k v was).1 (notStrict _ (cleared.recordsOutside k v found))⟩)
     cleared.marks (fun request queued => formed.covered.begins request (queued.shrink
       (fun _ member => cleared.signals ▸ member) (fun _ member => cleared.tokensSublist.subset member)))
+    (fun run member => let was := cleared.slots.runs run member
+      ⟨was, stays _ (formed.covered.runsStanding run was) (notStrict _ (cleared.runsOutside run member))⟩) counts
+    cleared.compensationMarks
   constructor
   · exact ⟨fun occurrence member => cleared.occurrenceGrows _ (formed.issued.occurrences occurrence
         (cleared.occurrencesSublist.subset member)),
@@ -222,7 +231,13 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     refine ⟨fun host element scope queued => ?_,
       fun scope queued => cleared.scopeGrows.issued (queue.armScope scope (cleared.signals ▸ queued)),
       fun occurrence gateway scope queued => ?_, by simpa only [cleared.signals] using queue.ends,
-      fun id leave writes rule queued => cleared.occurrenceGrows _ (queue.completes id leave writes rule (cleared.signals ▸ queued))⟩
+      fun id leave writes rule queued => cleared.occurrenceGrows _ (queue.completes id leave writes rule (cleared.signals ▸ queued)), fun scope activity trigger leave resume queued =>
+        (queue.compensates scope activity trigger leave resume (cleared.signals ▸ queued)).keep cleared.scopeGrows counts
+          cleared.occurrenceGrows,
+      fun raised origin queued => (queue.cancels raised origin (cleared.signals ▸ queued)).keep cleared.scopeGrows counts
+        fun x _ stands =>
+          ⟨let ⟨entry, inside, named⟩ := List.mem_map.mp stands; List.mem_map.mpr ⟨entry, cleared.scopesSubset inside, named⟩,
+            cleared.instances x stands⟩⟩
     · obtain ⟨host_, scope_, facts⟩ := queue.arm host element scope (cleared.signals ▸ queued)
       exact ⟨cleared.occurrenceGrows _ host_, cleared.scopeGrows.issued scope_,
         fun found member => facts found (cleared.occurrencesSublist.subset member)⟩
@@ -328,6 +343,8 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   have items : itemList after.openItems ⊆ itemList before.openItems := by exact prunes.items.subset
   have housed : ∀ occurrence ∈ after.occurrences, occurrence.scope ∈ scopeIds after := fun occurrence member => by
     simpa only [scopeIds, prunes.scopes, List.mem_map] using formed.owned.occurrenceScopes occurrence (kept member)
+  have counts : ∀ k, Counted before k → Counted after k := fun _ counted =>
+    counted.congr prunes.activations (fun _ _ held => prunes.issued ▸ held)
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
@@ -336,7 +353,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
     exact formed.covered.within (SlotsWithin.same prunes.slots) prunes.scopes (fun _ member => kept member) items
       (.of_eq prunes.issued) grows prunes.occurrenceGrows
       (fun _ queued => queued.shrink (fun _ member => prunes.signals ▸ member) (fun _ member => prunes.tokens ▸ member))
-      fun _ mark => prunes.slots ▸ mark
+      counts (fun _ mark => prunes.slots ▸ mark) (by rw [prunes.slots]; exact .same _)
   case issued =>
     exact ⟨fun occurrence member => prunes.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport prunes.items (fun _ member => prunes.occurrences.subset member) prunes.ordinals
@@ -385,7 +402,11 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
     refine ⟨fun host element scope queued => ?_,
       fun scope queued => grows.issued (queue.armScope scope (prunes.signals ▸ queued)),
       fun occurrence gateway scope queued => ?_, by simpa only [prunes.signals] using queue.ends,
-      fun id leave writes rule queued => prunes.occurrenceGrows _ (queue.completes id leave writes rule (prunes.signals ▸ queued))⟩
+      fun id leave writes rule queued => prunes.occurrenceGrows _ (queue.completes id leave writes rule (prunes.signals ▸ queued)), fun scope activity trigger leave resume queued =>
+        (queue.compensates scope activity trigger leave resume (prunes.signals ▸ queued)).keep grows counts
+          prunes.occurrenceGrows,
+      fun raised origin queued => (queue.cancels raised origin (prunes.signals ▸ queued)).keep grows counts
+        fun x _ stands => ⟨by simpa only [scopeIds, prunes.scopes] using stands, prunes.instances x⟩⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (prunes.signals ▸ queued)
       exact ⟨prunes.occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member => facts found (kept member)⟩
     · obtain ⟨below, scopeBelow, facts⟩ := queue.armGateway occurrence gateway scope (prunes.signals ▸ queued)
@@ -471,10 +492,14 @@ structure Left (before after : State) (scope : ScopeOccurrenceId) : Prop where
   parkedOutside : ∀ waiting ∈ after.slots.parked, ¬ Within before waiting.occurrence.scope scope
   /-- The closure's Multi-Instance marks stay. -/
   marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true
+  /-- The closure's compensation marks stay, and no retained record is added. -/
+  compensationMarks : MarksKept before.slots.compensation after.slots.compensation
   /-- No occurrence stays held, and no Multi-Instance record stays, within `scope`. -/
   heldOutside : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → ¬ Within before v scope
   recordsOutside : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), after.slots.multiInstanceMap[k]? = some v →
     ¬ Within before v.scope scope
+  /-- No compensation run stays within `scope` (`Compensations.dropScopes`). -/
+  runsOutside : ∀ run ∈ after.slots.compensation.runs, ¬ Within before run.scope scope
   issued : after.issued = before.issued
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
@@ -515,6 +540,8 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   have keys : ∀ occurrence ∈ after.occurrences, key after occurrence = key before occurrence := fun occurrence member =>
     key_congr (left.instances _ (housed occurrence member))
   have kept := left.occurrencesSublist.subset
+  have counts : ∀ k, Counted before k → Counted after k := fun _ counted =>
+    counted.congr left.activations (fun _ _ held => left.issued ▸ held)
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
@@ -531,6 +558,8 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
         exact ⟨was, stays _ (formed.covered.bodies k v was).1 (left.recordsOutside k v found)⟩)
       left.marks (fun request queued => formed.covered.begins request (queued.shrink
         (fun _ member => left.signals ▸ member) (fun _ member => left.tokensSublist.subset member)))
+      (fun run member => let was := left.slots.runs run member
+        ⟨was, stays _ (formed.covered.runsStanding run was) (left.runsOutside run member)⟩) counts left.compensationMarks
   case issued =>
     exact ⟨fun occurrence member => left.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport left.openItemsSub (fun _ member => left.occurrencesSublist.subset member) left.ordinals
@@ -591,7 +620,13 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     refine ⟨fun host element scope queued => ?_,
       fun scope queued => grows.issued (queue.armScope scope (left.signals ▸ queued)),
       fun occurrence gateway scope queued => ?_, by simpa only [left.signals] using queue.ends,
-      fun id leave writes rule queued => left.occurrenceGrows _ (queue.completes id leave writes rule (left.signals ▸ queued))⟩
+      fun id leave writes rule queued => left.occurrenceGrows _ (queue.completes id leave writes rule (left.signals ▸ queued)), fun scope activity trigger leave resume queued =>
+        (queue.compensates scope activity trigger leave resume (left.signals ▸ queued)).keep grows counts
+          left.occurrenceGrows,
+      fun raised origin queued => (queue.cancels raised origin (left.signals ▸ queued)).keep grows counts
+        fun x _ stands =>
+          ⟨let ⟨entry, inside, named⟩ := List.mem_map.mp stands; List.mem_map.mpr ⟨entry, left.scopesSubset inside, named⟩,
+            left.instances x stands⟩⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (left.signals ▸ queued)
       exact ⟨left.occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member => facts found (kept member)⟩
     · obtain ⟨below, scopeBelow, facts⟩ := queue.armGateway occurrence gateway scope (left.signals ▸ queued)

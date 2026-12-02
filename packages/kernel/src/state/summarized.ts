@@ -169,9 +169,9 @@ export function putHeld(state: State, occurrence: Occurrence): State {
   };
 }
 
-/** The retained compensation records replaced by `retained`, the runs kept. */
+/** The retained compensation records replaced by `retained`, the runs kept, marked for the commit. */
 export function retain(state: State, retained: readonly Compensable[]): State {
-  return { ...state, slots: { ...state.slots, compensation: { ...state.slots.compensation, retained } } };
+  return { ...state, slots: { ...state.slots, compensation: { ...state.slots.compensation, retained, touchedRetained: true } } };
 }
 
 /** `run` in place of the compensation run under its key (`compensationsPutRun`). */
@@ -179,9 +179,11 @@ export function storeRun(state: State, run: CompensationRun): State {
   return { ...state, slots: { ...state.slots, compensation: compensationsPutRun(state.slots.compensation, run) } };
 }
 
-/** A new compensation run `run`, which took its records out of the retained ones, leaving `kept`. */
+/** A new compensation run `run`, which took its records out of the retained ones, leaving `kept`, marked for the commit. */
 export function startRun(state: State, kept: readonly Compensable[], run: CompensationRun): State {
-  return { ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(state.slots.compensation, run), retained: kept } } };
+  return {
+    ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(state.slots.compensation, run), retained: kept, touchedRetained: true } },
+  };
 }
 
 /** The compensation run `trigger` started in `scope` gone. */

@@ -355,12 +355,71 @@ def FailureRecorded (s : State) : Prop :=
 
 /-! ## Queued work and counters -/
 
+/-- Where a compensation resumes was issued: the scope occurrence of the occurrence its resume holds suspended
+(`Resume.suspended?`), a Compensation throw's or a caught Cancel's boundary's, so the commit renames it apart from every
+standing key (`Laws.Step.renameScope_apart`). -/
+def ResumeIssued (s : State) (resume : Option Resume) : Prop :=
+  ∀ waiting, resume.bind Resume.suspended? = some waiting → ScopeIssued s waiting.scope
+
+/-- A resume issued before a change that grows the scope histories stays issued. -/
+theorem ResumeIssued.grow {s t : State} {resume : Option Resume} (issued : ResumeIssued s resume) (grows : ScopeGrows s t) :
+    ResumeIssued t resume :=
+  fun waiting held => grows.issued (issued waiting held)
+
+/-- The key of the occurrence a compensation trigger names, which numbers under its element's own counter. -/
+def triggerKey (trigger : OccurrenceName) : OccurrenceKey :=
+  { processInstanceId := trigger.processInstanceId, element := trigger.element, activation := trigger.activation }
+
+/-- Two triggers with one key are one. -/
+theorem triggerKey_inj {one two : OccurrenceName} (same : triggerKey one = triggerKey two) : one = two := by
+  cases one; cases two
+  simp only [triggerKey, OccurrenceKey.mk.injEq] at same
+  simp only [OccurrenceName.mk.injEq]
+  exact ⟨same.1, same.2.1, same.2.2.1⟩
+
+/-- The occurrence a compensation run leaves once it ends was issued. -/
+def LeaveIssued (s : State) (leave : Option OccurrenceId) : Prop :=
+  ∀ id, leave = some id → OccurrenceIssued s id
+
+/-- A queued compensation resumes where an issued scope occurrence holds it, its trigger was counted and the occurrence
+it leaves was issued, which the run it starts keeps (`ResumesIssued`, `RunTriggersCounted`, `RecordsTabled`). -/
+def CompensationQueued (s : State) (trigger : OccurrenceName) (leave : Option OccurrenceId) (resume : Option Resume) :
+    Prop :=
+  ResumeIssued s resume ∧ Counted s (triggerKey trigger) ∧ LeaveIssued s leave
+
+theorem CompensationQueued.keep {s t : State} {trigger : OccurrenceName} {leave : Option OccurrenceId}
+    {resume : Option Resume} (queued : CompensationQueued s trigger leave resume) (grows : ScopeGrows s t)
+    (counts : ∀ k, Counted s k → Counted t k) (issued : OccurrenceGrows s t) : CompensationQueued t trigger leave resume :=
+  ⟨queued.1.grow grows, counts _ queued.2.1, fun id left => issued id (queued.2.2 id left)⟩
+
+/-- The key of the occurrence a raise's origin names in `s`. -/
+def throwerKey (s : State) (origin : Origin) : OccurrenceKey :=
+  { processInstanceId := s.instanceOf origin.scope, element := origin.element, activation := origin.activation }
+
+/-- A queued Cancel raise's scope occurrence was issued and, while it stands, its thrower's key is counted: the
+trigger of the compensation a catch of it queues (`RollsBack`), which a queued raise does not otherwise bound once its
+thrower has left. -/
+def CancelCounted (s : State) (raised : Raised) (origin : Origin) : Prop :=
+  raised.isCancel = true → ScopeIssued s origin.scope ∧ (origin.scope ∈ scopeIds s → Counted s (throwerKey s origin))
+
+theorem CancelCounted.keep {s t : State} {raised : Raised} {origin : Origin} (counted : CancelCounted s raised origin)
+    (grows : ScopeGrows s t) (counts : ∀ k, Counted s k → Counted t k)
+    (kept : ∀ x, ScopeIssued s x → x ∈ scopeIds t → x ∈ scopeIds s ∧ t.instanceOf x = s.instanceOf x) :
+    CancelCounted t raised origin := fun cancel =>
+  let ⟨issued, standing⟩ := counted cancel
+  ⟨grows.issued issued, fun stands => by
+    obtain ⟨was, same⟩ := kept _ issued stands
+    unfold throwerKey; rw [same]; exact counts _ (standing was)⟩
+
 /-- Every arming queued names an occurrence and a scope occurrence that were issued, so one that `Step.stale` lets run
 finds them standing, and its host, while it stands, is begun and runs in the named scope occurrence, as every arming is
 queued in its host's scope (`Scopes.enter`, `Work`, `Call.invoke`, `MultiInstance`, `Flow`'s Event-Based Gateway);
 every queued instance end records a failure exactly when it fails (`FailureRecorded`). The other queued work checks
 what it names itself (`Step.requireScope`, `Step.gone`) or does nothing to what is gone; a queued completion names an
-issued identity, so a reservation made later is never one it completes (`Typed`). Queued work naming a scope
+issued identity, so a reservation made later is never one it completes (`Typed`), and a queued compensation resumes
+where an issued scope occurrence holds it under a counted trigger (`CompensationQueued`), and a queued Cancel raise
+names a counted thrower (`CancelCounted`), what the run a catch starts keeps (`RenameCovered`). Queued
+work naming a scope
 occurrence an interruption removed (`Kernel/Step/Stale.lean`) keeps this clause: what it names was issued. -/
 structure QueueSound (s : State) : Prop where
   arm : ∀ host element scope, Signal.arm host element scope ∈ allSignals s → OccurrenceIssued s host ∧ ScopeIssued s scope ∧
@@ -371,6 +430,9 @@ structure QueueSound (s : State) : Prop where
       ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope
   ends : ∀ status failure, Signal.endInstance status failure ∈ allSignals s → (failure.isSome = true ↔ status = .failed)
   completes : ∀ id leave writes rule, Signal.complete id leave writes rule ∈ allSignals s → OccurrenceIssued s id
+  compensates : ∀ scope activity trigger leave resume, Signal.compensate scope activity trigger leave resume ∈ allSignals s →
+    CompensationQueued s trigger leave resume
+  cancels : ∀ raised origin, Signal.raise raised origin ∈ allSignals s → CancelCounted s raised origin
 
 /-- Every start fact of the input in progress counts an activation its counter has issued, so a fresh activation never
 repeats one (`StartedOnce`, R8). -/
@@ -458,12 +520,134 @@ reservation begun where its key leads keeps that key (`State.beginOccurrence`). 
 def BeginCovered (s : State) (request : BeginRequest) : Prop :=
   ContinuationIssued s request.continuation ∧ (request.reserved.isSome = true → ContinuationSettled request.continuation)
 
+/-- Every compensation run stands in its scope occurrence: a run starts in one that stands (`Compensation.compensate`
+takes a queued compensation only there, `Compensation.beginHandler` enters a group's context before it adds the nested
+run), and leaving a scope occurrence drops every run inside it (`Compensations.dropScopes`); so the commit renames the
+runs' keys apart (`Laws.Step.standing_apart`). -/
+def RunsStanding (s : State) : Prop :=
+  ∀ run ∈ s.slots.compensation.runs, run.scope ∈ scopeIds s
+
+/-- Every compensation run resumes where an issued scope occurrence holds it (`ResumeIssued`), so the positions its
+resume holds move at the commit only onto a fresh key, never onto a standing one (`Step.commitSeed` seeds none). -/
+def ResumesIssued (s : State) : Prop :=
+  ∀ run ∈ s.slots.compensation.runs, ResumeIssued s run.resume
+
+/-- Every compensation run's trigger was counted (`Counted`), so the commit renames two runs' triggers apart
+(`Laws.Step.renameKey_apart`) and keeps the run map's keys (`Laws.Step.compact_runs_perm`). -/
+def RunTriggersCounted (s : State) : Prop :=
+  ∀ run ∈ s.slots.compensation.runs, Counted s (triggerKey run.trigger)
+
+/-- A key's fresh activation, and every pending activation its process instance's name carries, is in the issue table,
+so the commit numbers it (`KeyCommitted` after it). -/
+def KeyTabled (s : State) (k : OccurrenceKey) : Prop :=
+  (∀ unit index, k.activation = .fresh unit index → ∃ slot, s.issued[Issue.fresh unit index]? = some (.activation slot)) ∧
+    NameTabled s k.processInstanceId
+
+/-- A compensation record's scope occurrence was issued and its keys, its children's included, are tabled. -/
+def RecordTabled (s : State) (record : Compensable) : Prop :=
+  ScopeIssued s record.scope ∧ KeyTabled s record.occurrence ∧ ∀ child ∈ record.children, KeyTabled s child.occurrence
+
+/-- Every compensation record retained or claimed by a run is tabled, and every run leaves an issued occurrence, so the
+commit renames each to a committed one (`TouchedCommitted` after it): a record keys a completed occurrence
+(`Feature.Compensation.completed`) or a child of a record, in a scope occurrence that stood, and a run leaves the
+occurrence a caught Cancel's Transaction ran as (`Feature.Propagation`). -/
+structure RecordsTabled (s : State) (compensation : Compensations) : Prop where
+  retained : ∀ record ∈ compensation.retained, RecordTabled s record
+  pending : ∀ run ∈ compensation.runs, ∀ record ∈ run.pending, RecordTabled s record
+  running : ∀ run ∈ compensation.runs, ∀ held ∈ run.running, RecordTabled s held.2
+  leaves : ∀ run ∈ compensation.runs, LeaveIssued s run.leave
+
+/-- A key with a committed activation in a resolved process instance. -/
+def KeyCommitted (k : OccurrenceKey) : Prop :=
+  k.activation.isFresh = false ∧ k.processInstanceId.unresolved = false
+
+/-- A compensation record holding no fresh issue under its issued scope occurrence and its tabled keys. -/
+def RecordCommitted (record : Compensable) : Prop :=
+  record.scope.fresh = false ∧ KeyCommitted record.occurrence ∧ ∀ child ∈ record.children, KeyCommitted child.occurrence
+
+/-- A compensation run holding no fresh issue where its identities were issued or tabled (`RunsStanding`,
+`RecordsTabled`, `SlotsSettled`): its scope occurrence, trigger, records, contexts, the occurrence it leaves and where
+it resumes; a group's context is its scope occurrence (`RunPlaced`). Stated by constructor equations for the resume. -/
+def RunCommitted (run : CompensationRun) : Prop :=
+  run.scope.fresh = false ∧ KeyCommitted (triggerKey run.trigger) ∧ (∀ record ∈ run.pending, RecordCommitted record) ∧
+    (∀ held ∈ run.running, held.1.fresh = false ∧ RecordCommitted held.2) ∧
+    (∀ id, run.leave = some id → id.ordinal.isFresh = false) ∧
+    (∀ id leave, run.resume = some (.complete id leave) → id.ordinal.isFresh = false) ∧
+    ∀ element scope leave, run.resume = some (.occur element scope leave) → scope.fresh = false
+
+/-- **The compensation a closure did not write holds no fresh issue** (DC12, DC21): every run it did not mark
+(`Compensations.touchedRuns`), and the retained records unless it wrote them (`Compensations.touchedRetained`), so the
+commit renames only what the closure wrote (`State.renameSlots`). A commit leaves no mark and every identity committed. -/
+def TouchedCommitted (compensation : Compensations) : Prop :=
+  (∀ run ∈ compensation.runs, compensation.touchedRuns.contains run.key = false → RunCommitted run) ∧
+    (compensation.touchedRetained = false → ∀ record ∈ compensation.retained, RecordCommitted record)
+
+/-- `after` keeps `before`'s retained records or fewer, and its marks. -/
+structure MarksKept (before after : Compensations) : Prop where
+  retained : ∀ record ∈ after.retained, record ∈ before.retained
+  runs : ∀ k, before.touchedRuns.contains k = true → after.touchedRuns.contains k = true
+  flag : before.touchedRetained = true → after.touchedRetained = true
+
+theorem MarksKept.same (compensation : Compensations) : MarksKept compensation compensation :=
+  ⟨fun _ => id, fun _ => id, id⟩
+
+theorem KeyTabled.grow {s t : State} (table : TableGrows s t) {k : OccurrenceKey} (tabled : KeyTabled s k) : KeyTabled t k :=
+  ⟨fun unit index fresh => let ⟨slot, held⟩ := tabled.1 unit index fresh; ⟨slot, table _ _ held⟩, tabled.2.grow table⟩
+
+theorem RecordTabled.grow {s t : State} (table : TableGrows s t) (grows : ScopeGrows s t) {record : Compensable}
+    (tabled : RecordTabled s record) : RecordTabled t record :=
+  ⟨grows.issued tabled.1, tabled.2.1.grow table, fun child member => (tabled.2.2 child member).grow table⟩
+
+/-- Runs and records kept from a state whose issue table and histories grow stay tabled. -/
+theorem RecordsTabled.keep {s t : State} {c c' : Compensations} (tabled : RecordsTabled s c) (table : TableGrows s t)
+    (grows : ScopeGrows s t) (issued : OccurrenceGrows s t) (runs : ∀ run ∈ c'.runs, run ∈ c.runs)
+    (retained : ∀ record ∈ c'.retained, record ∈ c.retained) : RecordsTabled t c' where
+  retained record member := (tabled.retained record (retained record member)).grow table grows
+  pending run member record held := (tabled.pending run (runs run member) record held).grow table grows
+  running run member held inside := (tabled.running run (runs run member) held inside).grow table grows
+  leaves run member id left := issued _ (tabled.leaves run (runs run member) id left)
+
+/-- Fewer runs and records stay tabled. -/
+theorem RecordsTabled.sub {s : State} {c c' : Compensations} (tabled : RecordsTabled s c) (runs : ∀ run ∈ c'.runs, run ∈ c.runs)
+    (retained : ∀ record ∈ c'.retained, record ∈ c.retained) : RecordsTabled s c' where
+  retained record member := tabled.retained record (retained record member)
+  pending run member := tabled.pending run (runs run member)
+  running run member := tabled.running run (runs run member)
+  leaves run member := tabled.leaves run (runs run member)
+
+/-- Runs kept with their marks keep what the closure did not write committed. -/
+theorem TouchedCommitted.keep {c c' : Compensations} (committed : TouchedCommitted c) (runs : ∀ run ∈ c'.runs, run ∈ c.runs)
+    (marks : MarksKept c c') : TouchedCommitted c' := by
+  refine ⟨fun run member unmarked => committed.1 run (runs run member) ?_, fun unflagged record member =>
+    committed.2 ?_ record (marks.retained record member)⟩
+  · cases mark : c.touchedRuns.contains run.key
+    · rfl
+    · rw [marks.runs _ mark] at unmarked; cases unmarked
+  · cases flag : c.touchedRetained
+    · rfl
+    · rw [marks.flag flag] at unflagged; cases unflagged
+
+/-- Runs kept from a state whose standing scope occurrences stay keep standing. -/
+theorem RunsStanding.keep {s t : State} (standing : RunsStanding s)
+    (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs)
+    (scopes : ∀ x ∈ scopeIds s, x ∈ scopeIds t) : RunsStanding t :=
+  fun run member => scopes _ (standing run (runs run member))
+
+/-- Runs kept from a state whose scope histories grow keep their resumes issued. -/
+theorem ResumesIssued.grow {s t : State} (issued : ResumesIssued s) (grows : ScopeGrows s t)
+    (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs) : ResumesIssued t :=
+  fun run member => (issued run (runs run member)).grow grows
+
 /-- **The commit's renaming fixes every entry it does not touch** (DC12, DC21, `State.renameTouched`): an entry under a
 committed key holds no fresh issue the renaming would move, a held occurrence stands under an issued key in its standing
 scope occurrence, a Multi-Instance record's scope occurrence stands below its body's (`Feature.MultiInstance` enters it
-there), and a record the closure did not mark (`FeatureSlots.touchedBodies`) holds no fresh scope occurrence. A record's
-fresh running instances are issued (`SlotsSettled.placed`), standing or not, so the commit finds every entry it moves
-from the issue table and the marks (`Laws.Step.ordered_covers`). -/
+there), a record the closure did not mark (`FeatureSlots.touchedBodies`) holds no fresh scope occurrence, and the
+compensation runs stand, resume where an issued scope occurrence holds them and throw under counted triggers
+(`RunsStanding`, `ResumesIssued`, `RunTriggersCounted`), their records are tabled (`RecordsTabled`) and what the
+closure did not write holds no fresh issue (`TouchedCommitted`; root decision 2026-12-02: a fact a kernel-wide operation
+relies on lives here, not in a lane relation).
+A record's fresh running instances are issued (`SlotsSettled.placed`), standing or not, so the commit finds every entry
+it moves from the issue table and the marks (`Laws.Step.ordered_covers`). -/
 structure RenameCovered (s : State) : Prop where
   scopes : ∀ entry ∈ s.scopes, entry.id.fresh = false → entry.position.isFresh = false ∧
     (∀ owner, entry.occurrence = some owner → owner.ordinal.isFresh = false) ∧
@@ -488,6 +672,11 @@ structure RenameCovered (s : State) : Prop where
   touched : ∀ (k : OccurrenceId) v, s.slots.multiInstanceMap[k]? = some v → k.ordinal.isFresh = false →
     s.slots.touchedBodies.contains k = false → v.scope.fresh = false ∧ ∀ x, x ∈ v.active → x.fresh = false
   begins : ∀ request, Queued s request → BeginCovered s request
+  runsStanding : RunsStanding s
+  resumesIssued : ResumesIssued s
+  runTriggers : RunTriggersCounted s
+  records : RecordsTabled s s.slots.compensation
+  committed : TouchedCommitted s.slots.compensation
 
 /-- The reservation `id` may begin in the scope occurrence `scope`: it was issued, and while it stands it is unbegun, no
 item waits for it or hangs on it, and it lies in `scope`'s process instance, so its key is the one its begin journals
@@ -598,11 +787,11 @@ def RunPlaced (s : State) (run : CompensationRun) : Prop :=
     ∀ context ∈ run.running.map (·.1), ScopeIssued s context ∧
       ∀ entry ∈ s.scopes, entry.id = context → entry.parent = some run.scope
 
-/-- A compensation run in `scope` may end with `resume`: the occurrence it completes has begun, and the group context it
-releases is `scope` itself (`Compensation.advance`). -/
+/-- A compensation run in `scope` may end with `resume`: the occurrence it completes has begun, the group context it
+releases is `scope` itself (`Compensation.advance`), and where it resumes was issued (`ResumeIssued`). -/
 def Resumable (s : State) (scope : ScopeOccurrenceId) (resume : Resume) : Prop :=
   (∀ occurrence leave, resume = .complete occurrence leave → Settled s occurrence) ∧
-    ∀ context, resume = .group context → context = scope
+    (∀ context, resume = .group context → context = scope) ∧ ResumeIssued s (some resume)
 
 /-- What the feature slots and a queued compensation will complete has begun: the occurrences parked at a join
 (`Feature.Flow.join` completes them when it fires), a Multi-Instance body's occurrence (`MultiInstance.finish`), and

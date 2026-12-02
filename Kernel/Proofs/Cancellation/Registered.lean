@@ -285,8 +285,8 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
   disarm s host holds :=
     have disarmed := ops.disarm s host holds.1
     ⟨⟨disarmed.1, side.disarm s host holds.1 holds.2⟩, disarmed.2⟩
-  rollBack le s scope trigger leave element parent flows holds stands bounded rolls anchored listed :=
-    ⟨ops.rollBack le s scope trigger leave element parent flows holds.1 stands bounded (rolls.imp fun _ => And.left)
+  rollBack le s scope trigger leave element parent flows holds stands host bounded rolls anchored listed :=
+    ⟨ops.rollBack le s scope trigger leave element parent flows holds.1 stands host bounded (rolls.imp fun _ => And.left)
       (anchored.mono fun _ => And.left) listed,
       occurs.compensate _ _ _ _ _ _ _ _ (.inl bounded) ⟨s, le, rfl, holds.1, List.mem_map.mpr stands, rolls⟩
         (.inl ⟨anchored.weaken holds (Laws.State.clearInside_grows holds.1.distinct.scopesKeyed scope [])
@@ -301,13 +301,16 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
     (ops : Laws.Compensation.RunsOps program (WellFormed program) Laws.State.Settled) :
     Laws.Compensation.RunsOps program (fun s => WellFormed program s ∧ rel s) Laws.State.Settled where
   fits s run holds member := ops.fits s run holds.1 member
+  stands s run holds member := ops.stands s run holds.1 member
+  triggered s scope activity trigger leave resume holds queued := ops.triggered s scope activity trigger leave resume holds.1 queued
   issued s holds := ops.issued s holds.1
   keyed s holds := ops.keyed s holds.1
   slotsIssued s holds := ops.slotsIssued s holds.1
-  store s compensation holds kept contexts resumes provenance indexed counted triggered :=
+  tabled s holds := ops.tabled s holds.1
+  store s compensation holds kept contexts resumes provenance indexed counted triggered tabled committed :=
     have stored := ops.store s compensation holds.1 kept contexts (fun run member element at_ leave resumed =>
       (resumes run member element at_ leave resumed).imp fun _ => And.imp_left And.left)
-      (provenance.weaken fun _ => And.left) indexed counted triggered
+      (provenance.weaken fun _ => And.left) indexed counted triggered tabled committed
     ⟨⟨stored.1, side.storeRuns s compensation holds.1 (fun run member context running =>
       (contexts run member context running).imp_right fun none ⟨body, inside, active⟩ => none body inside active)
       (fun run member element at_ leave resumed => .inr ((resumes run member element at_ leave resumed).imp
@@ -492,8 +495,11 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
 theorem compensationOps_alongside {program : Program} (side : StoresAlongside program rel)
     (ops : Laws.Compensation.CompensationOps program (WellFormed program)) :
     Laws.Compensation.CompensationOps program fun s => WellFormed program s ∧ rel s where
-  store s compensation holds runs provenance indexed counted triggered :=
-    ⟨ops.store s compensation holds.1 runs provenance indexed counted triggered, side.storeRuns s compensation holds.1
+  tabled s holds := ops.tabled s holds.1
+  keyTabled s holds := ops.keyTabled s holds.1
+  linkedIssued s holds := ops.linkedIssued s holds.1
+  store s compensation holds runs provenance indexed counted triggered tabled committed :=
+    ⟨ops.store s compensation holds.1 runs provenance indexed counted triggered tabled committed, side.storeRuns s compensation holds.1
       (fun run member _ inside => .inl ⟨run, runs run member, inside⟩)
       (fun run member _ at_ leave resumed => .inl (.inr (.inr ⟨run, runs run member, at_, leave, resumed⟩)))
       (provenance.mono fun _ => False.elim) holds.2⟩

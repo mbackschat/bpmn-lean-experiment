@@ -15,7 +15,7 @@ no feature's rebuild cone (guard 15). Nothing executable imports this module.
 namespace Kernel.Proofs.Compensation
 
 open Kernel
-open Kernel.Laws.State (WellFormed scopeIds Counted Untriggered Within)
+open Kernel.Laws.State (WellFormed scopeIds Counted Untriggered Within triggerKey)
 open Kernel.Laws.Compensation (ClaimsApart Advances Ready claimed)
 
 /-! ## The triggers a hook holds -/
@@ -136,12 +136,7 @@ theorem triggers_moved {program : Program} {base s t : State} (before : WellForm
         List.mem_map.mpr ⟨source, List.mem_filter.mpr ⟨member, by simp [sourced]⟩, rfl⟩
       exact (List.nodup_append.mp split).2.2 _ free _ old rfl
     · exact apart.grouped source member sourced old
-  · rcases List.mem_append.mp inside with ran | queuedIn
-    · obtain ⟨run, member, rfl⟩ := List.mem_map.mp ran
-      obtain ⟨source, old, same⟩ := moves.sources run member
-      rw [← same]
-      exact counted_moved moves (apart.counted _ (List.mem_append_left _ (List.mem_map.mpr ⟨source, old, rfl⟩)))
-    · exact counted_moved moves (apart.counted _ (List.mem_append_right _ (queued.subset queuedIn)))
+  · exact counted_moved moves (apart.counted _ (queued.subset inside))
   · rw [signals, Laws.Step.triggersOf_append, Laws.Step.triggersOf_untriggered quiet, List.append_nil] at inside
     exact moves.grows.issued (apart.issued origin inside)
   · have was := moves.occurrences o inside
@@ -209,7 +204,7 @@ theorem queuedTriggers_pop {s : State} {scope : ScopeOccurrenceId} {activity : O
 
 /-- `s` with `others` retained and `run` put under its key: what a trigger's new run advances from. -/
 def opened (s : State) (others : List Compensable) (run : CompensationRun) : State :=
-  stored s { s.slots.compensation.putRun run with retained := others }
+  stored s { s.slots.compensation.putRun run with retained := others, touchedRetained := true }
 
 /-- A new run keyed apart from every run adds it to the runs, up to order. -/
 theorem opened_runs {s : State} {others : List Compensable} {run : CompensationRun}
@@ -316,14 +311,7 @@ theorem triggers_opened {queue s : State} {scope : ScopeOccurrenceId} {activity 
     rcases Laws.State.mem_put_or inside with old | rfl
     · exact apart.grouped other (runs other old) grouped (queuedEq.mem_iff.mpr (List.mem_cons_of_mem _ queuedIn))
     · rw [free] at grouped; cases grouped
-  · replace inside := ((opened_runs fresh).map (·.trigger)).append_right _ |>.mem_iff.mp inside
-    simp only [List.map_append, List.map_cons, List.map_nil, List.mem_append, List.mem_singleton] at inside
-    rcases inside with (old | rfl) | queuedIn
-    · obtain ⟨other, member, rfl⟩ := List.mem_map.mp old
-      exact counted _ (apart.counted _ (List.mem_append_left _ (List.mem_map.mpr ⟨other, runs other member, rfl⟩)))
-    · rw [named]
-      exact counted _ (apart.counted _ (List.mem_append_right _ (queuedEq.mem_iff.mpr (List.mem_cons_self ..))))
-    · exact counted _ (apart.counted _ (List.mem_append_right _ (queuedEq.mem_iff.mpr (List.mem_cons_of_mem _ queuedIn))))
+  · exact counted _ (apart.counted _ (queuedEq.mem_iff.mpr (List.mem_cons_of_mem _ inside)))
   · have old : .inr origin ∈ Laws.Step.triggersOf (Laws.State.allSignals queue) :=
       Laws.Step.triggersOf_subset later _ inside
     have ordinals : s.scopeOrdinals = queue.scopeOrdinals := by rw [shape]

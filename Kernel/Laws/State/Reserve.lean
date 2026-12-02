@@ -189,7 +189,13 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
       fun item inside unit index isFresh => table _ _ (formed.covered.itemPositions item (itemsOld item inside) unit index isFresh),
       fun item inside => formed.covered.items item (itemsOld item inside), fun k v found => ?_,
       fun k v found => ?_, fun k v found => ?_,
-      fun request queued => (formed.covered.begins request (queuedBefore request queued)).grow grows occurrenceGrows⟩
+      fun request queued => (formed.covered.begins request (queuedBefore request queued)).grow grows occurrenceGrows,
+      formed.covered.runsStanding.keep (fun _ member => reserves.slots ▸ member)
+        (fun _ member => by show _ ∈ standingKeys after; rw [standing]; exact member),
+      formed.covered.resumesIssued.grow grows (fun _ member => reserves.slots ▸ member),
+      fun run member => activated.counted formed.issuer (formed.covered.runTriggers run (reserves.slots ▸ member)),
+      formed.covered.records.keep table grows occurrenceGrows (fun _ member => reserves.slots ▸ member)
+        (fun _ member => reserves.slots ▸ member), by rw [reserves.slots]; exact formed.covered.committed⟩
     · rcases members found inside with rfl | held
       · rw [reserves.freshKey] at committed; cases committed
       · exact formed.covered.occurrences found held committed
@@ -288,7 +294,11 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   case queue =>
     have queue := formed.queue
     refine ⟨fun host element scope queued => ?_, fun scope queued => ?_, fun occurrence gateway scope queued => ?_,
-      fun status failure queued => queue.ends status failure (reserves.signals ▸ queued), fun id leave writes rule queued => ?_⟩
+      fun status failure queued => queue.ends status failure (reserves.signals ▸ queued), fun id leave writes rule queued => ?_, fun scope activity trigger leave resume queued =>
+        (queue.compensates scope activity trigger leave resume (reserves.signals ▸ queued)).keep grows (fun _ counted => activated.counted formed.issuer counted)
+          occurrenceGrows,
+      fun raised origin queued => (queue.cancels raised origin (reserves.signals ▸ queued)).keep grows (fun _ counted => activated.counted formed.issuer counted)
+        fun x _ stands => ⟨by simpa only [scopeIds, reserves.scopes] using stands, reserves.instances x⟩⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (reserves.signals ▸ queued)
       refine ⟨occurrenceGrows _ hostBelow, grows.issued scopeBelow, fun found member named => ?_⟩
       rcases members found member with rfl | old
@@ -534,7 +544,14 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
       fun item inside unit index isFresh => starts_.issued ▸ formed.covered.itemPositions item (itemsOld item inside) unit index isFresh,
       fun item inside => formed.covered.items item (itemsOld item inside), fun k v found => ?_,
       fun k v found => ?_, fun k v found => ?_,
-      fun request queued => (formed.covered.begins request (queuedBefore request queued)).grow grows issued⟩
+      fun request queued => (formed.covered.begins request (queuedBefore request queued)).grow grows issued,
+      formed.covered.runsStanding.keep (fun _ member => starts_.slots ▸ member)
+        (fun _ member => by show _ ∈ standingKeys after; rw [standing]; exact member),
+      formed.covered.resumesIssued.grow grows (fun _ member => starts_.slots ▸ member),
+      fun run member => (formed.covered.runTriggers run (starts_.slots ▸ member)).congr starts_.activations
+        (fun _ _ held => starts_.issued ▸ held),
+      formed.covered.records.keep (fun _ _ held => starts_.issued ▸ held) grows issued (fun _ member => starts_.slots ▸ member)
+        (fun _ member => starts_.slots ▸ member), by rw [starts_.slots]; exact formed.covered.committed⟩
     · obtain ⟨was, held, same, ⟨position, activation, continuation⟩⟩ := old found inside
       rw [← position, ← activation, ← continuation]
       exact formed.covered.occurrences was held (same ▸ committed)
@@ -651,7 +668,11 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
     have queue := formed.queue
     refine ⟨fun host element scope queued => ?_, fun scope queued => ?_, fun found gateway scope queued => ?_,
       fun status failure queued => queue.ends status failure (starts_.signals ▸ queued),
-      fun id leave writes rule queued => issued _ (queue.completes id leave writes rule (starts_.signals ▸ queued))⟩
+      fun id leave writes rule queued => issued _ (queue.completes id leave writes rule (starts_.signals ▸ queued)), fun scope activity trigger leave resume queued =>
+        (queue.compensates scope activity trigger leave resume (starts_.signals ▸ queued)).keep grows (fun _ counted => counted.congr starts_.activations (fun _ _ held => starts_.issued ▸ held))
+          issued,
+      fun raised origin queued => (queue.cancels raised origin (starts_.signals ▸ queued)).keep grows (fun _ counted => counted.congr starts_.activations (fun _ _ held => starts_.issued ▸ held))
+        fun x _ stands => ⟨by simpa only [scopeIds, starts_.scopes] using stands, starts_.instances x⟩⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (starts_.signals ▸ queued)
       refine ⟨issued _ hostBelow, grows.issued scopeBelow, fun found inside named => ?_⟩
       rcases members found inside with rfl | ⟨old, _⟩

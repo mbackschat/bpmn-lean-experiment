@@ -199,6 +199,8 @@ def slotRows : List Field := [
   -- `Compensations`
   keyedLater ``Kernel.Compensations.retained "K0.12 group 3b: compensation records keyed",
   content ``Kernel.Compensations.runMap,
+  content ``Kernel.Compensations.touchedRuns,
+  content ``Kernel.Compensations.touchedRetained,
   ⟨``Kernel.Compensations.holders, .index [``Kernel.Compensations.runMap]
     fun state => { state with slots := { state.slots with compensation := { state.slots.compensation with holders := ∅ } } }⟩,
   ⟨``Kernel.Compensations.resumes, .index [``Kernel.Compensations.runMap]

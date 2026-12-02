@@ -311,16 +311,15 @@ tokens, which the commit drops, kept busy; the ones standing. -/
     state.scopeMap.contains
 
 /-- The scope occurrences a commit leaves the next closure's offer queue (`State.offerSeed`), before its renaming, none
-while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), and those of the compensation
-runs' resumes, whose reach entries no invariant keeps in a standing scope occurrence, so the renaming may move them onto
-any; or every parked arrival's when the closure journalled the instance's completion, after which its hooks may have
-parked arrivals that no read refused (`Laws.Step.Rested`). A held occurrence's reach entry needs no seed: it stands in
-its own scope occurrence (`Laws.State.RenameCovered.held`), which the renaming moves onto no other. -/
+while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), or every parked arrival's when
+the closure journalled the instance's completion, after which its hooks may have parked arrivals that no read refused
+(`Laws.Step.Rested`). A held occurrence's or a compensation run's resume reach entry needs no seed: the one stands in its
+own scope occurrence (`Laws.State.RenameCovered.held`), the other in an issued one (`Laws.State.ResumesIssued`), which
+the renaming moves onto no standing one but itself. -/
 @[expose] def commitSeed (state : State) : List ScopeOccurrenceId :=
   if state.slots.parkedMap.isEmpty then []
   else if state.transitions.contains (.ofRoot (.idle [])) then state.slots.parked.map (·.occurrence.scope)
-  else (touchedArrivals state.slots.parkedMap state.issued).map (·.scope) ++
-    (state.slots.compensation.runMap.toList.flatMap fun entry => entry.2.reach).map (·.1)
+  else (touchedArrivals state.slots.parkedMap state.issued).map (·.scope)
 
 /-- Commit a settled closure: its transitions as the journal and its batches' intents as the input's intents, each in the
 order its units ran, every family keyed by a unit key emptied, so no unit key outlives its closure (DC4), and every
@@ -344,6 +343,9 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
         busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
         reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
         activations := pruneLeft state, leftInstances := ∅, reporting := [], offerSeed := commitSeed state
-        slots := { state.slots with parkedBy := ∅, touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies } }
+        slots := { state.slots with parkedBy := ∅, touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies
+                                    compensation := { state.slots.compensation with
+                                      touchedRuns := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRuns
+                                      touchedRetained := !state.issued.isEmpty && state.slots.compensation.touchedRetained } } }
 
 end Kernel.Step

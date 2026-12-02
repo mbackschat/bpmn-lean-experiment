@@ -104,17 +104,19 @@ def putHeld (state : State) (occurrence : Occurrence) : State :=
       reporting := state.reachReported ((Held.reach { occurrence := occurrence.id, scope := occurrence.scope } ++
         (state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }).map (·.1)) }
 
-/-- The retained compensation records replaced by `retained`, the runs kept. -/
+/-- The retained compensation records replaced by `retained`, the runs kept, marked for the commit's renaming. -/
 def retain (state : State) (retained : List Compensable) : State :=
-  { state with slots := { state.slots with compensation := { state.slots.compensation with retained } } }
+  { state with slots := { state.slots with compensation := { state.slots.compensation with retained, touchedRetained := true } } }
 
 /-- `run` in place of the compensation run under its key (`Compensations.putRun`). -/
 def storeRun (state : State) (run : CompensationRun) : State :=
   { state with slots := { state.slots with compensation := state.slots.compensation.putRun run } }
 
-/-- A new compensation run `run`, which took its records out of the retained ones, leaving `kept`. -/
+/-- A new compensation run `run`, which took its records out of the retained ones, leaving `kept`, marked for the
+commit's renaming. -/
 def startRun (state : State) (kept : List Compensable) (run : CompensationRun) : State :=
-  { state with slots := { state.slots with compensation := { state.slots.compensation.putRun run with retained := kept } } }
+  { state with slots := { state.slots with
+      compensation := { state.slots.compensation.putRun run with retained := kept, touchedRetained := true } } }
 
 /-- The compensation run of key `key` gone. -/
 def eraseRun (state : State) (key : RunKey) : State :=

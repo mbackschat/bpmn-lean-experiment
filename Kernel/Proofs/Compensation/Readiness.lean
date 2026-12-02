@@ -47,23 +47,23 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
       exact ((isRun_iff scope trigger owner).1 (List.find?_some found)).1
     have fits := ops.fits state owner holds member
     obtain ⟨keptBegun, followsBegun, -, rest⟩ := (runs_keep ops ctx _).2.2 _ _ _ _ _ _ holds stands
-      ⟨owner, member, own, List.mem_of_find?_eq_some join.pending⟩ begun
+      ⟨owner, member, own, rfl, List.mem_of_find?_eq_some join.pending⟩ begun
     obtain ⟨bounds, placed, runsBegun⟩ := rest
     have ownerBegun := runsBegun owner member (own ▸ stands)
     rw [Laws.State.storeRun_eq]
     refine ⟨(ops.store began _ keptBegun ?fit ?contexts ?resumes ?stored
         (fun indexed => Laws.State.putRun_indexed indexed _) (fun counted => Laws.State.putRun_resumes counted _)
-        (fun counted => Laws.State.putRun_triggers counted _)).1,
+        (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _)).1,
       followsBegun.trans (.same (ops.store began _ keptBegun ?fit ?contexts ?resumes ?stored
         (fun indexed => Laws.State.putRun_indexed indexed _) (fun counted => Laws.State.putRun_resumes counted _)
-        (fun counted => Laws.State.putRun_triggers counted _)).2 rfl (.refl _) rfl (.refl _))⟩
+        (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _)).2 rfl (.refl _) rfl (.refl _))⟩
     case fit =>
       intro other inside
       rcases Laws.State.mem_put_or inside with old | new
       · exact .inl old
       · rw [new]
-        refine .inr ⟨fun occurrence leave resumes => followsBegun.2.2.1 _ (fits.1 occurrence leave resumes), fits.2.1,
-          fun entered running => ?_⟩
+        refine .inr ⟨⟨fun occurrence leave resumes => followsBegun.2.2.1 _ (fits.1 occurrence leave resumes), fits.2.1,
+          fun entered running => ?_⟩, ops.stands began owner keptBegun ownerBegun⟩
         simp only [List.map_append, List.mem_append, List.map_cons, List.map_nil, List.mem_singleton] at running
         rcases running with old | rfl
         · obtain ⟨oldBelow, oldPlaced⟩ := fits.2.2 entered old
@@ -72,6 +72,15 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
           · exact oldPlaced entry kept named
           · exact absurd oldBelow (named ▸ fresh)
         · exact ⟨bounds.2, own ▸ placed⟩
+    case tabled =>
+      have tabled := ops.tabled began keptBegun
+      refine tabled.put (fun waiting inside => ?_) (fun held running => ?_) (tabled.leaves owner ownerBegun)
+      · simp only [List.mem_filter] at inside
+        exact tabled.pending owner ownerBegun waiting inside.1
+      · rcases List.mem_append.mp running with old | here
+        · exact tabled.running owner ownerBegun held old
+        · rw [List.mem_singleton.mp here]
+          exact tabled.pending owner ownerBegun _ (List.mem_of_find?_eq_some join.pending)
     case contexts =>
       intro other inside entered running
       rcases Laws.State.mem_put_or inside with old | new

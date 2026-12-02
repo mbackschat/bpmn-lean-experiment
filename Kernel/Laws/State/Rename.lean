@@ -285,33 +285,24 @@ section Identity
 variable {r : Issue → Issue} (same : ∀ issue, r issue = issue)
 include same
 
-/-- The renaming that fixes every issue fixes the slots but for the running-context and resume indexes, which it builds
-afresh from the runs (`holdersOf`, `resumesOf`), and the closure's Multi-Instance marks, which it empties. -/
+/-- The renaming that fixes every issue fixes the slots but for the closure's Multi-Instance marks, which it empties,
+and the compensation, which it moves through the slot's primitives (`renameSlots_runMap`). -/
 theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
-    { slots with
-      touchedBodies := ∅
-      compensation := { slots.compensation with holders := holdersOf slots.compensation.runMap
-                                                resumes := resumesOf slots.compensation.runMap
-                                                triggers := runTriggersOf slots.compensation.runMap } } := by
+    { slots with touchedBodies := ∅, compensation := (renameSlots r slots).compensation } := by
   have ids : renameId r = id := funext (renameId_id same)
-  have scopes : renameScope r = id := funext (renameScope_id same)
-  have keys : renameKey r = id := funext fun key => by simp only [renameKey, rename_id same, same, id_eq]
-  have names : renameName r = id := funext fun name => by simp only [renameName, rename_id same, same, id_eq]
-  have compensable : renameCompensable r = id := funext fun record => by
-    simp only [renameCompensable, renameScope_id same, keys, id_eq, List.map_id_fun']
-  have resume : renameResume r = id := funext fun resume => by
-    cases resume <;> simp [renameResume, renameScope_id same, renameId_id same]
   have iteration : renameIteration r = id := funext fun iteration => by
     cases iteration <;> simp [renameIteration, renameScope_id same]
   cases slots with | mk parked parkedIndex parkedBy heldMap multiInstanceMap touchedBodies compensation instances =>
-  cases compensation with | mk retained runMap holders resumes triggers =>
   have mapId : ∀ m : TreeMap Nat Iteration compare, m.map (fun _ => (id : Iteration → Iteration)) = m :=
     fun _ => Std.ExtTreeMap.map_id
   simp only [renameSlots, ids, id_eq, Keyed.rebuild_self, renameScope_id same, iteration, mapId, activeRenamed_id,
-      compensable, List.map_id_fun, names, List.map_id_fun', Option.map_id, resume, FeatureSlots.mk.injEq,
-      Compensations.mk.injEq, true_and, and_true]
-  have runs := Keyed.rebuild_self runMap
-  exact ⟨Keyed.rebuild_self _, runs, by rw [runs]; exact ⟨rfl, rfl, rfl⟩⟩
+      FeatureSlots.mk.injEq, true_and]
+  exact ⟨Keyed.rebuild_self _, by simp⟩
+
+/-- The renaming that fixes every issue fixes every compensation record. -/
+theorem renameCompensable_id : renameCompensable r = id := funext fun record => by
+  have keys : renameKey r = id := funext fun key => by simp only [renameKey, rename_id same, same, id_eq]
+  simp only [renameCompensable, renameScope_id same, keys, id_eq, List.map_id_fun']
 
 end Identity
 
@@ -388,28 +379,11 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
       multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
         { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r
                       active := record.active.foldl (fun renamed scope items => activeMerge renamed (renameScope r scope) items) ∅ }) ∅
-      compensation := {
-        retained := slots.compensation.retained.map (renameCompensable r)
-        runMap := slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
-          { scope := renameScope r key.scope, trigger := renameName r key.trigger }
-          { record with pending := record.pending.map (renameCompensable r)
-                        running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
-                        leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅
-        holders := holdersOf (slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
-          { scope := renameScope r key.scope, trigger := renameName r key.trigger }
-          { record with pending := record.pending.map (renameCompensable r)
-                        running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
-                        leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅)
-        resumes := resumesOf (slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
-          { scope := renameScope r key.scope, trigger := renameName r key.trigger }
-          { record with pending := record.pending.map (renameCompensable r)
-                        running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
-                        leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅)
-        triggers := runTriggersOf (slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
-          { scope := renameScope r key.scope, trigger := renameName r key.trigger }
-          { record with pending := record.pending.map (renameCompensable r)
-                        running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
-                        leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅) }
+      compensation := { slots.compensation.moveRuns (touchedRunsOf slots.compensation)
+          ((touchedRunsOf slots.compensation).map (renameRun r)) with
+        retained := if slots.compensation.touchedRetained then slots.compensation.retained.map (renameCompensable r)
+          else slots.compensation.retained
+        touchedRuns := ∅, touchedRetained := false }
       instances := slots.instances.map fun data => { data with root := renameScope r data.root }
       touchedBodies := ∅ } := by
   unfold renameSlots; rfl
@@ -487,18 +461,122 @@ abbrev renamedRun (r : Issue → Issue) (run : CompensationRun) : CompensationRu
              running := run.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
              leave := run.leave.map (renameId r), resume := run.resume.map (renameResume r) }
 
+theorem renameRun_eq (r : Issue → Issue) : renameRun r = renamedRun r := by
+  funext run; unfold renameRun; rfl
+
+/-- The renaming that fixes every issue fixes every compensation run. -/
+theorem renamedRun_id {r : Issue → Issue} (same : ∀ issue, r issue = issue) (run : CompensationRun) :
+    renamedRun r run = run := by
+  have ids : renameId r = id := funext (renameId_id same)
+  have names : renameName r = id := funext fun name => by rw [renameName_eq, rename_id same, same]; rfl
+  have resumes : renameResume r = id := funext fun resume => by
+    cases resume <;> simp only [renameResume_complete, renameResume_occur, renameResume_group, renameId_id same,
+      renameScope_id same, id_eq]
+  simp only [renamedRun, renameScope_id same, names, ids, resumes, renameCompensable_id same, id_eq, Option.map_id_fun,
+    List.map_id_fun', List.map_id]
+
+/-- A compensation run's key and record moved by `r`, as the commit moves the run (`renamedRun`). -/
+abbrev runMove (r : Issue → Issue) (key : RunKey) (record : RunRecord) : RunKey × RunRecord :=
+  ({ scope := renameScope r key.scope, trigger := renameName r key.trigger },
+    { record with pending := record.pending.map (renameCompensable r)
+                  running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
+                  leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) })
+
+theorem runMove_toRun (r : Issue → Issue) (key : RunKey) (record : RunRecord) :
+    runMove r key record = ((renamedRun r (record.toRun key)).key, (renamedRun r (record.toRun key)).toRecord) := by
+  simp only [runMove, renamedRun, key_mk, toRecord_mk, toRun_eq]
+
+/-- Removing runs reads the run map alone. -/
+theorem removeRuns_runMap : ∀ (runs : List CompensationRun) (compensation : Compensations),
+    (runs.foldl (fun kept run => kept.removeRun run.key) compensation).runMap =
+      runs.foldl (fun kept run => kept.erase run.key) compensation.runMap
+  | [], _ => rfl
+  | _ :: runs, _ => removeRuns_runMap runs _
+
+/-- Putting runs reads the run map alone. -/
+theorem putRuns_runMap : ∀ (runs : List CompensationRun) (compensation : Compensations),
+    (runs.foldl Compensations.putRun compensation).runMap = runs.foldl (fun kept run => kept.put run) compensation.runMap
+  | [], _ => rfl
+  | run :: runs, compensation => by
+    rw [List.foldl_cons, putRuns_runMap runs, putRun_runMap, List.foldl_cons]
+
+/-- **The runs a commit moves are its found entries moved** (`moveFound`). -/
+theorem moveRuns_runMap (r : Issue → Issue) (found : List (RunKey × RunRecord)) (compensation : Compensations) :
+    (compensation.moveRuns (found.map fun (key, record) => record.toRun key)
+      ((found.map fun (key, record) => record.toRun key).map (renamedRun r))).runMap =
+      moveFound found (found.map fun e => runMove r e.1 e.2) compensation.runMap := by
+  have erased : ∀ (m : RunMap) (e : RunKey × RunRecord), m.erase (e.2.toRun e.1).key = m.erase e.1 := fun _ _ => by
+    rw [key_toRun]
+  have put : ∀ (m : RunMap) (e : RunKey × RunRecord), m.put (renamedRun r (e.2.toRun e.1)) =
+      m.insert (runMove r e.1 e.2).1 (runMove r e.1 e.2).2 := fun _ _ => by
+    rw [RunMap.put_eq, key_mk, toRecord_mk, toRun_eq]
+  unfold Compensations.moveRuns moveFound
+  rw [putRuns_runMap, removeRuns_runMap]
+  simp only [List.foldl_map, List.map_map, Function.comp_def, put, erased]
+
+/-- What every run primitive keeps, moving runs keeps. -/
+theorem moveRuns_keeps (P : Compensations → Prop) (put : ∀ c run, P c → P (c.putRun run))
+    (remove : ∀ c key, P c → P (c.removeRun key)) (found moved : List CompensationRun) {compensation : Compensations}
+    (holds : P compensation) : P (compensation.moveRuns found moved) := by
+  unfold Compensations.moveRuns
+  have removed : ∀ (runs : List CompensationRun) c, P c → P (runs.foldl (fun kept run => kept.removeRun run.key) c) :=
+    fun runs => by
+      induction runs with
+      | nil => exact fun _ => id
+      | cons _ _ step => exact fun c held => step _ (remove c _ held)
+  have put' : ∀ (runs : List CompensationRun) c, P c → P (runs.foldl Compensations.putRun c) := fun runs => by
+    induction runs with
+    | nil => exact fun _ => id
+    | cons _ _ step => exact fun c held => step _ (put c _ held)
+  exact put' _ _ (removed _ _ holds)
+
+/-- The closure's marks cover the run map for `r`: `r` fixes every run it did not mark and keeps the runs' keys apart. -/
+abbrev RunsCover (r : Issue → Issue) (compensation : Compensations) : Prop :=
+  Keyed.TouchedCovers (runMove r) compensation.touchedRuns.contains compensation.touchedRuns.keys compensation.runMap
+
+/-- **Moving the marked runs is moving every run** where the marks cover the run map. -/
+theorem renameSlots_runMap {r : Issue → Issue} {slots : FeatureSlots} (covers : RunsCover r slots.compensation) :
+    (renameSlots r slots).compensation.runMap = moveAll (runMove r) slots.compensation.runMap := by
+  show (slots.compensation.moveRuns (touchedRunsOf slots.compensation)
+    ((touchedRunsOf slots.compensation).map (renameRun r))).runMap = _
+  unfold touchedRunsOf
+  rw [renameRun_eq, moveRuns_runMap]
+  exact (covers.movedAt (bound := slots.compensation.touchedRuns.size)).moveFound_eq rfl
+
+/-- What every run primitive keeps, the renamed slots' compensation keeps. -/
+theorem renameSlots_keeps (P : Compensations → Prop) (put : ∀ c run, P c → P (c.putRun run))
+    (remove : ∀ c key, P c → P (c.removeRun key)) (reads : ∀ c c', c'.runMap = c.runMap → c'.holders = c.holders →
+      c'.resumes = c.resumes → c'.triggers = c.triggers → P c → P c') (r : Issue → Issue) {slots : FeatureSlots}
+    (holds : P slots.compensation) : P (renameSlots r slots).compensation := by
+  rw [renameSlots_eq]
+  exact reads (slots.compensation.moveRuns _ _) _ rfl rfl rfl rfl (moveRuns_keeps P put remove _ _ holds)
+
+/-- **The commit's renaming moves the compensation as it would move every run and record**: the marks cover the run map
+(`RunsCover`), and the renaming fixes the retained records the closure did not mark. -/
+structure CompensationMoved (r : Issue → Issue) (compensation : Compensations) : Prop where
+  covers : RunsCover r compensation
+  retained : compensation.touchedRetained = false → compensation.retained.map (renameCompensable r) = compensation.retained
+
+theorem renameSlots_retained {r : Issue → Issue} {slots : FeatureSlots} (moved : CompensationMoved r slots.compensation) :
+    (renameSlots r slots).compensation.retained = slots.compensation.retained.map (renameCompensable r) := by
+  rw [renameSlots_eq]
+  cases flag : slots.compensation.touchedRetained
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    exact (moved.retained flag).symm
+  · simp only [↓reduceIte]
+
 /-- Every compensation run of the renamed slots is one of `slots`, renamed. -/
 theorem renameSlots_runs_of {r : Issue → Issue} {slots : FeatureSlots} {run : CompensationRun}
-    (member : run ∈ (renameSlots r slots).compensation.runs) :
+    (covers : RunsCover r slots.compensation) (member : run ∈ (renameSlots r slots).compensation.runs) :
     ∃ old ∈ slots.compensation.runs, renamedRun r old = run := by
-  rw [runs_eq, renameSlots_eq, mem_runList] at member
+  rw [runs_eq, renameSlots_runMap covers, mem_runList] at member
   obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? member
   refine ⟨v.toRun k, mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using found), ?_⟩
   rw [← toRun_toRecord run, ← renamed.1, ← renamed.2]
   simp only [toRun_eq]
 
 /-- The renamed runs are `slots`' runs renamed, up to order, when the renaming keeps their keys apart. -/
-theorem renameSlots_runs_perm {r : Issue → Issue} {slots : FeatureSlots}
+theorem renameSlots_runs_perm {r : Issue → Issue} {slots : FeatureSlots} (covers : RunsCover r slots.compensation)
     (apart : ∀ a ∈ slots.compensation.runs, ∀ b ∈ slots.compensation.runs, renameScope r a.scope = renameScope r b.scope →
       renameName r a.trigger = renameName r b.trigger → a.scope = b.scope ∧ a.trigger = b.trigger) :
     (renameSlots r slots).compensation.runs.Perm (slots.compensation.runs.map (renamedRun r)) := by
@@ -513,11 +591,11 @@ theorem renameSlots_runs_perm {r : Issue → Issue} {slots : FeatureSlots}
   refine (List.perm_ext_iff_of_nodup (runList_nodup' _) ?_).mpr fun run => ⟨fun member => ?_, fun member => ?_⟩
   · rw [List.Nodup, List.pairwise_map]
     exact (runList_nodup' _).imp_of_mem fun aIn bIn ne same => ne (keysApart _ aIn _ bIn same)
-  · obtain ⟨old, inside, rfl⟩ := renameSlots_runs_of member
+  · obtain ⟨old, inside, rfl⟩ := renameSlots_runs_of covers member
     exact List.mem_map_of_mem inside
   · obtain ⟨old, inside, rfl⟩ := List.mem_map.mp member
     have found := mem_runList.mp inside
-    rw [renameSlots_eq, mem_runList]
+    rw [renameSlots_runMap covers, mem_runList]
     have rekeyed := Keyed.rekey_getElem?_of
       (f := fun key : RunKey => { scope := renameScope r key.scope, trigger := renameName r key.trigger })
       (g := fun record : RunRecord => { record with pending := record.pending.map (renameCompensable r)
@@ -526,7 +604,7 @@ theorem renameSlots_runs_perm {r : Issue → Issue} {slots : FeatureSlots}
                                                     leave := record.leave.map (renameId r)
                                                     resume := record.resume.map (renameResume r) })
       (fun a b a' b' aFound bFound same => ?_) found
-    · simpa only [key_mk, toRecord_mk] using rekeyed
+    · simpa only [key_mk, toRecord_mk, moveAll, runMove] using rekeyed
     · have aIn : a'.toRun a ∈ slots.compensation.runs := mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using aFound)
       have bIn : b'.toRun b ∈ slots.compensation.runs := mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using bFound)
       have keys := apart _ aIn _ bIn (by simpa only [scope_toRun] using congrArg RunKey.scope same) (by simpa only [trigger_toRun] using congrArg RunKey.trigger same)

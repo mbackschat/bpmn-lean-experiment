@@ -26,11 +26,12 @@ section Runs
 variable {schedule : BranchSchedule} {start : State} {log : RunLog} {s t : State}
 
 /-- The compensation runs a commit leaves run their handlers in the settled state's contexts, renamed. -/
-theorem compact_contexts (ran : compactSpec schedule start log s = .ok t) {other : CompensationRun}
+theorem compact_contexts (ran : compactSpec schedule start log s = .ok t)
+    (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation) {other : CompensationRun}
     (member : other ∈ t.slots.compensation.runs) :
     ∃ old ∈ s.slots.compensation.runs,
       other.running.map (·.1) = (old.running.map (·.1)).map (renameScope (commitRenaming schedule start log s)) := by
-  obtain ⟨old, inside, rfl⟩ := compact_runs_of ran member
+  obtain ⟨old, inside, rfl⟩ := compact_runs_of ran moved member
   exact ⟨old, inside, by simp [List.map_map, Function.comp_def]⟩
 
 end Runs
@@ -168,6 +169,7 @@ theorem orderJournal_instancesUnheld (formed : WellFormed program state) (counte
     ∀ run ∈ after.slots.multiInstances, ∀ scope, Iteration.active scope ∈ run.instances →
       ∀ other ∈ after.slots.compensation.runs, scope ∉ other.running.map (·.1) := by
   have ran := orderJournal_spec formed counted batches made
+  have moved := ordered_moved (schedule := schedule) (log := log) formed counted batches
   have facts := ordered_facts log formed counted batches
   have counted := facts.counted
   have issued := facts.issued
@@ -177,7 +179,7 @@ theorem orderJournal_instancesUnheld (formed : WellFormed program state) (counte
   obtain ⟨original, activeOld, rfl⟩ := renamed_active active
   obtain ⟨index, indexed⟩ := List.mem_iff_getElem?.mp activeOld
   obtain ⟨slot, slotIn, slotId, -⟩ := instances old inside index original indexed
-  obtain ⟨before, beforeIn, contexts⟩ := compact_contexts ran otherIn
+  obtain ⟨before, beforeIn, contexts⟩ := compact_contexts ran moved otherIn
   rw [contexts] at held
   obtain ⟨context, contextIn, same⟩ := List.mem_map.mp held
   have contextIssued := (formed.settled.runsPlaced before beforeIn).2 context contextIn

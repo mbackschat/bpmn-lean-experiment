@@ -101,6 +101,39 @@ theorem begunChildren_elements (record : Compensable) (context : ScopeOccurrence
   · obtain ⟨original, inside, at_⟩ := List.mem_flatMap.mp (by assumption)
     exact kept original (List.mem_filter.mp inside).1 element at_
 
+theorem releaseKept_keys (P : OccurrenceKey → Prop) (context : ScopeOccurrenceId) :
+    ∀ (direct below : List CompensableChild), (∀ child ∈ direct, P child.occurrence) →
+      (∀ child ∈ below, P child.occurrence) → ∀ record ∈ Feature.Compensation.releaseKept context direct below,
+        P record.occurrence ∧ ∀ child ∈ record.children, P child.occurrence
+  | [], _, _, _, record, member => by simp [Feature.Compensation.releaseKept] at member
+  | child :: direct, below, first, rest, record, member => by
+    simp only [Feature.Compensation.releaseKept, List.partition_eq_filter_filter, List.mem_cons] at member
+    rcases member with rfl | later
+    · refine ⟨first child List.mem_cons_self, fun kept inside => ?_⟩
+      obtain ⟨original, held, rfl⟩ := List.mem_map.mp inside
+      exact rest original (List.mem_filter.mp held).1
+    · exact releaseKept_keys P context direct _ (fun kept inside => first kept (List.mem_cons_of_mem _ inside))
+        (fun kept inside => rest kept (List.mem_filter.mp inside).1) record later
+
+/-- Whatever holds of a record's kept keys holds of its begun children's keys: each is one of them. -/
+theorem begunChildren_keys (P : OccurrenceKey → Prop) (record : Compensable) (context : ScopeOccurrenceId)
+    (keys : ∀ child ∈ record.children, P child.occurrence) :
+    ∀ child ∈ Feature.Compensation.begunChildren record context, P child.occurrence ∧
+      ∀ kept ∈ child.children, P kept.occurrence := by
+  rw [begunChildren_eq]
+  exact releaseKept_keys P context _ _ (fun child inside => keys child (List.mem_filter.mp inside).1)
+    (fun child inside => keys child (List.mem_filter.mp inside).1)
+
+/-- Whatever holds of a record's key and its kept keys holds of the keys it keeps once completed. -/
+theorem keptRecords_keys (P : OccurrenceKey → Prop) (record : Compensable) (own : P record.occurrence)
+    (keys : ∀ child ∈ record.children, P child.occurrence) :
+    ∀ child ∈ Feature.Compensation.keptRecords record, P child.occurrence := by
+  intro child member
+  simp only [Feature.Compensation.keptRecords, List.mem_cons, List.mem_map] at member
+  rcases member with rfl | ⟨original, inside, rfl⟩
+  · exact own
+  · exact keys original inside
+
 theorem begunChildren_count (record : Compensable) (context : ScopeOccurrenceId) (n : Nat) :
     ((Feature.Compensation.begunChildren record context).flatMap heldCompletions).count n ≤
       (record.children.map (·.completion)).count n := by

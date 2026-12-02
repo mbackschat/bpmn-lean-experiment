@@ -1,7 +1,6 @@
 module
 
 public import Kernel.Hooks
-public import Kernel.Laws.State.Invariant
 public import Kernel.Laws.Hooks
 import Kernel.Laws.State.Counters
 import Kernel.Laws.State.Attached

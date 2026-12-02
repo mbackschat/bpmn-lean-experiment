@@ -9,10 +9,10 @@ Compensation's `Formed` across `Step.orderJournal`'s compaction (`Proofs.Frame.S
 
 A commit renames the scope occurrence of every retained, pending and running record, every run's scope occurrence and
 its running handlers' contexts, and keeps every completion number, trigger and record kind; it leaves nothing queued, so
-every clause over queued compensations and raises holds of nothing. Two premises are the lane's, not the commit's:
-`precedes` reads no record's scope occurrence (`blind`), and a group's nested run stands in its context
-(`groupsStanding`), since two runs of one trigger are an outer run and a group's nested run, and the renaming is
-injective only against a standing key (`Laws.Step.renameScope_apart`).
+every clause over queued compensations and raises holds of nothing. One premise is the lane's, not the commit's:
+`precedes` reads no record's scope occurrence (`blind`). Two runs of one trigger are an outer run and a group's nested
+run, which stands in its context, and the renaming is injective only against a standing key
+(`Laws.Step.renameScope_apart`); that a group's nested run stands is `WellFormed`'s (`Laws.State.GroupsStanding`).
 -/
 
 @[expose] public section
@@ -45,6 +45,7 @@ theorem completion_rename (r : Issue → Issue) (record : Compensable) :
     (renameCompensable r record).completion = record.completion := by
   simp [renameCompensable_eq]
 
+/-- A commit's renaming keeps whether a compensation resumes a group. -/
 theorem resumesGroup_rename (r : Issue → Issue) (resume : Option Resume) :
     resumesGroup (resume.map (renameResume r)) = resumesGroup resume := by
   rcases resume with _ | (_ | _ | _) <;> simp [resumesGroup]
@@ -93,22 +94,9 @@ section Formed
 
 variable {schedule : BranchSchedule} {program : Program} {start state : State} {log : RunLog} {after : State}
 
-/-- **`GroupsStanding` across the commit**: a group's nested run keeps its kind and stands, renamed, in its context,
-renamed. -/
-theorem orderJournal_groupsStanding (formed : WellFormed program state) (counted : CountersFrom start state)
-    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = []) (standing : GroupsStanding state)
-    (made : orderJournal schedule start (.ok (state, log)) = .ok after) : GroupsStanding after := by
-  have ran := orderJournal_spec formed counted batches made
-  intro run' member grouped
-  obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
-  rw [resumesGroup_rename] at grouped
-  have stands := standing run runIn grouped
-  rw [scopeIds, ← standingKeys, compact_scopes ran]
-  exact List.mem_map_of_mem stands
-
 /-- **`Formed` across the commit** (`formed_stepAlongside`'s `runOrder`, every field). `blind` says `precedes` reads
 no record's scope occurrence or occurrence key, which `Laws.Compensation.Precedes` meets, reading only subjects and completion numbers;
-`Formed.groupsStanding` keeps two runs of one trigger apart across the renaming. -/
+`Laws.State.RunsStanding` keeps two runs of one trigger apart across the renaming. -/
 theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (formed : WellFormed program state)
     (counted : CountersFrom start state)
     (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
@@ -121,6 +109,7 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
     (held : Formed precedes state)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) : Formed precedes after := by
   have ran := orderJournal_spec formed counted batches made
+  have moved := ordered_moved (schedule := schedule) (log := log) formed counted batches
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have issued := facts.issued
@@ -137,7 +126,7 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
         renameName (commitRenaming schedule start log (ordered log state)) b.trigger → a.trigger = b.trigger := by
     intro a aIn b bIn same
     have triggerCounted := fun x (xIn : x ∈ state.slots.compensation.runs) =>
-      held.triggers.counted x.trigger (List.mem_append_left _ (List.mem_map_of_mem xIn))
+      formed.covered.runTriggers x xIn
     have keys : renameKey (commitRenaming schedule start log (ordered log state)) (triggerKey a.trigger) =
         renameKey (commitRenaming schedule start log (ordered log state)) (triggerKey b.trigger) := by
       have := congrArg triggerKey same
@@ -146,30 +135,12 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
       formed.activations rfl
       (fun issue slot inside => NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found)
         (formed.issued.slots issue slot inside)) (triggerCounted a aIn) (triggerCounted b bIn) keys
-    have keyed : ∀ one two : OccurrenceName, triggerKey one = triggerKey two → one = two := by
-      rintro ⟨_, _, _⟩ ⟨_, _, _⟩ same
-      simp only [triggerKey, OccurrenceKey.mk.injEq] at same
-      simp only [OccurrenceName.mk.injEq]
-      exact ⟨same.1, same.2.1, same.2.2.1⟩
-    exact keyed _ _ kept
-  have apart : ∀ a ∈ state.slots.compensation.runs, ∀ b ∈ state.slots.compensation.runs,
-      renameScope (commitRenaming schedule start log (ordered log state)) a.scope =
-        renameScope (commitRenaming schedule start log (ordered log state)) b.scope →
-      renameName (commitRenaming schedule start log (ordered log state)) a.trigger =
-        renameName (commitRenaming schedule start log (ordered log state)) b.trigger →
-      a.scope = b.scope ∧ a.trigger = b.trigger := by
-    intro a aIn b bIn scopes triggers
-    have trigger := triggersApart a aIn b bIn triggers
-    refine ⟨?_, trigger⟩
-    by_cases aGroup : resumesGroup a.resume = true
-    · exact (renameScope_apart counted' rooted (held.runsIssued b bIn) (held.groupsStanding a aIn aGroup) scopes.symm).symm
-    · by_cases bGroup : resumesGroup b.resume = true
-      · exact renameScope_apart counted' rooted (held.runsIssued a aIn) (held.groupsStanding b bIn bGroup) scopes
-      · rw [eq_of_nodup_map ungrouped (List.mem_filter.mpr ⟨aIn, by simpa using aGroup⟩)
-          (List.mem_filter.mpr ⟨bIn, by simpa using bGroup⟩) trigger]
-  have runsPerm := compact_runs_perm ran apart
+    exact triggerKey_inj kept
+  have runsPerm := compact_runs_perm ran moved (runs_renamed_apart counted' (ordered_activations formed.activations) issued rooted
+    (ordered_covered formed.issued formed.settled formed.covered formed.triggers formed.activations
+      ⟨quietSignals, quietTokens⟩))
   have same : (completions after.slots.compensation).Perm (completions state.slots.compensation) :=
-    completions_rename (commitRenaming schedule start log (ordered log state)) (compact_retained ran) runsPerm
+    completions_rename (commitRenaming schedule start log (ordered log state)) (compact_retained ran moved) runsPerm
   have queued : queuedTriggers after = [] := by simp [queuedTriggers, quiet, Laws.Step.triggersOf_nil]
   have runTriggers : (after.slots.compensation.runs.map (·.trigger)).Perm
       (state.slots.compensation.runs.map fun run => renameName (commitRenaming schedule start log (ordered log state)) run.trigger) :=
@@ -182,12 +153,11 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
   have slotsNamed : ∀ (issue : Issue) (slot : ActivationSlot), (ordered log state).issued[issue]? = some (.activation slot) →
       NameTabled (ordered log state) slot.processInstance := fun issue slot inside =>
     NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)
-  refine ⟨?claims, ?retained, ?unfinished, ?completions, ?issued, ?settled, ?readied, ?keyed, ?runsIssued, ?triggers, ?ungrouped,
-    orderJournal_groupsStanding formed counted batches held.groupsStanding made⟩
+  refine ⟨?claims, ?retained, ?unfinished, ?completions, ?issued, ?settled, ?readied, ?keyed, ?triggers, ?ungrouped⟩
   case claims =>
     intro run' member record' inside retained
-    rw [compact_retained ran] at retained
-    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+    rw [compact_retained ran moved] at retained
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨y, yIn, rfl⟩ := List.mem_map.mp retained
     obtain ⟨x, xIn, renamed⟩ : ∃ x ∈ claimed run, renameCompensable (commitRenaming schedule start log (ordered log state)) x =
         renameCompensable (commitRenaming schedule start log (ordered log state)) y := by
@@ -203,13 +173,13 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
       completion.symm
   case retained =>
     intro record' member
-    rw [compact_retained ran] at member
+    rw [compact_retained ran moved] at member
     obtain ⟨y, yIn, rfl⟩ := List.mem_map.mp member
     rw [renameCompensable_eq, scopeIds, ← standingKeys, compact_scopes ran]
     exact List.mem_map_of_mem (held.retained y yIn)
   case unfinished =>
     intro run' member
-    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     simpa using held.unfinished run runIn
   case completions => exact same.nodup_iff.mpr held.completions
   case issued =>
@@ -218,7 +188,7 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
     exact held.issued completion (same.mem_iff.mp member)
   case settled =>
     rintro run' member record' ⟨pending, unreadied, ready⟩
-    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨x, xIn, rfl⟩ := List.mem_map.mp pending
     refine held.settled run runIn x ⟨xIn, by simpa [renameCompensable_eq] using unreadied, fun other otherIn precede =>
       ready (renameCompensable (commitRenaming schedule start log (ordered log state)) other) ?_ ?_⟩
@@ -230,7 +200,7 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
       exact (blind _ _ _ _ _).mp precede
   case readied =>
     intro run' member completion readiedIn
-    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨x, xIn, named, free⟩ := held.readied run runIn completion (by simpa [renameCompensable_eq] using readiedIn)
     refine ⟨renameCompensable (commitRenaming schedule start log (ordered log state)) x, List.mem_map_of_mem xIn,
       by simpa [renameCompensable_eq] using named, fun other otherIn precede => ?_⟩
@@ -245,10 +215,6 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
     rw [renameCompensable_eq, renameCompensable_eq] at precede
     exact free y yIn ((blind _ _ _ _ _).mpr precede)
   case keyed => exact runsKeyed _
-  case runsIssued =>
-    intro run' member
-    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
-    exact compact_scopeIssued ran counted' rooted (held.runsIssued run runIn)
   case triggers =>
     refine ⟨?apart, ?grouped, ?counted, ?raised, ?unreserved⟩
     case apart =>
@@ -268,26 +234,7 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
           exact triggersApart a (List.mem_filter.mp aIn).1 b (List.mem_filter.mp bIn).1 same))
       simpa [List.map_map, Function.comp_def] using renamed
     case grouped => intro _ _ _; rw [queued]; exact List.not_mem_nil
-    case counted =>
-      intro trigger member
-      rw [queued, List.append_nil] at member
-      have live : instanceLive after (triggerKey trigger).processInstanceId = true := by
-        obtain ⟨run, runIn, rfl⟩ := List.mem_map.mp member
-        exact instanceLive_of_run (compact_triggers ran formed.triggers) runIn
-      replace member := runTriggers.mem_iff.mp member
-      obtain ⟨run, runIn, rfl⟩ := List.mem_map.mp member
-      rw [triggerRenamed] at live ⊢
-      -- The commit keeps the counters a run's trigger names (`Step.instanceLive`), so its key stays counted.
-      have before := held.triggers.counted _ (List.mem_append_left _ (List.mem_map_of_mem runIn))
-      refine compact_counted ran (ordered_activations formed.activations) slotsNamed live ?_
-      cases activation : (triggerKey run.trigger).activation with
-      | committed n =>
-        simp only [Counted, activation] at before ⊢
-        obtain ⟨count, kept, rest⟩ := before
-        refine ⟨count, ordered_counts_live kept ?_, rest⟩
-        rw [rest.1]
-        exact instanceLive_of_run formed.triggers runIn
-      | fresh unit index => simp only [Counted, activation] at before ⊢; exact before
+    case counted => intro _ member; rw [queued] at member; cases member
     case raised => intro origin member; rw [quiet, Laws.Step.triggersOf_nil] at member; cases member
     case unreserved =>
       intro occurrence member unbegun trigger inside
@@ -303,7 +250,7 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
         (List.mem_append_left _ (List.mem_map_of_mem runIn))
         (renameKey_apart (schedule := schedule) (log := log) (u := state) (s := ordered log state) counted
           formed.activations rfl slotsNamed
-          (held.triggers.counted _ (List.mem_append_left _ (List.mem_map_of_mem runIn)))
+          (formed.covered.runTriggers run runIn)
           (formed.occurrencesCounted old oldIn) same)
   case ungrouped => intro _ _ _ _ _ member; rw [quiet] at member; cases member
 

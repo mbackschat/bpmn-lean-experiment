@@ -144,11 +144,11 @@ theorem storeRun_stored (s : State) (run : CompensationRun) :
   Laws.State.storeRun_eq s run
 
 theorem startRun_stored (s : State) (kept : List Compensable) (run : CompensationRun) :
-    s.startRun kept run = stored s { s.slots.compensation.putRun run with retained := kept } :=
+    s.startRun kept run = stored s { s.slots.compensation.putRun run with retained := kept, touchedRetained := true } :=
   Laws.State.startRun_eq s kept run
 
 theorem retain_stored (s : State) (retained : List Compensable) :
-    s.retain retained = stored s { s.slots.compensation with retained } :=
+    s.retain retained = stored s { s.slots.compensation with retained, touchedRetained := true } :=
   Laws.State.retain_eq s retained
 
 theorem eraseRun_stored (s : State) (key : RunKey) :
@@ -659,7 +659,7 @@ theorem unhold_mapped (u : State) (owner : CompensationRun) (context : ScopeOccu
     stored u (u.slots.compensation.unholdContext owner.key context) =
     mapped u (fun candidate => if Feature.Compensation.isRun owner.scope owner.trigger candidate then
       { candidate with running := candidate.running.filter (·.1 != context) } else candidate)
-      (holdersUnmark u.slots.compensation.holders owner.key [context]) := by
+      (holdersUnmark u.slots.compensation.holders owner.key [context], u.slots.compensation.touchedRuns.insert owner.key ()) := by
   have maps : (fun key (record : RunRecord) =>
       if key == owner.key then { record with running := record.running.filter (·.1 != context) } else record) =
       fun key record => ((fun candidate => if Feature.Compensation.isRun owner.scope owner.trigger candidate then
@@ -677,7 +677,7 @@ theorem unhold_mapped (u : State) (owner : CompensationRun) (context : ScopeOccu
 `context` no longer running, keeps what `ReleaseKept` says from `s`: what `release` and `Signal.compensationReady` run. -/
 theorem mapped_formed {precedes : Compensable → Compensable → Prop} {ctx : Ctx} {less : Nat}
     (advances : AdvanceKept precedes ctx less) {context : ScopeOccurrenceId} {owner : CompensationRun} {s u t : State}
-    {holders : Holders} (tame : Tame u) (readied : RunsReadied precedes u) (moves : Moves s u)
+    {holders : Holders × TreeMap RunKey Unit compare} (tame : Tame u) (readied : RunsReadied precedes u) (moves : Moves s u)
     (counted : ∀ n, (completions u.slots.compensation).count n ≤ (completions s.slots.compensation).count n)
     (runsSub : u.slots.compensation.runs.Sublist s.slots.compensation.runs) (ownerStands : owner.scope ∈ scopeIds u)
     (advanced : Feature.Compensation.advance ctx owner.scope owner.trigger (mapped u (fun candidate =>

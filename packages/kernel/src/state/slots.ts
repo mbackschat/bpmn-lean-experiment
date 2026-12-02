@@ -294,6 +294,12 @@ export interface Compensations {
    * the commit reads where it asks whether a closure still names an instance (`instanceLive`); rebuilt on decode.
    */
   readonly triggers: TriggerIndex;
+  /**
+   * Lean's `Compensations.touchedRuns` and `touchedRetained`: the runs a closure wrote and whether it wrote the retained
+   * records, the only ones that may hold an identity it issued, so the commit renames only them; empty in a committed state.
+   */
+  readonly touchedRuns: OrderedMap<RunKey, true>;
+  readonly touchedRetained: boolean;
 }
 
 /** Lean's `runMap.get?`: the run of key `key`, found by its key. */
@@ -301,7 +307,7 @@ export function compensationsGet(compensation: Compensations, key: RunKey): Comp
   return orderedGet(compensation.runs, key, compareRunKey) ?? null;
 }
 
-/** Lean's `Compensations.putRun`: `run` in place of the run under its key, the indexes moved with it. */
+/** Lean's `Compensations.putRun`: `run` in place of the run under its key, the indexes moved with it, marked for the commit. */
 export function compensationsPutRun(compensation: Compensations, run: CompensationRun): Compensations {
   const key = runKeyOf(run);
   const replaced = orderedGet(compensation.runs, key, compareRunKey) ?? null;
@@ -312,6 +318,7 @@ export function compensationsPutRun(compensation: Compensations, run: Compensati
     resumes: reachUnmark(reachMark(compensation.resumes, runReach(run)), runReach(replaced ?? undefined)),
     triggers: countUnmark(countMark(compensation.triggers, [run.trigger.processInstanceId], compareInstanceName),
       replaced === null ? [] : [run.trigger.processInstanceId], compareInstanceName),
+    touchedRuns: orderedInsert(compensation.touchedRuns, key, true, compareRunKey),
   };
 }
 
@@ -328,12 +335,23 @@ export function compensationsRemoveRun(compensation: Compensations, key: RunKey)
   };
 }
 
-/** Lean's `Compensations.unholdContext`: the context `context` no longer running in the run of key `key`, found by its key. */
+/** Lean's `Compensations.moveRuns`: the runs `found` replaced by `moved`, each through `removeRun` and `putRun`. */
+export function compensationsMoveRuns(
+  found: readonly CompensationRun[], moved: readonly CompensationRun[], compensation: Compensations,
+): Compensations {
+  return moved.reduce(compensationsPutRun, found.reduce((kept, run) => compensationsRemoveRun(kept, runKeyOf(run)), compensation));
+}
+
+/**
+ * Lean's `Compensations.unholdContext`: the context `context` no longer running in the run of key `key`, found by its key,
+ * marked for the commit.
+ */
 export function compensationsUnholdContext(compensation: Compensations, key: RunKey, context: ScopeOccurrenceId): Compensations {
   return {
     ...compensation,
     runs: orderedModify(compensation.runs, key, compareRunKey, (run) => ({ ...run, running: run.running.filter(([held]) => held !== context) })),
     holders: holdersUnmark(compensation.holders, key, [context]),
+    touchedRuns: orderedInsert(compensation.touchedRuns, key, true, compareRunKey),
   };
 }
 

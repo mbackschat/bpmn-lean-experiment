@@ -139,7 +139,7 @@ theorem putHeld_eq (state : State) (occurrence : Occurrence) :
 
 theorem retain_eq (state : State) (retained : List Compensable) :
     state.retain retained =
-      { state with slots := { state.slots with compensation := { state.slots.compensation with retained } } } := by
+      { state with slots := { state.slots with compensation := { state.slots.compensation with retained, touchedRetained := true } } } := by
   unfold State.retain; rfl
 
 theorem storeRun_eq (state : State) (run : CompensationRun) :
@@ -148,7 +148,8 @@ theorem storeRun_eq (state : State) (run : CompensationRun) :
 
 theorem startRun_eq (state : State) (kept : List Compensable) (run : CompensationRun) :
     state.startRun kept run =
-      { state with slots := { state.slots with compensation := { state.slots.compensation.putRun run with retained := kept } } } := by
+      { state with slots := { state.slots with
+          compensation := { state.slots.compensation.putRun run with retained := kept, touchedRetained := true } } } := by
   unfold State.startRun; rfl
 
 theorem eraseRun_eq (state : State) (key : RunKey) :

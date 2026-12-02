@@ -363,17 +363,6 @@ theorem instanceLive_of_called {state : State} (indexed : CalledIndexed state) {
   simp only [instanceLive, Bool.or_eq_true, bne_iff_ne, ne_eq, indexed name]
   exact .inl (.inr (by omega))
 
-/-- A run's thrower is live, where the trigger index counts the runs. -/
-theorem instanceLive_of_run {state : State} (counted : TriggersCounted state.slots.compensation) {run : CompensationRun}
-    (member : run ∈ state.slots.compensation.runs) : instanceLive state run.trigger.processInstanceId = true := by
-  have present : run.key ∈ state.slots.compensation.runMap.keys :=
-    Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [mem_runList.mp member]; rfl))
-  have positive : 0 < (state.slots.compensation.runMap.keys.map (·.trigger.processInstanceId)).count
-      run.trigger.processInstanceId :=
-    List.count_pos_iff.mpr (List.mem_map.mpr ⟨run.key, present, by rw [key_trigger]⟩)
-  simp only [instanceLive, Bool.or_eq_true, bne_iff_ne, ne_eq, counted run.trigger.processInstanceId]
-  exact .inr (by omega)
-
 section Keys
 
 variable {start : State} {log : RunLog} {s t : State}
@@ -451,11 +440,6 @@ theorem compact_key {program : Program} {u : State} (ran : compactSpec schedule 
 theorem ordered_counts {log : RunLog} {state : State} {count : ActivationCount} (member : count ∈ (ordered log state).counts) :
     count ∈ state.counts :=
   mem_counts.mpr (pruneLeft_sub (mem_counts.mp member))
-
-/-- The ordered state keeps every counter of a process instance the settled state still names (`pruneLeft_live`). -/
-theorem ordered_counts_live {log : RunLog} {state : State} {count : ActivationCount} (member : count ∈ state.counts)
-    (live : instanceLive state count.processInstance = true) : count ∈ (ordered log state).counts :=
-  mem_counts.mpr (by show (pruneLeft state)[_]? = _; rw [pruneLeft_live live]; exact mem_counts.mp member)
 
 /-- A commit keeps the called-instance index counted: an empty closure's state as it is, a renamed one shifted at the
 entries the closure touched, or recounted (`Laws.State.renameState_called`). -/
@@ -732,6 +716,114 @@ theorem compact_reservations (ran : compactSpec schedule start log s = .ok t) (n
     rw [← compact_starts ran]; exact List.mem_map_of_mem (f := StartedFact.occurrence) started
   rw [none] at recorded; cases recorded
 
+/-- The commit renames no two compensation runs onto one key: their scope occurrences stand (`RunsStanding`) and their
+triggers are counted (`RunTriggersCounted`), which the renaming keeps apart (`renameScope_apart`, `renameKey_apart`). -/
+theorem runs_renamed_apart (counted : CountersFrom start s) (keyed : ActivationsKeyed s) (issued : IssuedBelow s)
+    (rooted : Rooted s) (covered : RenameCovered s) :
+    ∀ a ∈ s.slots.compensation.runs, ∀ b ∈ s.slots.compensation.runs,
+      renameScope (commitRenaming schedule start log s) a.scope = renameScope (commitRenaming schedule start log s) b.scope →
+      renameName (commitRenaming schedule start log s) a.trigger = renameName (commitRenaming schedule start log s) b.trigger →
+      a.scope = b.scope ∧ a.trigger = b.trigger := by
+  intro a aIn b bIn scopes triggers
+  obtain ⟨entry, present, named⟩ := List.mem_map.mp (covered.runsStanding a aIn)
+  refine ⟨renameScope_apart counted rooted (named ▸ issued.scopes entry present) (covered.runsStanding b bIn) scopes,
+    triggerKey_inj (renameKey_apart (schedule := schedule) (log := log) (u := s) counted keyed rfl issued.slots
+      (covered.runTriggers a aIn) (covered.runTriggers b bIn) (by
+        simpa [renameKey_eq, renameName_eq, triggerKey] using congrArg triggerKey triggers))⟩
+
+/-- **The commit moves the compensation as it would move every run and record** (`CompensationMoved`): what the closure
+did not mark holds no fresh issue (`TouchedCommitted`) and was issued (`RecordsTabled`, `RunsStanding`, `ResumesIssued`,
+`SlotsSettled`), so the renaming fixes it; the marks list the rest, and the renaming keeps the run keys apart. -/
+theorem compensation_moved (counted : CountersFrom start s) (keyed : ActivationsKeyed s) (issued : IssuedBelow s)
+    (rooted : Rooted s) (covered : RenameCovered s) (settled : SlotsSettled s) :
+    CompensationMoved (commitRenaming schedule start log s) s.slots.compensation := by
+  have fixes : Fixes (commitRenaming schedule start log s) := fun n => commitRenaming_committed start log s n
+  have scope : ∀ {x}, ScopeIssued s x → x.fresh = false → renameScope (commitRenaming schedule start log s) x = x :=
+    fun xi committed => issued_fixed (schedule := schedule) (start := start) (log := log) xi committed
+  have key : ∀ {k : OccurrenceKey}, KeyCommitted k → renameKey (commitRenaming schedule start log s) k = k :=
+    fun {k} committed => by
+      rw [renameKey_eq, rename_committed fixes committed.1, rename_resolved _ committed.2]
+  have record : ∀ {r : Compensable}, RecordTabled s r → RecordCommitted r →
+      renameCompensable (commitRenaming schedule start log s) r = r := fun {r} tabled committed => by
+    have children : (r.children.map fun child =>
+        { child with occurrence := renameKey (commitRenaming schedule start log s) child.occurrence }) = r.children := by
+      conv => rhs; rw [← List.map_id r.children]
+      exact List.map_congr_left fun child inside => by rw [key (committed.2.2 child inside)]; rfl
+    rw [renameCompensable_eq, scope tabled.1 committed.1, key committed.2.1, children]
+  have runFixed : ∀ run ∈ s.slots.compensation.runs, RunCommitted run →
+      renamedRun (commitRenaming schedule start log s) run = run := fun run member committed => by
+    obtain ⟨scopeC, triggerC, pendingC, rest⟩ := committed
+    obtain ⟨runningC, leaveC, completeC, occurC⟩ := rest
+    have placed := settled.runsPlaced run member
+    obtain ⟨entry, present, named⟩ := List.mem_map.mp (covered.runsStanding run member)
+    have scopeEq := scope (named ▸ issued.scopes entry present) scopeC
+    have triggerEq : renameName (commitRenaming schedule start log s) run.trigger = run.trigger := by
+      have moved : triggerKey (renameName (commitRenaming schedule start log s) run.trigger) =
+          renameKey (commitRenaming schedule start log s) (triggerKey run.trigger) := by
+        simp [renameKey_eq, renameName_eq, triggerKey]
+      exact triggerKey_inj (moved.trans (key triggerC))
+    have pendingEq : run.pending.map (renameCompensable (commitRenaming schedule start log s)) = run.pending := by
+      conv => rhs; rw [← List.map_id run.pending]
+      exact List.map_congr_left fun r inside => record (covered.records.pending run member r inside) (pendingC r inside)
+    have runningEq : (run.running.map fun (context, r) => (renameScope (commitRenaming schedule start log s) context,
+        renameCompensable (commitRenaming schedule start log s) r)) = run.running := by
+      conv => rhs; rw [← List.map_id run.running]
+      refine List.map_congr_left fun ⟨context, r⟩ inside => ?_
+      obtain ⟨contextC, recordC⟩ := runningC (context, r) inside
+      have issuedContext := (placed.2 context (List.mem_map_of_mem (f := (·.1)) inside)).1
+      simp only [id_eq, scope issuedContext contextC, record (covered.records.running run member (context, r) inside) recordC]
+    have leaveEq : run.leave.map (renameId (commitRenaming schedule start log s)) = run.leave := by
+      cases left : run.leave with
+      | none => rfl
+      | some id =>
+        simp only [Option.map_some, (renameId_issued (schedule := schedule) (start := start) (log := log)
+          (covered.records.leaves run member id left) (leaveC id left)).2]
+    have resumeEq : run.resume.map (renameResume (commitRenaming schedule start log s)) = run.resume := by
+      cases resumed : run.resume with
+      | none => rfl
+      | some resume =>
+        cases resume with
+        | complete id exit =>
+          simp only [Option.map_some, renameResume_complete, (renameId_issued (schedule := schedule) (start := start)
+            (log := log) (settled.resumed run member id exit resumed).1 (completeC id exit resumed)).2]
+        | occur element at_ exit =>
+          simp only [Option.map_some, renameResume_occur, scope (covered.resumesIssued run member
+            ⟨element, at_, exit⟩ (by rw [resumed]; rfl)) (occurC element at_ exit resumed)]
+        | group context =>
+          simp only [Option.map_some, renameResume_group, placed.1 context resumed, scopeEq]
+    simp only [renamedRun, scopeEq, triggerEq, pendingEq, runningEq, leaveEq, resumeEq]
+  have entry : ∀ {k : RunKey} {v : RunRecord}, s.slots.compensation.runMap[k]? = some v →
+      v.toRun k ∈ s.slots.compensation.runs := fun found => by
+    rw [runs_eq]; exact mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using found)
+  refine ⟨⟨fun k v found unmarked => ?_, fun k _ _ marked => Std.ExtTreeMap.mem_keys.mpr
+      (Std.ExtTreeMap.contains_iff_mem.mp marked), Std.ExtTreeMap.nodup_keys, fun k v k' v' found found' same => ?_⟩,
+    fun flag => ?_⟩
+  · have fixed := runFixed _ (entry found) (covered.committed.1 _ (entry found) (by rwa [key_toRun]))
+    rw [runMove_toRun, fixed, key_toRun, toRecord_toRun]
+  · rw [runMove_toRun, runMove_toRun] at same
+    obtain ⟨scopes, triggers⟩ := runs_renamed_apart (schedule := schedule) (log := log) counted keyed issued rooted covered
+      _ (entry found) _ (entry found') (by simpa only [renamedRun, key_mk, scope_toRun] using congrArg RunKey.scope same)
+      (by simpa only [renamedRun, key_mk, trigger_toRun] using congrArg RunKey.trigger same)
+    rw [← key_toRun v k, ← key_toRun v' k', key_mk, key_mk, scopes, triggers]
+  · conv => rhs; rw [← List.map_id s.slots.compensation.retained]
+    exact List.map_congr_left fun r inside =>
+      record (covered.records.retained r inside) (covered.committed.2 flag r inside)
+
+/-- **`RunTriggersCounted` across the commit**: the commit keeps the counters of every instance a run throws in
+(`Step.instanceLive`), so a run's renamed trigger stays counted. -/
+theorem compact_runTriggers (ran : compactSpec schedule start log s = .ok t) (keyed : ActivationsKeyed s)
+    (issued : IssuedBelow s) (triggers : TriggersCounted s.slots.compensation) (counted : RunTriggersCounted s)
+    (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation) :
+    RunTriggersCounted t := by
+  intro run member
+  have live := instanceLive_of_run (compact_triggers ran triggers) member
+  obtain ⟨old, oldIn, rfl⟩ := compact_runs_of ran moved member
+  have renamed : triggerKey (renamedRun (commitRenaming schedule start log s) old).trigger =
+      renameKey (commitRenaming schedule start log s) (triggerKey old.trigger) := by
+    simp [renameKey_eq, renameName_eq, triggerKey]
+  rw [renamed]
+  exact compact_counted ran keyed issued.slots (by rw [← renamed]; exact live) (counted old oldIn)
+
 end Keys
 
 /-! ## `WellFormed` across the commit -/
@@ -825,6 +917,22 @@ theorem compact_elements {start : State} {log : RunLog} {s t : State} (ran : com
   rw [frame]
   exact renameState_elements covers keyed indexed
 
+/-- **The commit of a well-formed settled closure moves its compensation** as it would move every run and record
+(`compensation_moved` over the ordered state). -/
+theorem ordered_moved {program : Program} {start state : State} {log : RunLog} (formed : WellFormed program state)
+    (counted : CountersFrom start state) (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = []) :
+    CompensationMoved (commitRenaming schedule start log (ordered log state)) (ordered log state).slots.compensation := by
+  have facts := ordered_facts log formed counted batches
+  have quiet : allSignals (ordered log state) = [] ∧ allQueuedTokens (ordered log state) = [] :=
+    ⟨facts.quietSignals, facts.quietTokens⟩
+  have settled : SlotsSettled (ordered log state) :=
+    formed.settled.transport ⟨fun _ member => member, fun _ member => member, fun _ member => member, id, fun _ _ found => found⟩
+      (.of_same rfl rfl rfl (.of_eq rfl)) (.of_same rfl rfl (.of_eq rfl)) (fun _ member _ => .inl member)
+      (fun _ queued => absurd queued (quiet_queued quiet)) (fun _ member => by rw [quiet.1] at member; cases member)
+      (fun _ member => .inl member)
+  exact compensation_moved facts.counted (ordered_activations formed.activations) facts.issued facts.rooted
+    (ordered_covered formed.issued formed.settled formed.covered formed.triggers formed.activations quiet) settled
+
 /-- **`WellFormed` across the commit** (`Phases.runOrder`'s compaction, DC12): a settled closure's state, ordered and
 compacted onto the counters of the state the closure started from, is well-formed when the settled state is, its
 counters are at most the start's (`CountersFrom`), its batches are empty, and its occurrences' keys lead with the scope
@@ -839,6 +947,8 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
   have once : StartedOnce (ordered log state) := by simp [StartedOnce, none]
   have facts := ordered_facts log formed counted batches
   have covers : CommitCovers schedule start log (ordered log state) := ordered_covers formed counted batches
+  have moved : CompensationMoved (commitRenaming schedule start log (ordered log state)) (ordered log state).slots.compensation :=
+    ordered_moved formed counted batches
   have counted := facts.counted
   have issued := facts.issued
   have owned := facts.owned
@@ -874,7 +984,9 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     (fun item member => let ⟨occurrence, present, same, _⟩ := owned.itemOccurrences item member; ⟨occurrence, present, same⟩)
     parents
   have ownedAfter := compact_owned ran (occurrences_apart counted issued owned rooted keys distinct.occurrencesKeyed) owned quiet.2
-  have settledAfter := compact_slotsSettled ran counted issued owned rooted keys quiet settled
+  have coveredBefore := ordered_covered formed.issued formed.settled formed.covered formed.triggers formed.activations
+    quietBefore
+  have settledAfter := compact_slotsSettled ran counted issued owned rooted keys quiet settled moved
   exact {
     issued := issuedAfter
     distinct := ⟨compact_occurrencesKeyed ran distinct.occurrencesKeyed,
@@ -917,8 +1029,10 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     parkedTargets := compact_parkedTargets ran formed.parkedTargets, parkedIndexed := compact_parkedIndexed ran formed.parkedIndexed (parked_kept settled)
       (parked_apart counted owned rooted settled)
     rounds := compact_rounds ran (.empty rfl rfl)
-    covered := compact_covered ran counted issued rooted (ordered_covered formed.issued formed.settled formed.covered quietBefore)
-      issuedAfter ownedAfter settledAfter quiet }
+    covered := compact_covered ran counted issued rooted coveredBefore issuedAfter ownedAfter
+      settledAfter quiet (compact_runTriggers ran (ordered_activations formed.activations) issued formed.triggers
+        (ordered_runTriggers formed.triggers formed.covered.runTriggers) moved)
+      (compact_activations ran (ordered_activations formed.activations) issued) moved }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/
 theorem orderJournal_wellFormed {program : Program} {start state : State} {log : RunLog} {after : State}

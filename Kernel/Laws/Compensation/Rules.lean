@@ -4,6 +4,7 @@ public import Kernel.Hooks
 public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Resumes
+public import Kernel.Laws.State.Invariant
 
 /-! # Laws of compensation and Transaction cancellation: the rules
 
@@ -428,7 +429,16 @@ structure CompensationOps (program : Program) (inv : State → Prop) : Prop wher
     (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
     (Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) →
     (Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation) →
+    Laws.State.RecordsTabled state compensation →
+    (Laws.State.TouchedCommitted state.slots.compensation → Laws.State.TouchedCommitted compensation) →
     inv { state with slots := { state.slots with compensation } }
+  /-- The records retained and claimed are tabled and the runs leave issued occurrences (`Laws.State.RecordsTabled`). -/
+  tabled : ∀ state, inv state → Laws.State.RecordsTabled state state.slots.compensation
+  /-- A standing occurrence's key is tabled, so a record of its completion is. -/
+  keyTabled : ∀ state, inv state → ∀ occurrence ∈ state.occurrences, Laws.State.KeyTabled state (state.keyOf occurrence)
+  /-- A scope occurrence linked to a standing occurrence's was issued, so a record placed there is. -/
+  linkedIssued : ∀ state, inv state → ∀ occurrence ∈ state.occurrences, ∀ target,
+    InstanceLinked program state occurrence.scope target → Laws.State.ScopeIssued state target
   takeCompletion : ∀ state, inv state → inv state.takeCompletion.1
   /-- Taking a position keeps the scope occurrences, the occurrences, the open items and the slots. -/
   issued : ∀ state : State, state.takeCompletion.1.scopes = state.scopes ∧ state.takeCompletion.1.occurrences = state.occurrences ∧

@@ -377,7 +377,7 @@ theorem withRun_runs {s : State} {run : CompensationRun}
 
 /-- `s` with `records` added to its retained records, as a handler begins in a context holding its record's children. -/
 def withRetained (s : State) (records : List Compensable) : State :=
-  stored s { s.slots.compensation with retained := s.slots.compensation.retained ++ records }
+  stored s { s.slots.compensation with retained := s.slots.compensation.retained ++ records, touchedRetained := true }
 
 /-- A group's nested run in a context entered afresh keeps a tame state tame. -/
 theorem tame_withRun {s : State} (tame : Tame s) (element : ElementId) {parent : ScopeOccurrenceId}
@@ -576,26 +576,28 @@ theorem Trims.readied {f : CompensationRun → CompensationRun} (trims : Trims f
       · exact List.mem_append_left _ pending
       · exact List.mem_append_right _ (((trims.shrinks run).map _).subset running)
 
-/-- `s` with its runs mapped by `f` and its running-context index `holders`: what a deferred readiness advances from
-(`Compensation.ready`). No law here reads the index, so each holds whatever index the map's writer keeps. -/
-def mapped (s : State) (f : CompensationRun → CompensationRun) (holders : Holders) : State :=
+/-- `s` with its runs mapped by `f` and its running-context index and run marks `holders`: what a deferred readiness
+advances from (`Compensation.ready`). No law here reads the index or the marks, so each holds whatever the map's writer
+keeps. -/
+def mapped (s : State) (f : CompensationRun → CompensationRun) (holders : Holders × TreeMap RunKey Unit compare) : State :=
   stored s { s.slots.compensation with
-    runMap := s.slots.compensation.runMap.map fun key record => (f (record.toRun key)).toRecord, holders }
+    runMap := s.slots.compensation.runMap.map fun key record => (f (record.toRun key)).toRecord, holders := holders.1
+    touchedRuns := holders.2 }
 
 /-- A trim keeps each run's key, so mapping the map maps the list view in place. -/
-theorem mapped_runs {holders : Holders} (s : State) {f : CompensationRun → CompensationRun} (trims : Trims f) :
+theorem mapped_runs {holders : Holders × TreeMap RunKey Unit compare} (s : State) {f : CompensationRun → CompensationRun} (trims : Trims f) :
     (mapped s f holders).slots.compensation.runs = s.slots.compensation.runs.map f := by
   simp only [mapped, stored, Laws.State.runs_mk, Laws.State.runList_map, Laws.State.toRun_toRecord]
   refine List.map_congr_left fun run _ => ?_
   have keyed : (f run).key = run.key := Laws.State.key_eq_iff.mpr ⟨trims.sameScope run, trims.sameTrigger run⟩
   rw [← keyed, Laws.State.toRun_toRecord]
 
-@[simp] theorem mapped_retained {holders : Holders} (s : State) (f : CompensationRun → CompensationRun) :
+@[simp] theorem mapped_retained {holders : Holders × TreeMap RunKey Unit compare} (s : State) (f : CompensationRun → CompensationRun) :
     (mapped s f holders).slots.compensation.retained = s.slots.compensation.retained := rfl
 
 /-- `s` with `context` left and its runs mapped by `f`: what a release advances from. -/
 def trimmed (le : Issue → Issue → Bool) (s : State) (context : ScopeOccurrenceId) (f : CompensationRun → CompensationRun)
-    (holders : Holders) : State :=
+    (holders : Holders × TreeMap RunKey Unit compare) : State :=
   mapped (s.leaveScope le context) f holders
 
 theorem left_runs (s : State) (context : ScopeOccurrenceId) :
@@ -654,7 +656,7 @@ theorem tame_left {s : State} (tame : Tame s) (context : ScopeOccurrenceId) : Ta
     · simpa using fun (same : entry.id = context) => out (same ▸ (Laws.State.mem_subtree s le context context).mpr (.inl rfl))
 
 /-- Mapping the runs by a release's trim keeps what a hook keeps. -/
-theorem tame_mapped {holders : Holders} {s : State} (tame : Tame s) {f : CompensationRun → CompensationRun} (trims : Trims f) :
+theorem tame_mapped {holders : Holders × TreeMap RunKey Unit compare} {s : State} (tame : Tame s) {f : CompensationRun → CompensationRun} (trims : Trims f) :
     Tame (mapped s f holders) := by
   refine ⟨tame.retained, ?_, fun run inside => ?_, fun run inside held running => ?_, tame.scopes,
     fun run inside held resumed => ?_, tame.parents, fun run inside held running entry present named => ?_,
@@ -675,7 +677,7 @@ theorem tame_mapped {holders : Holders} {s : State} (tame : Tame s) {f : Compens
     rw [trims.sameScope]
     exact tame.groupsStanding source member grouped
 
-theorem tame_trimmed {holders : Holders} {s : State} (tame : Tame s) (context : ScopeOccurrenceId) {f : CompensationRun → CompensationRun}
+theorem tame_trimmed {holders : Holders × TreeMap RunKey Unit compare} {s : State} (tame : Tame s) (context : ScopeOccurrenceId) {f : CompensationRun → CompensationRun}
     (trims : Trims f) : Tame (trimmed le s context f holders) :=
   tame_mapped (tame_left tame context) trims
 
@@ -692,7 +694,7 @@ theorem moves_left {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap)
   rw [List.append_nil]
   exact Laws.State.allSignals_leaveScope s context
 
-theorem moves_mapped {holders : Holders} (s : State) {f : CompensationRun → CompensationRun} (trims : Trims f) : Moves s (mapped s f holders) := by
+theorem moves_mapped {holders : Holders × TreeMap RunKey Unit compare} (s : State) {f : CompensationRun → CompensationRun} (trims : Trims f) : Moves s (mapped s f holders) := by
   refine ⟨Nat.le_refl _, .of_same rfl rfl (.of_eq rfl), fun _ inside => .inl inside, rfl, rfl,
     ⟨[], by simp [mapped, stored, Laws.State.allSignals], by simp⟩, fun trigger => ?_, fun run inside => ?_,
     fun _ inside => inside, .of_eq rfl⟩
@@ -703,7 +705,7 @@ theorem moves_mapped {holders : Holders} (s : State) {f : CompensationRun → Co
     obtain ⟨source, member, rfl⟩ := inside
     exact ⟨source, member, (trims.sameTrigger source).symm⟩
 
-theorem moves_trimmed {holders : Holders} {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) (context : ScopeOccurrenceId)
+theorem moves_trimmed {holders : Holders × TreeMap RunKey Unit compare} {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap) (context : ScopeOccurrenceId)
     {f : CompensationRun → CompensationRun} (trims : Trims f) : Moves s (trimmed le s context f holders) :=
   (moves_left scopesKeyed context).trans (moves_mapped _ trims)
 
@@ -711,7 +713,7 @@ theorem counted_left (s : State) (context : ScopeOccurrenceId) (n : Nat) :
     (completions (s.leaveScope le context).slots.compensation).count n ≤ (completions s.slots.compensation).count n :=
   count_completions_le (left_retained s context) (left_runs s context) n
 
-theorem counted_mapped {holders : Holders} (s : State) {f : CompensationRun → CompensationRun} (trims : Trims f) (n : Nat) :
+theorem counted_mapped {holders : Holders × TreeMap RunKey Unit compare} (s : State) {f : CompensationRun → CompensationRun} (trims : Trims f) (n : Nat) :
     (completions (mapped s f holders).slots.compensation).count n ≤ (completions s.slots.compensation).count n := by
   have each : ∀ run ∈ s.slots.compensation.runs, (runCompletions (f run)).Sublist (runCompletions run) := fun run _ => by
     simp only [runCompletions, trims.samePending]
@@ -721,7 +723,7 @@ theorem counted_mapped {holders : Holders} (s : State) {f : CompensationRun → 
   simp only [List.flatMap_map] at shrunk ⊢
   omega
 
-theorem counted_trimmed {holders : Holders} (s : State) (context : ScopeOccurrenceId) {f : CompensationRun → CompensationRun}
+theorem counted_trimmed {holders : Holders × TreeMap RunKey Unit compare} (s : State) (context : ScopeOccurrenceId) {f : CompensationRun → CompensationRun}
     (trims : Trims f) (n : Nat) :
     (completions (trimmed le s context f holders).slots.compensation).count n ≤ (completions s.slots.compensation).count n :=
   Nat.le_trans (counted_mapped _ trims n) (counted_left s context n)
@@ -770,15 +772,16 @@ structure BegunFormed (precedes : Compensable → Compensable → Prop) (scope :
 
 /-! ## Assembling the relation -/
 
-/-- A well-formed state whose retained records stand and whose runs are keyed apart in issued scope occurrences is
-tame: `WellFormed` places every run's handler contexts and group (`Laws.State.RunPlaced`). -/
+/-- A well-formed state whose retained records stand and whose runs are keyed apart is tame: `WellFormed` places every
+run's handler contexts and group (`Laws.State.RunPlaced`) in issued scope occurrences, a group's standing
+(`Laws.State.RenameCovered`). -/
 theorem tame_of {program : Program} {s : State} (wf : WellFormed program s) (retained : RetainedPresent s)
-    (keyed : RunsKeyed s) (issued : RunsIssued s) (groups : GroupsStanding s) : Tame s :=
-  ⟨retained, keyed, issued, fun run inside context running => ((wf.settled.runsPlaced run inside).2 context running).1,
+    (keyed : RunsKeyed s) : Tame s :=
+  ⟨retained, keyed, runsIssued_of wf, fun run inside context running => ((wf.settled.runsPlaced run inside).2 context running).1,
     wf.issued.scopes, fun run inside => (wf.settled.runsPlaced run inside).1,
     fun _ inside _ _ keyed => Laws.State.parent_stands wf inside keyed,
-    fun run inside context running => ((wf.settled.runsPlaced run inside).2 context running).2, wf.issuer, groups,
-    wf.distinct.scopesKeyed⟩
+    fun run inside context running => ((wf.settled.runsPlaced run inside).2 context running).2, wf.issuer,
+    fun run inside _ => wf.covered.runsStanding run inside, wf.distinct.scopesKeyed⟩
 
 theorem completion_mem {record : Compensable} {records : List Compensable} (member : record ∈ records) :
     record.completion ∈ completionsIn records :=
@@ -833,12 +836,12 @@ theorem apart_of_counts {s t : State}
 /-- The lane relation of a state whose parts were each shown: its runs the earlier state's, which kept the relation,
 or in good standing. -/
 theorem formed_of {precedes : Compensable → Compensable → Prop} {s t : State} (formed : Formed precedes s)
-    (retained : RetainedPresent t) (keyed : RunsKeyed t) (issued : RunsIssued t)
+    (retained : RetainedPresent t) (keyed : RunsKeyed t)
     (numbers : CompletionsApart t.slots.compensation ∧ CompletionsIssued t)
     (runs : ∀ run ∈ t.slots.compensation.runs, run ∈ s.slots.compensation.runs ∨ Good precedes run)
-    (triggers : TriggersApart t ∧ QueuedUngrouped t) (groups : GroupsStanding t) : Formed precedes t := by
+    (triggers : TriggersApart t ∧ QueuedUngrouped t) : Formed precedes t := by
   refine ⟨claims_of_apart numbers.1, retained, fun run inside => ?_, numbers.1, numbers.2, fun run inside => ?_,
-    formed.readied.of_runs runs, keyed, issued, triggers.1, triggers.2, groups⟩
+    formed.readied.of_runs runs, keyed, triggers.1, triggers.2⟩
   · rcases runs run inside with old | good
     · exact formed.unfinished run old
     · exact good.1

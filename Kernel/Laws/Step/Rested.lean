@@ -334,40 +334,39 @@ theorem suspendedReach_rescoped (waiting : Suspended) (scope : ScopeOccurrenceId
   unfold Suspended.reach
   cases waiting.leave <;> simp [List.map_map]
 
-/-- At a scope occurrence `x` the renaming fixes, onto which it moves no position a compensation run's resume holds, a
-commit holds no resume position there, nor did the ordered state. -/
+/-- A suspended occurrence holds its positions in its own scope occurrence. -/
+theorem suspendedReach_scope {waiting : Suspended} {e : ScopeOccurrenceId × ReachKey} (member : e ∈ waiting.reach) :
+    e.1 = waiting.scope := by
+  unfold Suspended.reach at member
+  cases leaves : waiting.leave <;> simp [leaves] at member <;> (try obtain ⟨_, _, rfl⟩ := member) <;> (try rw [member]) <;> rfl
+
+/-- At a standing scope occurrence `x` the renaming fixes, a commit keeps the positions the compensation runs' resumes
+hold there: the runs rename apart (`runs_renamed_apart`), and each resume lies in an issued scope occurrence
+(`ResumesIssued`), which the renaming moves onto `x` only from `x` (`renameScope_apart`). -/
 theorem compact_resumes_at (ran : compactSpec schedule start log u = .ok t) (countedT : ResumesCounted t.slots.compensation)
-    (countedU : ResumesCounted u.slots.compensation) {x : ScopeOccurrenceId}
-    (fixed : renameScope (commitRenaming schedule start log u) x = x)
-    (resumesOut : ∀ e ∈ resumeEntries u.slots.compensation.runMap,
-      renameScope (commitRenaming schedule start log u) e.1 ≠ x) :
+    (countedU : ResumesCounted u.slots.compensation) (counted : CountersFrom start u) (keyed : ActivationsKeyed u)
+    (issued : IssuedBelow u) (rooted : Rooted u) (covered : RenameCovered u) {x : ScopeOccurrenceId}
+    (standing : x ∈ standingKeys u) (fixed : renameScope (commitRenaming schedule start log u) x = x)
+    (moved : CompensationMoved (commitRenaming schedule start log u) u.slots.compensation) :
     t.slots.compensation.resumes.getD x ∅ = u.slots.compensation.resumes.getD x ∅ := by
   refine ReachCounts.getD_eq countedT countedU fun k => ?_
-  rw [List.count_eq_zero.mpr fun member => resumesOut _ member fixed]
-  refine List.count_eq_zero.mpr fun member => ?_
-  rw [← resumes_reach] at member
-  obtain ⟨waiting, waitingIn, entry⟩ := List.mem_flatMap.mp member
-  obtain ⟨run, runIn, found⟩ := List.mem_filterMap.mp waitingIn
-  obtain ⟨old, oldIn, rfl⟩ := compact_runs_of ran runIn
-  cases resumed : old.resume with
-  | none => simp [resumed] at found
-  | some resume =>
-    simp only [resumed, Option.map_some, Option.bind_some, suspended_renamed] at found
-    cases held : resume.suspended? with
-    | none => rw [held] at found; cases found
-    | some was =>
-      rw [held, Option.map_some, Option.some.injEq] at found
-      rw [← found, suspendedReach_rescoped] at entry
-      obtain ⟨e, eIn, named⟩ := List.mem_map.mp entry
-      have position : (was.scope, e.2) ∈ resumeEntries u.slots.compensation.runMap := by
-        rw [← resumes_reach]
-        refine List.mem_flatMap.mpr ⟨was, List.mem_filterMap.mpr ⟨old, oldIn, by rw [resumed]; exact held⟩, ?_⟩
-        have atScope : e.1 = was.scope := by
-          unfold Suspended.reach at eIn
-          cases leaves : was.leave <;> simp [leaves] at eIn <;> (try obtain ⟨_, _, rfl⟩ := eIn) <;> (try rw [eIn]) <;> rfl
-        rw [← atScope]
-        exact eIn
-      exact resumesOut _ position (congrArg Prod.fst named)
+  rw [← resumes_reach, ← resumes_reach]
+  have perm := (compact_runs_perm ran moved (runs_renamed_apart counted keyed issued rooted covered)).filterMap
+    (·.resume.bind Resume.suspended?)
+  rw [List.filterMap_map] at perm
+  refine count_renamed (r := commitRenaming schedule start log u)
+    (h := fun waiting => { waiting with scope := renameScope (commitRenaming schedule start log u) waiting.scope })
+    (perm.trans (.of_eq ?_)) (fun waiting _ => ?_) (fun waiting held e member => ?_) k
+  · rw [List.map_filterMap]
+    congr 1
+    funext run
+    cases resumed : run.resume <;> simp [resumed, suspended_renamed]
+  · rw [suspendedReach_rescoped]
+    exact List.map_congr_left fun e member => by rw [suspendedReach_scope member]
+  · rw [suspendedReach_scope member]
+    obtain ⟨run, runIn, found⟩ := List.mem_filterMap.mp held
+    exact ⟨fun same => renameScope_apart counted rooted (covered.resumesIssued run runIn waiting found) standing
+      (same.trans fixed.symm), fun named => named ▸ fixed⟩
 
 end Compacted
 
@@ -525,16 +524,15 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
     simp only [nonempty, ended, Bool.false_eq_true, ite_false, ite_true]
     exact List.mem_map_of_mem oldIn
   | false =>
-  have seeded : ∀ y, (y ∈ (touchedArrivals settled.slots.parkedMap settled.issued).map (·.scope) ∨
-      y ∈ (resumeEntries settled.slots.compensation.runMap).map (·.1)) →
+  have seeded : ∀ y, y ∈ (touchedArrivals settled.slots.parkedMap settled.issued).map (·.scope) →
       y ∈ commitSeed settled := fun y member => by
     unfold commitSeed
-    simp only [nonempty, ended, Bool.false_eq_true, ite_false, List.mem_append]
+    simp only [nonempty, ended, Bool.false_eq_true, ite_false]
     exact member
   have untouched : ∀ o f, (ordered log settled).slots.parkedMap[o]? = some f →
       renameScope (commitRenaming program.options.branchSchedule start log (ordered log settled)) o.scope = slot.scope →
       o ∉ touchedArrivals (ordered log settled).slots.parkedMap (ordered log settled).issued :=
-    fun o _ _ named touched => seedOut o.scope (seeded _ (.inl (List.mem_map_of_mem touched))) named
+    fun o _ _ named touched => seedOut o.scope (seeded _ (List.mem_map_of_mem touched)) named
   have keptOld := parked_kept (schedule := program.options.branchSchedule) (start := start) (log := log) settledU
     old.occurrence old.flow (mem_parkedList.mp oldIn) (untouched _ _ (mem_parkedList.mp oldIn) oldScope)
   have keptScope : renameScope (commitRenaming program.options.branchSchedule start log (ordered log settled))
@@ -590,13 +588,15 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
     rw [← keys o oIn, named, idScope, fixed]
   have uEntries : (ordered log settled).reachEntries = settled.reachEntries :=
     reachEntries_congr (by simp [allQueuedTokens, tokens]) rfl rfl rfl rfl
+  have coveredU := ordered_covered formed.issued formed.settled formed.covered formed.triggers formed.activations
+    quietBefore
   have offer : Laws.State.OfferAgree settled after slot.scope slot.scope :=
     ⟨ReachCounts.getD_eq formed.reach formedT.reach fun k => by
       rw [compact_reachCount ran facts.counted facts.issued facts.owned facts.rooted keys formed.distinct.items
-        formed.distinct.scopesKeyed settledU (ordered_covered formed.issued formed.settled formed.covered quietBefore)
-        standing fixed k, uEntries],
-      (compact_resumes_at ran formedT.resumes formed.resumes fixed
-        (fun e eIn named => seedOut e.1 (seeded _ (.inr (List.mem_map_of_mem eIn))) named)).symm⟩
+        formed.distinct.scopesKeyed settledU coveredU standing fixed k, uEntries],
+      (compact_resumes_at ran formedT.resumes formed.resumes facts.counted (ordered_activations formed.activations)
+        facts.issued facts.rooted coveredU standing fixed (compensation_moved facts.counted
+          (ordered_activations formed.activations) facts.issued facts.rooted coveredU settledU)).symm⟩
   have slotIn : slot ∈ joinSlots settled := by
     rw [mem_joinSlots_iff taggedS, ← scopeSlots_congr taggedS taggedT agree.index]
     exact (mem_joinSlots_iff taggedT).mp inside

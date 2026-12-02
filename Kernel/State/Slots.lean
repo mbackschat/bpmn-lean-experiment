@@ -351,19 +351,24 @@ occurrences the runs' resumes hold suspended there are positions of each key (`R
 join's reach counts beside `State.reachIn` (`Feature.Flow.positions`, `Laws.State.ResumesCounted`), and their trigger
 index `triggers` (DC21, DC24): how many runs each process instance name throws in, which the commit reads where it asks
 whether a closure still names an instance (`Step.instanceLive`, `Laws.State.TriggersCounted`). It lives in the slot,
-as the runs do, so a compensation primitive writes the slot alone. -/
+as the runs do, so a compensation primitive writes the slot alone. `touchedRuns` names the runs a closure wrote and
+`touchedRetained` whether it wrote the retained records, the only ones that may hold an identity it issued, so the
+commit renames only them (`State.renameSlots`, `Laws.State.TouchedCommitted`); both are empty in every committed state
+(`Step.orderJournal`, `Step.compact`). -/
 structure Compensations where
   retained : List Compensable := []
   runMap : RunMap := ∅
   holders : Holders := ∅
   resumes : ReachIndex := ∅
   triggers : TreeMap InstanceName Nat compare := ∅
+  touchedRuns : TreeMap RunKey Unit compare := ∅
+  touchedRetained : Bool := false
 
 /-- The runs in key order (`runList`). -/
 abbrev Compensations.runs (compensation : Compensations) : List CompensationRun := runList compensation.runMap
 
 /-- `run` in place of the run under its key, the indexes moved with it: the contexts and the resume the replaced run
-held go, the ones `run` holds come. -/
+held go, the ones `run` holds come; marked for the commit's renaming. -/
 @[expose] def Compensations.putRun (compensation : Compensations) (run : CompensationRun) : Compensations :=
   let replaced := (compensation.runMap[run.key]?).toList.flatMap (·.contexts)
   { compensation with
@@ -372,7 +377,8 @@ held go, the ones `run` holds come. -/
       resumes := reachUnmark (reachMark compensation.resumes run.toRecord.reach)
         ((compensation.runMap[run.key]?).toList.flatMap RunRecord.reach)
       triggers := countUnmark (countMark compensation.triggers [run.trigger.processInstanceId])
-        ((compensation.runMap[run.key]?).toList.map fun _ => run.trigger.processInstanceId) }
+        ((compensation.runMap[run.key]?).toList.map fun _ => run.trigger.processInstanceId)
+      touchedRuns := compensation.touchedRuns.insert run.key () }
 
 /-- The run of key `key` gone, with the contexts and the resume it held. -/
 @[expose] def Compensations.removeRun (compensation : Compensations) (key : RunKey) : Compensations :=
@@ -382,11 +388,17 @@ held go, the ones `run` holds come. -/
       resumes := reachUnmark compensation.resumes ((compensation.runMap[key]?).toList.flatMap RunRecord.reach)
       triggers := countUnmark compensation.triggers ((compensation.runMap[key]?).toList.map fun _ => key.trigger.processInstanceId) }
 
-/-- The context `context` no longer running in the run of key `key`: that run's record alone, found by its key. -/
+/-- The runs `found` replaced by `moved`, each through `removeRun` and `putRun`, so every index shifts at them alone. -/
+@[expose] def Compensations.moveRuns (found moved : List CompensationRun) (compensation : Compensations) : Compensations :=
+  moved.foldl Compensations.putRun (found.foldl (fun kept run => kept.removeRun run.key) compensation)
+
+/-- The context `context` no longer running in the run of key `key`: that run's record alone, found by its key, marked
+for the commit's renaming. -/
 @[expose] def Compensations.unholdContext (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) : Compensations :=
   { compensation with
       runMap := compensation.runMap.modify key fun record => { record with running := record.running.filter (·.1 != context) }
-      holders := holdersUnmark compensation.holders key [context] }
+      holders := holdersUnmark compensation.holders key [context]
+      touchedRuns := compensation.touchedRuns.insert key () }
 
 /-- The scope occurrences `scopes` as a keyed set, built once, so that asking whether a scope occurrence is one of them
 is one lookup, never a pass over the list (DC21). -/

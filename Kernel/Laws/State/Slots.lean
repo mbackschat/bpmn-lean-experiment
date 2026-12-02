@@ -94,7 +94,8 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
         runMap := slots.compensation.runMap.filter fun key _ => !inside.contains key.scope
         holders := holdersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
         resumes := resumesOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
-        triggers := runTriggersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope) }
+        triggers := runTriggersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
+        touchedRuns := slots.compensation.touchedRuns, touchedRetained := slots.compensation.touchedRetained }
       instances := slots.instances.filter (!nested.contains ·.root) } := by
   simp only [FeatureSlots.clear, dropScopes_eq, parked_eraseScopes, index_eraseScopes, scopeSet_contains]
 
@@ -236,8 +237,8 @@ theorem key_eq_iff {run other : CompensationRun} : run.key = other.key ↔ run.s
 
 /-- The list view of a literal's map. -/
 @[simp] theorem runs_mk (retained : List Compensable) (runMap : RunMap) (holders : Holders) (resumes : ReachIndex)
-    (triggers : TreeMap InstanceName Nat compare) :
-    ({ retained, runMap, holders, resumes, triggers } : Compensations).runs = runList runMap := rfl
+    (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare) (touchedRetained : Bool) :
+    ({ retained, runMap, holders, resumes, triggers, touchedRuns, touchedRetained } : Compensations).runs = runList runMap := rfl
 
 theorem mem_runList {m : RunMap} {run : CompensationRun} : run ∈ runList m ↔ m[run.key]? = some run.toRecord := by
   simp only [runList, List.mem_map]
@@ -706,6 +707,22 @@ theorem mem_holdersOf (runs : RunMap) (context : ScopeOccurrenceId) (key : RunKe
     (compensation.putRun run).retained = compensation.retained := by
   unfold Compensations.putRun; rfl
 
+@[simp] theorem putRun_touchedRuns (compensation : Compensations) (run : CompensationRun) :
+    (compensation.putRun run).touchedRuns = compensation.touchedRuns.insert run.key () := by
+  unfold Compensations.putRun; rfl
+
+@[simp] theorem putRun_touchedRetained (compensation : Compensations) (run : CompensationRun) :
+    (compensation.putRun run).touchedRetained = compensation.touchedRetained := by
+  unfold Compensations.putRun; rfl
+
+@[simp] theorem unholdContext_touchedRuns (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) :
+    (compensation.unholdContext key context).touchedRuns = compensation.touchedRuns.insert key () := by
+  unfold Compensations.unholdContext; rfl
+
+@[simp] theorem unholdContext_touchedRetained (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) :
+    (compensation.unholdContext key context).touchedRetained = compensation.touchedRetained := by
+  unfold Compensations.unholdContext; rfl
+
 theorem putRun_runs (compensation : Compensations) (run : CompensationRun) :
     (compensation.putRun run).runs = runList (compensation.runMap.put run) := by
   rw [runs_eq, putRun_runMap]
@@ -746,8 +763,8 @@ theorem putRun_runs (compensation : Compensations) (run : CompensationRun) :
 
 /-- A compensation with the index built afresh from its runs is indexed, whatever its resume index. -/
 theorem holdersOf_indexed (retained : List Compensable) (runMap : RunMap) (resumes : ReachIndex)
-    (triggers : TreeMap InstanceName Nat compare) :
-    HoldersIndexed { retained, runMap, holders := holdersOf runMap, resumes, triggers } :=
+    (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare) (touchedRetained : Bool) :
+    HoldersIndexed { retained, runMap, holders := holdersOf runMap, resumes, triggers, touchedRuns, touchedRetained } :=
   fun context key => mem_holdersOf runMap context key
 
 /-- Replacing the retained records keeps the index: it summarizes the runs alone. -/
@@ -773,7 +790,7 @@ theorem putRun_indexed {compensation : Compensations} (indexed : HoldersIndexed 
     simp only [apart, ite_false, Ne.symm same, false_and, not_false_eq_true, and_true, or_false]
 
 theorem startRun_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation) (run : CompensationRun)
-    (kept : List Compensable) : HoldersIndexed { compensation.putRun run with retained := kept } :=
+    (kept : List Compensable) : HoldersIndexed { compensation.putRun run with retained := kept, touchedRetained := true } :=
   putRun_indexed indexed run
 
 theorem removeRun_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation) (key : RunKey) :

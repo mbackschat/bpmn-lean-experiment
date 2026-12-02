@@ -246,9 +246,10 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
     obtain ⟨entry, inside, same⟩ := cancelledScope_stands (origin := origin) present
     repeat' split
     all_goals first
-      | exact ops.rollBack _ _ _ _ _ _ _ _ holds ⟨entry, inside, same⟩ bounded
+      | exact ops.rollBack _ _ _ _ _ _ _ _ holds ⟨entry, inside, same⟩ ⟨occurrence, present, parented, rfl⟩ bounded
           ⟨base, raised, origin, state, popped, standing, cancels, steady, .inl rfl, rfl⟩ (entered _ present) flows
       | exact ops.rollBack _ _ _ _ _ _ _ _ (ops.disarm _ _ holds).1 ⟨entry, (ops.disarm _ _ holds).2 ▸ inside, same⟩
+          ⟨occurrence, (ops.disarm _ _ holds).2 ▸ present, parented, rfl⟩
           bounded ⟨base, raised, origin, state, popped, standing, cancels, steady, .inr ⟨_, rfl⟩, rfl⟩
           (entered _ ((ops.disarm _ _ holds).2 ▸ present)) flows
   · split at ran

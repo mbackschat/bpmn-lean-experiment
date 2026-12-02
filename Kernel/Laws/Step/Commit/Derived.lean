@@ -512,18 +512,27 @@ theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compac
 
 /-! ## One shape for both commits -/
 
-/-- The feature slots a commit leaves: the settled state's, renamed. -/
+/-- The feature slots a commit leaves but the compensation (`compact_compensation`): the settled state's, renamed. -/
 theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
     t.slots = { renameSlots (commitRenaming schedule start log s) s.slots with
-      parkedIndex := t.slots.parkedIndex, touchedBodies := t.slots.touchedBodies
-      compensation := { (renameSlots (commitRenaming schedule start log s) s.slots).compensation with
-        holders := t.slots.compensation.holders, resumes := t.slots.compensation.resumes
-        triggers := t.slots.compensation.triggers } } := by
+      parkedIndex := t.slots.parkedIndex, touchedBodies := t.slots.touchedBodies, compensation := t.slots.compensation } := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
   · rw [renameSlots_id (commitRenaming_empty empty)]
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
   rw [frame, renameState_eq]
+
+/-- The compensation a commit leaves: the settled state's under a renaming that fixes every issue, else the renamed
+slots'. -/
+theorem compact_compensation {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
+    ((∀ issue, commitRenaming schedule start log s issue = issue) ∧ t = s) ∨
+      t.slots.compensation = (renameSlots (commitRenaming schedule start log s) s.slots).compensation := by
+  rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
+  · exact .inl ⟨commitRenaming_empty empty, rfl⟩
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq]
+  exact .inr rfl
 
 /-- A commit keeps the parking order index indexing the arrivals: the renaming moves the places of the arrivals the
 closure touched (`State.renameParkedIndex`, `State.touchedArrivals`), which are all it renames (`kept`), keeping their keys apart (`apart`), and a
@@ -540,8 +549,8 @@ theorem compact_parkedIndexed {start : State} {log : RunLog} {s t : State} (ran 
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted ParkedIndexed
   rw [frame, renameState_eq, renameSlots_eq]
-  split
-  · rename_i empty
+  by_cases empty : s.slots.parkedMap.isEmpty = true
+  · simp only [empty, ↓reduceIte]
     have none : s.slots.parkedMap = ∅ := Std.ExtTreeMap.isEmpty_iff.mp empty
     have covers : Covers s.slots.parkedIndex s.slots.parkedMap := indexed
     have folded : (∅ : ParkedMap).foldl (fun (renamed : ParkedMap) occurrence flow =>
@@ -550,38 +559,37 @@ theorem compact_parkedIndexed {start : State} {log : RunLog} {s t : State} (ran 
     rw [none] at covers ⊢
     rw [folded]
     exact covers
-  · exact renameParkedIndex_covers indexed kept apart
+  · rw [Bool.not_eq_true] at empty
+    simp only [empty, Bool.false_eq_true, ↓reduceIte]
+    exact renameParkedIndex_covers indexed kept apart
 
-/-- A commit keeps the running-context index coherent: the renaming builds it afresh from the renamed runs
-(`renameSlots`), and a commit that renames nothing leaves the state as it was. -/
+/-- A commit keeps the running-context index coherent: the renaming moves the runs through the slot's primitives, which
+keep it (`renameSlots_keeps`), and a commit that renames nothing leaves the state as it was. -/
 theorem compact_holders {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (indexed : HoldersIndexed s.slots.compensation) : HoldersIndexed t.slots.compensation := by
-  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  rcases compact_compensation ran with ⟨-, rfl⟩ | same
   · exact indexed
-  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
-  unfold compacted
-  rw [frame, renameState_eq, renameSlots_eq]
-  exact holdersOf_indexed _ _ _ _
+  rw [same]
+  exact renameSlots_keeps HoldersIndexed (fun _ run held => putRun_indexed held run) (fun _ key held => removeRun_indexed held key)
+    (fun _ _ runs index _ _ held => by unfold HoldersIndexed at *; rw [runs, index]; exact held) _ indexed
 
 /-- A commit keeps the resume index counted, as it keeps the running-context index (`compact_holders`). -/
 theorem compact_resumes {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : ResumesCounted s.slots.compensation) : ResumesCounted t.slots.compensation := by
-  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  rcases compact_compensation ran with ⟨-, rfl⟩ | same
   · exact counted
-  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
-  unfold compacted
-  rw [frame, renameState_eq, renameSlots_eq]
-  exact resumesOf_counts _
+  rw [same]
+  exact renameSlots_keeps ResumesCounted (fun _ run held => putRun_resumes held run) (fun _ key held => removeRun_resumes held key)
+    (fun _ _ runs _ index _ held => by unfold ResumesCounted at *; rw [runs, index]; exact held) _ counted
 
 /-- A commit keeps the trigger index counted, as it keeps the resume index (`compact_resumes`). -/
 theorem compact_triggers {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : TriggersCounted s.slots.compensation) : TriggersCounted t.slots.compensation := by
-  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  rcases compact_compensation ran with ⟨-, rfl⟩ | same
   · exact counted
-  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
-  unfold compacted
-  rw [frame, renameState_eq, renameSlots_eq]
-  exact runTriggersOf_counted _
+  rw [same]
+  exact renameSlots_keeps TriggersCounted (fun _ run held => putRun_triggers held run) (fun _ key held => removeRun_triggers held key)
+    (fun _ _ runs _ _ index held => by unfold TriggersCounted at *; rw [runs, index]; exact held) _ counted
 
 /-- The commit keeps the offer index counted: it renames neither the index nor the transitions. -/
 theorem compact_rounds {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)

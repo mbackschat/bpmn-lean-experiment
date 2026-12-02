@@ -33,6 +33,9 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
     funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList ({ s with issuing := unit, issueNext := next, issued := tabled } : State).openItems) = itemList s.openItems :=
     items_congr rfl
+  have counts : ∀ k, Counted s k → Counted { s with issuing := unit, issueNext := next, issued := tabled } k :=
+    fun _ counted => Counted.congr (before := s) (after := { s with issuing := unit, issueNext := next, issued := tabled })
+      rfl table counted
   refine {
   issued := ⟨fun occurrence member => issuedGrows _ (formed.issued.occurrences occurrence member),
     fun item member =>
@@ -51,16 +54,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (t := { s with issuing := unit, issueNext := next, issued := tabled }) rfl (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
-  queue := {
-    arm := fun host element scope queued => by
-      obtain ⟨host', scope', begun⟩ := formed.queue.arm host element scope queued
-      exact ⟨issuedGrows _ host', grows.issued scope', begun⟩
-    armScope := fun scope queued => grows.issued (formed.queue.armScope scope queued)
-    armGateway := fun occurrence gateway scope queued => by
-      obtain ⟨occurrence', scope', begun⟩ := formed.queue.armGateway occurrence gateway scope queued
-      exact ⟨issuedGrows _ occurrence', grows.issued scope', begun⟩
-    ends := formed.queue.ends
-    completes := fun id leave writes rule queued => issuedGrows _ (formed.queue.completes id leave writes rule queued) }
+  queue := ?queue
   counted := fun fact started =>
     Counted.congr (before := s) (after := { s with issuing := unit, issueNext := next, issued := tabled }) rfl table (formed.counted fact started)
   occurrencesCounted := by
@@ -83,9 +77,23 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
   triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed, rounds := formed.rounds
   covered := ?covered }
+  case queue => exact {
+    arm := fun host element scope queued => by
+      obtain ⟨host', scope', begun⟩ := formed.queue.arm host element scope queued
+      exact ⟨issuedGrows _ host', grows.issued scope', begun⟩
+    armScope := fun scope queued => grows.issued (formed.queue.armScope scope queued)
+    armGateway := fun occurrence gateway scope queued => by
+      obtain ⟨occurrence', scope', begun⟩ := formed.queue.armGateway occurrence gateway scope queued
+      exact ⟨issuedGrows _ occurrence', grows.issued scope', begun⟩
+    ends := formed.queue.ends
+    completes := fun id leave writes rule queued => issuedGrows _ (formed.queue.completes id leave writes rule queued)
+    compensates := fun scope activity trigger leave resume queued =>
+      (formed.queue.compensates scope activity trigger leave resume queued).keep grows counts issuedGrows
+    cancels := fun raised origin queued => (formed.queue.cancels raised origin queued).keep grows counts
+      fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩ }
   case covered =>
     exact formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl) table
-      grows issuedGrows (fun _ queued => queued)
+      grows issuedGrows (fun _ queued => queued) counts
 
 
 /-- Taking the running unit's next issue keeps a state well-formed under its fresh issuer (DC12): the table only

@@ -186,6 +186,49 @@ theorem standing_listed (issued : IssuedBelow u) {x : ScopeOccurrenceId} (standi
   obtain ⟨entry, member, rfl⟩ := List.mem_map.mp standing
   exact issued_listed (issued.scopes entry member) fresh
 
+/-- Under an empty issue table the compensation holds no fresh issue: every key it holds was issued or tabled
+(`RecordsTabled`, `RunsStanding`, `ResumesIssued`, `RunTriggersCounted`, `SlotsSettled`), and an empty table tables
+none, so any marks satisfy `TouchedCommitted`. -/
+theorem committed_of_empty (empty : u.issued.isEmpty = true) (keyed : ActivationsKeyed u) (issued : IssuedBelow u)
+    (settled : SlotsSettled u) (records : RecordsTabled u u.slots.compensation) (standing : RunsStanding u)
+    (resumes : ResumesIssued u) (triggers : RunTriggersCounted u) :
+    (∀ run ∈ u.slots.compensation.runs, RunCommitted run) ∧ ∀ record ∈ u.slots.compensation.retained, RecordCommitted record := by
+  have table : u.issued = ∅ := Std.ExtTreeMap.isEmpty_iff.mp empty
+  have scope : ∀ {x}, ScopeIssued u x → x.fresh = false := fun {x} xi => by
+    cases fresh : x.fresh
+    · rfl
+    · have listed := issued_listed xi fresh
+      rw [touchedScopes_empty empty] at listed
+      cases listed
+  have ordinal : ∀ {x : OccurrenceId}, OccurrenceIssued u x → x.ordinal.isFresh = false := fun {x} xi => by
+    cases same : x.ordinal with
+    | committed n => exact isFresh_committed n
+    | fresh unit index => have held := xi.2.2.2 unit index same; simp [table] at held
+  have key : ∀ {k}, KeyTabled u k → KeyCommitted k := fun {k} tabled => by
+    refine ⟨?_, NameTabled.resolved_of_empty table tabled.2⟩
+    cases same : k.activation with
+    | committed n => exact isFresh_committed n
+    | fresh unit index => obtain ⟨_, held⟩ := tabled.1 unit index same; simp [table] at held
+  have record : ∀ {r}, RecordTabled u r → RecordCommitted r := fun tabled =>
+    ⟨scope tabled.1, key tabled.2.1, fun child inside => key (tabled.2.2 child inside)⟩
+  refine ⟨fun run member => ⟨?_, ?_, fun r inside => record (records.pending run member r inside),
+    fun held inside => ⟨scope ((settled.runsPlaced run member).2 held.1 (List.mem_map_of_mem inside)).1,
+      record (records.running run member held inside)⟩,
+    fun id leave => ordinal (records.leaves run member id leave),
+    fun id leave resume => ordinal (settled.resumed run member id leave resume).1,
+    fun element at_ leave resume => scope (resumes run member { element, scope := at_, leave } (by rw [resume]; rfl))⟩,
+    fun r inside => record (records.retained r inside)⟩
+  · obtain ⟨entry, present, named⟩ := List.mem_map.mp (standing run member)
+    exact scope (named ▸ issued.scopes entry present)
+  · have counted := triggers run member
+    unfold Counted at counted
+    cases same : (triggerKey run.trigger).activation with
+    | committed n =>
+      rw [same] at counted
+      obtain ⟨count, inside, name, -⟩ := counted
+      exact ⟨by rw [same]; exact isFresh_committed n, name ▸ keyed.resolved count inside⟩
+    | fresh unit index => rw [same] at counted; simp [table] at counted
+
 /-- The parent of a standing scope occurrence stands. -/
 theorem parent_standing (rooted : Rooted u) {entry : ScopeOccurrence} (member : entry ∈ u.scopes)
     {parent : ScopeOccurrenceId} (link : entry.parent = some parent) : parent ∈ standingKeys u := by
@@ -689,20 +732,62 @@ theorem covers_of (counted : CountersFrom start u) (issued : IssuedBelow u) (own
     covers_parked counted owned rooted settled, covers_held counted rooted covered,
     covers_bodies counted issued rooted settled covered, covers_records settled⟩
 
+/-- A run's thrower is live, where the trigger index counts the runs. -/
+theorem instanceLive_of_run {state : State} (counted : TriggersCounted state.slots.compensation) {run : CompensationRun}
+    (member : run ∈ state.slots.compensation.runs) : instanceLive state run.trigger.processInstanceId = true := by
+  have present : run.key ∈ state.slots.compensation.runMap.keys :=
+    Std.ExtTreeMap.mem_keys.mpr (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [mem_runList.mp member]; rfl))
+  have positive : 0 < (state.slots.compensation.runMap.keys.map (·.trigger.processInstanceId)).count
+      run.trigger.processInstanceId :=
+    List.count_pos_iff.mpr (List.mem_map.mpr ⟨run.key, present, by rw [key_trigger]⟩)
+  simp only [instanceLive, Bool.or_eq_true, bne_iff_ne, ne_eq, counted run.trigger.processInstanceId]
+  exact .inr (by omega)
+
+/-- The ordered state keeps every counter of a process instance the settled state still names (`pruneLeft_live`). -/
+theorem ordered_counts_live {log : RunLog} {state : State} {count : ActivationCount} (member : count ∈ state.counts)
+    (live : instanceLive state count.processInstance = true) : count ∈ (ordered log state).counts :=
+  mem_counts.mpr (by show (pruneLeft state)[_]? = _; rw [pruneLeft_live live]; exact mem_counts.mp member)
+
+/-- The commit's ordering keeps every run's trigger counted: it keeps the counters of every process instance a run
+throws in (`Step.instanceLive`, `pruneLeft_live`) and the issue table. -/
+theorem ordered_runTriggers {log : RunLog} {state : State} (triggers : TriggersCounted state.slots.compensation)
+    (counted : RunTriggersCounted state) : RunTriggersCounted (ordered log state) := by
+  intro run member
+  have before := counted run member
+  cases activation : (triggerKey run.trigger).activation with
+  | committed n =>
+    simp only [Counted, activation] at before ⊢
+    obtain ⟨count, kept, rest⟩ := before
+    refine ⟨count, ordered_counts_live kept ?_, rest⟩
+    rw [rest.1]
+    exact instanceLive_of_run triggers member
+  | fresh unit index => simp only [Counted, activation] at before ⊢; exact before
+
 /-! ## The ordered state -/
 
 /-- The commit's ordering keeps every clause: it keeps every family the clauses read and the issue table, queues
 nothing, and keeps the marks unless the closure issued nothing, when no record holds a fresh issue. -/
 theorem ordered_covered {state : State} (issued : IssuedBelow state) (settled : SlotsSettled state)
-    (covered : RenameCovered state)
+    (covered : RenameCovered state) (triggers : TriggersCounted state.slots.compensation) (keyed : ActivationsKeyed state)
     (quiet : allSignals (ordered log state) = [] ∧ allQueuedTokens (ordered log state) = []) :
     RenameCovered (ordered log state) := by
   have grows : ScopeGrows state (ordered log state) := .of_same rfl rfl (.of_eq rfl)
   have issuedGrows : OccurrenceGrows state (ordered log state) := .of_same rfl rfl rfl (.of_eq rfl)
+  have committed : TouchedCommitted (ordered log state).slots.compensation := by
+    cases empty : state.issued.isEmpty
+    · refine ⟨fun run member unmarked => covered.committed.1 run member ?_, fun flag => covered.committed.2 ?_⟩
+      · simpa [empty] using unmarked
+      · simpa [empty] using flag
+    · have all := committed_of_empty empty keyed issued settled covered.records covered.runsStanding
+        covered.resumesIssued covered.runTriggers
+      exact ⟨fun run member _ => all.1 run member, fun _ => all.2⟩
   refine ⟨covered.scopes, covered.occurrences, fun o member => (covered.continuations o member).grow grows issuedGrows,
     covered.activations, covered.itemPositions, covered.items,
     fun k v found => let ⟨same, standing, held⟩ := covered.held k v found; ⟨same, standing, issuedGrows _ held⟩,
-    covered.bodies, fun k v found committed unmarked => ?_, fun _ queued => absurd queued (quiet_queued quiet)⟩
+    covered.bodies, fun k v found committed unmarked => ?_, fun _ queued => absurd queued (quiet_queued quiet),
+    covered.runsStanding, covered.resumesIssued.grow grows fun _ member => member,
+    ordered_runTriggers triggers covered.runTriggers,
+    covered.records.keep (.of_eq rfl) grows issuedGrows (fun _ member => member) (fun _ member => member), committed⟩
   change (if state.issued.isEmpty then ∅ else state.slots.touchedBodies).contains k = false at unmarked
   cases empty : state.issued.isEmpty
   · rw [empty] at unmarked
@@ -741,7 +826,7 @@ theorem ordered_covers {program : Program} {start state : State} (formed : WellF
       issuedGrows grows
       (fun _ member _ => .inl member) (fun _ queued => absurd queued (quiet_queued quiet)) noSignal (fun _ member => .inl member)
   exact covers_of facts.counted facts.issued facts.owned facts.rooted distinct settled
-    (ordered_covered formed.issued formed.settled formed.covered quiet)
+    (ordered_covered formed.issued formed.settled formed.covered formed.triggers formed.activations quiet)
 
 /-- **A commit is the specified one** (`compactSpec`) for a well-formed settled closure. -/
 theorem orderJournal_spec {program : Program} {start state : State} {after : State} (formed : WellFormed program state)
@@ -787,7 +872,9 @@ and otherwise a state whose issue table is empty, so every key it issued holds c
 position and activation the commit renamed from a tabled issue is committed (`renamed_issue`). -/
 theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .ok t) (counted : CountersFrom start u)
     (issued : IssuedBelow u) (rooted : Rooted u) (covered : RenameCovered u) (issuedAfter : IssuedBelow t)
-    (owned : Owned t) (settled : SlotsSettled t) (quiet : allSignals t = [] ∧ allQueuedTokens t = []) :
+    (owned : Owned t) (settled : SlotsSettled t) (quiet : allSignals t = [] ∧ allQueuedTokens t = [])
+    (triggered : RunTriggersCounted t) (keyed : ActivationsKeyed t)
+    (moved : CompensationMoved (commitRenaming schedule start log u) u.slots.compensation) :
     RenameCovered t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, -⟩
   · exact covered
@@ -851,6 +938,54 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     have xi : ScopeIssued u old.scope := named ▸ issued.scopes entry member
     rw [scope, key, renameId_eq]
     exact ⟨compact_scopes ran |>.mpr (List.mem_map_of_mem standing), (compact_parented ran counted rooted xi link).2⟩
+  have standing : RunsStanding t := fun run' member => by
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+    rw [scopeIds, ← standingKeys, compact_scopes ran]
+    exact List.mem_map_of_mem (covered.runsStanding run runIn)
+  have resumes : ResumesIssued t := fun run' member waiting held => by
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
+    cases resumed : run.resume with
+    | none => simp [resumed] at held
+    | some resume =>
+      simp only [resumed, Option.map_some, Option.bind_some, suspended_renamed] at held
+      obtain ⟨was, wasHeld, rfl⟩ := Option.map_eq_some_iff.mp held
+      exact compact_scopeIssued ran counted rooted
+        (covered.resumesIssued run runIn was (by rw [resumed, Option.bind_some]; exact wasHeld))
+  have numbered : ∀ activation slot, u.issued[activation]? = some (.activation slot) →
+      (commitRenaming schedule start log u activation).isFresh = false :=
+    fun activation _ held => renamed activation fun _ _ same => ⟨_, same ▸ held⟩
+  have renamedKey : ∀ {k : OccurrenceKey}, KeyTabled u k → KeyTabled t (renameKey (commitRenaming schedule start log u) k) :=
+    fun {k} tabled => by
+      refine ⟨fun unit index fresh => ?_, by
+        rw [renameKey_eq]; exact NameTabled.rename (fun n => commitRenaming_committed start log u n) numbered tabled.2⟩
+      have committed := renamed k.activation fun unit index same => let ⟨_, held⟩ := tabled.1 unit index same; ⟨_, held⟩
+      simp only [renameKey_eq] at fresh
+      rw [fresh, isFresh_fresh] at committed
+      cases committed
+  have renamedRecord : ∀ {record : Compensable}, RecordTabled u record →
+      RecordTabled t (renameCompensable (commitRenaming schedule start log u) record) := fun tabled => by
+    rw [renameCompensable_eq]
+    refine ⟨compact_scopeIssued ran counted rooted tabled.1, renamedKey tabled.2.1, fun child inside => ?_⟩
+    obtain ⟨old, was, rfl⟩ := List.mem_map.mp inside
+    exact renamedKey (tabled.2.2 old was)
+  have records : RecordsTabled t t.slots.compensation := ⟨fun record member => by
+      rw [compact_retained ran moved] at member
+      obtain ⟨old, was, rfl⟩ := List.mem_map.mp member
+      exact renamedRecord (covered.records.retained old was),
+    fun run member record inside => by
+      obtain ⟨old, was, rfl⟩ := compact_runs_of ran moved member
+      obtain ⟨kept, held, rfl⟩ := List.mem_map.mp inside
+      exact renamedRecord (covered.records.pending old was kept held),
+    fun run member held inside => by
+      obtain ⟨old, was, rfl⟩ := compact_runs_of ran moved member
+      obtain ⟨⟨context, kept⟩, runs, rfl⟩ := List.mem_map.mp inside
+      exact renamedRecord (covered.records.running old was (context, kept) runs),
+    fun run member id leave => by
+      obtain ⟨old, was, rfl⟩ := compact_runs_of ran moved member
+      obtain ⟨left, held, rfl⟩ := Option.map_eq_some_iff.mp leave
+      exact compact_occurrenceIssued ran counted (rooted_parents rooted) (covered.records.leaves old was left held)⟩
+  have all := committed_of_empty (Std.ExtTreeMap.isEmpty_iff.mpr empty) keyed issuedAfter settled records standing resumes
+    triggered
   refine ⟨fun entry inside _ => ⟨committedOf _ fun unit index fresh => none _ _ (issuedAfter.positions entry inside unit index fresh),
       fun owner held => ?_, fun name called => NameTabled.resolved_of_empty empty (issuedAfter.names entry inside name called)⟩,
     fun found inside _ => ⟨committedOf _ fun unit index fresh =>
@@ -859,7 +994,8 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     continued, fun found inside unit index fresh => ?_, fun item inside unit index fresh => ?_,
     fun item inside _ => ⟨itemPosition item inside, fun host attached => ?_⟩, fun k v found => ?_, bodies,
     fun k v found _ _ => ⟨scopeFresh _ ?_, fun x kept => scopeFresh x (active_issued settled found kept)⟩,
-    fun _ queued => absurd queued (quiet_queued quiet)⟩
+    fun _ queued => absurd queued (quiet_queued quiet), standing, resumes, triggered, records,
+    ⟨fun run member _ => all.1 run member, fun _ => all.2⟩⟩
   · obtain ⟨occurrence, present, same, -⟩ := owned.scopeOwners entry inside owner held
     exact ordinal _ (same ▸ issuedAfter.occurrences occurrence present)
   · have committed := activation found inside

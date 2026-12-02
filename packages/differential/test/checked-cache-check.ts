@@ -69,6 +69,7 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "slots.compensation.resumes": by(kernel.compareScopeOccurrenceId),
   "slots.compensation.resumes[]": by(types.compareStrings),
   "slots.compensation.triggers": by(kernel.compareInstanceName),
+  "slots.compensation.touchedRuns": by(slots.compareRunKey),
 };
 
 function keyOrderAt(path: string): Order {

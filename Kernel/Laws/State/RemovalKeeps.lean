@@ -99,8 +99,13 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       parkedOutside := fun waiting member =>
         cleared.parkedOutside waiting ((leaveScope_slots s scope).1 ▸ member),
       marks := fun k mark => by rw [leaveScope_slots_eq]; exact cleared.marks k mark,
+      compensationMarks := by
+        rw [leaveScope_slots_eq]
+        exact ⟨fun record member => cleared.compensationMarks.retained record (List.mem_filter.mp member).1,
+          cleared.compensationMarks.runs, cleared.compensationMarks.flag⟩,
       heldOutside := fun k v found => cleared.heldOutside k v (by rw [leaveScope_slots_eq] at found; exact found),
-      recordsOutside := fun k v found => cleared.recordsOutside k v (by rw [leaveScope_slots_eq] at found; exact found) }
+      recordsOutside := fun k v found => cleared.recordsOutside k v (by rw [leaveScope_slots_eq] at found; exact found),
+      runsOutside := fun run member => cleared.runsOutside run ((leaveScope_slots s scope).2.2 ▸ member) }
   rotate_right
   · obtain ⟨parked, bodies, runs⟩ := leaveScope_slots s scope
     exact ⟨fun _ member => cleared.slots.parked _ (parked ▸ member),

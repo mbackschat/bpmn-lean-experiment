@@ -52,6 +52,8 @@ structure ScopeAppended (before after : State) (entry : ScopeOccurrence) (locals
   /-- The closure's Multi-Instance marks stay. -/
   marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true := by
     exact fun _ => id
+  /-- The closure's compensation marks stay. -/
+  compensationMarks : MarksKept before.slots.compensation after.slots.compensation := by exact .same _
   attachedIndex : after.attached = before.attached := by rfl
   elementsIndex : after.elements = before.elements := by rfl
 
@@ -233,7 +235,17 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
       exact formed.queue.ends status failure member,
     fun id leave writes rule member => by
       rw [hSignals] at member
-      exact occurrenceGrows _ (formed.queue.completes id leave writes rule member)⟩
+      exact occurrenceGrows _ (formed.queue.completes id leave writes rule member),
+    fun scope activity trigger leave resume member => by
+      rw [hSignals] at member
+      exact (formed.queue.compensates scope activity trigger leave resume member).keep enters.scopeGrows countedEq
+        occurrenceGrows,
+    fun raised origin member => by
+      rw [hSignals] at member
+      refine (formed.queue.cancels raised origin member).keep enters.scopeGrows countedEq fun x issued stands => ?_
+      rcases (idsMem x).mp stands with old | rfl
+      · exact ⟨old, instances x old⟩
+      · exact absurd issued enters.unissued⟩
   have ownedBelow : OwnedBelow after := fun found member occurrence present link => by
     rw [hOcc] at present
     rcases members found member with old | rfl
@@ -311,12 +323,15 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, resumes, reach, called,
     triggers, formed.parkedTargets.sub enters.slots.parked, enters.slots.indexed formed.parkedIndexed,
     formed.rounds.frame enters.offerRounds enters.transitions,
-    formed.covered.extend (fun found inside => (members found inside).imp id fun same => by
+    formed.covered.extend (runs := fun run member => let was := enters.slots.runs run member
+        ⟨was, idsGrow _ (formed.covered.runsStanding run was)⟩)
+      (fun found inside => (members found inside).imp id fun same => by
         rw [same]; exact ⟨enters.freshId, fun standing => enters.unissued (below _ standing)⟩)
       (fun _ member => hOcc ▸ member) (fun _ member => enters.items ▸ member) enters.table enters.scopeGrows occurrenceGrows
       (fun k v found => let was := enters.slots.held k v found; ⟨was, idsGrow _ (formed.covered.held k v was).2.1⟩)
       (fun k v found => let was := enters.slots.records found; ⟨was, idsGrow _ (formed.covered.bodies k v was).1⟩)
-      enters.marks fun request queued => formed.covered.begins request ((queuedEq request).mp queued)⟩
+      enters.marks (fun request queued => formed.covered.begins request ((queuedEq request).mp queued)) countedEq
+      enters.compensationMarks⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -697,7 +712,9 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (by rfl) (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
-  queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes⟩
+  queue := ⟨formed.queue.arm, formed.queue.armScope, formed.queue.armGateway, formed.queue.ends, formed.queue.completes,
+    formed.queue.compensates,
+    fun raised origin queued => (formed.queue.cancels raised origin queued).keep (.of_same rfl rfl (.refl _)) (fun _ => id) fun _ _ stands => ⟨stands, by apply instanceOf_congr <;> rfl⟩⟩
   counted := formed.counted
   occurrencesCounted := by unfold OccurrencesCounted; rw [keys]; exact formed.occurrencesCounted
   ownedBelow := formed.ownedBelow
@@ -727,14 +744,16 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   rounds := formed.rounds
   covered := ?covered }
   case covered =>
-    exact formed.covered.shrink (fun _ member => member) (fun _ member => member) (fun _ member => items_same member rfl)
+    exact formed.covered.shrink (runs := fun run member => ⟨member, formed.covered.runsStanding run member⟩)
+      (counts := fun _ => id)
+      (fun _ member => member) (fun _ member => member) (fun _ member => items_same member rfl)
       (.refl _) (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _))
       (fun k v found => ⟨found, (formed.covered.held k v found).2.1⟩) (fun k v found => ⟨found, (formed.covered.bodies k v found).1⟩)
-      (fun _ mark => mark) fun request named => (queued request named).elim (formed.covered.begins request) fun new =>
+      (fun _ mark => mark) (fun request named => (queued request named).elim (formed.covered.begins request) fun new =>
         ⟨continued request new, fun reserved => by
           have unnamed := (bare request new).1
           simp only [names, List.append_eq_nil_iff, Option.toList_eq_nil_iff] at unnamed
-          simp [unnamed.1] at reserved⟩
+          simp [unnamed.1] at reserved⟩) (.same _)
   case claimed =>
     exact ⟨(fun item member attached reserved other inside same => formed.claimed.attached item
         (items_same member rfl) attached reserved other (items_same inside rfl) same),

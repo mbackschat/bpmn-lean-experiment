@@ -98,6 +98,10 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
               occurrenceList_empty, false_implies, implies_true, and_true], by simp only [allSignals, initial_eq,
                   Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies, implies_true],
     by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
+        false_implies, implies_true],
+    by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
+        false_implies, implies_true],
+    by simp only [allSignals, initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil,
         false_implies, implies_true]⟩
   counted := by simp only [StartsCounted, starts, initial_eq, Keyed.toList_empty, List.map_nil, List.flatMap_nil,
       List.append_nil, List.not_mem_nil, false_implies, implies_true]
@@ -157,7 +161,12 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
       Option.isSome_none, Bool.false_eq_true, parkedList_empty, List.not_mem_nil, false_and, exists_false]
   rounds := .empty (by simp only [initial_eq]) (by simp only [initial_eq])
   covered := by
-    refine ⟨fun entry member _ => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun request queued => ?_⟩ <;>
+    refine ⟨fun entry member _ => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun request queued => ?_,
+      fun run member => by simp [initial_eq] at member, fun run member => by simp [initial_eq] at member,
+      fun run member => by simp [initial_eq] at member,
+      ⟨fun _ member => by simp [initial_eq] at member, fun _ member => by simp [initial_eq] at member,
+        fun _ member => by simp [initial_eq] at member, fun _ member => by simp [initial_eq] at member⟩,
+      ⟨fun _ member => by simp [initial_eq] at member, fun _ _ member => by simp [initial_eq] at member⟩⟩ <;>
       simp only [initial_eq, scopes_eq, mem_scopeList_single, occurrences_eq, occurrenceList_empty, itemList_empty,
         List.not_mem_nil, false_implies, implies_true, Std.ExtTreeMap.getElem?_empty, reduceCtorEq] at *
     · subst member; simp

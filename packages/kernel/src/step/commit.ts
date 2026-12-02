@@ -20,7 +20,7 @@ import {
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, orderedFind,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
-  occurrenceIdScope, runList, runReach,
+  occurrenceIdScope,
 } from "../state.js";
 import { offerCounted } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
@@ -489,16 +489,16 @@ function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): Sc
 
 /**
  * Lean's `commitSeed`: the scope occurrences a commit leaves the next closure's offer queue, before its renaming, none
- * while nothing is parked: those of the arrivals the renaming may move and of the runs' resumes' reach entries, or every
- * parked arrival's when the closure journalled the instance's completion. A held occurrence's reach entry stands in its
- * own scope occurrence, which the renaming moves onto no other, so it needs no seed.
+ * while nothing is parked: those of the arrivals the renaming may move, or every parked arrival's when the closure
+ * journalled the instance's completion. A held occurrence's reach entry stands in its own scope occurrence and a
+ * compensation run's resume in an issued one, which the renaming moves onto no standing one but itself, so neither
+ * needs a seed.
  */
 function commitSeed(state: State): ReportList {
   if (state.slots.parked === null) return null;
   const finished = orderedGet(state.transitions, unitRoot({ tag: UnitRootTag.Idle, scope: root }), compareUnitKey) !== undefined;
   const scopes = finished ? parkedList(state.slots.parked).map((waiting) => waiting.scope)
-    : [...touchedArrivals(state.slots.parked, state.issued).map(occurrenceIdScope),
-      ...runList(state.slots.compensation.runs).flatMap((run) => runReach(run).map((entry) => entry[0]))];
+    : touchedArrivals(state.slots.parked, state.issued).map(occurrenceIdScope);
   return scopes.reduceRight<ReportList>((rest, scope) => ({ scope, rest }), null);
 }
 
@@ -520,6 +520,12 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
     reachIn: reachUnmark(state.reachIn, dropped.flatMap(tokenReach)),
     idled: null, idleSeed: idleSeedOf(busyCount, idleCandidates(state, dropped.map((token) => token.scope))), tokensIn: null,
     activations: pruneLeft(state), leftInstances: null, reporting: null, offerSeed: commitSeed(state),
-    slots: { ...state.slots, parkedBy: null, touchedBodies: state.issued === null ? null : state.slots.touchedBodies },
+    slots: {
+      ...state.slots, parkedBy: null, touchedBodies: state.issued === null ? null : state.slots.touchedBodies,
+      compensation: {
+        ...state.slots.compensation, touchedRuns: state.issued === null ? null : state.slots.compensation.touchedRuns,
+        touchedRetained: state.issued !== null && state.slots.compensation.touchedRetained,
+      },
+    },
   });
 }

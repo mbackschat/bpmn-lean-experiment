@@ -524,7 +524,13 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
       fun item member unit index isFresh => table _ _ (formed.covered.itemPositions item (itemsOld item member) unit index isFresh),
       fun item member => formed.covered.items item (itemsOld item member), fun k v found => ?_,
       fun k v found => ?_, fun k v found => ?_, fun request queued => (formed.covered.begins request (queuedOld request queued)).grow
-        grows issued⟩
+        grows issued,
+      formed.covered.runsStanding.keep (fun _ member => begins.slots ▸ member)
+        (fun _ member => by show _ ∈ standingKeys after; rw [standing]; exact member),
+      formed.covered.resumesIssued.grow grows (fun _ member => begins.slots ▸ member),
+      fun run member => counters _ (formed.covered.runTriggers run (begins.slots ▸ member)),
+      formed.covered.records.keep table grows issued (fun _ member => begins.slots ▸ member)
+        (fun _ member => begins.slots ▸ member), by rw [begins.slots]; exact formed.covered.committed⟩
     · rcases members o member with rfl | ⟨old, _⟩
       · obtain ⟨reserved, inside, same, ⟨position, activation, named⟩⟩ := begins.committed committed
         obtain ⟨positioned, activated, -⟩ := formed.covered.occurrences reserved inside (same ▸ committed)
@@ -664,7 +670,10 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case queue =>
     have queue := formed.queue
     refine ⟨fun host element scope queued => ?_, fun scope queued => ?_, fun occurrence gateway scope queued => ?_,
-      fun status failure queued => queue.ends status failure (begins.signals ▸ queued), fun id leave writes rule queued => ?_⟩
+      fun status failure queued => queue.ends status failure (begins.signals ▸ queued), fun id leave writes rule queued => ?_, fun scope activity trigger leave resume queued =>
+        (queue.compensates scope activity trigger leave resume (begins.signals ▸ queued)).keep grows counters issued,
+      fun raised origin queued => (queue.cancels raised origin (begins.signals ▸ queued)).keep grows counters
+        fun x _ stands => ⟨by simpa only [scopeIds, begins.scopes] using stands, begins.instances x⟩⟩
     · obtain ⟨hostBelow, scopeBelow, facts⟩ := queue.arm host element scope (begins.signals ▸ queued)
       refine ⟨issued _ hostBelow, grows.issued scopeBelow, fun found member named => ?_⟩
       rcases members found member with rfl | ⟨old, _⟩

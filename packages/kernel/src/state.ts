@@ -32,7 +32,7 @@ export {
 } from "./state/input.js";
 import {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropScopes, compensationsGet, compensationsHeld,
-  compensationsHolder, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
+  compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
@@ -51,7 +51,7 @@ export {
 };
 export {
   type Compensable, type CompensableChild, type CompensationRun, type Compensations, compensationsDropScopes, compensationsGet, compensationsHeld,
-  compensationsHolder, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
+  compareRunKey, compensationsHolder, compensationsMoveRuns, compensationsPutRun, compensationsRemoveRun, compensationsRestoredIn, compensationsUnholdContext, type FeatureSlots,
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
@@ -416,7 +416,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       parked: null, parkedIndex: null, parkedBy: null, touchedBodies: null,
       held: null,
       multiInstances: null,
-      compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null },
+      compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null, touchedRuns: null, touchedRetained: false },
       instances: [{ root, businessKey, definition: null }],
     },
     failure: null,

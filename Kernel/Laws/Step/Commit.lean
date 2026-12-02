@@ -50,7 +50,10 @@ abbrev ordered (log : RunLog) (state : State) : State :=
                reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
                reporting := [], offerSeed := commitSeed state
                slots := { state.slots with parkedBy := ∅
-                                           touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies } }
+                                           touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies
+                                           compensation := { state.slots.compensation with
+                                             touchedRuns := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRuns
+                                             touchedRetained := !state.issued.isEmpty && state.slots.compensation.touchedRetained } } }
 
 /-! ## The prune of the counters the closure left -/
 

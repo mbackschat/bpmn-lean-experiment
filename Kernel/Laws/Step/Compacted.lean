@@ -282,6 +282,8 @@ theorem quiet_queueSound {u : State} (quiet : allSignals u = []) : QueueSound u 
   armGateway _ _ _ queued := by rw [quiet] at queued; cases queued
   ends _ _ queued := by rw [quiet] at queued; cases queued
   completes _ _ _ _ queued := by rw [quiet] at queued; cases queued
+  compensates _ _ _ _ _ queued := by rw [quiet] at queued; cases queued
+  cancels _ _ queued := by rw [quiet] at queued; cases queued
 
 /-- **`RaisesSound` across the commit** (`raises`). -/
 theorem quiet_raisesSound {program : Program} {u : State} (quiet : allSignals u = []) : RaisesSound program u :=
@@ -404,27 +406,36 @@ theorem compact_bodies (ran : compactSpec schedule start log s = .ok t) {run : M
   exact renameSlots_bodies_of member
 
 /-- The compensation records a commit leaves retained: the settled state's, renamed. -/
-theorem compact_retained (ran : compactSpec schedule start log s = .ok t) :
+theorem compact_retained (ran : compactSpec schedule start log s = .ok t)
+    (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation) :
     t.slots.compensation.retained = s.slots.compensation.retained.map (renameCompensable (commitRenaming schedule start log s)) := by
-  rw [compact_slots ran, renameSlots_eq]
+  rcases compact_compensation ran with ⟨same, rfl⟩ | moves
+  · rw [renameCompensable_id same, List.map_id]
+  · rw [moves, renameSlots_retained moved]
 
 /-- Every compensation run a commit leaves is one of the settled state's, renamed. -/
-theorem compact_runs_of (ran : compactSpec schedule start log s = .ok t) {run : CompensationRun}
+theorem compact_runs_of (ran : compactSpec schedule start log s = .ok t)
+    (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation) {run : CompensationRun}
     (member : run ∈ t.slots.compensation.runs) :
     ∃ old ∈ s.slots.compensation.runs, renamedRun (commitRenaming schedule start log s) old = run := by
-  rw [compact_slots ran] at member
-  exact renameSlots_runs_of member
+  rcases compact_compensation ran with ⟨same, rfl⟩ | moves
+  · exact ⟨run, member, renamedRun_id same run⟩
+  · rw [moves] at member
+    exact renameSlots_runs_of moved.covers member
 
 /-- The compensation runs a commit leaves are the settled state's renamed, up to order, when the renaming keeps their
 keys apart. -/
 theorem compact_runs_perm (ran : compactSpec schedule start log s = .ok t)
+    (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation)
     (apart : ∀ a ∈ s.slots.compensation.runs, ∀ b ∈ s.slots.compensation.runs,
       renameScope (commitRenaming schedule start log s) a.scope = renameScope (commitRenaming schedule start log s) b.scope →
         renameName (commitRenaming schedule start log s) a.trigger = renameName (commitRenaming schedule start log s) b.trigger →
         a.scope = b.scope ∧ a.trigger = b.trigger) :
     t.slots.compensation.runs.Perm (s.slots.compensation.runs.map (renamedRun (commitRenaming schedule start log s))) := by
-  rw [compact_slots ran]
-  exact renameSlots_runs_perm apart
+  rcases compact_compensation ran with ⟨same, rfl⟩ | moves
+  · rw [funext (renamedRun_id same), List.map_id']
+  · rw [moves]
+    exact renameSlots_runs_perm moved.covers apart
 
 /-- A scope occurrence key issued before the commit is issued after it, renamed. -/
 theorem compact_scopeIssued (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
@@ -728,7 +739,8 @@ instances and handler contexts are renamed with their parents, and nothing is qu
 theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
     (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
     (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
-    (quiet : allSignals t = [] ∧ allQueuedTokens t = []) (settled : SlotsSettled s) : SlotsSettled t := by
+    (quiet : allSignals t = [] ∧ allQueuedTokens t = []) (settled : SlotsSettled s)
+    (moved : CompensationMoved (commitRenaming schedule start log s) s.slots.compensation) : SlotsSettled t := by
   have renamedSettled : ∀ {x : OccurrenceId}, Settled s x → Settled t (renameId (commitRenaming schedule start log s) x) := fun ⟨xi, begun, _⟩ =>
     ⟨compact_occurrenceIssued ran counted (rooted_parents rooted) xi,
       renamed_begun ran counted issued owned rooted keys xi begun, fun _ queued => absurd queued (quiet_queued quiet)⟩
@@ -745,7 +757,7 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
       obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
       exact renamedSettled (settled.bodies old inside)
     resumed := fun run member occurrence leave resume => by
-      obtain ⟨old, inside, rfl⟩ := compact_runs_of ran member
+      obtain ⟨old, inside, rfl⟩ := compact_runs_of ran moved member
       obtain ⟨original, was, same⟩ := Option.map_eq_some_iff.mp resume
       cases original with
       | complete a l =>
@@ -776,7 +788,7 @@ theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (c
     raised := fun _ _ _ queued => by rw [quiet.1] at queued; cases queued }
   case runsPlaced =>
     intro run member
-    obtain ⟨old, inside, rfl⟩ := compact_runs_of ran member
+    obtain ⟨old, inside, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨groups, running⟩ := settled.runsPlaced old inside
     refine ⟨fun context resume => ?_, fun context active => ?_⟩
     · obtain ⟨original, was, same⟩ := Option.map_eq_some_iff.mp resume

@@ -248,7 +248,8 @@ theorem resumable_signal {state : State} (formed : WellFormed program state) {sc
         queued.shrink (before := state) (after := { state with queuedSignals := state.queuedSignals.erase unit })
           allSignals_unqueue (fun _ member => member),
     fun context same => formed.settled.grouped scope activity trigger leave context
-      (same ▸ mem_allSignals_of found)⟩
+      (same ▸ mem_allSignals_of found),
+    (formed.queue.compensates scope activity trigger leave _ (mem_allSignals_of found)).1⟩
 
 /-- A queued raise finds what its origin names and a settled host once it leaves the queue. -/
 theorem raisable_signal {state : State} (formed : WellFormed program state) {raised : Raised} {origin : Origin}

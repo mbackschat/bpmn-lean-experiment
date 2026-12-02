@@ -202,9 +202,11 @@ structure PropagationOps (program : Program) (inv : State → Prop) : Prop where
   /-- A rolled-back Transaction's disarmed boundaries, keeping the scope occurrences. -/
   disarm : ∀ state host, inv state → inv (state.disarm host) ∧ (state.disarm host).scopes = state.scopes
   /-- A caught Cancel's rollback: the scope occurrence, which stands, cleared, then its compensation queued, which takes
-  the boundary, anchored where it occurs before the clearing and leaving by flows it lists, once it ends, and the
-  trigger of the Cancel raise it was taken off. -/
+  the boundary, anchored where it occurs before the clearing and leaving by flows it lists, once it ends, in `parent`, the
+  parent of a scope occurrence that stands and whose occurrence it leaves, and the trigger of the Cancel raise it was
+  taken off. -/
   rollBack : ∀ le state scope trigger leave element parent flows, inv state → (∃ entry ∈ state.scopes, entry.id = scope) →
+    (∃ host ∈ state.scopes, host.parent = some parent ∧ host.occurrence = leave) →
     Laws.IL.BoundaryOf program element → RollsBack inv trigger state →
     Laws.Flow.Anchored inv program state element parent →
     (∀ selected, flows = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program element flow) →

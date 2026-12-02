@@ -249,7 +249,9 @@ part of `allTokens`, whose order the index never reads. -/
 theorem unqueueAll_busy {s t : State} (counted : BusyCounted s) (queue : t.queuedTokens = ∅)
     (batch : t.batchTokens = s.batchTokens) (items : t.openItems = s.openItems) (occurrences : t.occurrenceMap = s.occurrenceMap)
     (scopes : t.scopeMap = s.scopeMap)
-    (slots : t.slots = { s.slots with parkedBy := t.slots.parkedBy, touchedBodies := t.slots.touchedBodies })
+    (slots : t.slots = { s.slots with parkedBy := t.slots.parkedBy, touchedBodies := t.slots.touchedBodies
+                                      compensation := { s.slots.compensation with touchedRuns := t.slots.compensation.touchedRuns
+                                                                                  touchedRetained := t.slots.compensation.touchedRetained } })
     (index : t.busyCount = busyUnmark s.busyCount ((s.allTokens.take s.queuedTokens.size).map (·.busyScope))) :
     BusyCounted t := by
   have queued : s.allTokens.take s.queuedTokens.size = s.queuedTokens.toList.map (·.2) := by

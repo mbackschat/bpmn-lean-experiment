@@ -402,6 +402,11 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
             Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
           exact found.1⟩,
       marks := fun k mark => by simpa [State.clearInside, State.recordCancelled, featureSlotsClear_eq] using mark,
+      compensationMarks := ⟨fun record member => by
+          simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq] at member
+          exact (List.mem_filter.mp member).1, fun _ mark => by
+            simpa only [State.clearInside, State.recordCancelled, featureSlotsClear_eq] using mark, fun flag => by
+            simpa only [State.clearInside, State.recordCancelled, featureSlotsClear_eq] using flag⟩,
       parkedOutside := fun waiting member within => by
         simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, parked_eq, parkedList_filter_outside,
           List.mem_filter] at member
@@ -415,6 +420,11 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
         simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, -Std.ExtTreeMap.getElem?_filter,
           Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
         exact found.2 ((mem v.scope).mpr within),
+      runsOutside := fun run member within => by
+        simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, Compensations.runs] at member
+        have kept := (mem_filter_scope (p := fun x => !(s.subtree le scope).contains x)).mp member
+        have inside := (mem run.scope).mpr within
+        simp [inside] at kept,
       bodies := by
         simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, mem_subtree_inside, multiInstances_eq,
           multiInstanceList_filter_map, record_scope],
@@ -515,7 +525,7 @@ theorem clearInside_indexed (s : State) (scope : ScopeOccurrenceId) (keep : List
     HoldersIndexed (s.clearInside le scope keep).slots.compensation := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made]
-  exact holdersOf_indexed _ _ _ _
+  exact holdersOf_indexed _ _ _ _ _ _
 
 /-- Leaving a scope occurrence keeps the index its clearing builds. -/
 theorem leaveScope_indexed (s : State) (scope : ScopeOccurrenceId) :

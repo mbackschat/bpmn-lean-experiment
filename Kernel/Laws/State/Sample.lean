@@ -86,7 +86,8 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       · exact .refl _
       · exact sub_within⟩
   failure := by simp [FailureRecorded, sample]
-  queue := ⟨by simp [sample], by simp [sample], by simp [sample], by simp [sample], by simp [sample]⟩
+  queue := ⟨by simp [sample], by simp [sample], by simp [sample], by simp [sample], by simp [sample], by simp [sample],
+    by simp [sample]⟩
   counted := by simp [StartsCounted, starts, sample]
   occurrencesCounted := by
     obtain ⟨root, sub⟩ := sample_instance kind
@@ -155,7 +156,11 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     refine ⟨fun entry member _ => ?_, fun occurrence member _ => ?_, fun occurrence member => ?_,
       fun occurrence member unit index fresh => ?_, fun item member unit index fresh => ?_, fun item member _ => ?_,
       fun _ _ found => by simp [sample] at found, fun _ _ found => by simp [sample] at found,
-      fun _ _ found => by simp [sample] at found, fun request queued => ?_⟩
+      fun _ _ found => by simp [sample] at found, fun request queued => ?_, fun run member => by simp [sample] at member,
+      fun run member => by simp [sample] at member, fun run member => by simp [sample] at member,
+      ⟨fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member,
+        fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member⟩,
+      ⟨fun _ member => by simp [sample] at member, fun _ _ member => by simp [sample] at member⟩⟩
     · simp only [sample, scopes_eq, mem_sampleScopes] at member
       rcases member with rfl | rfl <;> simp [rootScope, childScope]
     all_goals try simp only [sample, occurrences_eq, mem_sampleOccurrences] at member

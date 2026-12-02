@@ -14,6 +14,7 @@ import {
   orderedInsert, occurrenceList, heldList, type ReportList, type RunMap, runList, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
   scopeList, itemList, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
   parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach, compareInstanceName, runTriggersOf,
+  type CompensationRun, type Compensations, compareRunKey, compensationsMoveRuns,
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
 import { calledNames, countMark, countUnmark, idleSeedOf, itemByElement, itemsDrop, itemsOf, itemsPut, ownersDrop, ownersOf, ownersPut } from "./busy.js";
@@ -130,38 +131,43 @@ function renameParkedIndex(rename: Rename, issued: IssueTable, parked: ParkedMap
   }, kept);
 }
 
-/**
- * Lean's `renameSlots`' walk of the families no index bounds: the compensation records and runs and the called
- * instances, every key, context and resume renamed and the run indexes built afresh, as the walk visits every run anyway.
- */
-function renameWalked(rename: Rename, slots: FeatureSlots): Pick<FeatureSlots, "compensation" | "instances"> {
-  const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
-  const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
-  // Renamed runs are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
-  const runs = runList(slots.compensation.runs).reduce<RunMap>((renamed, run) => putRun(renamed, {
-    ...run, scope: scope(run.scope), trigger: renameName(rename, run.trigger), pending: run.pending.map((record) => renameCompensable(rename, record)),
-    running: run.running.map(([context, record]) => [scope(context), renameCompensable(rename, record)] as const),
-    leave: run.leave === null ? null : id(run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
-  }), null);
+/** Lean's `renameRun`: a compensation run renamed by `rename`. */
+function renameRun(rename: Rename, run: CompensationRun): CompensationRun {
   return {
-    compensation: {
-      retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs),
-      resumes: resumesOf(runs), triggers: runTriggersOf(runs),
-    },
-    instances: slots.instances.map((data) => ({ ...data, root: scope(data.root) })),
+    ...run, scope: renameScope(rename, run.scope), trigger: renameName(rename, run.trigger), pending: run.pending.map((record) => renameCompensable(rename, record)),
+    running: run.running.map(([context, record]) => [renameScope(rename, context), renameCompensable(rename, record)] as const),
+    leave: run.leave === null ? null : renameId(rename, run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
   };
 }
 
-/** Lean's `renameSlots`: every slot family renamed, each walked; the closure's Multi-Instance marks emptied. */
+/**
+ * Lean's `renameSlots`' compensation slot: only the runs and records the closure wrote (`touchedRunsOf`,
+ * `Compensations.touchedRetained`) may hold an identity it issued, so only they move, the runs through the slot's
+ * primitives, which shift the indexes at them alone; the marks emptied.
+ */
+function renameCompensations(rename: Rename, compensation: Compensations): Compensations {
+  const marks = compensation.touchedRuns;
+  const found = touchedFound((key) => orderedHas(marks, key, compareRunKey), orderedSize(marks),
+    () => orderedEntries(marks).map(([key]) => key), compensation.runs, compareRunKey).map(([, run]) => run);
+  return {
+    ...compensationsMoveRuns(found, found.map((run) => renameRun(rename, run)), compensation),
+    retained: compensation.touchedRetained ? compensation.retained.map((record) => renameCompensable(rename, record)) : compensation.retained,
+    touchedRuns: null, touchedRetained: false,
+  };
+}
+
+/** Lean's `renameSlots`' walk of the families no index bounds: the compensation slot's marked part and the called instances. */
+function renameWalked(rename: Rename, slots: FeatureSlots): Pick<FeatureSlots, "compensation" | "instances"> {
+  return {
+    compensation: renameCompensations(rename, slots.compensation),
+    instances: slots.instances.map((data) => ({ ...data, root: renameScope(rename, data.root) })),
+  };
+}
+
+/** Lean's `renameSlots`: every slot family renamed, each walked but the compensation slot's unmarked part; the marks emptied. */
 function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
-  // Renamed runs are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
-  const runs = runList(slots.compensation.runs).reduce<RunMap>((renamed, run) => putRun(renamed, {
-    ...run, scope: scope(run.scope), trigger: renameName(rename, run.trigger), pending: run.pending.map((record) => renameCompensable(rename, record)),
-    running: run.running.map(([context, record]) => [scope(context), renameCompensable(rename, record)] as const),
-    leave: run.leave === null ? null : id(run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
-  }), null);
   const renamedParked = parkedList(slots.parked).map((waiting) => ({ ...waiting, occurrence: id(waiting.occurrence), scope: scope(waiting.scope) }));
   return {
     // Renamed arrivals are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
@@ -179,12 +185,7 @@ function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
       ...run, scope: scope(run.scope), occurrence: id(run.occurrence), iterations: orderedMapValues(run.iterations, (iteration) => renameIteration(rename, iteration)),
       active: orderedEntries(run.active).reduce<ActiveIndex>((renamed, [key, items]) => activeMerge(renamed, scope(key), items), null),
     }), null),
-    // Every key and context may be renamed: the index is built afresh, as the renaming walks every run anyway.
-    compensation: {
-      retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs),
-      resumes: resumesOf(runs), triggers: runTriggersOf(runs),
-    },
-    instances: slots.instances.map((data) => ({ ...data, root: scope(data.root) })),
+    ...renameWalked(rename, slots),
     touchedBodies: null,
   };
 }

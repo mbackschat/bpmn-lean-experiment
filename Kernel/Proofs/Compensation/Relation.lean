@@ -17,7 +17,7 @@ over the hooks are `Kernel.Proofs.Compensation`'s. Nothing executable imports th
 namespace Kernel.Proofs.Compensation
 
 open Kernel
-open Kernel.Laws.State (scopeIds Counted)
+open Kernel.Laws.State (scopeIds Counted triggerKey)
 open Kernel.Laws.Compensation (ClaimsApart Advances Ready)
 
 /-! ## The lane relation -/
@@ -80,9 +80,15 @@ def RunsReadied (precedes : Compensable → Compensable → Prop) (s : State) : 
   ∀ run ∈ s.slots.compensation.runs, ReadiedUnblocked precedes run
 
 /-- Every run's scope occurrence was issued, so a context entered later is no run's and a group's nested run takes a
-key no run has. -/
+key no run has: what the lane's hooks keep at the states between their primitives, where `WellFormed`'s stronger
+`Laws.State.RunsStanding` is not in hand (`Tame`). -/
 def RunsIssued (s : State) : Prop :=
   ∀ run ∈ s.slots.compensation.runs, Laws.State.ScopeIssued s run.scope
+
+/-- A well-formed state's runs stand (`Laws.State.RunsStanding`), so their scope occurrences were issued. -/
+theorem runsIssued_of {program : Program} {s : State} (wf : Laws.State.WellFormed program s) : RunsIssued s := fun run inside =>
+  let ⟨entry, present, named⟩ := List.mem_map.mp (wf.covered.runsStanding run inside)
+  named ▸ wf.issued.scopes entry present
 
 /-- Whether a compensation resumes a group's nested run (`Resume.group`), which only `Compensation.beginHandler`
 makes. -/
@@ -93,9 +99,7 @@ def resumesGroup : Option Resume → Bool
   | none => false
 
 /-- A group's nested run stands in its context: `Compensation.beginHandler` enters the context before it adds the
-run, and `Compensation.advance` drops the run before `Compensation.release` leaves the context. The commit keeps two
-runs of one trigger apart only against a standing key (`Laws.Step.renameScope_apart`), which the renamed run map's keys
-need across it (`Laws.Step.compact_runs_perm`). -/
+run, and `Compensation.advance` drops the run before `Compensation.release` leaves the context. -/
 def GroupsStanding (s : State) : Prop :=
   ∀ run ∈ s.slots.compensation.runs, resumesGroup run.resume = true → run.scope ∈ scopeIds s
 
@@ -118,16 +122,12 @@ ones. -/
 def heldTriggers (s : State) : List OccurrenceName :=
   (s.slots.compensation.runs.filter (!resumesGroup ·.resume)).map (·.trigger) ++ queuedTriggers s
 
-/-- The key of the occurrence a trigger names, which numbers under its element's own counter. -/
-def triggerKey (trigger : OccurrenceName) : OccurrenceKey :=
-  { processInstanceId := trigger.processInstanceId, element := trigger.element, activation := trigger.activation }
-
 /-- Every compensation trigger the state holds is held once and was counted, so a compensation `Step` performs takes a
 key no run has (`CompensationsFresh`): the held triggers are distinct (`heldTriggers`); a group's nested run, which
-takes the trigger of the run whose handler began it, shares none of the queued ones; every run's and every queued
-trigger's activation was issued by its counter (`Laws.State.Counted`), so an occurrence begun afresh later is no thrower
-of one; and a queued Cancel raise's scope occurrence was issued, so no scope occurrence entered later makes it name a
-trigger (`queuedTrigger`). No trigger names an unbegun reservation: a throw's trigger is its begun occurrence's key,
+takes the trigger of the run whose handler began it, shares none of the queued ones; every queued trigger's activation
+was issued by its counter (`Laws.State.Counted`), as `WellFormed` keeps every run's (`Laws.State.RunTriggersCounted`), so
+an occurrence begun afresh later is no thrower of one (`TriggersApart.heldCounted`); and a queued Cancel raise's scope
+occurrence was issued, so no scope occurrence entered later makes it name a trigger (`queuedTrigger`). No trigger names an unbegun reservation: a throw's trigger is its begun occurrence's key,
 which no other occurrence carries (`Laws.State.Distinct.keys`), and a reservation made later is numbered above every
 counted activation; so a thrower `Step` begins, a reservation or a fresh issue, takes a key no held trigger has. A
 group's nested run is tied to no outer run: a drop by scope occurrence (`Compensation.dropWithin`) may take its outer
@@ -135,11 +135,21 @@ run and leave it. -/
 structure TriggersApart (s : State) : Prop where
   apart : (heldTriggers s).Nodup
   grouped : ∀ run ∈ s.slots.compensation.runs, resumesGroup run.resume = true → run.trigger ∉ queuedTriggers s
-  counted : ∀ trigger ∈ s.slots.compensation.runs.map (·.trigger) ++ queuedTriggers s, Counted s (triggerKey trigger)
+  counted : ∀ trigger ∈ queuedTriggers s, Counted s (triggerKey trigger)
   issued : ∀ origin, .inr origin ∈ Laws.Step.triggersOf (Laws.State.allSignals s) → Laws.State.ScopeIssued s origin.scope
   unreserved : ∀ occurrence ∈ s.occurrences, occurrence.begun = false →
     ∀ trigger ∈ s.slots.compensation.runs.map (·.trigger) ++ queuedTriggers s,
       triggerKey trigger ≠ Laws.State.key s occurrence
+
+/-- Every trigger a well-formed state holds is counted: a run's by `WellFormed`, a queued one by `TriggersApart`. -/
+theorem TriggersApart.heldCounted {program : Program} {s : State} (formed : Laws.State.WellFormed program s)
+    (apart : TriggersApart s) :
+    ∀ trigger ∈ s.slots.compensation.runs.map (·.trigger) ++ queuedTriggers s, Counted s (triggerKey trigger) := by
+  intro trigger member
+  rcases List.mem_append.mp member with ran | queued
+  · obtain ⟨run, inside, rfl⟩ := List.mem_map.mp ran
+    exact formed.covered.runTriggers run inside
+  · exact apart.counted trigger queued
 
 /-- No queued compensation resumes a group: `Propagation` queues those that complete or occur an occurrence, and a
 group's nested run resumes its outer run directly (`Compensation.advance`). -/
@@ -150,15 +160,17 @@ def QueuedUngrouped (s : State) : Prop :=
 /-- The lane relation: no record is claimed twice (`ClaimsApart`), every retained record lies in a present scope
 occurrence and no finished run is left, the P0 slot invariant, and its inductive strengthening, which the kernel keeps
 by construction (root decision D2, 2026-11-15): completion numbers apart and issued, runs settled under `precedes`, their readied joins unblocked
-(#196 L1) and keyed apart in issued scope occurrences, the held triggers apart and no queued compensation resuming a group (root
+(#196 L1) and keyed apart, the held triggers apart and no queued compensation resuming a group (root
 decision on the P5 hook proofs' stop, 2026-11-15). It is a lane premise beside
-`WellFormed`, not a clause of it, since feature slot entries are each feature's own laws; the lane proves it kept, as P2
+`WellFormed`, not a clause of it: a feature relation keeps only what the feature's own transitions read, and what is
+stated over its lane parameter (`RunsSettled`, `RunsReadied` under `precedes`); a fact a kernel-wide operation reads
+lives in `WellFormed`, proved at the State primitives (root decision 2026-12-02), as the runs' standing and resumes
+(`Laws.State.RunsStanding`, `Laws.State.ResumesIssued`) do. The lane proves `Formed` kept, as P2
 does `WellFormed`: by a committed input, at a start (`CompensationsFormedAtStart`) and in every instance of a population
 run (`CompensationsFormedInPopulation`). Without `CompletionsApart` a completion that moves a record outward would make
 two claimed records equal; without `RunsSettled` and `RunsKeyed` a run no hook touches could hold a ready handler, and a
 second run of one key would be advanced in its place, without `RunsReadied` a readiness unit could find its join
-blocked, and without `RunsIssued` a group's context, entered afresh, could
-be a run's scope occurrence, whose run its nested run's advance then finds; without `TriggersApart` and
+blocked; without `TriggersApart` and
 `QueuedUngrouped` a compensation could take a key a run holds, whose advance then finds the old run and loses the new
 one, or end by releasing a context. -/
 structure Formed (precedes : Compensable → Compensable → Prop) (s : State) : Prop where
@@ -170,10 +182,8 @@ structure Formed (precedes : Compensable → Compensable → Prop) (s : State) :
   settled : RunsSettled precedes s
   readied : RunsReadied precedes s
   keyed : RunsKeyed s
-  runsIssued : RunsIssued s
   triggers : TriggersApart s
   ungrouped : QueuedUngrouped s
-  groupsStanding : GroupsStanding s
 
 /-! ## Non-vacuity of the lane relation's strengthening
 
@@ -248,11 +258,11 @@ theorem queued_group_trigger_rejected :
   refine apart.grouped groupRun (by simp [holdingState]) (by simp [groupRun, resumesGroup]) ?_
   simp [queuedTriggers, Laws.State.allSignals, holdingState, groupRun, pendingRun, Laws.Step.triggersOf_compensate, queuedTrigger]
 
-/-- A trigger whose activation its counter has not issued breaks `TriggersApart`. -/
+/-- A run trigger whose activation its counter has not issued breaks `Laws.State.RunTriggersCounted`. -/
 theorem uncounted_trigger_rejected :
-    ¬ TriggersApart (holdingState { runMap := (∅ : RunMap).put { pendingRun with trigger := { thrownBy with activation := 2 } } } []) :=
-  fun apart => by
-    obtain ⟨count, member, named⟩ := apart.counted { thrownBy with activation := 2 } (by simp [holdingState])
+    ¬ Laws.State.RunTriggersCounted (holdingState { runMap := (∅ : RunMap).put { pendingRun with trigger := { thrownBy with activation := 2 } } } []) :=
+  fun counted => by
+    obtain ⟨count, member, named⟩ := counted _ (Laws.State.mem_put_new _ _)
     obtain ⟨instance_, element, role, below⟩ := named
     have found := Laws.State.mem_counts.mp member
     simp only [instance_, element, role, holdingState, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqOrd.compare_eq_iff_eq] at found
@@ -262,9 +272,9 @@ theorem uncounted_trigger_rejected :
 
 /-- So does a group's nested run whose trigger's activation was not issued, though no held trigger names it. -/
 theorem uncounted_group_rejected :
-    ¬ TriggersApart (holdingState { runMap := (∅ : RunMap).put { groupRun with trigger := { thrownBy with activation := 2 } } } []) :=
-  fun apart => by
-    obtain ⟨count, member, named⟩ := apart.counted { thrownBy with activation := 2 } (by simp [holdingState])
+    ¬ Laws.State.RunTriggersCounted (holdingState { runMap := (∅ : RunMap).put { groupRun with trigger := { thrownBy with activation := 2 } } } []) :=
+  fun counted => by
+    obtain ⟨count, member, named⟩ := counted _ (Laws.State.mem_put_new _ _)
     obtain ⟨instance_, element, role, below⟩ := named
     have found := Laws.State.mem_counts.mp member
     simp only [instance_, element, role, holdingState, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqOrd.compare_eq_iff_eq] at found

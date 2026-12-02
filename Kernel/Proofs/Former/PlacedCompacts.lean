@@ -147,6 +147,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     (held : PlacedLane program state)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) : PlacedLane program after := by
   have ran := orderJournal_spec formed counted batches made
+  have moved := ordered_moved (schedule := schedule) (log := log) formed counted batches
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have issued := facts.issued
@@ -170,7 +171,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
         renameId (commitRenaming schedule start log (ordered log state)) w.occurrence → old.id = w.occurrence :=
     fun w wIn old oldIn same =>
       (renamed_apart counted' issued owned rooted keys (formed.settled.parked w wIn).1 oldIn same.symm).symm
-  have retainedEq := compact_retained ran
+  have retainedEq := compact_retained ran moved
   refine {
     placed := ⟨?rooted, ?entered, ?occurrences⟩
     rootsApart := ?rootsApart, rootsIssued := ?rootsIssued, rootDefinition := ?rootDefinition, scopes := ?scopes
@@ -233,7 +234,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     exact place (held.parked w wIn old oldIn link target targeted) (formed.owned.occurrenceScopes old oldIn)
   case resumes =>
     intro run member id leave resumed
-    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨old, was, renamed⟩ := resume_renamed resumed
     rcases old with ⟨i, l⟩ | ⟨_, _, _⟩ | _ <;> simp at renamed
     exact renamed.2 ▸ held.resumes run runIn i l was
@@ -243,7 +244,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     rintro element scope leave (⟨_, _, signal⟩ | resumed | ⟨run, member, resumed⟩)
     · rw [quiet.1] at signal; cases signal
     · rw [resumes] at resumed; cases resumed
-    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨old, was, renamed⟩ := resume_renamed resumed
     rcases old with ⟨_, _⟩ | ⟨element', scope', leave'⟩ | _ <;> simp at renamed
     obtain ⟨rfl, rfl, rfl⟩ := renamed
@@ -266,7 +267,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     exact place (held.records y yIn yPresent element named) yPresent
   case pending =>
     intro run member standing record recordIn element named
-    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+    obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     obtain ⟨x, xIn, rfl⟩ := List.mem_map.mp recordIn
     rw [renameCompensable_eq, Laws.Compensation.recordElements_rekey] at named
     have runPresent := present
@@ -300,7 +301,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     · rcases at' with ⟨_, _, signal⟩ | resumed | ⟨run, member, resumed⟩
       · rw [quiet.1] at signal; cases signal
       · rw [resumes] at resumed; cases resumed
-      obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+      obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
       obtain ⟨old, was, renamed⟩ := resume_renamed resumed
       rcases old with ⟨_, _⟩ | ⟨element', scope', leave'⟩ | _ <;> simp at renamed
       obtain ⟨rfl, rfl, rfl⟩ := renamed
@@ -310,7 +311,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
       obtain ⟨y, yIn, rfl⟩ := List.mem_map.mp member
       rw [renameCompensable_eq]
       exact compact_scopeIssued ran counted' rooted (held.issued y.scope (.inr (.inr (.inl ⟨y, yIn, rfl⟩))))
-    · obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
+    · obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
       exact compact_scopeIssued ran counted' rooted
         (held.issued run.scope (.inr (.inr (.inr (.inl ⟨run, runIn, rfl, by simpa using pending⟩)))))
     · obtain ⟨run, runIn, rfl⟩ := compact_bodies ran member

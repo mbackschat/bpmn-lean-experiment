@@ -90,6 +90,19 @@ def renameIteration : Iteration → Iteration
   | .waiting => .waiting
   | .completed output => .completed output
 
+/-- A compensation run renamed by `r`. -/
+def renameRun (run : CompensationRun) : CompensationRun :=
+  { run with scope := renameScope r run.scope, trigger := renameName r run.trigger, pending := run.pending.map (renameCompensable r)
+             running := run.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
+             leave := run.leave.map (renameId r), resume := run.resume.map (renameResume r) }
+
+/-- The compensation runs a commit may move, from the smaller of the runs and the closure's marks: those it wrote
+(`Compensations.touchedRuns`), since only they may hold an identity it issued (`Laws.State.TouchedCommitted`). -/
+def touchedRunsOf (compensation : Compensations) : List CompensationRun :=
+  let marks := compensation.touchedRuns
+  (touchedFound marks.contains marks.size (fun _ => marks.keys) compensation.runMap).map fun (key, record) =>
+    record.toRun key
+
 def renameSlots (slots : FeatureSlots) : FeatureSlots :=
   let parkedMap := slots.parkedMap.foldl (fun renamed occurrence flow => renamed.insert (renameId r occurrence) flow) ∅
   { parkedMap
@@ -102,15 +115,14 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
     multiInstanceMap := slots.multiInstanceMap.foldl (fun renamed occurrence record => renamed.insert (renameId r occurrence)
       { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r
                     active := record.active.foldl (fun renamed scope items => activeMerge renamed (renameScope r scope) items) ∅ }) ∅
+    -- only the runs and records the closure wrote may hold an identity it issued: the runs move through the slot's
+    -- primitives, which shift the indexes at them alone
     compensation :=
-      let runMap := slots.compensation.runMap.foldl (fun renamed key record => renamed.insert
-        { scope := renameScope r key.scope, trigger := renameName r key.trigger }
-        { record with pending := record.pending.map (renameCompensable r)
-                      running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
-                      leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅
-      -- Every key, context and resume may be renamed: the indexes are built afresh, as the renaming walks every run anyway.
-      { retained := slots.compensation.retained.map (renameCompensable r), runMap, holders := holdersOf runMap
-        resumes := resumesOf runMap, triggers := runTriggersOf runMap }
+      let found := touchedRunsOf slots.compensation
+      { slots.compensation.moveRuns found (found.map (renameRun r)) with
+        retained := if slots.compensation.touchedRetained then slots.compensation.retained.map (renameCompensable r)
+          else slots.compensation.retained
+        touchedRuns := ∅, touchedRetained := false }
     instances := slots.instances.map fun data => { data with root := renameScope r data.root }
     -- the closure's marks, which only the renaming commit reads (`renameTouched`)
     touchedBodies := ∅ }
@@ -372,8 +384,8 @@ def touchedBodiesOf (issued : TreeMap Issue ClaimSlot compare) (occurrences : Na
 occurrences, and the Multi-Instance records the closure wrote or issued (`touchedBodiesOf`), each running instance
 renamed at the scope occurrences the closure issued (`touchedScopes`), standing or not, since a record may list an
 instance its completion has left before the record is written back (`Feature.MultiInstance.instanceCompleted`); the
-compensation records and runs and the called instances walked (`renameSlots`), whose count no index bounds; the
-closure's Multi-Instance marks emptied. -/
+compensation runs and records the closure wrote (`renameSlots`, `touchedRunsOf`) and the called instances walked,
+whose count no index bounds; the closure's marks emptied. -/
 def renameSlotsAt (issued : TreeMap Issue ClaimSlot compare) (found moved : TouchedFound) (slots : FeatureSlots) :
     FeatureSlots :=
   let walked := renameSlots r slots
