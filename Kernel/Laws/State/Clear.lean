@@ -52,6 +52,7 @@ structure Cleared (before after : State) (scope : ScopeOccurrenceId) (keep : Lis
   failure : after.failure = before.failure
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
+  offerRounds : after.offerRounds = before.offerRounds := by rfl
   started : after.draft.started = before.draft.started
   slots : SlotsWithin before after
   /-- No arrival stays parked within `scope`. -/
@@ -253,6 +254,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
   · exact triggers
   · exact formed.parkedTargets.sub cleared.slots.parked
   · exact cleared.slots.indexed formed.parkedIndexed
+  · exact formed.rounds.frame cleared.offerRounds cleared.transitions
 
 /-! ## Pruning occurrences and items -/
 
@@ -275,6 +277,7 @@ structure Prunes (before after : State) : Prop where
   occurrenceGrows : OccurrenceGrows before after
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
+  offerRounds : after.offerRounds = before.offerRounds := by rfl
   started : after.draft.started = before.draft.started
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -308,7 +311,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds⟩
   case issued =>
     exact ⟨fun occurrence member => prunes.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport prunes.items (fun _ member => prunes.occurrences.subset member) prunes.ordinals
@@ -393,6 +396,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case triggers => exact prunes.slots ▸ formed.triggers
   case parkedTargets => exact prunes.slots ▸ formed.parkedTargets
   case parkedIndexed => exact (SlotsWithin.same prunes.slots).indexed formed.parkedIndexed
+  case rounds => exact formed.rounds.frame prunes.offerRounds prunes.transitions
   case busy => exact busy
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, prunes.queued, prunes.index]; exact formed.tokensIn
@@ -434,6 +438,7 @@ structure Left (before after : State) (scope : ScopeOccurrenceId) : Prop where
   failure : after.failure = before.failure
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
+  offerRounds : after.offerRounds = before.offerRounds := by rfl
   started : after.draft.started = before.draft.started
   slots : SlotsWithin before after
   /-- No arrival stays parked within `scope`. -/
@@ -481,7 +486,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds⟩
   case issued =>
     exact ⟨fun occurrence member => left.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport left.openItemsSub (fun _ member => left.occurrencesSublist.subset member) left.ordinals
@@ -584,6 +589,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   case triggers => exact triggers
   case parkedTargets => exact formed.parkedTargets.sub left.slots.parked
   case parkedIndexed => exact left.slots.indexed formed.parkedIndexed
+  case rounds => exact formed.rounds.frame left.offerRounds left.transitions
   case busy => exact busy
   case reach => exact reach
   case tokensIn => exact tokensIn

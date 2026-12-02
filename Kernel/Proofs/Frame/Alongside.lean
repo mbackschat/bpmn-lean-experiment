@@ -494,7 +494,7 @@ under the unit key. -/
 structure ClosureAlongside (program : Program) (rel : State → Prop) : Prop extends BodyAlongside program rel where
   journal : ∀ s unit (transition : Transition), WellFormed program s → rel s → s.transitions[unit]? = none →
     transition.started = s.draft.started → transition.ended = s.draft.ended →
-    rel { s with transitions := s.transitions.insert unit transition, draft := {}, writes := [] }
+    rel { s with transitions := s.transitions.insert unit transition, offerRounds := s.offerCounted unit, draft := {}, writes := [] }
   /-- A micro-step's batches move under its unit key. -/
   queueBatch : ∀ s unit grouped, Laws.Step.GroupsRoots s grouped → WellFormed program s → rel s →
     rel (s.queueBatch unit grouped)

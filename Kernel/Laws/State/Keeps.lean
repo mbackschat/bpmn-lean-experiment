@@ -31,18 +31,19 @@ That each phase `Step` runs itself keeps `WellFormed` (`Laws.Step.Phases`, which
 
 /-- An input's reset keeps no start fact: it empties the journal, the transitions and the draft. -/
 theorem starts_reset (s : State) :
-    (starts { s with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion }).Sublist (starts s) := by
+    (starts { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion }).Sublist (starts s) := by
   simp [starts]
 
 /-- `Step.onRunning` starts an input from an empty journal, intents, transitions and draft, on a committed state, whose
 transitions the commit emptied (`Laws.Step.orderJournal_closed`), so the issue table loses no unit that ran. -/
 theorem reset_wellFormed {s : State} (formed : WellFormed program s) (committed : Committed s) :
-    WellFormed program { s with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    WellFormed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
   formed.narrow {
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun fact member => (starts_reset s).subset member, slots := .same rfl, issued := rfl,
-      issuing := rfl, issueNext := rfl, ran := fun _ held => by simp [committed.closed] at held } rfl
+      issuing := rfl, issueNext := rfl, ran := fun _ held => by simp [committed.closed] at held,
+      rounds := fun _ => .empty rfl rfl } rfl
     (formed.startedOnce.sublist ((starts_reset s).map _)) (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- `Step.advanceClock` moves the logical time. -/
@@ -56,8 +57,8 @@ theorem clock_wellFormed {s : State} (formed : WellFormed program s) (atMs : Nat
 closure has not run, and empties the draft and the write log. -/
 theorem journal_wellFormed {s : State} (formed : WellFormed program s) {unit : UnitKey} {transition : Transition}
     (fresh : s.transitions[unit]? = none) (started : transition.started = s.draft.started) :
-    WellFormed program { s with transitions := s.transitions.insert unit transition, draft := {}, writes := [] } :=
-  have perm : (starts { s with transitions := s.transitions.insert unit transition, draft := {}, writes := [] }).Perm
+    WellFormed program { s with transitions := s.transitions.insert unit transition, offerRounds := s.offerCounted unit, draft := {}, writes := [] } :=
+  have perm : (starts { s with transitions := s.transitions.insert unit transition, offerRounds := s.offerCounted unit, draft := {}, writes := [] }).Perm
       (starts s) := by
     have inserted := (values_insert_perm (value := transition) fresh).flatMap_right (·.started)
     rw [List.flatMap_cons, started] at inserted
@@ -67,7 +68,8 @@ theorem journal_wellFormed {s : State} (formed : WellFormed program s) {unit : U
       scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
       instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
       signals := .refl _, starts := fun _ => perm.mem_iff.mp, slots := .same rfl, issued := rfl, issuing := rfl,
-      issueNext := rfl, ran := fun _ held => by simp [Std.ExtTreeMap.contains_insert, held] } rfl perm (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
+      issueNext := rfl, ran := fun _ held => by simp [Std.ExtTreeMap.contains_insert, held],
+      rounds := fun counted => counted.journal rfl rfl } rfl perm (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- `State.recordEnd` journals an end fact. -/
 theorem recordEnd_wellFormed {s : State} (formed : WellFormed program s) (key : OccurrenceKey) (terminal : Terminal) :
@@ -188,7 +190,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [(keeps _).2.2.2],
     formed.elements.same fun key => by
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [OpenItem.byElement, keeps],
-    formed.holders, formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed⟩
+    formed.holders, formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed, formed.rounds⟩
   case itemRoles =>
     refine formed.itemRoles.transport (fun item member => ?_) fun _ _ occurrence present _ => ⟨occurrence, present, rfl, rfl⟩
     obtain ⟨old, inside, rfl⟩ := back item member
@@ -304,7 +306,7 @@ theorem takeCompletion_wellFormed {s : State} (formed : WellFormed program s) : 
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
-  triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed }
+  triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed, rounds := formed.rounds }
 
 /-- Replacing the retained compensation records, and the runs by some of them, with the running-context index coherent,
 keeps a state well-formed: a run that stays completes what it completed. -/
@@ -373,7 +375,7 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
-  triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed }
+  triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed, rounds := formed.rounds }
 
 /-- A queued signal other than a begin keeps the slots settled when, should it be a compensation, it may end as it
 asks (`Resumable`). Which signal it is, `Kernel.Proofs.Step` tells. -/
@@ -546,7 +548,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
     formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders,
-    formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed⟩
+    formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed, formed.rounds⟩
   case itemRoles =>
     intro found inside
     rcases members found inside with old | rfl
@@ -767,7 +769,8 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   busy := busy
   tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := holders
   resumes := resumes, reach := reach, called := formed.called, triggers := triggers, parkedTargets := targets,
-  parkedIndexed := indexed }
+  parkedIndexed := indexed
+  rounds := formed.rounds }
 
 /-- Holding an occurrence keeps a state well-formed: no clause reads the held occurrences. -/
 theorem putHeld_wellFormed {s : State} (formed : WellFormed program s) (occurrence : Occurrence) :
@@ -827,7 +830,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩), (fun item member => formed.worked item (items_same member rfl)),
     formed.roles, formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, (fun item member => formed.itemRoles item (items_same member rfl)),
     formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached, formed.elements, formed.holders,
-    formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed⟩
+    formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed, formed.rounds⟩
   · rcases List.mem_append.mp (tokens ▸ member) with old | new
     · exact formed.owned.tokenScopes token old
     · obtain ⟨flow, _, rfl⟩ := List.mem_map.mp new

@@ -70,7 +70,7 @@ const stateFieldWriters: Readonly<Record<string, readonly string[]>> = {
  */
 type SummarizedRecord = Readonly<{ label: string; fields: readonly string[]; holds: Readonly<Record<string, string>> }>;
 const summarizedRecords: Readonly<Record<string, SummarizedRecord>> = {
-  state: { label: "State", fields: ["queuedTokens", "batchTokens", "openItems", "occurrences", "scopes"], holds: { slots: "slots" } },
+  state: { label: "State", fields: ["queuedTokens", "batchTokens", "openItems", "occurrences", "scopes", "transitions"], holds: { slots: "slots" } },
   slots: { label: "FeatureSlots", fields: ["parked", "held"], holds: { compensation: "compensation" } },
   compensation: { label: "Compensations", fields: ["runs"], holds: {} },
 };

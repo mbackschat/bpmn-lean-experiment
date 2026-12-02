@@ -3,6 +3,7 @@ module
 public import Kernel.Step.Offer
 public import Kernel.Laws.Step.Ran
 public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.Issue
 import all Kernel.Step.Offer
 
 /-! # Laws of the step function: the parked joins a quiescent closure offers again
@@ -18,6 +19,32 @@ public section
 namespace Kernel.Laws.Step
 
 open Kernel Kernel.Step
+
+/-- How many times the closure already offered a parked occurrence, read off the offer index, is the count of its offers
+among the transitions (`Laws.State.RoundsCounted`). -/
+theorem offerRound_eq {state : State} (counted : Laws.State.RoundsCounted state) (occurrence : OccurrenceId) :
+    offerRound state occurrence = (state.transitions.filter fun unit _ => UnitKey.offers occurrence unit).size := by
+  unfold offerRound
+  cases base : UnitKey.offerUnit? occurrence 0 with
+  | none =>
+    have never : (fun (unit : UnitKey) (_ : Transition) => UnitKey.offers occurrence unit) = fun _ _ => false := by
+      funext unit _
+      cases offered : UnitKey.offers occurrence unit
+      · rfl
+      · obtain ⟨_, found, _⟩ := (Laws.State.offers_iff occurrence unit).mp offered
+        rw [base] at found; cases found
+    rw [never, ← Std.ExtTreeMap.length_toList, Std.ExtTreeMap.toList_filter,
+      List.filter_eq_nil_iff.mpr fun _ _ => Bool.false_ne_true]
+    rfl
+  | some unit =>
+    have same : (fun (key : UnitKey) (_ : Transition) => UnitKey.offers occurrence key) =
+        fun key _ => key.offerBase? == some unit := by
+      funext key _
+      apply Bool.eq_iff_iff.mpr
+      rw [Laws.State.offers_iff, base, beq_iff_eq]
+      exact ⟨fun ⟨_, found, offered⟩ => by cases found; exact offered, fun offered => ⟨_, rfl, offered⟩⟩
+    rw [same, ← counted unit]
+    simp [Std.ExtTreeMap.getD_eq_getD_getElem?]
 
 /-- `List.splitBy` cuts a list without losing or adding an element. -/
 theorem flatten_splitBy {α : Type} (R : α → α → Bool) (l : List α) : (l.splitBy R).flatten = l := by

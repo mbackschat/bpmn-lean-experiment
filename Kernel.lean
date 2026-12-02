@@ -141,6 +141,7 @@ public import Kernel.Laws.State.Rename
 public import Kernel.Laws.State.Reserve
 public import Kernel.Laws.State.Resumes
 public import Kernel.Laws.State.Root
+public import Kernel.Laws.State.Rounds
 public import Kernel.Laws.State.Sample
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Subtree

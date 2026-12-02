@@ -21,6 +21,7 @@ import {
   occurrenceOf, orderedFind,
   compareActivationSlot, compareInstanceName, sameInstanceName,
 } from "../state.js";
+import { offerCounted } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
 import { instanceCallDepth } from "../state/call-depth.js";
 import { renameId, type Rename, renameScope, renameState } from "../state/rename.js";
@@ -30,7 +31,10 @@ import { orderKey, runPositions, type RunLog } from "./order.js";
 export function journalDraft(unit: UnitKey, cause: Cause, element: ElementId | null, owner: ScopeOccurrenceId, state: State): State {
   const { draft } = state;
   const transition: Transition = { cause, element, owner, started: draft.started, ended: draft.ended, ready: draft.ready };
-  return { ...state, transitions: orderedInsert(state.transitions, unit, transition, compareUnitKey), draft: emptyDraft, writes: [] };
+  return {
+    ...state, transitions: orderedInsert(state.transitions, unit, transition, compareUnitKey), offerRounds: offerCounted(state, unit),
+    draft: emptyDraft, writes: [],
+  };
 }
 
 /** Lean's `byRun`: the entries of a unit-keyed family in run order, by position (`position`, the log's `runPositions`), then by key. */
@@ -496,7 +500,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
   const busyCount = busyUnmark(state.busyCount, dropped.map((token) => token.scope));
   return compactAt(schedule, start, position, {
     ...state, journal: byRun(position, state.transitions), intents: byRun<readonly BroadcastIntent[]>(position, state.outboxes).flat(),
-    transitions: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft, busyCount,
+    transitions: null, offerRounds: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft, busyCount,
     reachIn: reachUnmark(state.reachIn, dropped.flatMap(tokenReach)),
     idled: null, idleSeed: idleSeedOf(busyCount, idleCandidates(state, dropped.map((token) => token.scope))), tokensIn: null,
     activations: pruneLeft(state), leftInstances: null, slots: { ...state.slots, parkedBy: null },

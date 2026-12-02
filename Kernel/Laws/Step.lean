@@ -429,7 +429,7 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
         if state.status != .running then .error (.rejected "instance-not-running")
         else do
           let (tag, at?, _) := inputHead input
-          let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion }
+          let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextCompletion }
           admitChoices hooks ctx
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
@@ -528,7 +528,7 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
         { state with
           transitions := state.transitions.insert unit
             { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready },
-          draft := {}, writes := [] } = .ok notified ∧
+          offerRounds := state.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
       hooks.written ctx state.writes notified = .ok written ∧ GroupsRoots written grouped ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
@@ -584,7 +584,7 @@ theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cau
       { ({ state with
           transitions := state.transitions.insert unit
             { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready },
-          draft := {}, writes := [] } : State).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 } := by
+          offerRounds := state.offerCounted unit, draft := {}, writes := [] } : State).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude
   simp only [journalDraft_eq, clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, quiet, unsignalled,
     List.mapM_nil, List.getElem?_nil, Option.join_none, groupsFresh_nil, Bool.not_true, Bool.false_eq_true, ite_false]

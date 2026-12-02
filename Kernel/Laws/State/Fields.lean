@@ -86,6 +86,7 @@ def stateRows : List Field := [
   ordered ``Kernel.State.journal "a committed input's transitions in run order, fixed at commit (`Step.orderJournal`)",
   ordered ``Kernel.State.intents "a committed input's broadcast intents in run order, fixed at commit (`Step.orderJournal`)",
   content ``Kernel.State.transitions,
+  ⟨``Kernel.State.offerRounds, .index [``Kernel.State.transitions] fun state => { state with offerRounds := ∅ }⟩,
   content ``Kernel.State.draft,
   ⟨``Kernel.State.busyCount, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
     ``Kernel.State.occurrenceMap, ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap]

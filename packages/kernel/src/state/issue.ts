@@ -122,16 +122,17 @@ function freshScopeHead(scope: ScopeOccurrenceId): FreshIssue | null | undefined
   return head === null ? undefined : freshIssue(head[0].ordinal);
 }
 
-/** Lean's `UnitKey.offers`: whether `key` is an offer of the parked occurrence `occurrence`, of any round (`offerUnit`). */
-export function offersOccurrence(issued: IssueTable, occurrence: OccurrenceId, key: UnitKey): boolean {
-  const { scope, ordinal } = occurrenceIdParts(occurrence);
-  const fresh = freshIssue(ordinal);
-  if (fresh === null) {
-    return key.step === null && committedScope(scope) !== null && key.root.tag === UnitRootTag.Offer && key.root.occurrence === occurrence;
+/**
+ * Lean's `UnitKey.offerBase?`: the round-0 offer unit (`offerUnit`) of the parked occurrence `key` offers, `null` for a key
+ * that offers none: where `State.offerRounds` counts its offers. A root key reads Lean's `UnitRoot.offerOf?`: an offer's
+ * occurrence, a readiness's trigger.
+ */
+export function offerBase(key: UnitKey): UnitKey | null {
+  if (key.parent !== null) {
+    return key.step?.tag === UnitStepTag.Offer ? pushUnit(key.parent, { tag: UnitStepTag.Offer, index: key.step.index, round: 0 }) : null;
   }
-  if (key.step?.tag !== UnitStepTag.Offer || key.step.index !== fresh.index || key.parent === null) return false;
-  const issuer = issuerOf(issued, fresh);
-  return issuer !== null && sameUnitKey(key.parent, issuer);
+  const occurrence = key.root.tag === UnitRootTag.Offer ? key.root.occurrence : key.root.tag === UnitRootTag.Ready ? key.root.trigger : null;
+  return occurrence === null ? null : unitRoot({ tag: UnitRootTag.Offer, occurrence, round: 0 });
 }
 
 /**

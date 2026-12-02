@@ -433,8 +433,8 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
   have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
     (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
-      { state with transitions := state.transitions.insert unit transition, draft := {}, writes := [] } ctx.program
-      { state with transitions := state.transitions.insert unit transition, draft := {}, writes := [] }) notifying) writing
+      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] } ctx.program
+      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }) notifying) writing
   have queued := phases.queueBatch _ _ unit grouped groups kept
   obtain ⟨queuedTransitions, queuedIssuing⟩ := framing.queueBatch written unit grouped
   have recorded : (written.queueBatch unit grouped).transitions = state.transitions.insert unit transition :=
@@ -628,7 +628,7 @@ theorem settle_carries (contract : HookContract hooks inv) (phases : ClosurePhas
 
 /-- An input's start on a running instance holds no issue and no transition when the before-state is committed. -/
 theorem reset_between {before : State} (committed : Laws.State.Committed before) :
-    Between { before with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } :=
+    Between { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } :=
   ⟨fun index => by simp [committed.issued], by simp⟩
 
 /-- The clock moves neither the issue table nor the transitions. -/

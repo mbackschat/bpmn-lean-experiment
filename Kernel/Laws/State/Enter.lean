@@ -43,6 +43,7 @@ structure ScopeAppended (before after : State) (entry : ScopeOccurrence) (locals
   activations : after.activations = before.activations
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
+  offerRounds : after.offerRounds = before.offerRounds := by rfl
   draft : after.draft = before.draft
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -303,7 +304,8 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     enters.issuer formed.issuer, busy, indexed, owners,
     by rw [AttachedIndexed, enters.attachedIndex, enters.itemMap.1]; exact formed.attached,
     by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, resumes, reach, called,
-    triggers, formed.parkedTargets.sub enters.slots.parked, enters.slots.indexed formed.parkedIndexed⟩
+    triggers, formed.parkedTargets.sub enters.slots.parked, enters.slots.indexed formed.parkedIndexed,
+    formed.rounds.frame enters.offerRounds enters.transitions⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -707,7 +709,8 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   reach := reach
   called := formed.called
   triggers := formed.triggers
-  parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed }
+  parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed
+  rounds := formed.rounds }
   case claimed =>
     exact ⟨(fun item member attached reserved other inside same => formed.claimed.attached item
         (items_same member rfl) attached reserved other (items_same inside rfl) same),

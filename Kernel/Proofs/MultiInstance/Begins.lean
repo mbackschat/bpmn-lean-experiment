@@ -285,7 +285,7 @@ it: the draft it empties holds no fact, and its facts join the snapshot's. -/
 theorem BeginsKept.journal {program : Program} {s : State} (transition : Transition)
     (held : BeginsKept program T log unit s) (started : transition.started = s.draft.started := by exact rfl) :
     BeginsKept program (s.transitions.insert unit transition) log unit
-      { s with transitions := s.transitions.insert unit transition, draft := {}, writes := [] } := fun apart =>
+      { s with transitions := s.transitions.insert unit transition, offerRounds := s.offerCounted unit, draft := {}, writes := [] } := fun apart =>
   have kept := held apart
   ⟨⟨kept.1.unbegun, fun element named => kept.1.occurs element named, rfl,
     fun element loop looped fact inside looping => by

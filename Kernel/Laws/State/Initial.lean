@@ -83,6 +83,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   triggers := fun _ => by simp [initial_eq]
   parkedTargets := fun _ member => by simp [initial_eq] at member
   parkedIndexed := fun _ => by simp [initial_eq]
+  rounds := .empty (by simp [initial_eq]) (by simp [initial_eq])
   tokensIn := fun _ _ => by simp [initial_eq]
   owners := by
     rw [OwnersIndexed, initial_eq]

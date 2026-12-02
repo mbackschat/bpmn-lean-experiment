@@ -23,6 +23,10 @@ const mutants: Readonly<Record<string, Mutant>> = {
     from: "busyCount: record === null ? state.busyCount : busyUnmark(state.busyCount, occurrenceBusy(record)),",
     to: "busyCount: state.busyCount,",
   },
+  "Kernel.State.offerRounds": {
+    module: /\/packages\/kernel\/dist\/state\/summarized\.js$/u, writer: "offerCounted",
+    from: "orderedGetD(state.offerRounds, base, compareUnitKey, 0) + 1,", to: "orderedGetD(state.offerRounds, base, compareUnitKey, 0),",
+  },
   "Kernel.State.reachIn": {
     module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "leaveScope",
     from: "reachIn: reachUnmark(cleared.reachIn, scopeReach(entry)),",

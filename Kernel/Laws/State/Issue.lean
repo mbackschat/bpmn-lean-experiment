@@ -116,4 +116,60 @@ theorem notAfter_antisymm {units : UnitKey → UnitKey → Ordering} [Std.Orient
     cases uv : units u v <;> simp [uv, Ordering.swap] at first second
     rw [tied u v uv, Nat.le_antisymm first second]
 
+/-- A unit key offers the parked occurrence `occurrence` exactly when its round-0 offer unit (`UnitKey.offerBase?`) is
+the occurrence's (`UnitKey.offerUnit?` at round 0). -/
+theorem offers_iff (occurrence : OccurrenceId) (key : UnitKey) :
+    UnitKey.offers occurrence key = true ↔
+      ∃ base, UnitKey.offerUnit? occurrence 0 = some base ∧ key.offerBase? = some base := by
+  obtain ⟨root, path, spine, ok⟩ := key
+  unfold UnitKey.offers UnitKey.offerUnit? UnitKey.offerBase?
+  cases ordinal : occurrence.ordinal with
+  | fresh unit index =>
+    cases path with
+    | nil =>
+      simp only [Bool.false_eq_true, false_iff, not_exists, not_and, Option.some.injEq]
+      intro base made offered
+      subst made
+      cases offeredRoot : root.offerOf? with
+      | none => rw [offeredRoot] at offered; cases offered
+      | some x =>
+        rw [offeredRoot, Option.map_some, Option.some.injEq] at offered
+        exact UnitKey.push_ne_ofRoot _ _ _ offered.symm
+    | cons step rest =>
+      cases step with
+      | offer offered round =>
+        simp only [Bool.and_eq_true, beq_iff_eq, Option.some.injEq, exists_eq_left',
+          UnitKey.push_inj, UnitStep.offer.injEq, and_true]
+        exact and_comm
+      | _ => simp
+  | committed ordinal =>
+    cases path with
+    | nil =>
+      cases committed : occurrence.scope.committedScope with
+      | none => simp
+      | some scope =>
+        simp only [List.isEmpty_nil, Option.any_some, Bool.true_and, beq_iff_eq, Option.map_some,
+          Option.some.injEq, exists_eq_left']
+        constructor
+        · intro found; rw [found]; rfl
+        · intro offered
+          cases offeredRoot : root.offerOf? with
+          | none => rw [offeredRoot] at offered; cases offered
+          | some x =>
+            rw [offeredRoot, Option.map_some, Option.some.injEq] at offered
+            rw [(UnitRoot.offer.inj (UnitKey.ofRoot_inj.mp offered)).1]
+    | cons step rest =>
+      constructor
+      · intro offered
+        simp at offered
+      · rintro ⟨base, made, offered⟩
+        cases committed : occurrence.scope.committedScope with
+        | none => rw [committed] at made; cases made
+        | some scope =>
+          rw [committed] at made
+          simp only [Option.map_some, Option.some.injEq] at made
+          subst made
+          cases step <;> simp only [Option.some.injEq, reduceCtorEq] at offered
+          exact (UnitKey.push_ne_ofRoot _ _ _ offered).elim
+
 end Kernel.Laws.State

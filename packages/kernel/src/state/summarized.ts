@@ -5,7 +5,7 @@
  * compensation runs, beside the tokens, occurrences and scope occurrences the State layer alone writes) are written only
  * by the State layer, so each index is kept by its owner primitives and a feature inherits its coherence through them
  * (K0.12's coherence-laws group). These are the primitives a feature or `hooks.ts` calls, and the closure's token take
- * `step.ts` calls; each changes its field as the feature's own update did. The compensation records are written here too, since they share the runs' slot. Part of the
+ * `step.ts` calls and its journal's offer count `step/commit.ts` calls; each changes its field as the feature's own update did. The compensation records are written here too, since they share the runs' slot. Part of the
  * State layer, above `state.ts`. `scripts/kernel-guards-effects.ts` fails a write of a summarized field outside the State
  * layer and `step`.
  */
@@ -50,10 +50,24 @@ import {
   parkedReach,
   heldReach,
   positionUnit,
+  offerBase,
+  orderedGetD,
+  orderedHas,
+  type OrderedMap,
   type Issue,
 } from "../state.js";
 import { compareParkedPlace, placeOfArrival } from "./parked-order.js";
 import { orderedErase, orderedInsert } from "./occurrence.js";
+
+/**
+ * Lean's `State.offerCounted`: the offer index once the unit `unit` journals a transition (`offerRounds`): one more offer
+ * of the parked occurrence it offers (`offerBase`), unless a transition holds its key already, which the insert replaces.
+ */
+export function offerCounted(state: State, unit: UnitKey): OrderedMap<UnitKey, number> {
+  const base = offerBase(unit);
+  if (base === null || orderedHas(state.transitions, unit, compareUnitKey)) return state.offerRounds;
+  return orderedInsert(state.offerRounds, base, orderedGetD(state.offerRounds, base, compareUnitKey, 0) + 1, compareUnitKey);
+}
 
 /** Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. */
 export function takeToken(state: State, unit: UnitKey): State {

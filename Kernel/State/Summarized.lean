@@ -8,7 +8,7 @@ The content fields a DC21 or DC29 index summarizes (open items, the parked arriv
 compensation runs, beside the tokens, occurrences and scope occurrences the State layer alone writes) are written only
 by the State layer, so each index is kept by its owner primitives and a feature inherits its coherence through them,
 adding no coherence proof of its own (K0.12's coherence-laws group). These are the primitives a feature or `Kernel.Hooks`
-calls, and the closure's token take `Step.settle` calls; each changes its field as the feature's own update did. The compensation records are written here too, since
+calls, and the closure's token take `Step.settle` calls and its journal's offer count `Step.journalDraft` calls; each changes its field as the feature's own update did. The compensation records are written here too, since
 they share the runs' slot. Part of the State layer, above `Kernel.State`; `Kernel.Hooks` re-exports it.
 `scripts/kernel-effects.lean` fails a write of a summarized field outside the State layer and `Kernel.Step`.
 -/
@@ -18,6 +18,15 @@ public section
 namespace Kernel
 
 namespace State
+
+/-- The offer index once the unit `unit` journals a transition (`State.offerRounds`): one more offer of the parked
+occurrence it offers (`UnitKey.offerBase?`), unless a transition holds its key already, which the insert replaces. -/
+@[expose] def offerCounted (state : State) (unit : UnitKey) : TreeMap UnitKey Nat compare :=
+  match unit.offerBase? with
+  | some base =>
+    if state.transitions.contains unit then state.offerRounds
+    else state.offerRounds.insert base (state.offerRounds.getD base 0 + 1)
+  | none => state.offerRounds
 
 /-- Take the token queued under `unit` off the closure's queue, as the closure does before it moves the token. It
 reports the token's scope occurrence under `unit`, the issuer of the micro-step that moves it, not under the issuer that

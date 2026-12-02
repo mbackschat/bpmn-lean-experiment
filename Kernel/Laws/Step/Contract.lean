@@ -640,7 +640,7 @@ structure ClosurePhases (inv : Program → State → Prop) : Prop extends BodyPh
   and the write log. -/
   journal : ∀ program state unit (transition : Transition), inv program state → state.transitions[unit]? = none →
     transition.started = state.draft.started → transition.ended = state.draft.ended →
-    inv program { state with transitions := state.transitions.insert unit transition, draft := {}, writes := [] }
+    inv program { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }
   /-- `Step.conclude` moves the micro-step's batches under its unit key, a body's finish or a run's readiness under its
   root (`queueBatch`). -/
   queueBatch : ∀ program state unit grouped, GroupsRoots state grouped → inv program state →

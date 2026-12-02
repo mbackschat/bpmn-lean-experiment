@@ -214,7 +214,7 @@ theorem framed_phases : Laws.Step.Phases Framed :=
 
 /-- Clearing an input's journal, intents, draft and writes keeps `Framed`. -/
 theorem framed_reset {program : Program} {s : State} (holds : Framed program s) (committed : Laws.State.Committed s) :
-    Framed program { s with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    Framed program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
   ⟨Laws.State.reset_wellFormed holds.1 committed, holds.2.carry (.equal rfl rfl rfl rfl)⟩
 
 /-- A start's fresh instance runs no body. -/
@@ -624,7 +624,7 @@ theorem composed_contract {below : Issue → Issue → Prop} : Laws.Step.HookCon
 
 /-- Clearing an input's journal, intents, draft and writes keeps `Composed`. -/
 theorem composed_reset {below : Issue → Issue → Prop} {program : Program} {s : State} (holds : Composed below program s) (committed : Laws.State.Committed s) :
-    Composed below program { s with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
+    Composed below program { s with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := s.nextCompletion } :=
   ⟨Laws.State.reset_wellFormed holds.1 committed, ⟨holds.2.1.1.carry (.equal rfl rfl rfl rfl), fun apart =>
     (holds.2.1.2 apart).unmoved rfl rfl rfl rfl rfl rfl rfl fun _ pending => .inl pending⟩,
     holds.2.2.same (fun _ issued => issued) rfl rfl rfl⟩
@@ -786,7 +786,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩
   have journalled : Sided (mid.transitions.insert unit transition) log unit ctx.program
-      { mid with transitions := mid.transitions.insert unit transition, draft := {}, writes := [] } :=
+      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } :=
     ⟨Proofs.Step.phases.journal _ mid unit transition holds.1 (Laws.State.getElem?_of_contains fresh)
       (by simp [transition]) (by simp [transition]), holds.2.1.journal transition,
       framedNumbered_unmoved holds.2.2⟩

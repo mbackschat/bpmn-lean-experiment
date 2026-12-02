@@ -16,9 +16,10 @@ public section
 namespace Kernel.Step
 
 /-- How many times the closure already offered the parked occurrence `occurrence` (`UnitKey.offerUnit?`): the offer
-units among its transitions, a count, which reads no order. -/
+units among its transitions, a count, which reads no order, read off the offer index under its round-0 unit
+(`Laws.Step.offerRound_eq`). -/
 def offerRound (state : State) (occurrence : OccurrenceId) : Nat :=
-  (state.transitions.filter fun unit _ => UnitKey.offers occurrence unit).size
+  ((UnitKey.offerUnit? occurrence 0).bind (state.offerRounds[·]?)).getD 0
 
 /-- The arrival a join slot is offered among `slot`, the arrivals parked on one join in one scope occurrence: the one of
 greatest order position, so the offer, and the unit it runs as, are the slot's whatever order the closure parked them in

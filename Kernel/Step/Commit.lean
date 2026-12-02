@@ -25,7 +25,9 @@ def journalDraft (unit : UnitKey) (cause : Cause) (element : Option ElementId) (
     State :=
   let transition : Transition :=
     { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready }
-  { state with transitions := state.transitions.insert unit transition, draft := {}, writes := [] }
+  { state with
+      transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}
+      writes := [] }
 
 /-- The entries of a unit-keyed family in run order: by the position at which each unit ran, then by key, so the order
 never depends on the map's (KD7). -/
@@ -323,7 +325,7 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
   compact schedule start log
     { state with
         journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
-        transitions := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}
+        transitions := ∅, offerRounds := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}
         idled := idleSeed (busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope)))
           (idleCandidates state)
         busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))

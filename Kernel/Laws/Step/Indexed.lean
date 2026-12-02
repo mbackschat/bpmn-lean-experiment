@@ -138,8 +138,8 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
     (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
-      { mid with transitions := mid.transitions.insert unit transition, draft := {}, writes := [] } ctx.program
-      { mid with transitions := mid.transitions.insert unit transition, draft := {}, writes := [] }) notifying) writing
+      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } ctx.program
+      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] }) notifying) writing
   obtain ⟨_, ⟨writtenTransitions, _⟩, queuedWritten, ⟨idleWritten, -⟩⟩ := framedWritten
   obtain ⟨queuedTransitions, _⟩ := framing.queueBatch written unit grouped
   have queued : (written.queueBatch unit grouped).queuedTokens = written.batchTokens.zipIdx.foldl
@@ -210,8 +210,8 @@ theorem conclude_parked (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
     (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
-      { mid with transitions := mid.transitions.insert unit transition, draft := {}, writes := [] } ctx.program
-      { mid with transitions := mid.transitions.insert unit transition, draft := {}, writes := [] }) notifying) writing
+      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } ctx.program
+      { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] }) notifying) writing
   obtain ⟨_, -, -, ⟨-, parkedWritten⟩⟩ := framedWritten
   obtain ⟨_, grows, local_⟩ := framing.queueParked _ _ unit grouped
     ((parkedMid.kept rfl (.same rfl rfl)).trans parkedWritten)
@@ -595,7 +595,7 @@ theorem settlesFrom_of (contract : HookContract hooks inv) (phases : ClosurePhas
 
 /-- An input's start on a committed state queues no token, has run no unit and reports every idle scope occurrence. -/
 theorem reset_unqueued {before start : State} {at? : Option Nat} (committed : Laws.State.Committed before)
-    (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } = .ok start) :
+    (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } = .ok start) :
     start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start := by
   rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact ⟨committed.unqueued, rfl, committed.tracked⟩
 
@@ -622,7 +622,7 @@ theorem running_settles (contract : HookContract hooks inv) (phases : ClosurePha
     (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
     (based : ∀ program s, inv program s → base program s) {program : Program} {before : State} {input : Input}
     {after : State} (committed : Laws.State.Committed before)
-    (holds : inv program { before with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
+    (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
     (ran : step hooks program (some before) input = .ok after) :
     ∃ (start : State) (settled : State × RunLog), (inv program settled.1 ∧ Between settled.1) ∧
       orderJournal program.options.branchSchedule start (.ok settled) = .ok after := by
@@ -633,7 +633,7 @@ theorem running_settles (contract : HookContract hooks inv) (phases : ClosurePha
     obtain ⟨clocked, stepped, settling, made⟩ := rest
     obtain rfl := Option.some.inj present
     have entered : inv (inputCtx hooks program input).program
-        { before with journal := [], intents := [], transitions := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } := by
+        { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } := by
       rw [inputCtx_program]
       exact holds
     have started := advanceClock_keeps phases.toBodyPhases entered clocked

@@ -401,6 +401,7 @@ structure SlotsOnly (s t : State) : Prop where
   queuedSignals : t.queuedSignals = s.queuedSignals := by rfl
   failure : t.failure = s.failure := by rfl
   transitions : t.transitions = s.transitions := by rfl
+  offerRounds : t.offerRounds = s.offerRounds := by rfl
   draft : t.draft = s.draft := by rfl
   tokensIn : t.tokensIn = s.tokensIn := by rfl
   owners : t.owners = s.owners := by rfl
@@ -415,7 +416,8 @@ abbrev SlotsOnly.onto (s t : State) : State :=
            itemOrdinals := s.itemOrdinals, scopeOrdinals := s.scopeOrdinals, occurrenceOrdinals := s.occurrenceOrdinals
            issuing := s.issuing, issueNext := s.issueNext, issued := s.issued, activations := s.activations
            batchSignals := s.batchSignals, queuedSignals := s.queuedSignals, failure := s.failure
-           transitions := s.transitions, draft := s.draft, tokensIn := s.tokensIn, owners := s.owners
+           transitions := s.transitions, offerRounds := s.offerRounds, draft := s.draft, tokensIn := s.tokensIn
+           owners := s.owners
            attached := s.attached, elements := s.elements, calledIn := s.calledIn }
 
 theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s t := by
@@ -423,7 +425,7 @@ theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s
   rw [← same.instanceId, ← same.status, ← same.scopeMap, ← same.occurrenceMap, ← same.batchTokens,
     ← same.queuedTokens, ← same.variables, ← same.openItems, ← same.itemOrdinals, ← same.scopeOrdinals,
     ← same.occurrenceOrdinals, ← same.issuing, ← same.issueNext, ← same.issued, ← same.activations,
-    ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.draft, ← same.tokensIn,
+    ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.offerRounds, ← same.draft, ← same.tokensIn,
     ← same.owners, ← same.attached, ← same.elements, ← same.calledIn]
 
 /-! ## Narrowing -/
@@ -452,6 +454,9 @@ structure Narrows (before after : State) : Prop where
   /-- The units that ran keep their transitions (`IssuerFresh.ran`); a change that leaves the transitions alone proves
   it by default. -/
   ran : ∀ unit, before.transitions.contains unit = true → after.transitions.contains unit = true := by exact fun _ => id
+  /-- The offer index stays counted (`RoundsCounted`); a change that leaves it and the transitions alone proves it by
+  default. -/
+  rounds : RoundsCounted before → RoundsCounted after := by exact id
   /-- The running-context index stays coherent (`HoldersIndexed`); a change that leaves the compensation slot alone
   proves it by default. -/
   holders : HoldersIndexed before.slots.compensation → HoldersIndexed after.slots.compensation := by exact id
@@ -562,6 +567,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   triggers := narrows.triggers formed.triggers
   parkedTargets := formed.parkedTargets.sub narrows.slots.parked
   parkedIndexed := narrows.slots.indexed formed.parkedIndexed
+  rounds := narrows.rounds formed.rounds
   distinct := distinct
   startedOnce := once
   activations := ⟨by simpa [State.counts, narrows.activations] using formed.activations.positive,
@@ -652,6 +658,7 @@ structure SameButVariables (before after : State) : Prop where
   elements : after.elements = before.elements := by rfl
   reachIn : after.reachIn = before.reachIn := by rfl
   calledIn : after.calledIn = before.calledIn := by rfl
+  offerRounds : after.offerRounds = before.offerRounds := by rfl
 
 theorem SameButVariables.scopes {before after : State} (same : SameButVariables before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, same.scopeMap]
@@ -673,7 +680,8 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       signals := by rw [same.signals]; exact .refl _,
       starts := by simp [starts, same.transitions, same.draft],
       slots := .same same.slots, issued := same.issued, issuing := same.issuing, issueNext := same.issueNext,
-      ran := fun _ held => same.transitions ▸ held, holders := fun held => same.slots ▸ held,
+      ran := fun _ held => same.transitions ▸ held, rounds := fun held => held.frame same.offerRounds same.transitions,
+      holders := fun held => same.slots ▸ held,
       resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn,
       tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners,
       attached := fun held => by rw [same.attached, same.items]; exact held,

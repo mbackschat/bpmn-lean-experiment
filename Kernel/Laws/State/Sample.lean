@@ -146,6 +146,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   triggers := fun _ => by simp [sample]
   parkedTargets := fun _ member => by simp [sample] at member
   parkedIndexed := fun _ => by simp [sample]
+  rounds := .empty (by simp [sample]) (by simp [sample])
   tokensIn := fun _ _ => by simp [sample]
   owners := ownersOf_indexed sampleScopes
   attached := itemsOf_indexed (·.attachedTo) (ofItems [innerItem kind, outerItem kind])

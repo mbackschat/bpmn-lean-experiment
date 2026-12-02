@@ -1,3 +1,5 @@
+// size-exception: the State record and its primitives pair with Kernel/State.lean field by field and function by
+// function, so an index field the DC29 field table adds lands here rather than in a split of that pairing.
 /**
  * Kernel runtime state, transcribed from `Kernel/State.lean`.
  *
@@ -98,7 +100,7 @@ export {
 } from "./state/key.js";
 export {
   type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, committedScope, finishUnit, idleUnit, type Issued, type Issuer, issuerFor, issuerUnit,
-  type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, positionUnit, offersOccurrence, offerUnit, readyUnit, scopeFresh, seedUnit,
+  type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, positionUnit, offerBase, offerUnit, readyUnit, scopeFresh, seedUnit,
 } from "./state/issue.js";
 export {
   type OrderedMap, orderedAny, orderedCount, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedPut, orderedSize, orderedTake,
@@ -366,6 +368,8 @@ export interface State {
   readonly intents: readonly BroadcastIntent[];
   /** The transitions of the closure in progress, each keyed by the unit that ran it; empty at commit (DC4). */
   readonly transitions: OrderedMap<UnitKey, Transition>;
+  /** Lean's offer index (DC21, DC29): the offers among `transitions` under each round-0 offer unit (`offerCounted`). */
+  readonly offerRounds: OrderedMap<UnitKey, number>;
   readonly draft: Draft;
   /**
    * Lean's busy index (DC21, DC29): each scope occurrence's multiplicity in `busyEntries`, no entry for zero. Written with
@@ -460,7 +464,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     failure: null,
     journal: [],
     intents: [],
-    transitions: null,
+    transitions: null, offerRounds: null,
     draft: emptyDraft,
     busyCount: null,
     idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, calledIn: null, leftInstances: null,

@@ -10,9 +10,8 @@ import {
   BranchSchedule, assertNever, elementGateway, mergeSort, programElement, programTarget, type ElementId,
 } from "../il/types.js";
 import {
-  SemanticCause, committed, issuerFor, occurrenceIdParts, occurrenceOf,
-  offersOccurrence, offerUnit,
-  orderedCount, parkedLeastBy, semanticFailure, type Issue, type OccurrenceId, type Parked, type Result,
+  SemanticCause, committed, compareUnitKey, issuerFor, occurrenceIdParts, occurrenceOf,
+  offerUnit, orderedGetD, parkedLeastBy, semanticFailure, type Issue, type OccurrenceId, type Parked, type Result,
   type ScopeOccurrenceId, type State, type UnitKey,
 } from "../state.js";
 import { ctxPositionLe, type Ctx, type Hooks } from "../hooks.js";
@@ -25,10 +24,11 @@ export type Reoffered = Readonly<{ gateway: ElementId; scope: ScopeOccurrenceId;
 
 /**
  * Lean's `offerRound`: how many times the closure already offered the parked occurrence `occurrence` (`offerUnit`): the
- * offer units among its transitions, a count, which reads no order.
+ * offer units among its transitions, a count, which reads no order, read off the offer index under its round-0 unit.
  */
 export function offerRound(state: State, occurrence: OccurrenceId): number {
-  return orderedCount(state.transitions, (unit) => offersOccurrence(state.issued, occurrence, unit));
+  const base = offerUnit(state.issued, occurrence, 0);
+  return base === null ? 0 : orderedGetD(state.offerRounds, base, compareUnitKey, 0);
 }
 
 /**

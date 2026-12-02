@@ -532,7 +532,7 @@ function onRunning(
   if (before === null) return failed(FailureTag.Rejected, "instance-not-started");
   if (before.status !== InstanceStatus.Running) return failed(FailureTag.Rejected, "instance-not-running");
   const advanced = advanceClock(atMs, {
-    ...before, journal: [], intents: [], transitions: null, outboxes: null, draft: emptyDraft, writes: [],
+    ...before, journal: [], intents: [], transitions: null, offerRounds: null, outboxes: null, draft: emptyDraft, writes: [],
     completionBase: before.nextCompletion,
   });
   if (!advanced.ok) return advanced;

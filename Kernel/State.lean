@@ -218,6 +218,10 @@ structure State where
   /-- The transitions of the closure in progress, each keyed by the unit that ran it: content, ordered into `journal` by
   the run log at commit, then emptied (DC4). -/
   transitions : TreeMap UnitKey Transition compare := ∅
+  /-- The offer index (DC21, DC29): how many of `transitions` offer each parked occurrence, keyed by its round-0 offer
+  unit (`UnitKey.offerBase?`, `Laws.State.RoundsCounted`), so `Step.offerRound` is one lookup, never a pass over the
+  transitions. Written only beside them, by `Step.journalDraft` (`State.offerCounted`), and emptied with them. -/
+  offerRounds : TreeMap UnitKey Nat compare := ∅
   draft : Draft := {}
   /-- The busy index (DC21, DC29): how many entries keep each scope occurrence busy, the multiplicity of each in
   `State.busyScopes` (`Laws.State.BusyCounted`), with no entry for a count of zero. Written with the entries it counts,

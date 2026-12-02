@@ -265,6 +265,7 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   variables : after.variables = before.variables
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
+  offerRounds : after.offerRounds = before.offerRounds := by rfl
   issuing : after.issuing = before.issuing
   ended : after.draft.ended = before.draft.ended
   status : after.status = before.status
@@ -498,7 +499,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds⟩
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | ⟨old, _⟩
@@ -719,6 +720,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case triggers => exact begins.slots ▸ formed.triggers
   case parkedTargets => exact begins.slots ▸ formed.parkedTargets
   case parkedIndexed => exact (SlotsWithin.same begins.slots).indexed formed.parkedIndexed
+  case rounds => exact formed.rounds.frame begins.offerRounds begins.transitions
   case reach => exact reach
   case tokensIn => exact by rw [TokensIndexed, begins.queued, begins.index]; exact formed.tokensIn
   case owners => exact by rw [OwnersIndexed, begins.ownersIndex, begins.scopeMap]; exact formed.owners

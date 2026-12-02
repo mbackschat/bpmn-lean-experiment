@@ -581,6 +581,16 @@ theorem compact_triggers {start : State} {log : RunLog} {s t : State} (ran : com
   rw [frame, renameState_eq, renameSlots_eq]
   exact runTriggersOf_counted _
 
+/-- The commit keeps the offer index counted: it renames neither the index nor the transitions. -/
+theorem compact_rounds {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+    (counted : RoundsCounted s) : RoundsCounted t := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact counted
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq]
+  exact counted
+
 /-- A renamed continuation into a body is the renaming of a continuation into a body. -/
 theorem _root_.Kernel.Continuation.rekey_eq_multiInstance {continuation : Continuation}
     {occurrence : OccurrenceId → OccurrenceId} {scope : ScopeOccurrenceId → ScopeOccurrenceId} {body : OccurrenceId}

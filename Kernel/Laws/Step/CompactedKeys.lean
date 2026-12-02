@@ -603,7 +603,8 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     called := compact_called ran formed.called
     triggers := compact_triggers ran formed.triggers
     parkedTargets := compact_parkedTargets ran formed.parkedTargets, parkedIndexed := compact_parkedIndexed ran formed.parkedIndexed (parked_kept settled)
-      (parked_apart counted owned rooted settled) }
+      (parked_apart counted owned rooted settled)
+    rounds := compact_rounds ran (.empty rfl rfl) }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/
 theorem orderJournal_wellFormed {program : Program} {start state : State} {log : RunLog} {after : State}

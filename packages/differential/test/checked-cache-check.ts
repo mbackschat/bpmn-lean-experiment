@@ -40,6 +40,7 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   queuedSignals: by(kernel.compareUnitKey),
   outboxes: by(kernel.compareUnitKey),
   transitions: by(kernel.compareUnitKey),
+  offerRounds: by(kernel.compareUnitKey),
   busyCount: by(kernel.compareScopeOccurrenceId),
   idled: by(kernel.compareUnitKey),
   "idled[]": by(kernel.compareScopeOccurrenceId),
@@ -289,6 +290,17 @@ export const indexRows: readonly IndexRow[] = [
   {
     lean: "Kernel.State.busyCount", read: (state) => state.busyCount, index: busyWeights,
     law: (state) => busyWeights(kernel.busyMark(null, rename.busyEntries(state))),
+  },
+  {
+    lean: "Kernel.State.offerRounds", read: (state) => state.offerRounds, index: busyWeights,
+    law: (state) => {
+      const weights: Weights = new Map();
+      for (const [unit] of entriesOf(state.transitions)) {
+        const base = kernel.offerBase(unit as UnitKey);
+        if (base !== null) add(weights, keyText(base), 1);
+      }
+      return weights;
+    },
   },
   {
     lean: "Kernel.State.reachIn", read: (state) => state.reachIn, index: reachWeights,

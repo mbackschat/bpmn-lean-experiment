@@ -54,6 +54,15 @@ def UnitKey.offers (occurrence : OccurrenceId) (key : UnitKey) : Bool :=
   | .committed ordinal, _ => key.path.isEmpty && occurrence.scope.committedScope.any fun scope =>
       key.root.offerOf? == some { scope, element := occurrence.element, ordinal }
 
+/-- The round-0 offer unit (`offerUnit?`) of the parked occurrence `key` offers (`offers`), `none` for a key that offers
+none: where `State.offerRounds` counts its offers. A key offers the occurrences whose round-0 unit this is, so one lookup
+replaces `offers`' pass over the transitions (`Laws.State.offers_iff`). -/
+def UnitKey.offerBase? (key : UnitKey) : Option UnitKey :=
+  match key.parent? with
+  | some (parent, .offer index _) => some (parent.push (.offer index 0))
+  | some _ => none
+  | none => key.root.offerOf?.map fun occurrence => .ofRoot (.offer occurrence 0)
+
 /-- The unit key of the `ordinal`th finish of the Multi-Instance body of `element` whose instances the scope occurrence
 `scope` holds (DC30), as `idleUnit?` keys an idle check: a root naming it when it is committed, a step below the unit
 that issued it when it was issued in the closure; `none` for the process root, which holds no body's instances, and for

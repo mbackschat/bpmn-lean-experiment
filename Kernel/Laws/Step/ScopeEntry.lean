@@ -96,6 +96,7 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     | exact Keyed.insert_pairs_comm _ _ _ _ _ (issues 0 0) (issues 0 1) (issues 1 0) (issues 1 1)
     | exact Keyed.insert_comm_ne _ _ _ keys
     | exact Keyed.insert_comm_ne _ _ _ distinct
+    | exact offerCounted_comm distinct newU newV rfl rfl rfl rfl rfl rfl rfl rfl
     | (simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none, State.calledAt,
         List.filterMap_nil, busyUnmark_nil]
        exact busyMark_swap ..)

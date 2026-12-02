@@ -8,6 +8,7 @@ public import Kernel.Laws.State.TokenIndex
 public import Kernel.Laws.State.Owned
 public import Kernel.Laws.State.Reach
 public import Kernel.Laws.State.ActivationCounts
+public import Kernel.Laws.State.Rounds
 
 /-! # Laws of the kernel state: the invariant
 
@@ -649,14 +650,6 @@ abbrev TokensIndexed (s : State) : Prop := TokensIndexedBy s.tokensIn s.queuedTo
 /-- `State.owners` indexes the owners of `State.scopeMap` (`OwnersIndexedBy`). -/
 abbrev OwnersIndexed (s : State) : Prop := OwnersIndexedBy s.owners s.scopeMap
 
-/-- `State.idle` reads the index as the content it summarizes (DC29): where the index counts the busy list, idleness is
-the absence from it. -/
-theorem idle_busyScopes {s : State} (counted : BusyCounted s) (scope : ScopeOccurrenceId) :
-    s.idle scope = !s.busyScopes.contains scope := by
-  unfold State.idle
-  rw [counted scope]
-  cases member : s.busyScopes.contains scope <;> simp_all [List.count_eq_zero]
-
 /-- The parking order index indexes the parked arrivals (DC14, DC21), so its reads are the map's (`leastParked_eq`). -/
 abbrev ParkedIndexed (s : State) : Prop := Covers s.slots.parkedIndex s.slots.parkedMap
 
@@ -697,6 +690,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   triggers : TriggersCounted s.slots.compensation
   parkedTargets : ParkedTargets program s.slots.parkedMap
   parkedIndexed : ParkedIndexed s
+  rounds : RoundsCounted s
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
 stands (`Owned.itemOccurrences`). -/

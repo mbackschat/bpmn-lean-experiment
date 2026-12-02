@@ -87,6 +87,7 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       instances := fun x member => ?_, activations := by rw [shape]; exact cleared.activations,
       issued := by rw [shape]; exact cleared.issued, issuing := by rw [shape]; exact cleared.issuing,
       issueNext := by rw [shape]; exact cleared.issueNext,
+      offerRounds := by rw [shape]; exact cleared.offerRounds,
       occurrenceGrows := leaveScope_occurrenceGrows formed.distinct.scopesKeyed scope,
       scopeGrows := leaveScope_grows formed.distinct.scopesKeyed scope,
       signals := by rw [shape]; exact cleared.signals, queues := by
@@ -458,6 +459,7 @@ structure ItemsWithdrawn (before after : State) : Prop where
   queuedTokens : after.queuedTokens = before.queuedTokens
   slots : after.slots = before.slots
   transitions : after.transitions = before.transitions
+  offerRounds : after.offerRounds = before.offerRounds := by rfl
   draft : after.draft = before.draft
 
 theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (second : ItemsWithdrawn b c) :
@@ -476,10 +478,11 @@ theorem ItemsWithdrawn.trans {a b c : State} (first : ItemsWithdrawn a b) (secon
   queuedTokens := second.queuedTokens.trans first.queuedTokens
   slots := second.slots.trans first.slots
   transitions := second.transitions.trans first.transitions
+  offerRounds := second.offerRounds.trans first.offerRounds
   draft := second.draft.trans first.draft
 
 theorem ItemsWithdrawn.refl (t : State) : ItemsWithdrawn t t :=
-  ⟨fun _ inside => inside, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨fun _ inside => inside, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem ItemsWithdrawn.scopes {before after : State} (kept : ItemsWithdrawn before after) : after.scopes = before.scopes :=
   scopes_congr kept.scopeMap
@@ -498,7 +501,7 @@ theorem ItemsWithdrawn.allQueuedTokens {before after : State} (kept : ItemsWithd
 
 theorem withdrawInside_withdrawn (t : State) (scope : ScopeOccurrenceId) : ItemsWithdrawn t (t.withdrawInside scope) := by
   rw [withdrawInside_eq]
-  refine ⟨fun _ inside => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨fun _ inside => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   obtain ⟨k, found⟩ := mem_itemList.mp inside
   exact mem_itemList.mpr ⟨k, ItemsSub.filter _ _ k _ found⟩
 
