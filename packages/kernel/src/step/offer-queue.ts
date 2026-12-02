@@ -10,7 +10,7 @@
  */
 import { BranchSchedule, assertNever } from "../il/types.js";
 import {
-  compareUnitKey, committed, freshIssue, orderedEntries, orderedErase, orderedGet, orderedGetD, orderedInsert, orderedMinKey,
+  compareScopeOccurrenceId, compareUnitKey, committed, freshIssue, orderedEntries, orderedErase, orderedGet, orderedGetD, orderedInsert, orderedMinKey,
   orderedSize, positionUnit, type ReportList, seedUnit, type OrderedMap, type Result, type ScopeOccurrenceId, type State, type UnitKey,
 } from "../state.js";
 import { type Ctx, type Hooks } from "../hooks.js";
@@ -97,16 +97,17 @@ export function offerQueueMarkReported(unit: UnitKey, before: State, state: Stat
 
 /**
  * Lean's `OfferQueue.markPending`: the queue with every join slot of each pending scope occurrence at its place in
- * `state`, and none pending. Each scope occurrence is marked once, which marks what Lean's fold over the list marks.
+ * `state`, and none pending. A scope occurrence reported more than once is marked at its first visit only (`seen`, the
+ * ordered set Lean's fold carries): within one read the state is fixed, so marking it again would change no place.
  */
 function markPending(ctx: Ctx, log: RunLog, state: State, queue: OfferQueue): OfferQueue {
-  const seen = new Set<ScopeOccurrenceId>();
+  let seen: OrderedMap<ScopeOccurrenceId, true> = null;
   let marked: OfferQueue = { ...queue, pending: null };
   for (let list = queue.pending; list !== null; list = list.rest) {
     for (let at = list.scopes; at !== null; at = at.rest) {
-      if (seen.has(at.scope)) continue;
-      seen.add(at.scope);
+      if (orderedGet(seen, at.scope, compareScopeOccurrenceId) !== undefined) continue;
       for (const slot of scopeSlots(state, at.scope)) marked = mark(ctx, log, state, marked, slot);
+      seen = orderedInsert(seen, at.scope, true, compareScopeOccurrenceId);
     }
   }
   return marked;

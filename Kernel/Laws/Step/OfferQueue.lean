@@ -429,33 +429,87 @@ theorem offerPlace_slot (ctx : Ctx) (log : RunLog) (state : State) (slot : SlotK
   unfold offerPlace
   split <;> (try split) <;> rfl
 
-/-- `OfferQueue.markPending` restated: the join slots of the pending scope occurrences marked at their places in turn,
-with none pending. -/
+/-- The first-visit fold of `OfferQueue.markPending` marks, from a queue that marked the slots `marked` of the scope
+occurrences `seen` holds, the slots of a list that holds exactly the join slots of those and of `pending`. -/
+theorem markFirst_spec (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQueue) :
+    ∀ (pending : List ScopeOccurrenceId) (seen : TreeMap ScopeOccurrenceId Unit compare) (marked : List SlotKey),
+      (∀ k, k ∈ marked ↔ ∃ x, seen.contains x = true ∧ k ∈ scopeSlots state x) →
+      ∃ slots : List SlotKey, (pending.foldl (fun (acc : OfferQueue × TreeMap ScopeOccurrenceId Unit compare) scope =>
+          if acc.2.contains scope then acc
+          else ((scopeSlots state scope).foldl (OfferQueue.mark ctx log state) acc.1, acc.2.insert scope ()))
+          (marked.foldl (OfferQueue.mark ctx log state) queue, seen)).1 = slots.foldl (OfferQueue.mark ctx log state) queue ∧
+        ∀ k, k ∈ slots ↔ ∃ x, (seen.contains x = true ∨ x ∈ pending) ∧ k ∈ scopeSlots state x
+  | [], _, marked, holds => ⟨marked, rfl, fun k => by simp [holds k]⟩
+  | scope :: rest, seen, marked, holds => by
+    simp only [List.foldl_cons]
+    split
+    · next held =>
+      obtain ⟨slots, folded, inside⟩ := markFirst_spec ctx log state queue rest seen marked holds
+      refine ⟨slots, folded, fun k => (inside k).trans ?_⟩
+      constructor
+      · rintro ⟨x, here, slot⟩; exact ⟨x, here.imp_right (.tail _), slot⟩
+      · rintro ⟨x, here | here, slot⟩
+        · exact ⟨x, .inl here, slot⟩
+        · rcases List.mem_cons.mp here with rfl | later
+          · exact ⟨x, .inl held, slot⟩
+          · exact ⟨x, .inr later, slot⟩
+    · rw [← List.foldl_append]
+      obtain ⟨slots, folded, inside⟩ := markFirst_spec ctx log state queue rest (seen.insert scope ())
+        (marked ++ scopeSlots state scope) fun k => by
+          rw [List.mem_append, holds k]
+          constructor
+          · rintro (⟨x, here, slot⟩ | slot)
+            · exact ⟨x, by simp [here], slot⟩
+            · exact ⟨scope, by simp, slot⟩
+          · rintro ⟨x, here, slot⟩
+            rw [Std.ExtTreeMap.contains_insert, Bool.or_eq_true, beq_iff_eq] at here
+            rcases here with same | here
+            · exact .inr (Std.LawfulEqOrd.eq_of_compare same ▸ slot)
+            · exact .inl ⟨x, here, slot⟩
+      refine ⟨slots, folded, fun k => (inside k).trans ?_⟩
+      constructor
+      · rintro ⟨x, here | here, slot⟩
+        · rw [Std.ExtTreeMap.contains_insert, Bool.or_eq_true, beq_iff_eq] at here
+          rcases here with same | here
+          · exact ⟨x, .inr (Std.LawfulEqOrd.eq_of_compare same ▸ .head _), slot⟩
+          · exact ⟨x, .inl here, slot⟩
+        · exact ⟨x, .inr (.tail _ here), slot⟩
+      · rintro ⟨x, here | here, slot⟩
+        · exact ⟨x, .inl (by simp [here]), slot⟩
+        · rcases List.mem_cons.mp here with rfl | later
+          · exact ⟨x, .inl (by simp), slot⟩
+          · exact ⟨x, .inr later, slot⟩
+
+/-- `OfferQueue.markPending` restated: the join slots of the pending scope occurrences, each scope occurrence's once,
+marked at their places in turn, with none pending. -/
 theorem markPending_eq (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQueue) :
-    OfferQueue.markPending ctx log state queue =
-      { (queue.pending.flatMap (scopeSlots state)).foldl (OfferQueue.mark ctx log state) queue with pending := [] } := by
-  unfold OfferQueue.markPending
-  rw [List.foldl_flatMap]
+    ∃ slots : List SlotKey, OfferQueue.markPending ctx log state queue =
+      { slots.foldl (OfferQueue.mark ctx log state) queue with pending := [] } ∧
+      ∀ k, k ∈ slots ↔ k ∈ queue.pending.flatMap (scopeSlots state) := by
+  obtain ⟨slots, folded, inside⟩ := markFirst_spec ctx log state queue queue.pending ∅ [] fun k => by simp
+  refine ⟨slots, by unfold OfferQueue.markPending; rw [← folded]; rfl, fun k => (inside k).trans ?_⟩
+  rw [List.mem_flatMap]
+  simp
 
 /-- Marking the pending scope occurrences' join slots leaves a queue that covers the state with none pending. -/
 theorem markPending_covered {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : State} {queue : OfferQueue}
     (tagged : Tagged state.slots.parkedIndex) (covered : Covered hooks ctx log state queue) :
     Covered hooks ctx log state (OfferQueue.markPending ctx log state queue) ∧
       (OfferQueue.markPending ctx log state queue).pending = [] := by
-  rw [markPending_eq]
-  obtain ⟨-, marked, kept, places⟩ := marks_spec ctx log state (queue.pending.flatMap (scopeSlots state)) queue
-  have pendingSlot : ∀ slot ∈ joinSlots state, slot.scope ∈ queue.pending →
-      slot ∈ queue.pending.flatMap (scopeSlots state) := fun slot inside pending =>
-    List.mem_flatMap.mpr ⟨_, pending, (mem_joinSlots_iff tagged).mp inside⟩
+  obtain ⟨slots, eq, same⟩ := markPending_eq ctx log state queue
+  rw [eq]
+  obtain ⟨-, marked, kept, places⟩ := marks_spec ctx log state slots queue
+  have pendingSlot : ∀ slot ∈ joinSlots state, slot.scope ∈ queue.pending → slot ∈ slots := fun slot inside pending =>
+    (same slot).mpr (List.mem_flatMap.mpr ⟨_, pending, (mem_joinSlots_iff tagged).mp inside⟩)
   refine ⟨⟨fun slot inside _ unmarked => ?_, fun slot p dirty => ?_⟩, rfl⟩
-  · by_cases inM : slot ∈ queue.pending.flatMap (scopeSlots state)
+  · by_cases inM : slot ∈ slots
     · change (List.foldl _ queue _).dirty[slot]? = none at unmarked
       rw [marked slot inM] at unmarked; cases unmarked
     · change (List.foldl _ queue _).dirty[slot]? = none at unmarked
       rw [kept slot inM] at unmarked
       exact covered.refused slot inside (fun pending => inM (pendingSlot slot inside pending)) unmarked
   · change (List.foldl _ queue _).dirty[slot]? = some p at dirty
-    by_cases inM : slot ∈ queue.pending.flatMap (scopeSlots state)
+    by_cases inM : slot ∈ slots
     · rw [marked slot inM] at dirty
       cases dirty
       exact ⟨offerPlace_slot ctx log state slot, places _ (.inr ⟨slot, inM, rfl⟩), fun _ _ => rfl⟩

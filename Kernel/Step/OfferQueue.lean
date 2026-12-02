@@ -68,9 +68,13 @@ def OfferQueue.mark (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQue
   let place := offerPlace ctx log state slot
   { queue with places := queue.places.insert place (), dirty := queue.dirty.insert slot place }
 
-/-- The queue with every join slot of the pending scope occurrences at its place in `state`, and none pending. -/
+/-- The queue with every join slot of the pending scope occurrences at its place in `state`, and none pending. A scope
+occurrence the micro-steps reported more than once is marked at its first visit only (`seen`): within one read the state
+is fixed, so marking its slots again would put each at the place it already holds. -/
 def OfferQueue.markPending (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQueue) : OfferQueue :=
-  { queue.pending.foldl (fun queue scope => (scopeSlots state scope).foldl (mark ctx log state) queue) queue with
+  { (queue.pending.foldl (fun (marked : OfferQueue × TreeMap ScopeOccurrenceId Unit compare) scope =>
+      if marked.2.contains scope then marked
+      else ((scopeSlots state scope).foldl (mark ctx log state) marked.1, marked.2.insert scope ())) (queue, ∅)).1 with
     pending := [] }
 
 /-- The queue once the unit `unit` ran from `before` to `state`, with pending each scope occurrence it reported
