@@ -618,7 +618,7 @@ theorem keysAux_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases 
 keeps it of a committed before-state (`KeepsScopes.self`). -/
 theorem keepsScopesWalk_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.Phases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) : KeepsScopesWalk Registry.hooks :=
-  fun _ _ before _ formed committed rested ran =>
+  fun _ _ before _ ⟨formed, committed, rested⟩ ran =>
     (Proofs.State.running_keeps (keepsScopes_contract ops before) (keepsScopes_phases phases before formed committed)
       (Laws.Step.complete_keeps (keepsScopes_contract ops before) (keepsScopes_phases phases before formed committed).toBodyPhases
         (keepsScopes_pipelinePhases pipeline before) Proofs.State.stateFacts)

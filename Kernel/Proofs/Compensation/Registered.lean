@@ -783,7 +783,7 @@ theorem registeredFormed_start {program : Program} {input : Input} {after : Stat
 theorem registered_commits {program : Program} {before after : State}
     (commits : Commits Registry.hooks footprintReads footprintWrites program before after) :
     RegisteredFormed program after :=
-  have ⟨formed, committed, rested, stepped⟩ := commits
+  have ⟨⟨formed, committed, rested⟩, stepped⟩ := commits
   (registeredFormed_stepKeeps ⟨formed, stepped.1⟩ committed rested stepped.2.choose_spec).1
 
 /-- No record a run claimed is retained again under the registered hooks. -/

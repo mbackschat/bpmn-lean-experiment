@@ -165,6 +165,15 @@ last read refused it and the commit moved nothing that read reads at a scope occ
   s.batchSignals = [] ∧ (s.status = .running → ∀ ctx : Ctx, ctx.program = program → ∀ slot ∈ joinSlots s,
     slot.scope ∉ s.offerSeed → slotTry hooks (settleCtx ctx {} s) s slot = .ok none)
 
+/-- A state an input may start from: well-formed under the program it runs, committed and rested, which every committed
+input reads of its before-state beside a lane's own invariant and leaves of its after-state
+(`Kernel.Proofs.State.StepKeepsWellFormed`). Not a clause of `WellFormed`: a closure's intermediate states, which every
+State primitive keeps well-formed, are neither committed nor rested. -/
+structure AtRest (hooks : Hooks) (program : Program) (s : State) : Prop where
+  formed : Laws.State.WellFormed program s
+  committed : Laws.State.Committed s
+  rested : Rested hooks program s
+
 /-- **A join slot's refused offer carries to every state that reads alike at its scope occurrence**: the offered
 arrival (`PickAgree`), the reach and resume entries (`OfferAgree`), and a record of the offered arrival's occurrence
 there of its incoming flow and scope occurrence, under a context of the same program, between unbatched states, for an

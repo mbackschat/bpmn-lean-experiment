@@ -43,19 +43,16 @@ variable {le : Issue → Issue → Bool}
 open Kernel
 open Kernel.Laws.State (WellFormed)
 
-/-- A committed input keeps a committed, rested state well-formed under the program it runs, and commits a rested
-one (`Laws.Step.Rested`: no join slot outside the commit's seed can be offered). -/
+/-- A committed input keeps a state at rest under the program it runs (`Laws.Step.AtRest`: well-formed, committed
+and rested, so that no join slot outside the commit's seed can be offered). -/
 def StepKeepsWellFormed (hooks : Hooks) : Prop :=
-  ∀ (program : Program) (input : Input) (before after : State),
-    WellFormed program before → Laws.State.Committed before → Laws.Step.Rested hooks program before →
-      Step.step hooks program (some before) input = .ok after →
-        WellFormed program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested hooks program after
+  ∀ (program : Program) (input : Input) (before after : State), Laws.Step.AtRest hooks program before →
+    Step.step hooks program (some before) input = .ok after → Laws.Step.AtRest hooks program after
 
-/-- A committed start makes a committed state well-formed under the program it runs. -/
+/-- A committed start makes a state at rest under the program it runs. -/
 def StartIsWellFormed (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (after : State),
-    Step.step hooks program none input = .ok after →
-      WellFormed program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested hooks program after
+    Step.step hooks program none input = .ok after → Laws.Step.AtRest hooks program after
 
 /-- Every instance a committed population run holds is well-formed under its deployment's program: `Population`
 reaches an instance only through `Step.step` of that program, from no state or from one it holds. -/
@@ -195,9 +192,11 @@ theorem stepKeepsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract h
     (phases : Laws.Step.Phases WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
     (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux) :
     StepKeepsWellFormed hooks :=
-  fun _ _ _ _ formed committed rested ran => running_keeps contract phases
-    (Laws.Step.complete_keeps contract phases.toBodyPhases pipeline stateFacts) framing counters (fun _ _ => id)
-    committed rested (Laws.State.reset_wellFormed formed committed) ran
+  fun _ _ _ _ rest ran =>
+    let ⟨formed, committed, rested⟩ := running_keeps contract phases
+      (Laws.Step.complete_keeps contract phases.toBodyPhases pipeline stateFacts) framing counters (fun _ _ => id)
+      rest.committed rest.rested (Laws.State.reset_wellFormed rest.formed rest.committed) ran
+    ⟨formed, committed, rested⟩
 
 /-- A committed start makes a well-formed state, from the same obligations and a well-formed fresh instance with its
 root's Event Sub-Process starts queued for arming. -/
@@ -207,19 +206,19 @@ theorem startIsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract hoo
     (initial : ∀ program instanceId variables businessKey,
       WellFormed program ((State.initial instanceId variables businessKey).signal (.armScope State.root))) :
     StartIsWellFormed hooks :=
-  fun program _ _ ran => step_keeps contract phases (Laws.Step.complete_keeps contract phases.toBodyPhases pipeline
-    stateFacts) framing counters (fun _ _ => id) (fun _ _ => Laws.State.reset_wellFormed) (initial program)
-    (fun _ given => by simp at given) ran
+  fun program _ _ ran =>
+    let ⟨formed, committed, rested⟩ := step_keeps contract phases (Laws.Step.complete_keeps contract phases.toBodyPhases
+      pipeline stateFacts) framing counters (fun _ _ => id) (fun _ _ => Laws.State.reset_wellFormed) (initial program)
+      (fun _ given => by simp at given) ran
+    ⟨formed, committed, rested⟩
 
 /-- A population run keeps every instance well-formed under its deployment's program when `Step.step` does
 (`Laws.Population.runStimuli_held`): every state it holds is committed, so each step starts from a committed one. -/
 theorem populationKeepsWellFormed {hooks : Hooks} (steps : StepKeepsWellFormed hooks) (starts : StartIsWellFormed hooks) :
     PopulationKeepsWellFormed hooks :=
   fun _ _ _ ran instance_ member =>
-    (Laws.Population.runStimuli_held
-      (good := fun program s => WellFormed program s ∧ Laws.State.Committed s ∧ Laws.Step.Rested hooks program s)
-      ⟨fun _ _ _ _ holds stepped => steps _ _ _ _ holds.1 holds.2.1 holds.2.2 stepped,
-        fun _ _ _ stepped => starts _ _ _ stepped⟩
-      ran instance_ member).1
+    (Laws.Population.runStimuli_held (good := Laws.Step.AtRest hooks)
+      ⟨fun _ _ _ _ holds stepped => steps _ _ _ _ holds stepped, fun _ _ _ stepped => starts _ _ _ stepped⟩
+      ran instance_ member).formed
 
 end Kernel.Proofs.State

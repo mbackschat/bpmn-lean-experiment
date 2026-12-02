@@ -252,8 +252,8 @@ theorem beginsKept_initial (program : Program) (instanceId : String) (variables 
 none is made or still to be made, and after a committed start none is made, under a program whose identifiers are
 unique. -/
 structure UnbegunKept (hooks : Hooks) : Prop where
-  step : ∀ program input before after, IdsUnique program → WellFormed program before → Laws.State.Committed before →
-    Laws.Step.Rested hooks program before → UnbegunUnlooped program before → (∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop) →
+  step : ∀ program input before after, IdsUnique program → Laws.Step.AtRest hooks program before →
+    UnbegunUnlooped program before → (∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop) →
     Step.step hooks program (some before) input = .ok after → UnbegunUnlooped program after
   start : ∀ program input after, IdsUnique program → Step.step hooks program none input = .ok after →
     UnbegunUnlooped program after
@@ -478,8 +478,7 @@ include contract phases wellFormed formed formedPipeline framing facts carries r
 committed before-state whose reservations, made or still to be made, name no looping element, and whose input's start
 keeps `carried` under the empty log, reporting every idle scope occurrence. -/
 theorem logged_running {program : Program} {before after : State} {input : Input}
-    (formedBefore : WellFormed program before) (committed : Laws.State.Committed before)
-    (rested : Laws.Step.Rested hooks program before) (unbegun : IdsUnique program → UnbegunUnlooped program before)
+    (rest : Laws.Step.AtRest hooks program before) (unbegun : IdsUnique program → UnbegunUnlooped program before)
     (occurs : IdsUnique program → ∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop)
     (held : carried {} program
       { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
@@ -488,6 +487,7 @@ theorem logged_running {program : Program} {before after : State} {input : Input
       (Logged program settled.2 settled.1 ∧ carried settled.2 program settled.1) ∧ aux start program settled.1 ∧
       Laws.Step.Unbatched settled.1 ∧ Laws.State.IdleTracked settled.1 ∧
         orderJournal program.options.branchSchedule start (.ok settled) = .ok after := by
+  obtain ⟨formedBefore, committed, rested⟩ := rest
   rcases Laws.Step.step_ok ran with ⟨_, _, fresh, _⟩ | ⟨_, _, runs, ran⟩
   · simp at fresh
   obtain ⟨_, start, moved, rest⟩ := Laws.Step.onRunning_ok ran
@@ -605,9 +605,9 @@ theorem unbegunKept_of
         (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope)
     (counted : ∀ start program s, aux start program s → Laws.State.CountersFrom start s) :
     UnbegunKept hooks where
-  step _ _ _ _ apart formedBefore committed rested unbegun occurs ran := by
+  step _ _ _ _ apart rest unbegun occurs ran := by
     obtain ⟨_, _, ⟨kept, -⟩, more⟩ := logged_running contract phases wellFormed formed formedPipeline framing facts
-      (ridesLog_self contract phases pipeline) relative auxBased entry queued formedBefore committed rested
+      (ridesLog_self contract phases pipeline) relative auxBased entry queued rest
       (fun _ => unbegun)
       (fun _ => occurs) trivial ran
     obtain ⟨related, batches, -, made⟩ := more
@@ -625,15 +625,14 @@ committed before-state whose reservations, made or still to be made, name no loo
 the transitions in the order their units ran (`byRun`), which `LogOrder` orders, and the commit numbers them in
 that order (`orderJournal_madeInOrder`). -/
 theorem beginsInOrder_of {program : Program} {before after : State} {input : Input} {element : ElementId}
-    {loop : MultiInstance} (processInstance : InstanceName) (apart : IdsUnique program) (formedBefore : WellFormed program before)
-    (committed : Laws.State.Committed before) (rested : Laws.Step.Rested hooks program before)
-    (unbegun : UnbegunUnlooped program before) (occurs : ∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop)
+    {loop : MultiInstance} (processInstance : InstanceName) (apart : IdsUnique program)
+    (rest : Laws.Step.AtRest hooks program before) (unbegun : UnbegunUnlooped program before) (occurs : ∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop)
     (ran : Step.step hooks program (some before) input = .ok after) (looped : LoopOf program element loop)
     (depthFirst : program.options.branchSchedule = .declarationDepthFirst)
     (counted : ∀ start program s, aux start program s → Laws.State.CountersFrom start s) :
     BeginsInOrder (after.journal.flatMap (·.started)) processInstance element := by
   obtain ⟨_, _, ⟨kept, -⟩, more⟩ := logged_running contract phases wellFormed formed formedPipeline framing
-    facts (ridesLog_self contract phases pipeline) relative auxBased entry queued formedBefore committed rested
+    facts (ridesLog_self contract phases pipeline) relative auxBased entry queued rest
     (fun _ => unbegun) (fun _ => occurs) trivial ran
   obtain ⟨related, batches, -, made⟩ := more
   rw [depthFirst] at made

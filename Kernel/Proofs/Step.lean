@@ -970,10 +970,11 @@ theorem registered_placedForm {program : Program} {before : Option State} {input
 /-- A committed input under the registered hooks keeps the placement lane of a well-formed state of a program whose
 references stay in one process. -/
 theorem registered_placed {program : Program} {before after : State} {input : Input}
-    (references : Former.ReferencesPlaced program) (formed : Laws.State.WellFormed program before)
-    (committed : Laws.State.Committed before) (rested : Laws.Step.Rested Registry.hooks program before) (placed : Former.PlacedLane program before)
+    (references : Former.ReferencesPlaced program) (rest : Laws.Step.AtRest Registry.hooks program before)
+    (placed : Former.PlacedLane program before)
     (ran : Step.step Registry.hooks program (some before) input = .ok after) : Former.PlacedLane program after :=
-  (registered_placedForm (fun _ given => by cases given; exact ⟨⟨formed, fun _ => placed⟩, committed, rested⟩) ran).1.2 references
+  (registered_placedForm (fun _ given => by cases given; exact ⟨⟨rest.formed, fun _ => placed⟩, rest.committed, rest.rested⟩)
+    ran).1.2 references
 
 /-- A committed start keeps the placement lane under the registered hooks. -/
 theorem registered_placedAtStart : Former.PlacedAtStart Registry.hooks := fun _ _ _ references ran =>
@@ -990,10 +991,10 @@ theorem registered_placedInPopulation : Former.PlacedInPopulation Registry.hooks
 /-- A committed input under the registered hooks names every called root it creates by its Call, keeps the lane
 invariant of called instances and the placement lane, and leaves each called identity naming one instance. -/
 theorem registered_calledIdentityUnique : Former.CalledIdentityUnique Registry.hooks :=
-  fun _ _ before _ apart references formed committed rested calls placed ran =>
+  fun _ _ before _ apart references rest calls placed ran =>
     have after := (registered_formed (before := some before)
-      (fun _ given => by cases given; exact ⟨⟨formed, calls⟩, committed, rested⟩) ran).1
-    have placedAfter := registered_placed references formed committed rested placed ran
+      (fun _ given => by cases given; exact ⟨⟨rest.formed, calls⟩, rest.committed, rest.rested⟩) ran).1
+    have placedAfter := registered_placed references rest placed ran
     ⟨fun _ member _ called => after.2.named.owner after.1 member called, after.2, placedAfter,
       Former.identitiesApart_of after.1 after.2 (Former.ownersPlaced_of after.1 after.2 placedAfter.placed apart)⟩
 

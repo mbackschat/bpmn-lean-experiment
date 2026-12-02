@@ -376,8 +376,8 @@ instance runs (root decision C-7, 2026-11-15): the before-state keeps the placem
 one process and its identifiers are unique (`ReferencesPlaced`). -/
 def CalledIdentityUnique (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (before after : State),
-    PublicIdsApart program → ReferencesPlaced program → WellFormed program before → Laws.State.Committed before →
-    Laws.Step.Rested hooks program before → CallsFormed program before → PlacedLane program before → Step.step hooks program (some before) input = .ok after →
+    PublicIdsApart program → ReferencesPlaced program → Laws.Step.AtRest hooks program before →
+    CallsFormed program before → PlacedLane program before → Step.step hooks program (some before) input = .ok after →
     (∀ root ∈ after.scopes, root ∉ before.scopes → root.calledInstance.isSome →
       ∃ call ∈ after.occurrences, root.occurrence = some call.id ∧ root.calledInstance =
         some ((after.instanceOf call.scope).calledBy (program.publicId call.element) call.activation)) ∧

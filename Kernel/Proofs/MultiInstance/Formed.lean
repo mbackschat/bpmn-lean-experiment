@@ -355,8 +355,8 @@ and after a committed start, every running body numbers its instances in item or
 occurrence of the Activity in its scope occurrence, and the instance begins still queued are in order, under a program
 whose identifiers are unique. The registered hooks supply it (`registered_numberingKept`). -/
 structure NumberingKept (hooks : Hooks) : Prop where
-  step : ∀ program input before after, IdsUnique program → WellFormed program before → Laws.State.Committed before →
-    Laws.Step.Rested hooks program before → RunsFormed program before → Step.step hooks program (some before) input = .ok after →
+  step : ∀ program input before after, IdsUnique program → Laws.Step.AtRest hooks program before →
+    RunsFormed program before → Step.step hooks program (some before) input = .ok after →
       (∀ run ∈ after.slots.multiInstances, NumberedInOrder after run ∧ InstancesPlaced after run) ∧
         BeginsQueued program after
   start : ∀ program input after, IdsUnique program → Step.step hooks program none input = .ok after →
