@@ -4,18 +4,18 @@
  * and parked arrivals' records and its slot's arrivals, and every writer of the reach entries, the records and the
  * arrivals reports the scope occurrence (`parkedBy`, `reporting`). So `settle` in `step.ts` keeps, beside the run log,
  * the slots that may fire: a slot refused at a quiescent point stays out until a micro-step reports its scope
- * occurrence, or holds resumes there before or after it. The queue orders the slots as
+ * occurrence, or holds resumes there before or after it, which the next read marks. The queue orders the slots as
  * Lean's `offerKeys` does, so the first one that fires is `reoffer`'s. Its places under `declarationDepthFirst` carry run
  * positions, so the queue lives beside the log, never in the State (DC4).
  */
 import { BranchSchedule, assertNever } from "../il/types.js";
 import {
   compareUnitKey, committed, freshIssue, orderedEntries, orderedErase, orderedGet, orderedGetD, orderedInsert, orderedMinKey,
-  orderedSize, positionUnit, seedUnit, type OrderedMap, type Result, type ScopeOccurrenceId, type State, type UnitKey,
+  orderedSize, positionUnit, type ReportList, seedUnit, type OrderedMap, type Result, type ScopeOccurrenceId, type State, type UnitKey,
 } from "../state.js";
 import { type Ctx, type Hooks } from "../hooks.js";
 import {
-  compareSlotKey, joinSlots, offerParked, scopeSlots, slotPick, slotPosition, type Reoffered, type SlotKey,
+  compareSlotKey, offerParked, scopeSlots, slotPick, slotPosition, type Reoffered, type SlotKey,
 } from "./offer.js";
 import { orderKey, type RunLog } from "./order.js";
 
@@ -50,15 +50,20 @@ function offerPlace(ctx: Ctx, log: RunLog, state: State, slot: SlotKey): OfferPl
   return assertNever(schedule);
 }
 
+/** Lean's `OfferQueue.pending` as lists of scope occurrences, so a micro-step's reach reports join it as one cons. */
+type Pending = Readonly<{ scopes: ReportList; rest: Pending }> | null;
+
 /**
  * Lean's `OfferQueue`: the join slots a closure may still have to offer, each at its place (`places`), and its live place
- * by slot (`dirty`), so marking a slot again leaves its old place behind, which a read skips. `all` marks every slot, as
- * at a closure's start.
+ * by slot (`dirty`), so marking a slot again leaves its old place behind, which a read skips; and the scope occurrences
+ * whose join slots the next read marks first (`pending`), so a micro-step places no slot.
  */
-export type OfferQueue = Readonly<{ places: OrderedMap<OfferPlace, true>; dirty: OrderedMap<SlotKey, OfferPlace>; all: boolean }>;
+export type OfferQueue = Readonly<{ places: OrderedMap<OfferPlace, true>; dirty: OrderedMap<SlotKey, OfferPlace>; pending: Pending }>;
 
-/** Lean's default `OfferQueue`: every slot marked. */
-export const offerQueueAll: OfferQueue = { places: null, dirty: null, all: true };
+/** Lean's `{ pending := scopes }`: the queue that marks the join slots of `scopes` at its first read. */
+export function offerQueuePending(scopes: ReportList): OfferQueue {
+  return { places: null, dirty: null, pending: scopes === null ? null : { scopes, rest: null } };
+}
 
 /** Lean's `OfferQueue.mark`: the queue with the join slot `slot` at its place. */
 function mark(ctx: Ctx, log: RunLog, state: State, queue: OfferQueue, slot: SlotKey): OfferQueue {
@@ -66,28 +71,45 @@ function mark(ctx: Ctx, log: RunLog, state: State, queue: OfferQueue, slot: Slot
   return { ...queue, places: orderedInsert(queue.places, place, true, compareOfferPlace), dirty: orderedInsert(queue.dirty, slot, place, compareSlotKey) };
 }
 
-/** Lean's `OfferQueue.seed`: the queue holding every join slot of `state`. */
-function seed(ctx: Ctx, log: RunLog, state: State): OfferQueue {
-  return joinSlots(state).reduce((queue, slot) => mark(ctx, log, state, queue, slot), { places: null, dirty: null, all: false } as OfferQueue);
+/**
+ * Lean's `OfferQueue.markReported`: the queue once the unit `unit` ran from `before` to `state`, with pending each scope
+ * occurrence it reported (`reporting`, `parkedBy`) and each holding resumes before or after it, unless `state` parks
+ * nothing. Lean appends them before the pending ones; the read marks them as a set, so they join in any order. The unit
+ * runs once in its closure, so its parked arrivals are new to `state` when the parking map changed.
+ */
+export function offerQueueMarkReported(unit: UnitKey, before: State, state: State, queue: OfferQueue): OfferQueue {
+  if (state.slots.parked === null) return queue;
+  let scopes: ReportList = null;
+  if (state.slots.parkedBy !== before.slots.parkedBy) {
+    for (const waiting of orderedGetD(state.slots.parkedBy, unit, compareUnitKey, [])) scopes = { scope: waiting.scope, rest: scopes };
+  }
+  if (before.slots.compensation.resumes !== null) {
+    for (const [scope] of orderedEntries(before.slots.compensation.resumes)) scopes = { scope, rest: scopes };
+  }
+  if (state.slots.compensation.resumes !== null) {
+    for (const [scope] of orderedEntries(state.slots.compensation.resumes)) scopes = { scope, rest: scopes };
+  }
+  let pending = queue.pending;
+  if (scopes !== null) pending = { scopes, rest: pending };
+  if (state.reporting !== null) pending = { scopes: state.reporting, rest: pending };
+  return pending === queue.pending ? queue : { ...queue, pending };
 }
 
 /**
- * Lean's `OfferQueue.markReported`: the queue once the unit `unit` ran and `log` recorded it, `ctx` the next unit's: every join
- * slot of each scope occurrence it reported (`reporting`, `parkedBy`), and of each holding resumes in `before`, the state
- * it ran from, or in `state`, the state it left, at its place in `state`. The scope occurrences are marked once each,
- * which marks what Lean's fold over them marks.
+ * Lean's `OfferQueue.markPending`: the queue with every join slot of each pending scope occurrence at its place in
+ * `state`, and none pending. Each scope occurrence is marked once, which marks what Lean's fold over the list marks.
  */
-export function offerQueueMarkReported(
-  ctx: Ctx, log: RunLog, unit: UnitKey, before: State, state: State, queue: OfferQueue,
-): OfferQueue {
-  if (queue.all) return queue;
+function markPending(ctx: Ctx, log: RunLog, state: State, queue: OfferQueue): OfferQueue {
   const seen = new Set<ScopeOccurrenceId>();
-  for (let at = state.reporting; at !== null; at = at.rest) seen.add(at.scope);
-  for (const waiting of orderedGetD(state.slots.parkedBy, unit, compareUnitKey, [])) seen.add(waiting.scope);
-  for (const [scope] of orderedEntries(before.slots.compensation.resumes)) seen.add(scope);
-  for (const [scope] of orderedEntries(state.slots.compensation.resumes)) seen.add(scope);
-  const scopes = [...seen];
-  return scopes.reduce((into, scope) => scopeSlots(state, scope).reduce((marked, slot) => mark(ctx, log, state, marked, slot), into), queue);
+  let marked: OfferQueue = { ...queue, pending: null };
+  for (let list = queue.pending; list !== null; list = list.rest) {
+    for (let at = list.scopes; at !== null; at = at.rest) {
+      if (seen.has(at.scope)) continue;
+      seen.add(at.scope);
+      for (const slot of scopeSlots(state, at.scope)) marked = mark(ctx, log, state, marked, slot);
+    }
+  }
+  return marked;
 }
 
 /**
@@ -118,9 +140,9 @@ function sweep(hooks: Hooks, ctx: Ctx, state: State, start: OfferQueue): readonl
 }
 
 /**
- * Lean's `reofferIndexed`: `reoffer` read off the queue `queue` under the run log `log` (DC21), and the queue without the
- * slots it found refused: every slot, seeded first, when the queue marks all.
+ * Lean's `reofferIndexed`: `reoffer` read off the queue `queue` under the run log `log` (DC21), its pending scope
+ * occurrences' join slots marked first, and the queue without the slots it found refused.
  */
 export function reofferIndexed(hooks: Hooks, ctx: Ctx, log: RunLog, state: State, queue: OfferQueue): readonly [Result<Reoffered | null>, OfferQueue] {
-  return sweep(hooks, ctx, state, queue.all ? seed(ctx, log, state) : queue);
+  return sweep(hooks, ctx, state, queue.pending === null ? queue : markPending(ctx, log, state, queue));
 }

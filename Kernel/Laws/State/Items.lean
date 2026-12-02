@@ -298,4 +298,8 @@ theorem foldl_from {β : Type} {f : OpenItems → β → OpenItems} {g : β → 
 theorem itemList_toList (m : OpenItems) : itemList m = m.toList.map (·.2) := by
   unfold itemList; rfl
 
+/-- The open items in key order are the map's values. -/
+theorem itemList_values (m : OpenItems) : itemList m = m.toList.map (·.2) := by
+  simp [itemList]
+
 end Kernel.Laws.State

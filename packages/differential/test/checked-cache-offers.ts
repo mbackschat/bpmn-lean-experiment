@@ -11,7 +11,7 @@ const kernelUrl = import.meta.resolve("@bpmn-lean/kernel");
 const real = await import(new URL("./step/offer-queue.js", kernelUrl).href) as typeof OfferQueue;
 const offer = await import(new URL("./step/offer.js", kernelUrl).href) as typeof Offer;
 
-export const { offerQueueAll, offerQueueMarkReported } = real;
+export const { offerQueueMarkReported, offerQueuePending } = real;
 
 export const reofferIndexed: typeof real.reofferIndexed = (hooks, ctx, log, state, queue) => {
   const read = real.reofferIndexed(hooks, ctx, log, state, queue);

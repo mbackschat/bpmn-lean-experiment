@@ -193,9 +193,9 @@ for (const row of [...indexRows, { lean: "Kernel.State.reporting" }, { lean: "Ke
     }
     if (witness === "resume-witness") {
       const read = (stdout: string): { marked: number } => JSON.parse(stdout) as never;
-      assert.equal(read(await program("./checked-cache-run.ts", [witness])).marked, 1, "the resume witness's join slot is not marked");
+      assert.equal(read(await program("./checked-cache-run.ts", [witness])).marked, 1, "the resume witness's scope occurrence is not pending");
       const mutated = read(await program("./checked-cache-run.ts", [witness], { imports: ["./checked-cache-mutant.ts"], env: mutant }));
-      assert.equal(mutated.marked, 0, "the resume mutant still marks the join slot");
+      assert.equal(mutated.marked, 0, "the resume mutant still leaves the scope occurrence pending");
       return;
     }
     if (witness === "offer-witness") {

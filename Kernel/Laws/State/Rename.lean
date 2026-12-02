@@ -214,6 +214,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     slots := { renameSlots r s.slots with
       parkedIndex := if s.slots.parkedMap.isEmpty then s.slots.parkedIndex
         else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedArrivals s.slots.parkedMap s.issued) }
+    offerSeed := s.offerSeed.map (renameScope r)
     journal := s.journal.map (renameTransition r)
     intents := s.intents.map fun intent => { intent with origin := renameName r intent.origin }
     failure := s.failure.map (renameFailure r)
@@ -243,7 +244,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
 theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : renameState r p c s = { s with
     scopeMap := (renameState r p c s).scopeMap, occurrenceMap := (renameState r p c s).occurrenceMap
     variables := (renameState r p c s).variables, openItems := (renameState r p c s).openItems
-    slots := (renameState r p c s).slots, journal := (renameState r p c s).journal
+    slots := (renameState r p c s).slots, offerSeed := (renameState r p c s).offerSeed, journal := (renameState r p c s).journal
     intents := (renameState r p c s).intents, failure := (renameState r p c s).failure
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
@@ -684,5 +685,10 @@ theorem renameParkedIndex_covers {r : Issue → Issue} {m : ParkedMap} {index : 
       rw [wIs] at occ
       simp only [same] at occ
       exact t (occ ▸ idIn)
+
+/-- A renamed resume holds the occurrence its old one holds suspended, in its scope occurrence renamed. -/
+theorem suspended_renamed (r : Issue → Issue) (resume : Resume) :
+    (renameResume r resume).suspended? = resume.suspended?.map fun waiting => { waiting with scope := renameScope r waiting.scope } := by
+  cases resume <;> simp [renameResume, Resume.suspended?, renameId_eq]
 
 end Kernel.Laws.State

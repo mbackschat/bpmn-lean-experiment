@@ -609,12 +609,12 @@ theorem keysAux_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases 
 keeps it of a committed before-state (`KeepsScopes.self`). -/
 theorem keepsScopesWalk_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.Phases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) : KeepsScopesWalk Registry.hooks :=
-  fun _ _ before _ formed committed ran =>
+  fun _ _ before _ formed committed rested ran =>
     (Proofs.State.running_keeps (keepsScopes_contract ops before) (keepsScopes_phases phases before formed committed)
       (Laws.Step.complete_keeps (keepsScopes_contract ops before) (keepsScopes_phases phases before formed committed).toBodyPhases
         (keepsScopes_pipelinePhases pipeline before) Proofs.State.stateFacts)
       (framing_registered ops phases.toClosurePhases pipeline) (keysAux_registered ops phases.toClosurePhases pipeline)
-      (fun _ _ holds => holds.1) committed
+      (fun _ _ holds => holds.1) committed rested
       ⟨Laws.State.reset_wellFormed formed committed, (KeepsScopes.self formed).2⟩ ran).1
 
 /-- `SubtreeRemoved` of the registered hooks, from the records and phases of `WellFormed`. -/
@@ -807,7 +807,7 @@ theorem removedEndOnce_registered (ops : Proofs.Step.RegisteredOps WellFormed) (
     (Laws.Step.settlesFrom_of (Proofs.Step.registered_contract ops Proofs.State.stateFacts) phases.toClosurePhases
       Proofs.State.stateFacts (Laws.Step.complete_keeps (Proofs.Step.registered_contract ops Proofs.State.stateFacts)
         phases.toBodyPhases pipeline Proofs.State.stateFacts)
-      (framing_registered ops phases.toClosurePhases pipeline) fun _ _ held => held)
+      (framing_registered ops phases.toClosurePhases pipeline) fun _ _ held => held) Proofs.Step.registered_offerStable
 
 /-! ## The clearings of the registered hooks
 

@@ -10,7 +10,7 @@ import {
   occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
   type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
   busyMark, reachMark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, parkedMapOf, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
-  type RunMap, runList, orderedMapValues, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
+  type ReportList, type RunMap, runList, orderedMapValues, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
   scopeList,
   insertItem, itemList, type OpenItems, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
   parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach, compareInstanceName, runTriggersOf,
@@ -100,10 +100,17 @@ function freshOccurrences(issued: IssueTable): OccurrenceId[] {
  * keys of fresh issue when it is no larger than the issue table `issued`, else the table's fresh occurrence keys, so a
  * commit pays for the fewer of its parked arrivals and its issues.
  */
-function touchedArrivals(parked: ParkedMap, issued: IssueTable): OccurrenceId[] {
+export function touchedArrivals(parked: ParkedMap, issued: IssueTable): OccurrenceId[] {
   return orderedSize(parked) <= orderedSize(issued)
     ? parkedList(parked).flatMap((waiting) => freshIssue(occurrenceIdParts(waiting.occurrence).ordinal) === null ? [] : [waiting.occurrence])
     : freshOccurrences(issued);
+}
+
+/** Lean's `offerSeed.map (renameScope r)`, in its order. */
+function renameSeed(seed: ReportList, scope: (key: ScopeOccurrenceId) => ScopeOccurrenceId): ReportList {
+  const renamed: ScopeOccurrenceId[] = [];
+  for (let at = seed; at !== null; at = at.rest) renamed.push(scope(at.scope));
+  return renamed.reduceRight<ReportList>((rest, key) => ({ scope: key, rest }), null);
 }
 
 /**
@@ -227,12 +234,13 @@ export function recountBusy(state: State): State {
  * (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`) and the running-context,
  * resume and trigger indexes built afresh (`holdersOf`, `resumesOf`, `runTriggersOf`), as `renameState` rebuilds them, and
  * the parking order index built afresh (`parkedIndexOf`), which `renameState` renames at the closure's arrivals instead.
- * What the host restores a decoded state to, since the wire carries no derived index.
+ * What the host restores a decoded state to, since the wire carries no derived index. The wire carries no commit's
+ * renamed arrivals either, so the offer seed holds every parked arrival's scope occurrence, which offers every join slot.
  */
 export function restoreIndexes(state: State): State {
   const compensation = state.slots.compensation;
   return recountBusy({
-    ...state, owners: ownersOf(state.scopes), attached: itemsOf((item) => item.attachedTo, state.openItems, compareOccurrenceId),
+    ...state, offerSeed: parkedList(state.slots.parked).reduceRight<ReportList>((rest, waiting) => ({ scope: waiting.scope, rest }), null), owners: ownersOf(state.scopes), attached: itemsOf((item) => item.attachedTo, state.openItems, compareOccurrenceId),
     elements: itemsOf(itemByElement, state.openItems, compareStrings),
     slots: {
       ...state.slots,
@@ -284,6 +292,7 @@ export function renameState(
       parkedIndex: state.slots.parked === null ? state.slots.parkedIndex
         : renameParkedIndex(rename, state.issued, state.slots.parked, state.slots.parkedIndex, touchedArrivals(state.slots.parked, state.issued)),
     },
+    offerSeed: renameSeed(state.offerSeed, scope),
     journal: state.journal.map((transition) => renameTransition(rename, transition)),
     intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
     failure: state.failure === null ? null : renameFailure(rename, state.failure),

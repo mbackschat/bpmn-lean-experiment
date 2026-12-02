@@ -310,6 +310,17 @@ tokens, which the commit drops, kept busy; the ones standing. -/
   (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
     state.scopeMap.contains
 
+/-- The scope occurrences a commit leaves the next closure's offer queue (`State.offerSeed`), before its renaming, none
+while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), and those of the held
+occurrences and the compensation runs' resumes, whose reach entries no invariant keeps in a standing scope occurrence,
+so the renaming may move them onto any; or every parked arrival's when the closure journalled the instance's
+completion, after which its hooks may have parked arrivals that no read refused (`Laws.Step.Rested`). -/
+@[expose] def commitSeed (state : State) : List ScopeOccurrenceId :=
+  if state.slots.parkedMap.isEmpty then []
+  else if state.transitions.contains (.ofRoot (.idle [])) then state.slots.parked.map (·.occurrence.scope)
+  else (touchedArrivals state.slots.parkedMap state.issued).map (·.scope) ++ state.slots.held.map (·.scope) ++
+    (state.slots.compensation.runMap.toList.flatMap fun entry => entry.2.reach).map (·.1)
+
 /-- Commit a settled closure: its transitions as the journal and its batches' intents as the input's intents, each in the
 order its units ran, every family keyed by a unit key emptied, so no unit key outlives its closure (DC4), and every
 identity it issued compacted (`compact`, DC12) against the counters of `start`, the state the closure began from.
@@ -319,7 +330,8 @@ stands in it, so nothing activates in it again, and its start facts are the jour
 (`Laws.State.starts`). The draft goes with the transitions, as every micro-step's `conclude` already empties it, so the
 committed state holds no start fact a counter must bound. The idle reports leave only the committed state's idle scope
 occurrences (`idleSeed`), which the next input's closure starts its idle index from (`Step.settleFrom`); the parking
-and reach reports go, so the next closure's settle record starts from its own (`seededRuns`). -/
+and reach reports go, so the next closure's settle record starts from its own (`seededRuns`), and the offer seed names
+the join slots its offer queue starts from (`commitSeed`). -/
 def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except Failure (State × RunLog)) : Outcome := do
   let (state, log) ← outcome
   compact schedule start log
@@ -330,6 +342,6 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
           (idleCandidates state)
         busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
         reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
-        activations := pruneLeft state, leftInstances := ∅, slots := { state.slots with parkedBy := ∅ }, reporting := [] }
+        activations := pruneLeft state, leftInstances := ∅, slots := { state.slots with parkedBy := ∅ }, reporting := [], offerSeed := commitSeed state }
 
 end Kernel.Step

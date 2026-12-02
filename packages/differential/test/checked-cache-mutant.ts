@@ -88,12 +88,12 @@ const mutants: Readonly<Record<string, Mutant>> = {
   },
   "Kernel.Step.reofferIndexed": {
     module: /\/packages\/kernel\/dist\/step\/offer-queue\.js$/u, writer: "offerQueueMarkReported",
-    from: "    return scopes.reduce((into, scope) => scopeSlots(state, scope).reduce((marked, slot) => mark(ctx, log, state, marked, slot), into), queue);\n",
+    from: "    return pending === queue.pending ? queue : { ...queue, pending };\n",
     to: "    return queue;\n",
   },
   "Kernel.Step.OfferQueue.markReported": {
     module: /\/packages\/kernel\/dist\/step\/offer-queue\.js$/u, writer: "offerQueueMarkReported",
-    from: "    for (const [scope] of orderedEntries(before.slots.compensation.resumes))\n        seen.add(scope);\n    for (const [scope] of orderedEntries(state.slots.compensation.resumes))\n        seen.add(scope);\n",
+    from: "    if (before.slots.compensation.resumes !== null) {\n        for (const [scope] of orderedEntries(before.slots.compensation.resumes))\n            scopes = { scope, rest: scopes };\n    }\n    if (state.slots.compensation.resumes !== null) {\n        for (const [scope] of orderedEntries(state.slots.compensation.resumes))\n            scopes = { scope, rest: scopes };\n    }\n",
     to: "",
   },
   "Kernel.Compensations.triggers": {

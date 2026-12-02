@@ -53,7 +53,7 @@ import {
 import { deferred, effectContinuation, timerJob } from "./step/jobs.js";
 import { advanceClock, admitChoicesThen, command, deliverEffectResult } from "./step/inputs.js";
 import { perform, requireScope, queuedNames, type SignalRun } from "./step/stale.js";
-import { offerQueueAll, offerQueueMarkReported, reofferIndexed } from "./step/offer-queue.js";
+import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh } from "./step/finish.js";
 
@@ -454,13 +454,13 @@ function idleIndexed(
  * micro-step.
  */
 function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: State, unit: UnitKey): Outcome {
-  // Lean's `settleFrom`: the first unit's reach reports go unread, as the offer queue starts marking every slot.
+  // Lean's `settleFrom`: the offer queue starts from the commit's renamed arrivals and the first unit's reports.
+  let offers = offerQueueMarkReported(unit, opening, start, offerQueuePending(opening.offerSeed));
   let state = start.reporting === null ? start : { ...start, reporting: null };
   let log = runRecord(emptyRunLog, unit);
   let queue = tokenQueueOf(log, state.queuedTokens);
   let idleIndex = idleRankedSeeded(ctx.program.options.branchSchedule, log, state);
   let runs = seededRuns(ctx.program.options.branchSchedule, log, state);
-  let offers = offerQueueAll;
   let work = closureWorkBound;
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: a closure's length depends on the run
@@ -514,8 +514,7 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
     queue = tokenQueueRan(queue, log, ran, state.queuedTokens);
     idleIndex = idleRankedReported(schedule, idleIndex, log, ran, state);
     runs = rereadRuns(schedule, runs, log, ran, state);
-    // Lean's `markReported` returns a queue that marks all as it is; its context is built only when it reads it.
-    if (!offers.all) offers = offerQueueMarkReported(unitCtx(ctx, log, runs), log, ran, before, state, offers);
+    offers = offerQueueMarkReported(ran, before, state, offers);
     if (state.reporting !== null) state = { ...state, reporting: null };
   }
 }

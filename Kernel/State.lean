@@ -225,6 +225,11 @@ structure State where
   each micro-step (`Step.OfferQueue.markReported`) and empties it, so it is empty between micro-steps
   (`Laws.Step.Unreported`) and at commit. -/
   reporting : List ScopeOccurrenceId := []
+  /-- The scope occurrences of the arrivals the last commit's renaming touched (`State.renameState`), whose join slots
+  the next closure offers again beside its first unit's reports (`Step.settleFrom`); every other join slot of a committed
+  running state was refused at its closure's end and reads alike after the commit (`Laws.Step.Rested`). Written only by
+  the commit, which empties it first (`Step.orderJournal`). -/
+  offerSeed : List ScopeOccurrenceId := []
   /-- The called-instance index (DC21, DC24): under each process instance name, how many standing scope occurrences call
   it (`Laws.State.CalledIndexed`), so whether a closure still names an instance (`Step.instanceLive`) is a lookup.
   Written with the scope occurrences, only by the State layer; `State.renameState` recounts it. -/

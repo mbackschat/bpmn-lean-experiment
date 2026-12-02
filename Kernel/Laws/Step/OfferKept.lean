@@ -10,10 +10,10 @@ A closure micro-step leaves every scope occurrence where the state parked an arr
 arrivals under its unit (`ParkedSince`) and its reach entries and parked records in the reach reports (`ReachSince`). A
 scope occurrence it did not report, where no compensation run holds a resume before or after it, reads alike before and
 after (`slotsAgree_step`), its places included, since the unit is new to the run log and every fresh position the state
-holds is a unit's that ran. So the queue `OfferQueue.markReported` marks the join slots of the reported scope
-occurrences and of those holding a resume and keeps covering the state (`closureStep_offersCover`): a slot it does not
-hold was refused before and is refused again, for an offer-stable hook (`Framing.offers`). Nothing executable imports
-this module.
+holds is a unit's that ran. So the queue `OfferQueue.markReported` leaves pending the reported scope occurrences and
+those holding a resume and keeps covering the state (`markReported_covers`, `closureStep_offersCover`): a slot it neither
+holds nor has pending was refused before and is refused again, for an offer-stable hook (`Framing.offers`). Nothing
+executable imports this module.
 -/
 
 public section
@@ -30,7 +30,7 @@ def ReachSince (unit : UnitKey) (state after : State) : Prop :=
     ReachAgree state after x ∨ x ∈ after.reporting ∨
       ∃ w ∈ after.slots.parkedBy.getD unit [], w.occurrence.scope = x
 
-/-- The scope occurrences whose join slots `OfferQueue.markReported` marks after a micro-step of `unit` from `state` to
+/-- The scope occurrences `OfferQueue.markReported` leaves pending after a micro-step of `unit` from `state` to
 `after`: those it reported, those where it parked under `unit`, and those where a compensation run holds a resume
 before or after it, whose resumes a parked join's offer reads (`offerParked_refused_congr`). -/
 def reportedScopes (unit : UnitKey) (state after : State) : List ScopeOccurrenceId :=
@@ -86,6 +86,26 @@ theorem closureStep_reach (contract : HookContract hooks inv) (phases : ClosureP
     (framing.contract _) (framing.body _) (framing.pipeline _) facts
     (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
   exact conclude_reach (ctx := settleCtx ctx log state) framing framedMid unrun concluded
+
+/-- A micro-step whose body keeps every invariant its hooks and phases keep leaves what `ReachSince` says. -/
+theorem microStep_reach (contract : HookContract hooks inv) (phases : ClosurePhases inv)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base) (based : ∀ program s, inv program s → base program s)
+    {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
+    {body : State → Outcome} {state after : State} (holds : inv ctx.program state) (between : Between state)
+    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+      keep ctx.program { state with issuing := unit, issueNext := 0 } →
+      ∀ next, body { state with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
+    (ran : microStep hooks ctx unit cause element owner body state = .ok after) : ReachSince unit state after := by
+  obtain ⟨unrun, unseeded, -⟩ := microStep_ok ran
+  have entered := phases.enterUnit _ _ _ holds unrun unseeded between.untabled
+  have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
+      { state with issuing := unit, issueNext := 0 } :=
+    ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
+      fun _ inside => inside, .refl _, .refl _⟩
+  obtain ⟨mid, ⟨_, framedMid⟩, concluded⟩ := microStep_concludes phases.toBodyPhases pipeline (framing.body _)
+    (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,
+      byBody _ (framing.contract _) (framing.body _) framed next ran⟩) ran
+  exact conclude_reach framing framedMid unrun concluded
 
 end Walk
 
@@ -192,9 +212,9 @@ theorem slotsAgree_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after
     {x : ScopeOccurrenceId} (unreported : x ∉ reportedScopes unit state after) :
     SlotsAgree (settleCtx ctx log state) (settleCtx ctx (log.record unit) after) state after x := by
   have same := parked_unreported parkedSince unreported
-  refine ⟨rfl, tagged_of_covers formed.parkedIndexed, tagged_of_covers formedAfter.parkedIndexed,
-    fun p scope => ?_, fun p scope => ?_, parkedMap_agree same, fun id scope contains => ?_,
-    fun a aIn b bIn _ _ => ?_⟩
+  refine ⟨⟨rfl, tagged_of_covers formed.parkedIndexed, tagged_of_covers formedAfter.parkedIndexed,
+    fun p scope => ?_, fun p scope => ?_, parkedMap_agree same, fun a aIn b bIn _ _ => ?_⟩,
+    fun id scope contains => ?_⟩
   · rw [formed.parkedIndexed p, formedAfter.parkedIndexed p]
     constructor
     · rintro ⟨w, member, rfl⟩
@@ -214,40 +234,37 @@ theorem slotsAgree_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after
       · rintro ⟨w, member, fresh, rfl⟩
         have old := (same w scope).mp member
         exact ⟨w, old, fresh, by rw [parkedRank_record unlogged (logged w old)]⟩
-  · obtain ⟨w, member, rfl⟩ := parked_of_contains contains
-    exact (reach_unreported reachSince unreported ⟨w, member, scope⟩).2 _ scope contains
   · simp only [Ctx.positionLe]
     exact notAfter_record unlogged (logged a aIn) (logged b bIn)
+  · obtain ⟨w, member, rfl⟩ := parked_of_contains contains
+    exact (reach_unreported reachSince unreported ⟨w, member, scope⟩).2 _ scope contains
 
 section Walk
 
 variable {hooks : Hooks} {inv : Program → State → Prop} {base : Program → State → Prop}
 
-/-- **A closure micro-step keeps the offer queue covering the state** once the queue marks the join slots of the scope
-occurrences the micro-step reported (`OfferQueue.markReported`): a slot it holds keeps its place, read alike, and one it does not
-hold was refused and is refused again, for an offer-stable hook. -/
-theorem closureStep_offersCover (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
-    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
-    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {queue : TokenQueue}
-    {idle : IdleRanked} {offers : OfferQueue} {unit : UnitKey} {state after : State} (holds : inv ctx.program state)
-    (between : Between state) (unbatched : state.batchSignals = []) (indexed : Indexed log queue state)
-    (idled : IdleIndexed ctx.program.options.branchSchedule log idle state)
-    (cover : OffersCover hooks (settleCtx ctx log state) log state offers)
-    (step : ClosureStep hooks ctx log unit state after) :
-    OffersCover hooks (settleCtx ctx (log.record unit) after) (log.record unit) after
-      (offers.markReported (settleCtx ctx (log.record unit) after) (log.record unit) unit state after) := by
-  have formed := framing.formed _ _ (based _ _ holds)
-  have formedAfter := framing.formed _ _
-    (based _ _ (closureStep_carries contract phases facts pipeline framing based holds between step).1)
-  have unbatchedAfter := (closureStep_unbatched framing.queueUnbatched step).1
-  have parkedSince := closureStep_parked contract phases facts pipeline framing based holds between step
-  have reachSince := closureStep_reach contract phases facts pipeline framing based holds between step
-  have unlogged : unit ∉ log.positions := fun logged => by
-    have := Std.ExtTreeMap.mem_iff_contains.mp (indexed.ran unit logged)
-    rw [(closureStep_fresh step).1] at this
-    cases this
-  have logged := idled.parkedLogged formed between
-  have recordsLogged := idled.recordLogged formed between facts
+/-- A state that parks nothing has no join slot. -/
+theorem joinSlots_unparked {program : Program} {s : State} (formed : Laws.State.WellFormed program s)
+    (empty : s.slots.parkedMap.isEmpty = true) {slot : SlotKey} (inside : slot ∈ joinSlots s) : False := by
+  obtain ⟨p, member, -⟩ := (mem_joinScopes (tagged_of_covers formed.parkedIndexed)).mp (mem_joinSlots.mp inside).1
+  obtain ⟨w, wIn, -⟩ := (formed.parkedIndexed p).mp member
+  have contains := contains_of_parked wIn
+  rw [Std.ExtTreeMap.isEmpty_iff.mp empty] at contains
+  simp at contains
+
+/-- **A micro-step keeps the offer queue covering the state** once the queue takes pending the scope occurrences the
+micro-step reported (`OfferQueue.markReported`), from a state whose fresh positions are units' the log recorded, the unit
+new to it: a slot it holds keeps its place, read alike, unless pending, and one it neither holds nor has pending was
+refused and is refused again, for an offer-stable hook. -/
+theorem markReported_covers {hooks : Hooks} (stable : OfferStable hooks) (facts : StateFacts) {program program' : Program}
+    {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after : State} {offers : OfferQueue}
+    (formed : Laws.State.WellFormed program state) (formedAfter : Laws.State.WellFormed program' after)
+    (unbatched : state.batchSignals = []) (unbatchedAfter : after.batchSignals = []) (unlogged : unit ∉ log.positions)
+    (logged : ∀ w ∈ state.slots.parked, ∀ u i, w.occurrence.ordinal = .fresh u i → u ∈ log.positions)
+    (recordsLogged : ∀ id o, state.occurrence? id = some o → ∀ u i, o.position = .fresh u i → u ∈ log.positions)
+    (parkedSince : ParkedSince unit state after) (reachSince : ReachSince unit state after)
+    (covered : Covered hooks (settleCtx ctx log state) log state offers) :
+    Covered hooks (settleCtx ctx (log.record unit) after) (log.record unit) after (offers.markReported unit state after) := by
   have tagged := tagged_of_covers formed.parkedIndexed
   have taggedAfter := tagged_of_covers formedAfter.parkedIndexed
   have agreeAt := fun x (unreported : x ∉ reportedScopes unit state after) =>
@@ -257,79 +274,87 @@ theorem closureStep_offersCover (contract : HookContract hooks inv) (phases : Cl
     rw [mem_joinSlots_iff tagged, mem_joinSlots_iff taggedAfter,
       scopeSlots_congr tagged taggedAfter (agreeAt _ unreported).index]
   rw [markReported_eq]
-  cases all : offers.all with
-  | true => rw [ite_eq_left rfl]; exact Or.inl all
-  | false =>
-    have covered : Covered hooks (settleCtx ctx log state) log state offers := Or.resolve_left cover (by rw [all]; simp)
-    rw [ite_eq_right Bool.false_ne_true]
-    · refine Or.inr ?_
-      generalize reportedDef : after.reporting ++ (after.slots.parkedBy.getD unit []).map (·.occurrence.scope) ++
-        state.slots.compensation.resumes.keys ++ after.slots.compensation.resumes.keys = reported
-      have reportedEq : reported = reportedScopes unit state after := reportedDef.symm
-      obtain ⟨-, marked, kept, places⟩ :=
-        marks_spec (settleCtx ctx (log.record unit) after) (log.record unit) after (reported.flatMap (scopeSlots after)) offers
-      have outside : ∀ slot ∈ joinSlots after, slot ∉ reported.flatMap (scopeSlots after) →
-          slot.scope ∉ reportedScopes unit state after := fun slot inside unmarked reportedScope => by
-        rw [← reportedEq] at reportedScope
-        exact unmarked (List.mem_flatMap.mpr ⟨_, reportedScope, (mem_joinSlots_iff taggedAfter).mp inside⟩)
-      refine ⟨fun slot inside unmarked => ?_, fun slot p dirty => ?_⟩
-      · have unmarkedM : slot ∉ reported.flatMap (scopeSlots after) := fun inM => by
-          rw [marked slot inM] at unmarked; cases unmarked
-        rw [kept slot unmarkedM] at unmarked
-        have unreported := outside slot inside unmarkedM
-        have agree := agreeAt _ unreported
-        have before := covered.refused slot ((joinIff slot unreported).mp inside) unmarked
-        show (slotPick _ after slot).elim _ _ = _
-        rw [slotPick_congr agree]
-        cases picked : slotPick (settleCtx ctx log state) state slot with
-        | none => rfl
-        | some w =>
-          have refused : offerParked hooks (settleCtx ctx log state) state w [w] = .ok none := by
-            simpa [slotTry, picked] using before
-          rw [slotPick_def] at picked
-          obtain ⟨wParked, wScope⟩ := mem_slotCandidates_scope tagged (slotOffer_mem picked)
-          have wAfter := (parked_unreported parkedSince unreported w wScope).mpr wParked
-          obtain ⟨o, foundS⟩ := offerParked_found refused
-          have named := occurrence_id foundS
-          have records := agree.records w.occurrence wScope (contains_of_parked wParked)
-          have foundT : after.occurrence? w.occurrence = some o := by
-            unfold State.occurrence? at foundS ⊢
-            rw [← records]
-            exact foundS
-          have inScope : o.scope = slot.scope := by
-            have keyed := formed.owned.occurrenceKeys o (facts.found state _ o foundS).1
-            rw [← keyed, named, wScope]
-          have reach := reach_unreported reachSince unreported ⟨w, wParked, wScope⟩
-          have unresumed := unreported
-          simp only [reportedScopes, List.mem_append, not_or] at unresumed
-          simp only [Option.elim]
-          exact offerParked_refused_congr (ctx := settleCtx ctx log state) (ctx' := settleCtx ctx (log.record unit) after)
-            framing.offers rfl unbatched unbatchedAfter foundS foundT rfl
-            ⟨by rw [inScope]; exact reach.1,
-              by rw [inScope, resumes_unreported unresumed.1.2, resumes_unreported unresumed.2]⟩
-            (named ▸ contains_of_parked wParked) (named ▸ contains_of_parked wAfter) refused
-      · by_cases inM : slot ∈ reported.flatMap (scopeSlots after)
-        · rw [marked slot inM] at dirty
-          cases dirty
-          exact ⟨offerPlace_slot _ _ _ _, places _ (.inr ⟨slot, inM, rfl⟩), fun _ => rfl⟩
-        · rw [kept slot inM] at dirty
-          obtain ⟨named, inside, placed⟩ := covered.placed slot p dirty
-          refine ⟨named, places _ (.inl inside), fun join => ?_⟩
-          have unreported := outside slot join inM
-          have agree := agreeAt _ unreported
-          rw [placed ((joinIff slot unreported).mp join)]
-          cases schedule : ctx.program.options.branchSchedule with
-          | orderInvariant =>
-            rw [offerPlace_oi (ctx := settleCtx ctx log state) schedule,
-              offerPlace_oi (ctx := settleCtx ctx (log.record unit) after) schedule]
-          | declarationDepthFirst =>
-            rw [offerPlace_ddf (ctx := settleCtx ctx log state) schedule,
-              offerPlace_ddf (ctx := settleCtx ctx (log.record unit) after) schedule, slotPosition_congr agree]
-            have fresh := slotPosition_logged (ctx := settleCtx ctx log state) (slot := slot) logged recordsLogged
-            unfold placeOf
-            cases atSlot : slotPosition (settleCtx ctx log state) state slot with
-            | committed n => rfl
-            | fresh u i => simp only [orderKey_fst, runPosition_kept unlogged (fresh u i atSlot)]
+  split
+  · rename_i empty
+    refine ⟨fun slot inside => absurd inside fun inside => joinSlots_unparked formedAfter empty inside,
+      fun slot p dirty => ?_⟩
+    obtain ⟨named, inside, _⟩ := covered.placed slot p dirty
+    exact ⟨named, inside, fun join => absurd join fun join => joinSlots_unparked formedAfter empty join⟩
+  have split : ∀ x, x ∉ reportedScopes unit state after ++ offers.pending →
+      x ∉ reportedScopes unit state after ∧ x ∉ offers.pending := fun x outside =>
+    ⟨fun reported => outside (List.mem_append_left _ reported), fun pending => outside (List.mem_append_right _ pending)⟩
+  refine ⟨fun slot inside unpending unmarked => ?_, fun slot p dirty => ?_⟩
+  · obtain ⟨unreported, unpendingOld⟩ := split _ unpending
+    have agree := agreeAt _ unreported
+    have before := covered.refused slot ((joinIff slot unreported).mp inside) unpendingOld unmarked
+    show (slotPick _ after slot).elim _ _ = _
+    rw [slotPick_congr agree.toPickAgree]
+    cases picked : slotPick (settleCtx ctx log state) state slot with
+    | none => rfl
+    | some w =>
+      have refused : offerParked hooks (settleCtx ctx log state) state w [w] = .ok none := by
+        simpa [slotTry, picked] using before
+      rw [slotPick_def] at picked
+      obtain ⟨wParked, wScope⟩ := mem_slotCandidates_scope tagged (slotOffer_mem picked)
+      have wAfter := (parked_unreported parkedSince unreported w wScope).mpr wParked
+      obtain ⟨o, foundS⟩ := offerParked_found refused
+      have named := occurrence_id foundS
+      have records := agree.records w.occurrence wScope (contains_of_parked wParked)
+      have foundT : after.occurrence? w.occurrence = some o := by
+        unfold State.occurrence? at foundS ⊢
+        rw [← records]
+        exact foundS
+      have inScope : o.scope = slot.scope := by
+        have keyed := formed.owned.occurrenceKeys o (facts.found state _ o foundS).1
+        rw [← keyed, named, wScope]
+      have reach := reach_unreported reachSince unreported ⟨w, wParked, wScope⟩
+      have unresumed := unreported
+      simp only [reportedScopes, List.mem_append, not_or] at unresumed
+      simp only [Option.elim]
+      exact offerParked_refused_congr (ctx := settleCtx ctx log state) (ctx' := settleCtx ctx (log.record unit) after)
+        stable rfl unbatched unbatchedAfter foundS foundT rfl
+        ⟨by rw [inScope]; exact reach.1,
+          by rw [inScope, resumes_unreported unresumed.1.2, resumes_unreported unresumed.2]⟩
+        (named ▸ contains_of_parked wParked) (named ▸ contains_of_parked wAfter) refused
+  · obtain ⟨named, inside, placed⟩ := covered.placed slot p dirty
+    refine ⟨named, inside, fun join unpending => ?_⟩
+    obtain ⟨unreported, unpendingOld⟩ := split _ unpending
+    have agree := agreeAt _ unreported
+    rw [placed ((joinIff slot unreported).mp join) unpendingOld]
+    cases schedule : ctx.program.options.branchSchedule with
+    | orderInvariant =>
+      rw [offerPlace_oi (ctx := settleCtx ctx log state) schedule,
+        offerPlace_oi (ctx := settleCtx ctx (log.record unit) after) schedule]
+    | declarationDepthFirst =>
+      rw [offerPlace_ddf (ctx := settleCtx ctx log state) schedule,
+        offerPlace_ddf (ctx := settleCtx ctx (log.record unit) after) schedule, slotPosition_congr agree]
+      have fresh := slotPosition_logged (ctx := settleCtx ctx log state) (slot := slot) logged recordsLogged
+      unfold placeOf
+      cases atSlot : slotPosition (settleCtx ctx log state) state slot with
+      | committed n => rfl
+      | fresh u i => simp only [orderKey_fst, runPosition_kept unlogged (fresh u i atSlot)]
+
+/-- **A closure micro-step keeps the offer queue covering the state** once the queue takes pending the scope
+occurrences it reported (`markReported_covers`). -/
+theorem closureStep_offersCover (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {log : RunLog} {queue : TokenQueue}
+    {idle : IdleRanked} {offers : OfferQueue} {unit : UnitKey} {state after : State} (holds : inv ctx.program state)
+    (between : Between state) (unbatched : state.batchSignals = []) (indexed : Indexed log queue state)
+    (idled : IdleIndexed ctx.program.options.branchSchedule log idle state)
+    (cover : Covered hooks (settleCtx ctx log state) log state offers)
+    (step : ClosureStep hooks ctx log unit state after) :
+    Covered hooks (settleCtx ctx (log.record unit) after) (log.record unit) after (offers.markReported unit state after) := by
+  have formed := framing.formed _ _ (based _ _ holds)
+  have unlogged : unit ∉ log.positions := fun logged => by
+    have := Std.ExtTreeMap.mem_iff_contains.mp (indexed.ran unit logged)
+    rw [(closureStep_fresh step).1] at this
+    cases this
+  exact markReported_covers framing.offers facts formed
+    (framing.formed _ _ (based _ _ (closureStep_carries contract phases facts pipeline framing based holds between step).1))
+    unbatched (closureStep_unbatched framing.queueUnbatched step).1 unlogged (idled.parkedLogged formed between)
+    (idled.recordLogged formed between facts) (closureStep_parked contract phases facts pipeline framing based holds between step)
+    (closureStep_reach contract phases facts pipeline framing based holds between step) cover
 
 end Walk
 
@@ -337,22 +362,20 @@ end Walk
 offer and place read stands, and a slot refused before is refused again (`offerParked_refused_congr`). -/
 theorem offersCover_unreport {hooks : Hooks} (stable : OfferStable hooks) {ctx : Ctx} {log : RunLog} {state : State}
     {offers : OfferQueue} (tagged : Tagged state.slots.parkedIndex) (unbatched : state.batchSignals = [])
-    (cover : OffersCover hooks (settleCtx ctx log state) log state offers) :
-    OffersCover hooks (settleCtx ctx log { state with reporting := [] }) log { state with reporting := [] } offers := by
+    (covered : Covered hooks (settleCtx ctx log state) log state offers) :
+    Covered hooks (settleCtx ctx log { state with reporting := [] }) log { state with reporting := [] } offers := by
   rw [settleCtx_unreport]
-  rcases cover with all | covered
-  · exact .inl all
   have agree : ∀ x, SlotsAgree (settleCtx ctx log state) (settleCtx ctx log state) state
       { state with reporting := [] } x :=
-    fun _ => ⟨rfl, tagged, tagged, fun _ _ => Iff.rfl, fun _ _ => Iff.rfl, fun _ _ => rfl, fun _ _ _ => rfl,
-      fun _ _ _ _ _ _ => rfl⟩
+    fun _ => ⟨⟨rfl, tagged, tagged, fun _ _ => Iff.rfl, fun _ _ => Iff.rfl, fun _ _ => rfl, fun _ _ _ _ _ _ => rfl⟩,
+      fun _ _ _ => rfl⟩
   have joins : ∀ slot, slot ∈ joinSlots { state with reporting := [] } ↔ slot ∈ joinSlots state := fun slot => by
     rw [mem_joinSlots_iff tagged, mem_joinSlots_iff (s := { state with reporting := [] }) tagged,
       scopeSlots_congr (t := { state with reporting := [] }) tagged tagged (agree slot.scope).index]
-  refine .inr ⟨fun slot inside unmarked => ?_, fun slot p dirty => ?_⟩
-  · have before := covered.refused slot ((joins slot).mp inside) unmarked
+  refine ⟨fun slot inside unpending unmarked => ?_, fun slot p dirty => ?_⟩
+  · have before := covered.refused slot ((joins slot).mp inside) unpending unmarked
     show (slotPick _ _ slot).elim _ _ = _
-    rw [slotPick_congr (agree slot.scope)]
+    rw [slotPick_congr (agree slot.scope).toPickAgree]
     cases picked : slotPick (settleCtx ctx log state) state slot with
     | none => rfl
     | some w =>
@@ -366,8 +389,8 @@ theorem offersCover_unreport {hooks : Hooks} (stable : OfferStable hooks) {ctx :
       exact offerParked_refused_congr stable rfl unbatched unbatched found found rfl ⟨rfl, rfl⟩
         (named ▸ contains_of_parked wParked) (named ▸ contains_of_parked wParked) refused
   · obtain ⟨named, inside, placed⟩ := covered.placed slot p dirty
-    refine ⟨named, inside, fun join => ?_⟩
-    rw [placed ((joins slot).mp join)]
+    refine ⟨named, inside, fun join unpending => ?_⟩
+    rw [placed ((joins slot).mp join) unpending]
     cases schedule : ctx.program.options.branchSchedule with
     | orderInvariant =>
       rw [offerPlace_oi (ctx := settleCtx ctx log state) schedule, offerPlace_oi (ctx := settleCtx ctx log state) schedule]

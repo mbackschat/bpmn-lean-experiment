@@ -356,7 +356,7 @@ occurrence of the Activity in its scope occurrence, and the instance begins stil
 whose identifiers are unique. The registered hooks supply it (`registered_numberingKept`). -/
 structure NumberingKept (hooks : Hooks) : Prop where
   step : ∀ program input before after, IdsUnique program → WellFormed program before → Laws.State.Committed before →
-    RunsFormed program before → Step.step hooks program (some before) input = .ok after →
+    Laws.Step.Rested hooks program before → RunsFormed program before → Step.step hooks program (some before) input = .ok after →
       (∀ run ∈ after.slots.multiInstances, NumberedInOrder after run ∧ InstancesPlaced after run) ∧
         BeginsQueued program after
   start : ∀ program input after, IdsUnique program → Step.step hooks program none input = .ok after →

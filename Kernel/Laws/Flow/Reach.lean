@@ -379,12 +379,6 @@ theorem suspendedList_reach {ctx : Ctx} {gateway : ElementId} {scope : ScopeOccu
     obtain ⟨here, leaves⟩ := (suspended_flows waiting).mpr ⟨key, held, continues⟩
     exact ⟨waiting, ⟨member, here⟩, leaves⟩
 
-/-- The runs' resumes hold the positions `Compensations.resumes` counts. -/
-theorem resumes_reach (runs : RunMap) :
-    ((runList runs).filterMap (·.resume.bind Resume.suspended?)).flatMap Suspended.reach = resumeEntries runs := by
-  rw [← flatMap_toList_filterMap, runList_eq, List.flatMap_map, resumeEntries]
-  simp only [toRun_eq, RunRecord.reach]
-
 /-- The suspended occurrences' continuations are the held occurrences' element keys' and the resumes' own. -/
 theorem suspended_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} :
     flow ∈ ((suspendedOf s.slots).filter (·.scope == scope)).flatMap (suspendedFlows ctx) ↔

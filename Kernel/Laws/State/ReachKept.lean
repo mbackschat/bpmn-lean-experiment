@@ -494,4 +494,10 @@ theorem leaveScope_resumes (s : State) (scope : ScopeOccurrenceId) :
 
 end Clearing
 
+/-- The runs' resumes hold the positions `Compensations.resumes` counts. -/
+theorem resumes_reach (runs : RunMap) :
+    ((runList runs).filterMap (·.resume.bind Resume.suspended?)).flatMap Suspended.reach = resumeEntries runs := by
+  rw [← flatMap_toList_filterMap, runList_eq, List.flatMap_map, resumeEntries]
+  simp only [toRun_eq, RunRecord.reach]
+
 end Kernel.Laws.State

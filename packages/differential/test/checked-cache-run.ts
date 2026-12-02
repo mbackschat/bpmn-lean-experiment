@@ -21,7 +21,7 @@ import type * as Summarized from "../../kernel/src/state/summarized.ts";
 import type * as OfferQueue from "../../kernel/src/step/offer-queue.ts";
 import { checkWhole } from "./checked-cache-check.ts";
 import { readCaseKernelProgram } from "./kernel-program.ts";
-import { state as kernel, slots, types } from "./checked-cache-kernel.ts";
+import { state as kernel, slots } from "./checked-cache-kernel.ts";
 import { takeReport } from "./checked-cache-observe.ts";
 import { type KeyOrderCase, typeScriptAnswer } from "./key-order-cases.ts";
 
@@ -108,8 +108,8 @@ function compensationWitness(): { afterPut: number; afterRemove: unknown } {
 
 /**
  * A join parked at the root scope occurrence, where a compensation run holds a resume, and the micro-step that removes the
- * run (DC21): it reports nothing, so `offerQueueMarkReported` marks the join's slot only because the resume's scope
- * occurrence held one before it, as Lean's `Laws.Step.reportedScopes` says.
+ * run (DC21): it reports nothing, so `offerQueueMarkReported` leaves the join's scope occurrence pending, for the next
+ * read to mark its slot, only because it held a resume before the micro-step, as Lean's `Laws.Step.reportedScopes` says.
  */
 async function resumeWitness(): Promise<{ marked: number }> {
   const built = (module: string): string => new URL(module, import.meta.resolve("@bpmn-lean/kernel")).href;
@@ -129,9 +129,10 @@ async function resumeWitness(): Promise<{ marked: number }> {
     leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Join", scope, leave: kernel.leaveOutgoing }, joins: [], readied: [],
   };
   const before: State = { ...parked, slots: { ...parked.slots, compensation: slots.compensationsPutRun(parked.slots.compensation, run) } };
-  const ctx = { program: { options: { branchSchedule: types.BranchSchedule.OrderInvariant } } } as never;
-  const queue = offers.offerQueueMarkReported(ctx, { positions: null }, kernel.seedUnit, before, parked, { places: null, dirty: null, all: false });
-  return { marked: kernel.orderedSize(queue.dirty) };
+  const queue = offers.offerQueueMarkReported(kernel.seedUnit, before, parked, offers.offerQueuePending(null));
+  let marked = 0;
+  for (let list = queue.pending; list !== null; list = list.rest) for (let at = list.scopes; at !== null; at = at.rest) marked += 1;
+  return { marked };
 }
 
 /**

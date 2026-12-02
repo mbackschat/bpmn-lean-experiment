@@ -762,20 +762,20 @@ theorem formed_initial (precedes : Compensable → Compensable → Prop) (instan
 
 /-- A committed input keeps `RegisteredFormed` under the registered hooks. -/
 theorem registeredFormed_stepKeeps {program : Program} {input : Input} {before after : State}
-    (holds : RegisteredFormed program before) (committed : Laws.State.Committed before)
+    (holds : RegisteredFormed program before) (committed : Laws.State.Committed before) (rested : Laws.Step.Rested Registry.hooks program before)
     (ran : Step.step Registry.hooks program (some before) input = .ok after) :
-    RegisteredFormed program after ∧ Laws.State.Committed after :=
+    RegisteredFormed program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested Registry.hooks program after :=
   Proofs.State.running_keeps registeredFormed_contract registeredFormed_phases
     (Laws.Step.complete_keeps registeredFormed_contract registeredFormed_phases.toBodyPhases
       (formed_pipelinePhases (fun program => DependsIn Registry.hooks footprintReads footprintWrites program)
         Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
-    Proofs.Step.registered_framing Proofs.Step.registered_keysAux (fun _ _ holds => holds.1) committed
+    Proofs.Step.registered_framing Proofs.Step.registered_keysAux (fun _ _ holds => holds.1) committed rested
     (registeredFormed_reset holds committed) ran
 
 /-- A committed start makes a `RegisteredFormed` state under the registered hooks. -/
 theorem registeredFormed_start {program : Program} {input : Input} {after : State}
     (ran : Step.step Registry.hooks program none input = .ok after) :
-    RegisteredFormed program after ∧ Laws.State.Committed after :=
+    RegisteredFormed program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested Registry.hooks program after :=
   Proofs.State.step_keeps registeredFormed_contract registeredFormed_phases
     (Laws.Step.complete_keeps registeredFormed_contract registeredFormed_phases.toBodyPhases
       (formed_pipelinePhases (fun program => DependsIn Registry.hooks footprintReads footprintWrites program)
@@ -790,8 +790,8 @@ theorem registeredFormed_start {program : Program} {input : Input} {after : Stat
 theorem registered_commits {program : Program} {before after : State}
     (commits : Commits Registry.hooks footprintReads footprintWrites program before after) :
     RegisteredFormed program after :=
-  have ⟨formed, committed, relation, ⟨_, ran⟩⟩ := commits
-  (registeredFormed_stepKeeps ⟨formed, relation⟩ committed ran).1
+  have ⟨formed, committed, rested, stepped⟩ := commits
+  (registeredFormed_stepKeeps ⟨formed, stepped.1⟩ committed rested stepped.2.choose_spec).1
 
 /-- No record a run claimed is retained again under the registered hooks. -/
 theorem registered_claimsStayApart : ClaimsStayApart Registry.hooks footprintReads footprintWrites :=
@@ -813,8 +813,9 @@ theorem registered_compensationsFormedAtStart :
 /-- Every instance a committed population run holds keeps the lane relation under the registered hooks. -/
 theorem registered_compensationsFormedInPopulation :
     CompensationsFormedInPopulation Registry.hooks footprintReads footprintWrites := fun _ _ _ ran member inside =>
-  (Laws.Population.runStimuli_held (good := fun program s => RegisteredFormed program s ∧ Laws.State.Committed s)
-    ⟨fun _ _ _ _ holds stepped => registeredFormed_stepKeeps holds.1 holds.2 stepped,
+  (Laws.Population.runStimuli_held
+    (good := fun program s => RegisteredFormed program s ∧ Laws.State.Committed s ∧ Laws.Step.Rested Registry.hooks program s)
+    ⟨fun _ _ _ _ holds stepped => registeredFormed_stepKeeps holds.1 holds.2.1 holds.2.2 stepped,
       fun _ _ _ ran => registeredFormed_start ran⟩
     ran member inside).1.2
 

@@ -3,6 +3,7 @@ module
 public import Kernel.Proofs.MultiInstance.Occurs
 public import Kernel.Laws.Population
 public import Kernel.Laws.State.Keeps
+public import Kernel.Laws.Step.Settled
 
 /-! # Proofs: Multi-Instance (P4)
 
@@ -99,7 +100,8 @@ structure RunsFormed (program : Program) (s : State) : Prop where
 /-- A committed input from `before` to `after`, from a well-formed committed before-state that keeps the lane's slot
 invariant. -/
 def Commits (hooks : Hooks) (program : Program) (before after : State) : Prop :=
-  WellFormed program before ∧ Laws.State.Committed before ∧ RunsFormed program before ∧
+  WellFormed program before ∧ Laws.State.Committed before ∧ Laws.Step.Rested hooks program before ∧
+    RunsFormed program before ∧
     ∃ input, Step.step hooks program (some before) input = .ok after
 
 /-- A committed start keeps the lane's slot invariant, under a program whose identifiers are unique. -/

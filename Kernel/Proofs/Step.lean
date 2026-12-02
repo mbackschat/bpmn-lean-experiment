@@ -791,9 +791,9 @@ theorem formed_contract : Laws.Step.HookContract Registry.hooks Former.Formed :=
 
 /-- A committed input or start under the registered hooks keeps `Former.Formed`, from a before-state that keeps it. -/
 theorem registered_formed {program : Program} {before : Option State} {input : Input} {after : State}
-    (entry : ∀ state, before = some state → Former.Formed program state ∧ Laws.State.Committed state)
+    (entry : ∀ state, before = some state → Former.Formed program state ∧ Laws.State.Committed state ∧ Laws.Step.Rested Registry.hooks program state)
     (ran : Step.step Registry.hooks program before input = .ok after) :
-    Former.Formed program after ∧ Laws.State.Committed after :=
+    Former.Formed program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested Registry.hooks program after :=
   Proofs.State.step_keeps formed_contract (Former.formed_phases phases)
     (Laws.Step.complete_keeps formed_contract (Former.formed_phases phases).toBodyPhases
       (Former.callsFormed_pipelinePhases pipelinePhases) Proofs.State.stateFacts)
@@ -810,10 +810,10 @@ theorem registered_callsFormedAtStart : Former.CallsFormedAtStart Registry.hooks
 hooks. -/
 theorem registered_callsFormedInPopulation : Former.CallsFormedInPopulation Registry.hooks :=
   fun _ _ _ ran member inside =>
-    (Laws.Population.runStimuli_held (good := fun program s => Former.Formed program s ∧ Laws.State.Committed s)
+    (Laws.Population.runStimuli_held (good := fun program s => Former.Formed program s ∧ Laws.State.Committed s ∧
+      Laws.Step.Rested Registry.hooks program s)
       ⟨fun _ _ _ _ holds stepped => registered_formed (fun _ given => by cases given; exact holds) stepped,
-        fun _ _ _ stepped => registered_formed (fun _ given => by cases given) stepped⟩
-      ran member inside).1.2
+        fun _ _ _ stepped => registered_formed (fun _ given => by cases given) stepped⟩ ran member inside).1.2
 
 /-- The registered hooks keep `WellFormed` and the placement lane under its premise (`Former.PlacedForm`): the feature
 records follow from `WellFormed`'s and the lane's frames. -/
@@ -830,9 +830,9 @@ theorem placed_contract : Laws.Step.HookContract Registry.hooks Former.PlacedFor
 /-- A committed input or start under the registered hooks keeps `Former.PlacedForm`, from a before-state that keeps
 it. -/
 theorem registered_placedForm {program : Program} {before : Option State} {input : Input} {after : State}
-    (entry : ∀ state, before = some state → Former.PlacedForm program state ∧ Laws.State.Committed state)
+    (entry : ∀ state, before = some state → Former.PlacedForm program state ∧ Laws.State.Committed state ∧ Laws.Step.Rested Registry.hooks program state)
     (ran : Step.step Registry.hooks program before input = .ok after) :
-    Former.PlacedForm program after ∧ Laws.State.Committed after :=
+    Former.PlacedForm program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested Registry.hooks program after :=
   have phases := Proofs.Frame.phases_alongside phases Former.placedStepAlongside Former.placing_reissue
   Proofs.State.step_keeps placed_contract phases
     (Laws.Step.complete_keeps placed_contract phases.toBodyPhases (Former.placed_pipelinePhases pipelinePhases)
@@ -846,9 +846,9 @@ theorem registered_placedForm {program : Program} {before : Option State} {input
 references stay in one process. -/
 theorem registered_placed {program : Program} {before after : State} {input : Input}
     (references : Former.ReferencesPlaced program) (formed : Laws.State.WellFormed program before)
-    (committed : Laws.State.Committed before) (placed : Former.PlacedLane program before)
+    (committed : Laws.State.Committed before) (rested : Laws.Step.Rested Registry.hooks program before) (placed : Former.PlacedLane program before)
     (ran : Step.step Registry.hooks program (some before) input = .ok after) : Former.PlacedLane program after :=
-  (registered_placedForm (fun _ given => by cases given; exact ⟨⟨formed, fun _ => placed⟩, committed⟩) ran).1.2 references
+  (registered_placedForm (fun _ given => by cases given; exact ⟨⟨formed, fun _ => placed⟩, committed, rested⟩) ran).1.2 references
 
 /-- A committed start keeps the placement lane under the registered hooks. -/
 theorem registered_placedAtStart : Former.PlacedAtStart Registry.hooks := fun _ _ _ references ran =>
@@ -857,18 +857,18 @@ theorem registered_placedAtStart : Former.PlacedAtStart Registry.hooks := fun _ 
 /-- Every instance a committed population run holds keeps the placement lane under the registered hooks. -/
 theorem registered_placedInPopulation : Former.PlacedInPopulation Registry.hooks :=
   fun _ _ _ ran member inside references =>
-    (Laws.Population.runStimuli_held (good := fun program s => Former.PlacedForm program s ∧ Laws.State.Committed s)
+    (Laws.Population.runStimuli_held (good := fun program s => Former.PlacedForm program s ∧ Laws.State.Committed s ∧
+      Laws.Step.Rested Registry.hooks program s)
       ⟨fun _ _ _ _ holds stepped => registered_placedForm (fun _ given => by cases given; exact holds) stepped,
-        fun _ _ _ stepped => registered_placedForm (fun _ given => by cases given) stepped⟩
-      ran member inside).1.2 references
+        fun _ _ _ stepped => registered_placedForm (fun _ given => by cases given) stepped⟩ ran member inside).1.2 references
 
 /-- A committed input under the registered hooks names every called root it creates by its Call, keeps the lane
 invariant of called instances and the placement lane, and leaves each called identity naming one instance. -/
 theorem registered_calledIdentityUnique : Former.CalledIdentityUnique Registry.hooks :=
-  fun _ _ before _ apart references formed committed calls placed ran =>
-    have after := (registered_formed (before := some before) (fun _ given => by cases given; exact ⟨⟨formed, calls⟩, committed⟩)
-      ran).1
-    have placedAfter := registered_placed references formed committed placed ran
+  fun _ _ before _ apart references formed committed rested calls placed ran =>
+    have after := (registered_formed (before := some before)
+      (fun _ given => by cases given; exact ⟨⟨formed, calls⟩, committed, rested⟩) ran).1
+    have placedAfter := registered_placed references formed committed rested placed ran
     ⟨fun _ member _ called => after.2.named.owner after.1 member called, after.2, placedAfter,
       Former.identitiesApart_of after.1 after.2 (Former.ownersPlaced_of after.1 after.2 placedAfter.placed apart)⟩
 

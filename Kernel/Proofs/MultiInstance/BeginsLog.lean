@@ -253,7 +253,7 @@ none is made or still to be made, and after a committed start none is made, unde
 unique. -/
 structure UnbegunKept (hooks : Hooks) : Prop where
   step : ∀ program input before after, IdsUnique program → WellFormed program before → Laws.State.Committed before →
-    UnbegunUnlooped program before → (∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop) →
+    Laws.Step.Rested hooks program before → UnbegunUnlooped program before → (∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop) →
     Step.step hooks program (some before) input = .ok after → UnbegunUnlooped program after
   start : ∀ program input after, IdsUnique program → Step.step hooks program none input = .ok after →
     UnbegunUnlooped program after
@@ -479,7 +479,7 @@ committed before-state whose reservations, made or still to be made, name no loo
 keeps `carried` under the empty log, reporting every idle scope occurrence. -/
 theorem logged_running {program : Program} {before after : State} {input : Input}
     (formedBefore : WellFormed program before) (committed : Laws.State.Committed before)
-    (unbegun : IdsUnique program → UnbegunUnlooped program before)
+    (rested : Laws.Step.Rested hooks program before) (unbegun : IdsUnique program → UnbegunUnlooped program before)
     (occurs : IdsUnique program → ∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop)
     (held : carried {} program
       { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
@@ -491,7 +491,7 @@ theorem logged_running {program : Program} {before after : State} {input : Input
   rcases Laws.Step.step_ok ran with ⟨_, _, fresh, _⟩ | ⟨_, _, runs, ran⟩
   · simp at fresh
   obtain ⟨_, start, moved, rest⟩ := Laws.Step.onRunning_ok ran
-  obtain ⟨settled, present, _, rest⟩ := rest
+  obtain ⟨settled, present, running, rest⟩ := rest
   obtain ⟨clocked, stepped, settling, made⟩ := rest
   cases Option.some.inj present
   have entered : WellFormed (Laws.Step.inputCtx hooks program input).program
@@ -512,6 +512,8 @@ theorem logged_running {program : Program} {before after : State} {input : Input
   rw [Laws.Step.settleFrom_settle wellFormed formed facts
     (Laws.Step.complete_keeps wellFormed formed.toBodyPhases formedPipeline facts) framing (fun _ _ held => held)
     started.1 between (Laws.Step.reset_unqueued committed clocked)
+    (Laws.Step.rested_seeded framing.offers Laws.Step.inputCtx_program
+      (Laws.Step.tagged_of_covers formedBefore.parkedIndexed) committed.keyed running rested clocked)
     (fun _ keeps keepPhases kept _ transitioned => Laws.Step.transition_keeps keeps keepPhases runs kept transitioned)
     stepped] at settling
   have done := logged_settles contract wellFormed formed formedPipeline framing facts carries started clockedHeld between
@@ -573,7 +575,7 @@ theorem logged_start
     have begun := Laws.Step.advanceClock_keeps (phases ∅ {} _) seeded clocked
     rw [Laws.Step.settleFrom_settle wellFormed formed facts
       (Laws.Step.complete_keeps wellFormed formed.toBodyPhases formedPipeline facts) framing (fun _ _ held => held)
-      begun.1 between (Laws.Step.initial_unqueued clocked) byBody stepped] at settling
+      begun.1 between (Laws.Step.initial_unqueued clocked) (Laws.Step.initial_seeded clocked) byBody stepped] at settling
     have done := logged_settles contract wellFormed formed formedPipeline framing facts carries begun clockedHeld between
       byBody stepped settling
     have movedAux := Laws.Step.microStep_carries (relative.contract start) (relative.phases start)
@@ -602,9 +604,10 @@ theorem unbegunKept_of
       ∀ occurrence ∈ (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
         (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope) :
     UnbegunKept hooks where
-  step _ _ _ _ apart formedBefore committed unbegun occurs ran := by
+  step _ _ _ _ apart formedBefore committed rested unbegun occurs ran := by
     obtain ⟨_, _, ⟨kept, -⟩, more⟩ := logged_running contract phases wellFormed formed formedPipeline framing facts
-      (ridesLog_self contract phases pipeline) relative auxBased entry queued formedBefore committed (fun _ => unbegun)
+      (ridesLog_self contract phases pipeline) relative auxBased entry queued formedBefore committed rested
+      (fun _ => unbegun)
       (fun _ => occurs) trivial ran
     obtain ⟨-, -, -, made⟩ := more
     exact orderJournal_unbegunUnlooped ((kept.2 apart).1).unbegun made
@@ -622,15 +625,15 @@ the transitions in the order their units ran (`byRun`), which `LogOrder` orders,
 that order (`orderJournal_madeInOrder`). -/
 theorem beginsInOrder_of {program : Program} {before after : State} {input : Input} {element : ElementId}
     {loop : MultiInstance} (processInstance : InstanceName) (apart : IdsUnique program) (formedBefore : WellFormed program before)
-    (committed : Laws.State.Committed before) (unbegun : UnbegunUnlooped program before)
-    (occurs : ∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop)
+    (committed : Laws.State.Committed before) (rested : Laws.Step.Rested hooks program before)
+    (unbegun : UnbegunUnlooped program before) (occurs : ∀ element, OccurPending before element → ∀ loop, ¬ LoopOf program element loop)
     (ran : Step.step hooks program (some before) input = .ok after) (looped : LoopOf program element loop)
     (depthFirst : program.options.branchSchedule = .declarationDepthFirst)
     (counted : ∀ start program s, aux start program s → Laws.State.CountersFrom start s) :
     BeginsInOrder (after.journal.flatMap (·.started)) processInstance element := by
   obtain ⟨_, _, ⟨kept, -⟩, more⟩ := logged_running contract phases wellFormed formed formedPipeline framing
-    facts (ridesLog_self contract phases pipeline) relative auxBased entry queued formedBefore committed (fun _ => unbegun)
-    (fun _ => occurs) trivial ran
+    facts (ridesLog_self contract phases pipeline) relative auxBased entry queued formedBefore committed rested
+    (fun _ => unbegun) (fun _ => occurs) trivial ran
   obtain ⟨related, -, -, made⟩ := more
   rw [depthFirst] at made
   exact orderJournal_madeInOrder kept.1 (counted _ _ _ related) (((kept.2 apart).2).byRun looped) made

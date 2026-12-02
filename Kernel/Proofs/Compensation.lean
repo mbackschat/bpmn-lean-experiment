@@ -5,6 +5,7 @@ public import Kernel.Laws.State.Transitions
 public import Kernel.Laws.Population
 public import Kernel.Proofs.Compensation.Relation
 public import Kernel.Laws.Propagation
+public import Kernel.Laws.Step.Settled
 
 /-! # Proofs: Compensation and Transaction (P5)
 
@@ -72,7 +73,8 @@ def CompensationsFormedInPopulation (hooks : Hooks) (reads writes : Ctx → Elem
 /-- A committed input from `before` to `after`, from a well-formed, committed before-state that keeps the lane relation. -/
 def Commits (hooks : Hooks) (reads writes : Ctx → ElementId → List String) (program : Program) (before after : State) :
     Prop :=
-  WellFormed program before ∧ Laws.State.Committed before ∧ Formed (DependsIn hooks reads writes program) before ∧
+  WellFormed program before ∧ Laws.State.Committed before ∧ Laws.Step.Rested hooks program before ∧
+    Formed (DependsIn hooks reads writes program) before ∧
     ∃ input, Step.step hooks program (some before) input = .ok after
 
 /-- Single take-out across triggers: no record a run claimed is retained again, so no second trigger compensates it

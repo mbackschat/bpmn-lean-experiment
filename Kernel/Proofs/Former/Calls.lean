@@ -9,6 +9,7 @@ public import Kernel.Laws.Population
 public import Kernel.Proofs.Former.Placed
 public import Kernel.Proofs.Former.PlacedLane
 public import Kernel.Proofs.Former.CallsCompacts
+public import Kernel.Laws.Step.Settled
 
 /-! # Proofs: the former lanes, Calls (P7)
 
@@ -376,7 +377,7 @@ one process and its identifiers are unique (`ReferencesPlaced`). -/
 def CalledIdentityUnique (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (before after : State),
     PublicIdsApart program → ReferencesPlaced program → WellFormed program before → Laws.State.Committed before →
-    CallsFormed program before → PlacedLane program before → Step.step hooks program (some before) input = .ok after →
+    Laws.Step.Rested hooks program before → CallsFormed program before → PlacedLane program before → Step.step hooks program (some before) input = .ok after →
     (∀ root ∈ after.scopes, root ∉ before.scopes → root.calledInstance.isSome →
       ∃ call ∈ after.occurrences, root.occurrence = some call.id ∧ root.calledInstance =
         some ((after.instanceOf call.scope).calledBy (program.publicId call.element) call.activation)) ∧

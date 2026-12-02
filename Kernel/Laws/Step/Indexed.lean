@@ -395,8 +395,7 @@ def RunsExact (schedule : BranchSchedule) (log : RunLog) (runs : ParkedIndex) (s
 theorem RunsExact.unreport {schedule : BranchSchedule} {log : RunLog} {runs : ParkedIndex} {state : State}
     (exact : RunsExact schedule log runs state) : RunsExact schedule log runs { state with reporting := [] } := by
   unfold RunsExact
-  rw [runsOf_unreport]
-  exact exact
+  exact exact.trans (congrArg _ (runsOf_slots log (s := state) (t := { state with reporting := [] }) rfl).symm)
 
 /-- A body reads what `Step.settle` gives it from an exact record. -/
 theorem RunsExact.agree {ctx : Ctx} {log : RunLog} {runs : ParkedIndex} {state : State}
@@ -529,6 +528,47 @@ theorem first_tracked (contract : HookContract hooks inv) (phases : ClosurePhase
   have movedHolds := microStep_carries contract phases pipeline framing based holds between byBody stepped
   settle_tracked contract phases facts pipeline framing based _ _ _ _ _ movedHolds.1 movedHolds.2
     ((microStep_queued contract phases pipeline framing based holds between byBody stepped).tracked tracked) settling
+
+/-- The closure holds a transition for every unit its run log records: a micro-step journals its unit beside the
+transitions it began with (`QueuedBy`). -/
+theorem settle_journalled (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} :
+    ∀ (fuel work : Nat) (log : RunLog) (state : State) (after : State × RunLog), inv ctx.program state →
+      Between state → (∀ unit ∈ log.positions, unit ∈ state.transitions) → settle hooks ctx fuel work log state = .ok after →
+        ∀ unit ∈ after.2.positions, unit ∈ after.1.transitions :=
+  fun fuel work log state after holds between journalled ran =>
+    (settle_induction_log (fun log s => (inv ctx.program s ∧ Between s) ∧ ∀ unit ∈ log.positions, unit ∈ s.transitions)
+      (fun _ _ _ _ related step => by
+        obtain ⟨_, -, ⟨grows, added, -⟩, -⟩ :=
+          closureStep_queued contract phases facts pipeline framing based related.1.1 related.1.2 step
+        refine ⟨closureStep_carries contract phases facts pipeline framing based related.1.1 related.1.2 step,
+          fun _ logged => ?_⟩
+        rcases mem_record.mp logged with rfl | old
+        · exact added
+        · exact grows _ (related.2 _ old))
+      (fun _ _ held => ⟨⟨phases.unreport _ _ held.1.1, held.1.2.untabled, held.1.2.seed⟩, held.2⟩)
+      fuel work log state after ⟨⟨holds, between⟩, journalled⟩ ran).2
+
+/-- A closure's first micro-step and the closure after it hold a transition for every unit the run log records. -/
+theorem first_journalled (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
+    (pipeline : PipelineKeeps hooks inv) (framing : Framing hooks base)
+    (based : ∀ program s, inv program s → base program s) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
+    {element : Option ElementId} {owner : ScopeOccurrenceId} {body : State → Outcome} {start moved : State}
+    {fuel work : Nat} {settled : State × RunLog} (holds : inv ctx.program start) (between : Between start)
+    (byBody : ∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
+      keep ctx.program { start with issuing := unit, issueNext := 0 } →
+      ∀ next, body { start with issuing := unit, issueNext := 0 } = .ok next → keep ctx.program next)
+    (stepped : microStep hooks ctx unit cause element owner body start = .ok moved)
+    (settling : settle hooks ctx fuel work (RunLog.record {} unit) moved = .ok settled) :
+    ∀ unit ∈ settled.2.positions, unit ∈ settled.1.transitions :=
+  have movedHolds := microStep_carries contract phases pipeline framing based holds between byBody stepped
+  settle_journalled contract phases facts pipeline framing based _ _ _ _ _ movedHolds.1 movedHolds.2
+    (fun _ logged => by
+      obtain ⟨_, -, ⟨-, added, -⟩, -⟩ := microStep_queued contract phases pipeline framing based holds between byBody stepped
+      rcases mem_record.mp logged with rfl | empty
+      · exact added
+      · simp at empty) settling
 
 /-- An input's start on a committed state queues no token, has run no unit and reports every idle scope occurrence. -/
 theorem reset_unqueued {before start : State} {at? : Option Nat} (committed : Laws.State.Committed before)

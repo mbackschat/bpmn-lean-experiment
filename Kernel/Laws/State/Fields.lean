@@ -99,6 +99,7 @@ def stateRows : List Field := [
   ⟨``Kernel.State.reachIn, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
       ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap] fun state => { state with reachIn := ∅ }⟩,
   ordered ``Kernel.State.reporting "the running micro-step's reach reports in the order its writers made them, which `Step.OfferQueue.markReported` reads, empty between micro-steps (`Laws.Step.Unreported`)",
+  ordered ``Kernel.State.offerSeed "the commit's renamed arrivals' scope occurrences in its arrivals' key order, which `Step.settleFrom` marks for the next closure's offer queue",
   ⟨``Kernel.State.calledIn, .index [``Kernel.State.scopeMap] fun state => { state with calledIn := ∅ }⟩,
   content ``Kernel.State.leftInstances]
 

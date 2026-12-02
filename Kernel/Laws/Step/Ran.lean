@@ -85,7 +85,7 @@ structure StartRan (hooks : Hooks) (program : Program) (payload : StartInput) (a
     microStep hooks (inputCtx hooks program (.start payload)) (.ofRoot .input) (.input .start) (some start) State.root
       (begin hooks (inputCtx hooks program (.start payload)) { element := start, scope := State.root, trigger := payload.trigger })
       initial = .ok moved ∧
-    settleFrom hooks (inputCtx hooks program (.start payload)) closureBound closureWorkBound (RunLog.record {} (.ofRoot .input))
+    settleFrom hooks (inputCtx hooks program (.start payload)) closureBound closureWorkBound (.ofRoot .input) initial
       moved = .ok settled ∧
     orderJournal (inputCtx hooks program (.start payload)).program.options.branchSchedule initial (.ok settled) = .ok after ∧
     ∃ fired, admittedStartsFired hooks (inputCtx hooks program (.start payload)) payload = .ok fired ∧

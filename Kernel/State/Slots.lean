@@ -283,7 +283,7 @@ structure Suspended where
 /-- The occurrence a compensation run's resume holds suspended, a waiting Compensation throw's or a caught Cancel's
 boundary, which continues once the run's handlers have completed; none for a group's nested run, which resumes the run
 holding it, whose own resume counts. -/
-def Resume.suspended? : Resume → Option Suspended
+@[expose] def Resume.suspended? : Resume → Option Suspended
   | .complete occurrence leave => some { element := occurrence.element, scope := occurrence.scope, leave }
   | .occur element scope leave => some { element, scope, leave }
   | .group _ => none

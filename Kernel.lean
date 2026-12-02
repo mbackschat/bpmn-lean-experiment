@@ -187,6 +187,7 @@ public import Kernel.Laws.Step.Pair
 public import Kernel.Laws.Step.Prune
 public import Kernel.Laws.Step.Raised
 public import Kernel.Laws.Step.Ran
+public import Kernel.Laws.Step.Rested
 public import Kernel.Laws.Step.ScopeEntry
 public import Kernel.Laws.Step.Settled
 public import Kernel.Laws.Step.Signals

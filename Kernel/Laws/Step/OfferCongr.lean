@@ -18,8 +18,9 @@ namespace Kernel.Laws.Step
 
 open Kernel Kernel.Step Kernel.Laws.State
 
-/-- What two contexts and states agree on at the scope occurrence `scope` for a join slot's reads there. -/
-structure SlotsAgree (ctx ctx' : Ctx) (s t : State) (scope : ScopeOccurrenceId) : Prop where
+/-- What two contexts and states agree on at the scope occurrence `scope` for the arrival a join slot there is offered:
+its places, arrivals, settle record and order, not the arrivals' records. -/
+structure PickAgree (ctx ctx' : Ctx) (s t : State) (scope : ScopeOccurrenceId) : Prop where
   program : ctx'.program = ctx.program
   tagged : Tagged s.slots.parkedIndex
   tagged' : Tagged t.slots.parkedIndex
@@ -27,10 +28,14 @@ structure SlotsAgree (ctx ctx' : Ctx) (s t : State) (scope : ScopeOccurrenceId) 
     ((s.slots.parkedIndex[p]?).isSome = true ↔ (t.slots.parkedIndex[p]?).isSome = true)
   runs : ∀ p : ParkedPlace, p.scope = scope → ((ctx.parkedRuns[p]?).isSome = true ↔ (ctx'.parkedRuns[p]?).isSome = true)
   parked : ∀ id : OccurrenceId, id.scope = scope → s.slots.parkedMap[id]? = t.slots.parkedMap[id]?
-  records : ∀ id : OccurrenceId, id.scope = scope → s.slots.parkedMap.contains id = true →
-    s.occurrenceMap[id]? = t.occurrenceMap[id]?
   order : ∀ a ∈ s.slots.parked, ∀ b ∈ s.slots.parked, a.occurrence.scope = scope → b.occurrence.scope = scope →
     ctx'.positionLe a.occurrence.ordinal b.occurrence.ordinal = ctx.positionLe a.occurrence.ordinal b.occurrence.ordinal
+
+/-- What two contexts and states agree on at the scope occurrence `scope` for a join slot's reads there: besides the
+offered arrival (`PickAgree`), the records of the arrivals parked there, which its order position reads. -/
+structure SlotsAgree (ctx ctx' : Ctx) (s t : State) (scope : ScopeOccurrenceId) : Prop extends PickAgree ctx ctx' s t scope where
+  records : ∀ id : OccurrenceId, id.scope = scope → s.slots.parkedMap.contains id = true →
+    s.occurrenceMap[id]? = t.occurrenceMap[id]?
 
 /-- `Parked.leastBy` reads its order only between the arrivals it is given. -/
 theorem leastBy_congr {le le' : Issue → Issue → Bool} {entries : List Parked}
@@ -77,7 +82,7 @@ theorem filterMap_congr {α β : Type} {f g : α → Option β} : ∀ {l : List 
       filterMap_congr fun b member => same b (.tail _ member)]
 
 /-- A place of the scope occurrence names the same arrival in both states. -/
-theorem placeArrival_congr {ctx ctx' : Ctx} {s t : State} {scope : ScopeOccurrenceId} (agree : SlotsAgree ctx ctx' s t scope)
+theorem placeArrival_congr {ctx ctx' : Ctx} {s t : State} {scope : ScopeOccurrenceId} (agree : PickAgree ctx ctx' s t scope)
     {p : ParkedPlace} (inScope : p.scope = scope) : t.placeArrival? p = s.placeArrival? p := by
   unfold State.placeArrival? ParkedPlace.live
   by_cases here : p.occurrence.scope = scope
@@ -129,7 +134,7 @@ theorem mem_toList_filter {o : Option ParkedPlace} {scope : ScopeOccurrenceId} {
 
 /-- A bucket's candidates read only the scope occurrence's places. -/
 theorem bucketCandidates_congr {ctx ctx' : Ctx} {s t : State} {scope : ScopeOccurrenceId}
-    (agree : SlotsAgree ctx ctx' s t scope) {b : ParkedPlace} (inScope : b.scope = scope) :
+    (agree : PickAgree ctx ctx' s t scope) {b : ParkedPlace} (inScope : b.scope = scope) :
     bucketCandidates ctx' t b = bucketCandidates ctx s b := by
   rw [bucketCandidates_def, bucketCandidates_def, agree.program]
   rw [← inScope] at agree
@@ -154,7 +159,7 @@ theorem bucketCandidates_congr {ctx ctx' : Ctx} {s t : State} {scope : ScopeOccu
 
 /-- **A join slot's candidates read only its scope occurrence.** -/
 theorem slotCandidates_congr {ctx ctx' : Ctx} {s t : State} {slot : SlotKey}
-    (agree : SlotsAgree ctx ctx' s t slot.scope) : slotCandidates ctx' t slot = slotCandidates ctx s slot := by
+    (agree : PickAgree ctx ctx' s t slot.scope) : slotCandidates ctx' t slot = slotCandidates ctx s slot := by
   rw [slotCandidates_def, slotCandidates_def,
     scopeBuckets_congr agree.tagged' agree.tagged fun k sc => (agree.index k sc).symm]
   exact flatMap_congr fun b member => bucketCandidates_congr agree
@@ -188,7 +193,7 @@ theorem mem_slotCandidates_scope {ctx : Ctx} {s : State} {slot : SlotKey} {w : P
   · cases found
 
 /-- **The arrival a join slot is offered reads only its scope occurrence.** -/
-theorem slotPick_congr {ctx ctx' : Ctx} {s t : State} {slot : SlotKey} (agree : SlotsAgree ctx ctx' s t slot.scope) :
+theorem slotPick_congr {ctx ctx' : Ctx} {s t : State} {slot : SlotKey} (agree : PickAgree ctx ctx' s t slot.scope) :
     slotPick ctx' t slot = slotPick ctx s slot := by
   rw [slotPick_def, slotPick_def, slotOffer_def, slotOffer_def, slotCandidates_congr agree]
   refine leastBy_congr fun a aIn b bIn => ?_
@@ -199,7 +204,7 @@ theorem slotPick_congr {ctx ctx' : Ctx} {s t : State} {slot : SlotKey} (agree : 
 /-- **A join slot's order position reads only its scope occurrence.** -/
 theorem slotPosition_congr {ctx ctx' : Ctx} {s t : State} {slot : SlotKey} (agree : SlotsAgree ctx ctx' s t slot.scope) :
     slotPosition ctx' t slot = slotPosition ctx s slot := by
-  rw [slotPosition_def, slotPosition_def, slotCandidates_congr agree]
+  rw [slotPosition_def, slotPosition_def, slotCandidates_congr agree.toPickAgree]
   have least : Parked.leastBy ctx'.positionLe (slotCandidates ctx s slot) =
       Parked.leastBy ctx.positionLe (slotCandidates ctx s slot) := leastBy_congr fun a aIn b bIn => by
     obtain ⟨aParked, aScope⟩ := mem_slotCandidates_scope agree.tagged aIn

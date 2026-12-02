@@ -43,16 +43,19 @@ variable {le : Issue → Issue → Bool}
 open Kernel
 open Kernel.Laws.State (WellFormed)
 
-/-- A committed input keeps a committed state well-formed under the program it runs, and commits one. -/
+/-- A committed input keeps a committed, rested state well-formed under the program it runs, and commits a rested
+one (`Laws.Step.Rested`: no join slot outside the commit's seed can be offered). -/
 def StepKeepsWellFormed (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (before after : State),
-    WellFormed program before → Laws.State.Committed before → Step.step hooks program (some before) input = .ok after →
-      WellFormed program after ∧ Laws.State.Committed after
+    WellFormed program before → Laws.State.Committed before → Laws.Step.Rested hooks program before →
+      Step.step hooks program (some before) input = .ok after →
+        WellFormed program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested hooks program after
 
 /-- A committed start makes a committed state well-formed under the program it runs. -/
 def StartIsWellFormed (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (after : State),
-    Step.step hooks program none input = .ok after → WellFormed program after ∧ Laws.State.Committed after
+    Step.step hooks program none input = .ok after →
+      WellFormed program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested hooks program after
 
 /-- Every instance a committed population run holds is well-formed under its deployment's program: `Population`
 reaches an instance only through `Step.step` of that program, from no state or from one it holds. -/
@@ -160,8 +163,10 @@ theorem step_keeps {hooks : Hooks} {inv : Program → State → Prop} (contract 
     (initial : ∀ instanceId variables businessKey,
       inv program ((State.initial instanceId variables businessKey).signal (.armScope State.root)))
     {before : Option State} {input : Input} {after : State}
-    (held : ∀ state, before = some state → inv program state ∧ Laws.State.Committed state)
-    (ran : Step.step hooks program before input = .ok after) : inv program after ∧ Laws.State.Committed after :=
+    (held : ∀ state, before = some state →
+      inv program state ∧ Laws.State.Committed state ∧ Laws.Step.Rested hooks program state)
+    (ran : Step.step hooks program before input = .ok after) :
+    inv program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested hooks program after :=
   Laws.Step.step_keeps contract phases stateFacts pipeline counters framing based (fun _ _ _ held => held.1)
     (fun _ _ formed keys => ⟨based _ _ formed, .refl _, keys⟩) (fun _ _ _ held => held.2.1)
     (fun _ _ _ held _ => held.2.2) (fun state unit grouped => Laws.State.queueBatch_unbatched state unit grouped) reset initial
@@ -174,12 +179,14 @@ theorem running_keeps {hooks : Hooks} {inv : Program → State → Prop} (contra
     (phases : Laws.Step.Phases inv) (pipeline : Laws.Step.PipelineKeeps hooks inv)
     (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux)
     (based : ∀ program s, inv program s → WellFormed program s) {program : Program} {before : State} {input : Input}
-    {after : State} (committed : Laws.State.Committed before)
+    {after : State} (committed : Laws.State.Committed before) (rested : Laws.Step.Rested hooks program before)
     (holds : inv program { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion })
-    (ran : Step.step hooks program (some before) input = .ok after) : inv program after ∧ Laws.State.Committed after :=
+    (ran : Step.step hooks program (some before) input = .ok after) :
+    inv program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested hooks program after :=
   Laws.Step.running_keeps contract phases stateFacts pipeline counters framing based (fun _ _ _ held => held.1)
     (fun _ _ formed keys => ⟨based _ _ formed, .refl _, keys⟩) (fun _ _ _ held => held.2.1)
-    (fun _ _ _ held _ => held.2.2) (fun state unit grouped => Laws.State.queueBatch_unbatched state unit grouped) committed holds ran
+    (fun _ _ _ held _ => held.2.2) (fun state unit grouped => Laws.State.queueBatch_unbatched state unit grouped) committed
+    rested holds ran
 
 /-- The composition of the state-invariant lane: hooks that keep their contract (`Laws.Step.HookContract`) and the
 phases of `Step` (`Laws.Step.Phases`, `Laws.Step.PipelinePhases`) keep `WellFormed` through every committed input, with
@@ -188,9 +195,9 @@ theorem stepKeepsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract h
     (phases : Laws.Step.Phases WellFormed) (pipeline : Laws.Step.PipelinePhases WellFormed)
     (framing : Laws.Step.Framing hooks WellFormed) (counters : Laws.Step.StartKeeps hooks KeysAux) :
     StepKeepsWellFormed hooks :=
-  fun _ _ _ _ formed committed ran => running_keeps contract phases
+  fun _ _ _ _ formed committed rested ran => running_keeps contract phases
     (Laws.Step.complete_keeps contract phases.toBodyPhases pipeline stateFacts) framing counters (fun _ _ => id)
-    committed (Laws.State.reset_wellFormed formed committed) ran
+    committed rested (Laws.State.reset_wellFormed formed committed) ran
 
 /-- A committed start makes a well-formed state, from the same obligations and a well-formed fresh instance with its
 root's Event Sub-Process starts queued for arming. -/
@@ -209,8 +216,10 @@ theorem startIsWellFormed {hooks : Hooks} (contract : Laws.Step.HookContract hoo
 theorem populationKeepsWellFormed {hooks : Hooks} (steps : StepKeepsWellFormed hooks) (starts : StartIsWellFormed hooks) :
     PopulationKeepsWellFormed hooks :=
   fun _ _ _ ran instance_ member =>
-    (Laws.Population.runStimuli_held (good := fun program s => WellFormed program s ∧ Laws.State.Committed s)
-      ⟨fun _ _ _ _ holds stepped => steps _ _ _ _ holds.1 holds.2 stepped, fun _ _ _ stepped => starts _ _ _ stepped⟩
+    (Laws.Population.runStimuli_held
+      (good := fun program s => WellFormed program s ∧ Laws.State.Committed s ∧ Laws.Step.Rested hooks program s)
+      ⟨fun _ _ _ _ holds stepped => steps _ _ _ _ holds.1 holds.2.1 holds.2.2 stepped,
+        fun _ _ _ stepped => starts _ _ _ stepped⟩
       ran instance_ member).1
 
 end Kernel.Proofs.State

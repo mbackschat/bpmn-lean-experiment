@@ -41,7 +41,8 @@ removed: no token, open item, occurrence or variable set (BPMN 2.0.2 §13.5.3, �
 feature slots' entries there (parked joins, Multi-Instance runs, compensation runs) are not stated. -/
 def SubtreeRemoved (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (before after : State) (removed : ScopeOccurrenceId),
-    WellFormed program before → Laws.State.Committed before → Step.step hooks program (some before) input = .ok after →
+    WellFormed program before → Laws.State.Committed before → Laws.Step.Rested hooks program before →
+      Step.step hooks program (some before) input = .ok after →
     removed ∈ scopeIds before → removed ∉ scopeIds after →
     (∀ token ∈ Laws.State.allQueuedTokens after, ¬ Within before token.busyScope removed) ∧
     (∀ item ∈ itemList after.openItems, ¬ Within before item.scope removed) ∧
@@ -121,7 +122,8 @@ much as a cancelled one; under the registered hooks `Hooks.cancelled` does nothi
 so the single end fact is the whole notice. -/
 def RemovedEndOnce (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (before after : State) (occurrence : Occurrence),
-    WellFormed program before → Laws.State.Committed before → Step.step hooks program (some before) input = .ok after →
+    WellFormed program before → Laws.State.Committed before → Laws.Step.Rested hooks program before →
+      Step.step hooks program (some before) input = .ok after →
     occurrence ∈ before.occurrences → occurrence.begun = true → occurrence.id ∉ occurrenceIds after →
     ∃ earlier terminal later, after.journal.flatMap (·.ended) = earlier ++ (before.keyOf occurrence, terminal) :: later ∧
       ∀ fact ∈ earlier ++ later, fact.1 ≠ before.keyOf occurrence
@@ -207,7 +209,8 @@ def ScopesKept (before s : State) : Prop :=
 /-- A committed input keeps its well-formed before-state's scope occurrences (`ScopesKept`). -/
 def StepKeepsScopes (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (before after : State),
-    WellFormed program before → Laws.State.Committed before → Step.step hooks program (some before) input = .ok after →
+    WellFormed program before → Laws.State.Committed before → Laws.Step.Rested hooks program before →
+      Step.step hooks program (some before) input = .ok after →
     ScopesKept before after
 
 /-- In a well-formed state the parent of a scope occurrence is one of its scope occurrences. -/
@@ -244,14 +247,13 @@ after-state's tokens, open items, occurrences and variable sets lie in its scope
 of which lies within a removed one (`outside_removed`). -/
 theorem subtreeRemoved {hooks : Hooks}
     (wellFormed : ∀ (program : Program) (input : Input) (before after : State),
-      WellFormed program before → Laws.State.Committed before → Step.step hooks program (some before) input = .ok after →
-      WellFormed program after)
+      WellFormed program before → Laws.State.Committed before → Laws.Step.Rested hooks program before →
+        Step.step hooks program (some before) input = .ok after → WellFormed program after)
     (scopes : StepKeepsScopes hooks) : SubtreeRemoved hooks := by
-  intro program input before after removed formed committed ran _ gone
-  have formedAfter := wellFormed program input before after formed committed ran
-  have outside := fun {scope} => outside_removed formed formedAfter (scopes program input before after formed committed ran)
-    gone
-    (scope := scope)
+  intro program input before after removed formed committed rested ran _ gone
+  have formedAfter := wellFormed program input before after formed committed rested ran
+  have outside := fun {scope} => outside_removed formed formedAfter
+    (scopes program input before after formed committed rested ran) gone (scope := scope)
   exact ⟨fun token member => outside (formedAfter.owned.tokenScopes token member),
     fun item member => outside (formedAfter.owned.itemScopes item member),
     fun occurrence member => outside (formedAfter.owned.occurrenceScopes occurrence member),
@@ -273,17 +275,19 @@ hooks' contract and `Step`'s phases of `KeepsScopes` of every before-state and t
 walks it through `Proofs.State.running_keeps`). -/
 def KeepsScopesWalk (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (before after : State), WellFormed program before →
-    Laws.State.Committed before → Step.step hooks program (some before) input = .ok after → KeepsScopes before program after
+    Laws.State.Committed before → Laws.Step.Rested hooks program before →
+      Step.step hooks program (some before) input = .ok after → KeepsScopes before program after
 
 /-- `StepKeepsScopes` from the walk of `KeepsScopes`. -/
 theorem stepKeepsScopes {hooks : Hooks} (keeps : KeepsScopesWalk hooks) : StepKeepsScopes hooks :=
-  fun program input before after formed committed ran => (keeps program input before after formed committed ran).2
+  fun program input before after formed committed rested ran =>
+    (keeps program input before after formed committed rested ran).2
 
 /-- `SubtreeRemoved` from the walk of `KeepsScopes` alone: its `WellFormed` half is the state-invariant lane's
 preservation, and its scope half `StepKeepsScopes`. -/
 theorem subtreeRemoved_of_keeps {hooks : Hooks} (keeps : KeepsScopesWalk hooks) : SubtreeRemoved hooks :=
-  subtreeRemoved (fun program input before after formed committed ran =>
-    (keeps program input before after formed committed ran).1) (stepKeepsScopes keeps)
+  subtreeRemoved (fun program input before after formed committed rested ran =>
+    (keeps program input before after formed committed rested ran).1) (stepKeepsScopes keeps)
 
 /-! ### What the state operations keep of the before-state's scope occurrences
 
@@ -495,12 +499,12 @@ theorem once_of_count {α β : Type} [BEq α] [LawfulBEq α] {facts : List (α �
 own end facts (`Laws.Step.EndsKept.start`); its micro-steps carry them to the settled closure, whose draft is empty, so
 the removed occurrence's key, among distinct end keys, ends once in the journal, which run order only permutes. -/
 theorem removedEndOnce {hooks : Hooks} (kept : MicroStepsKeepEnds hooks)
-    (settles : Laws.Step.SettlesFrom hooks WellFormed) : RemovedEndOnce hooks := by
-  intro program input before after occurrence formed committed ran member begun gone
+    (settles : Laws.Step.SettlesFrom hooks WellFormed) (stable : Laws.Step.OfferStable hooks) : RemovedEndOnce hooks := by
+  intro program input before after occurrence formed committed rested ran member begun gone
   rcases Laws.Step.step_ok ran with ⟨_, _, fresh, _⟩ | ⟨_, transition, runs, ran⟩
   · simp at fresh
   obtain ⟨_, start, moved, rest⟩ := Laws.Step.onRunning_ok ran
-  obtain ⟨settled, present, _, rest⟩ := rest
+  obtain ⟨settled, present, running, rest⟩ := rest
   obtain ⟨clocked, stepped, settling, made⟩ := rest
   obtain rfl := Option.some.inj present
   have entered : WellFormed (Laws.Step.inputCtx hooks program input).program before := by
@@ -520,7 +524,9 @@ theorem removedEndOnce {hooks : Hooks} (kept : MicroStepsKeepEnds hooks)
     kept.1 _ _ _ _ start start moved runs ⟨startFormed, Laws.Step.EndsKept.start startFormed startEmpty⟩
       (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) stepped
   rw [settles _ _ _ _ _ _ _ _ runs startFormed (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked)
-    (Laws.Step.reset_unqueued committed clocked) stepped] at settling
+    (Laws.Step.reset_unqueued committed clocked)
+    (Laws.Step.rested_seeded stable Laws.Step.inputCtx_program (Laws.Step.tagged_of_covers formed.parkedIndexed)
+      committed.keyed running rested clocked) stepped] at settling
   obtain ⟨⟨⟨settledFormed, settledKept⟩, _⟩, settledDraft⟩ := Laws.Step.settle_induction
     (fun s => (Laws.Step.EndsInv start none (Laws.Step.inputCtx hooks program input).program s ∧ Laws.Step.Between s) ∧
       s.draft.ended = [])

@@ -231,17 +231,17 @@ theorem framed_initial (program : Program) (instanceId : String) (variables : Li
 /-- A committed input on a running instance keeps `Framed` under the registered hooks. -/
 theorem framed_stepKeeps {program : Program} {input : Input}
     {before after : State} (holds : Framed program before) (committed : Laws.State.Committed before)
-    (ran : Step.step Registry.hooks program (some before) input = .ok after) :
-    Framed program after ∧ Laws.State.Committed after :=
+    (rested : Laws.Step.Rested Registry.hooks program before) (ran : Step.step Registry.hooks program (some before) input = .ok after) :
+    Framed program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested Registry.hooks program after :=
   Proofs.State.running_keeps framed_contract framed_phases (Laws.Step.complete_keeps framed_contract
       framed_phases.toBodyPhases (runsFramed_pipelinePhases Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
-    Proofs.Step.registered_framing Proofs.Step.registered_keysAux (fun _ _ holds => holds.1) committed
+    Proofs.Step.registered_framing Proofs.Step.registered_keysAux (fun _ _ holds => holds.1) committed rested
     (framed_reset holds committed) ran
 
 /-- A committed start makes a `Framed` state under the registered hooks. -/
 theorem framed_start {program : Program} {input : Input}
     {after : State} (ran : Step.step Registry.hooks program none input = .ok after) :
-    Framed program after ∧ Laws.State.Committed after :=
+    Framed program after ∧ Laws.State.Committed after ∧ Laws.Step.Rested Registry.hooks program after :=
   Proofs.State.step_keeps framed_contract framed_phases (Laws.Step.complete_keeps framed_contract
       framed_phases.toBodyPhases (runsFramed_pipelinePhases Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
     Proofs.Step.registered_framing Proofs.Step.registered_keysAux (fun _ _ holds => holds.1) (fun _ _ => framed_reset)
@@ -833,14 +833,14 @@ theorem composed_runBelow {program : Program} {s : State} {log : RunLog}
 state that keeps the lane's slot invariant: the closure settles with the numbering in run order, which the commit
 turns into the law's (`composed_runOrder`). -/
 theorem composed_stepKeeps {program : Program} {input : Input} {before after : State}
-    (formed : WellFormed program before) (committed : Laws.State.Committed before) (runs : RunsFormed program before)
-    (ran : Step.step Registry.hooks program (some before) input = .ok after) :
+    (formed : WellFormed program before) (committed : Laws.State.Committed before) (rested : Laws.Step.Rested Registry.hooks program before)
+    (runs : RunsFormed program before) (ran : Step.step Registry.hooks program (some before) input = .ok after) :
     Composed Laws.MultiInstance.CommittedBelow program after ∧ Laws.State.Committed after := by
   obtain ⟨_, _, ⟨-, kept⟩, more⟩ := logged_running beginsKept_contract beginsKept_phases
     (Proofs.Step.registered_contract Proofs.Step.registeredOps_wellFormed Proofs.State.stateFacts)
     Proofs.Step.phases.toClosurePhases Proofs.Step.pipelinePhases Proofs.Step.registered_framing Proofs.State.stateFacts
     composed_ridesLog Proofs.Step.registered_keysAux (fun _ _ _ held => held.1)
-    (fun _ _ formed keys => ⟨formed, .refl _, keys⟩) queued_unbatched formed committed
+    (fun _ _ formed keys => ⟨formed, .refl _, keys⟩) queued_unbatched formed committed rested
     (fun _ => runs.unbegun) (fun _ => runs.queued.occurs)
     (composed_runBelow (composed_reset ⟨formed, ⟨runs.framed, fun _ => runs.numbered⟩, runs.continued⟩ committed)
       committed.issued) ran
@@ -866,27 +866,27 @@ theorem composed_start {program : Program} {input : Input} {after : State}
 
 /-- The registered hooks keep the numbering: the numbering lane's supply. -/
 theorem registered_numberingKept : NumberingKept Registry.hooks :=
-  ⟨fun _ _ _ _ apart formed committed runs ran => (composed_stepKeeps formed committed runs ran).1.2.1.2 apart,
+  ⟨fun _ _ _ _ apart formed committed rested runs ran => (composed_stepKeeps formed committed rested runs ran).1.2.1.2 apart,
     fun _ _ _ apart ran => (composed_start ran).1.2.1.2 apart⟩
 
 /-! ## The lane's statements -/
 
 /-- The registered hooks keep every running body's instances `Apart`. -/
 theorem registered_instancesApart :
-    InstancesApart Registry.hooks := fun _ _ _ run ⟨formed, committed, runs, _, ran⟩ member =>
-  have after := (framed_stepKeeps ⟨formed, runs.framed⟩ committed ran).1
+    InstancesApart Registry.hooks := fun _ _ _ run ⟨formed, committed, rested, runs, _, ran⟩ member =>
+  have after := (framed_stepKeeps ⟨formed, runs.framed⟩ committed rested ran).1
   owned_apart after.1 (after.2.framed run member).owned
 
 /-- The registered hooks keep the lane's slot invariant through a committed input. -/
 theorem registered_runsFormed {program : Program} {input : Input}
     {before after : State} (apart : IdsUnique program)
-    (formed : WellFormed program before) (committed : Laws.State.Committed before) (runs : RunsFormed program before)
-    (ran : Step.step Registry.hooks program (some before) input = .ok after) :
-    (WellFormed program after ∧ RunsFormed program after) ∧ Laws.State.Committed after :=
-  have framed := framed_stepKeeps ⟨formed, runs.framed⟩ committed ran
-  ⟨⟨framed.1.1, framed.1.2.formed framed.1.1 (registered_numberingKept.step _ _ _ _ apart formed committed runs ran)
-    (registered_unbegunKept.step _ _ _ _ apart formed committed runs.unbegun runs.queued.occurs ran)
-    (composed_stepKeeps formed committed runs ran).1.2.2⟩, framed.2⟩
+    (formed : WellFormed program before) (committed : Laws.State.Committed before) (rested : Laws.Step.Rested Registry.hooks program before)
+    (runs : RunsFormed program before) (ran : Step.step Registry.hooks program (some before) input = .ok after) :
+    (WellFormed program after ∧ RunsFormed program after) ∧ Laws.State.Committed after ∧ Laws.Step.Rested Registry.hooks program after :=
+  have framed := framed_stepKeeps ⟨formed, runs.framed⟩ committed rested ran
+  ⟨⟨framed.1.1, framed.1.2.formed framed.1.1 (registered_numberingKept.step _ _ _ _ apart formed committed rested runs ran)
+    (registered_unbegunKept.step _ _ _ _ apart formed committed rested runs.unbegun runs.queued.occurs ran)
+    (composed_stepKeeps formed committed rested runs ran).1.2.2⟩, framed.2⟩
 
 /-- A committed start keeps the lane's slot invariant under the registered hooks. -/
 theorem registered_runsFormedAtStart : RunsFormedAtStart Registry.hooks :=
@@ -899,28 +899,29 @@ theorem registered_runsFormedAtStart : RunsFormedAtStart Registry.hooks :=
 theorem registered_runsFormedInPopulation :
     RunsFormedInPopulation Registry.hooks := fun _ _ _ ran member inside =>
   (Laws.Population.runStimuli_held
-    (good := fun program s => (Framed program s ∧ (IdsUnique program → RunsFormed program s)) ∧ Laws.State.Committed s)
-    ⟨fun _ _ _ _ holds stepped => ⟨⟨(framed_stepKeeps holds.1.1 holds.2 stepped).1, fun apart =>
-      (registered_runsFormed apart holds.1.1.1 holds.2 (holds.1.2 apart) stepped).1.2⟩,
-        (framed_stepKeeps holds.1.1 holds.2 stepped).2⟩,
+    (good := fun program s => (Framed program s ∧ (IdsUnique program → RunsFormed program s)) ∧ Laws.State.Committed s ∧
+      Laws.Step.Rested Registry.hooks program s)
+    ⟨fun _ _ _ _ holds stepped => ⟨⟨(framed_stepKeeps holds.1.1 holds.2.1 holds.2.2 stepped).1, fun apart =>
+      (registered_runsFormed apart holds.1.1.1 holds.2.1 holds.2.2 (holds.1.2 apart) stepped).1.2⟩,
+        (framed_stepKeeps holds.1.1 holds.2.1 holds.2.2 stepped).2⟩,
       fun _ _ _ ran => ⟨⟨(framed_start ran).1, fun apart => registered_runsFormedAtStart _ _ _ apart ran⟩,
         (framed_start ran).2⟩⟩
     ran member inside).1.2
 
 /-- Every running body after a committed input is `Shaped` by its loop under the registered hooks. -/
 theorem registered_runsShaped : RunsShaped Registry.hooks :=
-  fun _ _ _ run loop apart ⟨formed, committed, runs, _, ran⟩ member looped =>
-    ((registered_runsFormed apart formed committed runs ran).1.2.formed run member).shaped loop looped
+  fun _ _ _ run loop apart ⟨formed, committed, rested, runs, _, ran⟩ member looped =>
+    ((registered_runsFormed apart formed committed rested runs ran).1.2.formed run member).shaped loop looped
 
 /-- Within a committed input's journal the instances of a Multi-Instance element begin in generation order under the
 registered hooks. -/
 theorem registered_beginOrder : BeginOrder Registry.hooks :=
-    fun _ _ _ _ _ processInstance apart depthFirst ⟨formed, committed, runs, _, ran⟩ looped =>
+    fun _ _ _ _ _ processInstance apart depthFirst ⟨formed, committed, rested, runs, _, ran⟩ looped =>
   beginsInOrder_of beginsKept_contract beginsKept_phases (beginsKept_pipelinePhases Proofs.Step.pipelinePhases)
     (Proofs.Step.registered_contract Proofs.Step.registeredOps_wellFormed Proofs.State.stateFacts)
     Proofs.Step.phases.toClosurePhases Proofs.Step.pipelinePhases Proofs.Step.registered_framing Proofs.State.stateFacts
     Proofs.Step.registered_keysAux (fun _ _ _ held => held.1) (fun _ _ formed keys => ⟨formed, .refl _, keys⟩)
-    queued_unbatched processInstance apart formed committed runs.unbegun runs.queued.occurs ran looped
+    queued_unbatched processInstance apart formed committed rested runs.unbegun runs.queued.occurs ran looped
     depthFirst fun _ _ _ held => held.2.1
 
 /-- A committed input keeps its well-formed before-state's scope occurrences under the registered hooks. -/
@@ -934,9 +935,9 @@ parent, the body's scope occurrence, whose owner is the body's occurrence; and s
 (`Proofs.Cancellation.outside_removed`). -/
 theorem registered_endsWithInstances :
     EndsWithInstances Registry.hooks := by
-  intro program before after run index scope ⟨formed, committed, runs, input, ran⟩ member gone slot
-  have framed := (framed_stepKeeps ⟨formed, runs.framed⟩ committed ran).1
-  have kept := registered_stepKeepsScopes program input before after formed committed ran
+  intro program before after run index scope ⟨formed, committed, rested, runs, input, ran⟩ member gone slot
+  have framed := (framed_stepKeeps ⟨formed, runs.framed⟩ committed rested ran).1
+  have kept := registered_stepKeepsScopes program input before after formed committed rested ran
   have each := runs.formed run member
   have removed : scope ∉ scopeIds after := fun stands => by
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
@@ -1020,7 +1021,7 @@ theorem since_phases {programBefore : Program} {b : State} (formedBefore : WellF
 /-- A committed input on a running instance keeps `Since` of its before-state under the registered hooks, from the
 input's start, which `Since` holds of though the before-state's draft may not be empty. -/
 theorem since_stepKeeps {program : Program} {input : Input} {b after : State} (formed : WellFormed program b)
-    (committed : Laws.State.Committed b) (framed : RunsFramed program b)
+    (committed : Laws.State.Committed b) (rested : Laws.Step.Rested Registry.hooks program b) (framed : RunsFramed program b)
     (ran : Step.step Registry.hooks program (some b) input = .ok after) : Since b program after :=
   have phases := since_phases formed committed fun earlier member => (framed.framed earlier member).owned.bodyScope
   have pipeline := Proofs.Frame.pipelinePhases_both (since_pipelinePhases b Proofs.Step.pipelinePhases)
@@ -1028,15 +1029,15 @@ theorem since_stepKeeps {program : Program} {input : Input} {b after : State} (f
   have reset := since_reset formed committed framed.keyed
   have kept := (Proofs.State.running_keeps (since_contract b) phases (Laws.Step.complete_keeps (since_contract b)
       phases.toBodyPhases pipeline Proofs.State.stateFacts)
-    Proofs.Step.registered_framing Proofs.Step.registered_keysAux (fun _ _ holds => holds.1) committed
+    Proofs.Step.registered_framing Proofs.Step.registered_keysAux (fun _ _ holds => holds.1) committed rested
     ⟨reset.1, reset.2, (framed_reset ⟨formed, framed⟩ committed).2⟩ ran).1
   ⟨kept.1, kept.2.1⟩
 
 /-- A body begun by a committed input has at least one slot, and a body running before and after it keeps its
 snapshot, slot count and filled slots, under the registered hooks. -/
 theorem registered_runsGenerated : RunsGenerated Registry.hooks :=
-  fun _ _ _ run ⟨formed, committed, runs, _, ran⟩ member =>
-    have since := since_stepKeeps formed committed runs.framed ran
+  fun _ _ _ run ⟨formed, committed, rested, runs, _, ran⟩ member =>
+    have since := since_stepKeeps formed committed rested runs.framed ran
     ⟨since.2.2.generatedOf member, fun earlier inside same => since.2.2.fixed earlier inside run member same.symm⟩
 
 end Since

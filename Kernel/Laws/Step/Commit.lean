@@ -40,7 +40,7 @@ theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option Eleme
 
 /-- A settled closure before compaction: its transitions and intents in run order (`byRun`), every unit-keyed family and
 the draft emptied, so no unit key outlives its closure (DC4) but the seed unit's idle reports (`Step.idleSeed`), the
-counters of the instances it left dropped (DC24). -/
+counters of the instances it left dropped (DC24), and the offer seed the commit leaves (`Step.commitSeed`). -/
 abbrev ordered (log : RunLog) (state : State) : State :=
   { state with journal := byRun log state.transitions, intents := (byRun log state.outboxes).flatten
                transitions := ∅, offerRounds := ∅, outboxes := ∅, queuedTokens := ∅, tokensIn := ∅, queuedSignals := ∅, draft := {}
@@ -48,7 +48,7 @@ abbrev ordered (log : RunLog) (state : State) : State :=
                  (idleCandidates state)
                activations := pruneLeft state, leftInstances := ∅, busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
                reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
-               slots := { state.slots with parkedBy := ∅ }, reporting := [] }
+               slots := { state.slots with parkedBy := ∅ }, reporting := [], offerSeed := commitSeed state }
 
 /-! ## The prune of the counters the closure left -/
 

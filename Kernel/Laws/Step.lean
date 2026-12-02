@@ -209,11 +209,12 @@ theorem nextIndexed_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {queue : Token
           (idleIndexed hooks ctx log idle state).2) := by
   unfold nextIndexed; rfl
 
-theorem settleFrom_eq {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog} {state : State} :
-    settleFrom hooks ctx fuel work log state =
-      settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens)
-        (IdleRanked.seeded ctx.program.options.branchSchedule log state)
-        (seededRuns ctx.program.options.branchSchedule log state) {} { state with reporting := [] } := by
+theorem settleFrom_eq {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {unit : UnitKey} {start state : State} :
+    settleFrom hooks ctx fuel work unit start state =
+      settleIndexed hooks ctx fuel work (RunLog.record {} unit) (TokenQueue.ofQueued (RunLog.record {} unit) state.queuedTokens)
+        (IdleRanked.seeded ctx.program.options.branchSchedule (RunLog.record {} unit) state)
+        (seededRuns ctx.program.options.branchSchedule (RunLog.record {} unit) state)
+        (OfferQueue.markReported unit start state { pending := start.offerSeed }) { state with reporting := [] } := by
   unfold settleFrom; rfl
 
 /-- Two binds of one outcome agree when their continuations agree on its value. -/
@@ -228,8 +229,8 @@ index, the settle record, the offer queue and the state under which each body's 
 (`settleCtx`), the indexes' reads of the next token, of the next idle scope occurrence and of the next offer agree with
 `Step.nextToken`, `Step.idleScope?` and `Step.reoffer?` and keep `R`, and that every closure micro-step keeps, the
 indexes adding the places of the tokens the micro-step queued (`TokenQueue.ran`) and of the scope occurrences it
-reported (`IdleRanked.reported`), the record re-reading the arrivals it reported (`rereadRuns`) and the queue marking
-the join slots of the scope occurrences it reported (`OfferQueue.markReported`), from the micro-step's result with its
+reported (`IdleRanked.reported`), the record re-reading the arrivals it reported (`rereadRuns`) and the queue taking
+pending the scope occurrences it reported (`OfferQueue.markReported`), from the micro-step's result with its
 reach reports emptied; `R` holds only of a state that reports nothing (`Unreported`), which `Step.settle` empties
 first. -/
 theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
@@ -252,8 +253,7 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
       R (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
         (idle.reported ctx.program.options.branchSchedule (log.record unit) unit after)
         (rereadRuns ctx.program.options.branchSchedule runs (log.record unit) unit after)
-        (offers.markReported (unitCtx ctx (log.record unit) (rereadRuns ctx.program.options.branchSchedule runs (log.record unit) unit
-          after)) (log.record unit) unit before after) { after with reporting := [] }) :
+        (offers.markReported unit before after) { after with reporting := [] }) :
     ∀ (fuel work : Nat) (log : RunLog) (queue : TokenQueue) (idle : IdleRanked) (runs : ParkedIndex) (offers : OfferQueue)
       (state : State), R log queue idle runs offers state →
       settleIndexed hooks ctx fuel work log queue idle runs offers state = settle hooks ctx fuel work log state := by
@@ -443,7 +443,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
           admitChoices hooks ctx
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
-            (settleFrom hooks ctx closureBound closureWorkBound (RunLog.record {} unit) (← microStep hooks ctx unit
+            (settleFrom hooks ctx closureBound closureWorkBound unit initial (← microStep hooks ctx unit
             (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
             initial))
       | .command data => onRunning hooks ctx input before (command hooks ctx data)
@@ -479,7 +479,7 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
           admitChoices hooks ctx
           let unit := UnitKey.ofRoot .input
           boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
-            (settleFrom hooks ctx closureBound closureWorkBound (RunLog.record {} unit)
+            (settleFrom hooks ctx closureBound closureWorkBound unit start
             (← microStep hooks ctx unit (.input tag) none State.root transition start))) := by
   unfold onRunning; rfl
 
@@ -914,6 +914,18 @@ theorem idleScope_mem {hooks : Hooks} {ctx : Ctx} {state : State} {scope : Scope
   split at idle
   · simp at idle
   · exact (List.mem_filter.mp (leastPosition_mem idle)).1
+
+/-- With no signal queued, the idle check reads no context but the program: a context of the same program finds no
+idle scope occurrence where another found none. -/
+theorem idleScope?_unsignalled {hooks : Hooks} {ctx ctx' : Ctx} {state : State} (empty : state.queuedSignals = ∅)
+    (same : ctx'.program = ctx.program) (found : idleScope? hooks ctx state = none) : idleScope? hooks ctx' state = none := by
+  have nil : ∀ {l : List ScopeOccurrence} {le}, l.mergeSort le = [] ↔ l = [] := by
+    intro l le; rw [← List.length_eq_zero_iff, List.length_mergeSort, List.length_eq_zero_iff]
+  rw [idleScope?_eq, leastPosition_eq, List.head?_eq_none_iff, nil] at found ⊢
+  rw [← found]
+  refine List.filter_congr fun scope _ => ?_
+  simp only [signalsHold, activityLocal, empty, same]
+  rfl
 
 /-- The idle scope occurrence the closure completes has no child scope occurrence, since a parent is busy
 (`StateFacts.parentBusy`) in every state the busy index counts (`Laws.State.idle_busyScopes`): a nested Call's root

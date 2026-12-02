@@ -19,12 +19,13 @@ import {
   ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, orderedFind,
-  compareActivationSlot, compareInstanceName, sameInstanceName,
+  compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
+  occurrenceIdScope, heldList, runList, runReach,
 } from "../state.js";
 import { offerCounted } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
 import { instanceCallDepth } from "../state/call-depth.js";
-import { renameId, type Rename, renameScope, renameState } from "../state/rename.js";
+import { renameId, type Rename, renameScope, renameState, touchedArrivals } from "../state/rename.js";
 import { orderKey, runPositions, type RunLog } from "./order.js";
 
 /** The draft as the transition of the unit `unit`, the draft and the write log emptied. */
@@ -487,6 +488,21 @@ function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): Sc
 }
 
 /**
+ * Lean's `commitSeed`: the scope occurrences a commit leaves the next closure's offer queue, before its renaming, none
+ * while nothing is parked: those of the arrivals the renaming may move and of the held occurrences' and the runs'
+ * resumes' reach entries, or every parked arrival's when the closure journalled the instance's completion.
+ */
+function commitSeed(state: State): ReportList {
+  if (state.slots.parked === null) return null;
+  const finished = orderedGet(state.transitions, unitRoot({ tag: UnitRootTag.Idle, scope: root }), compareUnitKey) !== undefined;
+  const scopes = finished ? parkedList(state.slots.parked).map((waiting) => waiting.scope)
+    : [...touchedArrivals(state.slots.parked, state.issued).map(occurrenceIdScope),
+      ...heldList(state.slots.held).map((held) => held.scope),
+      ...runList(state.slots.compensation.runs).flatMap((run) => runReach(run).map((entry) => entry[0]))];
+  return scopes.reduceRight<ReportList>((rest, scope) => ({ scope, rest }), null);
+}
+
+/**
  * Lean's `orderJournal`: commit a settled closure, its transitions as the journal and its batches' intents as the input's
  * intents, each in the order its units ran, every family keyed by a unit key emptied, and every identity it issued
  * compacted (`compact`) against the counters of `start`, the state the closure began from. Queued work an instance that ended mid-closure left behind is dropped with them: no input runs
@@ -503,6 +519,6 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
     transitions: null, offerRounds: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft, busyCount,
     reachIn: reachUnmark(state.reachIn, dropped.flatMap(tokenReach)),
     idled: null, idleSeed: idleSeedOf(busyCount, idleCandidates(state, dropped.map((token) => token.scope))), tokensIn: null,
-    activations: pruneLeft(state), leftInstances: null, slots: { ...state.slots, parkedBy: null }, reporting: null,
+    activations: pruneLeft(state), leftInstances: null, slots: { ...state.slots, parkedBy: null }, reporting: null, offerSeed: commitSeed(state),
   });
 }

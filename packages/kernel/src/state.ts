@@ -338,6 +338,11 @@ export interface State {
    * the State layer; the closure reads them once after each micro-step and empties them, as the commit does.
    */
   readonly reporting: ReportList;
+  /**
+   * Lean's `State.offerSeed`: the scope occurrences of the arrivals the last commit renamed (`renameState`), whose join
+   * slots the next closure offers again beside its first unit's reports; every parked one's on decode (`restoreIndexes`).
+   */
+  readonly offerSeed: ReportList;
   /** Lean's called-instance index `State.calledIn` (DC21, DC24): how many standing scope occurrences call each name. */
   readonly calledIn: CalledIndex;
   /** Lean's `State.leftInstances`: the called instances the closure's scope removals left, read by the commit's prune; emptied at commit. */
@@ -416,7 +421,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null, offerRounds: null,
     draft: emptyDraft,
     busyCount: null,
-    idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, calledIn: null, leftInstances: null,
+    idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, offerSeed: null, calledIn: null, leftInstances: null,
   };
 }
 

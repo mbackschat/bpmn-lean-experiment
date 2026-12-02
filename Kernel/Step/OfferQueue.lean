@@ -11,8 +11,10 @@ parked arrivals' records and its slot's arrivals (`Laws.Step.OfferStable`), and 
 records and the arrivals reports the scope occurrence (`FeatureSlots.parkedBy`, `State.reporting`). So the closure keeps,
 in its settle record beside the run log, the slots that may fire (`OfferQueue`): a slot refused at a quiescent point
 stays out until a micro-step reports its scope occurrence, or holds resumes there before or after it: the resumes stand
-only beside a compensation run, in its throw's scope occurrence, so a micro-step marks those few scope occurrences rather
-than its compensation writers reporting. The queue orders the slots as `offerKeys` does, so the first one that fires is `reoffer?`'s
+only beside a compensation run, in its throw's scope occurrence, so a micro-step takes those few scope occurrences rather
+than its compensation writers reporting. A micro-step only leaves the scope occurrences pending, which the next read marks
+(`OfferQueue.markPending`), and a closure starts from the commit's offer seed and its first unit's reports
+(`Step.settleFrom`), as every other slot was refused at the last closure's end (`Laws.Step.Rested`). The queue orders the slots as `offerKeys` does, so the first one that fires is `reoffer?`'s
 (`Laws.Step.reofferIndexed_eq`). Its places under `declarationDepthFirst` carry run positions, so the queue lives beside
 the log, never in the State (DC4).
 -/
@@ -54,32 +56,30 @@ def offerPlace (ctx : Ctx) (log : RunLog) (state : State) (slot : SlotKey) : Off
     | .fresh unit index => ⟨2, (orderKey log unit 0).1, unit, index, slot⟩
 
 /-- The join slots a closure may still have to offer: each at its place (`places`), and its live place by slot
-(`dirty`), so marking a slot again leaves its old place behind, which a read skips. `all` marks every slot, as at a
-closure's start. -/
+(`dirty`), so marking a slot again leaves its old place behind, which a read skips; and the scope occurrences whose join
+slots the next read marks first (`pending`), so a micro-step places no slot. -/
 structure OfferQueue where
   places : TreeMap OfferPlace Unit compare := ∅
   dirty : TreeMap SlotKey OfferPlace compare := ∅
-  all : Bool := true
+  pending : List ScopeOccurrenceId := []
 
 /-- The queue with the join slot `slot` at its place. -/
 def OfferQueue.mark (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQueue) (slot : SlotKey) : OfferQueue :=
   let place := offerPlace ctx log state slot
   { queue with places := queue.places.insert place (), dirty := queue.dirty.insert slot place }
 
-/-- The queue holding every join slot of `state`. -/
-def OfferQueue.seed (ctx : Ctx) (log : RunLog) (state : State) : OfferQueue :=
-  (joinSlots state).foldl (mark ctx log state) { all := false }
+/-- The queue with every join slot of the pending scope occurrences at its place in `state`, and none pending. -/
+def OfferQueue.markPending (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQueue) : OfferQueue :=
+  { queue.pending.foldl (fun queue scope => (scopeSlots state scope).foldl (mark ctx log state) queue) queue with
+    pending := [] }
 
-/-- The queue once the unit `unit` ran from `before` and `log` recorded it, `ctx` the next unit's: every join slot of
-each scope occurrence it reported (`State.reporting`, `FeatureSlots.parkedBy`), and of each holding resumes before or
-after it (`Compensations.resumes`), at its place in `state`, the state it left. -/
-def OfferQueue.markReported (ctx : Ctx) (log : RunLog) (unit : UnitKey) (before state : State) (queue : OfferQueue) :
-    OfferQueue :=
-  if queue.all then queue
-  else
-    let scopes := state.reporting ++ (state.slots.parkedBy.getD unit []).map (·.occurrence.scope) ++
-      before.slots.compensation.resumes.keys ++ state.slots.compensation.resumes.keys
-    scopes.foldl (fun queue scope => (scopeSlots state scope).foldl (mark ctx log state) queue) queue
+/-- The queue once the unit `unit` ran from `before` to `state`, with pending each scope occurrence it reported
+(`State.reporting`, `FeatureSlots.parkedBy`) and each holding resumes before or after it (`Compensations.resumes`),
+unless `state` parks nothing, so it has no join slot. -/
+def OfferQueue.markReported (unit : UnitKey) (before state : State) (queue : OfferQueue) : OfferQueue :=
+  if state.slots.parkedMap.isEmpty then queue
+  else { queue with pending := state.reporting ++ (state.slots.parkedBy.getD unit []).map (·.occurrence.scope) ++
+    before.slots.compensation.resumes.keys ++ state.slots.compensation.resumes.keys ++ queue.pending }
 
 /-- `reoffer?` over the queue's live places, the least first: a slot that is refused, or holds no arrival, leaves the
 queue; the first that fires, or fails, ends the read and keeps its place. `fuel` bounds the walk by the queue's size. -/
@@ -101,11 +101,11 @@ def OfferQueue.sweep (hooks : Hooks) (ctx : Ctx) (state : State) :
           | .ok none => OfferQueue.sweep hooks ctx state fuel rest
           | found => (found, queue)
 
-/-- `reoffer?` read off the queue `queue` under the run log `log` (DC21), and the queue without the slots it found
-refused: every slot, seeded first, when the queue marks all. -/
+/-- `reoffer?` read off the queue `queue` under the run log `log` (DC21), its pending scope occurrences' join slots marked
+first, and the queue without the slots it found refused. -/
 def reofferIndexed (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) (queue : OfferQueue) :
     Except Failure (Option (ElementId × ScopeOccurrenceId × OccurrenceId × State)) × OfferQueue :=
-  let queue := if queue.all then OfferQueue.seed ctx log state else queue
+  let queue := OfferQueue.markPending ctx log state queue
   OfferQueue.sweep hooks ctx state queue.places.size queue
 
 end Kernel.Step

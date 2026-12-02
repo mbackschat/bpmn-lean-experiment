@@ -125,7 +125,7 @@ def renameTransition (transition : Transition) : Transition :=
 occurrences (their activations, their continuations
 through `continuation`, which `Kernel.Step` supplies, since only it matches on `Continuation`, and their order
 positions through `position`, since an occurrence's pending position is its identity's issue, which `r` numbers as an
-ordinal), variable sets, open items, slots, journal, intents and failure. The counters are keyed by committed keys
+ordinal), variable sets, open items, slots, offer seed, journal, intents and failure. The counters are keyed by committed keys
 already (`Step.advanceCounters` inserts renamed ones), and the families keyed by unit keys are empty
 (`Step.orderJournal`) but the idle reports' seed unit, which it rescans. -/
 def renameState (position : Issue → Issue) (continuation : Continuation → Continuation) (state : State) : State :=
@@ -148,6 +148,7 @@ def renameState (position : Issue → Issue) (continuation : Continuation → Co
     slots := { renameSlots r state.slots with
       parkedIndex := if state.slots.parkedMap.isEmpty then state.slots.parkedIndex
         else renameParkedIndex r state.slots.parkedMap state.slots.parkedIndex (touchedArrivals state.slots.parkedMap state.issued) }
+    offerSeed := state.offerSeed.map (renameScope r)
     journal := state.journal.map (renameTransition r)
     intents := state.intents.map fun intent => { intent with origin := renameName r intent.origin }
     failure := state.failure.map (renameFailure r) }

@@ -406,8 +406,8 @@ def nextIndexed (hooks : Hooks) (ctx : Ctx) (log : RunLog) (queue : TokenQueue)
 and the offer queue `offers` in its record beside the run log (DC21): the closure's next token, its next idle scope
 occurrence and the join slot it offers again are read off the indexes (`nextIndexed`, `idleIndexed`,
 `reofferIndexed`), each body reads the record (`unitCtx`), and each micro-step adds the places of the tokens it queued
-(`TokenQueue.ran`), of the scope occurrences it reported (`IdleRanked.reported`) and of the join slots of the scope
-occurrences it reported (`OfferQueue.markReported`, which reads its reach reports before they are emptied), and re-reads
+(`TokenQueue.ran`), of the scope occurrences it reported (`IdleRanked.reported`), the scope occurrences whose join slots
+the next read marks (`OfferQueue.markReported`, which reads its reach reports before they are emptied), and re-reads
 the arrivals it reported (`rereadRuns`). It runs as `settle` runs from a state the indexes and the record cover
 (`Laws.Step.settleIndexed_eq`). -/
 def settleIndexed (hooks : Hooks) (ctx : Ctx) :
@@ -430,7 +430,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
         settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
           (idle.reported schedule (log.record unit) unit after)
             runs
-            (offers.markReported (unitCtx ctx (log.record unit) runs) (log.record unit) unit state after) { after with reporting := [] }
+            (offers.markReported unit state after) { after with reporting := [] }
       | none =>
         match nextIndexed hooks ctx log queue idle state with
         | (some (unit, token), queue, idle) => do
@@ -439,7 +439,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
           settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
             (idle.reported schedule (log.record unit) unit after)
               runs
-              (offers.markReported (unitCtx ctx (log.record unit) runs) (log.record unit) unit state after) { after with reporting := [] }
+              (offers.markReported unit state after) { after with reporting := [] }
         | (none, queue, idle) =>
           match idleIndexed hooks body log idle state with
           | (some scope, idle) =>
@@ -452,7 +452,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
               settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
                 (idle.reported schedule (log.record unit) unit after)
                   runs
-                  (offers.markReported (unitCtx ctx (log.record unit) runs) (log.record unit) unit state after) { after with reporting := [] }
+                  (offers.markReported unit state after) { after with reporting := [] }
           | (none, idle) => do
             let (found, offers) := reofferIndexed hooks body log state offers
             match ← found with
@@ -465,7 +465,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
                 settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
                   (idle.reported schedule (log.record unit) unit after)
                     runs
-                    (offers.markReported (unitCtx ctx (log.record unit) runs) (log.record unit) unit state after) { after with reporting := [] }
+                    (offers.markReported unit state after) { after with reporting := [] }
             | none =>
               if state.idle State.root && state.queuedSignals.isEmpty then
                 let unit := UnitKey.ofRoot (.idle [])
@@ -473,15 +473,18 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
                   (fun state => .ok (endInstance body.positionLe .completed none state)) state, log.record unit)
               else .ok (state, log)
 
-/-- `settle` as the kernel runs it: `settleIndexed` from the token schedule index of the queued tokens `state` holds,
-the idle index of the scope occurrences it reports and the settle record of the arrivals it reports (DC21), from the
-state with that unit's reach reports emptied, which the offer queue, marking every join slot, does not read; it equals
-`settle` from there, for a state whose queued tokens the closure's first unit queued, whose idle scope occurrences the
-commit or that unit reported and whose fresh arrivals that unit reported (`Laws.Step.settleFrom_settle`). -/
-def settleFrom (hooks : Hooks) (ctx : Ctx) (fuel work : Nat) (log : RunLog) (state : State) : Except Failure (State × RunLog) :=
+/-- `settle` as the kernel runs it after the closure's first unit `unit` ran from `start` to `state`: `settleIndexed`
+from the token schedule index of the queued tokens `state` holds, the idle index of the scope occurrences it reports, the
+settle record of the arrivals it reports (DC21), and the offer queue with pending the commit's offer seed and that
+unit's reports, read before they are emptied; it equals `settle` from there, for a state whose queued tokens the
+closure's first unit queued, whose idle scope occurrences the commit or that unit reported, whose fresh arrivals that
+unit reported, and whose join slots outside the seed `start` refuses (`Laws.Step.settleFrom_settle`). -/
+def settleFrom (hooks : Hooks) (ctx : Ctx) (fuel work : Nat) (unit : UnitKey) (start state : State) :
+    Except Failure (State × RunLog) :=
+  let log := RunLog.record {} unit
   settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens)
     (IdleRanked.seeded ctx.program.options.branchSchedule log state) (seededRuns ctx.program.options.branchSchedule log state)
-    {} { state with reporting := [] }
+    (OfferQueue.markReported unit start state { pending := start.offerSeed }) { state with reporting := [] }
 
 /-- Run an input's transition on a running instance, then settle. The input starts from an empty per-input record
 (journal, intents, draft and write log), and the records it completes take the compensation counter as it stands as
@@ -500,7 +503,7 @@ def onRunning (hooks : Hooks) (ctx : Ctx) (input : Input) (before : Option State
       admitChoices hooks ctx
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
-        (settleFrom hooks ctx closureBound closureWorkBound (RunLog.record {} unit) (← microStep hooks ctx unit (.input tag) none
+        (settleFrom hooks ctx closureBound closureWorkBound unit start (← microStep hooks ctx unit (.input tag) none
           State.root transition start))
 
 /-- `Ctx.scopeRole`: read from the slots, since the occurrences that ended there may be gone when an event arrives. -/
@@ -542,7 +545,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
       let unit := UnitKey.ofRoot .input
       boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
         (settleFrom hooks ctx closureBound closureWorkBound
-        (RunLog.record {} unit) (← microStep hooks ctx unit
+        unit initial (← microStep hooks ctx unit
         (.input .start) (some start) State.root (begin hooks ctx { element := start, scope := State.root, trigger := payload.trigger })
         initial))
   | .command data => onRunning hooks ctx input before (command hooks ctx data)
