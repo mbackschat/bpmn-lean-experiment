@@ -31,9 +31,6 @@ ran; `Kernel.Laws.Step.Keeps` carries an invariant through `Step.step` from thes
 composes them with the feature lemmas, never opening a body.
 -/
 
--- size-exception: the body equations and the induction that equates the indexed settle loop with `Step.settle` read
--- `Kernel.Step`'s bodies, which guard 5 opens to this one module only (`import all` in a namesake `Laws` module).
-
 public section
 
 namespace Kernel.Laws.Step

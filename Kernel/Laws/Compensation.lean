@@ -18,9 +18,6 @@ module that sees the feature's bodies; what follows from the spec lemmas without
 executable imports this module.
 -/
 
--- size-exception: the spec lemmas and the fuel induction both read the feature's bodies, which guard 5 opens to this
--- one module only (`import all` in a namesake `Laws` module), so neither half can move out.
-
 @[expose] public section
 
 namespace Kernel.Laws.Compensation

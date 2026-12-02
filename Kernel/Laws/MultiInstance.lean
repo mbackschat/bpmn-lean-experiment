@@ -16,9 +16,6 @@ bodies; what follows from these facts without them is `Kernel.Proofs.MultiInstan
 this module.
 -/
 
--- size-exception: the spec lemmas and the fold that begins a body's instances over its keyed run both read the feature's
--- bodies, which guard 5 opens to this one module only (`import all` in a namesake `Laws` module).
-
 @[expose] public section
 
 namespace Kernel.Laws.MultiInstance

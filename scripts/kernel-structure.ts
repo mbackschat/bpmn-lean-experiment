@@ -8,6 +8,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { hardCeiling } from "./source-measure.ts";
+
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /** A kernel module by layer: Lean modules use dotted names under `Kernel`, TypeScript files the same layering. */
@@ -213,7 +215,7 @@ function importAllFindings(relative: string, source: string, openers: ReadonlyMa
   });
 }
 
-/** Guards 5, 9 and 10: a file above 1,200 nonblank lines, `Step` above 600, `import all` outside a module's own `Laws`
+/** Guards 5, 9 and 10: a file above the source-size ceiling, `Step` above 600, `import all` outside a module's own `Laws`
  * module, `export *`. */
 export function shapeFindings(root = projectRoot): string[] {
   const scanned = [
@@ -230,7 +232,7 @@ export function shapeFindings(root = projectRoot): string[] {
   return [...sources].flatMap(([relative, source]) => {
     const nonblank = source.split("\n").filter((line) => line.trim() !== "").length;
     const findings: string[] = [];
-    if (nonblank > 1200) findings.push(`${relative}: ${nonblank} nonblank lines, above 1,200`);
+    if (nonblank > hardCeiling) findings.push(`${relative}: ${nonblank} nonblank lines, above ${hardCeiling.toLocaleString("en-US")}`);
     if ((relative === path.join("Kernel", "Step.lean") || relative.endsWith(path.join("kernel", "src", "step.ts"))) && nonblank > 600) {
       findings.push(`${relative}: ${nonblank} nonblank lines, above Step's 600`);
     }

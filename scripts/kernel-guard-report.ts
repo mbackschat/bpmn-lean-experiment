@@ -64,7 +64,6 @@ export function reportLines(tree: KernelTree, commits: readonly Commit[]): strin
   return [
     "== guard reports (never blocking) ==",
     ...shapeEditReport(commits),
-    ...sources.filter((source) => source.nonblank > 800).map((source) => `file above 800 nonblank lines: ${source.file} (${source.nonblank})`),
     ...longFunctions(tree).map((span) => `function above 80 lines: ${span.file}:${span.line} ${span.name} (${span.lines})`),
     `growth: ${tree.lean.reduce((sum, source) => sum + source.nonblank, 0)} Lean kernel lines, ${tree.typeScript.reduce((sum, source) => sum + source.nonblank, 0)} TypeScript kernel lines, ${tree.lean.length + tree.typeScript.length} modules, largest ${largestFile(tree)}, ${siteTotal} TypeScript match sites`,
     ...rowCommits.map((commit) => `modules changed by ${commit.sha.slice(0, 8)} (${commit.subject}): ${kernelModulesChanged(commit.files).size}`),

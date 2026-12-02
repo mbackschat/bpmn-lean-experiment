@@ -4,7 +4,6 @@
  * tests read the real repository and are the guards themselves. Guard 21's decoders need the built kernels and run in
  * packages/differential/test/row-fixtures.integration-test.ts; its fast half runs here.
  */
-// size-exception: every guard's clean, seeded and empty-tree tests share this file's fixture tree and its builders (cleanFiles, fixture, seeded, holdsItsGround), which no other test file can reach
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -838,12 +837,12 @@ test("the structural guards of kernel-structure.ts reject seeded violations and 
   const seededTree = fixture({
     "Kernel/Hooks.lean": `module\nimport all Kernel.Step\n-- "bpmn-2.0.2-private"\ndef p := "bpmn-2.0.2-private"\n`,
     "Kernel/Step.lean": `module\n${"def x := 1\n".repeat(650)}`,
-    "Kernel/Feature/Huge.lean": `module\n${"def y := 1\n".repeat(1300)}`,
+    "Kernel/Feature/Huge.lean": `module\n${"def y := 1\n".repeat(1600)}`,
     "packages/kernel/src/index.ts": `export * from "./run.js";\n`,
   });
   const shape = shapeFindings(seededTree.root).join("\n");
   assert.match(shape, /Kernel\/Step\.lean: \d+ nonblank lines, above Step's 600/u);
-  assert.match(shape, /Kernel\/Feature\/Huge\.lean: \d+ nonblank lines, above 1,200/u);
+  assert.match(shape, /Kernel\/Feature\/Huge\.lean: \d+ nonblank lines, above 1,500/u);
   assert.match(shape, /Kernel\/Hooks\.lean: import all outside Laws/u);
   assert.match(shape, /index\.ts: export \*/u);
   assert.match(profileLiteralFindings(seededTree.root).join("\n"), /profile identifier bpmn-2\.0\.2-private/u);

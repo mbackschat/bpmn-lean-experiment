@@ -1,19 +1,16 @@
 /**
- * Module-size measurement shared by the hygiene gate and the change-planning enumerator.
+ * Module-size measurement shared by the source-hygiene gate and guard 10 of the kernel architecture.
  *
- * The counting rule and the two boundaries are one fact with two consumers: the gate that fails on a
- * violation and the enumerator that reports remaining capacity before an edit begins. Keeping them in
- * one owner prevents a planning report from measuring a file differently than the gate that will
- * judge it.
+ * The ceiling is the only size rule (owner, 2026-12-02): below it a file splits along an owned contract, never at a line
+ * count. A split is a trade, not a free tidy-up: each Lean module is compiled in its own process that first builds an
+ * environment from its whole import closure (`finalizeImport` in Lean's `Environment.lean`), paid again whenever it
+ * rebuilds, against the edit locality and parallel build that two modules buy.
  */
 
-/** Nonblank lines above which a hand-written source file needs a recorded narrow justification. */
-export const reviewTarget = 800;
+/** Nonblank lines no hand-written source file may exceed. */
+export const hardCeiling = 1_500;
 
-/** Nonblank lines no hand-written source file may exceed under any justification. */
-export const hardCeiling = 1_200;
-
-/** Files this close to the review target are effectively full for planning purposes. */
+/** Files this close to the ceiling are effectively full for planning purposes. */
 export const headroomWarningLines = 40;
 
 const handWrittenSourceExtensions = new Set([
@@ -58,13 +55,13 @@ export function nonblankLines(source: string): number {
     .filter((line) => line.trim().length > 0).length;
 }
 
-/** Remaining lines before the review target; negative once a file is already above it. */
+/** Remaining lines before the ceiling; negative once a file is already above it. */
 export function headroom(lines: number): number {
-  return reviewTarget - lines;
+  return hardCeiling - lines;
 }
 
 export function headroomDescription(lines: number): string {
-  return `${lines}/${reviewTarget} nonblank, ${headroom(lines)} lines before the review target`;
+  return `${lines}/${hardCeiling} nonblank, ${headroom(lines)} lines before the ceiling`;
 }
 
 /**
@@ -72,7 +69,7 @@ export function headroomDescription(lines: number): string {
  *
  * A passing size gate says nothing about remaining capacity, so an implementation plan can name a
  * module as a change site while that module has no room left, and the constraint surfaces only after
- * editing begins. Being near the target is not a defect, so this returns lines to print and never
+ * editing begins. Being near the ceiling is not a defect, so this returns lines to print and never
  * decides an outcome.
  */
 export function headroomReportLines(
@@ -80,7 +77,7 @@ export function headroomReportLines(
 ): ReadonlyArray<string> {
   return measurements
     .filter(({ lines }) =>
-      lines <= reviewTarget && headroom(lines) <= headroomWarningLines
+      lines <= hardCeiling && headroom(lines) <= headroomWarningLines
     )
     .slice()
     .sort((left, right) => left.lines - right.lines)

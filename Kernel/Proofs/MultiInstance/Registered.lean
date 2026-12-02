@@ -22,10 +22,6 @@ the registry's Laws module, since it composes the registered hooks, and so stays
 (guard 15). Nothing executable imports this module.
 -/
 
--- size-exception: every proof here reads the registered hooks or a module in the Multi-Instance and Scopes feature
--- cones, and guard 15 admits a Proofs module downstream of those only if it imports `Laws.Registry` or the feature's Laws
--- module itself, whose fan-in is at its ceiling (5, 2026-11-25), so no part of this module can move to another.
-
 @[expose] public section
 
 namespace Kernel.Proofs.MultiInstance
