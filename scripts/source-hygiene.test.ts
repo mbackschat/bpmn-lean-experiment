@@ -33,7 +33,7 @@ const leanUmbrellaModules = [
 ] as const;
 
 test("the source-size ceiling matches the owner-approved limit", () => {
-  assert.equal(hardCeiling, 1_500);
+  assert.equal(hardCeiling, 1_200);
 });
 
 function worktreeSourceFiles(worktree = "."): string[] {

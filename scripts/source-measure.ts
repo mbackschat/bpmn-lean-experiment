@@ -8,7 +8,7 @@
  */
 
 /** Nonblank lines no hand-written source file may exceed. */
-export const hardCeiling = 1_500;
+export const hardCeiling = 1_200;
 
 /** Files this close to the ceiling are effectively full for planning purposes. */
 export const headroomWarningLines = 40;

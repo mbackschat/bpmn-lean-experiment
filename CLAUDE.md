@@ -102,7 +102,7 @@ The root is HIGH: it decides scope, meaning, design, bounds and acceptance, acce
 
 ### Code
 
-Follow the kernel architecture's [guardrails](docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation): one dispatch owner per guarded type, no catch-all over a guarded type, no mirror enumerations, layered imports, no profile identifier outside the catalog, Lean and TypeScript executable modules paired by name. Prefer enum-based pattern matching for semantic variants; keep the IL immutable and runtime state separate and serializable; perform no I/O in the kernel. Files stay at or under 1,500 nonblank lines and split along an owned contract, never at a line count below that ceiling: a Lean split pays its import setup again and buys edit locality and parallelism (owner, 2026-12-02). Comments carry only non-obvious contracts and invariants, added in the change that introduces the fact. Use red/green TDD.
+Follow the kernel architecture's [guardrails](docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation): one dispatch owner per guarded type, no catch-all over a guarded type, no mirror enumerations, layered imports, no profile identifier outside the catalog, Lean and TypeScript executable modules paired by name. Prefer enum-based pattern matching for semantic variants; keep the IL immutable and runtime state separate and serializable; perform no I/O in the kernel. Files stay at or under 1,200 nonblank lines and split along an owned contract, never at a line count below that ceiling: a Lean split pays its import setup again and buys edit locality and parallelism (owner, 2026-12-02). Comments carry only non-obvious contracts and invariants, added in the change that introduces the fact. Use red/green TDD.
 
 ### Pre-release evolution
 
