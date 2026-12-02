@@ -169,9 +169,11 @@ export function putHeld(state: State, occurrence: Occurrence): State {
   };
 }
 
-/** The retained compensation records replaced by `retained`, the runs kept, marked for the commit. */
-export function retain(state: State, retained: readonly Compensable[]): State {
-  return { ...state, slots: { ...state.slots, compensation: { ...state.slots.compensation, retained, touchedRetained: true } } };
+/** The retained compensation records replaced by `kept`, a sublist of them, then `added`; Lean's `State.retain`. */
+export function retain(state: State, kept: readonly Compensable[], added: readonly Compensable[]): State {
+  const compensation = state.slots.compensation;
+  const touchedRetained = Math.min(kept.length, compensation.touchedRetained) + added.length;
+  return { ...state, slots: { ...state.slots, compensation: { ...compensation, retained: [...kept, ...added], touchedRetained } } };
 }
 
 /** `run` in place of the compensation run under its key (`compensationsPutRun`). */
@@ -182,7 +184,8 @@ export function storeRun(state: State, run: CompensationRun): State {
 /** A new compensation run `run`, which took its records out of the retained ones, leaving `kept`, marked for the commit. */
 export function startRun(state: State, kept: readonly Compensable[], run: CompensationRun): State {
   return {
-    ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(state.slots.compensation, run), retained: kept, touchedRetained: true } },
+    ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(state.slots.compensation, run), retained: kept,
+      touchedRetained: Math.min(kept.length, state.slots.compensation.touchedRetained) } },
   };
 }
 

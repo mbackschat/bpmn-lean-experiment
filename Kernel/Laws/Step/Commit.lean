@@ -53,7 +53,7 @@ abbrev ordered (log : RunLog) (state : State) : State :=
                                            touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies
                                            compensation := { state.slots.compensation with
                                              touchedRuns := if state.issued.isEmpty then ∅ else state.slots.compensation.touchedRuns
-                                             touchedRetained := !state.issued.isEmpty && state.slots.compensation.touchedRetained } } }
+                                             touchedRetained := if state.issued.isEmpty then 0 else state.slots.compensation.touchedRetained } } }
 
 /-! ## The prune of the counters the closure left -/
 

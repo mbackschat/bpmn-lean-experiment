@@ -402,11 +402,9 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
             Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
           exact found.1⟩,
       marks := fun k mark => by simpa [State.clearInside, State.recordCancelled, featureSlotsClear_eq] using mark,
-      compensationMarks := ⟨fun record member => by
-          simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq] at member
-          exact (List.mem_filter.mp member).1, fun _ mark => by
-            simpa only [State.clearInside, State.recordCancelled, featureSlotsClear_eq] using mark, fun flag => by
-            simpa only [State.clearInside, State.recordCancelled, featureSlotsClear_eq] using flag⟩,
+      compensationMarks := by
+        simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq]
+        exact ⟨List.filter_sublist, fun _ mark => mark, Nat.min_le_right _ _⟩,
       parkedOutside := fun waiting member within => by
         simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, parked_eq, parkedList_filter_outside,
           List.mem_filter] at member

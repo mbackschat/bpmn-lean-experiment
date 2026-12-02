@@ -797,7 +797,7 @@ theorem compensation_moved (counted : CountersFrom start s) (keyed : Activations
     rw [runs_eq]; exact mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using found)
   refine ⟨⟨fun k v found unmarked => ?_, fun k _ _ marked => Std.ExtTreeMap.mem_keys.mpr
       (Std.ExtTreeMap.contains_iff_mem.mp marked), Std.ExtTreeMap.nodup_keys, fun k v k' v' found found' same => ?_⟩,
-    fun flag => ?_⟩
+    fun r inside => record (covered.records.retained r (List.mem_of_mem_take inside)) (covered.committed.2 r inside)⟩
   · have fixed := runFixed _ (entry found) (covered.committed.1 _ (entry found) (by rwa [key_toRun]))
     rw [runMove_toRun, fixed, key_toRun, toRecord_toRun]
   · rw [runMove_toRun, runMove_toRun] at same
@@ -805,9 +805,6 @@ theorem compensation_moved (counted : CountersFrom start s) (keyed : Activations
       _ (entry found) _ (entry found') (by simpa only [renamedRun, key_mk, scope_toRun] using congrArg RunKey.scope same)
       (by simpa only [renamedRun, key_mk, trigger_toRun] using congrArg RunKey.trigger same)
     rw [← key_toRun v k, ← key_toRun v' k', key_mk, key_mk, scopes, triggers]
-  · conv => rhs; rw [← List.map_id s.slots.compensation.retained]
-    exact List.map_congr_left fun r inside =>
-      record (covered.records.retained r inside) (covered.committed.2 flag r inside)
 
 /-- **`RunTriggersCounted` across the commit**: the commit keeps the counters of every instance a run throws in
 (`Step.instanceLive`), so a run's renamed trigger stays counted. -/

@@ -151,9 +151,17 @@ function renameCompensations(rename: Rename, compensation: Compensations): Compe
     () => orderedEntries(marks).map(([key]) => key), compensation.runs, compareRunKey).map(([, run]) => run);
   return {
     ...compensationsMoveRuns(found, found.map((run) => renameRun(rename, run)), compensation),
-    retained: compensation.touchedRetained ? compensation.retained.map((record) => renameCompensable(rename, record)) : compensation.retained,
-    touchedRuns: null, touchedRetained: false,
+    retained: renameRetained(rename, compensation),
+    touchedRuns: null, touchedRetained: 0,
   };
+}
+
+/** The retained records with only the trailing ones the closure may have written renamed. */
+function renameRetained(rename: Rename, compensation: Compensations): readonly Compensable[] {
+  const { retained, touchedRetained } = compensation;
+  if (touchedRetained === 0) return retained;
+  const kept = retained.length - Math.min(touchedRetained, retained.length);
+  return [...retained.slice(0, kept), ...retained.slice(kept).map((record) => renameCompensable(rename, record))];
 }
 
 /** Lean's `renameSlots`' walk of the families no index bounds: the compensation slot's marked part and the called instances. */

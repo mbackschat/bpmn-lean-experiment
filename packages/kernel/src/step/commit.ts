@@ -524,7 +524,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
       ...state.slots, parkedBy: null, touchedBodies: state.issued === null ? null : state.slots.touchedBodies,
       compensation: {
         ...state.slots.compensation, touchedRuns: state.issued === null ? null : state.slots.compensation.touchedRuns,
-        touchedRetained: state.issued !== null && state.slots.compensation.touchedRetained,
+        touchedRetained: state.issued === null ? 0 : state.slots.compensation.touchedRetained,
       },
     },
   });

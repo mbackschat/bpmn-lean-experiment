@@ -104,7 +104,7 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
     let body := ((ctx.program.element? occurrence.element).bind (·.envelope?)).any (·.multiInstance.isSome)
     let grouped := (ctx.program.options.implicitCompensation == .everySubProcess || body) && !inner.isEmpty
     if handler.isNone && !grouped then
-      .ok (state.retain (outer ++ inner.map fun record => { record with scope := target }))
+      .ok (state.retain outer (inner.map fun record => { record with scope := target }))
     else
       let (state, completion) := state.takeCompletion
       let inside := handler.all fun handler =>
@@ -116,7 +116,7 @@ def completed (ctx : Ctx) (occurrence : Occurrence) (state : State) : Outcome :=
       let record : Compensable :=
         { subject := occurrence.element, handler, scope := target, occurrence := state.keyOf occurrence, completion,
           closure := state.completionBase, snapshot, children := inner.flatMap keptRecords }
-      .ok (state.retain (outer ++ [record]))
+      .ok (state.retain outer [record])
 
 /-- Whether `record` completed before `other` in the order §13.5.5 reads: under `BranchSchedule.orderInvariant` a record
 of an earlier closure first, and of one closure the one whose subject the other's structurally follows
@@ -235,7 +235,7 @@ def beginHandler (ctx : Ctx) (trigger : OccurrenceName) (scope : ScopeOccurrence
         else
           let (state, context) := state.enterScope handler scope record.snapshot.toList none
           let children := begunChildren record context
-          let state := state.retain (state.slots.compensation.retained ++ children)
+          let state := state.retain state.slots.compensation.retained children
           .ok (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope }),
             context)
 

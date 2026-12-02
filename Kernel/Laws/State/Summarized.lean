@@ -137,9 +137,9 @@ theorem putHeld_eq (state : State) (occurrence : Occurrence) :
           ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }), reporting := state.reachReported ((Held.reach { occurrence := occurrence.id, scope := occurrence.scope } ++ (state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }).map (·.1)) } := by
   unfold State.putHeld; rfl
 
-theorem retain_eq (state : State) (retained : List Compensable) :
-    state.retain retained =
-      { state with slots := { state.slots with compensation := { state.slots.compensation with retained, touchedRetained := true } } } := by
+theorem retain_eq (state : State) (kept added : List Compensable) :
+    state.retain kept added = { state with slots := { state.slots with compensation := { state.slots.compensation with
+      retained := kept ++ added, touchedRetained := min kept.length state.slots.compensation.touchedRetained + added.length } } } := by
   unfold State.retain; rfl
 
 theorem storeRun_eq (state : State) (run : CompensationRun) :
@@ -149,7 +149,8 @@ theorem storeRun_eq (state : State) (run : CompensationRun) :
 theorem startRun_eq (state : State) (kept : List Compensable) (run : CompensationRun) :
     state.startRun kept run =
       { state with slots := { state.slots with
-          compensation := { state.slots.compensation.putRun run with retained := kept, touchedRetained := true } } } := by
+          compensation := { state.slots.compensation.putRun run with
+            retained := kept, touchedRetained := min kept.length state.slots.compensation.touchedRetained } } } := by
   unfold State.startRun; rfl
 
 theorem eraseRun_eq (state : State) (key : RunKey) :

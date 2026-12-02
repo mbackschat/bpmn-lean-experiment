@@ -237,7 +237,7 @@ theorem key_eq_iff {run other : CompensationRun} : run.key = other.key ↔ run.s
 
 /-- The list view of a literal's map. -/
 @[simp] theorem runs_mk (retained : List Compensable) (runMap : RunMap) (holders : Holders) (resumes : ReachIndex)
-    (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare) (touchedRetained : Bool) :
+    (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare) (touchedRetained : Nat) :
     ({ retained, runMap, holders, resumes, triggers, touchedRuns, touchedRetained } : Compensations).runs = runList runMap := rfl
 
 theorem mem_runList {m : RunMap} {run : CompensationRun} : run ∈ runList m ↔ m[run.key]? = some run.toRecord := by
@@ -763,7 +763,7 @@ theorem putRun_runs (compensation : Compensations) (run : CompensationRun) :
 
 /-- A compensation with the index built afresh from its runs is indexed, whatever its resume index. -/
 theorem holdersOf_indexed (retained : List Compensable) (runMap : RunMap) (resumes : ReachIndex)
-    (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare) (touchedRetained : Bool) :
+    (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare) (touchedRetained : Nat) :
     HoldersIndexed { retained, runMap, holders := holdersOf runMap, resumes, triggers, touchedRuns, touchedRetained } :=
   fun context key => mem_holdersOf runMap context key
 
@@ -790,7 +790,8 @@ theorem putRun_indexed {compensation : Compensations} (indexed : HoldersIndexed 
     simp only [apart, ite_false, Ne.symm same, false_and, not_false_eq_true, and_true, or_false]
 
 theorem startRun_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation) (run : CompensationRun)
-    (kept : List Compensable) : HoldersIndexed { compensation.putRun run with retained := kept, touchedRetained := true } :=
+    (kept : List Compensable) {marked : Nat} :
+    HoldersIndexed { compensation.putRun run with retained := kept, touchedRetained := marked } :=
   putRun_indexed indexed run
 
 theorem removeRun_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation) (key : RunKey) :

@@ -88,7 +88,8 @@ theorem RenameCovered.extend {before after : State} (covered : RenameCovered bef
   runsStanding run member := (runs run member).2
   resumesIssued run member := (covered.resumesIssued run (runs run member).1).grow grows
   runTriggers run member := counts _ (covered.runTriggers run (runs run member).1)
-  records := covered.records.keep table grows issued (fun run member => (runs run member).1) kept.retained
+  records := covered.records.keep table grows issued (fun run member => (runs run member).1)
+    fun _ member => kept.retained.subset member
   committed := covered.committed.keep (fun run member => (runs run member).1) kept
 
 /-- `RenameCovered.extend` for a change that adds no scope occurrence. -/
@@ -216,7 +217,7 @@ theorem SlotsCovered.runs {s : State} {slots : FeatureSlots} (covered : SlotsCov
 
 /-- Retained records replaced by tabled ones keep the compensation tabled. -/
 theorem RecordsTabled.retain {s : State} {c : Compensations} (tabled : RecordsTabled s c) {retained : List Compensable}
-    (records : ∀ record ∈ retained, RecordTabled s record) (flag : Bool) :
+    (records : ∀ record ∈ retained, RecordTabled s record) (flag : Nat) :
     RecordsTabled s { c with retained, touchedRetained := flag } :=
   ⟨records, tabled.pending, tabled.running, tabled.leaves⟩
 
@@ -255,8 +256,8 @@ theorem RecordsTabled.unhold {s : State} {c : Compensations} (tabled : RecordsTa
 /-- A stored run is marked, so storing it keeps what the closure did not write committed. -/
 theorem TouchedCommitted.put {c : Compensations} (committed : TouchedCommitted c) (run : CompensationRun) :
     TouchedCommitted (c.putRun run) := by
-  refine ⟨fun other member unmarked => ?_, fun flag record member => committed.2 (by rwa [putRun_touchedRetained] at flag)
-    record (by rwa [putRun_retained] at member)⟩
+  refine ⟨fun other member unmarked => ?_, fun record member => committed.2 record
+    (by rwa [putRun_retained, putRun_touchedRetained] at member)⟩
   rw [putRun_runs] at member
   rw [putRun_touchedRuns, Std.ExtTreeMap.contains_insert, Bool.or_eq_false_iff] at unmarked
   rcases mem_put_or member with old | rfl
@@ -266,8 +267,8 @@ theorem TouchedCommitted.put {c : Compensations} (committed : TouchedCommitted c
 /-- A run a context is taken off is marked, so taking it keeps what the closure did not write committed. -/
 theorem TouchedCommitted.unhold {c : Compensations} (committed : TouchedCommitted c) (key : RunKey)
     (context : ScopeOccurrenceId) : TouchedCommitted (c.unholdContext key context) := by
-  refine ⟨fun run member unmarked => ?_, fun flag record member => committed.2
-    (by rwa [unholdContext_touchedRetained] at flag) record (by rwa [unholdContext_retained] at member)⟩
+  refine ⟨fun run member unmarked => ?_, fun record member => committed.2 record
+    (by rwa [unholdContext_retained, unholdContext_touchedRetained] at member)⟩
   rw [runs_eq, unholdContext_runMap, runList_unhold] at member
   rw [unholdContext_touchedRuns, Std.ExtTreeMap.contains_insert, Bool.or_eq_false_iff] at unmarked
   obtain ⟨old, inside, rfl⟩ := List.mem_map.mp member
@@ -283,12 +284,24 @@ theorem TouchedCommitted.unhold {c : Compensations} (committed : TouchedCommitte
 theorem TouchedCommitted.remove {c : Compensations} (committed : TouchedCommitted c) (key : RunKey) :
     TouchedCommitted (c.removeRun key) :=
   committed.keep (fun run member => by rw [runs_eq, removeRun_runMap, mem_runList_erase] at member; exact member.1)
-    ⟨fun record member => by rwa [removeRun_retained] at member, fun _ held => held, id⟩
+    ⟨.refl _, fun _ held => held, Nat.min_le_right _ _⟩
 
-/-- Retained records the closure marks keep what it did not write committed. -/
-theorem TouchedCommitted.retain {c : Compensations} (committed : TouchedCommitted c) (retained : List Compensable) :
-    TouchedCommitted { c with retained, touchedRetained := true } :=
-  ⟨committed.1, fun flag => by cases flag⟩
+/-- A sublist of the retained records keeps what the closure did not write committed. -/
+theorem TouchedCommitted.take {c : Compensations} (committed : TouchedCommitted c) {kept : List Compensable}
+    (sub : kept.Sublist c.retained) :
+    TouchedCommitted { c with retained := kept, touchedRetained := min kept.length c.touchedRetained } :=
+  ⟨committed.1, fun record member => committed.2 record (mem_take_of_sublist sub (Nat.le_refl _) member)⟩
+
+/-- A sublist of the retained records followed by added ones, the added marked, keeps what the closure did not write
+committed. -/
+theorem TouchedCommitted.retain {c : Compensations} (committed : TouchedCommitted c) {kept : List Compensable}
+    (sub : kept.Sublist c.retained) (added : List Compensable) :
+    TouchedCommitted { c with retained := kept ++ added, touchedRetained := min kept.length c.touchedRetained + added.length } := by
+  refine ⟨committed.1, fun record member => committed.2 record (mem_take_of_sublist sub (Nat.le_refl _) ?_)⟩
+  simp only [List.length_append] at member
+  rw [List.take_append_of_le_length (by omega)] at member
+  rwa [show kept.length + added.length - (min kept.length c.touchedRetained + added.length) =
+    kept.length - min kept.length c.touchedRetained by omega] at member
 
 /-- Holding an occurrence that stands under an issued key in its scope occurrence keeps what `RenameCovered` asks of
 the slots. -/

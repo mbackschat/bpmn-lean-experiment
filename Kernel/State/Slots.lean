@@ -352,8 +352,9 @@ join's reach counts beside `State.reachIn` (`Feature.Flow.positions`, `Laws.Stat
 index `triggers` (DC21, DC24): how many runs each process instance name throws in, which the commit reads where it asks
 whether a closure still names an instance (`Step.instanceLive`, `Laws.State.TriggersCounted`). It lives in the slot,
 as the runs do, so a compensation primitive writes the slot alone. `touchedRuns` names the runs a closure wrote and
-`touchedRetained` whether it wrote the retained records, the only ones that may hold an identity it issued, so the
-commit renames only them (`State.renameSlots`, `Laws.State.TouchedCommitted`); both are empty in every committed state
+`touchedRetained` counts the trailing retained records it may have written, as every writer keeps a sublist of the
+records and appends (`State.retain`); these are the only ones that may hold an identity it issued, so the commit
+renames only them (`State.renameSlots`, `Laws.State.TouchedCommitted`); both are empty in every committed state
 (`Step.orderJournal`, `Step.compact`). -/
 structure Compensations where
   retained : List Compensable := []
@@ -362,7 +363,7 @@ structure Compensations where
   resumes : ReachIndex := ∅
   triggers : TreeMap InstanceName Nat compare := ∅
   touchedRuns : TreeMap RunKey Unit compare := ∅
-  touchedRetained : Bool := false
+  touchedRetained : Nat := 0
 
 /-- The runs in key order (`runList`). -/
 abbrev Compensations.runs (compensation : Compensations) : List CompensationRun := runList compensation.runMap

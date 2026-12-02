@@ -165,7 +165,7 @@ export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outco
   const body = ((element === null ? null : elementEnvelope(element))?.multiInstance ?? null) !== null;
   const grouped = (ctx.program.options.implicitCompensation === ImplicitCompensation.EverySubProcess || body) && inner.length > 0;
   if (handler === null && !grouped) {
-    return committed(retain(state, [...outer, ...inner.map((record) => ({ ...record, scope: target }))]));
+    return committed(retain(state, outer, inner.map((record) => ({ ...record, scope: target }))));
   }
   const [issued, completion] = takeCompletion(state);
   const handlerElement = handler === null ? null : programElement(ctx.program, handler);
@@ -178,7 +178,7 @@ export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outco
     subject: occurrence.element, handler, scope: target, occurrence: keyOf(issued, occurrence), completion, closure: issued.completionBase, snapshot,
     children: inner.flatMap(keptRecords),
   };
-  return committed(retain(issued, [...outer, record]));
+  return committed(retain(issued, outer, [record]));
 }
 
 /**
@@ -341,7 +341,7 @@ function beginHandler(
   }
   const [entered, context] = enterScope(state, handler, scope, variableList(record.snapshot), null);
   const children = begunChildren(record, context);
-  const stored = retain(entered, [...entered.slots.compensation.retained, ...children]);
+  const stored = retain(entered, entered.slots.compensation.retained, children);
   return committed([signal(stored, {
     tag: SignalTag.Begin,
     request: beginRequest({ element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, run: scope } }),

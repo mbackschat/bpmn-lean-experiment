@@ -576,20 +576,36 @@ def RunCommitted (run : CompensationRun) : Prop :=
     ∀ element scope leave, run.resume = some (.occur element scope leave) → scope.fresh = false
 
 /-- **The compensation a closure did not write holds no fresh issue** (DC12, DC21): every run it did not mark
-(`Compensations.touchedRuns`), and the retained records unless it wrote them (`Compensations.touchedRetained`), so the
-commit renames only what the closure wrote (`State.renameSlots`). A commit leaves no mark and every identity committed. -/
+(`Compensations.touchedRuns`), and the retained records before the trailing ones it may have written
+(`Compensations.touchedRetained`), so the commit renames only what the closure wrote (`State.renameSlots`). A commit
+leaves no mark and every identity committed. -/
 def TouchedCommitted (compensation : Compensations) : Prop :=
   (∀ run ∈ compensation.runs, compensation.touchedRuns.contains run.key = false → RunCommitted run) ∧
-    (compensation.touchedRetained = false → ∀ record ∈ compensation.retained, RecordCommitted record)
+    ∀ record ∈ compensation.retained.take (compensation.retained.length - compensation.touchedRetained),
+      RecordCommitted record
 
-/-- `after` keeps `before`'s retained records or fewer, and its marks. -/
+/-- `after` keeps a sublist of `before`'s retained records, and its marks: as many trailing records as it keeps. -/
 structure MarksKept (before after : Compensations) : Prop where
-  retained : ∀ record ∈ after.retained, record ∈ before.retained
+  retained : after.retained.Sublist before.retained
   runs : ∀ k, before.touchedRuns.contains k = true → after.touchedRuns.contains k = true
-  flag : before.touchedRetained = true → after.touchedRetained = true
+  flag : min after.retained.length before.touchedRetained ≤ after.touchedRetained
 
 theorem MarksKept.same (compensation : Compensations) : MarksKept compensation compensation :=
-  ⟨fun _ => id, fun _ => id, id⟩
+  ⟨.refl _, fun _ => id, Nat.min_le_right _ _⟩
+
+/-- A sublist's records before its trailing `marked` lie before `list`'s trailing `trailing`, once `marked` covers the
+sublist's part of them: the leading part of a sublist comes from the leading part of the list. -/
+theorem mem_take_of_sublist {α : Type} {list sub : List α} {trailing marked : Nat} (kept : sub.Sublist list)
+    (covers : min sub.length trailing ≤ marked) {x : α} (member : x ∈ sub.take (sub.length - marked)) :
+    x ∈ list.take (list.length - trailing) := by
+  rw [← List.take_append_drop (list.length - trailing) list] at kept
+  obtain ⟨front, back, rfl, parts⟩ := List.sublist_append_iff.mp kept
+  obtain ⟨inFront, inBack⟩ := parts
+  have short : back.length ≤ trailing := by
+    have := inBack.length_le; simp only [List.length_drop] at this; omega
+  rw [List.length_append] at member covers
+  rw [List.take_append_of_le_length (by omega)] at member
+  exact inFront.subset (List.mem_of_mem_take member)
 
 theorem KeyTabled.grow {s t : State} (table : TableGrows s t) {k : OccurrenceKey} (tabled : KeyTabled s k) : KeyTabled t k :=
   ⟨fun unit index fresh => let ⟨slot, held⟩ := tabled.1 unit index fresh; ⟨slot, table _ _ held⟩, tabled.2.grow table⟩
@@ -618,14 +634,17 @@ theorem RecordsTabled.sub {s : State} {c c' : Compensations} (tabled : RecordsTa
 /-- Runs kept with their marks keep what the closure did not write committed. -/
 theorem TouchedCommitted.keep {c c' : Compensations} (committed : TouchedCommitted c) (runs : ∀ run ∈ c'.runs, run ∈ c.runs)
     (marks : MarksKept c c') : TouchedCommitted c' := by
-  refine ⟨fun run member unmarked => committed.1 run (runs run member) ?_, fun unflagged record member =>
-    committed.2 ?_ record (marks.retained record member)⟩
-  · cases mark : c.touchedRuns.contains run.key
-    · rfl
-    · rw [marks.runs _ mark] at unmarked; cases unmarked
-  · cases flag : c.touchedRetained
-    · rfl
-    · rw [marks.flag flag] at unflagged; cases unflagged
+  refine ⟨fun run member unmarked => committed.1 run (runs run member) ?_, fun record member =>
+    committed.2 record (mem_take_of_sublist marks.retained marks.flag member)⟩
+  cases mark : c.touchedRuns.contains run.key
+  · rfl
+  · rw [marks.runs _ mark] at unmarked; cases unmarked
+
+/-- Filtering the retained records keeps the marks. -/
+theorem MarksKept.filter {before after : Compensations} (kept : MarksKept before after) (p : Compensable → Bool) :
+    MarksKept before { after with retained := after.retained.filter p } :=
+  ⟨(List.filter_sublist).trans kept.retained, kept.runs, by
+    have := List.length_filter_le p after.retained; have := kept.flag; simp only; omega⟩
 
 /-- Runs kept from a state whose standing scope occurrences stay keep standing. -/
 theorem RunsStanding.keep {s t : State} (standing : RunsStanding s)

@@ -120,9 +120,9 @@ def renameSlots (slots : FeatureSlots) : FeatureSlots :=
     compensation :=
       let found := touchedRunsOf slots.compensation
       { slots.compensation.moveRuns found (found.map (renameRun r)) with
-        retained := if slots.compensation.touchedRetained then slots.compensation.retained.map (renameCompensable r)
-          else slots.compensation.retained
-        touchedRuns := ∅, touchedRetained := false }
+        retained := let kept := slots.compensation.retained.length - slots.compensation.touchedRetained
+          slots.compensation.retained.take kept ++ (slots.compensation.retained.drop kept).map (renameCompensable r)
+        touchedRuns := ∅, touchedRetained := 0 }
     instances := slots.instances.map fun data => { data with root := renameScope r data.root }
     -- the closure's marks, which only the renaming commit reads (`renameTouched`)
     touchedBodies := ∅ }

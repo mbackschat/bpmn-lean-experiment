@@ -140,14 +140,14 @@ theorem compensate_spec {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opti
       TakesOut (· ∈ Feature.Compensation.visibleScopes ctx state scope) activity state.slots.compensation
         { state.slots.compensation.putRun { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } with retained := others }
         { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } ∧
-      (taken ++ others).Perm state.slots.compensation.retained ∧
+      (taken ++ others).Perm state.slots.compensation.retained ∧ others.Sublist state.slots.compensation.retained ∧
       Feature.Compensation.advance ctx scope trigger (state.startRun others
         { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken })
         (Feature.Compensation.runBound ctx scope) = .ok after := by
   unfold Feature.Compensation.compensate at ran
   simp only [List.partition_eq_filter_filter] at ran
   refine ⟨_, _, ⟨fun record => ?_, fun record => ?_⟩,
-    ((List.mergeSort_perm _ _).append_right _).trans (List.filter_append_perm _ _), ran⟩ <;>
+    ((List.mergeSort_perm _ _).append_right _).trans (List.filter_append_perm _ _), List.filter_sublist, ran⟩ <;>
     rcases activity with _ | named <;> simp [List.mem_filter, (List.mergeSort_perm _ _).mem_iff]
   · exact fun _ _ => eq_comm
   · intro _
@@ -283,7 +283,7 @@ theorem beginHandler_spec {ctx : Ctx} {trigger : OccurrenceName} {scope : ScopeO
        ∃ handler element, record.handler = some handler ∧ ctx.program.element? handler = some element ∧
         (element.activity?.isSome ∨ element.scope?.isSome) ∧
         state.enterScope handler scope record.snapshot.toList none = (entered, context) ∧
-        after = (entered.retain (entered.slots.compensation.retained ++ Feature.Compensation.begunChildren record context)).signal
+        after = (entered.retain entered.slots.compensation.retained (Feature.Compensation.begunChildren record context)).signal
           (.begin { element := handler, scope := context, continuation := .compensation scope })) := by
   cases fuel with
   | zero => simp only [Feature.Compensation.beginHandler, reduceCtorEq] at ran
@@ -645,16 +645,16 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
     (ran : Feature.Compensation.completed ctx occurrence state = .ok after) :
     ((Feature.Compensation.placement ctx occurrence state).all (·.1.isNone) ∧ after = state) ∨
       ∃ handler target inner outer, Feature.Compensation.placement ctx occurrence state = some (handler, target) ∧
-        (inner ++ outer).Perm state.slots.compensation.retained ∧
+        (inner ++ outer).Perm state.slots.compensation.retained ∧ outer.Sublist state.slots.compensation.retained ∧
         (∀ record ∈ inner, ∃ owned, Feature.Compensation.ownedScope? ctx occurrence state = some owned ∧ owned.id = record.scope) ∧
         (∀ record ∈ outer, ∀ owned, Feature.Compensation.ownedScope? ctx occurrence state = some owned → owned.id ≠ record.scope) ∧
         let grouped := (ctx.program.options.implicitCompensation == .everySubProcess ||
           ((ctx.program.element? occurrence.element).bind (·.envelope?)).any (·.multiInstance.isSome)) && !inner.isEmpty
-        ((Retains true handler grouped none ∧ after = state.retain (outer ++ inner.map fun record => { record with scope := target })) ∨
+        ((Retains true handler grouped none ∧ after = state.retain outer (inner.map fun record => { record with scope := target })) ∨
           ∃ record, Retains true handler grouped (some record) ∧ record.subject = occurrence.element ∧
             record.scope = target ∧ record.completion = state.takeCompletion.2 ∧
             record.occurrence = state.takeCompletion.1.keyOf occurrence ∧ record.children = inner.flatMap Feature.Compensation.keptRecords ∧
-            after = state.takeCompletion.1.retain (outer ++ [record])) := by
+            after = state.takeCompletion.1.retain outer [record]) := by
   unfold Feature.Compensation.completed at ran
   split at ran
   · rename_i none
@@ -671,7 +671,7 @@ theorem completed_spec {ctx : Ctx} {occurrence : Occurrence} {state after : Stat
         (Feature.Compensation.retainedBefore ctx),
       state.slots.compensation.retained.filter fun record =>
         !(Feature.Compensation.ownedScope? ctx occurrence state).any (·.id == record.scope),
-      placed, ((List.mergeSort_perm _ _).append_right _).trans (List.filter_append_perm _ _),
+      placed, ((List.mergeSort_perm _ _).append_right _).trans (List.filter_append_perm _ _), List.filter_sublist,
       fun record inside => ?_, fun record outside owned found same => ?_, ?_⟩
     · have chosen := (List.mem_filter.mp ((List.mergeSort_perm _ _).mem_iff.mp inside)).2
       cases found : Feature.Compensation.ownedScope? ctx occurrence state with
@@ -1250,7 +1250,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
             refine handler_keeps ops holds stands handler anchor _ rfl
               ⟨fun child member => ?_, fun run member =>
                 ⟨fun record pending => .inl (.pending member pending), fun _ same => .inl ⟨run, member, same⟩⟩⟩ id id id
-              (enteredTabled.retain (fun child member => ?_) true) (·.retain _)
+              (enteredTabled.retain (fun child member => ?_) _) (·.retain (.refl _) _)
             · rcases List.mem_append.mp member with old | new
               · exact .inl (.retained old)
               · rw [begunChildren_scope record _ child new]

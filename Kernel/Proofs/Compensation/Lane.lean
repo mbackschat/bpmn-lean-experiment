@@ -377,7 +377,9 @@ theorem withRun_runs {s : State} {run : CompensationRun}
 
 /-- `s` with `records` added to its retained records, as a handler begins in a context holding its record's children. -/
 def withRetained (s : State) (records : List Compensable) : State :=
-  stored s { s.slots.compensation with retained := s.slots.compensation.retained ++ records, touchedRetained := true }
+  stored s { s.slots.compensation with
+    retained := s.slots.compensation.retained ++ records,
+    touchedRetained := min s.slots.compensation.retained.length s.slots.compensation.touchedRetained + records.length }
 
 /-- A group's nested run in a context entered afresh keeps a tame state tame. -/
 theorem tame_withRun {s : State} (tame : Tame s) (element : ElementId) {parent : ScopeOccurrenceId}

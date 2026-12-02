@@ -381,9 +381,9 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
                       active := record.active.foldl (fun renamed scope items => activeMerge renamed (renameScope r scope) items) ∅ }) ∅
       compensation := { slots.compensation.moveRuns (touchedRunsOf slots.compensation)
           ((touchedRunsOf slots.compensation).map (renameRun r)) with
-        retained := if slots.compensation.touchedRetained then slots.compensation.retained.map (renameCompensable r)
-          else slots.compensation.retained
-        touchedRuns := ∅, touchedRetained := false }
+        retained := let kept := slots.compensation.retained.length - slots.compensation.touchedRetained
+          slots.compensation.retained.take kept ++ (slots.compensation.retained.drop kept).map (renameCompensable r)
+        touchedRuns := ∅, touchedRetained := 0 }
       instances := slots.instances.map fun data => { data with root := renameScope r data.root }
       touchedBodies := ∅ } := by
   unfold renameSlots; rfl
@@ -552,18 +552,22 @@ theorem renameSlots_keeps (P : Compensations → Prop) (put : ∀ c run, P c →
   exact reads (slots.compensation.moveRuns _ _) _ rfl rfl rfl rfl (moveRuns_keeps P put remove _ _ holds)
 
 /-- **The commit's renaming moves the compensation as it would move every run and record**: the marks cover the run map
-(`RunsCover`), and the renaming fixes the retained records the closure did not mark. -/
+(`RunsCover`), and the renaming fixes the retained records before the trailing ones the closure marked. -/
 structure CompensationMoved (r : Issue → Issue) (compensation : Compensations) : Prop where
   covers : RunsCover r compensation
-  retained : compensation.touchedRetained = false → compensation.retained.map (renameCompensable r) = compensation.retained
+  retained : ∀ record ∈ compensation.retained.take (compensation.retained.length - compensation.touchedRetained),
+    renameCompensable r record = record
 
 theorem renameSlots_retained {r : Issue → Issue} {slots : FeatureSlots} (moved : CompensationMoved r slots.compensation) :
     (renameSlots r slots).compensation.retained = slots.compensation.retained.map (renameCompensable r) := by
   rw [renameSlots_eq]
-  cases flag : slots.compensation.touchedRetained
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    exact (moved.retained flag).symm
-  · simp only [↓reduceIte]
+  dsimp only
+  have fixed : (slots.compensation.retained.take (slots.compensation.retained.length -
+      slots.compensation.touchedRetained)).map (renameCompensable r) =
+      slots.compensation.retained.take (slots.compensation.retained.length - slots.compensation.touchedRetained) := by
+    conv => rhs; rw [← List.map_id (List.take _ _)]
+    exact List.map_congr_left fun record inside => moved.retained record inside
+  rw [← fixed, ← List.map_append, List.take_append_drop]
 
 /-- Every compensation run of the renamed slots is one of `slots`, renamed. -/
 theorem renameSlots_runs_of {r : Issue → Issue} {slots : FeatureSlots} {run : CompensationRun}

@@ -33,7 +33,8 @@ theorem putRun_resumes {compensation : Compensations} (counted : ResumesCounted 
   omega
 
 theorem startRun_resumes {compensation : Compensations} (counted : ResumesCounted compensation) (run : CompensationRun)
-    (kept : List Compensable) : ResumesCounted { compensation.putRun run with retained := kept, touchedRetained := true } :=
+    (kept : List Compensable) {marked : Nat} :
+    ResumesCounted { compensation.putRun run with retained := kept, touchedRetained := marked } :=
   putRun_resumes counted run
 
 theorem removeRun_resumes {compensation : Compensations} (counted : ResumesCounted compensation) (key : RunKey) :
@@ -95,7 +96,8 @@ theorem putRun_triggers {compensation : Compensations} (counted : TriggersCounte
   omega
 
 theorem startRun_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (run : CompensationRun)
-    (kept : List Compensable) : TriggersCounted { compensation.putRun run with retained := kept, touchedRetained := true } :=
+    (kept : List Compensable) {marked : Nat} :
+    TriggersCounted { compensation.putRun run with retained := kept, touchedRetained := marked } :=
   putRun_triggers counted run
 
 theorem removeRun_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (key : RunKey) :

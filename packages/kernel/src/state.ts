@@ -416,7 +416,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
       parked: null, parkedIndex: null, parkedBy: null, touchedBodies: null,
       held: null,
       multiInstances: null,
-      compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null, touchedRuns: null, touchedRetained: false },
+      compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null, touchedRuns: null, touchedRetained: 0 },
       instances: [{ root, businessKey, definition: null }],
     },
     failure: null,

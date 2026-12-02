@@ -295,11 +295,12 @@ export interface Compensations {
    */
   readonly triggers: TriggerIndex;
   /**
-   * Lean's `Compensations.touchedRuns` and `touchedRetained`: the runs a closure wrote and whether it wrote the retained
-   * records, the only ones that may hold an identity it issued, so the commit renames only them; empty in a committed state.
+   * Lean's `Compensations.touchedRuns` and `touchedRetained`: the runs a closure wrote and how many trailing retained
+   * records it may have written, the only ones that may hold an identity it issued, so the commit renames only them; empty
+   * in a committed state.
    */
   readonly touchedRuns: OrderedMap<RunKey, true>;
-  readonly touchedRetained: boolean;
+  readonly touchedRetained: number;
 }
 
 /** Lean's `runMap.get?`: the run of key `key`, found by its key. */

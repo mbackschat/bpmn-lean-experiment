@@ -775,12 +775,13 @@ theorem ordered_covered {state : State} (issued : IssuedBelow state) (settled : 
   have issuedGrows : OccurrenceGrows state (ordered log state) := .of_same rfl rfl rfl (.of_eq rfl)
   have committed : TouchedCommitted (ordered log state).slots.compensation := by
     cases empty : state.issued.isEmpty
-    · refine ⟨fun run member unmarked => covered.committed.1 run member ?_, fun flag => covered.committed.2 ?_⟩
+    · refine ⟨fun run member unmarked => covered.committed.1 run member ?_, fun record member =>
+        covered.committed.2 record ?_⟩
       · simpa [empty] using unmarked
-      · simpa [empty] using flag
+      · simpa [empty] using member
     · have all := committed_of_empty empty keyed issued settled covered.records covered.runsStanding
         covered.resumesIssued covered.runTriggers
-      exact ⟨fun run member _ => all.1 run member, fun _ => all.2⟩
+      exact ⟨fun run member _ => all.1 run member, fun record member => all.2 record (List.mem_of_mem_take member)⟩
   refine ⟨covered.scopes, covered.occurrences, fun o member => (covered.continuations o member).grow grows issuedGrows,
     covered.activations, covered.itemPositions, covered.items,
     fun k v found => let ⟨same, standing, held⟩ := covered.held k v found; ⟨same, standing, issuedGrows _ held⟩,
@@ -995,7 +996,7 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     fun item inside _ => ⟨itemPosition item inside, fun host attached => ?_⟩, fun k v found => ?_, bodies,
     fun k v found _ _ => ⟨scopeFresh _ ?_, fun x kept => scopeFresh x (active_issued settled found kept)⟩,
     fun _ queued => absurd queued (quiet_queued quiet), standing, resumes, triggered, records,
-    ⟨fun run member _ => all.1 run member, fun _ => all.2⟩⟩
+    ⟨fun run member _ => all.1 run member, fun record member => all.2 record (List.mem_of_mem_take member)⟩⟩
   · obtain ⟨occurrence, present, same, -⟩ := owned.scopeOwners entry inside owner held
     exact ordinal _ (same ▸ issuedAfter.occurrences occurrence present)
   · have committed := activation found inside

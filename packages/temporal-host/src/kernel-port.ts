@@ -304,7 +304,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
     if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
     const { holders, resumes, triggers, touchedRuns, touchedRetained, ...compensation } = committed.slots.compensation;
-    if (touchedRuns !== null || touchedRetained) throw new Error("a committed state holds a closure's compensation mark");
+    if (touchedRuns !== null || touchedRetained !== 0) throw new Error("a committed state holds a closure's compensation mark");
     const { parkedIndex, parkedBy, touchedBodies, ...kept } = committed.slots;
     if (orderedEntries(parkedIndex).some(([place]) => place.tie.rank !== 0)) throw new Error("a committed state holds a run rank");
     if (parkedBy !== null) throw new Error("a committed state holds a unit key");
@@ -333,7 +333,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     const compensation = {
       ...wire.slots.compensation, retained: wire.slots.compensation.retained.map(stateRecord),
       runs: keyed("slots.compensation.runs", runMapOf(wire.slots.compensation.runs.map(stateRun))), holders: null, resumes: null,
-      triggers: null, touchedRuns: null, touchedRetained: false,
+      triggers: null, touchedRuns: null, touchedRetained: 0,
     };
     const slots: FeatureSlots = {
       ...wire.slots, parked: parkedMapOf(wire.slots.parked), parkedIndex: null, parkedBy: null, touchedBodies: null, held: keyed("slots.held", heldMapOf(wire.slots.held)),

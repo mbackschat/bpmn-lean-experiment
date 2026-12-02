@@ -160,7 +160,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       fun run member => by simp [sample] at member, fun run member => by simp [sample] at member,
       ⟨fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member,
         fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member⟩,
-      ⟨fun _ member => by simp [sample] at member, fun _ _ member => by simp [sample] at member⟩⟩
+      ⟨fun _ member => by simp [sample] at member, fun _ member => by simp [sample] at member⟩⟩
     · simp only [sample, scopes_eq, mem_sampleScopes] at member
       rcases member with rfl | rfl <;> simp [rootScope, childScope]
     all_goals try simp only [sample, occurrences_eq, mem_sampleOccurrences] at member

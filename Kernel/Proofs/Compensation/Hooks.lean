@@ -144,12 +144,14 @@ theorem storeRun_stored (s : State) (run : CompensationRun) :
   Laws.State.storeRun_eq s run
 
 theorem startRun_stored (s : State) (kept : List Compensable) (run : CompensationRun) :
-    s.startRun kept run = stored s { s.slots.compensation.putRun run with retained := kept, touchedRetained := true } :=
+    s.startRun kept run = stored s { s.slots.compensation.putRun run with
+      retained := kept, touchedRetained := min kept.length s.slots.compensation.touchedRetained } :=
   Laws.State.startRun_eq s kept run
 
-theorem retain_stored (s : State) (retained : List Compensable) :
-    s.retain retained = stored s { s.slots.compensation with retained, touchedRetained := true } :=
-  Laws.State.retain_eq s retained
+theorem retain_stored (s : State) (kept added : List Compensable) :
+    s.retain kept added = stored s { s.slots.compensation with
+      retained := kept ++ added, touchedRetained := min kept.length s.slots.compensation.touchedRetained + added.length } :=
+  Laws.State.retain_eq s kept added
 
 theorem eraseRun_stored (s : State) (key : RunKey) :
     s.eraseRun key = stored s (s.slots.compensation.removeRun key) :=

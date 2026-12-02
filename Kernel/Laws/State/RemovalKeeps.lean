@@ -101,8 +101,7 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       marks := fun k mark => by rw [leaveScope_slots_eq]; exact cleared.marks k mark,
       compensationMarks := by
         rw [leaveScope_slots_eq]
-        exact ⟨fun record member => cleared.compensationMarks.retained record (List.mem_filter.mp member).1,
-          cleared.compensationMarks.runs, cleared.compensationMarks.flag⟩,
+        exact cleared.compensationMarks.filter _,
       heldOutside := fun k v found => cleared.heldOutside k v (by rw [leaveScope_slots_eq] at found; exact found),
       recordsOutside := fun k v found => cleared.recordsOutside k v (by rw [leaveScope_slots_eq] at found; exact found),
       runsOutside := fun run member => cleared.runsOutside run ((leaveScope_slots s scope).2.2 ▸ member) }

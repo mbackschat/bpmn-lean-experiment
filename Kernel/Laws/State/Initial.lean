@@ -166,7 +166,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
       fun run member => by simp [initial_eq] at member,
       ⟨fun _ member => by simp [initial_eq] at member, fun _ member => by simp [initial_eq] at member,
         fun _ member => by simp [initial_eq] at member, fun _ member => by simp [initial_eq] at member⟩,
-      ⟨fun _ member => by simp [initial_eq] at member, fun _ _ member => by simp [initial_eq] at member⟩⟩ <;>
+      ⟨fun _ member => by simp [initial_eq] at member, fun _ member => by simp [initial_eq] at member⟩⟩ <;>
       simp only [initial_eq, scopes_eq, mem_scopeList_single, occurrences_eq, occurrenceList_empty, itemList_empty,
         List.not_mem_nil, false_implies, implies_true, Std.ExtTreeMap.getElem?_empty, reduceCtorEq] at *
     · subst member; simp

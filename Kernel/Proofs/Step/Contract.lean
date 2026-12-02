@@ -200,7 +200,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
   rcases Laws.Compensation.completed_spec ran with ⟨-, rfl⟩ | ⟨handler, target, inner, retained⟩
   · exact ⟨holds, rfl, rfl, rfl, rfl⟩
   obtain ⟨outer, placed, perm, retained⟩ := retained
-  obtain ⟨inside, -, retained⟩ := retained
+  obtain ⟨sub, inside, -, retained⟩ := retained
   have linked : Laws.Compensation.InstanceLinked ctx.program state occurrence.scope target := by
     rcases (Laws.Compensation.placement_from placed).1 with same | ⟨entry, found, link, rest⟩
     · exact same ▸ .refl _
@@ -225,7 +225,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
   rcases retained with ⟨-, rfl⟩ | ⟨record, kept', rest⟩
   · rw [Laws.State.retain_eq]
     refine ⟨ops.store _ _ holds (fun _ member => member) ⟨fun record held => ?_, runs⟩ id id id
-      (tabled.retain (fun record held => ?_) true) (·.retain _), rfl, rfl, rfl, rfl⟩
+      (tabled.retain (fun record held => ?_) _) (·.retain sub _), rfl, rfl, rfl, rfl⟩
     · rcases List.mem_append.mp held with old | new
       · exact kept record old
       obtain ⟨original, inner', rfl⟩ := List.mem_map.mp new
@@ -268,7 +268,7 @@ theorem completed_keeps {inv : State → Prop} {ctx : Ctx} (ops : Laws.Compensat
       (tabledAfter.retain (fun r held => by
         rcases List.mem_append.mp held with old | new
         · exact retainedAfter r (perm.subset (List.mem_append_right _ old))
-        · rw [List.mem_singleton.mp new]; exact recordTabled) true) (·.retain _),
+        · rw [List.mem_singleton.mp new]; exact recordTabled) _) (·.retain (by rw [slots]; exact sub) _),
     scopes, occurrences, items,
     show state.takeCompletion.1.slots.instances = _ by rw [slots]⟩
 
@@ -290,8 +290,8 @@ theorem dropWithin_keeps {inv : State → Prop} {program : Program} (ops : Laws.
        (.held (fun _ member => member) fun run member => ⟨run, runs run member, rfl, rfl, fun _ => id⟩)
        (fun _ => Laws.State.dropScopes_indexed _ _) (fun _ => Laws.State.dropScopes_resumes _ _)
        (fun _ => Laws.State.dropScopes_triggers _ _) ((ops.tabled state holds).sub runs retained)
-       (fun committed => committed.keep runs ⟨retained, fun _ mark => by rw [Laws.State.dropScopes_eq]; exact mark,
-         fun flag => by rw [Laws.State.dropScopes_eq]; exact flag⟩), _, rfl⟩
+       (fun committed => committed.keep runs ⟨by rw [Laws.State.dropScopes_eq] <;> exact .refl _, fun _ mark => by
+         rw [Laws.State.dropScopes_eq]; exact mark, by rw [Laws.State.dropScopes_eq] <;> exact Nat.min_le_right _ _⟩), _, rfl⟩
 
 /-- `Hooks.handlerCompleted` keeps `inv` for a handler whose context stands. -/
 theorem handlerCompleted_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}
@@ -353,7 +353,7 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (queued : ∀ next, resume = some next → Laws.Compensation.ResumeQueued inv state next)
     (ran : Feature.Compensation.compensate ctx scope activity trigger leave resume state = .ok after) : inv after := by
   obtain ⟨taken, others, takes, rest⟩ := Laws.Compensation.compensate_spec ran
-  refine ((Laws.Compensation.runs_keep ops ctx _).1 _ _ _ _ ?_ ?_ rest.2).1 <;> rw [Laws.State.startRun_eq]
+  refine ((Laws.Compensation.runs_keep ops ctx _).1 _ _ _ _ ?_ ?_ rest.2.2).1 <;> rw [Laws.State.startRun_eq]
   rotate_left
   · exact stands
   apply And.left
@@ -366,8 +366,8 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (fun counted => Laws.State.startRun_triggers counted _ _)
     (((ops.tabled state holds).put (fun record selected => (ops.tabled state holds).retained record
         ((takes.1 record).mp selected).1) (fun _ none => by cases none) left).retain
-      (fun record kept => (ops.tabled state holds).retained record ((takes.2 record).mp kept).1) true)
-    (fun committed => (committed.put _).retain _)
+      (fun record kept => (ops.tabled state holds).retained record ((takes.2 record).mp kept).1) _)
+    (fun committed => (committed.put _).take (by rw [Laws.State.putRun_retained]; exact rest.2.1))
   · rcases Laws.State.mem_put_or member with old | new
     · exact .inl old
     · rw [new]
