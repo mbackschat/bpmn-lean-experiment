@@ -1,0 +1,3 @@
+# Java for the CIB Seven oracle's local compile and probes: Temurin 21, the distribution and major version of every
+# hosted setup-java step (.github/workflows/verify.yml). scripts/java-home.ts reads this pin; install it with `sdk env install`.
+java=21.0.13.1+2-tem
