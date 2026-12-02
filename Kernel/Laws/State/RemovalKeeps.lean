@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.State.Keeps
+public import Kernel.Laws.State.RemovalCommutes
 
 /-! # Laws of the kernel state: what removing an occurrence keeps
 
@@ -205,8 +206,8 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
       (∀ occurrence ∈ t.occurrences, occurrence.id = id → occurrence = record) → owned.Nodup →
       (∀ entry ∈ owned, entry ∈ t.scopes ∧ entry.parent = some record.scope) →
       (∀ entry ∈ t.scopes, entry.occurrence = some id → entry ∈ owned) →
-      owned.foldl (fun state entry => state.leaveScope le entry.id) (State.withoutRecord t id) =
-        State.withoutRecord (owned.foldl (fun state entry => state.leaveScope le entry.id) t) id ∧
+      Realign (owned.foldl (fun state entry => state.leaveScope le entry.id) (State.withoutRecord t id))
+        (State.withoutRecord (owned.foldl (fun state entry => state.leaveScope le entry.id) t) id) ∧
       WellFormed program (owned.foldl (fun state entry => state.leaveScope le entry.id) t) ∧
       record.scope ∈ scopeIds (owned.foldl (fun state entry => state.leaveScope le entry.id) t) ∧
       ItemsSub (owned.foldl (fun state entry => state.leaveScope le entry.id) t).openItems t.openItems ∧
@@ -215,7 +216,7 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
   induction owned with
   | nil =>
     intro t formed member _ _ _ unowned
-    exact ⟨rfl, formed, formed.owned.occurrenceScopes record member, .refl _,
+    exact ⟨.refl _, formed, formed.owned.occurrenceScopes record member, .refl _,
       fun entry inside owns => by simpa using unowned entry inside owns⟩
   | cons first rest ih =>
     intro t formed member only nodup placed unowned
@@ -254,8 +255,17 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
       (List.nodup_cons.mp nodup).2 restPlaced restUnowned
     obtain ⟨fewer, none⟩ := rest
     simp only [List.foldl_cons]
-    rw [leaveScope_withoutRecord t id first.id apart formed.rangeKeyed]
-    exact ⟨commutes, kept, stands, left.openItemsSub.trans fewer, none⟩
+    exact ⟨(leaveAll_realign rest (leaveScope_withoutRecord t id first.id apart formed.rangeKeyed)).trans commutes, kept, stands,
+      left.openItemsSub.trans fewer, none⟩
+
+/-- The reach reports are no part of well-formedness: any reports keep a state well-formed, so `Step.settle` emptying
+them does (`Laws.Step.ClosurePhases.unreport`). -/
+theorem reports_wellFormed {s : State} (formed : WellFormed program s) (reports : List ScopeOccurrenceId) :
+    WellFormed program { s with reporting := reports } :=
+  formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
+      instances := fun _ => by apply instanceOf_congr <;> rfl, recorded := id, items := .refl _, tokens := .refl _,
+      signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce (formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)) (formed.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- Removing an occurrence on which no item waits or hangs keeps a state well-formed and leaves its scope occurrence
 standing. -/
@@ -276,8 +286,9 @@ theorem removeOccurrence_wellFormed {s : State} (formed : WellFormed program s) 
     ((List.mergeSort_perm _ _).nodup_iff.mpr (scopesNodup.sublist List.filter_sublist)) owned
     (fun entry inside owns => List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨inside, by simpa using owns⟩))
   obtain ⟨fewer, none⟩ := rest
-  rw [removeOccurrence_eq formed.owners, commutes]
-  exact ⟨withoutRecord_wellFormed kept (fun item inside => free item (fewer.items inside)) none,
+  obtain ⟨reports, _, realigned⟩ := commutes.symm
+  rw [removeOccurrence_eq formed.owners, realigned]
+  exact ⟨reports_wellFormed (withoutRecord_wellFormed kept (fun item inside => free item (fewer.items inside)) none) reports,
     by rw [withoutRecord_eq]; exact stands⟩
 
 /-! ## Cancelling an occurrence -/

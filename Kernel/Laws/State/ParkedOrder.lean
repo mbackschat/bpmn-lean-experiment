@@ -150,6 +150,61 @@ theorem sandwich {scope : ScopeOccurrenceId} {element : ElementId} {flow : FlowI
     cases hp : p.flow; cases flow; simp_all
   exact ⟨ps, pe, pf⟩
 
+/-- A place between two places of one scope occurrence, bounds included, lies in it. -/
+theorem scope_between {scope : ScopeOccurrenceId} {a p q : ParkedPlace} (low : a.scope = scope) (high : q.scope = scope)
+    (ap : compare a p ≠ .gt) (pq : compare p q ≠ .gt) : p.scope = scope := by
+  have s1 := (lead_le ap).1
+  have s2 := (lead_le pq).1
+  rw [low] at s1
+  rw [high] at s2
+  exact (RangeScopes.eq_of_le_le s1 s2).symm
+
+/-- Places in order have their scope occurrences in order: the order leads with the scope occurrence. -/
+theorem scope_le {a b : ParkedPlace} (le : compare a b ≠ .gt) : compare a.scope b.scope ≠ .gt :=
+  (lead_le le).1
+
+/-- Places in order have their join slots in order: the order leads with the slot. -/
+theorem slot_le {a b : ParkedPlace} (le : compare a b ≠ .gt) : compare a.slot b.slot ≠ .gt := by
+  obtain ⟨scopes, rest⟩ := lead_le le
+  show compareLex (compareOn (·.scope)) (compareOn (·.element.value)) a.slot b.slot ≠ .gt
+  simp only [compareLex, compareOn, ParkedPlace.slot]
+  cases h : compare a.scope b.scope with
+  | lt => simp [Ordering.then]
+  | gt => exact absurd h scopes
+  | eq =>
+    have := (rest (Std.LawfulEqOrd.eq_of_compare h)).1
+    simpa [Ordering.then] using this
+
+/-- A place above another outside its bucket lies above the other's bucket's upper bound. -/
+theorem edge_lt_of_apart {a b : ParkedPlace} (lt : compare a b = .lt) (apart : ¬ InBucket b a.scope a.element a.flow) :
+    compare (ParkedPlace.bucketEdge 3 a.scope a.element a.flow) b = .lt := by
+  have lt : parkedOrder a b = .lt := lt
+  show parkedOrder _ b = .lt
+  simp only [parkedOrder, compareLex, compareOn, ParkedPlace.bucketEdge] at lt ⊢
+  cases h1 : compare a.scope b.scope with
+  | lt => rfl
+  | gt => rw [h1] at lt; cases lt
+  | eq =>
+    rw [h1] at lt
+    simp only [Ordering.eq_then] at lt ⊢
+    cases h2 : compare a.element.value b.element.value with
+    | lt => rfl
+    | gt => rw [h2] at lt; cases lt
+    | eq =>
+      rw [h2] at lt
+      simp only [Ordering.eq_then] at lt ⊢
+      cases h3 : compare a.flow.value b.flow.value with
+      | lt => rfl
+      | gt => rw [h3] at lt; cases lt
+      | eq =>
+        exfalso
+        apply apart
+        have e2 : a.element.value = b.element.value := Std.LawfulEqOrd.eq_of_compare h2
+        have e3 : a.flow.value = b.flow.value := Std.LawfulEqOrd.eq_of_compare h3
+        refine ⟨(Std.LawfulEqOrd.eq_of_compare h1).symm, ?_, ?_⟩
+        · cases ha : a.element; cases hb : b.element; simp_all
+        · cases ha : a.flow; cases hb : b.flow; simp_all
+
 /-- The places of one scope occurrence are one interval with its anchor. -/
 theorem placeAt_interval (scope : ScopeOccurrenceId) :
     Range.Interval (ParkedPlace.bucketEdge 0 scope ⟨""⟩ ⟨""⟩) (·.scope == scope) := by

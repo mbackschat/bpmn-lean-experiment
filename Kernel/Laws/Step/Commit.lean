@@ -48,7 +48,7 @@ abbrev ordered (log : RunLog) (state : State) : State :=
                  (idleCandidates state)
                activations := pruneLeft state, leftInstances := ∅, busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
                reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
-               slots := { state.slots with parkedBy := ∅ } }
+               slots := { state.slots with parkedBy := ∅ }, reporting := [] }
 
 /-! ## The prune of the counters the closure left -/
 

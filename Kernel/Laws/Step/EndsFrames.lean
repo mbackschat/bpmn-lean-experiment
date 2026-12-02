@@ -469,13 +469,13 @@ keeps the record and its scope occurrence with its process instance, and commute
 private theorem leaveOwned_frame {record : Occurrence} :
     ∀ (owned : List ScopeOccurrence) (t : State), WellFormed program t → record ∈ t.occurrences → owned.Nodup →
       (∀ entry ∈ owned, entry ∈ t.scopes ∧ entry.parent = some record.scope) →
-      leaveAll le owned (State.withoutRecord t record.id) = State.withoutRecord (leaveAll le owned t) record.id ∧
+      Laws.State.Realign (leaveAll le owned (State.withoutRecord t record.id)) (State.withoutRecord (leaveAll le owned t) record.id) ∧
       EndsStep t (leaveAll le owned t) none ∧ (∀ o ∈ (leaveAll le owned t).occurrences, o ∈ t.occurrences) ∧
       record ∈ (leaveAll le owned t).occurrences ∧ (leaveAll le owned t).scopes ⊆ t.scopes ∧
       record.scope ∈ scopeIds (leaveAll le owned t) ∧
       ∀ x ∈ scopeIds (leaveAll le owned t), (leaveAll le owned t).instanceOf x = t.instanceOf x
   | [], t, formed, member, _, _ =>
-    ⟨rfl, .refl, fun _ => id, member, List.Subset.refl _, formed.owned.occurrenceScopes record member, fun _ _ => rfl⟩
+    ⟨.refl _, .refl, fun _ => id, member, List.Subset.refl _, formed.owned.occurrenceScopes record member, fun _ _ => rfl⟩
   | first :: rest, t, formed, member, nodup, placed => by
     obtain ⟨firstMember, firstLink⟩ := placed first (List.mem_cons_self ..)
     have present : first.id ∈ scopeIds t := List.mem_map.mpr ⟨first, firstMember, rfl⟩
@@ -507,11 +507,33 @@ private theorem leaveOwned_frame {record : Occurrence} :
     obtain ⟨within, recorded, fewer, rest⟩ := rest
     obtain ⟨stands, instances⟩ := rest
     simp only [leaveAll, List.foldl_cons] at commutes frame within recorded fewer stands instances ⊢
-    rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.rangeKeyed]
-    exact ⟨commutes, (leaveScope_frame formed present).trans formed left.occurrencesSublist.subset frame
+    exact ⟨(Laws.State.leaveAll_realign rest (Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.rangeKeyed)).trans commutes, (leaveScope_frame formed present).trans formed left.occurrencesSublist.subset frame
       (fun _ none => by cases none), fun o inside => left.occurrencesSublist.subset (within o inside), recorded,
       List.Subset.trans fewer left.scopesSubset, stands, fun x inside => (instances x inside).trans (left.instances x
         (List.map_subset _ fewer inside))⟩
+
+/-- The end frame of a removal holds whatever order the reach reports take. -/
+private theorem removed_realign {s u v : State} {id : OccurrenceId} {scope : ScopeOccurrenceId}
+    (aligned : Laws.State.Realign u v)
+    (held : EndsStep s u (some id) ∧ id ∉ occurrenceIds u ∧ scope ∈ scopeIds u ∧
+      ∀ x ∈ scopeIds u, u.instanceOf x = s.instanceOf x) :
+    EndsStep s v (some id) ∧ id ∉ occurrenceIds v ∧ scope ∈ scopeIds v ∧
+      ∀ x ∈ scopeIds v, v.instanceOf x = s.instanceOf x := by
+  obtain ⟨reports, _, rfl⟩ := aligned
+  obtain ⟨step, gone, stands, instances⟩ := held
+  have instanceOf : ∀ x, ({ u with reporting := reports } : State).instanceOf x = u.instanceOf x := fun _ => by
+    apply Laws.State.instanceOf_congr <;> rfl
+  have keyed : key { u with reporting := reports } = key u := funext fun _ => Laws.State.key_congr (instanceOf _)
+  have occurrences : ({ u with reporting := reports } : State).occurrences = u.occurrences :=
+    Laws.State.occurrences_congr rfl
+  have ids : occurrenceIds { u with reporting := reports } = occurrenceIds u := by
+    unfold occurrenceIds; rw [occurrences]
+  refine ⟨EndsStep.mk step.instanceId step.issued step.grow step.table (fun o' inside => ?_) (by rw [ids]; exact step.ends),
+    ids ▸ gone, stands, fun x inside => (instanceOf x).trans (instances x inside)⟩
+  rcases step.held o' (occurrences ▸ inside) with kept | fresh | ⟨o, member, takes⟩
+  · exact .inl (by simpa only [keyed] using kept)
+  · exact .inr (.inl (by simpa only [keyed] using fresh))
+  · exact .inr (.inr ⟨o, member, { takes with absent := by rw [ids]; exact takes.absent, keyed := by rw [keyed]; exact takes.keyed }⟩)
 
 /-- Removing an occurrence `record` of a well-formed state journals the begun occurrences inside the scope occurrences
 it owns but not `record`, which it removes; its scope occurrence stands and keeps its process instance. -/
@@ -531,7 +553,8 @@ theorem removeOccurrence_frame (formed : WellFormed program s) {record : Occurre
   obtain ⟨within, recorded, _, rest⟩ := rest
   obtain ⟨stands, instances⟩ := rest
   simp only [leaveAll] at commutes frame within recorded stands instances
-  rw [Laws.State.removeOccurrence_eq formed.owners, commutes]
+  rw [Laws.State.removeOccurrence_eq formed.owners]
+  refine removed_realign commutes.symm ?_
   have keyed := Laws.State.leaveAll_occurrencesKeyed (le := le)
     ((s.scopes.filter (·.occurrence == some record.id)).mergeSort fun a b => le a.position b.position) s
     formed.distinct.occurrencesKeyed

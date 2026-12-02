@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.Step.Indexed
+public import Kernel.Laws.Step.Settled
 
 /-! # Laws of the step function: what the commit takes of the closure's start
 

@@ -393,7 +393,7 @@ const differing = (left: Weights, right: Weights): string[] => {
   return [...diff].slice(0, 3).map(([key, weight]) => `${key}:${String(weight)}`);
 };
 
-export type Violation = Readonly<{ row: string; at: "micro-step" | "commit" | "start"; detail: readonly string[] }>;
+export type Violation = Readonly<{ row: string; at: "micro-step" | "quiescent" | "commit" | "start"; detail: readonly string[] }>;
 
 /** Every row's whole index against its whole law. */
 export function checkWhole(state: State, at: Violation["at"]): Violation[] {
@@ -404,17 +404,49 @@ export function checkWhole(state: State, at: Violation["at"]): Violation[] {
 }
 
 /**
+ * Lean's `Laws.State.ReachReported` over the change from `before` to `after` (DC21): at every scope occurrence where
+ * `before` parks an arrival, the reach entries and the records of the occurrences parked there stand as they were, or
+ * `after` reports the scope occurrence (`reporting`) or an arrival parked or taken off there (`slots.parkedBy`), under
+ * any unit, as the closure's offer record reads every unit's reports.
+ */
+export function reportViolations(before: State, after: State): Violation[] {
+  const waiting = kernel.parkedList(before.slots.parked);
+  if (waiting.length === 0) return [];
+  const reported = new Set<string>();
+  for (let list = after.reporting; list !== null; list = list.rest) reported.add(keyText(list.scope));
+  for (const [, arrivals] of entriesOf(after.slots.parkedBy)) {
+    for (const arrival of arrivals as readonly { occurrence: Parameters<typeof kernel.occurrenceIdParts>[0] }[]) {
+      reported.add(keyText(kernel.occurrenceIdParts(arrival.occurrence).scope));
+    }
+  }
+  const reach = (state: State): Map<string, string> =>
+    new Map(entriesOf(state.reachIn).map(([scope, keys]) => [keyText(scope), JSON.stringify(entriesOf(keys))]));
+  const records = (state: State): Map<string, string> =>
+    new Map(entriesOf(state.occurrences).map(([id, record]) => [keyText(id), JSON.stringify(record)]));
+  const [reachBefore, reachAfter, recordsBefore, recordsAfter] = [reach(before), reach(after), records(before), records(after)];
+  const changed = new Set<string>();
+  for (const arrival of waiting) {
+    const scope = keyText(kernel.occurrenceIdParts(arrival.occurrence).scope);
+    const id = keyText(arrival.occurrence);
+    if (reachBefore.get(scope) !== reachAfter.get(scope) || recordsBefore.get(id) !== recordsAfter.get(id)) changed.add(scope);
+  }
+  const unreported = [...changed].filter((scope) => !reported.has(scope));
+  return unreported.length === 0 ? [] : [{ row: "Kernel.State.reporting", at: "micro-step", detail: unreported.slice(0, 3) }];
+}
+
+/**
  * Every row's change from `before` to `after` against the change of its law, both read off the structural delta, each
- * ordered map merged in its field's key order (`keyOrders`).
+ * ordered map merged in its field's key order (`keyOrders`), and the reach reports against what changed
+ * (`reportViolations`).
  */
 export function checkStep(before: State, after: State): Violation[] {
   const { added, removed } = delta(before, after) as { added: State; removed: State };
-  return indexRows.flatMap((row) => {
+  return [...indexRows.flatMap((row) => {
     const indexChange = minus(row.index(row.read(added)), row.index(row.read(removed)));
     const lawChange = minus(row.law(added), row.law(removed));
     const detail = differing(indexChange, lawChange);
     return detail.length === 0 ? [] : [{ row: row.lean, at: "micro-step" as const, detail }];
-  });
+  }), ...reportViolations(before, after)];
 }
 
 /**

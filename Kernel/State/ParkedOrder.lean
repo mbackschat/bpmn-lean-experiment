@@ -124,16 +124,64 @@ def ParkedIndex.lastCommitted? (index : ParkedIndex) (scope : ScopeOccurrenceId)
     Option ParkedPlace :=
   (index.getKeyLT? (.freshEdge scope element flow)).filter (·.inBucket scope element flow)
 
-/-- The first place of each bucket from `start` on, in key order: one successor lookup per bucket. -/
-def ParkedIndex.bucketsFrom (index : ParkedIndex) : Nat → Option ParkedPlace → List ParkedPlace
+/-- The first place of each bucket above `cursor`, a bucket bound, while `inside` holds, in key order: one successor
+lookup per bucket; `fuel` bounds the walk by the index's size. -/
+def ParkedIndex.bucketsAbove (index : ParkedIndex) (inside : ParkedPlace → Bool) : Nat → ParkedPlace → List ParkedPlace
   | 0, _ => []
-  | _ + 1, none => []
-  | fuel + 1, some place =>
-    place :: ParkedIndex.bucketsFrom index fuel (index.getKeyGT? (.bucketEdge 3 place.scope place.element place.flow))
+  | fuel + 1, cursor =>
+    match index.getKeyGT? cursor with
+    | some place =>
+      if inside place then
+        place :: ParkedIndex.bucketsAbove index inside fuel (.bucketEdge 3 place.scope place.element place.flow)
+      else []
+    | none => []
 
 /-- The first place of each bucket of `index`, in key order. -/
 def ParkedIndex.buckets (index : ParkedIndex) : List ParkedPlace :=
-  index.bucketsFrom index.size index.minKey?
+  match index.minKey? with
+  | none => []
+  | some first =>
+    first :: index.bucketsAbove (fun _ => true) index.size (.bucketEdge 3 first.scope first.element first.flow)
+
+/-- The first place of each bucket of the scope occurrence `scope`, in key order: one key range. -/
+def ParkedIndex.scopeBuckets (index : ParkedIndex) (scope : ScopeOccurrenceId) : List ParkedPlace :=
+  index.bucketsAbove (·.scope == scope) index.size (.bucketEdge 0 scope ⟨""⟩ ⟨""⟩)
+
+/-- A join slot: a scope occurrence and the join its arrivals wait on (`Laws.State.ParkedTargets`), ordered as the
+parking order index orders their places. -/
+structure SlotKey where
+  scope : ScopeOccurrenceId
+  element : ElementId
+  deriving DecidableEq
+
+/-- Scope occurrence, then element. -/
+def slotOrder : SlotKey → SlotKey → Ordering :=
+  compareLex (compareOn (·.scope)) (compareOn (·.element.value))
+
+instance : Ord SlotKey where
+  compare := slotOrder
+
+instance : Std.TransOrd SlotKey :=
+  inferInstanceAs <| Std.TransCmp (compareLex _ _)
+
+instance : Std.LawfulEqOrd SlotKey where
+  eq_of_compare {a b} h := by
+    change compareLex (compareOn (·.scope)) (compareOn (·.element.value)) a b = .eq at h
+    rw [compareLex_eq_eq] at h
+    obtain ⟨scopes, elements⟩ := h
+    have scopes : a.scope = b.scope := Std.LawfulEqOrd.eq_of_compare scopes
+    have elements : a.element.value = b.element.value := Std.LawfulEqOrd.eq_of_compare elements
+    rcases a with ⟨_, ⟨_⟩⟩; rcases b with ⟨_, ⟨_⟩⟩
+    simp_all
+
+/-- The join slot of a place. -/
+def ParkedPlace.slot (place : ParkedPlace) : SlotKey :=
+  ⟨place.scope, place.element⟩
+
+/-- `items` with each run of equal items kept once: the scope occurrences or join slots of places in key order. -/
+def keepRuns {α : Type} [BEq α] : List α → List α
+  | a :: b :: rest => if a == b then keepRuns (b :: rest) else a :: keepRuns (b :: rest)
+  | items => items
 
 /-- The index without the places of the arrivals parked in `scope`: one key range. -/
 def ParkedIndex.clearScope (index : ParkedIndex) (scope : ScopeOccurrenceId) : ParkedIndex :=

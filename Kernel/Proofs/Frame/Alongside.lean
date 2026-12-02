@@ -3,6 +3,8 @@ module
 public import Kernel.Laws.Step
 public import Kernel.Laws.State.Fire
 public import Kernel.Laws.Compensation.Runs
+public import Kernel.Laws.State.Reached
+public import Kernel.Laws.State.RemovalCommutes
 
 /-! # Proofs: the frame a property carried beside `WellFormed` passes through
 
@@ -112,6 +114,7 @@ structure Unmoved (s t : State) : Prop where
   placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s
   idle : Laws.State.IdleStep s t
   parkedStep : Laws.State.ParkedStep s t
+  reachStep : Laws.State.ReachStep s t
 
 /-- `Unmoved` stating only the fields a change moves: every other field holds by definition, so a field added to
 `Unmoved` is one edit here. -/
@@ -141,9 +144,11 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
     (parked : ∀ waiting ∈ t.slots.parked, waiting ∈ s.slots.parked := by exact fun _ held => held)
     (placings : ∀ signal ∈ Laws.State.allSignals t, Laws.Step.placing signal = true → signal ∈ Laws.State.allSignals s :=
       by exact fun _ held _ => held) (idle : Laws.State.IdleStep s t := by exact .same rfl rfl)
-    (parkedStep : Laws.State.ParkedStep s t := by exact .same rfl rfl) : Unmoved s t :=
+    (parkedStep : Laws.State.ParkedStep s t := by exact .same rfl rfl)
+    (reachStep : Laws.State.ReachStep s t := by exact .same rfl rfl rfl) : Unmoved s t :=
   ⟨scopeMap, scopeOrdinals, occurrences, occurrenceOrdinals, itemOrdinals, table, nextCompletion, nextOrder, activations, journal, transitions, issuing, started, ended, instanceId, multiInstances, compensation, begins,
-    triggers, resumes, deferred, queuedSignals, queuedTokens, pending, instances, flows, parked, placings, idle, parkedStep⟩
+    triggers, resumes, deferred, queuedSignals, queuedTokens, pending, instances, flows, parked, placings, idle, parkedStep,
+    reachStep⟩
 
 theorem Unmoved.scopes {s t : State} (moved : Unmoved s t) : t.scopes = s.scopes := Laws.State.scopes_congr moved.scopeMap
 
@@ -348,6 +353,12 @@ theorem FrameAlongside.signal {rel : State → Prop} {program : Program} (side :
       · rw [List.mem_singleton.mp new, unplacing] at placed
         cases placed)) kept
 
+/-- What a frame keeps, it keeps whatever order the reach reports take. -/
+theorem FrameAlongside.realign {rel srel : State → Prop} {program : Program} (side : FrameAlongside program rel srel)
+    {u v : State} (aligned : Laws.State.Realign u v) (kept : rel u) : rel v := by
+  obtain ⟨_, perm, rfl⟩ := aligned
+  exact side.frame u _ (.same (reachStep := .perm rfl rfl perm)) kept
+
 /-- Removing an occurrence of a well-formed state keeps what the state operations keep and dropping a record that owns
 no scope occurrence keeps: `State.removeOccurrence` drops the record and then leaves the scope occurrences it owns,
 which ends where leaving them first, each owned and from a well-formed state, and dropping the record last ends, since
@@ -368,8 +379,8 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
   have leaves : ∀ (owned : List ScopeOccurrence) (t : State), WellFormed program t → record ∈ t.occurrences →
       owned.Nodup → (∀ entry ∈ owned, entry ∈ t.scopes ∧ entry.parent = some record.scope ∧
         entry.occurrence = some record.id) → (∀ entry ∈ t.scopes, entry.occurrence = some record.id → entry ∈ owned) →
-      rel t → owned.foldl (fun state entry => state.leaveScope le entry.id) (State.withoutRecord t record.id) =
-        State.withoutRecord (owned.foldl (fun state entry => state.leaveScope le entry.id) t) record.id ∧
+      rel t → Laws.State.Realign (owned.foldl (fun state entry => state.leaveScope le entry.id) (State.withoutRecord t record.id))
+        (State.withoutRecord (owned.foldl (fun state entry => state.leaveScope le entry.id) t) record.id) ∧
         rel (owned.foldl (fun state entry => state.leaveScope le entry.id) t) ∧
         ∀ entry ∈ (owned.foldl (fun state entry => state.leaveScope le entry.id) t).scopes,
           entry.occurrence ≠ some record.id := by
@@ -377,7 +388,7 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
     induction owned with
     | nil =>
       intro t _ _ _ _ unowned kept
-      exact ⟨rfl, kept, fun entry inside owns => by simpa using unowned entry inside owns⟩
+      exact ⟨.refl _, kept, fun entry inside owns => by simpa using unowned entry inside owns⟩
     | cons first rest ih =>
       intro t formed member nodup placed unowned kept
       obtain ⟨firstMember, firstLink, firstOwned⟩ := placed first (List.mem_cons_self ..)
@@ -414,8 +425,8 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
         ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2 restPlaced restUnowned
         (side.leaveScope le t first.id formed present (.inl ⟨first, firstMember, rfl, record.id, firstOwned⟩) kept)
       simp only [List.foldl_cons]
-      rw [Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.rangeKeyed]
-      exact ⟨commutes, kept, none⟩
+      exact ⟨(Laws.State.leaveAll_realign rest (Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.rangeKeyed)).trans
+        commutes, kept, none⟩
   have scopesNodup : s.scopes.Nodup :=
     List.Pairwise.of_map (R := (· ≠ ·)) (S := (· ≠ ·)) (·.id) (fun _ _ apart same => apart (congrArg _ same))
       formed.distinct.scopes
@@ -426,14 +437,16 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
       have owned : entry.occurrence = some record.id := by simpa using owns
       exact ⟨entryMember, formed.ownedBelow entry entryMember record member owned, owned⟩)
     (fun entry inside owns => List.mem_mergeSort.mpr (List.mem_filter.mpr ⟨inside, by simpa using owns⟩)) kept
-  rw [Laws.State.removeOccurrence_eq formed.owners, commutes]
-  exact without _ _ (Laws.State.leaveAll_occurrencesKeyed _ s formed.distinct.occurrencesKeyed) none kept
+  rw [Laws.State.removeOccurrence_eq formed.owners]
+  exact side.realign commutes.symm
+    (without _ _ (Laws.State.leaveAll_occurrencesKeyed _ s formed.distinct.occurrencesKeyed) none kept)
 
 /-- Withdrawing the items inside a scope occurrence moves nothing `rel` reads. -/
 theorem FrameAlongside.withdrawInside {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
     (kept : rel s) (scope : ScopeOccurrenceId) : rel (s.withdrawInside scope) := by
   rw [Laws.State.withdrawInside_eq]
-  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) kept
+  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)
+    (reachStep := .shift [] _ rfl rfl rfl)) kept
 
 /-- Withdrawing the items inside scope occurrences, one after another, moves nothing `rel` reads. -/
 theorem FrameAlongside.withdrawAll {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) :
@@ -448,7 +461,8 @@ theorem FrameAlongside.withdrawOccurrence {rel : State → Prop} {program : Prog
   rw [Laws.State.withdrawOccurrence_eq formed.owners]
   refine side.withdrawAll _ _ (side.disarm _ id (Laws.State.closeOwnItems_wellFormed formed id) ?_)
   rw [Laws.State.closeOwnItems_def]
-  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) kept
+  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)
+    (reachStep := .shift [] _ rfl rfl rfl)) kept
 
 /-- Cancelling an occurrence of a well-formed state withdraws its items (`FrameAlongside.withdrawOccurrence`), removes
 it (`FrameAlongside.removeOccurrence`, given what dropping a record that owns no scope occurrence keeps) and journals
@@ -498,6 +512,9 @@ structure ClosureAlongside (program : Program) (rel : State → Prop) : Prop ext
   /-- A micro-step's batches move under its unit key. -/
   queueBatch : ∀ s unit grouped, Laws.Step.GroupsRoots s grouped → WellFormed program s → rel s →
     rel (s.queueBatch unit grouped)
+  /-- `Step.settle` empties a micro-step's reach reports, which a property read beside a closure does not read; the
+  frame (`FrameAlongside.frame`) cannot carry it, since `Laws.State.ReachStep` lets the reports only grow. -/
+  unreport : ∀ s, rel s → rel { s with reporting := [] } := by exact fun _ held => held
 
 /-- What `Step`'s own phases keep of `rel` (`ClosureAlongside`) and ordering the journal once the closure settles,
 which compacts the closure's issues onto the counters of the state it started from (`Laws.Step.Phases.runOrder`). -/
@@ -515,7 +532,7 @@ variable {rel : State → Prop}
 theorem FrameAlongside.hold {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s) (held : Occurrence) :
     rel (s.hold held) := by
   rw [Laws.Hooks.hold_eq, Laws.State.putHeld_eq]
-  exact side.frame s _ (.same (idle := .unmark rfl rfl fun _ inside => inside)) kept
+  exact side.frame s _ (.same (idle := .unmark rfl rfl fun _ inside => inside) (reachStep := .shift _ _ rfl rfl rfl)) kept
 
 /-- An open item is an issue and an added item. -/
 theorem FrameAlongside.openItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
@@ -523,6 +540,7 @@ theorem FrameAlongside.openItem {program : Program} (side : FrameAlongside progr
   refine side.frame s _ ?_ kept
   rw [Laws.State.openItem_eq, Laws.State.putItem_eq]
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
+    (reachStep := .shift _ _ rfl rfl rfl)
 
 /-- A subscription is a reservation of a reservable element, an issue and an added item. -/
 theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongside program rel)
@@ -536,13 +554,15 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
+    (reachStep := .shift _ _ rfl rfl rfl)
 
 /-- Closing an item moves nothing `rel` reads. -/
 theorem FrameAlongside.closeItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)
     (id : ItemKey) :
     rel (s.closeItem id) := by
   rw [Laws.State.closeItem_eq]
-  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)) kept
+  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)
+    (reachStep := .shift [] _ rfl rfl rfl)) kept
 
 end Items
 

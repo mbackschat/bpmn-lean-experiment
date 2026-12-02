@@ -319,7 +319,7 @@ stands in it, so nothing activates in it again, and its start facts are the jour
 (`Laws.State.starts`). The draft goes with the transitions, as every micro-step's `conclude` already empties it, so the
 committed state holds no start fact a counter must bound. The idle reports leave only the committed state's idle scope
 occurrences (`idleSeed`), which the next input's closure starts its idle index from (`Step.settleFrom`); the parking
-reports go, so the next closure's settle record starts from its own (`seededRuns`). -/
+and reach reports go, so the next closure's settle record starts from its own (`seededRuns`). -/
 def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except Failure (State × RunLog)) : Outcome := do
   let (state, log) ← outcome
   compact schedule start log
@@ -330,6 +330,6 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
           (idleCandidates state)
         busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
         reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
-        activations := pruneLeft state, leftInstances := ∅, slots := { state.slots with parkedBy := ∅ } }
+        activations := pruneLeft state, leftInstances := ∅, slots := { state.slots with parkedBy := ∅ }, reporting := [] }
 
 end Kernel.Step

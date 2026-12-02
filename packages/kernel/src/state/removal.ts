@@ -8,7 +8,7 @@ import {
   busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
   occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
-  parkedReach, heldReach, heldList, type ReachEntry, type UnitKey, compareInstanceName,
+  parkedReach, heldReach, heldList, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope,
 } from "../state.js";
 import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
@@ -38,6 +38,7 @@ export function closeOwnItems(state: State, id: OccurrenceId): State {
     ...itemIndexesCut(state, own),
     busyCount: busyUnmark(state.busyCount, closed),
     reachIn: reachUnmark(state.reachIn, own.flatMap(openItemReach)),
+    reporting: reachReported(state, () => own.flatMap(openItemReach).map(([at]) => at)),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };
 }
@@ -65,6 +66,7 @@ export function disarm(state: State, host: OccurrenceId): State {
     // The occurrences dropped are unbegun, so they kept nothing busy.
     busyCount: busyUnmark(state.busyCount, closed),
     reachIn: reachUnmark(state.reachIn, items.flatMap(openItemReach)),
+    reporting: reachReported(state, () => items.flatMap(openItemReach).map(([at]) => at), dropped),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };
 }
@@ -156,6 +158,8 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     },
     busyCount: busyUnmark(journalled.busyCount, gone),
     reachIn: reachUnmark(journalled.reachIn, clearedReach(state, scope, items, takenUnits)),
+    reporting: reachReported(journalled, () => clearedReach(state, scope, items, takenUnits).map(([at]) => at),
+      removed.map((occurrence) => occurrence.id)),
     calledIn: countUnmark(journalled.calledIn, called, compareInstanceName),
     leftInstances: leftRecord(journalled.leftInstances, called),
     idled: idleReport(journalled.idled, issuerUnit(journalled), gone),
@@ -181,6 +185,7 @@ export function leaveScope(state: State, le: PositionLe, scope: ScopeOccurrenceI
     owners: ownersDrop(cleared.owners, scope, entry?.occurrence ?? null),
     busyCount: busyUnmark(cleared.busyCount, unmarked),
     reachIn: reachUnmark(cleared.reachIn, scopeReach(entry)),
+    reporting: reachReported(cleared, () => scopeReach(entry).map(([at]) => at)),
     idled: idleReport(cleared.idled, issuerUnit(cleared), unmarked),
     calledIn: countUnmark(cleared.calledIn, left, compareInstanceName),
     leftInstances: leftRecord(cleared.leftInstances, left),
@@ -209,6 +214,8 @@ export function withoutRecord(state: State, id: OccurrenceId): State {
     ...state,
     occurrences: orderedErase(state.occurrences, id, compareOccurrenceId),
     itemOrdinals: orderedErase(state.itemOrdinals, id, compareOccurrenceId),
+    // Reported whether or not an arrival is parked, as Lean's does, so it commutes with leaving up to order.
+    reporting: { scope: occurrenceIdScope(id), rest: state.reporting },
     busyCount: record === null ? state.busyCount : busyUnmark(state.busyCount, occurrenceBusy(record)),
     idled: record === null ? state.idled : idleReport(state.idled, issuerUnit(state), occurrenceBusy(record)),
   };
@@ -248,6 +255,7 @@ export function withdrawInside(state: State, scope: ScopeOccurrenceId): State {
     ...itemIndexesCut(state, items),
     busyCount: busyUnmark(state.busyCount, closed),
     reachIn: reachUnmark(state.reachIn, items.flatMap(openItemReach)),
+    reporting: reachReported(state, () => items.flatMap(openItemReach).map(([at]) => at)),
     idled: idleReport(state.idled, issuerUnit(state), closed),
   };
 }

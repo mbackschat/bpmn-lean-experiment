@@ -264,6 +264,11 @@ theorem EndsKept.reissue {b : State} {x : Option (OccurrenceId × OccurrenceKey)
     (kept : EndsKept b x s) : EndsKept b x { s with issuing := unit, issueNext := 0 } :=
   kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
 
+/-- Emptying the reach reports keeps the end facts, which read none. -/
+theorem EndsKept.unreport {b : State} {x : Option (OccurrenceId × OccurrenceKey)} (s : State)
+    (kept : EndsKept b x s) : EndsKept b x { s with reporting := [] } :=
+  kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
+
 /-! ### The completion pipeline -/
 
 /-- The completion pipeline keeps an input's end facts, as a unit: its hooks before the removal and its continuation

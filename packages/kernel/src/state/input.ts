@@ -6,6 +6,8 @@
 import { type Bounds, type ElementId, type Value } from "../il/types.js";
 import { instanceText, issueNumber, type OccurrenceName } from "./key.js";
 import { type Binding, InputTag, type MessageChannel, type SignalAddress } from "./wait.js";
+/** Re-exported for `token.ts`, as Lean's `Kernel.State.Token` sees `Kernel.State.Wait` only through this module. */
+export { type Binding };
 
 /** The public identity of an occurrence: its process instance, the element and its activation number. */
 export interface OccurrenceRef {

@@ -657,6 +657,7 @@ structure SameButVariables (before after : State) : Prop where
   attached : after.attached = before.attached := by rfl
   elements : after.elements = before.elements := by rfl
   reachIn : after.reachIn = before.reachIn := by rfl
+  reporting : after.reporting = before.reporting := by rfl
   calledIn : after.calledIn = before.calledIn := by rfl
   offerRounds : after.offerRounds = before.offerRounds := by rfl
 

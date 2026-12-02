@@ -3,6 +3,7 @@ module
 public import Kernel.Feature.Flow.Reach
 public import Kernel.Laws.IL
 public import Kernel.Laws.State.Tokens
+public import Kernel.Laws.State.Reached
 import all Kernel.Feature.Flow.Reach
 
 /-! # Laws of flow: the reach search and the reach indexes' positions
@@ -436,5 +437,61 @@ theorem suspended_keeps_waiting {ctx : Ctx} {state : State} {gateway : ElementId
     (here : waiting.scope = scope) (leaves : flow ∈ suspendedFlows ctx waiting) (path : ReachPath ctx gateway flow target)
     (isEmpty : target ∈ empty) : reaches ctx gateway empty (positions ctx state gateway scope) = true :=
   reaches_iff.mpr ⟨flow, suspended_mem_positions counted resumes indexed mem here leaves, target, isEmpty, path⟩
+
+/-! ## What the Inclusive join's readiness reads (DC21) -/
+
+theorem successors_congr {ctx ctx' : Ctx} (program : ctx'.program = ctx.program) :
+    Feature.Flow.successors ctx' = Feature.Flow.successors ctx := by
+  funext element
+  simp only [Feature.Flow.successors, Feature.Flow.leaving, program]
+
+theorem reachNext_congr {ctx ctx' : Ctx} (program : ctx'.program = ctx.program) (gateway : ElementId) (flow : FlowId) :
+    Feature.Flow.reachNext ctx' gateway flow = Feature.Flow.reachNext ctx gateway flow := by
+  simp only [Feature.Flow.reachNext, successors_congr program, program]
+
+/-- The reach search reads its context's program only. -/
+theorem reachSearch_congr {ctx ctx' : Ctx} (program : ctx'.program = ctx.program) (gateway : ElementId)
+    (targets : List FlowId) (seen frontier : List FlowId) :
+    Feature.Flow.reachSearch ctx' gateway targets seen frontier =
+      Feature.Flow.reachSearch ctx gateway targets seen frontier := by
+  fun_induction Feature.Flow.reachSearch ctx' gateway targets seen frontier with
+  | case1 => rw [Feature.Flow.reachSearch.eq_def]
+  | case2 seen flow rest hit =>
+    rw [Feature.Flow.reachSearch.eq_def]
+    dsimp only
+    rw [ite_eq_left hit]
+  | case3 seen flow rest miss old ih =>
+    rw [ih]
+    conv => rhs; rw [Feature.Flow.reachSearch.eq_def]
+    dsimp only
+    rw [ite_eq_right miss, dite_eq_left old]
+  | case4 seen flow rest miss old declared ih =>
+    rw [ih, reachNext_congr program]
+    have declared' : (ctx.program.flows.map (·.id)).contains flow = true := by rw [← program]; exact declared
+    conv => rhs; rw [Feature.Flow.reachSearch.eq_def]
+    dsimp only
+    rw [ite_eq_right miss, dite_eq_right old, dite_eq_left declared']
+  | case5 seen flow rest miss old undeclared ih =>
+    rw [ih]
+    have undeclared' : ¬ (ctx.program.flows.map (·.id)).contains flow = true := by rw [← program]; exact undeclared
+    conv => rhs; rw [Feature.Flow.reachSearch.eq_def]
+    dsimp only
+    rw [ite_eq_right miss, dite_eq_right old, dite_eq_right undeclared']
+
+theorem reaches_congr_ctx {ctx ctx' : Ctx} (program : ctx'.program = ctx.program) (gateway : ElementId)
+    (targets start : List FlowId) :
+    Feature.Flow.reaches ctx' gateway targets start = Feature.Flow.reaches ctx gateway targets start :=
+  reachSearch_congr program gateway targets [] start
+
+/-- The positions a join reads are a function of the program and what `Laws.State.OfferAgree` reads. -/
+theorem positions_congr {ctx ctx' : Ctx} {s t : State} {gateway : ElementId} {scope scope' : ScopeOccurrenceId}
+    (program : ctx'.program = ctx.program) (agree : Laws.State.OfferAgree s t scope scope') :
+    Feature.Flow.positions ctx' t gateway scope' = Feature.Flow.positions ctx s gateway scope := by
+  unfold Feature.Flow.positions
+  rw [← agree.1, ← agree.2]
+  congr 1
+  funext key
+  cases key <;> simp only [Feature.Flow.reachFlows, reachNext_congr program, successors_congr program, program]
+
 
 end Kernel.Laws.Flow

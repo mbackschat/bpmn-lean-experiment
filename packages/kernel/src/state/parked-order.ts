@@ -117,15 +117,57 @@ export function parkedLastCommitted(index: ParkedIndex, scope: ScopeOccurrenceId
   return place !== undefined && inBucket(place, scope, element, flow) ? place : null;
 }
 
-/** Lean's `ParkedIndex.buckets`: the first place of each bucket, in key order, one successor lookup per bucket. */
-export function parkedBuckets(index: ParkedIndex): ParkedPlace[] {
+/**
+ * Lean's `ParkedIndex.bucketsAbove`: the first place of each bucket above `cursor`, a bucket bound, while `inside` holds,
+ * in key order, one successor lookup per bucket; bounded by the index's size.
+ */
+function parkedBucketsAbove(index: ParkedIndex, inside: (place: ParkedPlace) => boolean, start: ParkedPlace): ParkedPlace[] {
   const found: ParkedPlace[] = [];
-  let place = orderedMinKey(index);
-  for (let fuel = orderedSize(index); fuel > 0 && place !== undefined; fuel -= 1) {
+  let cursor = start;
+  for (let fuel = orderedSize(index); fuel > 0; fuel -= 1) {
+    const place = orderedKeyAbove(index, cursor, compareParkedPlace);
+    if (place === undefined || !inside(place)) break;
     found.push(place);
-    place = orderedKeyAbove(index, parkedBound(3, place.scope, place.element, place.flow), compareParkedPlace);
+    cursor = parkedBound(3, place.scope, place.element, place.flow);
   }
   return found;
+}
+
+/** Lean's `ParkedIndex.buckets`: the first place of each bucket, in key order, one successor lookup per bucket. */
+export function parkedBuckets(index: ParkedIndex): ParkedPlace[] {
+  const first = orderedMinKey(index);
+  return first === undefined ? []
+    : [first, ...parkedBucketsAbove(index, () => true, parkedBound(3, first.scope, first.element, first.flow))];
+}
+
+/** Lean's `ParkedIndex.scopeBuckets`: the first place of each bucket of the scope occurrence `scope`, one key range. */
+export function parkedScopeBuckets(index: ParkedIndex, scope: ScopeOccurrenceId): ParkedPlace[] {
+  return parkedBucketsAbove(index, (place) => place.scope === scope, parkedBound(0, scope, "", ""));
+}
+
+/** Lean's `SlotKey`: a join slot, a scope occurrence and the join its arrivals wait on. */
+export interface SlotKey { readonly scope: ScopeOccurrenceId; readonly element: ElementId }
+
+/** Lean's `slotOrder`: scope occurrence, then element. */
+export function compareSlotKey(left: SlotKey, right: SlotKey): number {
+  return compareScopeOccurrenceId(left.scope, right.scope) || compareStrings(left.element, right.element);
+}
+
+/** Lean's `keepRuns` over `ParkedPlace.slot`: the join slots of places in key order, each run of one slot kept once. */
+export function placeSlots(places: readonly ParkedPlace[]): SlotKey[] {
+  const slots: SlotKey[] = [];
+  for (const place of places) {
+    const last = slots.at(-1);
+    if (last === undefined || last.scope !== place.scope || last.element !== place.element) slots.push({ scope: place.scope, element: place.element });
+  }
+  return slots;
+}
+
+/** Lean's `keepRuns` over `ParkedPlace.scope`: the scope occurrences of places in key order, each run kept once. */
+export function placeScopes(places: readonly ParkedPlace[]): ScopeOccurrenceId[] {
+  const scopes: ScopeOccurrenceId[] = [];
+  for (const place of places) if (scopes.at(-1) !== place.scope) scopes.push(place.scope);
+  return scopes;
 }
 
 /** Lean's `ParkedIndex.clearScope`: the index without the places of the arrivals parked in `scope`, one key range. */

@@ -55,9 +55,11 @@ import {
   orderedHas,
   type OrderedMap,
   type Issue,
+  orderedErase,
+  orderedInsert,
+  reachReported,
 } from "../state.js";
 import { compareParkedPlace, placeOfArrival } from "./parked-order.js";
-import { orderedErase, orderedInsert } from "./occurrence.js";
 
 /**
  * Lean's `State.offerCounted`: the offer index once the unit `unit` journals a transition (`offerRounds`): one more offer
@@ -76,6 +78,7 @@ export function takeToken(state: State, unit: UnitKey): State {
   return taken === undefined ? { ...state, queuedTokens } : {
     ...state, queuedTokens, busyCount: busyUnmark(state.busyCount, [taken.scope]), idled: idleReport(state.idled, unit, [taken.scope]),
     tokensIn: tokensReplaced(state.tokensIn, taken.scope, unit), reachIn: reachUnmark(state.reachIn, tokenReach(taken)),
+    reporting: reachReported(state, () => tokenReach(taken).map(([at]) => at)),
   };
 }
 
@@ -117,6 +120,7 @@ export function park(state: State, waiting: Parked): State {
     busyCount: busyUnmark(busyMark(state.busyCount, [waiting.scope]), unmarked),
     idled: idleReport(state.idled, issuerUnit(state), unmarked),
     reachIn: reachUnmark(reachMark(state.reachIn, parkedReach(waiting)), parkedReach(replaced)),
+    reporting: reachReported(state, () => [...parkedReach(waiting), ...parkedReach(replaced)].map(([at]) => at)),
   };
 }
 
@@ -145,6 +149,7 @@ export function unpark(state: State, consumed: readonly Parked[]): State {
     ...state, slots: { ...state.slots, parked, parkedIndex, parkedBy: parkedReport(state.slots.parkedBy, issuerUnit(state), gone) },
     busyCount: busyUnmark(state.busyCount, unmarked),
     reachIn: reachUnmark(state.reachIn, gone.flatMap(parkedReach)),
+    reporting: reachReported(state, () => gone.flatMap(parkedReach).map(([at]) => at)),
     idled: idleReport(state.idled, issuerUnit(state), unmarked),
   };
 }
@@ -158,6 +163,8 @@ export function putHeld(state: State, occurrence: Occurrence): State {
     slots: { ...state.slots, held: insertHeld(state.slots.held, { occurrence: occurrence.id, scope: occurrence.scope }) },
     busyCount: busyUnmark(busyMark(state.busyCount, [occurrence.scope]), replaced),
     reachIn: reachUnmark(reachMark(state.reachIn, heldReach({ occurrence: occurrence.id, scope: occurrence.scope })), heldReach(held)),
+    reporting: reachReported(state, () =>
+      [...heldReach({ occurrence: occurrence.id, scope: occurrence.scope }), ...heldReach(held)].map(([at]) => at)),
     idled: idleReport(state.idled, issuerUnit(state), replaced),
   };
 }

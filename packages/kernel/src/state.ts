@@ -1,5 +1,3 @@
-// size-exception: the State record and its primitives pair with Kernel/State.lean field by field and function by
-// function, so an index field the DC29 field table adds lands here rather than in a split of that pairing.
 /**
  * Kernel runtime state, transcribed from `Kernel/State.lean`.
  *
@@ -43,6 +41,8 @@ import {
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
 export { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag };
+import { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag } from "./state/token.js";
+export { type BeginRequest, beginRequest, type Token, tokenArrivalFlow, tokenReach, TokenTag };
 import {
   type Cause, CauseTag, marks, type StartedFact, Terminal, type Transition,
 } from "./state/journal.js";
@@ -61,13 +61,13 @@ export {
 
 import {
   ActivationRole, childScope, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, type InstanceName, type Issue,
-  occurrenceId, type OccurrenceId, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, rootScope, sameInstanceName, scopeParent, type ScopeSlot,
+  occurrenceId, type OccurrenceId, occurrenceIdParts, occurrenceIdScope, type OccurrenceKey, type OccurrenceName, rootScope, sameInstanceName, scopeParent, type ScopeSlot,
   freshIssueOf, signalUnit, tokenUnit, type UnitKey,
 } from "./state/key.js";
 import {
   type Continuation, ContinuationTag, flowContinuation, type Occurrence, type OccurrenceMap, type ScopeMap, type ScopeOccurrence,
   scopeOccurrenceParent, insertOccurrence, insertScope, occurrenceList, occurrenceMapOf, scopeList, scopeMapOf, itemOrdinalsOf, slotOrdinalsOf,
-  type OrderedMap, orderedAny, orderedEntries, orderedErase, orderedGet, orderedInsert, orderedInsertIfNew, orderedPut, orderedSize,
+  type OrderedMap, orderedAny, orderedEntries, orderedErase, orderedGet, orderedHas, orderedInsert, orderedInsertIfNew, orderedPut, orderedSize,
   orderedFilter, orderedFind, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey, orderedGetD, orderedMapValues, orderedModify,
 } from "./state/occurrence.js";
 export {
@@ -94,7 +94,7 @@ export { orderedFilter, orderedFind, orderedGetD, orderedInsertIfNew, orderedMap
 export {
   breadthUnitKey, childScope, compareIssue, compareOccurrenceId, compareScopeOccurrenceId, compareScopeSlot, compareUnitKey,
   committedOrdinal, type FreshIssue, freshIssue, occurrenceAnchor, tokenUnit,
-  type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
+  type Issue, issueNumber, issuerText, occurrenceId, occurrenceIdParts, occurrenceIdScope, sameIssuerFields, sameUnitKey, scopeEncloses, scopeHead, scopeParent, scopeSegments,
   type UnitKey, unitRoot, UnitRootTag, calledBy, type InstanceName, instanceText, instanceTextWith, renameInstanceName, type OccurrenceName,
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, sameInstanceName,
 } from "./state/key.js";
@@ -138,62 +138,6 @@ export type Fired =
   | { readonly tag: FiredTag.Message; readonly delivery: DeliveryInput }
   | { readonly tag: FiredTag.Signal; readonly firing: SignalFiring }
   | { readonly tag: FiredTag.Condition; readonly write: WriteEvent | null };
-
-/**
- * What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence; for an
- * Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs, then
- * delivered variables; `step.ts#writeStart`) and `inner` the reservation of its start Event; `trigger` is what fired a
- * start Event.
- */
-export interface BeginRequest {
-  readonly element: ElementId;
-  readonly scope: ScopeOccurrenceId;
-  readonly continuation: Continuation;
-  readonly incoming: FlowId | null;
-  readonly reserved: OccurrenceId | null;
-  readonly writes: readonly Binding[];
-  readonly inner: OccurrenceId | null;
-  readonly trigger: StartTrigger;
-}
-
-export enum TokenTag { Flow = "flow", Begin = "begin" }
-
-/**
- * One entry of a closure's work stack (`State.queuedTokens`, `State.batchTokens`), which `step.ts` owns matching on: a token on a sequence flow
- * inside a scope occurrence, or a deferred begin, the request of a `begin` signal moved onto the stack, which `step.ts`
- * dispatches as that signal, with its journal cause, when the closure reaches it. Both carry the scope occurrence they
- * keep busy, Lean's `Token.busyScope`: a deferred begin's is the one its request begins in, `request.scope`.
- */
-export type Token =
-  | { readonly tag: TokenTag.Flow; readonly flow: FlowId; readonly scope: ScopeOccurrenceId }
-  | { readonly tag: TokenTag.Begin; readonly request: BeginRequest; readonly scope: ScopeOccurrenceId };
-
-/** The flow a token arrives on; a deferred begin arrives on none. */
-export function tokenArrivalFlow(token: Token): FlowId | null {
-  switch (token.tag) {
-    case TokenTag.Flow:
-      return token.flow;
-    case TokenTag.Begin:
-      return null;
-  }
-  return assertNever(token);
-}
-
-/** Lean's `Token.flowReach`: a flow token is a position of its flow in its scope occurrence; a deferred begin is none. */
-export function tokenReach(token: Token): ReachEntry[] { return token.tag === TokenTag.Flow ? [[token.scope, reachKey(ReachKeyTag.Flow, token.flow)]] : []; }
-
-/** A `BeginRequest` with Lean's field defaults. */
-export function beginRequest(fields: Pick<BeginRequest, "element" | "scope"> & Partial<BeginRequest>): BeginRequest {
-  return {
-    continuation: flowContinuation,
-    incoming: null,
-    reserved: null,
-    writes: [],
-    inner: null,
-    trigger: noStartTrigger,
-    ...fields,
-  };
-}
 
 /**
  * Guarded type: `step.ts` owns matching on it. The cross-feature protocol: a feature that needs another feature's
@@ -389,6 +333,11 @@ export interface State {
   readonly elements: ElementIndex;
   /** Lean's reach index `State.reachIn` (DC21), written by the State layer and the step, recounted by `renameState` and on decode. */
   readonly reachIn: ReachIndex;
+  /**
+   * Lean's `State.reporting`: the running micro-step's reach reports (`reachReported`), each one cons, written only by
+   * the State layer; the closure reads them once after each micro-step and empties them, as the commit does.
+   */
+  readonly reporting: ReportList;
   /** Lean's called-instance index `State.calledIn` (DC21, DC24): how many standing scope occurrences call each name. */
   readonly calledIn: CalledIndex;
   /** Lean's `State.leftInstances`: the called instances the closure's scope removals left, read by the commit's prune; emptied at commit. */
@@ -467,14 +416,34 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null, offerRounds: null,
     draft: emptyDraft,
     busyCount: null,
-    idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, calledIn: null, leftInstances: null,
+    idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, calledIn: null, leftInstances: null,
   };
+}
+
+/** Lean's `List ScopeOccurrenceId` of `State.reporting`, as cons cells, so a report is one allocation. */
+export type ReportList = Readonly<{ scope: ScopeOccurrenceId; rest: ReportList }> | null;
+
+/**
+ * Lean's `State.reachReported`: the reports once a writer changes the reach entries of `scopes` and the records `ids`,
+ * `scopes ++ ids.map scope ++ reporting` in Lean's order: every record's scope occurrence, parked or not; none while no
+ * arrival is parked. The scopes are read only when one is, as Lean's inline definition evaluates them only there.
+ */
+export function reachReported(
+  state: State, scopes: () => readonly ScopeOccurrenceId[], ids: readonly OccurrenceId[] = [],
+): ReportList {
+  let list = state.reporting;
+  if (state.slots.parked === null) return list;
+  for (let at = ids.length - 1; at >= 0; at -= 1) list = { scope: occurrenceIdScope(ids[at]!), rest: list };
+  const listed = scopes();
+  for (let at = listed.length - 1; at >= 0; at -= 1) list = { scope: listed[at]!, rest: list };
+  return list;
 }
 
 export function emit(state: State, flows: readonly FlowId[], scope: ScopeOccurrenceId): State {
   const tokens = flows.map((flow): Token => ({ tag: TokenTag.Flow, flow, scope }));
+  const entries = tokens.flatMap(tokenReach);
   return { ...state, batchTokens: [...state.batchTokens, ...tokens], busyCount: busyMark(state.busyCount, tokens.map((token) => token.scope)),
-    reachIn: reachMark(state.reachIn, tokens.flatMap(tokenReach)) };
+    reachIn: reachMark(state.reachIn, entries), reporting: reachReported(state, () => entries.map(([at]) => at)) };
 }
 
 /**
@@ -532,6 +501,7 @@ export function allTokens(state: State): readonly Token[] {
  * token queued over another under its key unmarks the one it replaces from `busyCount`, `tokensIn` and `reachIn`. */
 export function queueBatch(state: State, unit: UnitKey, grouped: (index: number) => UnitKey | null = () => null): State {
   let { queuedTokens, busyCount, idled, tokensIn, reachIn } = state; // each token goes in the one descent that finds the token it replaces
+  const unmarked: ReachEntry[] = [];
   state.batchTokens.forEach((token, index) => {
     const key = tokenUnit(unit, index);
     const [queued, replaced] = orderedPut(queuedTokens, key, token, compareUnitKey);
@@ -539,9 +509,10 @@ export function queueBatch(state: State, unit: UnitKey, grouped: (index: number)
     tokensIn = tokensAdd(tokensReplaced(tokensIn, replaced?.scope, key), token.scope, key);
     if (replaced === undefined) return;
     [busyCount, idled, reachIn] = [busyUnmark(busyCount, [replaced.scope]), idleReport(idled, issuerUnit(state), [replaced.scope]), reachUnmark(reachIn, tokenReach(replaced))];
+    unmarked.push(...tokenReach(replaced));
   });
   return {
-    ...state, queuedTokens, busyCount, idled, tokensIn, reachIn,
+    ...state, queuedTokens, busyCount, idled, tokensIn, reachIn, reporting: reachReported(state, () => unmarked.map(([at]) => at)),
     queuedSignals: state.batchSignals.reduce(
       (queued, next, index) => orderedInsert(queued, grouped(index) ?? signalUnit(unit, index), next, compareUnitKey), state.queuedSignals),
     outboxes: state.batchIntents.length === 0 ? state.outboxes : orderedInsert(state.outboxes, unit, state.batchIntents, compareUnitKey),
@@ -650,7 +621,7 @@ export function reserve(state: State, element: ElementId, scope: ScopeOccurrence
     begun: false,
   };
   const occurrences = orderedInsertIfNew(issued.occurrences, occurrence.id, occurrence, compareOccurrenceId);
-  return [{ ...issued, occurrences }, occurrence];
+  return [{ ...issued, occurrences, reporting: reachReported(issued, () => [], [occurrence.id]) }, occurrence];
 }
 
 /** Lean's `State.occurrence?`: the occurrence keyed `id`, by one lookup in the map (DC21). */
@@ -698,7 +669,9 @@ export function beginOccurrence(
     const itemOrdinals = orderedErase(state.itemOrdinals, reserved.id, compareOccurrenceId);
     const unmarked = occurrenceBusy(reserved);
     const indexes = { busyCount: busyUnmark(state.busyCount, unmarked), idled: idleReport(state.idled, issuerUnit(state), unmarked) };
-    const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, ...indexes }, request.scope, reserved.element);
+    // Reported whether or not an arrival is parked, as `withoutRecord` reports the record it drops.
+    const reporting: ReportList = { scope: occurrenceIdScope(reserved.id), rest: state.reporting };
+    const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, ...indexes, reporting }, request.scope, reserved.element);
     [current, occurrence] = [issued, { ...reserved, id }];
   } else {
     const [keyed, id, ordinal] = issueOccurrence(state, request.scope, request.element);
@@ -717,7 +690,8 @@ export function beginOccurrence(
     };
   }
   const begun: Occurrence = { ...occurrence, scope: request.scope, continuation: request.continuation, incoming: request.incoming, begun: true };
-  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), ...busyPut(current, begun) }, begun, sourceType), begun];
+  const reporting = reachReported(current, () => [], [begun.id]);
+  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), ...busyPut(current, begun), reporting }, begun, sourceType), begun];
 }
 
 /**
@@ -734,7 +708,8 @@ function busyPut(state: State, occurrence: Occurrence): Pick<State, "busyCount" 
 export function startReserved(state: State, occurrence: Occurrence, sourceType: string): readonly [State, Occurrence] {
   if (occurrence.begun) return [state, occurrence];
   const begun: Occurrence = { ...occurrence, begun: true };
-  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun), ...busyPut(state, begun) }, begun, sourceType), begun];
+  const reporting = reachReported(state, () => [], [begun.id]);
+  return [recordStart({ ...state, occurrences: insertOccurrence(state.occurrences, begun), ...busyPut(state, begun), reporting }, begun, sourceType), begun];
 }
 
 /**
@@ -752,7 +727,8 @@ export function putItem(state: State, item: OpenItem): State {
   const replaced = held === undefined ? [] : openItemBusy(held);
   const idled = idleReport(state.idled, issuerUnit(state), replaced);
   const indexes = itemIndexesMoved(state, item.id, held, item);
-  return { ...state, openItems: insertItem(state.openItems, item), ...indexes, busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled };
+  const reporting = reachReported(state, () => [...openItemReach(item), ...openItemReach(held)].map(([at]) => at));
+  return { ...state, openItems: insertItem(state.openItems, item), ...indexes, busyCount: busyUnmark(busyMark(state.busyCount, openItemBusy(item)), replaced), idled, reporting };
 }
 
 /** An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. */
@@ -788,7 +764,8 @@ export function closeItem(state: State, id: ItemKey): State {
   const closed = open === undefined ? [] : openItemBusy(open);
   const idled = idleReport(state.idled, issuerUnit(state), closed);
   const indexes = itemIndexesMoved(state, id, open, undefined);
-  return { ...state, openItems: orderedErase(state.openItems, id, compareItemKey), ...indexes, busyCount: busyUnmark(state.busyCount, closed), idled };
+  const reporting = reachReported(state, () => openItemReach(open).map(([at]) => at));
+  return { ...state, openItems: orderedErase(state.openItems, id, compareItemKey), ...indexes, busyCount: busyUnmark(state.busyCount, closed), idled, reporting };
 }
 
 /**
@@ -815,6 +792,7 @@ export function enterScope(
       variables: orderedInsert(state.variables, id, variablesOfBindings(locals), compareScopeOccurrenceId),
       busyCount: busyUnmark(busyMark(state.busyCount, [parent]), unmarked),
       reachIn: reachUnmark(reachMark(state.reachIn, scopeReach(entry)), scopeReach(replaced)),
+      reporting: reachReported(state, () => [...scopeReach(entry), ...scopeReach(replaced)].map(([at]) => at)),
       calledIn: countUnmark(state.calledIn, calledNames([replaced]), compareInstanceName), leftInstances: leftRecord(state.leftInstances, calledNames([replaced])),
       idled: idleReport(state.idled, issuerUnit(state), [id, ...unmarked]),
     },

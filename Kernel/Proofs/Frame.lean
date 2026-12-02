@@ -89,7 +89,8 @@ theorem closurePhases_alongside {rel : Program → State → Prop} (phases : Law
       ⟨phases.queueBatch _ _ unit grouped groups holds.1, (side _).queueBatch s unit grouped groups holds.1 holds.2⟩
     enterUnit := fun _ _ unit holds unrun unseeded untabled =>
       ⟨phases.enterUnit _ _ unit holds.1 unrun unseeded untabled, reissue _ _ unit holds.2⟩
-    leaveUnit := fun _ _ holds ran seed => ⟨phases.leaveUnit _ _ holds.1 ran seed, reissue _ _ _ holds.2⟩ }
+    leaveUnit := fun _ _ holds ran seed => ⟨phases.leaveUnit _ _ holds.1 ran seed, reissue _ _ _ holds.2⟩
+    unreport := fun _ s holds => ⟨phases.unreport _ _ holds.1, (side _).unreport s holds.2⟩ }
 
 /-- `Step`'s phases keep a property beside `WellFormed` that the state operations they apply keep
 (`closurePhases_alongside`), ordering the journal by `StepAlongside.runOrder`. -/
@@ -165,6 +166,7 @@ theorem countersFrom_occurs : OccursAlongside program (Laws.State.CountersFrom s
 
 theorem countersFrom_closure : ClosureAlongside program (Laws.State.CountersFrom start) :=
   { countersFrom_frame start program with
+    unreport := fun _ held => held.same rfl rfl rfl
     dequeue := fun _ _ _ _ held => held.same rfl rfl rfl
     unqueue := fun _ _ _ held => held.same rfl rfl rfl
     untoken := fun s unit _ _ held => by rw [Laws.State.takeToken_eq]; exact held.same rfl rfl rfl
@@ -544,13 +546,14 @@ theorem idleReported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFor
     rw [Laws.State.recordEnd_eq]
     exact holds.2.kept rfl rfl (.same rfl rfl)⟩
 
-/-! ### The parked arrivals a body starts from (DC21)
+/-! ### What a parked join slot's offer reads (DC21)
 
 A body and the hooks its conclusion runs park or take off no arrival they do not report under the issuer
-(`Laws.State.ParkedReported`): parking, taking off and clearing report the arrivals they change, and every other
-writer keeps the parked map and its reports. -/
+(`Laws.State.ParkedReported`), and change the reach entries or the parked occurrences' records of no scope occurrence
+they do not report (`Laws.State.ReachReported`): parking, taking off and clearing report the arrivals they change,
+every writer of the reach index or the records reports what it moves, and every other writer keeps both. -/
 
-open Kernel.Laws.State (ParkedReported ParkedStep)
+open Kernel.Laws.State (ParkedReported ParkedStep ReachStep Reported)
 
 /-- A writer that keeps the slots keeps the parked arrivals and their reports. -/
 theorem parkedStep_slots {s t : State} (slots : t.slots = s.slots) : ParkedStep s t :=
@@ -638,139 +641,195 @@ theorem startReserved_parked (state : State) (occurrence : Occurrence) (sourceTy
   · rw [Laws.State.startReserved_begun state sourceType begun]
     exact ⟨rfl, .same rfl rfl⟩
 
+/-- A begin reports the records it erases and inserts. -/
+theorem beginOccurrence_reachStep (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
+    ReachStep state (state.beginOccurrence request role sourceType).1 := by
+  obtain ⟨base, issued, placed⟩ := Laws.State.beginOccurrence_placed state request role sourceType
+  obtain ⟨issueNext, draft, based, made⟩ := placed
+  have begun : ReachStep base (state.beginOccurrence request role sourceType).1 := by
+    rw [made]; exact .records rfl (fun _ outside => Laws.State.insert_getElem?_other _ _ outside) rfl
+  rcases based with rfl | ⟨id, erased⟩
+  · exact begun
+  · have first : ReachStep state base := by
+      rw [erased]; exact .record rfl (fun _ apart => Laws.State.foldl_erase_getElem? _ [id] (by simpa using apart)) rfl
+    exact first.trans begun (by rw [erased])
+
+/-- A start of a reservation reports the record it rewrites. -/
+theorem startReserved_reachStep (state : State) (occurrence : Occurrence) (sourceType : String) :
+    ReachStep state (state.startReserved occurrence sourceType).1 := by
+  cases begun : occurrence.begun
+  · obtain ⟨draft, made⟩ := Laws.State.startReserved_placed state occurrence sourceType begun
+    rw [made]
+    exact .records rfl (fun _ outside => Laws.State.insert_getElem?_other _ _ outside) rfl
+  · rw [Laws.State.startReserved_begun state sourceType begun]
+    exact .same rfl rfl rfl
+
+/-- A reservation reports the record it inserts. -/
+theorem reserve_reachStep (s : State) (element : ElementId) (scope : ScopeOccurrenceId) :
+    ReachStep s (s.reserve element scope).1 :=
+  have kept := Laws.State.reserve_reserves s element scope
+  .records kept.reachIndex (fun _ outside => by rw [kept.occurrenceMap]; exact Laws.State.insertIfNew_getElem?_other _ _ outside)
+    kept.reporting
+
+/-- Clearing reports the reach entries it unmarks and the records it removes. -/
+theorem clear_reachStep (le : Issue → Issue → Bool) (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+    ReachStep s (s.clearInside le scope keep) := by
+  obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s scope keep
+  rw [made]
+  exact .move [] _ rfl (fun _ outside => Laws.State.filter_cleared_getElem? _ _ outside) rfl
+    fun _ member => List.mem_map_of_mem member
+
 /-- `State.queueBatch` parks and reports nothing. -/
 theorem parkedReported_queueBatch {b s : State} {unit : UnitKey} {grouped : Nat → Option UnitKey}
     (held : ParkedReported b s) : ParkedReported b (s.queueBatch unit grouped) := by
   rw [Laws.State.queueBatch_grouped_eq]
   exact held.kept rfl (.same rfl rfl)
 
-variable {b} in
-theorem parkedReported_clear {s : State} (le : Issue → Issue → Bool) (held : ParkedReported b s) (scope : ScopeOccurrenceId)
-    (keep : List OccurrenceId) : ParkedReported b (s.clearInside le scope keep) :=
-  held.kept (Laws.State.clearInside_issuing s scope keep) (clear_parkedStep le s scope keep)
+/-- `State.queueBatch` parks nothing and reports the reach entries it unmarks. -/
+theorem reported_queueBatch {b s : State} {unit : UnitKey} {grouped : Nat → Option UnitKey}
+    (held : Reported b s) : Reported b (s.queueBatch unit grouped) := by
+  rw [Laws.State.queueBatch_grouped_eq]
+  exact held.kept rfl (.same rfl rfl) (.shift [] _ rfl rfl rfl)
 
 variable {b} in
-theorem parkedReported_leave {s : State} (le : Issue → Issue → Bool) (held : ParkedReported b s) (scope : ScopeOccurrenceId) :
-    ParkedReported b (s.leaveScope le scope) :=
-  (parkedReported_clear le held scope []).kept
+theorem reported_clear {s : State} (le : Issue → Issue → Bool) (held : Reported b s) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) : Reported b (s.clearInside le scope keep) :=
+  held.kept (Laws.State.clearInside_issuing s scope keep) (clear_parkedStep le s scope keep) (clear_reachStep le s scope keep)
+
+variable {b} in
+theorem reported_leave {s : State} (le : Issue → Issue → Bool) (held : Reported b s) (scope : ScopeOccurrenceId) :
+    Reported b (s.leaveScope le scope) :=
+  (reported_clear le held scope []).kept
     (by rw [Laws.State.leaveScope_issuing, Laws.State.clearInside_issuing])
     (.same (by rw [Laws.State.leaveScope_slots_eq]) (by rw [Laws.State.leaveScope_slots_eq]))
+    (by rw [(Laws.State.leaveScope_eq (le := le) s scope).1]; exact .shift [] _ rfl rfl rfl)
 
 variable {b} in
-theorem parkedReported_withoutRecord {t : State} (id : OccurrenceId) (held : ParkedReported b t) :
-    ParkedReported b (State.withoutRecord t id) := by
+theorem reported_withoutRecord {t : State} (id : OccurrenceId) (held : Reported b t) :
+    Reported b (State.withoutRecord t id) := by
   rw [Laws.State.withoutRecord_eq]
-  exact held.kept rfl (.same rfl rfl)
+  exact held.kept rfl (.same rfl rfl) (.record rfl (fun _ apart => Laws.State.foldl_erase_getElem? _ [id] (by simpa using apart)) rfl)
 
-theorem parkedReported_frame : FrameAlongside program (ParkedReported b) where
-  frame _ _ moved held := held.kept moved.issuing moved.parkedStep
-  emit _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held.kept rfl (.same rfl rfl)
-  complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+theorem reported_frame : FrameAlongside program (Reported b) where
+  frame _ _ moved held := held.kept moved.issuing moved.parkedStep moved.reachStep
+  emit _ _ _ _ _ _ held := by
+    rw [Laws.State.emit_eq]
+    exact held.kept rfl (.same rfl rfl) (.move _ [] rfl (fun _ _ => rfl) rfl fun _ member =>
+      List.mem_map_of_mem (by simpa using member))
+  complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   park s waiting _ _ held := held.kept (by rw [Laws.State.park_eq]) (park_parkedStep s waiting)
-  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
-  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
-  raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
-  signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
-  takeCompletion _ held := by rw [Laws.State.takeCompletion_eq]; exact held.kept rfl (.same rfl rfl)
+    (by rw [Laws.State.park_eq]; exact .shift _ _ rfl rfl rfl)
+  arm _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+  armGateway _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+  raise _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+  signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+  takeCompletion _ held := by
+    rw [Laws.State.takeCompletion_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   enterScope s element parent locals owner _ _ _ held := by
     rw [Laws.State.enterScope_eq]
-    exact held.kept rfl (.same rfl rfl)
+    exact held.kept rfl (.same rfl rfl) (.shift _ _ rfl rfl rfl)
   reserve s element scope _ _ _ _ held :=
     have kept := Laws.State.reserve_reserves s element scope
-    held.kept kept.issuing (parkedStep_slots kept.slots)
-  leaveScope le _ scope _ _ _ held := parkedReported_leave le held scope
-  clearInside le _ scope keep _ _ _ held := parkedReported_clear le held scope keep
+    held.kept kept.issuing (parkedStep_slots kept.slots) (reserve_reachStep s element scope)
+  leaveScope le _ scope _ _ _ held := reported_leave le held scope
+  clearInside le _ scope keep _ _ _ held := reported_clear le held scope keep
   disarm s host _ held := by
     rw [Laws.State.disarm_def]
-    exact held.kept rfl (.same rfl rfl)
+    exact held.kept rfl (.same rfl rfl) (.move [] _ rfl (fun _ outside => Laws.State.foldl_erase_getElem? _ _ outside) rfl
+      fun _ member => List.mem_map_of_mem member)
   setVariable s target name value _ held :=
     have same := Laws.State.setVariable_same s target name value
-    held.kept same.issuing (parkedStep_slots same.slots)
+    held.kept same.issuing (parkedStep_slots same.slots) (.same same.reachIn same.occurrenceMap same.reporting)
   removeVariable s target name _ held :=
     have same := Laws.State.removeVariable_same s target name
-    held.kept same.issuing (parkedStep_slots same.slots)
+    held.kept same.issuing (parkedStep_slots same.slots) (.same same.reachIn same.occurrenceMap same.reporting)
 
-theorem parkedReported_stores : StoresAlongside program (ParkedReported b) :=
-  { parkedReported_frame b program with storeRuns := fun _ _ _ _ _ _ held => held.kept rfl (.same rfl rfl) }
+theorem reported_stores : StoresAlongside program (Reported b) :=
+  { reported_frame b program with
+    storeRuns := fun _ _ _ _ _ _ held => held.kept rfl (.same rfl rfl) (.same rfl rfl rfl) }
 
-theorem parkedReported_alongside : Alongside program (ParkedReported b) :=
-  { parkedReported_frame b program with
-    instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+theorem reported_alongside : Alongside program (Reported b) :=
+  { reported_frame b program with
+    instanceBegin := fun _ _ _ _ held => by
+      rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
     defer := fun _ _ _ _ held => by
       rw [Laws.State.deferBegins_eq]
-      exact held.kept rfl (.same rfl rfl)
-    leaveInstance := fun le _ _ scope _ _ _ _ held => parkedReported_leave le held scope
-    runs := fun _ _ _ _ held => held.kept rfl (.same rfl rfl) }
+      exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+    leaveInstance := fun le _ _ scope _ _ _ _ held => reported_leave le held scope
+    runs := fun _ _ _ _ held => held.kept rfl (.same rfl rfl) (.same rfl rfl rfl) }
 
-theorem parkedReported_occurs : OccursAlongside program (ParkedReported b) where
+theorem reported_occurs : OccursAlongside program (Reported b) where
   reserve s element scope _ _ _ _ held :=
     have kept := Laws.State.reserve_reserves s element scope
-    held.kept kept.issuing (parkedStep_slots kept.slots)
-  occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
-  compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
-  throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
-  raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl)
+    held.kept kept.issuing (parkedStep_slots kept.slots) (reserve_reachStep s element scope)
+  occur _ _ _ _ _ _ _ _ _ held := by
+    rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+  compensate _ _ _ _ _ _ _ _ _ _ _ held := by
+    rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+  throwCompensate _ _ _ _ _ _ _ _ _ _ held := by
+    rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+  raise _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   enterCalled _ _ _ _ _ _ _ _ _ _ held := by
     rw [Laws.State.enterCalled_eq _ _ _ _ _]
-    exact held.kept rfl (.same rfl rfl)
+    exact held.kept rfl (.same rfl rfl) (.shift _ _ rfl rfl rfl)
 
-theorem parkedReported_body : BodyAlongside program (ParkedReported b) :=
-  { parkedReported_frame b program with
-    dequeue := fun _ _ _ _ held => held.kept rfl (.same rfl rfl)
-    unqueue := fun _ _ _ held => held.kept rfl (.same rfl rfl)
+theorem reported_body : BodyAlongside program (Reported b) :=
+  { reported_frame b program with
+    dequeue := fun _ _ _ _ held => held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
+    unqueue := fun _ _ _ held => held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
     untoken := fun s unit issuer _ held => by
       rw [Laws.State.takeToken_eq]
-      exact held.kept rfl (.same rfl rfl)
+      exact held.kept rfl (.same rfl rfl) (.shift [] _ rfl rfl rfl)
     begin := fun s request role sourceType _ _ _ _ _ held =>
       have kept := beginOccurrence_parked s request role sourceType
-      held.kept kept.1 kept.2
-    cancel := fun le s id formed held => (parkedReported_frame b program).cancelOccurrence le
-      (fun t id _ _ kept => parkedReported_withoutRecord id kept)
-      (fun _ _ _ kept => kept.kept rfl (.same rfl rfl)) formed held }
+      held.kept kept.1 kept.2 (beginOccurrence_reachStep s request role sourceType)
+    cancel := fun le s id formed held => (reported_frame b program).cancelOccurrence le
+      (fun t id _ _ kept => reported_withoutRecord id kept)
+      (fun _ _ _ kept => kept.kept rfl (.same rfl rfl) (.same rfl rfl rfl)) formed held }
 
-/-- The completion pipeline keeps `WellFormed` and the parked arrivals of `b` beside it. -/
-theorem parkedReported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
-    Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ ParkedReported b s where
+/-- The completion pipeline keeps `WellFormed` and the reports of `b` beside it. -/
+theorem reported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
+    Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ Reported b s where
   startReserved _ s occurrence sourceType holds member unnamed := by
     refine ⟨pipeline.startReserved _ _ occurrence sourceType holds.1 member unnamed, ?_⟩
     have kept := startReserved_parked s occurrence sourceType
-    have started := holds.2.kept kept.1 kept.2
+    have started := holds.2.kept kept.1 kept.2 (startReserved_reachStep s occurrence sourceType)
     rw [Laws.State.closeOwnItems_def]
-    exact started.kept rfl (.same rfl rfl)
+    exact started.kept rfl (.same rfl rfl) (.shift [] _ rfl rfl rfl)
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
-    ⟨⟨removed.1, (parkedReported_frame b _).removeOccurrence le
-      (fun t id _ _ kept => parkedReported_withoutRecord id kept) holds.1 holds.2⟩, removed.2⟩
+    ⟨⟨removed.1, (reported_frame b _).removeOccurrence le
+      (fun t id _ _ kept => reported_withoutRecord id kept) holds.1 holds.2⟩, removed.2⟩
   recordEnd _ _ key terminal holds := ⟨pipeline.recordEnd _ _ key terminal holds.1, by
     rw [Laws.State.recordEnd_eq]
-    exact holds.2.kept rfl (.same rfl rfl)⟩
+    exact holds.2.kept rfl (.same rfl rfl) (.same rfl rfl rfl)⟩
 
 /-- What `Laws.Step.Framed` keeps beside the base invariant from the state a body started from: its issuer
 (`IssuerOf`), the keys it may queue tokens under (`QueuedFrom`), the idle scope occurrences it reports
-(`IdleReported`) and the arrivals whose parking it changes (`ParkedReported`). -/
-abbrev FramedBy (s : State) : Prop := IssuerOf b s ∧ QueuedFrom b s ∧ IdleReported b s ∧ ParkedReported b s
+(`IdleReported`) and what a parked join slot's offer reads that it changes (`Reported`). -/
+abbrev FramedBy (s : State) : Prop := IssuerOf b s ∧ QueuedFrom b s ∧ IdleReported b s ∧ Reported b s
 
 theorem framedBy_alongside : Alongside program (FramedBy b) :=
   alongside_both (issuerOf_alongside b program) (alongside_both (queuedFrom_alongside b program)
-    (alongside_both (idleReported_alongside b program) (parkedReported_alongside b program)))
+    (alongside_both (idleReported_alongside b program) (reported_alongside b program)))
 
 theorem framedBy_stores : StoresAlongside program (FramedBy b) :=
   storesAlongside_both (issuerOf_stores b program) (storesAlongside_both (queuedFrom_stores b program)
-    (storesAlongside_both (idleReported_stores b program) (parkedReported_stores b program)))
+    (storesAlongside_both (idleReported_stores b program) (reported_stores b program)))
 
 theorem framedBy_occurs : OccursAlongside program (FramedBy b) :=
   occursAlongside_both (issuerOf_occurs b program) (occursAlongside_both (queuedFrom_occurs b program)
-    (occursAlongside_both (idleReported_occurs b program) (parkedReported_occurs b program)))
+    (occursAlongside_both (idleReported_occurs b program) (reported_occurs b program)))
 
 theorem framedBy_body : BodyAlongside program (FramedBy b) :=
   bodyAlongside_both (issuerOf_body b program) (bodyAlongside_both (queuedFrom_body b program)
-    (bodyAlongside_both (idleReported_body b program) (parkedReported_body b program)))
+    (bodyAlongside_both (idleReported_body b program) (reported_body b program)))
 
 theorem framedBy_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed) :
     Laws.Step.PipelinePhases fun program s => WellFormed program s ∧ FramedBy b s :=
   pipelinePhases_both (issuerOf_pipelinePhases b pipeline)
     (pipelinePhases_both (queuedFrom_pipelinePhases b pipeline)
-      (pipelinePhases_both (idleReported_pipelinePhases b pipeline) (parkedReported_pipelinePhases b pipeline)))
+      (pipelinePhases_both (idleReported_pipelinePhases b pipeline) (reported_pipelinePhases b pipeline)))
 
 end Framed
 

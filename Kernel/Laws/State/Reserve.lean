@@ -69,6 +69,8 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   attachedIndex : after.attached = before.attached := by rfl
   elementsIndex : after.elements = before.elements := by rfl
   reachIndex : after.reachIn = before.reachIn := by rfl
+  /-- The reservation's record is reported, as every record writer's (`State.reachReported`). -/
+  reporting : after.reporting = before.reachReported [] [reserved.id]
   calledIndex : after.calledIn = before.calledIn := by rfl
   /-- A fresh order position of the reservation is its identity's issue, which the issue table records (DC25). -/
   positioned : ∀ unit index, reserved.position = .fresh unit index →

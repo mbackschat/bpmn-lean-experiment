@@ -41,6 +41,15 @@ export function calledNames(entries: readonly (ScopeOccurrence | null | undefine
   return entries.flatMap((entry) => entry?.calledInstance ?? []);
 }
 
+/** Lean's `idleInsert`: `reports` with `scopes` added under `issuer`, unchanged when `scopes` is empty. */
+export function idleInsert(
+  reports: OrderedMap<UnitKey, OrderedMap<ScopeOccurrenceId, true>>, issuer: UnitKey, scopes: readonly ScopeOccurrenceId[],
+): OrderedMap<UnitKey, OrderedMap<ScopeOccurrenceId, true>> {
+  if (scopes.length === 0) return reports;
+  const set = scopes.reduce((into, scope) => orderedInsert(into, scope, true, compareScopeOccurrenceId), orderedGet(reports, issuer, compareUnitKey) ?? null);
+  return orderedInsert(reports, issuer, set, compareUnitKey);
+}
+
 /**
  * Lean's `idleReport` (`State.idled`): `reports` with `scopes` other than the root reported under `issuer`, keyed by the
  * issuer so two units' reports land alike in either order. The root is never indexed, and a closure that moves tokens

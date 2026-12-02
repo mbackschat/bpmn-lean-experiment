@@ -12,9 +12,11 @@
  * an old-space cap: one process over the whole corpus let V8's old space grow to about 1 GB before it compacted, which
  * with the test runner's processes passed the lane's 2,048 MiB memory brake (2026-11-30).
  *
- * Every index row has a hand-built mutant (`checked-cache-mutant.ts`) that drops one writer's upkeep of it, and a
- * witness that reaches the writer: the same build must run the witness clean and flag the mutant on that index, at the
- * micro-step that made the change. The corpus never removes a compensation run that holds a running context, so
+ * Every index row, the reach reports' check (`reportViolations`) and the offer queue's check (`quiescent`) has a
+ * hand-built mutant (`checked-cache-mutant.ts`) that drops one writer's upkeep of it, and a witness that reaches the
+ * writer: the same build must run the witness clean and flag the mutant on that index, at the micro-step that made the
+ * change, or for the offer queue at the quiescent point that read it. No corpus case offers again a join slot refused
+ * earlier in its closure, so the offer queue's witness is the hand-built model of `checked-cache-run.ts`. The corpus never removes a compensation run that holds a running context, so
  * `holders`' witness, and `resumes`' and `triggers`', is a hand-built state checked in full, its run holding a context and a resume. The dropped erases of `tokensIn` and `holders` change no
  * answer of the corpus (spike S13g, 2026-11-30), which only this check sees. `fieldTableGaps` fails a state field or Lean
  * index row that has no row or check here.
@@ -89,13 +91,13 @@ async function shardAnswers(imports: readonly string[], name: string, index: num
 test("the checked build finds no violation in the corpus and answers every case byte-identically to the normal build", {
   timeout: pipelineTestTimeoutMs(),
 }, async () => {
-  const taken = { scenarios: 0, steps: 0, starts: 0, commits: 0, violations: 0 };
+  const taken = { scenarios: 0, steps: 0, starts: 0, commits: 0, offers: 0, violations: 0 };
   const flagged: CheckedRun["flagged"][number][] = [], differing: string[] = [];
   let total = -1;
   for (let index = 0; index < corpusShards; index += 1) {
     const normal = await shardAnswers([], `normal-${String(index)}.json`, index);
     const checked = await shardAnswers(checkedBuild, `checked-${String(index)}.json`, index);
-    assert.deepEqual([normal.steps, normal.starts, normal.commits], [0, 0, 0], "the normal build observed a run");
+    assert.deepEqual([normal.steps, normal.starts, normal.commits, normal.offers], [0, 0, 0, 0], "the normal build observed a run");
     assert.deepEqual(checked.scenarios, normal.scenarios, "the builds ran different case lists");
     assert.ok(total === -1 || total === checked.total, "the shards ran different case files");
     total = checked.total;
@@ -105,10 +107,11 @@ test("the checked build finds no violation in the corpus and answers every case 
     taken.steps += checked.steps;
     taken.starts += checked.starts;
     taken.commits += checked.commits;
+    taken.offers += checked.offers;
     taken.violations += checked.violations;
   }
   assert.equal(taken.scenarios, total, "the shards did not take every case once");
-  assert.ok(taken.steps >= taken.scenarios && taken.starts > 0 && taken.commits > 0, "the checked build did not take");
+  assert.ok(taken.steps >= taken.scenarios && taken.starts > 0 && taken.commits > 0 && taken.offers > 0, "the checked build did not take");
   assert.deepEqual(flagged, [], `${String(taken.violations)} violations in the corpus`);
   assert.deepEqual(differing, [], "the check changed an answer");
 });
@@ -148,7 +151,10 @@ test("the field table names an ordered map without a key order, a map its entrie
     /no key order for the ordered map at shadow/u);
 });
 
-/** The input that reaches each index's writer: a corpus scenario, or the hand-built run of `checked-cache-run.ts`. */
+/**
+ * The input that reaches each index's writer: a corpus scenario, the hand-built compensation run of
+ * `checked-cache-run.ts` (`null`), or its program `offer-witness`.
+ */
 const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.State.tokensIn": "scenarios/open-rows/signal-throw-literal/throw-interrupts-own-region.scenario.json",
   "Kernel.State.busyCount": "scenarios/activity-boundary-message/message-wins.scenario.json",
@@ -165,9 +171,13 @@ const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.Compensations.holders": null,
   "Kernel.Compensations.resumes": null,
   "Kernel.Compensations.triggers": null,
+  "Kernel.State.reporting": "scenarios/root-parallel-forks/onboarding-documents-first.scenario.json",
+  "Kernel.Step.reofferIndexed": "offer-witness",
+  "Kernel.Step.OfferQueue.markReported": "resume-witness",
 };
 
-for (const row of indexRows) {
+for (const row of [...indexRows, { lean: "Kernel.State.reporting" }, { lean: "Kernel.Step.reofferIndexed" },
+  { lean: "Kernel.Step.OfferQueue.markReported" }]) {
   test(`the checked build flags a mutant that drops a writer's upkeep of ${row.lean} and runs its witness clean otherwise`, {
     timeout: pipelineTestTimeoutMs(),
   }, async () => {
@@ -179,6 +189,22 @@ for (const row of indexRows) {
       assert.deepEqual(read(await program("./checked-cache-run.ts", ["compensation-witness"])), { afterPut: 0, afterRemove: [] });
       const mutated = read(await program("./checked-cache-run.ts", ["compensation-witness"], { imports: ["./checked-cache-mutant.ts"], env: mutant }));
       assert.deepEqual(mutated.afterRemove.map((violation) => violation.row), [row.lean]);
+      return;
+    }
+    if (witness === "resume-witness") {
+      const read = (stdout: string): { marked: number } => JSON.parse(stdout) as never;
+      assert.equal(read(await program("./checked-cache-run.ts", [witness])).marked, 1, "the resume witness's join slot is not marked");
+      const mutated = read(await program("./checked-cache-run.ts", [witness], { imports: ["./checked-cache-mutant.ts"], env: mutant }));
+      assert.equal(mutated.marked, 0, "the resume mutant still marks the join slot");
+      return;
+    }
+    if (witness === "offer-witness") {
+      const read = (stdout: string): { offers: number; found: { row: string; at: string }[] } => JSON.parse(stdout) as never;
+      const clean = read(await program("./checked-cache-run.ts", [witness], { imports: checkedBuild }));
+      assert.ok(clean.offers > 0 && clean.found.length === 0, "the offer witness is not clean in the checked build");
+      const mutated = read(await program("./checked-cache-run.ts", [witness], { imports: [...checkedBuild, "./checked-cache-mutant.ts"], env: mutant }));
+      assert.ok(mutated.found.some(({ row: flagged, at }) => flagged === row.lean && at === "quiescent"),
+        `the checked build did not flag the offer queue's dropped marks at a quiescent point`);
       return;
     }
     const clean = await answers(checkedBuild, `${row.lean}-clean.json`, [witness]);

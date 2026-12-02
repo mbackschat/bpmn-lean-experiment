@@ -48,7 +48,7 @@ theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (
           reachIn := reachUnmark (reachMark state.reachIn
               ({ id := call.scope.child call.element (.fresh state.issuing state.issueNext), element := some call.element,
                  position := .fresh state.issuing (state.issueNext + 1), occurrence := some call.id } : ScopeOccurrence).elementReach)
-            ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach)
+            ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach), reporting := state.reachReported ((({ id := call.scope.child call.element (.fresh state.issuing state.issueNext), element := some call.element, position := .fresh state.issuing (state.issueNext + 1), occurrence := some call.id } : ScopeOccurrence).elementReach ++ (state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1))
           calledIn := countMark (countUnmark state.calledIn
             ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.calledInstance)))
             [(state.instanceOf call.scope).calledBy (program.publicId call.element) call.activation]

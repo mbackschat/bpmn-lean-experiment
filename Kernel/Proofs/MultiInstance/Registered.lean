@@ -811,6 +811,7 @@ theorem composed_ridesLog : RidesLog Registry.hooks (fun log => Composed (RunBel
     (beginsKept_pipelinePhases Proofs.Step.pipelinePhases T log unit) composed_pipelinePhases
   kept _ _ _ _ _ held := ⟨held.1, held.2.1⟩
   clock _ _ s atMs held := ⟨Proofs.Step.phases.clock _ s atMs held.1, framedNumbered_unmoved held.2⟩
+  unreport _ _ s held := ⟨Proofs.Step.phases.unreport _ s held.1, framedNumbered_unmoved held.2⟩
   enter _ _ _ _ held entered := ⟨entered.1, entered.2, framedNumbered_unmoved held.2⟩
   conclude _ _ _ _ _ _ _ _ _ holds framed unrun order formedAfter ran :=
     sided_conclude holds framed unrun order formedAfter ran

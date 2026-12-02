@@ -4,9 +4,8 @@ public import Kernel.State.Issue
 public import Kernel.State.Items
 public import Kernel.State.Journal
 public import Kernel.State.Failure
-public import Kernel.State.Occurrence
 public import Kernel.State.Busy
-public import Kernel.State.Reach
+public import Kernel.State.Token
 
 /-! # Kernel runtime state
 
@@ -53,42 +52,6 @@ inductive Fired where
   | message (delivery : DeliveryInput)
   | signal (firing : SignalFiring)
   | condition (write : Option WriteEvent)
-
-/-- What `Step.begin` starts: `reserved` names a subscription's reservation to begin instead of a fresh occurrence;
-for an Event Sub-Process, `writes` are the values the start writes outward from the new occurrence (mapped Data Outputs,
-then delivered variables; `Step.writeStart`) and `inner` the reservation of its start Event; `trigger` is what fired a
-start Event. -/
-structure BeginRequest where
-  element : ElementId
-  scope : ScopeOccurrenceId
-  continuation : Continuation := .flow
-  incoming : Option FlowId := none
-  reserved : Option OccurrenceId := none
-  writes : List (String × Value) := []
-  inner : Option OccurrenceId := none
-  trigger : StartTrigger := .none
-
-/-- One entry of a closure's queued work (`State.queuedTokens`, `State.batchTokens`), which `Kernel.Step` owns matching on: a
-token on a sequence flow inside a scope occurrence, or a deferred begin, the request of a `begin` signal queued as a
-token, which `Kernel.Step` dispatches as that signal, with its journal cause, when the closure reaches it. -/
-inductive Token where
-  | flow (flow : FlowId) (scope : ScopeOccurrenceId)
-  | begin (request : BeginRequest)
-
-/-- A flow token is a position of its flow in its scope occurrence; a deferred begin is none. -/
-@[expose] def Token.flowReach : Token → List (ScopeOccurrenceId × ReachKey)
-  | .flow sequenceFlow scope => [(scope, .flow sequenceFlow)]
-  | .begin _ => []
-
-/-- The scope occurrence an entry keeps busy: a flow token's own, a deferred begin's the one its request begins in. -/
-def Token.busyScope : Token → ScopeOccurrenceId
-  | .flow _ scope => scope
-  | .begin request => request.scope
-
-/-- The flow a token arrives on; a deferred begin arrives on none. -/
-@[expose] def Token.arrivalFlow? : Token → Option FlowId
-  | .flow sequenceFlow _ => some sequenceFlow
-  | .begin _ => none
 
 /-- Guarded type: `Kernel.Step` owns matching on it. The cross-feature protocol: a feature that needs another
 feature's mechanism enqueues a signal, and `Step` hands it to the owning hook before any token moves. -/
@@ -256,6 +219,12 @@ structure State where
   keys (`Feature.Flow.positions`) without a pass over the tokens, items, scope occurrences and slots. Written with the
   entries it counts, only by the State layer and `Kernel.Step`; `State.renameState` recounts it. -/
   reachIn : ReachIndex := ∅
+  /-- The running micro-step's reach reports (`State.reachReported`): the scope occurrences whose reach entries or parked
+  occurrences' records it changed while an arrival was parked, which a parked join's offer reads
+  (`Laws.State.ReachReported`), each report one cons. Written only by the State layer; the closure reads it once after
+  each micro-step (`Step.OfferQueue.markReported`) and empties it, so it is empty between micro-steps
+  (`Laws.Step.Unreported`) and at commit. -/
+  reporting : List ScopeOccurrenceId := []
   /-- The called-instance index (DC21, DC24): under each process instance name, how many standing scope occurrences call
   it (`Laws.State.CalledIndexed`), so whether a closure still names an instance (`Step.instanceLive`) is a lookup.
   Written with the scope occurrences, only by the State layer; `State.renameState` recounts it. -/
@@ -294,6 +263,16 @@ abbrev occurrences (state : State) : List Occurrence := occurrenceList state.occ
 
 @[expose] def root : ScopeOccurrenceId := .ofSegments []
 
+/-- The reach reports once a writer changes the reach entries of `scopes` and the occurrence records `ids`
+(`State.reporting`): the scopes, and the scope occurrence of each record. A record of an occurrence that is not parked is
+reported too, which only marks join slots the offer then finds refused, and saves a parked-map lookup per record. None
+while no arrival is parked, since only a parked join slot is offered again and parking reports its own scope occurrence
+(`FeatureSlots.parkedBy`), so a closure that parks nothing, which moves a token at nearly every writer, pays no report. -/
+@[inline, expose] def reachReported (state : State) (scopes : List ScopeOccurrenceId)
+    (ids : List OccurrenceId := []) : List ScopeOccurrenceId :=
+  if state.slots.parkedMap.isEmpty then state.reporting
+  else scopes ++ ids.map (·.scope) ++ state.reporting
+
 /-- A fresh process instance: one root scope occurrence with the given variables (`Variables.ofBindings`). -/
 def initial (instanceId : String) (variables : List (String × Value)) (businessKey : Option String := none) : State :=
   { instanceId
@@ -304,7 +283,8 @@ def initial (instanceId : String) (variables : List (String × Value)) (business
 def emit (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : State :=
   let tokens := flows.map (Token.flow · scope)
   { state with batchTokens := state.batchTokens ++ tokens, busyCount := busyMark state.busyCount (tokens.map (·.busyScope))
-               reachIn := reachMark state.reachIn (tokens.flatMap Token.flowReach) }
+               reachIn := reachMark state.reachIn (tokens.flatMap Token.flowReach)
+               reporting := state.reachReported ((tokens.flatMap Token.flowReach).map (·.1)) }
 
 /-- Defer the begins `requests` onto the work stack, the first on top: above every token queued before them, so under
 `declarationDepthFirst` each begins, and runs to its next wait, join or end, before the next. -/
@@ -359,6 +339,8 @@ def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKe
       busyCount := busyUnmark state.busyCount (replaced state)
       reachIn := reachUnmark state.reachIn (state.batchTokens.zipIdx.flatMap fun (_, index) =>
         (state.queuedTokens[unit.tokenUnit index]?).toList.flatMap Token.flowReach)
+      reporting := state.reachReported ((state.batchTokens.zipIdx.flatMap fun (_, index) =>
+        (state.queuedTokens[unit.tokenUnit index]?).toList.flatMap Token.flowReach).map (·.1))
       idled := idleReport state.idled state.issuing (replaced state)
       tokensIn := state.batchTokens.zipIdx.foldl (fun tokens (token, index) =>
           tokensAdd (tokensReplaced tokens ((state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope)) (unit.tokenUnit index))
@@ -459,7 +441,8 @@ def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : 
   let (state, id) := state.issueOccurrence scope element
   let (state, activation) := state.activate inst element .element
   let occurrence : Occurrence := { id, element, scope, activation, position := id.ordinal, begun := false }
-  ({ state with occurrenceMap := state.occurrenceMap.insertIfNew occurrence.id occurrence }, occurrence)
+  ({ state with occurrenceMap := state.occurrenceMap.insertIfNew occurrence.id occurrence
+                reporting := state.reachReported [] [occurrence.id] }, occurrence)
 
 /-- The occurrence keyed `id`: one lookup in the map (DC21), checked like `scopeOf?` (`Laws.State.occurrence?_some`,
 `Laws.State.occurrence?_find`). -/
@@ -505,6 +488,7 @@ def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationR
         -- activation and role; its old record and item counter go by key, as `State.withoutRecord` drops them (DC21).
         let (state, id) := { state with
             occurrenceMap := state.occurrenceMap.erase reserved.id
+            reporting := reserved.id.scope :: state.reporting
             itemOrdinals := state.itemOrdinals.erase reserved.id
             busyCount := busyUnmark state.busyCount ((state.occurrenceMap[reserved.id]?).toList.flatMap Occurrence.busy)
             idled := idleReport state.idled state.issuing
@@ -520,7 +504,8 @@ def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationR
   let begun : Occurrence := { occurrence with
     scope := request.scope, continuation := request.continuation, incoming := request.incoming, begun := true }
   let entered := { state with
-    occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun }
+    occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun
+    reporting := state.reachReported [] [begun.id] }
   (recordStart entered begun sourceType, begun)
 
 /-- Start a reservation's occurrence where it stands: the journal fact only. -/
@@ -529,7 +514,8 @@ def startReserved (state : State) (occurrence : Occurrence) (sourceType : String
   else
     let begun : Occurrence := { occurrence with begun := true }
     let entered := { state with
-      occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun }
+      occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun
+      reporting := state.reachReported [] [begun.id] }
     (recordStart entered begun sourceType, begun)
 
 /-- A fresh key for an item of `occurrence` in `role`: the running unit's next issue, which the commit renames to the
@@ -548,6 +534,8 @@ def putItem (state : State) (item : OpenItem) : State :=
         item.byElement
       busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy)
       reachIn := reachUnmark (reachMark state.reachIn item.elementReach) ((state.openItems[item.id]?).toList.flatMap OpenItem.elementReach)
+      reporting := state.reachReported
+        ((item.elementReach ++ (state.openItems[item.id]?).toList.flatMap OpenItem.elementReach).map (·.1))
       idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy) }
 
 /-- An item waiting for the begun `occurrence`, with its key, which a reader of the item just opened looks it up by. -/
@@ -576,6 +564,7 @@ def closeItem (state : State) (id : ItemKey) : State :=
       elements := itemsDrop state.elements id ((state.openItems[id]?).bind (·.byElement))
       busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy)
       reachIn := reachUnmark state.reachIn ((state.openItems[id]?).toList.flatMap OpenItem.elementReach)
+      reporting := state.reachReported (((state.openItems[id]?).toList.flatMap OpenItem.elementReach).map (·.1))
       idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy) }
 
 /-- Enter a new scope occurrence of `element` inside `parent`, with the given local variables (`Variables.ofBindings`). The scope
@@ -594,6 +583,8 @@ def enterScope (state : State) (element : ElementId) (parent : ScopeOccurrenceId
         ((state.scopeMap[id]?).toList.filterMap (·.parent))
       reachIn := reachUnmark (reachMark state.reachIn ({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach)
         ((state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach)
+      reporting := state.reachReported ((({ id, element := some element, position, occurrence } : ScopeOccurrence).elementReach ++
+        (state.scopeMap[id]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1))
       calledIn := countUnmark state.calledIn left
       leftInstances := leftRecord state.leftInstances left
       idled := idleReport state.idled state.issuing (id :: (state.scopeMap[id]?).toList.filterMap (·.parent)) }, id)

@@ -287,16 +287,16 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // nor the called-instance index and the committed idle reports, which the scope occurrences and the busy index determine
   // (`idleSeed`), nor the running-context, resume and trigger indexes, which the runs determine (DC29), nor the parking order
   // index, which the parked arrivals determine at rank 0, a run rank living only in a settle record (DC4): decoding rebuilds them
-  // (`restoreIndexes`). Nor the idle reports, the token index, the offer index and the instances the closure left, empty at commit (`orderJournal`). Every keyed family travels as its list view in key order, the decode
+  // (`restoreIndexes`). Nor the idle reports, the token index, the offer index, the reach reports and the instances the closure left, empty at commit (`orderJournal`). Every keyed family travels as its list view in key order, the decode
   // rebuilding its map (`keyed`).
   encodeState: (state) => {
     const {
       queuedTokens, queuedSignals, outboxes, transitions, offerRounds, batchTokens, batchSignals, batchIntents, issuing, issueNext, issued, busyCount,
-      idled, idleSeed, tokensIn, owners, attached, elements, reachIn, calledIn, leftInstances, ...committed
+      idled, idleSeed, tokensIn, owners, attached, elements, reachIn, reporting, calledIn, leftInstances, ...committed
     } = state;
     if (
       queuedTokens !== null || queuedSignals !== null || outboxes !== null || transitions !== null || offerRounds !== null || idled !== null ||
-      tokensIn !== null ||
+      tokensIn !== null || reporting !== null ||
       leftInstances !== null
     ) {
       throw new Error("a committed state holds a unit key");
@@ -348,7 +348,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
       occurrenceOrdinals: keyed("occurrenceOrdinals", slotOrdinalsOf(wire.occurrenceOrdinals)),
       activations: keyed("activations", activationsOf(wire.activations)),
       queuedTokens: null, queuedSignals: null, outboxes: null, transitions: null, offerRounds: null, issuing: null, issueNext: 0, issued: null,
-      busyCount: null, idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, calledIn: null,
+      busyCount: null, idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, calledIn: null,
       leftInstances: null,
     });
   },

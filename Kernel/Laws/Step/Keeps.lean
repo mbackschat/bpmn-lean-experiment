@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.Step.Inputs
 public import Kernel.Laws.State.Committed
+public import Kernel.Laws.State.Reached
 public import Kernel.Laws.Step.CompactKeyed
 
 /-! # Laws of the step function: preservation through a step
@@ -376,11 +377,11 @@ structure Between (s : State) : Prop where
   seed : s.transitions.contains (.ofRoot .seed) = false
 
 /-- `base` of a state with the transitions and the issuer of `b`, queuing no token `b` does not and reporting what it
-leaves idle and the arrivals whose parking it changes: what a micro-step's body and the hooks its conclusion runs keep of
-the state the body started from. -/
+leaves idle and what a parked join slot's offer reads that it changes: what a micro-step's body and the hooks its
+conclusion runs keep of the state the body started from. -/
 abbrev Framed (base : Program → State → Prop) (b : State) (program : Program) (s : State) : Prop :=
   base program s ∧ (s.transitions = b.transitions ∧ s.issuing = b.issuing) ∧ Laws.State.QueuedFrom b s ∧
-    Laws.State.IdleReported b s ∧ Laws.State.ParkedReported b s
+    Laws.State.IdleReported b s ∧ Laws.State.Reported b s
 
 /-- What the hooks and phases keep of `base` and, beside it, of the transitions and the issuer a body starts from, for
 every start; and that `State.queueBatch` moves neither (`Laws.State.queueBatch_grouped_eq`, which this module cannot read). -/
@@ -397,8 +398,16 @@ structure Framing (hooks : Hooks) (base : Program → State → Prop) : Prop whe
   /-- `State.queueBatch` parks and reports nothing. -/
   queueParked : ∀ (b s : State) unit grouped, Laws.State.ParkedReported b s →
     Laws.State.ParkedReported b (s.queueBatch unit grouped)
+  /-- `State.queueBatch` reports the scope occurrences of the reach entries it unmarks. -/
+  queueReach : ∀ (b s : State) unit grouped, Laws.State.Reported b s → Laws.State.ReachReported b (s.queueBatch unit grouped)
   /-- `base` holds the state well-formed, whose fresh positions the idle index ranks by (`Laws.Step.IdleIndexed`). -/
   formed : ∀ program s, base program s → Laws.State.WellFormed program s
+  /-- `State.queueBatch` leaves no running batch (`Laws.State.queueBatch_unbatched`), so a closure offers its parked
+  joins between micro-steps from a state whose signals a refusal leaves empty. -/
+  queueUnbatched : ∀ (s : State) unit grouped, Unbatched (s.queueBatch unit grouped)
+  /-- A gateway hook's refusal of a parked occurrence reads only what `OfferStable` names, so the offer queue
+  (`Step.OfferQueue`) keeps a refused join slot out until a micro-step reports its scope occurrence. -/
+  offers : OfferStable hooks
 
 /-- Journalling a unit other than `other` adds no transition of `other`. -/
 theorem contains_insert_ne {m : TreeMap UnitKey Transition compare} {unit other : UnitKey} {transition : Transition}
@@ -569,7 +578,7 @@ theorem closureStep_concludes {side : Program → State → Prop} (contract : Ho
   | token _ quiet next ran =>
     have taken : TokenTaken ctx.program { state with issuing := unit, issueNext := 0 } _
         { (state.takeToken unit) with issuing := unit, issueNext := 0 } :=
-      ⟨quiet, unit, log, (nextToken_mem next).2, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq]⟩
+      ⟨quiet, unit, log, (nextToken_mem next).2, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq] <;> rfl⟩
     exact moveToken_concludes (ctx := settleCtx ctx log state) contract phases pipeline sideContract sidePhases sidePipeline facts
       (Laws.State.takeToken_issuing state unit unit 0 ▸ phases.untoken _ _ _ rfl holds)
       (Laws.State.takeToken_issuing state unit unit 0 ▸ sidePhases.untoken _ _ _ rfl sideHolds)
@@ -624,7 +633,8 @@ theorem settle_carries (contract : HookContract hooks inv) (phases : ClosurePhas
   fun fuel work log state after holds between ran =>
     settle_induction (fun s => inv ctx.program s ∧ Between s)
       (fun _ _ _ _ holds step => closureStep_carries contract phases facts pipeline framing based holds.1 holds.2 step)
-      fuel work log state after ⟨holds, between⟩ ran
+      (fun _ holds => ⟨phases.unreport _ _ holds.1, holds.2.untabled, holds.2.seed⟩) fuel work log state after
+      ⟨holds, between⟩ ran
 
 /-- An input's start on a running instance holds no issue and no transition when the before-state is committed. -/
 theorem reset_between {before : State} (committed : Laws.State.Committed before) :

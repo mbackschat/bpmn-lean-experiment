@@ -172,4 +172,10 @@ theorem offers_iff (occurrence : OccurrenceId) (key : UnitKey) :
           cases step <;> simp only [Option.some.injEq, reduceCtorEq] at offered
           exact (UnitKey.push_ne_ofRoot _ _ _ offered).elim
 
+/-- `UnitKey.offerUnit?` finds a key for every round or for none. -/
+theorem offerUnit_isSome (occurrence : OccurrenceId) (round round' : Nat) :
+    (UnitKey.offerUnit? occurrence round').isSome = (UnitKey.offerUnit? occurrence round).isSome := by
+  unfold UnitKey.offerUnit?
+  cases occurrence.ordinal <;> simp
+
 end Kernel.Laws.State

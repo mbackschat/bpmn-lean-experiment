@@ -221,8 +221,8 @@ theorem rekindItem_busy {s : State} (counted : BusyCounted s) (id : ItemKey) (ki
 
 /-- `Kernel.Step`'s take of the queued token under `unit`, which moves the index by that token's busy scope. -/
 theorem take_busy {s : State} (counted : BusyCounted s) (unit : UnitKey) (reports : IdleReports) (index : TokenIndex)
-    (reach : ReachIndex) :
-    BusyCounted { s with queuedTokens := s.queuedTokens.erase unit, idled := reports, tokensIn := index, reachIn := reach
+    (reach : ReachIndex) (reached : List ScopeOccurrenceId) :
+    BusyCounted { s with queuedTokens := s.queuedTokens.erase unit, idled := reports, tokensIn := index, reachIn := reach, reporting := reached
                          busyCount := busyUnmark s.busyCount ((s.queuedTokens[unit]?).toList.map (·.busyScope)) } := by
   refine counted.shift [] ((s.queuedTokens[unit]?).toList.map (·.busyScope)) rfl fun x => ?_
   rw [busyScopes_count, busyScopes_count]
@@ -379,7 +379,7 @@ theorem withoutRecord_busy {s : State} (counted : BusyCounted s) (keyed : Occurr
 /-- The closure's take of the token queued under `unit` moves the index by that token's busy scope. -/
 theorem takeToken_busy {s : State} (counted : BusyCounted s) (unit : UnitKey) : BusyCounted (s.takeToken unit) := by
   rw [takeToken_eq]
-  exact take_busy counted unit _ _ _
+  exact take_busy counted unit _ _ _ _
 
 /-- Queueing a micro-step's batch moves its tokens into the queue, the index by each queued token one replaces. -/
 theorem queueBatch_busy {s : State} (counted : BusyCounted s) (unit : UnitKey) (grouped : Nat → Option UnitKey) :

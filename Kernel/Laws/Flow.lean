@@ -6,6 +6,7 @@ public import Kernel.Laws.State
 public import Kernel.Laws.Flow.Rules
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Flow.Reach
+public import Kernel.Laws.State.Reached
 import Kernel.Laws.State.Summarized
 import Kernel.Laws.State.ParkedIndex
 import all Kernel.Feature.Flow
@@ -568,5 +569,192 @@ theorem arriveGateway_keeps {inv : State → Prop} {settled : State → Occurren
       · exact listing flow (.inl outgoing)) ran
   · cases ran
     exact ops.armGateway _ _ _ _ holds member begun named
+
+/-! ## A parked join's refusal (DC21)
+
+A join offered an arrival already parked refuses, leaving the state as it is, exactly when its readiness is false
+(`join_refused`). The Parallel join's readiness reads only the reach entry of the scope occurrence, and the Inclusive
+join's the reach and resumes entries there and the program (`Feature.Flow.positions`, `Feature.Flow.reaches`), so a
+refusal carries to every state that agrees there (`parallel_refused_congr`, `inclusive_refused_congr`), which lets a
+closure skip a refused join slot until a writer reports its scope occurrence (`Step.reofferIndexed`). -/
+
+theorem signalComplete_length (state : State) (id : OccurrenceId) (leave : Leave) :
+    (Feature.Flow.signalComplete state id leave).batchSignals.length = state.batchSignals.length + 1 := by
+  simp [Feature.Flow.signalComplete, Laws.State.signal_eq]
+
+theorem foldl_signalComplete_length (ids : List OccurrenceId) (leave : Leave) :
+    ∀ state : State, state.batchSignals.length ≤
+      (ids.foldl (fun s id => Feature.Flow.signalComplete s id leave) state).batchSignals.length := by
+  induction ids with
+  | nil => intro state; exact Nat.le_refl _
+  | cons id rest ih =>
+    intro state
+    have := ih (Feature.Flow.signalComplete state id leave)
+    rw [signalComplete_length] at this
+    simp only [List.foldl_cons]
+    omega
+
+theorem unpark_batchSignals (state : State) (consumed : List Parked) :
+    (state.unpark consumed).batchSignals = state.batchSignals := by
+  rw [Laws.State.unpark_eq]
+
+/-- A join offered an arrival already parked that queues no signal refuses: it leaves the state as it was, the
+occurrence arrived by a flow, the gateway joins more than one flow, and it is not ready. -/
+theorem join_refused {ctx : Ctx} {occurrence : Occurrence} {incoming : List FlowId} {state result : State}
+    {ready : State → Bool} {flows : State → Except Failure (List FlowId)}
+    (parked : state.slots.parkedMap.contains occurrence.id = true)
+    (ran : Feature.Flow.join ctx occurrence incoming state ready flows = .ok result)
+    (same : result.batchSignals = state.batchSignals) :
+    result = state ∧ occurrence.incoming.isSome ∧ 1 < incoming.length ∧ ready state = false := by
+  unfold Feature.Flow.join at ran
+  cases arrived : occurrence.incoming with
+  | none => simp [arrived] at ran
+  | some flow =>
+  simp only [arrived, bind, Except.bind] at ran
+  by_cases short : incoming.length ≤ 1
+  · rw [ite_eq_left short] at ran
+    split at ran
+    · cases ran
+    · rename_i _ selected _
+      cases ran
+      have := signalComplete_length state occurrence.id (.flows selected)
+      rw [same] at this
+      omega
+  rw [ite_eq_right short] at ran
+  simp only [parked, Bool.not_true, Bool.false_and, Bool.false_eq_true, ite_false, ite_true, Bool.false_or] at ran
+  cases isReady : ready state with
+  | false =>
+    simp only [isReady, Bool.not_false, ite_true] at ran
+    exact ⟨(Except.ok.inj ran).symm, rfl, by omega, rfl⟩
+  | true =>
+    simp only [isReady, Bool.not_true, Bool.false_eq_true, ite_false] at ran
+    split at ran
+    · cases ran
+    · rename_i _ selected _
+      cases ran
+      have grows := foldl_signalComplete_length
+        ((List.map (·.occurrence) (Feature.Flow.consumed ctx state incoming occurrence.scope)).filter
+          (· != Feature.Flow.continuing ctx occurrence.id (Feature.Flow.consumed ctx state incoming occurrence.scope)))
+        (.flows []) (state.unpark (Feature.Flow.consumed ctx state incoming occurrence.scope))
+      rw [unpark_batchSignals] at grows
+      have last := signalComplete_length (List.foldl (fun s id => Feature.Flow.signalComplete s id (.flows []))
+        (state.unpark (Feature.Flow.consumed ctx state incoming occurrence.scope))
+        ((List.map (·.occurrence) (Feature.Flow.consumed ctx state incoming occurrence.scope)).filter
+          (· != Feature.Flow.continuing ctx occurrence.id (Feature.Flow.consumed ctx state incoming occurrence.scope))))
+        (Feature.Flow.continuing ctx occurrence.id (Feature.Flow.consumed ctx state incoming occurrence.scope)) (.flows selected)
+      rw [same] at last
+      omega
+
+/-- A refusal carries to a join offered, in a state `t`, a parked occurrence that arrived by the same flow, when its
+readiness there is the refused one's: the join leaves `t` as it is. -/
+theorem join_refused_congr {ctx' : Ctx} {occurrence occurrence' : Occurrence} {incoming : List FlowId}
+    {state t : State} {ready ready' : State → Bool} {flows' : State → Except Failure (List FlowId)}
+    (arrived : occurrence.incoming.isSome) (several : 1 < incoming.length) (refused : ready state = false)
+    (incoming' : occurrence'.incoming = occurrence.incoming) (parkedT : t.slots.parkedMap.contains occurrence'.id = true)
+    (readyT : ready' t = ready state) :
+    Feature.Flow.join ctx' occurrence' incoming t ready' flows' = .ok t := by
+  unfold Feature.Flow.join
+  cases flow : occurrence.incoming with
+  | none => rw [flow] at arrived; cases arrived
+  | some f =>
+  rw [incoming', flow]
+  simp only [bind, Except.bind]
+  rw [ite_eq_right (by omega)]
+  simp only [parkedT, readyT, refused, Bool.not_true, Bool.false_and, Bool.false_eq_true, ite_false, Bool.not_false,
+    Bool.false_or, ite_true]
+
+/-- The Parallel join reads, of its parked state, only the reach entry of the offered occurrence's scope occurrence
+(`Feature.Flow.filled`). -/
+theorem filled_congr {s t : State} {incoming : List FlowId} {scope scope' : ScopeOccurrenceId}
+    (agree : s.reachIn.getD scope ∅ = t.reachIn.getD scope' ∅) :
+    Feature.Flow.filled t incoming scope' = Feature.Flow.filled s incoming scope := by
+  unfold Feature.Flow.filled
+  rw [agree]
+
+/-- The skip-soundness law of the Parallel join: an offer of a parked occurrence that the gateway refused in `s` is
+refused, leaving the state as it is, in every state `t` whose reach entry at the offered occurrence's scope occurrence
+is `s`'s, for any context, offering a parked occurrence that arrived by the same flow. -/
+theorem parallel_refused_congr {ctx ctx' : Ctx} {header : Header} {payload : GatewayPayload}
+    {occurrence occurrence' : Occurrence} {s t r : State} (kind : payload.kind = .parallel)
+    (agree : s.reachIn.getD occurrence.scope ∅ = t.reachIn.getD occurrence'.scope ∅)
+    (incoming' : occurrence'.incoming = occurrence.incoming)
+    (parkedS : s.slots.parkedMap.contains occurrence.id = true)
+    (parkedT : t.slots.parkedMap.contains occurrence'.id = true)
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok r) (same : r.batchSignals = s.batchSignals) :
+    Feature.Flow.arriveGateway ctx' header payload occurrence' t = .ok t := by
+  unfold Feature.Flow.arriveGateway at ran ⊢
+  simp only [kind] at ran ⊢
+  obtain ⟨-, arrived, several, refused⟩ := join_refused parkedS ran same
+  exact join_refused_congr (state := s)
+    (ready := fun parked => (Feature.Flow.filled parked payload.incoming occurrence.scope).length == payload.incoming.length)
+    arrived several refused incoming' parkedT (by simp only [filled_congr agree])
+
+/-- The skip-soundness law of the Inclusive join: an offer of a parked occurrence that the gateway refused in `s` is
+refused, leaving the state as it is, in every state `t` that agrees with `s` at the offered occurrences' scope
+occurrences, under a context of the same program, offering a parked occurrence that arrived by the same flow. -/
+theorem inclusive_refused_congr {ctx ctx' : Ctx} {header : Header} {payload : GatewayPayload}
+    {candidates : List FlowId} {default : Option FlowId}
+    {occurrence occurrence' : Occurrence} {s t r : State} (kind : payload.kind = .inclusive candidates default)
+    (program : ctx'.program = ctx.program) (agree : Laws.State.OfferAgree s t occurrence.scope occurrence'.scope)
+    (incoming' : occurrence'.incoming = occurrence.incoming)
+    (parkedS : s.slots.parkedMap.contains occurrence.id = true)
+    (parkedT : t.slots.parkedMap.contains occurrence'.id = true)
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok r) (same : r.batchSignals = s.batchSignals) :
+    Feature.Flow.arriveGateway ctx' header payload occurrence' t = .ok t := by
+  unfold Feature.Flow.arriveGateway at ran ⊢
+  simp only [kind] at ran ⊢
+  obtain ⟨-, arrived, several, refused⟩ := join_refused parkedS ran same
+  refine join_refused_congr (state := s)
+    (ready := fun parked =>
+      let empty := payload.incoming.filter (!(Feature.Flow.filled parked payload.incoming occurrence.scope).contains ·)
+      !Feature.Flow.reaches ctx header.id empty (Feature.Flow.positions ctx parked header.id occurrence.scope))
+    arrived several refused incoming' parkedT ?_
+  simp only [filled_congr agree.1, positions_congr program agree, reaches_congr_ctx program]
+
+/-- An Exclusive Gateway that completes queues its completion signal, so it never refuses an offer. -/
+theorem exclusive_signals {ctx : Ctx} {header : Header} {payload : GatewayPayload} {candidates : List FlowId}
+    {default : Option FlowId} {occurrence : Occurrence} {s r : State} (kind : payload.kind = .exclusive candidates default)
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok r) :
+    r.batchSignals.length = s.batchSignals.length + 1 := by
+  unfold Feature.Flow.arriveGateway Feature.Flow.exclusive at ran
+  simp only [kind] at ran
+  cases chosen : Feature.Flow.firstTrue ctx (s.evalContext ctx.program occurrence.scope) candidates with
+  | error e => simp [chosen, bind, Except.bind] at ran
+  | ok c =>
+    simp only [chosen, bind, Except.bind] at ran
+    split at ran
+    · cases ran; exact signalComplete_length _ _ _
+    · cases ran
+
+/-- An Event-Based Gateway queues its arming signal, so it never refuses an offer. -/
+theorem eventBased_signals {ctx : Ctx} {header : Header} {payload : GatewayPayload} {instantiation : EventGatewayInstantiation}
+    {occurrence : Occurrence} {s r : State} (kind : payload.kind = .eventBased instantiation)
+    (ran : Feature.Flow.arriveGateway ctx header payload occurrence s = .ok r) :
+    r.batchSignals.length = s.batchSignals.length + 1 := by
+  unfold Feature.Flow.arriveGateway at ran
+  simp only [kind] at ran
+  cases ran
+  simp [Laws.State.signal_eq]
+
+/-- **The Gateway hook's refusal reads only what `Laws.State.OfferAgree` names**: a refusal of a parked occurrence in
+`s` carries to every `t` that agrees there and holds a parked occurrence of the same incoming flow, under a context of
+the same program, as a refusal that leaves `t` as it is; an Exclusive or Event-Based Gateway never refuses. -/
+theorem arriveGateway_refused_congr {ctx ctx' : Ctx} {header : Header} {payload : GatewayPayload}
+    {o o' : Occurrence} {s t r : State} (program : ctx'.program = ctx.program) (incoming' : o'.incoming = o.incoming)
+    (agree : Laws.State.OfferAgree s t o.scope o'.scope) (parkedS : s.slots.parkedMap.contains o.id = true)
+    (parkedT : t.slots.parkedMap.contains o'.id = true)
+    (ran : Feature.Flow.arriveGateway ctx header payload o s = .ok r) (same : r.batchSignals = s.batchSignals) :
+    Feature.Flow.arriveGateway ctx' header payload o' t = .ok t := by
+  cases kind : payload.kind with
+  | exclusive candidates default =>
+    have grows := exclusive_signals kind ran
+    rw [same] at grows
+    omega
+  | parallel => exact parallel_refused_congr kind agree.1 incoming' parkedS parkedT ran same
+  | inclusive candidates default => exact inclusive_refused_congr kind program agree incoming' parkedS parkedT ran same
+  | eventBased instantiation =>
+    have grows := eventBased_signals kind ran
+    rw [same] at grows
+    omega
 
 end Kernel.Laws.Flow

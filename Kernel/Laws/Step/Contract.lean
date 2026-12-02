@@ -655,6 +655,8 @@ structure ClosurePhases (inv : Program → State → Prop) : Prop extends BodyPh
   leaveUnit : ∀ program state, inv program state → state.transitions.contains state.issuing = true →
     (∀ index, state.issued[Issue.fresh (.ofRoot .seed) index]? = none) →
     inv program { state with issuing := .ofRoot .seed, issueNext := 0 }
+  /-- `Step.settle` empties the reach reports before each micro-step (`Laws.Step.Unreported`). -/
+  unreport : ∀ program state, inv program state → inv program { state with reporting := [] }
 
 /-- The phases of `ClosurePhases` and ordering the journal once the closure has settled (`Step.orderJournal`): what
 `Laws.Step.running_keeps` needs for an invariant of the committed state, while `Laws.Step.running_settles` gives the

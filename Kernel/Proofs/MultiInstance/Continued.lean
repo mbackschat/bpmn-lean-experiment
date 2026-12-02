@@ -274,6 +274,7 @@ or was taken off a queue that kept `Continued`; the commit renames every continu
 theorem continued_stepAlongside (program : Program) : StepAlongside program Continued where
   toFrameAlongside := (continued_stores program).toFrameAlongside
   journal _ _ _ _ kept _ _ _ := kept.same (fun _ issued => issued) rfl rfl rfl
+  unreport _ kept := kept.same (fun _ issued => issued) rfl rfl rfl
   queueBatch s unit grouped _ _ kept := by
     have signals := Laws.State.allSignals_queueBatch s unit grouped
     have tokens := Laws.State.allQueuedTokens_queueBatch s unit grouped

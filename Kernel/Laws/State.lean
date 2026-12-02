@@ -63,11 +63,11 @@ theorem beginOccurrence_placed (state : State) (request : BeginRequest) (role : 
       (base = state ∨ ∃ id, base = { state with
         occurrenceMap := state.occurrenceMap.erase id, itemOrdinals := state.itemOrdinals.erase id
         busyCount := busyUnmark state.busyCount ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy)
-        idled := idleReport state.idled state.issuing ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy) }) ∧
+        idled := idleReport state.idled state.issuing ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy), reporting := id.scope :: state.reporting }) ∧
       (state.beginOccurrence request role sourceType).1 = { base with
         issued, issueNext, draft, busyCount := base.busyPut (state.beginOccurrence request role sourceType).2, idled := base.idlePut (state.beginOccurrence request role sourceType).2
         occurrenceMap := base.occurrenceMap.insert (state.beginOccurrence request role sourceType).2.id
-          (state.beginOccurrence request role sourceType).2 } := by
+          (state.beginOccurrence request role sourceType).2, reporting := base.reachReported [] [(state.beginOccurrence request role sourceType).2.id] } := by
   simp only [State.beginOccurrence, State.recordStart]
   (split <;> try split) <;> first | exact ⟨state, _, _, _, .inl rfl, rfl⟩ | exact ⟨_, _, _, _, .inr ⟨_, rfl⟩, rfl⟩
 
@@ -75,7 +75,7 @@ theorem startReserved_placed (state : State) (occurrence : Occurrence) (sourceTy
     ∃ draft, (state.startReserved occurrence sourceType).1 =
       { state with
         draft, busyCount := state.busyPut { occurrence with begun := true }, idled := state.idlePut { occurrence with begun := true }
-        occurrenceMap := state.occurrenceMap.insert occurrence.id { occurrence with begun := true } } := by
+        occurrenceMap := state.occurrenceMap.insert occurrence.id { occurrence with begun := true }, reporting := state.reachReported [] [occurrence.id] } := by
   simp only [State.startReserved, unbegun, State.recordStart]; exact ⟨_, rfl⟩
 
 /-- `beginOccurrence` keeps the scope occurrences, the variable sets and the logical time. -/
@@ -260,10 +260,10 @@ theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccur
           busyCount := busyUnmark (busyMark state.busyCount (parent.child element (.fresh state.issuing state.issueNext)).parent?.toList) ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
           idled := idleReport state.idled state.issuing (parent.child element (.fresh state.issuing state.issueNext) :: (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
           reachIn := reachUnmark (reachMark state.reachIn ({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach)
-            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach),
+            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach), reporting := state.reachReported ((({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach ++ (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1)),
           calledIn := countUnmark state.calledIn (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))), leftInstances := leftRecord state.leftInstances (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))) },
         parent.child element (.fresh state.issuing state.issueNext)) := by
-  simp only [State.enterScope, State.issuePosition, State.issue, ownerIn, State.calledAt]
+  simp only [State.enterScope, State.issuePosition, State.issue, ownerIn, State.calledAt, State.reachReported] <;> rfl
 
 theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     state.recordEnd key terminal = { state with draft := { state.draft with ended := state.draft.ended ++ [(key, terminal)] } } := by
@@ -291,7 +291,7 @@ theorem queueBatch_grouped_eq (state : State) (unit : UnitKey) (grouped : Nat �
     busyCount := busyUnmark state.busyCount (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
     idled := idleReport state.idled state.issuing (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
     tokensIn := state.batchTokens.zipIdx.foldl (fun tokens (token, index) => tokensAdd (tokensReplaced tokens ((state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope)) (unit.tokenUnit index)) token.busyScope (unit.tokenUnit index)) state.tokensIn
-    reachIn := reachUnmark state.reachIn (state.batchTokens.zipIdx.flatMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).toList.flatMap Token.flowReach)
+    reachIn := reachUnmark state.reachIn (state.batchTokens.zipIdx.flatMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).toList.flatMap Token.flowReach), reporting := state.reachReported ((state.batchTokens.zipIdx.flatMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).toList.flatMap Token.flowReach).map (·.1))
     outboxes := if state.batchIntents.isEmpty then state.outboxes else state.outboxes.insert unit state.batchIntents
     batchSignals := [], batchTokens := [], batchIntents := [] } := by
   simp only [State.queueBatch]
@@ -316,7 +316,7 @@ theorem deferBegins_eq (state : State) (requests : List BeginRequest) : state.de
 
 theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : state.emit flows scope = { state with
       batchTokens := state.batchTokens ++ flows.map (Token.flow · scope)
-      busyCount := busyMark state.busyCount ((flows.map (Token.flow · scope)).map (·.busyScope)), reachIn := reachMark state.reachIn ((flows.map (Token.flow · scope)).flatMap Token.flowReach) } := by
+      busyCount := busyMark state.busyCount ((flows.map (Token.flow · scope)).map (·.busyScope)), reachIn := reachMark state.reachIn ((flows.map (Token.flow · scope)).flatMap Token.flowReach), reporting := state.reachReported (((flows.map (Token.flow · scope)).flatMap Token.flowReach).map (·.1)) } := by
   simp only [State.emit]
 
 theorem putItem_eq (state : State) (item : OpenItem) : state.putItem item = { state with
@@ -326,7 +326,7 @@ theorem putItem_eq (state : State) (item : OpenItem) : state.putItem item = { st
       elements := itemsPut (itemsDrop state.elements item.id ((state.openItems[item.id]?).bind (·.byElement))) item.id
         item.byElement
       busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy)
-      reachIn := reachUnmark (reachMark state.reachIn item.elementReach) ((state.openItems[item.id]?).toList.flatMap OpenItem.elementReach) } := by
+      reachIn := reachUnmark (reachMark state.reachIn item.elementReach) ((state.openItems[item.id]?).toList.flatMap OpenItem.elementReach), reporting := state.reachReported ((item.elementReach ++ (state.openItems[item.id]?).toList.flatMap OpenItem.elementReach).map (·.1)) } := by
   simp only [State.putItem]
 
 theorem closeItem_eq (state : State) (id : ItemKey) : state.closeItem id = { state with
@@ -334,7 +334,7 @@ theorem closeItem_eq (state : State) (id : ItemKey) : state.closeItem id = { sta
       attached := itemsDrop state.attached id ((state.openItems[id]?).bind (·.attachedTo))
       elements := itemsDrop state.elements id ((state.openItems[id]?).bind (·.byElement))
       busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy)
-      reachIn := reachUnmark state.reachIn ((state.openItems[id]?).toList.flatMap OpenItem.elementReach) } := by
+      reachIn := reachUnmark state.reachIn ((state.openItems[id]?).toList.flatMap OpenItem.elementReach), reporting := state.reachReported (((state.openItems[id]?).toList.flatMap OpenItem.elementReach).map (·.1)) } := by
   simp only [State.closeItem]
 
 /-- `startReserved` keeps the open items, so a premise on them carries to the state it begins. -/
@@ -637,7 +637,7 @@ theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOcc
       variables := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
       journal := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], transitions := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
       issuing := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      busyCount := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], idled := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
+      busyCount := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], idled := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], reporting := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue, State.reachReported],
       draft := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
       status := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
       failure := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],

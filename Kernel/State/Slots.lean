@@ -432,7 +432,7 @@ abbrev Parked.placeAt (rank : Nat) (waiting : Parked) : ParkedPlace := .ofArriva
 /-- The parked arrival of `entries` whose occurrence's issue comes first under `le`, the first of those tied. The
 arrivals at one join in one scope occurrence are occurrences of one element there, so their issues are their order
 positions (DC13): committed ordinals in the order the commit numbered them, then the closure's issues in its unit order. -/
-def Parked.leastBy (le : Issue → Issue → Bool) (entries : List Parked) : Option Parked :=
+@[expose] def Parked.leastBy (le : Issue → Issue → Bool) (entries : List Parked) : Option Parked :=
   entries.foldl (init := none) fun found waiting =>
     match found with
     | some best => if le best.occurrence.ordinal waiting.occurrence.ordinal then found else some waiting

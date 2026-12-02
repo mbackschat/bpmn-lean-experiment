@@ -168,8 +168,8 @@ theorem rekindItem_reach {s : State} (counted : ReachCounted s) (id : ItemKey) (
 
 /-- `Kernel.Step`'s take of the queued token under `unit`, which moves the index by that token's position. -/
 theorem take_reach {s : State} (counted : ReachCounted s) (unit : UnitKey) (busy : TreeMap ScopeOccurrenceId Nat compare)
-    (reports : IdleReports) (index : TokenIndex) :
-    ReachCounted { s with queuedTokens := s.queuedTokens.erase unit, idled := reports, tokensIn := index, busyCount := busy
+    (reports : IdleReports) (index : TokenIndex) (reached : List ScopeOccurrenceId) :
+    ReachCounted { s with queuedTokens := s.queuedTokens.erase unit, idled := reports, tokensIn := index, busyCount := busy, reporting := reached
                           reachIn := reachUnmark s.reachIn ((s.queuedTokens[unit]?).toList.flatMap Token.flowReach) } := by
   refine counted.shift [] ((s.queuedTokens[unit]?).toList.flatMap Token.flowReach) rfl fun x => ?_
   have := count_flatMap_erase_pair s.queuedTokens unit (fun _ => Token.flowReach) x
@@ -179,7 +179,7 @@ theorem take_reach {s : State} (counted : ReachCounted s) (unit : UnitKey) (busy
 
 theorem takeToken_reach {s : State} (counted : ReachCounted s) (unit : UnitKey) : ReachCounted (s.takeToken unit) := by
   rw [takeToken_eq]
-  exact take_reach counted unit _ _ _
+  exact take_reach counted unit _ _ _ _
 
 /-- The commit's empty queue (`Step.orderJournal`), which moves the index by every queued token's position. -/
 theorem unqueueAll_reach {s t : State} (counted : ReachCounted s) (queue : t.queuedTokens = ∅)

@@ -106,8 +106,9 @@ def summarizedFields : List Name :=
 /-- The ruled fields, and the modules that may write them through a structure update. The owner, attachment and element
 indexes (DC21) are written only beside the scope occurrences and open items they index, by the State layer's owner primitives and
 the commit's renaming; the reach index beside the tokens, items, scope occurrences and slots it counts, also by the commit,
-the resume index beside the compensation runs, by the State layer alone, and the offer index beside the transitions, by
-`Step`'s journal and commit. -/
+the resume index beside the compensation runs, by the State layer alone, the offer index beside the transitions, by
+`Step`'s journal and commit, and the reach reports beside the reach entries and occurrence records they report, by the State
+layer, emptied by the commit. -/
 def fieldWriters : List (Name × List Name) :=
   let lifecycle := [`Kernel.State, `Kernel.Step]
   summarizedFields.map (·, lifecycle) ++
@@ -115,7 +116,7 @@ def fieldWriters : List (Name × List Name) :=
    (`Kernel.State.draft, [`Kernel.State, `Kernel.Step, `Kernel.Hooks]), (`Kernel.State.owners, [`Kernel.State]),
    (`Kernel.State.attached, [`Kernel.State]), (`Kernel.State.elements, [`Kernel.State]),
    (`Kernel.State.reachIn, lifecycle), (`Kernel.Compensations.resumes, [`Kernel.State]),
-   (`Kernel.State.offerRounds, lifecycle)]
+   (`Kernel.State.offerRounds, lifecycle), (`Kernel.State.reporting, lifecycle)]
 
 /-- Maximum match sites per guarded type across the kernel, codecs excluded (guard 18). Values measured 2026-11-08 on
 the mid-rewrite tree; the owner sets them once the W0.1 shape lands, and only by owner decision after. -/

@@ -64,28 +64,45 @@ def bucketCandidates (ctx : Ctx) (state : State) (first : ParkedPlace) : List Pa
       (ctx.parkedRuns.last? first.scope first.element first.flow).toList
   places.filterMap state.placeArrival?
 
-/-- The join slots, each as its buckets' candidates, in key order: an arrival waits on its flow's target
-(`Laws.State.ParkedTargets`), so a join slot is a run of the index's buckets sharing scope occurrence and join, read one
-lookup per bucket (`ParkedIndex.buckets`). -/
-def joinSlots (ctx : Ctx) (state : State) : List (List Parked) :=
-  (state.slots.parkedIndex.buckets.splitBy fun a b => a.scope == b.scope && a.element == b.element).map
-    (·.flatMap (bucketCandidates ctx state))
+/-- The arrivals the join slot `slot` is offered among: its buckets' candidates (`bucketCandidates`), its buckets read
+off the buckets of its scope occurrence (`ParkedIndex.scopeBuckets`), so a slot reads one key range. -/
+def slotCandidates (ctx : Ctx) (state : State) (slot : SlotKey) : List Parked :=
+  ((state.slots.parkedIndex.scopeBuckets slot.scope).filter (·.element == slot.element)).flatMap (bucketCandidates ctx state)
 
-/-- The arrival `reoffer?` offers each join slot (`slotOffer`), once each (DC14) and in the order it offers them. Under
-`declarationDepthFirst` parking order, read as the order positions of the slots' first arrivals (`parkedPosition`),
-since each arrival parks in the unit that issued its occurrence and the commit numbers positions in that order: a slot's
-first is the least by its key's issue (`Parked.leastBy`, DC13), and one position is read per slot. Under `orderInvariant`
-by join slot, in key order, since parking order is the order the closure ran the arrivals in and which ready join fires
-first decides what the next firing sees (DC16). -/
+/-- The arrival the join slot `slot` is offered (`slotOffer`). -/
+def slotPick (ctx : Ctx) (state : State) (slot : SlotKey) : Option Parked :=
+  slotOffer ctx (slotCandidates ctx state slot)
+
+/-- The order position of the join slot `slot` under `declarationDepthFirst`: its first arrival's (`parkedPosition`),
+the least by its key's issue (`Parked.leastBy`, DC13). -/
+def slotPosition (ctx : Ctx) (state : State) (slot : SlotKey) : Issue :=
+  ((Parked.leastBy ctx.positionLe (slotCandidates ctx state slot)).map (parkedPosition state)).getD (.committed 0)
+
+/-- The join slots of the scope occurrence `scope`, in key order: an arrival waits on its flow's target
+(`Laws.State.ParkedTargets`), so a join slot is a run of the scope occurrence's buckets sharing a join. -/
+def scopeSlots (state : State) (scope : ScopeOccurrenceId) : List SlotKey :=
+  keepRuns ((state.slots.parkedIndex.scopeBuckets scope).map (·.slot))
+
+/-- The join slots holding a parked arrival, in key order: the scope occurrences holding one, read one lookup per bucket
+(`ParkedIndex.buckets`), and the join slots of each (`scopeSlots`). -/
+def joinSlots (state : State) : List SlotKey :=
+  (keepRuns (state.slots.parkedIndex.buckets.map (·.scope))).flatMap (scopeSlots state)
+
+/-- The join slots `reoffer?` offers, once each (DC14) and in the order it offers them. Under `declarationDepthFirst`
+parking order, read as the order positions of the slots' first arrivals (`slotPosition`), since each arrival parks in the
+unit that issued its occurrence and the commit numbers positions in that order. Under `orderInvariant` by join slot, in
+key order, since parking order is the order the closure ran the arrivals in and which ready join fires first decides
+what the next firing sees (DC16). -/
+def offerKeys (ctx : Ctx) (state : State) : List SlotKey :=
+  let slots := joinSlots state
+  match ctx.program.options.branchSchedule with
+  | .declarationDepthFirst =>
+    ((slots.map fun slot => (slot, slotPosition ctx state slot)).mergeSort fun a b => ctx.positionLe a.2 b.2).map Prod.fst
+  | .orderInvariant => slots
+
+/-- The arrival `reoffer?` offers each join slot (`slotPick`), in `offerKeys`' order. -/
 def offerSlots (ctx : Ctx) (state : State) : List Parked :=
-  let slots := joinSlots ctx state
-  let ordered := match ctx.program.options.branchSchedule with
-    | .declarationDepthFirst =>
-      let firsts := slots.map fun slot =>
-        (slot, ((Parked.leastBy ctx.positionLe slot).map (parkedPosition state)).getD (.committed 0))
-      (firsts.mergeSort fun a b => ctx.positionLe a.2 b.2).map Prod.fst
-    | .orderInvariant => slots
-  ordered.filterMap (slotOffer ctx)
+  (offerKeys ctx state).filterMap (slotPick ctx state)
 
 /-- The first parked join that fires when it is offered again, as the gateway, its scope occurrence and the state it
 leaves. Table 13.3 activates an Inclusive join by the state, not by an arrival, and `settle` offers the parked joins

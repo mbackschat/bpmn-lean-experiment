@@ -651,6 +651,15 @@ theorem GroupsRoots.begin {state : State} {grouped : Nat → Option UnitKey} (gr
 
 /-! ## The settle record of fresh arrivals (DC14, DC21) -/
 
+/-- The record of fresh arrivals reads no reach report. -/
+theorem runsOf_unreport (log : RunLog) (s : State) : runsOf log { s with reporting := [] } = runsOf log s := by
+  unfold runsOf; rfl
+
+/-- A body's context reads no reach report. -/
+theorem settleCtx_unreport (ctx : Ctx) (log : RunLog) (s : State) :
+    settleCtx ctx log { s with reporting := [] } = settleCtx ctx log s := by
+  simp only [settleCtx, runsOf_unreport]
+
 /-- The places of the record `runsOf` builds: the fresh arrivals parked, each at its issue's rank. -/
 theorem mem_runsOf {log : RunLog} {s : State} {p : ParkedPlace} :
     ((runsOf log s)[p]?).isSome ↔ ∃ w ∈ s.slots.parked, w.occurrence.ordinal.isFresh = true ∧

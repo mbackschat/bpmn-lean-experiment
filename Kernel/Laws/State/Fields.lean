@@ -98,6 +98,7 @@ def stateRows : List Field := [
   ⟨``Kernel.State.elements, .index [``Kernel.State.openItems] fun state => { state with elements := ∅ }⟩,
   ⟨``Kernel.State.reachIn, .index [``Kernel.State.queuedTokens, ``Kernel.State.batchTokens, ``Kernel.State.openItems,
       ``Kernel.State.scopeMap, ``Kernel.FeatureSlots.parkedMap, ``Kernel.FeatureSlots.heldMap] fun state => { state with reachIn := ∅ }⟩,
+  ordered ``Kernel.State.reporting "the running micro-step's reach reports in the order its writers made them, which `Step.OfferQueue.markReported` reads, empty between micro-steps (`Laws.Step.Unreported`)",
   ⟨``Kernel.State.calledIn, .index [``Kernel.State.scopeMap] fun state => { state with calledIn := ∅ }⟩,
   content ``Kernel.State.leftInstances]
 

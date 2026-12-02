@@ -7,14 +7,21 @@
  *   contiguous shards of the cases, so the corpus test holds one shard's run in a process at a time;
  * - `checked-cache-run.ts compensation-witness` removes the one compensation run of a hand-built state that holds a
  *   running context and a resume and prints the violations the whole check finds, as the corpus never removes a run
- *   that holds a context.
+ *   that holds a context;
+ * - `checked-cache-run.ts offer-witness` runs `offerWitnessModel` and prints what the checked build saw, as no corpus
+ *   case offers again, at a later quiescent point of one closure, a join slot it found refused at an earlier one;
+ * - `checked-cache-run.ts resume-witness` marks the offer queue after a hand-built micro-step that removes a resume where
+ *   a join is parked and prints how many join slots it marked, as no writer reports a resume's scope occurrence.
  */
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 
 import type { Compensable, CompensationRun, ScopeOccurrenceId, State } from "../../kernel/src/state.ts";
+import type * as Summarized from "../../kernel/src/state/summarized.ts";
+import type * as OfferQueue from "../../kernel/src/step/offer-queue.ts";
 import { checkWhole } from "./checked-cache-check.ts";
-import { state as kernel } from "./checked-cache-kernel.ts";
+import { readCaseKernelProgram } from "./kernel-program.ts";
+import { state as kernel, slots, types } from "./checked-cache-kernel.ts";
 import { takeReport } from "./checked-cache-observe.ts";
 import { type KeyOrderCase, typeScriptAnswer } from "./key-order-cases.ts";
 
@@ -30,6 +37,8 @@ export type CheckedRun = Readonly<{
   steps: number;
   starts: number;
   commits: number;
+  /** The quiescent points whose offer the checked build compared with `reoffer`'s. */
+  offers: number;
 }>;
 
 /** The cases of the file a run takes. */
@@ -59,7 +68,7 @@ async function load(casesPath: string, select: Selection): Promise<{ total: numb
 async function answers(casesPath: string, outPath: string, select: Selection): Promise<void> {
   const { total, cases } = await load(casesPath, select);
   const scenarios: string[] = [], digests: string[] = [], flagged: Array<CheckedRun["flagged"][number]> = [];
-  let [violations, steps, starts, commits] = [0, 0, 0, 0];
+  let [violations, steps, starts, commits, offers] = [0, 0, 0, 0, 0];
   for (const one of cases) {
     const answer = typeScriptAnswer(one.batch);
     const seen = takeReport();
@@ -69,12 +78,13 @@ async function answers(casesPath: string, outPath: string, select: Selection): P
     steps += seen.steps;
     starts += seen.starts;
     commits += seen.commits;
+    offers += seen.offers;
     if (seen.violations.length > 0) {
       const found = new Map(seen.violations.map(({ row, at }) => [`${row}|${at}`, { row, at }]));
       flagged.push({ scenario: one.scenario, found: [...found.values()] });
     }
   }
-  const written: CheckedRun = { total, scenarios, digests, flagged, violations, steps, starts, commits };
+  const written: CheckedRun = { total, scenarios, digests, flagged, violations, steps, starts, commits, offers };
   await writeFile(outPath, JSON.stringify(written), "utf8");
 }
 
@@ -96,6 +106,88 @@ function compensationWitness(): { afterPut: number; afterRemove: unknown } {
   return { afterPut: at(put).length, afterRemove: at(removed) };
 }
 
+/**
+ * A join parked at the root scope occurrence, where a compensation run holds a resume, and the micro-step that removes the
+ * run (DC21): it reports nothing, so `offerQueueMarkReported` marks the join's slot only because the resume's scope
+ * occurrence held one before it, as Lean's `Laws.Step.reportedScopes` says.
+ */
+async function resumeWitness(): Promise<{ marked: number }> {
+  const built = (module: string): string => new URL(module, import.meta.resolve("@bpmn-lean/kernel")).href;
+  const summarized = await import(built("./state/summarized.js")) as typeof Summarized;
+  const offers = await import(built("./step/offer-queue.js")) as typeof OfferQueue;
+  const fresh = kernel.initial("i", []);
+  const scope = kernel.scopeList(fresh.scopes)[0]!.id;
+  // parked by an earlier unit: the micro-step reports no parking
+  const arrived = summarized.park(fresh, { occurrence: kernel.occurrenceId(scope, "Join", 1), flow: "Flow_X", scope });
+  const parked: State = { ...arrived, slots: { ...arrived.slots, parkedBy: null } };
+  const handler: Compensable = {
+    subject: "Task", handler: "Undo", scope, occurrence: { processInstanceId: "i", element: "Task", activation: 1, role: kernel.ActivationRole.Element },
+    completion: 1, closure: 0, snapshot: null, children: [],
+  };
+  const run: CompensationRun = {
+    trigger: { processInstanceId: "i", element: "Throw", activation: 1 }, scope, pending: [handler], running: [],
+    leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Join", scope, leave: kernel.leaveOutgoing }, joins: [], readied: [],
+  };
+  const before: State = { ...parked, slots: { ...parked.slots, compensation: slots.compensationsPutRun(parked.slots.compensation, run) } };
+  const ctx = { program: { options: { branchSchedule: types.BranchSchedule.OrderInvariant } } } as never;
+  const queue = offers.offerQueueMarkReported(ctx, { positions: null }, kernel.seedUnit, before, parked, { places: null, dirty: null, all: false });
+  return { marked: kernel.orderedSize(queue.dirty) };
+}
+
+/**
+ * Two Inclusive joins in one closure (DC21): the Parallel fork's branches park at *Join A*, which *Join B*'s parked
+ * arrival can still reach, and at *Join B*, whose other input *Route B* takes away (its `${false}` flow) once the third
+ * branch runs. At the closure's first quiescent point *Join A* is refused and *Join B* fires; its token takes *Route A*'s
+ * default away from *Join A*, so at the next quiescent point only an offer of the slot found refused before completes
+ * the instance.
+ */
+const offerWitnessModel = `<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_OfferWitness" targetNamespace="urn:bpmn-lean:test:offer-witness">
+  <process id="Process_OfferWitness" isExecutable="true">
+    <startEvent id="Start" />
+    <parallelGateway id="Fork" gatewayDirection="Diverging" />
+    <inclusiveGateway id="Join_A" gatewayDirection="Converging" />
+    <inclusiveGateway id="Join_B" gatewayDirection="Converging" />
+    <exclusiveGateway id="Route_A" gatewayDirection="Diverging" default="Flow_RouteA_End" />
+    <exclusiveGateway id="Route_B" gatewayDirection="Diverging" default="Flow_RouteB_End" />
+    <endEvent id="End_A" />
+    <endEvent id="End_B" />
+    <endEvent id="End_Joined" />
+    <sequenceFlow id="Flow_Start" sourceRef="Start" targetRef="Fork" />
+    <sequenceFlow id="Flow_Z" sourceRef="Fork" targetRef="Join_A" />
+    <sequenceFlow id="Flow_X" sourceRef="Fork" targetRef="Join_B" />
+    <sequenceFlow id="Flow_Y" sourceRef="Fork" targetRef="Route_B" />
+    <sequenceFlow id="Flow_RouteB_Join" sourceRef="Route_B" targetRef="Join_B">
+      <conditionExpression xsi:type="tFormalExpression">\${false}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_RouteB_End" sourceRef="Route_B" targetRef="End_B" />
+    <sequenceFlow id="Flow_JoinB" sourceRef="Join_B" targetRef="Route_A" />
+    <sequenceFlow id="Flow_RouteA_Join" sourceRef="Route_A" targetRef="Join_A">
+      <conditionExpression xsi:type="tFormalExpression">\${false}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_RouteA_End" sourceRef="Route_A" targetRef="End_A" />
+    <sequenceFlow id="Flow_JoinA" sourceRef="Join_A" targetRef="End_Joined" />
+  </process>
+</definitions>
+`;
+
+/** `offerWitnessModel` started once, and what the checked build saw: its quiescent offers and the violations found. */
+async function offerWitness(): Promise<{ offers: number; found: ReadonlyArray<Readonly<{ row: string; at: string }>>; answer: string }> {
+  const bytes = new TextEncoder().encode(offerWitnessModel);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const relativePath = "offer-witness.bpmn";
+  const program = JSON.parse(JSON.stringify(await readCaseKernelProgram({ relativePath, bytes, sha256, overlay: null }, "cibseven-2.2.0"))) as unknown;
+  const scenario = {
+    kind: "scenario", id: "offer-witness", profile: "cibseven-2.2.0",
+    bpmn: { id: "offer-witness", relativePath, sha256, sourceOverlay: null },
+    stimuli: [{ kind: "start", commandId: "s01-start", instanceId: "Instance_1", variables: [] }],
+  };
+  const answer = typeScriptAnswer({ entry: "hostView", program, scenario });
+  const seen = takeReport();
+  return { offers: seen.offers, found: seen.violations.map(({ row, at }) => ({ row, at })), answer };
+}
+
 if (import.meta.main) {
   const [command, casesPath, outPath, ...only] = process.argv.slice(2);
   switch (command) {
@@ -113,6 +205,12 @@ if (import.meta.main) {
     }
     case "compensation-witness":
       console.log(JSON.stringify(compensationWitness()));
+      break;
+    case "offer-witness":
+      console.log(JSON.stringify(await offerWitness()));
+      break;
+    case "resume-witness":
+      console.log(JSON.stringify(await resumeWitness()));
       break;
     default:
       throw new TypeError(`unknown program ${String(command)}`);

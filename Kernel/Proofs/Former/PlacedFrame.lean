@@ -526,6 +526,7 @@ theorem placedOccursAlongside (program : Program) : OccursAlongside program (Pla
 theorem placedStepAlongside (program : Program) : StepAlongside program (Placing program) where
   toFrameAlongside := (placedAlongside program).toFrameAlongside
   journal _ _ _ _ held _ _ _ refs := (held refs).queue rfl rfl rfl (.refl _) (fun _ member => member) rfl rfl listKept
+  unreport _ held refs := (held refs).queue rfl rfl rfl (.refl _) (fun _ member => member) rfl rfl listKept
   queueBatch s unit grouped _ formed held refs := by
     have tokens := Laws.State.allQueuedTokens_queueBatch s unit grouped
     have signals := Laws.State.allSignals_queueBatch s unit grouped

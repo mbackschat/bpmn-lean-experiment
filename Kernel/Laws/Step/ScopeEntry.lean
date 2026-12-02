@@ -7,9 +7,10 @@ public import Kernel.Laws.State.Reach
 /-! # Laws of the step function: scope entries commute
 
 T66's exact-content diamond on the scope map (DC21): two units each entering a scope occurrence, through the real
-`Step.microStep`, reach exactly equal states in either order. Every identity a micro-step issues is its own unit's
-(`Issue.fresh unit n`, DC12), its position included (DC25), so the two scope keys differ because the units do: no
-premise separates the elements or parents, orders the units, or counts busy work.
+`Step.microStep` with each one's reach reports emptied once it ran, as `Step.settle` runs them, reach exactly equal
+states in either order. Every identity a micro-step issues is its own unit's (`Issue.fresh unit n`, DC12), its position
+included (DC25), so the two scope keys differ because the units do: no premise separates the elements or parents,
+orders the units, or counts busy work.
 -/
 
 @[expose] public section
@@ -62,23 +63,29 @@ theorem entered_contains {unit other : UnitKey} (cause : Cause) (element : Eleme
   · simp
 
 /-- **Scope entries commute.** Two units, each entering a scope occurrence, run in either order through the real
-micro-step to exactly equal states, their elements, parents and causes arbitrary. -/
+micro-step, each one's reach reports emptied once it ran (`Step.settle`), to exactly equal states, their elements,
+parents and causes arbitrary. -/
 theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t)
     {u v : UnitKey} (distinct : u ≠ v) (seedU : u ≠ .ofRoot .seed) (seedV : v ≠ .ofRoot .seed)
     (cause cause' : Cause) (element element' : ElementId) (parent parent' : ScopeOccurrenceId) {s : State}
     (unbatched : Unbatched s) (clean : s.draft = {}) (newU : s.transitions.contains u = false)
     (newV : s.transitions.contains v = false) (freshU : s.scopeMap[parent.child element (.fresh u 0)]? = none)
     (freshV : s.scopeMap[parent'.child element' (.fresh v 0)]? = none) :
-    (enterStep hooks ctx u cause element parent s).bind (enterStep hooks ctx v cause' element' parent') =
-      (enterStep hooks ctx v cause' element' parent' s).bind (enterStep hooks ctx u cause element parent) := by
+    (enterStep hooks ctx u cause element parent s).bind (fun t =>
+        (enterStep hooks ctx v cause' element' parent' { t with reporting := [] }).map ({ · with reporting := [] })) =
+      (enterStep hooks ctx v cause' element' parent' s).bind (fun t =>
+        (enterStep hooks ctx u cause element parent { t with reporting := [] }).map ({ · with reporting := [] })) := by
   have cancelled : s.draft.cancelled = [] := by simp [clean]
   rw [enterStep_ok quiet cause element parent unbatched cancelled newU seedU,
     enterStep_ok quiet cause' element' parent' unbatched cancelled newV seedV]
   simp only [Except.bind]
-  rw [enterStep_ok quiet cause' element' parent' (entered_unbatched u cause element parent unbatched) (entered_cancelled ..)
+  rw [enterStep_ok (s := { entered u cause element parent s with reporting := [] }) quiet cause' element' parent'
+      (entered_unbatched u cause element parent unbatched) (entered_cancelled ..)
       ((entered_contains cause element parent distinct).trans newV) seedV,
-    enterStep_ok quiet cause element parent (entered_unbatched v cause' element' parent' unbatched) (entered_cancelled ..)
+    enterStep_ok (s := { entered v cause' element' parent' s with reporting := [] }) quiet cause element parent
+      (entered_unbatched v cause' element' parent' unbatched) (entered_cancelled ..)
       ((entered_contains cause' element' parent' (Ne.symm distinct)).trans newU) seedU]
+  simp only [Except.map]
   have issues : ∀ i j, Issue.fresh u i ≠ Issue.fresh v j := fun _ _ same => distinct (Issue.fresh.inj same).1
   have keys : parent.child element (.fresh u 0) ≠ parent'.child element' (.fresh v 0) := fun same => by
     have segments := ScopeOccurrenceId.child_eq_iff.mp same

@@ -414,6 +414,7 @@ theorem formed_stepAlongside (precedes : Compensable → Compensable → Prop) (
     StepAlongside program (Formed precedes) where
   toFrameAlongside := formed_frameAlongside precedes program
   journal _ _ _ _ kept _ _ _ := kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
+  unreport _ kept := kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
   queueBatch s unit grouped _ _ kept := by
     have fewer := Laws.State.allSignals_queueBatch s unit grouped
     rw [Laws.State.queueBatch_grouped_eq] at fewer ⊢

@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Proofs.Frame
-public import Kernel.Laws.Step.Indexed
+public import Kernel.Laws.Step.Settled
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.Scopes
 public import Kernel.Proofs.Cancellation.Compacts
@@ -524,7 +524,9 @@ theorem removedEndOnce {hooks : Hooks} (kept : MicroStepsKeepEnds hooks)
   obtain ⟨⟨⟨settledFormed, settledKept⟩, _⟩, settledDraft⟩ := Laws.Step.settle_induction
     (fun s => (Laws.Step.EndsInv start none (Laws.Step.inputCtx hooks program input).program s ∧ Laws.Step.Between s) ∧
       s.draft.ended = [])
-    (fun log unit s s' holds closure => kept.2 _ log unit start s s' holds.1.1 holds.1.2 closure) _ _ _ moved settled
+    (fun log unit s s' holds closure => kept.2 _ log unit start s s' holds.1.1 holds.1.2 closure)
+    (fun s holds => ⟨⟨⟨Laws.State.reports_wellFormed holds.1.1.1 [], Laws.Step.EndsKept.unreport s holds.1.1.2⟩,
+      holds.1.2.untabled, holds.1.2.seed⟩, holds.2⟩) _ _ _ moved settled
     ⟨movedHolds, movedDraft⟩ settling
   have compacted := Laws.Step.orderJournal_of made
   -- The commit renames only fresh issues; the removed occurrence's key was committed before the input.

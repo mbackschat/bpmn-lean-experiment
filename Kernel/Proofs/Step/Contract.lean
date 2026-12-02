@@ -607,4 +607,11 @@ theorem registered_sourced {inv src : Program → State → Prop} (contract : La
 
 end Contract
 
+/-- **The registered hooks are offer-stable** (`Laws.Step.OfferStable`): the Gateway hook refuses an offer only by what
+`Laws.Flow.arriveGateway_refused_congr` reads. -/
+theorem registered_offerStable : Laws.Step.OfferStable Registry.hooks :=
+  fun _ _ _ _ _ _ _ _ _ program incoming' agree parkedS parkedT ran same => by
+    rw [Laws.Registry.hooks_arriveGateway] at ran ⊢
+    exact Laws.Flow.arriveGateway_refused_congr program incoming' agree parkedS parkedT ran same
+
 end Kernel.Proofs.Step

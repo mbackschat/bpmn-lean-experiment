@@ -23,7 +23,7 @@ theorem takeToken_eq (state : State) (unit : UnitKey) :
       busyCount := busyUnmark state.busyCount ((state.queuedTokens[unit]?).toList.map (·.busyScope))
       idled := idleReport state.idled unit ((state.queuedTokens[unit]?).toList.map (·.busyScope))
       tokensIn := tokensReplaced state.tokensIn ((state.queuedTokens[unit]?).map (·.busyScope)) unit
-      reachIn := reachUnmark state.reachIn ((state.queuedTokens[unit]?).toList.flatMap Token.flowReach) } := by
+      reachIn := reachUnmark state.reachIn ((state.queuedTokens[unit]?).toList.flatMap Token.flowReach), reporting := state.reachReported (((state.queuedTokens[unit]?).toList.flatMap Token.flowReach).map (·.1)) } := by
   simp only [State.takeToken]
 
 theorem tokensOf_eq (state : State) (scope : ScopeOccurrenceId) : state.tokensOf scope =
@@ -37,7 +37,7 @@ theorem tokensBusy_def (state : State) (scope : ScopeOccurrenceId) :
 /-- Taking a token off the queue commutes with setting the issuer. -/
 theorem takeToken_issuing (state : State) (unit issuing : UnitKey) (next : Nat) :
     { state.takeToken unit with issuing, issueNext := next } = { state with issuing, issueNext := next }.takeToken unit := by
-  simp only [State.takeToken]
+  simp only [State.takeToken, State.reachReported]
 
 theorem rekindItem_eq (state : State) (id : ItemKey) (kind : OpenKind) :
     state.rekindItem id kind =
@@ -57,7 +57,7 @@ theorem park_eq (state : State) (waiting : Parked) :
       idled := idleReport state.idled state.issuing
         ((state.slots.parkedMap[waiting.occurrence]?).toList.map fun _ => waiting.occurrence.scope)
       reachIn := reachUnmark (reachMark state.reachIn waiting.reach)
-        ((state.slots.parkedMap[waiting.occurrence]?).toList.flatMap fun flow => Parked.reach { occurrence := waiting.occurrence, flow }) } := by
+        ((state.slots.parkedMap[waiting.occurrence]?).toList.flatMap fun flow => Parked.reach { occurrence := waiting.occurrence, flow }), reporting := state.reachReported ((waiting.reach ++ (state.slots.parkedMap[waiting.occurrence]?).toList.flatMap fun flow => Parked.reach { occurrence := waiting.occurrence, flow }).map (·.1)) } := by
   unfold State.park; rfl
 
 /-- A list without duplicates read off `eraseDups`. -/
@@ -122,7 +122,7 @@ theorem unpark_eq (state : State) (consumed : List Parked) :
           parkedBy := parkedReport state.slots.parkedBy state.issuing (State.unparkedOf state.slots.parkedMap consumed) }
         busyCount := busyUnmark state.busyCount ((State.unparkedOf state.slots.parkedMap consumed).map (·.occurrence.scope))
         idled := idleReport state.idled state.issuing ((State.unparkedOf state.slots.parkedMap consumed).map (·.occurrence.scope))
-        reachIn := reachUnmark state.reachIn ((State.unparkedOf state.slots.parkedMap consumed).flatMap Parked.reach) } := by
+        reachIn := reachUnmark state.reachIn ((State.unparkedOf state.slots.parkedMap consumed).flatMap Parked.reach), reporting := state.reachReported (((State.unparkedOf state.slots.parkedMap consumed).flatMap Parked.reach).map (·.1)) } := by
   unfold State.unpark
   dsimp only
   rw [unparked_erase]
@@ -134,7 +134,7 @@ theorem putHeld_eq (state : State) (occurrence : Occurrence) :
         busyCount := busyUnmark (busyMark state.busyCount [occurrence.scope]) (state.slots.heldMap[occurrence.id]?).toList
         idled := idleReport state.idled state.issuing (state.slots.heldMap[occurrence.id]?).toList
         reachIn := reachUnmark (reachMark state.reachIn (Held.reach { occurrence := occurrence.id, scope := occurrence.scope }))
-          ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }) } := by
+          ((state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }), reporting := state.reachReported ((Held.reach { occurrence := occurrence.id, scope := occurrence.scope } ++ (state.slots.heldMap[occurrence.id]?).toList.flatMap fun scope => Held.reach { occurrence := occurrence.id, scope }).map (·.1)) } := by
   unfold State.putHeld; rfl
 
 theorem retain_eq (state : State) (retained : List Compensable) :

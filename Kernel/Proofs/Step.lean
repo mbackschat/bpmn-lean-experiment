@@ -159,15 +159,15 @@ theorem bodyPhases : Laws.Step.BodyPhases Laws.State.WellFormed :=
     issuer := fun _ _ formed => formed.issuer }
 
 /-- The phases `Step` runs itself keep `Laws.State.WellFormed` (`Laws.Step.Phases`): the body's (`bodyPhases`),
-journalling the draft, moving the batches under the unit key and ordering the journal at the commit. -/
+journalling the draft, moving the batches under the unit key, emptying the reach reports, then ordering the journal. -/
 theorem phases : Laws.Step.Phases Laws.State.WellFormed :=
   { bodyPhases with
     journal := fun _ _ _ _ formed fresh started _ => Laws.State.journal_wellFormed formed fresh started
     queueBatch := fun _ _ unit grouped _ formed => Laws.State.queueBatch_wellFormed formed unit grouped
     enterUnit := fun _ _ _ formed unrun _ untabled => Laws.State.enterUnit_wellFormed formed unrun untabled
     leaveUnit := fun _ _ formed ran seed => Laws.State.leaveUnit_wellFormed formed ran seed
-    runOrder := fun _ _ _ _ formed counted batches keys _ made =>
-      Laws.Step.orderJournal_wellFormed formed counted batches keys made }
+    unreport := fun _ _ formed => Laws.State.reports_wellFormed formed []
+    runOrder := fun _ _ _ _ formed counted batches keys _ made => Laws.Step.orderJournal_wellFormed formed counted batches keys made }
 
 /-- The completion pipeline's own phases keep `Laws.State.WellFormed` (`Laws.Step.PipelinePhases`). -/
 theorem pipelinePhases : Laws.Step.PipelinePhases Laws.State.WellFormed where

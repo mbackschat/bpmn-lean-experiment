@@ -191,7 +191,8 @@ theorem closureAlongside_both (a : ClosureAlongside program A) (b : ClosureAlong
       ⟨a.journal s unit transition formed held.1 unjournalled started ended,
         b.journal s unit transition formed held.2 unjournalled started ended⟩
     queueBatch := fun s unit grouped groups formed held =>
-      ⟨a.queueBatch s unit grouped groups formed held.1, b.queueBatch s unit grouped groups formed held.2⟩ }
+      ⟨a.queueBatch s unit grouped groups formed held.1, b.queueBatch s unit grouped groups formed held.2⟩
+    unreport := fun s held => ⟨a.unreport s held.1, b.unreport s held.2⟩ }
 
 end Both
 

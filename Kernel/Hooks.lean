@@ -216,7 +216,7 @@ structure Ctx where
 
 /-- Whether the order position `a` comes no later than `b` in the closure in progress (DC13): every site that orders
 open items or other positions reads this. -/
-def Ctx.positionLe (ctx : Ctx) : Issue → Issue → Bool := Issue.notAfter ctx.issuerOrder
+@[expose] def Ctx.positionLe (ctx : Ctx) : Issue → Issue → Bool := Issue.notAfter ctx.issuerOrder
 
 /-- A number for `activation` in the closure in progress: a pending activation's is its counter's count, which no step
 of a closure writes (`Step.advanceCounters` does at commit), plus the issues `earlier` counts before it on its counter.

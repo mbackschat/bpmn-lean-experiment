@@ -372,6 +372,22 @@ export function occurrenceIdParts(id: OccurrenceId): Readonly<{ scope: ScopeOccu
   return { scope: id.slice(end + 1) as ScopeOccurrenceId, element, ordinal };
 }
 
+/**
+ * The scope occurrence `id` leads with: `occurrenceIdParts(id).scope`, read past the element and the issue's text without
+ * decoding the issue, as `readIssue` steps over it.
+ */
+export function occurrenceIdScope(id: OccurrenceId): ScopeOccurrenceId {
+  const colon = id.indexOf(":");
+  let at = colon + 1 + Number(id.slice(0, colon)) + 1;
+  if (id.charCodeAt(at) !== 0x7e) {
+    while (at < id.length && id.charCodeAt(at) >= 0x30 && id.charCodeAt(at) <= 0x39) at += 1;
+    return id.slice(at + 1) as ScopeOccurrenceId;
+  }
+  const dot = id.indexOf(".", at);
+  const length = id.indexOf(":", dot);
+  return id.slice(length + 1 + Number(id.slice(dot + 1, length)) + 1) as ScopeOccurrenceId;
+}
+
 /** Whether the scope occurrence `outer` is `inner` or encloses it: Lean's test that `outer`'s segments end `inner`'s. */
 export function scopeEncloses(outer: ScopeOccurrenceId, inner: ScopeOccurrenceId): boolean {
   if (!inner.endsWith(outer)) return false;

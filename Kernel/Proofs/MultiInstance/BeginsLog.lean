@@ -269,6 +269,8 @@ structure RidesLog (hooks : Hooks) (carried : RunLog → Program → State → P
   pipeline : ∀ T log unit, Laws.Step.PipelinePhases (side T log unit)
   kept : ∀ T log unit program s, side T log unit program s → WellFormed program s ∧ BeginsKept program T log unit s
   clock : ∀ log program (s : State) atMs, carried log program s → carried log program { s with logicalTimeMs := atMs }
+  /-- `Step.settle` empties the reach reports between micro-steps. -/
+  unreport : ∀ log program (s : State), carried log program s → carried log program { s with reporting := [] }
   enter : ∀ program log (before : State) unit, carried log program before →
     WellFormed program { before with issuing := unit, issueNext := 0 } ∧
       BeginsKept program before.transitions log unit { before with issuing := unit, issueNext := 0 } →
@@ -293,6 +295,7 @@ theorem ridesLog_self {hooks : Hooks}
   pipeline := pipeline
   kept _ _ _ _ _ held := held
   clock _ _ _ _ _ := trivial
+  unreport _ _ _ _ := trivial
   enter _ _ _ _ _ entered := entered
   conclude _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ := trivial
 
@@ -463,6 +466,10 @@ theorem logged_settles {ctx : Ctx} {unit issuer : UnitKey} {cause : Cause} {elem
     (fun log s => (Logged ctx.program log s ∧ carried log ctx.program s) ∧ Laws.Step.Between s)
     (fun _ _ _ _ holds step => logged_step contract wellFormed formed formedPipeline framing facts carries holds.1.1
       holds.1.2 holds.2 step)
+    (fun _ s holds => ⟨⟨⟨Laws.State.reports_wellFormed holds.1.1.1 [], fun apart =>
+      ⟨(holds.1.1.2 apart).1.carry ⟨fun o inside unbegun => .inl (Laws.State.occurrences_congr rfl ▸ inside),
+        fun _ pending => .inl pending, rfl, rfl, rfl⟩, (holds.1.1.2 apart).2⟩⟩,
+      carries.unreport _ _ s holds.1.2⟩, holds.2.untabled, holds.2.seed⟩)
     _ _ _ _ _ movedLogged settling).1
 
 include contract phases wellFormed formed formedPipeline framing facts carries relative auxBased entry queued in

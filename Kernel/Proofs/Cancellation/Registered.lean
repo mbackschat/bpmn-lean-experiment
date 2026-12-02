@@ -112,7 +112,8 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
       have reported := unpark_parkedStep s consumed
       rw [Laws.State.unpark_eq] at reported ⊢
       exact .same (parked := fun _ kept => Laws.State.mem_parkedList_unconsumed kept)
-        (idle := .unmark (marked := []) rfl rfl fun _ inside => inside) (parkedStep := reported)) holds.2⟩
+        (idle := .unmark (marked := []) rfl rfl fun _ inside => inside) (parkedStep := reported)
+          (reachStep := .shift [] _ rfl rfl rfl)) holds.2⟩
   parked s waiting holds member := ops.parked s waiting holds.1 member
   begun s occurrence holds member begun := ops.begun s occurrence holds.1 member begun
   reparked := ops.reparked
@@ -584,7 +585,9 @@ theorem framing_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases 
     pipeline := fun b => Laws.Step.complete_keeps (contract b) (body b) (framedBy_pipelinePhases b pipeline)
       Proofs.State.stateFacts
     queueBatch := fun s unit grouped => (by constructor <;> rw [Laws.State.queueBatch_grouped_eq]), queueIdle := fun _ _ _ _ held => idleReported_queueBatch held,
-    queueParked := fun _ _ _ _ held => parkedReported_queueBatch held, formed := fun _ _ formed => formed }
+    queueParked := fun _ _ _ _ held => parkedReported_queueBatch held,
+    queueReach := fun _ _ _ _ held => (reported_queueBatch held).2, formed := fun _ _ formed => formed,
+    queueUnbatched := fun s unit grouped => Laws.State.queueBatch_unbatched s unit grouped, offers := Proofs.Step.registered_offerStable }
 
 /-- The registered hooks and `Step`'s phases keep beside `WellFormed` the counters of the state a closure starts from
 (`Laws.State.CountersFrom`, DC12) and every occurrence keyed in its scope occurrence (`Proofs.Frame.Keyed`, DC26), for
@@ -681,14 +684,13 @@ settled closure. -/
 theorem endsKept_closureAlongside (b : State) (program : Program) :
     ClosureAlongside program (Laws.Step.EndsKept b none) where
   toFrameAlongside := (endsKept_alongside b none program).toFrameAlongside
+  unreport s kept := Laws.Step.EndsKept.unreport s kept
   journal s _ transition _ kept fresh _ ended := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (by
     simp only [Laws.Step.endKeys]
     refine List.Perm.map _ ((List.Perm.append_right _ ((Laws.State.values_insert_perm fresh).flatMap_right _)).trans ?_)
     simp only [List.flatMap_cons, ended]
     simpa using List.perm_append_comm)
-  queueBatch s unit _ _ _ kept := by
-    rw [Laws.State.queueBatch_grouped_eq]
-    exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
+  queueBatch s unit _ _ _ kept := by rw [Laws.State.queueBatch_grouped_eq]; exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   dequeue _ _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   unqueue _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   untoken _ _ _ _ kept := by rw [Laws.State.takeToken_eq]; exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
