@@ -19,8 +19,6 @@ namespace Kernel.Laws.Step
 
 open Kernel Kernel.Step Kernel.Laws.State
 
-attribute [local ext] Kernel.State
-
 /-- The micro-step of `unit` that enters a scope occurrence of `element` in `parent`, holding no variables. -/
 def enterStep (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (cause : Cause) (element : ElementId)
     (parent : ScopeOccurrenceId) (state : State) : Outcome :=
@@ -97,26 +95,30 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     fun same => keys (Std.LawfulEqCmp.eq_of_compare same).symm
   obtain ⟨signals, tokens, intents⟩ := unbatched
   congr 1
-  apply State.ext <;> simp only [entered, journalDraft_eq, enterScope_eq, queueBatch_grouped_eq, Option.getD_none, clean, signals, tokens, intents,
+  simp only [entered, journalDraft_eq, enterScope_eq, queueBatch_grouped_eq, Option.getD_none, clean, signals, tokens, intents,
     List.zipIdx_nil, List.foldl_nil, List.isEmpty_nil, ite_true]
-  all_goals first
-    | exact Keyed.insert_pairs_comm _ _ _ _ _ (issues 0 0) (issues 0 1) (issues 1 0) (issues 1 1)
-    | exact Keyed.insert_comm_ne _ _ _ keys
-    | exact Keyed.insert_comm_ne _ _ _ distinct
-    | exact offerCounted_comm distinct newU newV rfl rfl rfl rfl rfl rfl rfl rfl
-    | (simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none, State.calledAt,
-        List.filterMap_nil, busyUnmark_nil]
-       exact busyMark_swap ..)
-    | (simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none, State.calledAt,
-        List.filterMap_nil, idleReport_nil]
-       exact idleReport_comm ..)
-    | (simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none, State.calledAt,
-        List.flatMap_nil, reachUnmark_nil]
-       exact reachMark_swap ..)
-    | (simp only [ownerIn, Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.bind_none,
-        ownersDrop, ownersPut]; done)
-    | (simp only [State.calledAt, Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
-        List.filterMap_nil, countUnmark, leftRecord, List.foldl_nil]; done)
-    | skip
+  congr 1
+  case e_scopeMap | e_variables => exact Keyed.insert_comm_ne _ _ _ keys
+  case e_issued => exact Keyed.insert_pairs_comm _ _ _ _ _ (issues 0 0) (issues 0 1) (issues 1 0) (issues 1 1)
+  case e_transitions => exact Keyed.insert_comm_ne _ _ _ distinct
+  case e_offerRounds => exact offerCounted_comm distinct newU newV rfl rfl rfl rfl rfl rfl rfl rfl
+  case e_busyCount =>
+    simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
+      List.filterMap_nil, busyUnmark_nil]
+    exact busyMark_swap ..
+  case e_idled =>
+    simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
+      List.filterMap_nil, idleReport_nil]
+    exact idleReport_comm ..
+  case e_reachIn =>
+    simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
+      List.flatMap_nil, reachUnmark_nil]
+    exact reachMark_swap ..
+  case e_owners =>
+    simp only [ownerIn, Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.bind_none,
+      ownersDrop, ownersPut]
+  case e_calledIn | e_leftInstances =>
+    simp only [State.calledAt, Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
+      List.filterMap_nil, countUnmark, leftRecord, List.foldl_nil]
 
 end Kernel.Laws.Step

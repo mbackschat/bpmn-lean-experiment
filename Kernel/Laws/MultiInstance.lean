@@ -867,17 +867,26 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
   rename_i passed
   simp only [Bool.or_eq_true, Bool.not_eq_true', not_or, Bool.not_eq_false] at passed
   refine ⟨run, loop, index, output, found, looped, indexed, submitted_fits looped submittedOk,
-    Bool.and_eq_true _ _ ▸ passed.2, ?_, fun filled => ?_⟩
-  all_goals repeat' split at ran
-  all_goals first
-    | (cases ran; done)
-    | (cases ran; exact ⟨_, _, .inl rfl, .inl rfl⟩)
-    | (cases ran; exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, .inl rfl⟩)
-    | (cases ran; exact ⟨_, _, .inl rfl, .inr ⟨_, rfl⟩⟩)
-    | (cases ran; exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, .inr ⟨_, rfl⟩⟩)
-    | (cases ran; exact ⟨_, _, .inl rfl, rfl⟩)
-    | (cases ran; exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, rfl⟩)
-    | simp_all
+    Bool.and_eq_true _ _ ▸ passed.2, ?ends, fun filled => ?exhausts⟩
+  case ends =>
+    repeat' split at ran
+    -- The split's hypothesis on the body's counter locals says which `Counted` case holds: a wrong guess fails only
+    -- after unfolding both outcomes, about 0.3 s a goal (2026-12-02, profiled).
+    all_goals first
+      | (cases ran; done)
+      | (have _ : Feature.MultiInstance.counterLocals ctx (Feature.MultiInstance.bodyCounts loop
+            (run.fill index output).iterations.size (run.fill index output).completed) = [] := by assumption
+         cases ran
+         first | exact ⟨_, _, .inl rfl, .inl rfl⟩ | exact ⟨_, _, .inl rfl, .inr ⟨_, rfl⟩⟩)
+      | (cases ran
+         first | exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, .inl rfl⟩ | exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, .inr ⟨_, rfl⟩⟩)
+  case exhausts =>
+    repeat' split at ran
+    all_goals first
+      | (cases ran; done)
+      | (cases ran; exact ⟨_, _, .inl rfl, rfl⟩)
+      | (cases ran; exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, rfl⟩)
+      | simp_all
 
 /-- The slot of a coherent body's run that its running-scope index reads for a completing instance is active in that
 instance's scope occurrence. -/
@@ -1049,7 +1058,9 @@ theorem holdsCounts_lookup {ctx : Ctx} {variables : List (String × Value)} {nam
   · rename_i actual expected found same
     obtain rfl := Option.some.inj same
     rw [found]
-    cases actual <;> simp_all
+    cases actual <;> first
+      | exact absurd each Bool.false_ne_true
+      | exact congrArg (some ∘ Value.int) (eq_of_beq each)
   · cases each
 
 /-- The filled slots `MultiInstance.bodyCounts` counts. -/

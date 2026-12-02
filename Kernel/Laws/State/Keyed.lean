@@ -318,8 +318,8 @@ theorem mem_values_foldl {list : List ν} {m : TreeMap κ ν compare} (keyed : K
       (fun old member => fresh old member new (List.mem_cons_self ..))]
     simp only [List.mem_cons]
     constructor
-    · rintro ((h | h) | h) <;> simp_all
-    · rintro (h | h | h) <;> simp_all
+    · rintro ((h | h) | h) <;> first | exact .inl h | exact .inr (.inl h) | exact .inr (.inr h)
+    · rintro (h | h | h) <;> first | exact .inl (.inl h) | exact .inl (.inr h) | exact .inr h
 
 theorem mem_ofList {list : List ν} (nodup : (list.map key).Nodup) {value : ν} :
     value ∈ values (ofList key list) ↔ value ∈ list := by

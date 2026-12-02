@@ -189,7 +189,11 @@ instance : Std.LawfulEqOrd ClaimSlot where
     have slots : a.scopeSlot? = b.scopeSlot? := Std.LawfulEqOrd.eq_of_compare h.2.1
     have items : a.claimItem = b.claimItem := Std.LawfulEqOrd.eq_of_compare h.2.2.1
     have activations : a.claimActivation = b.claimActivation := Std.LawfulEqOrd.eq_of_compare h.2.2.2
-    cases a <;> cases b <;> simp_all [ClaimSlot.claimRank, ClaimSlot.scopeSlot?, ClaimSlot.claimItem, ClaimSlot.claimActivation]
+    cases a <;> cases b <;>
+      simp only [ClaimSlot.claimRank, ClaimSlot.scopeSlot?, ClaimSlot.claimItem, ClaimSlot.claimActivation,
+          Option.some.injEq]
+        at ranks slots items activations <;>
+      subst_vars <;> first | rfl | contradiction
 
 /-- Whether the order position `a` comes no later than `b` (DC13): a committed position by its number, before every pending
 one, which the closure in progress issued; two pending positions by their units under `units`, then by their index in the

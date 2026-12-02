@@ -682,11 +682,7 @@ theorem leaveScope_reporting_perm (u : State) (scope : ScopeOccurrenceId) {repor
   simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def,
     parkedWithin_def, itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def,
     State.clearedReach, keyOf_eq, State.calledAt, State.calledBelow, State.reachReported]
-  split <;> split
-  all_goals first
-    | exact perm
-    | exact (List.Perm.refl _).append perm
-    | exact (List.Perm.refl _).append ((List.Perm.refl _).append perm)
+  split <;> split <;> (try simp only [List.perm_append_left_iff]) <;> exact perm
 
 theorem withoutRecord_reporting (s : State) (id : OccurrenceId) : (s.withoutRecord id).reporting = id.scope :: s.reporting := by
   simp only [State.withoutRecord]

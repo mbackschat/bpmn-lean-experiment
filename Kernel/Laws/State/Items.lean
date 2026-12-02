@@ -130,8 +130,8 @@ theorem mem_foldl {items : List OpenItem} {m : OpenItems} (keyed : KeyedBy m) (n
       (fun old member => fresh old member new (List.mem_cons_self ..))]
     simp only [List.mem_cons]
     constructor
-    · rintro ((h | h) | h) <;> simp_all
-    · rintro (h | h | h) <;> simp_all
+    · rintro ((h | h) | h) <;> first | exact .inl h | exact .inr (.inl h) | exact .inr (.inr h)
+    · rintro (h | h | h) <;> first | exact .inl (.inl h) | exact .inl (.inr h) | exact .inr h
 
 @[simp] theorem mem_ofItems_singleton {new item : OpenItem} : item ∈ itemList (ofItems [new]) ↔ item = new := by
   simp [ofItems, mem_itemList_insert keyedBy_empty, itemList_empty]

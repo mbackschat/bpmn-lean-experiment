@@ -571,7 +571,8 @@ instance : Std.LawfulEqOrd Issue where
     have tags : a.tag = b.tag := Std.LawfulEqOrd.eq_of_compare h.1
     have numbers : a.number = b.number := Std.LawfulEqOrd.eq_of_compare h.2.1
     have units : a.unit? = b.unit? := Std.LawfulEqOrd.eq_of_compare h.2.2
-    cases a <;> cases b <;> simp_all [Issue.tag, Issue.number, Issue.unit?]
+    cases a <;> cases b <;> simp only [Issue.tag, Issue.number, Issue.unit?, Option.some.injEq] at tags numbers units <;>
+      subst_vars <;> first | rfl | contradiction
 
 /-- One step down the scope tree: the element a scope occurrence was entered for, and its issue among the scope
 occurrences of that element entered in the same parent, an ordinal once committed. -/

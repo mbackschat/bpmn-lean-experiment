@@ -55,7 +55,7 @@ theorem beginOccurrence_incoming (state : State) (request : BeginRequest) (role 
 
 /-- A reservation arrives on no flow. -/
 theorem reserve_incoming (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
-    (state.reserve element scope).2.incoming = none := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
+    (state.reserve element scope).2.incoming = none := by rfl
 
 /-- `beginOccurrence` places the begun occurrence over its state, without the reservation's record in DC26. -/
 theorem beginOccurrence_placed (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
@@ -176,7 +176,7 @@ theorem startReserved_facts {state : State} {occurrence : Occurrence} (sourceTyp
   split
   · rename_i begun
     exact ⟨member, begun, rfl, rfl, rfl, rfl, rfl⟩
-  · refine ⟨?_, by simp, by simp, by simp, by simp [State.recordStart], by simp, by simp [State.recordStart]⟩
+  · refine ⟨?_, by rfl, by rfl, by rfl, by rfl, by rfl, by rfl⟩
     simp only [State.recordStart, occurrences_eq]
     exact mem_occurrenceList_insert_self
 
@@ -481,7 +481,7 @@ theorem visible_go (state : State) (program : Program) :
         (state.ownVariables id).filter (state.shows program id ·.1) ++
           if state.calledRoot id then [] else go fuel ((state.scopeOf? id).bind (·.parent)) :=
   ⟨visibleWalk state program, fun scope => visible_walk state program scope.segments scope rfl _ (by omega),
-    fun _ => by simp [visibleWalk], fun _ => rfl, fun _ _ => by simp only [visibleWalk, State.frame]⟩
+    fun _ => by rfl, fun _ => rfl, fun _ _ => by rfl⟩
 
 /-- `State.owner?`: the first scope occurrence whose frame binds the name, up to and including a called root. -/
 theorem owner?_go (state : State) (name : String) :
@@ -598,8 +598,8 @@ theorem reserve_slots (state : State) (element : ElementId) (scope : ScopeOccurr
 theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
     Reserves state (state.reserve element scope).1 element scope (state.reserve element scope).2 := by
   have instances : ∀ x, (state.reserve element scope).1.instanceOf x = state.instanceOf x :=
-    instanceOf_congr (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue])
-      (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue])
+    instanceOf_congr (by rfl)
+      (by rfl)
   have id : (state.reserve element scope).2.id = { scope, element, ordinal := .fresh state.issuing state.issueNext } := by
     simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
   have issued : (state.reserve element scope).1.issued =
@@ -607,52 +607,52 @@ theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOcc
         (.fresh state.issuing (state.issueNext + 1)) (.activation { processInstance := state.instanceOf scope, element, role := .element }) := by
     simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
   have next := occurrence_next₂ (before := state) (after := (state.reserve element scope).1) (scope := scope)
-    (element := element) (by simp [State.scopes, standingKeys, State.reserve, State.activate, State.issueOccurrence, State.issue])
-    (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue]) (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue]) issued
+    (element := element) (by rfl)
+    (by rfl) (by rfl) issued
   refine {
-      occurrenceMap := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
+      occurrenceMap := by rfl,
       fresh := fun fresh _ => id ▸ next.1 fresh,
       issued := fun fresh within => id ▸ next.2.1 fresh (by simpa [State.reserve] using within),
       occurrenceGrows := next.2.2, table := fun fresh => .insert_insert fresh issued,
       slotsFrom := fun fresh below _ _ held => (slots_of_activate issued held).imp (fun held => held) fun same => by
         subst same; exact (instanceOf_tabled below scope).grow (.insert_insert fresh issued),
-      issuer := fun fresh => fresh.issue_issue issued (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue]) (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue]) (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue]),
-      scopeOrdinals := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], kind := by simp [State.reserve],
-      occurrenceOrdinals := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      placed := by simp [State.reserve], role := by simp [State.reserve], unbegun := by simp [State.reserve],
+      issuer := fun fresh => fresh.issue_issue issued (by rfl) (by rfl) (by rfl),
+      scopeOrdinals := by rfl, kind := by rfl,
+      occurrenceOrdinals := by rfl,
+      placed := by rfl, role := by rfl, unbegun := by rfl,
       positioned := fun unit index same => by
         have taken : (state.reserve element scope).2.position = .fresh state.issuing state.issueNext := by
           simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
         rw [taken] at same; cases same; rw [issued]
         exact ⟨_, double_first _ _ _ _ _⟩,
-      activated := fun keyed => ?_, scopeMap := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      instances := instances, instanceId := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
+      activated := fun keyed => ?_, scopeMap := by rfl,
+      instances := instances, instanceId := by rfl,
       itemMap := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      tokens := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue, allQueuedTokens],
-      signals := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue, allSignals],
-      queues := .of_eq (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue])
-        (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue])
-        (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue])
-        (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue]),
-      variables := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      journal := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], transitions := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      issuing := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      busyCount := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], idled := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], reporting := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue, State.reachReported],
-      draft := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      status := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      failure := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
-      slots := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], continued := rfl, keyed := by rw [id] }
+      tokens := by rfl,
+      signals := by rfl,
+      queues := .of_eq (by rfl)
+        (by rfl)
+        (by rfl)
+        (by rfl),
+      variables := by rfl,
+      journal := by rfl, transitions := by rfl,
+      issuing := by rfl,
+      busyCount := by rfl, idled := by rfl, reporting := by rfl,
+      draft := by rfl,
+      status := by rfl,
+      failure := by rfl,
+      slots := by rfl, continued := rfl, keyed := by rw [id] }
   have numbered : (state.reserve element scope).2.activation = .fresh state.issuing (state.issueNext + 1) := by
     simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
   rw [numbered]
-  exact Activated.of_issue_issue issued (by simp [State.reserve, State.activate, State.issueOccurrence, State.issue])
+  exact Activated.of_issue_issue issued (by rfl)
 
 /-- `State.recordStart` journals the start under the key its result reads. -/
 private theorem recordStart_started (state : State) (occurrence : Occurrence) (sourceType : String) :
     (State.recordStart state occurrence sourceType).draft.started = state.draft.started ++ [{
       occurrence := key (State.recordStart state occurrence sourceType) occurrence, owner := occurrence.scope, sourceType }] := by
   have same : key (State.recordStart state occurrence sourceType) occurrence = key state occurrence :=
-    key_congr (instanceOf_congr (by simp [State.recordStart]) (by simp [State.recordStart]) _)
+    key_congr (instanceOf_congr (by rfl) (by rfl) _)
   rw [same]
   simp only [State.recordStart, keyOf_eq]
 
@@ -667,18 +667,18 @@ theorem startReserved_starts (state : State) {occurrence : Occurrence} (sourceTy
   simp only [State.startReserved, unbegun, Bool.false_eq_true, ite_false]
   intro instances
   refine {
-      occurrenceMap := by simp [State.recordStart], started := ?_,
-      scopeMap := by simp [State.recordStart], instances := instances, scopeOrdinals := by simp [State.recordStart],
-      instanceId := by simp [State.recordStart], activations := by simp [State.recordStart],
-      occurrenceOrdinals := by simp [State.recordStart], itemMap := by simp [State.recordStart],
-      tokens := by simp [State.recordStart, allQueuedTokens], signals := by simp [State.recordStart, allSignals],
-      queues := .of_eq (by simp [State.recordStart]) (by simp [State.recordStart]) (by simp [State.recordStart])
-        (by simp [State.recordStart]),
-      variables := by simp [State.recordStart], journal := by simp [State.recordStart], transitions := by simp [State.recordStart],
-      ended := by simp [State.recordStart], status := by simp [State.recordStart],
-      failure := by simp [State.recordStart], slots := by simp [State.recordStart],
-      issued := by simp [State.recordStart], issuing := by simp [State.recordStart],
-      issueNext := by simp [State.recordStart] }
+      occurrenceMap := by rfl, started := ?_,
+      scopeMap := by rfl, instances := instances, scopeOrdinals := by rfl,
+      instanceId := by rfl, activations := by rfl,
+      occurrenceOrdinals := by rfl, itemMap := by simp [State.recordStart],
+      tokens := by rfl, signals := by rfl,
+      queues := .of_eq (by rfl) (by rfl) (by rfl)
+        (by rfl),
+      variables := by rfl, journal := by rfl, transitions := by rfl,
+      ended := by rfl, status := by rfl,
+      failure := by rfl, slots := by rfl,
+      issued := by rfl, issuing := by rfl,
+      issueNext := by rfl }
   rw [recordStart_started]
   simp [key]
 
@@ -717,23 +717,23 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
             · simp [h]
             · simp [named, Ne.symm h],
           started := by rw [recordStart_started], scope := rfl, isBegun := rfl,
-          source := .inl ⟨reserved, member, named, placed, rfl, rfl, rfl, rfl, by simp [State.recordStart],
-            by simp [State.recordStart]⟩,
-          scopeMap := keeps.1, instances := instances, instanceId := by simp [State.recordStart],
-          scopeOrdinals := by simp [State.recordStart], occurrenceOrdinals := by simp [State.recordStart],
-          itemMap := ⟨by simp [State.recordStart], .inl (by simp [State.recordStart])⟩,
-          tokens := by simp [State.recordStart, allQueuedTokens],
-          signals := by simp [State.recordStart, allSignals], variables := keeps.2.1,
-          queues := .of_eq (by simp [State.recordStart]) (by simp [State.recordStart]) (by simp [State.recordStart])
-            (by simp [State.recordStart]),
-          journal := by simp [State.recordStart], transitions := by simp [State.recordStart],
-          issuing := by simp [State.recordStart], ended := by simp [State.recordStart],
-          status := by simp [State.recordStart], failure := by simp [State.recordStart],
-          slots := by simp [State.recordStart], continued := rfl,
-          table := fun _ => .of_eq (by simp [State.recordStart]),
+          source := .inl ⟨reserved, member, named, placed, rfl, rfl, rfl, rfl, by rfl,
+            by rfl⟩,
+          scopeMap := keeps.1, instances := instances, instanceId := by rfl,
+          scopeOrdinals := by rfl, occurrenceOrdinals := by rfl,
+          itemMap := ⟨by rfl, .inl (by rfl)⟩,
+          tokens := by rfl,
+          signals := by rfl, variables := keeps.2.1,
+          queues := .of_eq (by rfl) (by rfl) (by rfl)
+            (by rfl),
+          journal := by rfl, transitions := by rfl,
+          issuing := by rfl, ended := by rfl,
+          status := by rfl, failure := by rfl,
+          slots := by rfl, continued := rfl,
+          table := fun _ => .of_eq (by rfl),
           slotsFrom := fun _ _ _ _ held => .inl (by simpa [State.recordStart] using held),
-          issuer := fun fresh => fresh.same (by simp [State.recordStart]) (by simp [State.recordStart])
-            (by simp [State.recordStart]) (by simp [State.recordStart]),
+          issuer := fun fresh => fresh.same (by rfl) (by rfl)
+            (by rfl) (by rfl),
           keyed := placed, positioned := fun _ _ _ => .inl ⟨reserved, member, rfl⟩ }
     · rename_i moved
       have moved : reserved.id.scope ≠ request.scope := fun same => moved (beq_iff_eq.mpr same)
@@ -762,7 +762,7 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
           table := fun fresh => .insert (slot := .occurrence { parent := request.scope, element := reserved.element })
             fresh.next ?_,
           slotsFrom := fun _ _ _ _ held => .inl (slots_of_insert (k := .fresh state.issuing state.issueNext) (v := .occurrence { parent := request.scope, element := reserved.element })
-            nofun (by simp [State.recordStart, State.issueOccurrence, State.issue]) held),
+            nofun (by rfl) held),
           issuer := fun fresh => fresh.issue (slot := .occurrence { parent := request.scope, element := reserved.element })
             ?_ ?_ ?_ ?_, scopeOrdinals := ?_,
           occurrenceOrdinals := ?_, instanceId := ?_, tokens := ?_, signals := ?_, journal := ?_, transitions := ?_,
@@ -772,16 +772,16 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
           occurrence_unissued (scope := request.scope) (element := reserved.element) fresh.next
       case reissued =>
         exact (occurrence_next (before := state) (scope := request.scope) (element := reserved.element)
-          (by simp [State.scopes, standingKeys, State.recordStart, State.issueOccurrence, State.issue])
-          (by simp [State.recordStart, State.issueOccurrence, State.issue])
-          (by simp [State.recordStart, State.issueOccurrence, State.issue])
-          (by simp [State.recordStart, State.issueOccurrence, State.issue])).2.1 fresh within
+          (by rfl)
+          (by rfl)
+          (by rfl)
+          (by rfl)).2.1 fresh within
       case grown =>
         exact fun fresh => (occurrence_next (before := state) (scope := request.scope) (element := reserved.element)
-          (by simp [State.scopes, standingKeys, State.recordStart, State.issueOccurrence, State.issue])
-          (by simp [State.recordStart, State.issueOccurrence, State.issue])
-          (by simp [State.recordStart, State.issueOccurrence, State.issue])
-          (by simp [State.recordStart, State.issueOccurrence, State.issue])).2.2 fresh
+          (by rfl)
+          (by rfl)
+          (by rfl)
+          (by rfl)).2.2 fresh
       all_goals simp [State.recordStart, State.issueOccurrence, State.issue, allQueuedTokens, allSignals]
   · rename_i found
     intro instances keeps
@@ -799,31 +799,31 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
             simp [Ne.symm (absent id named o member)],
         started := by rw [recordStart_started]; simp [State.recordStart, State.issueOccurrence, State.issue, State.activate], scope := rfl, isBegun := rfl,
         source := .inr (.inr ⟨absent, fun fresh _ => ?fresh, fun fresh within => ?issued, ?grows, rfl, rfl, ?_⟩),
-        scopeMap := keeps.1, instances := instances, instanceId := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
-        scopeOrdinals := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
-        occurrenceOrdinals := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
+        scopeMap := keeps.1, instances := instances, instanceId := by rfl,
+        scopeOrdinals := by rfl,
+        occurrenceOrdinals := by rfl,
         itemMap := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
-        tokens := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate, allQueuedTokens],
-        signals := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate, allSignals], variables := keeps.2.1,
-        queues := .of_eq (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate])
-          (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate]) (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate])
-          (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate]),
-        journal := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate], transitions := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
-        issuing := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
-        ended := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
-        status := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
-        failure := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
-        slots := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate], continued := rfl,
-        table := fun fresh => .insert_insert (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) fresh (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate]),
+        tokens := by rfl,
+        signals := by rfl, variables := keeps.2.1,
+        queues := .of_eq (by rfl)
+          (by rfl) (by rfl)
+          (by rfl),
+        journal := by rfl, transitions := by rfl,
+        issuing := by rfl,
+        ended := by rfl,
+        status := by rfl,
+        failure := by rfl,
+        slots := by rfl, continued := rfl,
+        table := fun fresh => .insert_insert (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) fresh (by rfl),
         slotsFrom := fun fresh below _ _ held =>
           (slots_of_activate (k := .fresh state.issuing state.issueNext) (k' := .fresh state.issuing (state.issueNext + 1))
             (occurrence := { parent := request.scope, element := request.element })
             (activation := { processInstance := state.instanceOf request.scope, element := request.element, role })
-            (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate]) held).imp (fun held => held) fun same => by
+            (by rfl) held).imp (fun held => held) fun same => by
             subst same
-            exact (instanceOf_tabled below request.scope).grow (.insert_insert (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) fresh (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate])),
-        issuer := fun fresh => fresh.issue_issue (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate]) (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate]) (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate])
-          (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate]), keyed := rfl,
+            exact (instanceOf_tabled below request.scope).grow (.insert_insert (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) fresh (by rfl)),
+        issuer := fun fresh => fresh.issue_issue (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) (by rfl) (by rfl) (by rfl)
+          (by rfl), keyed := rfl,
         positioned := fun unit index same => .inr ⟨{ parent := request.scope, element := request.element }, by
           simp only [State.issueOccurrence, State.issue] at same
           cases same
@@ -834,14 +834,14 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
         occurrence_unissued (scope := request.scope) (element := request.element) fresh.next
     case issued => exact (occurrence_next₂ (before := state) (scope := request.scope) (element := request.element)
         (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role })
-        (by simp [State.scopes, standingKeys, State.recordStart, State.issueOccurrence, State.issue, State.activate]) (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate]) (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate])
-        (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate])).2.1 fresh within
+        (by rfl) (by rfl) (by rfl)
+        (by rfl)).2.1 fresh within
     case grows => exact (occurrence_next₂ (before := state) (scope := request.scope) (element := request.element)
         (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role })
-        (by simp [State.scopes, standingKeys, State.recordStart, State.issueOccurrence, State.issue, State.activate]) (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate]) (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate])
-        (by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate])).2.2
+        (by rfl) (by rfl) (by rfl)
+        (by rfl)).2.2
     simp only [State.recordStart, State.issueOccurrence, State.issue, State.activate]
-    exact Activated.of_issue_issue (first := .occurrence { parent := request.scope, element := request.element }) (by simp) (by simp)
+    exact Activated.of_issue_issue (first := .occurrence { parent := request.scope, element := request.element }) (by rfl) (by rfl)
 
 /-- The operations that take no position leave the position counter where it was: only `State.takeCompletion` advances it
 (items issue their positions, DC13). The one law of the run-order counter the compensation proofs read beside it. -/
@@ -851,7 +851,7 @@ theorem positions_kept (state : State) :
     (∀ occurrence sourceType, (state.startReserved occurrence sourceType).1.nextCompletion = state.nextCompletion) ∧
     (∀ target name value, (state.setVariable target name value).nextCompletion = state.nextCompletion) ∧
     ∀ target name, (state.removeVariable target name).nextCompletion = state.nextCompletion := by
-  refine ⟨fun _ _ => by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], fun request role sourceType => ?_,
+  refine ⟨fun _ _ => by rfl, fun request role sourceType => ?_,
     fun occurrence _ => ?_, fun target name value => ?_, fun _ _ => rfl⟩
   · simp only [State.beginOccurrence, State.recordStart]
     (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue]
@@ -868,7 +868,7 @@ theorem orders_kept (state : State) :
     (∀ occurrence sourceType, (state.startReserved occurrence sourceType).1.nextOrder = state.nextOrder) ∧
     (∀ target name value, (state.setVariable target name value).nextOrder = state.nextOrder) ∧
     ∀ target name, (state.removeVariable target name).nextOrder = state.nextOrder := by
-  refine ⟨fun _ _ => by simp [State.reserve, State.activate, State.issueOccurrence, State.issue], fun request role sourceType => ?_,
+  refine ⟨fun _ _ => by rfl, fun request role sourceType => ?_,
     fun occurrence _ => ?_, fun target name value => ?_, fun _ _ => rfl⟩
   · simp only [State.beginOccurrence, State.recordStart]
     (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue]

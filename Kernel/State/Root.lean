@@ -86,7 +86,7 @@ instance : Std.LawfulEqOrd UnitStep where
     have tags : a.stepRank.1 = b.stepRank.1 := Std.LawfulEqOrd.eq_of_compare h.1
     have indexes : a.stepRank.2.1 = b.stepRank.2.1 := Std.LawfulEqOrd.eq_of_compare h.2.1
     have rounds : a.stepRank.2.2 = b.stepRank.2.2 := Std.LawfulEqOrd.eq_of_compare h.2.2
-    cases a <;> cases b <;> simp_all [UnitStep.stepRank]
+    cases a <;> cases b <;> simp only [UnitStep.stepRank] at tags indexes rounds <;> subst_vars <;> first | rfl | contradiction
 
 /-- A step's index in the batch, or among the issues, of the unit above. -/
 def UnitStep.batchIndex (step : UnitStep) : Nat := step.stepRank.2.1
@@ -206,10 +206,8 @@ instance : Std.LawfulEqOrd UnitRoot where
     have elements : a.elementOf? = b.elementOf? := Std.LawfulEqOrd.eq_of_compare h.2.2.2.1
     have rounds : a.round = b.round := Std.LawfulEqOrd.eq_of_compare h.2.2.2.2
     cases a <;> cases b <;>
-      simp_all [UnitRoot.rootRank, UnitRoot.idleOf?, UnitRoot.offerOf?, UnitRoot.elementOf?, UnitRoot.round]
-    rename_i element _ _ element' _ _
-    cases element
-    cases element'
-    simp_all
+      simp only [UnitRoot.rootRank, UnitRoot.idleOf?, UnitRoot.offerOf?, UnitRoot.elementOf?, UnitRoot.round,
+        Option.some.injEq] at ranks scopes occurrences elements rounds <;>
+      subst_vars <;> first | rfl | contradiction | (congr 1; exact congrArg ElementId.mk elements)
 
 end Kernel
