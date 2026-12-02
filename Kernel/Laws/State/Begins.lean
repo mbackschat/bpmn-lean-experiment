@@ -292,6 +292,10 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   positioned : ∀ unit index, begun.position = .fresh unit index →
     (∃ reserved ∈ before.occurrences, reserved.position = begun.position) ∨
       ∃ slot, after.issued[Issue.fresh unit index]? = some (.occurrence slot)
+  /-- A begun occurrence under a committed key is the reservation the request names, begun where its key leads, with
+  its order position and activation. -/
+  committed : begun.id.ordinal.isFresh = false → ∃ reserved ∈ before.occurrences, reserved.id = begun.id ∧
+    reserved.position = begun.position ∧ reserved.activation = begun.activation ∧ request.reserved = some reserved.id
 
 /-- Beginning moves no activation counter: a fresh activation is issued, and only the commit counts it (K12g). -/
 theorem Begins.activations {before after : State} {request : BeginRequest} {role : ActivationRole} {sourceType : String}
@@ -436,7 +440,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
-    (busy : BusyCounted after) (reach : ReachCounted after) : WellFormed program after := by
+    (covered : BeginCovered before request) (busy : BusyCounted after) (reach : ReachCounted after) :
+    WellFormed program after := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (begins.instances _)
   have grows : ScopeGrows before after :=
     .of_same (congrArg (List.map ScopeOccurrence.id) begins.scopes) begins.scopeOrdinals (begins.table formed.issuer)
@@ -506,7 +511,50 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+  case covered =>
+    have table := begins.table formed.issuer
+    have queuedOld : ∀ request, Queued after request → Queued before request := fun _ queued =>
+      queued.imp (fun member => begins.signals ▸ member) fun member => begins.tokens ▸ member
+    have itemsOld : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems := fun _ member =>
+      begins.items ▸ member
+    have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, begins.scopes]
+    refine ⟨fun entry member => formed.covered.scopes entry (begins.scopes ▸ member), fun o member committed => ?_,
+      fun o member => ?_, fun o member unit index isFresh => ?_,
+      fun item member unit index isFresh => table _ _ (formed.covered.itemPositions item (itemsOld item member) unit index isFresh),
+      fun item member => formed.covered.items item (itemsOld item member), fun k v found => ?_,
+      fun k v found => ?_, fun k v found => ?_, fun request queued => (formed.covered.begins request (queuedOld request queued)).grow
+        grows issued⟩
+    · rcases members o member with rfl | ⟨old, _⟩
+      · obtain ⟨reserved, inside, same, ⟨position, activation, named⟩⟩ := begins.committed committed
+        obtain ⟨positioned, activated, -⟩ := formed.covered.occurrences reserved inside (same ▸ committed)
+        refine ⟨position ▸ positioned, activation ▸ activated, ?_⟩
+        rw [begins.continued]
+        exact covered.2 (by rw [named]; rfl)
+      · exact formed.covered.occurrences o old committed
+    · rcases members o member with rfl | ⟨old, _⟩
+      · rw [begins.continued]
+        exact covered.1.grow grows issued
+      · exact (formed.covered.continuations o old).grow grows issued
+    · rcases members o member with rfl | ⟨old, _⟩
+      · rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | fresh
+        · obtain ⟨slot, tabled⟩ := formed.covered.activations reserved reservation.member unit index
+            (reservation.activation ▸ isFresh)
+          exact ⟨slot, table _ _ tabled⟩
+        · obtain ⟨slot, tabled⟩ := formed.covered.activations reserved rekeyed.member unit index
+            (rekeyed.activation ▸ isFresh)
+          exact ⟨slot, table _ _ tabled⟩
+        · exact ⟨_, isFresh ▸ fresh.activated.tabled⟩
+      · obtain ⟨slot, tabled⟩ := formed.covered.activations o old unit index isFresh
+        exact ⟨slot, table _ _ tabled⟩
+    · rw [begins.slots] at found
+      obtain ⟨same, inside, below⟩ := formed.covered.held k v found
+      exact ⟨same, standing ▸ inside, issued _ below⟩
+    · rw [begins.slots] at found
+      obtain ⟨inside, parent⟩ := formed.covered.bodies k v found
+      exact ⟨standing ▸ inside, fun entry member named => parent entry (begins.scopes ▸ member) named⟩
+    · rw [begins.slots] at found ⊢
+      exact formed.covered.touched k v found
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | ⟨old, _⟩

@@ -34,17 +34,18 @@ theorem foldl_prefix {α β : Type} (P : List β → α → Prop) (f : α → β
 
 /-- What a body keeps while it enters and queues its instances, `instances` its slots so far: `inv`, that its
 occurrence has settled, its scope occurrence, its instances' placement, the scope occurrences the queued begins name,
-each entered for the begin's element and calling no instance, and where its element lies: it is held, or its scope
-occurrence was entered for its element and calls no instance. -/
+each entered for the begin's element and calling no instance, the begins continuing the body, and where its element
+lies: it is held, or its scope occurrence was entered for its element below its occurrence's and calls no instance. -/
 def Entering (inv : State → Prop) (settled : State → OccurrenceId → Prop) (run : MultiInstanceRun) (state : State)
     (instances : List Iteration) (requests : List BeginRequest) : Prop :=
   inv state ∧ settled state run.occurrence ∧ run.scope ∈ Laws.State.scopeIds state ∧
     Laws.State.Placed state { run with iterations := Iteration.slotsOf instances } ∧
     (∀ request ∈ requests, Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds state ∧
-      request.incoming = none ∧ ∃ entry ∈ state.scopes, entry.id = request.scope ∧
+      request.incoming = none ∧ request.continuation = .multiInstance run.occurrence ∧
+      ∃ entry ∈ state.scopes, entry.id = request.scope ∧
         entry.element = some request.element ∧ entry.calledInstance = none) ∧
     (run ∈ state.slots.multiInstances ∨ ∃ entry ∈ state.scopes, entry.id = run.scope ∧
-      entry.element = some run.element ∧ entry.calledInstance = none)
+      entry.element = some run.element ∧ entry.calledInstance = none ∧ entry.parent = some run.occurrence.scope)
 
 /-- A change that keeps the scope occurrences, issues no fewer scope keys and keeps the bodies' slot records keeps what
 a body keeps while it enters. -/
@@ -60,7 +61,7 @@ theorem Entering.frame {run : MultiInstanceRun}
   exact ⟨holds, carried, same ▸ stands, placed.transport grows
     (fun _ member => .inl (scopes ▸ member)), fun request member =>
       have ⟨bare, standing, rest⟩ := queued request member
-      ⟨bare, same ▸ standing, rest.1, scopes ▸ rest.2⟩, held.imp (fun inside => runs ▸ inside) fun entered => scopes ▸ entered⟩
+      ⟨bare, same ▸ standing, rest.1, rest.2.1, scopes ▸ rest.2.2⟩, held.imp (fun inside => runs ▸ inside) fun entered => scopes ▸ entered⟩
 
 /-- Where a body's element lies while it enters: in its scope occurrence, held or entered for it. -/
 theorem Entering.anchored {program : Program} {run : MultiInstanceRun} {state : State} {instances : List Iteration}
@@ -69,14 +70,14 @@ theorem Entering.anchored {program : Program} {run : MultiInstanceRun} {state : 
   refine ⟨run.element, .inl rfl, .inl ?_⟩
   rcases entering.2.2.2.2.2 with held | ⟨entry, member, facts⟩
   · exact .inr (.inr (.inr (.inr (.inl ⟨run, held, rfl, rfl⟩))))
-  · exact .inr (.inl ⟨entry, member, facts.2.1, .inr ⟨facts.1, facts.2.2⟩⟩)
+  · exact .inr (.inl ⟨entry, member, facts.2.1, .inr ⟨facts.1, facts.2.2.1⟩⟩)
 
 /-- A begin a body queues comes from the scope occurrence entered for its instance. -/
 theorem Entering.begins {program : Program} {run : MultiInstanceRun} {state : State} {instances : List Iteration}
     {requests : List BeginRequest} (entering : Entering inv settled run state instances requests)
     {request : BeginRequest} (member : request ∈ requests) : Laws.Flow.BeginAnchored inv program state request := by
   obtain ⟨bare, -, rest⟩ := entering.2.2.2.2.1 request member
-  obtain ⟨incoming, entry, inside, facts⟩ := rest
+  obtain ⟨incoming, -, entry, ⟨inside, facts⟩⟩ := rest
   refine ⟨⟨request.element, .inl rfl, .inl (.inr (.inl ⟨entry, inside, facts.2.1, .inr ⟨facts.1, facts.2.2⟩⟩))⟩,
     fun _ _ reserved => ?_, fun _ some_ => by rw [incoming] at some_; cases some_⟩
   simp [Laws.State.names, reserved] at bare

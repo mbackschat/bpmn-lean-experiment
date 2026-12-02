@@ -112,8 +112,8 @@ theorem arriveMultiInstance_framed {ctx : Ctx} {header : Header} {envelope : Env
     (looped : LoopOf ctx.program header.id loop)
     (ran : Feature.MultiInstance.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
     RunsFramed ctx.program after := by
-  rcases Laws.MultiInstance.arriveMultiInstance_spec ran with ⟨held, rfl⟩ | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
-  · have same := Laws.Hooks.hold_eq state held
+  rcases Laws.MultiInstance.arriveMultiInstance_spec ran with rfl | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
+  · have same := Laws.Hooks.hold_eq state occurrence
     rw [Laws.State.putHeld_eq] at same
     exact framed.carry (.equal (by rw [same]) (by rw [same]) (by rw [same]) (by rw [same]))
   · have same := Laws.State.signal_eq state (.complete occurrence.id .outgoing writes .outward)
@@ -276,7 +276,7 @@ theorem registered_unbegunKept : UnbegunKept Registry.hooks :=
     (Proofs.Step.registered_contract Proofs.Step.registeredOps_wellFormed Proofs.State.stateFacts)
     Proofs.Step.phases.toClosurePhases Proofs.Step.pipelinePhases Proofs.Step.registered_framing Proofs.State.stateFacts
     Proofs.Step.registered_keysAux (fun _ _ _ held => held.1) (fun _ _ formed keys => ⟨formed, .refl _, keys⟩)
-    queued_unbatched Proofs.Step.initial_wellFormed Proofs.State.initial_between
+    queued_unbatched Proofs.Step.initial_wellFormed Proofs.State.initial_between fun _ _ _ held => held.2.1
 
 /-! ## The numbering under the registered hooks
 
@@ -842,7 +842,7 @@ theorem composed_stepKeeps {program : Program} {input : Input} {before after : S
       committed.issued) ran
   obtain ⟨related, unbatched, tracked, made⟩ := more
   exact ⟨composed_runOrder kept related.2.1 unbatched (related.2.2) made,
-    Laws.Step.orderJournal_committed made related.2.2 related.1.distinct.scopesKeyed tracked⟩
+    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked⟩
 
 /-- A committed start makes a `Composed` state under the registered hooks. -/
 theorem composed_start {program : Program} {input : Input} {after : State}
@@ -858,7 +858,7 @@ theorem composed_start {program : Program} {input : Input} {after : State}
     ran
   obtain ⟨related, unbatched, tracked, made⟩ := more
   exact ⟨composed_runOrder kept related.2.1 unbatched (related.2.2) made,
-    Laws.Step.orderJournal_committed made related.2.2 related.1.distinct.scopesKeyed tracked⟩
+    Laws.Step.orderJournal_committed made related.1 related.2.1 unbatched related.2.2 tracked⟩
 
 /-- The registered hooks keep the numbering: the numbering lane's supply. -/
 theorem registered_numberingKept : NumberingKept Registry.hooks :=

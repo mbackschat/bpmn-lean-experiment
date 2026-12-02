@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.Step.Compacted
+public import Kernel.Laws.Step.Covers
 public import Kernel.Laws.State.Committed
 
 /-! # Cancellation's relation across compaction at commit (DC12)
@@ -51,7 +51,7 @@ theorem orderJournal_scopesKept {programBefore program : Program} {before start 
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     (∀ old ∈ before.scopes, ScopeIssued after old.id) ∧
       ∀ entry ∈ after.scopes, entry.id ∈ scopeIds before → entry ∈ before.scopes := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted := facts.counted
   have rooted := facts.rooted

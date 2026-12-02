@@ -69,7 +69,7 @@ import {
   type ScopeOccurrenceId,
   type State,
   SemanticCause,
-  semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedSize,
+  semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedSize, orderedInsert, compareOccurrenceId,
   runActiveIndex, runFill, runBeginAt, waitingFor,
 } from "../state.js";
 import {
@@ -143,7 +143,12 @@ function runOf(state: State, body: OccurrenceId): MultiInstanceRun | null {
 
 /** Lean's `setRun`: a body's run in place of the one under its body occurrence's key. */
 function setRun(state: State, run: MultiInstanceRun): State {
-  return { ...state, slots: { ...state.slots, multiInstances: insertRun(state.slots.multiInstances, run) } };
+  return {
+    ...state, slots: {
+      ...state.slots, multiInstances: insertRun(state.slots.multiInstances, run),
+      touchedBodies: orderedInsert(state.slots.touchedBodies, run.occurrence, true, compareOccurrenceId),
+    },
+  };
 }
 
 type Counts = ReadonlyArray<readonly [string, number]>;

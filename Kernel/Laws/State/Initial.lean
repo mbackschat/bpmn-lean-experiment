@@ -156,6 +156,12 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   parkedIndexed := fun _ => by simp only [initial_eq, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg,
       Option.isSome_none, Bool.false_eq_true, parkedList_empty, List.not_mem_nil, false_and, exists_false]
   rounds := .empty (by simp only [initial_eq]) (by simp only [initial_eq])
+  covered := by
+    refine ⟨fun entry member _ => ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun request queued => ?_⟩ <;>
+      simp only [initial_eq, scopes_eq, mem_scopeList_single, occurrences_eq, occurrenceList_empty, itemList_empty,
+        List.not_mem_nil, false_implies, implies_true, Std.ExtTreeMap.getElem?_empty, reduceCtorEq] at *
+    · subst member; simp
+    · rcases queued with signal | token <;> simp [allSignals, allQueuedTokens] at *
   tokensIn := fun _ _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty,
       not_false_eq_true, getElem?_neg, reduceCtorEq, false_and, exists_false]
   owners := by

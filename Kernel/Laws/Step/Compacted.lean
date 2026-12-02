@@ -64,7 +64,7 @@ variable {schedule : BranchSchedule} {start : State} {log : RunLog} {s t : State
 /-! ## What a commit keeps and renames -/
 
 /-- A commit keeps every field it neither renames nor advances. -/
-theorem compact_kept (ran : compact schedule start log s = .ok t) : CommitKept s t := by
+theorem compact_kept (ran : compactSpec schedule start log s = .ok t) : CommitKept s t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
@@ -74,7 +74,7 @@ theorem compact_kept (ran : compact schedule start log s = .ok t) : CommitKept s
   exact ⟨rfl, Option.isSome_map, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- A variable set a commit leaves is one of the settled state's, under its key renamed. -/
-theorem compact_variables (ran : compact schedule start log s = .ok t) {y : ScopeOccurrenceId} {entries : Variables}
+theorem compact_variables (ran : compactSpec schedule start log s = .ok t) {y : ScopeOccurrenceId} {entries : Variables}
     (found : t.variables[y]? = some entries) :
     ∃ x, renameScope (commitRenaming schedule start log s) x = y ∧ s.variables[x]? = some entries := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
@@ -86,27 +86,27 @@ theorem compact_variables (ran : compact schedule start log s = .ok t) {y : Scop
   exact renameKeys_getElem? found
 
 /-- A variable key a commit leaves is a settled state's key, renamed. -/
-theorem compact_variables_mem (ran : compact schedule start log s = .ok t) {y : ScopeOccurrenceId} (member : y ∈ t.variables) :
+theorem compact_variables_mem (ran : compactSpec schedule start log s = .ok t) {y : ScopeOccurrenceId} (member : y ∈ t.variables) :
     ∃ x ∈ s.variables, renameScope (commitRenaming schedule start log s) x = y := by
   obtain ⟨entries, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp member)
   obtain ⟨x, renamed, was⟩ := compact_variables ran found
   exact ⟨x, Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by simp [was]), renamed⟩
 
 /-- A commit leaves the issue table empty. -/
-theorem compact_issued (ran : compact schedule start log s = .ok t) : t.issued = ∅ := by
+theorem compact_issued (ran : compactSpec schedule start log s = .ok t) : t.issued = ∅ := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
   · exact Std.ExtTreeMap.isEmpty_iff.mp empty
   · rfl
 
 /-- A commit keeps the queue views. -/
-theorem compact_queues (ran : compact schedule start log s = .ok t) :
+theorem compact_queues (ran : compactSpec schedule start log s = .ok t) :
     allSignals t = allSignals s ∧ allQueuedTokens t = allQueuedTokens s := by
   have kept := compact_kept ran
   simp only [allSignals, allQueuedTokens, kept.batchSignals, kept.batchTokens, kept.queuedSignals, kept.queuedTokens,
     and_self]
 
 /-- A commit keeps the occurrence keys the start facts of the closure record. -/
-theorem compact_starts (ran : compact schedule start log s = .ok t) :
+theorem compact_starts (ran : compactSpec schedule start log s = .ok t) :
     (starts t).map (·.occurrence) = (starts s).map (·.occurrence) := by
   simp only [starts, (compact_frame ran).2.2.1, (compact_kept ran).draft]
 
@@ -177,7 +177,7 @@ abbrev renamedItem (r : Issue → Issue) (item : OpenItem) : OpenItem :=
               attachedTo := item.attachedTo.map (renameId r) }
 
 /-- An item a commit leaves is an item of the settled state, renamed. -/
-theorem compact_item (ran : compact schedule start log s = .ok t) {item : OpenItem} (member : item ∈ itemList t.openItems) :
+theorem compact_item (ran : compactSpec schedule start log s = .ok t) {item : OpenItem} (member : item ∈ itemList t.openItems) :
     ∃ old ∈ itemList s.openItems, item = renamedItem (commitRenaming schedule start log s) old := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
   · have same := commitRenaming_empty (schedule := schedule) (start := start) (log := log) empty
@@ -198,7 +198,7 @@ theorem compact_item (ran : compact schedule start log s = .ok t) {item : OpenIt
   · exact ⟨x.2, mem_itemList.mpr ⟨x.1, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp entry⟩, same⟩
 
 /-- A commit leaves its items keyed by their keys. -/
-theorem compact_keyed (ran : compact schedule start log s = .ok t) (keyed : KeyedBy s.openItems) : KeyedBy t.openItems := by
+theorem compact_keyed (ran : compactSpec schedule start log s = .ok t) (keyed : KeyedBy s.openItems) : KeyedBy t.openItems := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact keyed
   change KeyedBy (advanceCounters _ _ _).openItems
@@ -208,7 +208,7 @@ theorem compact_keyed (ran : compact schedule start log s = .ok t) (keyed : Keye
 /-! ## The clauses that read no renamed identity -/
 
 /-- **`IssuerFresh` across the commit** (`issuer`): the commit empties the issue table. -/
-theorem compact_issuerFresh (ran : compact schedule start log s = .ok t) : IssuerFresh t :=
+theorem compact_issuerFresh (ran : compactSpec schedule start log s = .ok t) : IssuerFresh t :=
   ⟨fun _ _ held => by simp [compact_issued ran] at held, fun _ _ held => by simp [compact_issued ran] at held,
     fun _ _ _ held => by simp [compact_issued ran] at held⟩
 
@@ -234,7 +234,7 @@ theorem advance_keyed {start : State} {log : RunLog} {s : State} (r : Issue → 
   · exact held other n inside
 
 /-- **`ActivationsKeyed` across the commit** (`activations`). -/
-theorem compact_activations (ran : compact schedule start log s = .ok t) (keyed : ActivationsKeyed s)
+theorem compact_activations (ran : compactSpec schedule start log s = .ok t) (keyed : ActivationsKeyed s)
     (issued : IssuedBelow s) : ActivationsKeyed t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact keyed
@@ -252,15 +252,15 @@ theorem compact_activations (ran : compact schedule start log s = .ok t) (keyed 
   exact ⟨k.1, k.2⟩
 
 /-- **`FailureRecorded` across the commit** (`failure`). -/
-theorem compact_failure (ran : compact schedule start log s = .ok t) (recorded : FailureRecorded s) : FailureRecorded t := by
+theorem compact_failure (ran : compactSpec schedule start log s = .ok t) (recorded : FailureRecorded s) : FailureRecorded t := by
   rw [FailureRecorded, (compact_kept ran).status, (compact_kept ran).failure]; exact recorded
 
 /-- **`StartedOnce` across the commit** (`startedOnce`). -/
-theorem compact_startedOnce (ran : compact schedule start log s = .ok t) (once : StartedOnce s) : StartedOnce t := by
+theorem compact_startedOnce (ran : compactSpec schedule start log s = .ok t) (once : StartedOnce s) : StartedOnce t := by
   rw [StartedOnce, compact_starts ran]; exact once
 
 /-- **`StartsCounted` across the commit** (`counted`). -/
-theorem compact_startsCounted (ran : compact schedule start log s = .ok t) (none : starts s = []) : StartsCounted t := by
+theorem compact_startsCounted (ran : compactSpec schedule start log s = .ok t) (none : starts s = []) : StartsCounted t := by
   intro fact started
   have named : fact.occurrence ∈ (starts s).map (·.occurrence) := by
     rw [← compact_starts ran]; exact List.mem_map_of_mem (f := StartedFact.occurrence) started
@@ -288,7 +288,7 @@ theorem quiet_raisesSound {program : Program} {u : State} (quiet : allSignals u 
   fun _ _ queued => by rw [quiet] at queued; cases queued
 
 /-- The commit keeps an empty queue. -/
-theorem compact_quiet (ran : compact schedule start log s = .ok t) (quiet : allSignals s = [] ∧ allQueuedTokens s = []) :
+theorem compact_quiet (ran : compactSpec schedule start log s = .ok t) (quiet : allSignals s = [] ∧ allQueuedTokens s = []) :
     allSignals t = [] ∧ allQueuedTokens t = [] := by
   rw [(compact_queues ran).1, (compact_queues ran).2]; exact quiet
 
@@ -343,14 +343,14 @@ theorem renamed_root (rooted : Rooted s) {r : Issue → Issue} (fixes : Fixes r)
     rw [root, List.map_nil, ← root, ScopeOccurrenceId.ofSegments_eta]
 
 /-- A scope occurrence a commit leaves is one of the settled state, renamed. -/
-theorem compact_scope_of (ran : compact schedule start log s = .ok t) {entry : ScopeOccurrence} (member : entry ∈ t.scopes) :
+theorem compact_scope_of (ran : compactSpec schedule start log s = .ok t) {entry : ScopeOccurrence} (member : entry ∈ t.scopes) :
     ∃ old ∈ s.scopes, ScopeRenamed (commitRenaming schedule start log s) old entry := by
   obtain ⟨old, inside, rfl⟩ := compact_scopeRecord_of ran member
   exact ⟨old, inside, { id := rfl, occurrence := rfl, calledInstance := rfl }⟩
 
 /-- The key of a scope occurrence of the settled state stands, renamed, after the commit; its record does too when the
 renaming keeps standing keys apart (`compact_scopeRecord_mem`). -/
-theorem compact_scope_mem (ran : compact schedule start log s = .ok t) {old : ScopeOccurrence} (member : old ∈ s.scopes) :
+theorem compact_scope_mem (ran : compactSpec schedule start log s = .ok t) {old : ScopeOccurrence} (member : old ∈ s.scopes) :
     ∃ entry ∈ t.scopes, entry.id = renameScope (commitRenaming schedule start log s) old.id := by
   have standing : renameScope (commitRenaming schedule start log s) old.id ∈ standingKeys t :=
     (compact_scopes ran).mpr (List.mem_map_of_mem (List.mem_map_of_mem member))
@@ -358,21 +358,21 @@ theorem compact_scope_mem (ran : compact schedule start log s = .ok t) {old : Sc
   exact ⟨entry, inside, same⟩
 
 /-- An occurrence a commit leaves is one of the settled state, renamed. -/
-theorem compact_occurrence_of (ran : compact schedule start log s = .ok t) {occurrence : Occurrence}
+theorem compact_occurrence_of (ran : compactSpec schedule start log s = .ok t) {occurrence : Occurrence}
     (member : occurrence ∈ t.occurrences) : ∃ old ∈ s.occurrences, OccurrenceRenamed (commitRenaming schedule start log s) old occurrence := by
   obtain ⟨old, inside, rfl⟩ := compact_occurrenceRecord_of ran member
   exact ⟨old, inside, { id := rfl, scope := rfl, element := rfl, begun := rfl, role := rfl, activation := rfl }⟩
 
 /-- An occurrence of the settled state stands, renamed, after a commit that renames no two of them alike
 (`occurrences_apart`). -/
-theorem compact_occurrence_mem (ran : compact schedule start log s = .ok t) (apart : OccurrencesApart schedule start log s)
+theorem compact_occurrence_mem (ran : compactSpec schedule start log s = .ok t) (apart : OccurrencesApart schedule start log s)
     {old : Occurrence} (member : old ∈ s.occurrences) :
     ∃ occurrence ∈ t.occurrences, OccurrenceRenamed (commitRenaming schedule start log s) old occurrence :=
   ⟨_, compact_occurrenceRecord_mem ran apart member,
     { id := rfl, scope := rfl, element := rfl, begun := rfl, role := rfl, activation := rfl }⟩
 
 /-- An occurrence a commit leaves is one of the settled state, renamed with its continuation. -/
-theorem compact_occurrence_eq (ran : compact schedule start log s = .ok t) {occurrence : Occurrence}
+theorem compact_occurrence_eq (ran : compactSpec schedule start log s = .ok t) {occurrence : Occurrence}
     (member : occurrence ∈ t.occurrences) :
     ∃ old ∈ s.occurrences, occurrence =
       { old with id := renameId (commitRenaming schedule start log s) old.id
@@ -385,31 +385,31 @@ theorem compact_occurrence_eq (ran : compact schedule start log s = .ok t) {occu
   exact ⟨old, inside, rfl⟩
 
 /-- Every arrival a commit leaves parked is one of the settled state's, renamed. -/
-theorem compact_parked_of (ran : compact schedule start log s = .ok t) {waiting : Parked} (member : waiting ∈ t.slots.parked) :
+theorem compact_parked_of (ran : compactSpec schedule start log s = .ok t) {waiting : Parked} (member : waiting ∈ t.slots.parked) :
     ∃ old ∈ s.slots.parked, waiting = renamedParked (commitRenaming schedule start log s) old := by
   rw [compact_slots ran] at member
   exact renameSlots_parked_of member
 
 /-- The commit's renaming keeps every parked arrival on its flow's target: it renames the issue, never the element. -/
-theorem compact_parkedTargets {program : Program} (ran : compact schedule start log s = .ok t)
+theorem compact_parkedTargets {program : Program} (ran : compactSpec schedule start log s = .ok t)
     (targets : ParkedTargets program s.slots.parkedMap) : ParkedTargets program t.slots.parkedMap := fun waiting member => by
   obtain ⟨old, inside, rfl⟩ := compact_parked_of ran member
   simpa [renamedParked, renameId_eq] using targets old inside
 
 /-- The running bodies a commit leaves: the settled state's, renamed. -/
-theorem compact_bodies (ran : compact schedule start log s = .ok t) {run : MultiInstanceRun}
+theorem compact_bodies (ran : compactSpec schedule start log s = .ok t) {run : MultiInstanceRun}
     (member : run ∈ t.slots.multiInstances) :
     ∃ old, old ∈ s.slots.multiInstances ∧ renamedBody (commitRenaming schedule start log s) old = run := by
   rw [compact_slots ran] at member
   exact renameSlots_bodies_of member
 
 /-- The compensation records a commit leaves retained: the settled state's, renamed. -/
-theorem compact_retained (ran : compact schedule start log s = .ok t) :
+theorem compact_retained (ran : compactSpec schedule start log s = .ok t) :
     t.slots.compensation.retained = s.slots.compensation.retained.map (renameCompensable (commitRenaming schedule start log s)) := by
   rw [compact_slots ran, renameSlots_eq]
 
 /-- Every compensation run a commit leaves is one of the settled state's, renamed. -/
-theorem compact_runs_of (ran : compact schedule start log s = .ok t) {run : CompensationRun}
+theorem compact_runs_of (ran : compactSpec schedule start log s = .ok t) {run : CompensationRun}
     (member : run ∈ t.slots.compensation.runs) :
     ∃ old ∈ s.slots.compensation.runs, renamedRun (commitRenaming schedule start log s) old = run := by
   rw [compact_slots ran] at member
@@ -417,7 +417,7 @@ theorem compact_runs_of (ran : compact schedule start log s = .ok t) {run : Comp
 
 /-- The compensation runs a commit leaves are the settled state's renamed, up to order, when the renaming keeps their
 keys apart. -/
-theorem compact_runs_perm (ran : compact schedule start log s = .ok t)
+theorem compact_runs_perm (ran : compactSpec schedule start log s = .ok t)
     (apart : ∀ a ∈ s.slots.compensation.runs, ∀ b ∈ s.slots.compensation.runs,
       renameScope (commitRenaming schedule start log s) a.scope = renameScope (commitRenaming schedule start log s) b.scope →
         renameName (commitRenaming schedule start log s) a.trigger = renameName (commitRenaming schedule start log s) b.trigger →
@@ -427,7 +427,7 @@ theorem compact_runs_perm (ran : compact schedule start log s = .ok t)
   exact renameSlots_runs_perm apart
 
 /-- A scope occurrence key issued before the commit is issued after it, renamed. -/
-theorem compact_scopeIssued (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
+theorem compact_scopeIssued (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
     {x : ScopeOccurrenceId} (issued : ScopeIssued s x) : ScopeIssued t (renameScope (commitRenaming schedule start log s) x) := by
   obtain ⟨H, history, held⟩ := issued
   exact ⟨_, compact_history ran counted history (rooted_parents rooted), x, held, rfl⟩
@@ -465,7 +465,7 @@ theorem renamedItem_occurrence (r : Issue → Issue) (item : OpenItem) :
   simp [renameItemKey_eq]
 
 /-- What no standing occurrence of the settled state with an issued key has begun, none after the commit has. -/
-theorem renamed_unbegun (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
+theorem renamed_unbegun (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
     (owned : Owned s) (rooted : Rooted s) (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     {x : OccurrenceId} (xi : OccurrenceIssued s x) (unbegun : Unbegun s x) :
     Unbegun t (renameId (commitRenaming schedule start log s) x) := by
@@ -478,7 +478,7 @@ theorem renamed_unbegun (ran : compact schedule start log s = .ok t) (counted : 
   exact unbegun old inside (renamed_apart counted issued owned rooted keys xi inside same.symm).symm
 
 /-- What every standing occurrence of the settled state with an issued key has begun, every one after the commit has. -/
-theorem renamed_begun (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
+theorem renamed_begun (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
     (owned : Owned s) (rooted : Rooted s) (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     {x : OccurrenceId} (xi : OccurrenceIssued s x) (begun : ∀ occurrence ∈ s.occurrences, occurrence.id = x → occurrence.begun = true) :
     ∀ occurrence ∈ t.occurrences, occurrence.id = renameId (commitRenaming schedule start log s) x → occurrence.begun = true := by
@@ -503,7 +503,7 @@ theorem items_apart (counted : CountersFrom start s) (issued : IssuedBelow s) (o
 /-! ## The membership clauses across the commit -/
 
 /-- **`Owned` across the commit** (`owned`, seven fields): every reference is renamed with what it refers to. -/
-theorem compact_owned (ran : compact schedule start log s = .ok t) (apart : OccurrencesApart schedule start log s) (owned : Owned s)
+theorem compact_owned (ran : compactSpec schedule start log s = .ok t) (apart : OccurrencesApart schedule start log s) (owned : Owned s)
     (quiet : allQueuedTokens t = []) : Owned t where
   occurrenceScopes occurrence member := by
     obtain ⟨old, inside, mapped⟩ := compact_occurrence_of ran member
@@ -556,7 +556,7 @@ theorem compact_owned (ran : compact schedule start log s = .ok t) (apart : Occu
     exact List.mem_map_of_mem (owned.parkedScopes old inside)
 
 /-- **`Rooted` across the commit** (`rooted`, three fields): the root keeps its key, and every parent link is renamed. -/
-theorem compact_rooted (ran : compact schedule start log s = .ok t) (issued : IssuedBelow s) (rooted : Rooted s) : Rooted t := by
+theorem compact_rooted (ran : compactSpec schedule start log s = .ok t) (issued : IssuedBelow s) (rooted : Rooted s) : Rooted t := by
   obtain ⟨H, history⟩ := historic_of issued rooted
   have fixes : Fixes (commitRenaming schedule start log s) := renameBy_fixes _
   have layered : ∀ x ∈ standingKeys s, Layered x.segments := fun x standing =>
@@ -590,7 +590,7 @@ theorem compact_rooted (ran : compact schedule start log s = .ok t) (issued : Is
       exact .parent renamed _ _ renamedIn renamedLink (ih root)
 
 /-- **`OwnedBelow` across the commit** (`ownedBelow`): a scope occurrence's owner is renamed with it. -/
-theorem compact_ownedBelow (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
+theorem compact_ownedBelow (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
     (owned : Owned s) (rooted : Rooted s) (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     (below : OwnedBelow s) : OwnedBelow t := by
   obtain ⟨H, history⟩ := historic_of issued rooted
@@ -612,7 +612,7 @@ theorem compact_ownedBelow (ran : compact schedule start log s = .ok t) (counted
   rfl
 
 /-- **`AttachedReserved` across the commit** (`attachedReserved`). -/
-theorem compact_attachedReserved (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s)
+theorem compact_attachedReserved (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
     (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
     (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) (reserved : AttachedReserved s) :
     AttachedReserved t := by
@@ -623,7 +623,7 @@ theorem compact_attachedReserved (ran : compact schedule start log s = .ok t) (c
     (reserved old inside (by simpa [renamedItem] using attached))
 
 /-- **`Typed` across the commit** (`typed`). -/
-theorem compact_typed {program : Program} (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s)
+theorem compact_typed {program : Program} (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
     (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
     (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) (quiet : allSignals t = [])
     (typed : Typed program s) : Typed program t := by
@@ -638,7 +638,7 @@ theorem compact_typed {program : Program} (ran : compact schedule start log s = 
     rw [alone old' inside' (items_apart counted issued owned rooted keys inside' inside same)]
 
 /-- **`Worked` across the commit** (`worked`). -/
-theorem compact_worked (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
+theorem compact_worked (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
     (owned : Owned s) (rooted : Rooted s) (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     (worked : Worked s) : Worked t := by
   intro item member waits occurrence present same
@@ -648,7 +648,7 @@ theorem compact_worked (ran : compact schedule start log s = .ok t) (counted : C
     occurrence present same
 
 /-- **`ItemRoles` across the commit** (`itemRoles`). -/
-theorem compact_itemRoles' (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
+theorem compact_itemRoles' (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
     (owned : Owned s) (rooted : Rooted s) (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     (roles : ItemRoles s) : ItemRoles t := by
   intro item member occurrence present same
@@ -662,7 +662,7 @@ theorem compact_itemRoles' (ran : compact schedule start log s = .ok t) (counted
     (renamed_apart counted issued owned rooted keys (item_issued issued owned inside) originalIn same.symm).symm
 
 /-- **`EventRoles` across the commit** (`roles`). -/
-theorem compact_eventRoles {program : Program} (ran : compact schedule start log s = .ok t) (roles : EventRoles program s) :
+theorem compact_eventRoles {program : Program} (ran : compactSpec schedule start log s = .ok t) (roles : EventRoles program s) :
     EventRoles program t := by
   intro occurrence member event
   obtain ⟨original, originalIn, mapped⟩ := compact_occurrence_of ran member
@@ -672,7 +672,7 @@ theorem compact_eventRoles {program : Program} (ran : compact schedule start log
   exact roles original originalIn (by rw [← element]; exact event)
 
 /-- **`BodyRoles` across the commit** (`bodyRoles`). -/
-theorem compact_bodyRoles {program : Program} (ran : compact schedule start log s = .ok t) (bodies : BodyRoles program s) :
+theorem compact_bodyRoles {program : Program} (ran : compactSpec schedule start log s = .ok t) (bodies : BodyRoles program s) :
     BodyRoles program t := by
   intro occurrence member body
   obtain ⟨original, originalIn, mapped⟩ := compact_occurrence_of ran member
@@ -683,7 +683,7 @@ theorem compact_bodyRoles {program : Program} (ran : compact schedule start log 
 
 /-- **`ReservationsClaimed` across the commit** (`claimed`, eight fields): an attached item's reservation is renamed with
 it, and nothing is queued. -/
-theorem compact_claimed (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
+theorem compact_claimed (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (issued : IssuedBelow s)
     (owned : Owned s) (rooted : Rooted s) (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     (quiet : allSignals t = [] ∧ allQueuedTokens t = []) (claimed : ReservationsClaimed s) : ReservationsClaimed t where
   attached item member some reservation other otherIn same := by
@@ -707,9 +707,25 @@ theorem compact_claimed (ran : compact schedule start log s = .ok t) (counted : 
   scopesIssued _ queued := absurd queued (quiet_queued quiet)
   innerPlaced _ queued := absurd queued (quiet_queued quiet)
 
+/-- An issued key whose scope occurrences all lie below `parent` keeps that parent across the commit, both renamed. -/
+theorem compact_parented (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
+    {x parent : ScopeOccurrenceId} (xi : ScopeIssued s x) (below : ∀ entry ∈ s.scopes, entry.id = x → entry.parent = some parent) :
+    ScopeIssued t (renameScope (commitRenaming schedule start log s) x) ∧
+      ∀ entry ∈ t.scopes, entry.id = renameScope (commitRenaming schedule start log s) x →
+        entry.parent = some (renameScope (commitRenaming schedule start log s) parent) := by
+  refine ⟨compact_scopeIssued ran counted rooted xi, fun entry member same => ?_⟩
+  obtain ⟨old, inside, mapped⟩ := compact_scope_of ran member
+  have id := mapped.id
+  rw [id] at same
+  have apart := renameScope_apart counted rooted xi (List.mem_map_of_mem inside) same.symm
+  subst apart
+  change entry.id.parent? = _
+  rw [id, renamed_parent (renameBy_fixes _) (ScopeIssued.layered xi), show old.id.parent? = some parent from below old inside rfl]
+  rfl
+
 /-- **`SlotsSettled` across the commit** (`settled`, nine fields): what a slot completes is renamed with it, its
 instances and handler contexts are renamed with their parents, and nothing is queued. -/
-theorem compact_slotsSettled (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s)
+theorem compact_slotsSettled (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
     (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
     (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope)
     (quiet : allSignals t = [] ∧ allQueuedTokens t = []) (settled : SlotsSettled s) : SlotsSettled t := by
@@ -719,17 +735,8 @@ theorem compact_slotsSettled (ran : compact schedule start log s = .ok t) (count
   have placedBelow : ∀ {x parent : ScopeOccurrenceId}, ScopeIssued s x →
       (∀ entry ∈ s.scopes, entry.id = x → entry.parent = some parent) →
       ScopeIssued t (renameScope (commitRenaming schedule start log s) x) ∧
-        ∀ entry ∈ t.scopes, entry.id = renameScope (commitRenaming schedule start log s) x → entry.parent = some (renameScope (commitRenaming schedule start log s) parent) := by
-    intro x parent xi below
-    refine ⟨compact_scopeIssued ran counted rooted xi, fun entry member same => ?_⟩
-    obtain ⟨old, inside, mapped⟩ := compact_scope_of ran member
-    have id := mapped.id
-    rw [id] at same
-    have apart := renameScope_apart counted rooted xi (List.mem_map_of_mem inside) same.symm
-    subst apart
-    change entry.id.parent? = _
-    rw [id, renamed_parent (renameBy_fixes _) (ScopeIssued.layered xi), show old.id.parent? = some parent from below old inside rfl]
-    rfl
+        ∀ entry ∈ t.scopes, entry.id = renameScope (commitRenaming schedule start log s) x → entry.parent = some (renameScope (commitRenaming schedule start log s) parent) :=
+    fun xi below => compact_parented ran counted rooted xi below
   refine {
     parked := fun waiting member => by
       obtain ⟨old, inside, rfl⟩ := compact_parked_of ran member
@@ -788,7 +795,7 @@ theorem compact_slotsSettled (ran : compact schedule start log s = .ok t) (count
 /-! ## What the relations' clauses share -/
 
 /-- A scope occurrence a commit leaves is one of the settled state, renamed. -/
-theorem compact_scope_eq (ran : compact schedule start log s = .ok t) {entry : ScopeOccurrence} (member : entry ∈ t.scopes) :
+theorem compact_scope_eq (ran : compactSpec schedule start log s = .ok t) {entry : ScopeOccurrence} (member : entry ∈ t.scopes) :
     ∃ old ∈ s.scopes, entry =
       { old with id := renameScope (commitRenaming schedule start log s) old.id
                  position := commitRenaming schedule start log s old.position
@@ -797,7 +804,7 @@ theorem compact_scope_eq (ran : compact schedule start log s = .ok t) {entry : S
   exact compact_scopeRecord_of ran member
 
 /-- The start facts a commit journals: the ordered transitions', each fact's occurrence key kept. -/
-theorem compact_journalStarts (ran : compact schedule start log s = .ok t) :
+theorem compact_journalStarts (ran : compactSpec schedule start log s = .ok t) :
     (t.journal.flatMap (·.started)).map (·.occurrence) =
       (s.journal.flatMap (·.started)).map (renameKey (commitRenaming schedule start log s) ·.occurrence) := by
   rcases compact_cases ran with ⟨empty, same⟩ | ⟨_, same⟩

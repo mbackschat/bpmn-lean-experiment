@@ -19,11 +19,12 @@ variable {schedule : BranchSchedule}
 open Kernel Kernel.Step Kernel.Laws.State
 
 /-- **A commit keeps every occurrence keyed in its scope occurrence.** -/
-theorem orderJournal_keyed {start s : State} {log : RunLog} {after : State}
-    (ran : orderJournal schedule start (.ok (s, log)) = .ok after)
+theorem orderJournal_keyed {program : Program} {start s : State} {log : RunLog} {after : State}
+    (ran : orderJournal schedule start (.ok (s, log)) = .ok after) (formed : WellFormed program s)
+    (counted : CountersFrom start s) (batches : s.batchSignals = [] ∧ s.batchTokens = [] ∧ s.batchIntents = [])
     (keys : ∀ o ∈ s.occurrences, o.id.scope = o.scope) : ∀ o ∈ after.occurrences, o.id.scope = o.scope := by
   intro o member
-  obtain ⟨old, inside, mapped⟩ := compact_occurrence_of (orderJournal_of ran) member
+  obtain ⟨old, inside, mapped⟩ := compact_occurrence_of (orderJournal_spec formed counted batches ran) member
   have id := mapped.id
   have scope := mapped.scope
   rw [id, scope, renameId_eq, keys old inside]

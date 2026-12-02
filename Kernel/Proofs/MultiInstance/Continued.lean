@@ -264,7 +264,7 @@ theorem grown_alongside (s0 : State) (program : Program) : Alongside program (Oc
     rw [Laws.State.deferBegins_eq]
     exact kept
   leaveInstance le _ _ _ formed _ _ present kept := kept.trans (Laws.Step.leaveScope_frame formed present).issued
-  runs _ _ _ _ kept := kept
+  runs _ _ _ _ _ kept := kept
 
 /-! ## `Step`'s phases and the commit -/
 
@@ -282,7 +282,7 @@ theorem continued_stepAlongside (program : Program) : StepAlongside program Cont
     exact kept.shrink (fun _ issued => issued) (fun _ inside => inside) (fun _ held => signals.subset held)
       fun _ held => tokens.subset held
   runOrder start s log formed kept counted batches _ after made := by
-    have ran := Laws.Step.orderJournal_of made
+    have ran := Laws.Step.orderJournal_spec formed counted batches made
     have facts := Laws.Step.ordered_facts log formed counted batches
     have quiet := Laws.Step.compact_quiet ran ⟨facts.quietSignals, facts.quietTokens⟩
     refine ⟨fun o inside body on => ?_, fun request inside => ?_⟩

@@ -177,6 +177,7 @@ def slotRows : List Field := [
   ordered ``Kernel.FeatureSlots.parkedBy "each unit's parking changes in the order that unit made them, keyed by the unit (DC4)",
   content ``Kernel.FeatureSlots.heldMap,
   content ``Kernel.FeatureSlots.multiInstanceMap,
+  content ``Kernel.FeatureSlots.touchedBodies,
   content ``Kernel.FeatureSlots.compensation,
   keyedLater ``Kernel.FeatureSlots.instances "keyed by the instance's root scope occurrence; no K0.12 group names it yet",
   -- `Parked`

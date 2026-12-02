@@ -71,7 +71,7 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
   completeBegun s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.completeBegun s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   housed s occurrence holds member := ops.housed s occurrence holds.1 member
-  hold s held holds := ⟨ops.hold s held holds.1, side.hold holds.2 held⟩
+  hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
   enter s element locals occurrence holds member begun named :=
     have entered := ops.enter s element locals occurrence holds.1 member begun named
     ⟨⟨entered.1, side.enterScope s _ _ _ _ holds.1 (holds.1.owned.occurrenceScopes _ member)
@@ -165,7 +165,7 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
         (fun _ present => frame.scopesSubset present) (leaveScope_entries s entry.id)
     refine ⟨⟨recorded.1, ?_⟩, recorded.2⟩
     rw [Laws.MultiInstance.leftWith, Laws.MultiInstance.setRun_eq]
-    exact side.runs _ _ left (setRun_anchored held) (side.leaveInstance le s run entry.id holds.1 member
+    exact side.runs _ _ _ left (setRun_anchored held) (side.leaveInstance le s run entry.id holds.1 member
       (List.mem_of_getElem? slot) stands holds.2)
   bodies s run holds member := ops.bodies s run holds.1 member
   placed s run holds member := ops.placed s run holds.1 member
@@ -174,25 +174,28 @@ theorem multiInstanceOps_alongside {program : Program} (side : Alongside program
     ⟨ops.complete s id leave writes rule holds.1 settled unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
   begun s occurrence holds member begun := ops.begun s occurrence holds.1 member begun
   housed s occurrence holds member := ops.housed s occurrence holds.1 member
-  hold s held holds := ⟨ops.hold s held holds.1, side.hold holds.2 held⟩
+  keys s occurrence holds member := ops.keys s occurrence holds.1 member
+  linked s run holds member := ops.linked s run holds.1 member
+  hold s held holds member := ⟨ops.hold s held holds.1 member, side.hold holds.2 held⟩
   enter s element parent locals owner holds stands owned anchored :=
     have entered := ops.enter s element parent locals owner holds.1 stands owned (anchored.mono fun _ => And.left)
     ⟨⟨entered.1, side.enterScope s element parent locals owner holds.1 stands anchored holds.2⟩, entered.2⟩
   arm s occurrence element holds member begun named :=
     have armed := ops.arm s occurrence element holds.1 member begun named
     ⟨⟨armed.1, side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩, armed.2⟩
-  begin s request holds bare stands anchored :=
-    have begun := ops.begin s request holds.1 bare stands (anchored.mono fun _ => And.left)
+  begin s request holds bare stands continued anchored :=
+    have begun := ops.begin s request holds.1 bare stands continued (anchored.mono fun _ => And.left)
     ⟨⟨begun.1, side.instanceBegin s request holds.1 anchored holds.2⟩, begun.2⟩
   defer s requests holds bare anchored :=
     have deferred := ops.defer s requests holds.1 bare fun request member => (anchored request member).mono
       fun _ => And.left
     ⟨⟨deferred.1, side.defer s requests holds.1 anchored holds.2⟩, deferred.2⟩
-  runs s base next loop holds settled placed coherent opens anchored linked :=
+  runs s base next loop holds settled placed coherent opens anchored linked parented :=
     have ran := ops.runs s base next loop holds.1 settled placed coherent opens (anchored.mono fun _ => And.left) linked
+      parented
     ⟨⟨ran.1, by
       rw [Laws.MultiInstance.setRun_eq]
-      exact side.runs _ _ holds.1 (setRun_anchored anchored) holds.2⟩, ran.2⟩
+      exact side.runs _ _ _ holds.1 (setRun_anchored anchored) holds.2⟩, ran.2⟩
   write s scope writes rule holds :=
     have written := ops.write s scope writes rule holds.1
     ⟨⟨written.1, side.signal holds.2 _⟩, written.2⟩
@@ -329,8 +332,8 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
       (resumed.imp fun _ held => ⟨held.1.1, held.2⟩)
     ⟨⟨queued.1, occurs.occur _ _ _ _ _ _ holds.1 (.inr (pending.imp fun _ => And.imp_left And.right)) (.inr resumed) holds.2⟩,
       queued.2⟩
-  begin s handler context scope holds stands entered :=
-    have queued := ops.begin s handler context scope holds.1 stands entered
+  begin s handler context scope holds stands entered standing :=
+    have queued := ops.begin s handler context scope holds.1 stands entered standing
     have ⟨entry, member, facts⟩ := entered
     ⟨⟨queued.1, side.signalBegin _ _ holds.1 (.handler rfl rfl)
       ⟨⟨handler, .inl rfl, .inl (.inr (.inl ⟨entry, member, facts.2.1, .inr ⟨facts.1, facts.2.2⟩⟩))⟩,
@@ -669,7 +672,7 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
     rw [Laws.State.deferBegins_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
   leaveInstance le _ _ _ formed _ _ present kept := kept.step formed (Laws.Step.leaveScope_frame formed present)
-  runs _ _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
+  runs _ _ _ _ _ kept := kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
 
 /-- Storing compensation runs keeps an input's end facts from its start. -/
 theorem endsKept_stores (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) :
@@ -803,7 +806,9 @@ theorem microStepsKeepEnds_registered (ops : Proofs.Step.RegisteredOps WellForme
 /-- `RemovedEndOnce` of the registered hooks, from the records and phases of `WellFormed`. -/
 theorem removedEndOnce_registered (ops : Proofs.Step.RegisteredOps WellFormed) (phases : Laws.Step.Phases WellFormed)
     (pipeline : Laws.Step.PipelinePhases WellFormed) : RemovedEndOnce Registry.hooks :=
-  removedEndOnce (microStepsKeepEnds_registered ops phases pipeline)
+  removedEndOnce (microStepsKeepEnds_registered ops phases pipeline) (keysAux_registered ops phases.toClosurePhases pipeline)
+    Proofs.State.stateFacts (framing_registered ops phases.toClosurePhases pipeline) (fun _ _ _ held => held.1)
+    (fun _ _ formed keys => ⟨formed, .refl _, keys⟩) (fun _ _ _ held => held.2.1)
     (Laws.Step.settlesFrom_of (Proofs.Step.registered_contract ops Proofs.State.stateFacts) phases.toClosurePhases
       Proofs.State.stateFacts (Laws.Step.complete_keeps (Proofs.Step.registered_contract ops Proofs.State.stateFacts)
         phases.toBodyPhases pipeline Proofs.State.stateFacts)

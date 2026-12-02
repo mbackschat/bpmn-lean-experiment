@@ -641,8 +641,8 @@ theorem numbered_arrive {below : Issue → Issue → Prop} {ctx : Ctx} {header :
     (unrun : ∀ run ∈ state.slots.multiInstances, run.occurrence ≠ occurrence.id)
     (ran : Feature.MultiInstance.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
     NumberedBy below ctx.program after := by
-  rcases Laws.MultiInstance.arriveMultiInstance_spec ran with ⟨kept, rfl⟩ | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
-  · exact held.hold kept
+  rcases Laws.MultiInstance.arriveMultiInstance_spec ran with rfl | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
+  · exact held.hold occurrence
   · exact held.signalOther Laws.Step.complete_apart
   · obtain ⟨strings, count, items, ⟨_, rfl⟩⟩ := entered
     have waiting : ∀ slot ∈ List.replicate count Iteration.waiting, slot = .waiting := fun _ inside =>

@@ -208,7 +208,7 @@ structure WorkOps (program : Program) (inv : State → Prop) : Prop where
     inv (state.signal (.complete occurrence.id leave writes rule))
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences →
     ∃ entry ∈ state.scopes, entry.id = occurrence.scope
-  hold : ∀ state held, inv state → inv (state.hold held)
+  hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
   /-- An Activity's own scope occurrence, of its element, entered below its occurrence's, which owns it; it is no
   called root. -/
   enter : ∀ state element locals occurrence, inv state → occurrence ∈ state.occurrences → occurrence.begun = true →
@@ -511,7 +511,7 @@ theorem arriveActivity_keeps {inv : State → Prop} {hooks : Feature.Work.WorkHo
   repeat' split at ran
   all_goals first
     | (cases ran; done)
-    | (cases ran; exact ops.hold _ _ holds)
+    | (cases ran; exact ops.hold _ _ holds member)
     | (cases ran; exact ops.completeBegun _ _ _ _ _ (enterLocal_keeps ops holds member begun named).1
         (enterLocal_keeps ops holds member begun named).2.1 begun fun _ same => by cases same)
     | (cases ran; exact openWork_keeps ops (enterLocal_keeps ops holds member begun named).1

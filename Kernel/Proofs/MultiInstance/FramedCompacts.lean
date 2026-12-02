@@ -26,7 +26,7 @@ section Runs
 variable {schedule : BranchSchedule} {start : State} {log : RunLog} {s t : State}
 
 /-- The compensation runs a commit leaves run their handlers in the settled state's contexts, renamed. -/
-theorem compact_contexts (ran : compact schedule start log s = .ok t) {other : CompensationRun}
+theorem compact_contexts (ran : compactSpec schedule start log s = .ok t) {other : CompensationRun}
     (member : other ∈ t.slots.compensation.runs) :
     ∃ old ∈ s.slots.compensation.runs,
       other.running.map (·.1) = (old.running.map (·.1)).map (renameScope (commitRenaming schedule start log s)) := by
@@ -67,7 +67,7 @@ theorem orderJournal_runsOwned (formed : WellFormed program state) (counted : Co
         ∃ entry ∈ after.scopes, entry.id = scope ∧ entry.parent = some run.scope) ∧
       ∀ (first second : Nat) (scope : ScopeOccurrenceId), run.instances[first]? = some (.active scope) →
         run.instances[second]? = some (.active scope) → first = second := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted := facts.counted
   have issued := facts.issued
@@ -113,7 +113,7 @@ theorem orderJournal_bodyOwns (formed : WellFormed program state) (counted : Cou
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     ∀ run ∈ after.slots.multiInstances, ∀ entry ∈ after.scopes, entry.id = run.scope →
       entry.occurrence = some run.occurrence := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted := facts.counted
   have issued := facts.issued
@@ -137,7 +137,7 @@ theorem orderJournal_instancesUnowned (formed : WellFormed program state) (count
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     ∀ run ∈ after.slots.multiInstances, ∀ scope, Iteration.active scope ∈ run.instances →
       ∀ entry ∈ after.scopes, entry.id = scope → entry.occurrence = none := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted := facts.counted
   have issued := facts.issued
@@ -167,7 +167,7 @@ theorem orderJournal_instancesUnheld (formed : WellFormed program state) (counte
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     ∀ run ∈ after.slots.multiInstances, ∀ scope, Iteration.active scope ∈ run.instances →
       ∀ other ∈ after.slots.compensation.runs, scope ∉ other.running.map (·.1) := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted := facts.counted
   have issued := facts.issued
@@ -188,7 +188,8 @@ theorem orderJournal_instancesUnheld (formed : WellFormed program state) (counte
 
 /-- **`RunFramed.shaped` across the commit** (`SlotsShaped`, stated over the bodies of `SequentialSlots`,
 `ParallelSlots` and `OutputsFit`): renaming keeps every slot's kind and output. -/
-theorem orderJournal_shaped
+theorem orderJournal_shaped {formedProgram : Program} (formed : WellFormed formedProgram state)
+    (counted : CountersFrom start state) (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
     (shaped : ∀ run ∈ state.slots.multiInstances, ∀ loop : MultiInstance,
       ((program.element? run.element).bind (·.envelope?)).bind (·.multiInstance) = some loop →
       (loop.mode = .sequential → ∃ filled current waiting, run.instances = filled ++ current ++ waiting ∧
@@ -206,7 +207,7 @@ theorem orderJournal_shaped
       (loop.mode = .parallel → ∀ slot ∈ run.instances, slot ≠ .waiting) ∧
       ∀ output, Iteration.completed output ∈ run.instances → (loop.outputDataItem.isSome → output.isSome) ∧
         ∀ value, output = some value → run.strings = true → ∃ text, value = .string text := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   intro run member loop looped
   obtain ⟨old, inside, rfl⟩ := compact_bodies ran member
   obtain ⟨sequential, parallel, outputs⟩ := shaped old inside loop looped
@@ -260,7 +261,7 @@ theorem orderJournal_unstarted {programBefore : Program} {b : State} (formedBefo
     (∀ earlier ∈ b.slots.multiInstances, ∀ o ∈ after.occurrences, o.id = earlier.occurrence → o.begun = true) ∧
     (∀ earlier ∈ b.slots.multiInstances, ∀ o ∈ after.occurrences, o.id = earlier.occurrence →
       key after o ∉ after.draft.started.map (·.occurrence)) := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have issued := facts.issued
@@ -302,7 +303,7 @@ theorem orderJournal_snapshots {programBefore : Program} {b : State} (formedBefo
         run.instances[index]? = some (.completed output)) ∧
     (∀ run ∈ after.slots.multiInstances, (∀ earlier ∈ b.slots.multiInstances, earlier.occurrence ≠ run.occurrence) →
       0 < run.instances.length) := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have issued := facts.issued

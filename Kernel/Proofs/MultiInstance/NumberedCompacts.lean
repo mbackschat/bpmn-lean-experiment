@@ -188,7 +188,7 @@ theorem orderJournal_occurPending (formed : WellFormed program state) (counted :
     (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) {element : ElementId}
     (pending : OccurPending after element) : OccurPending state element := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have quietSignals := facts.quietSignals
   have quietTokens := facts.quietTokens
@@ -213,7 +213,7 @@ theorem orderJournal_numbered (formed : WellFormed program state) (counted : Cou
     Numbered program after := by
   show NumberedBy _ program after
   unfold NumberedBy at held ⊢
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have issued := facts.issued
@@ -317,10 +317,11 @@ variable {schedule : BranchSchedule} {program : Program} {start state : State} {
 
 /-- **`Unlooped.unbegun` across the commit** (what `UnbegunKept` reads of `Logged` after the commit): an unbegun
 occurrence keeps its element and stays unbegun. -/
-theorem orderJournal_unbegunUnlooped (unbegun : UnbegunUnlooped program state)
-    (made : orderJournal schedule start (.ok (state, log)) = .ok after) : UnbegunUnlooped program after := by
+theorem orderJournal_unbegunUnlooped (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
+    (unbegun : UnbegunUnlooped program state) (made : orderJournal schedule start (.ok (state, log)) = .ok after) : UnbegunUnlooped program after := by
   intro occurrence member flag
-  obtain ⟨old, inside, mapped⟩ := compact_occurrence_of (orderJournal_of made) member
+  obtain ⟨old, inside, mapped⟩ := compact_occurrence_of (orderJournal_spec formed counted batches made) member
   have element := mapped.element
   have begun := mapped.begun
   rw [element]
@@ -386,10 +387,11 @@ renamed (`compact_journalStarts`), and of two pending ones of one renamed proces
 the run log (`MadeInOrder`) takes the lower ordinal on their slot (`assign_ranBefore`). -/
 theorem orderJournal_madeInOrder {processInstance : InstanceName} {element : ElementId}
     (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
     (madeIn : MadeInOrder log ((byRun log state.transitions).flatMap (·.started)) element)
     (made : orderJournal .declarationDepthFirst start (.ok (state, log)) = .ok after) :
     BeginsInOrder (after.journal.flatMap (·.started)) processInstance element := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have slotsNamed : ∀ (issue : Issue) (slot : ActivationSlot), (ordered log state).issued[issue]? = some (.activation slot) →
       NameTabled (ordered log state) slot.processInstance := fun issue slot inside =>
     NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)

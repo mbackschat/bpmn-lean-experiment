@@ -5,20 +5,20 @@
  * renaming and renames continuations.
  */
 import {
-  activeMerge, type ActiveIndex, CauseTag, childScope, compareItemKey, type Cause, type Compensable, type CompensationRun, type Continuation, type FeatureSlots, freshIssue, holdersOf, putRun,
-  type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, type Issue, type ItemKey, type Iteration, IterationTag, type OccurrenceId,
-  occurrenceId, type OccurrenceMap, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, renameInstanceName, type InstanceFailure,
-  type Resume, ResumeTag, type ScopeMap, type ScopeOccurrenceId, scopeHead, type State, type Transition,
-  busyMark, reachMark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, parkedMapOf, orderedEntries, orderedInsert, occurrenceList, heldList, multiInstanceList, type MultiInstanceMap,
-  type ReportList, type RunMap, runList, orderedMapValues, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
-  scopeList,
-  insertItem, itemList, type OpenItems, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
+  activeMerge, type ActiveIndex, CauseTag, childScope, compareItemKey, type Cause, type Compensable, type Continuation, type FeatureSlots, freshIssue, holdersOf, putRun,
+  type Held, type HeldMap, insertHeld, insertRun, insertOccurrence, insertScope, insertItem, type OccurrenceMap, type ScopeMap,
+  type OpenItems, type MultiInstanceMap, multiInstanceList, orderedMapValues, parkedMapOf, type Issue, type ItemKey, ItemRole, type Iteration, IterationTag, type MultiInstanceRun, type Occurrence, type OccurrenceId,
+  occurrenceId, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, type OpenItem, type OrderedMap, type Parked, renameInstanceName,
+  type InstanceFailure, type Resume, ResumeTag, type ScopeOccurrence, type ScopeOccurrenceId, scopeHead, type State, type Transition,
+  busyMark, busyUnmark, reachMark, reachUnmark, compareOccurrenceId, compareScopeOccurrenceId, parkedList, orderedEntries, orderedHas,
+  orderedInsert, occurrenceList, heldList, type ReportList, type RunMap, runList, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
+  scopeList, itemList, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
   parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach, compareInstanceName, runTriggersOf,
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
-import { calledNames, countMark, idleSeedOf, itemByElement, itemsOf, ownersOf } from "./busy.js";
+import { calledNames, countMark, countUnmark, idleSeedOf, itemByElement, itemsDrop, itemsOf, itemsPut, ownersDrop, ownersOf, ownersPut } from "./busy.js";
 import { compareParkedPlace, type ParkedIndex, parkedIndexOf, placeOfArrival } from "./parked-order.js";
-import { ClaimSlotTag, positionUnit, type IssueTable } from "./issue.js";
+import { ClaimSlotTag, positionUnit, scopeFresh, type IssueTable } from "./issue.js";
 
 /** An issue renaming that fixes every committed issue. */
 export type Rename = (issue: Issue) => Issue;
@@ -130,7 +130,30 @@ function renameParkedIndex(rename: Rename, issued: IssueTable, parked: ParkedMap
   }, kept);
 }
 
-function renameSlots(rename: Rename, issued: IssueTable, slots: FeatureSlots): FeatureSlots {
+/**
+ * Lean's `renameSlots`' walk of the families no index bounds: the compensation records and runs and the called
+ * instances, every key, context and resume renamed and the run indexes built afresh, as the walk visits every run anyway.
+ */
+function renameWalked(rename: Rename, slots: FeatureSlots): Pick<FeatureSlots, "compensation" | "instances"> {
+  const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
+  const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
+  // Renamed runs are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
+  const runs = runList(slots.compensation.runs).reduce<RunMap>((renamed, run) => putRun(renamed, {
+    ...run, scope: scope(run.scope), trigger: renameName(rename, run.trigger), pending: run.pending.map((record) => renameCompensable(rename, record)),
+    running: run.running.map(([context, record]) => [scope(context), renameCompensable(rename, record)] as const),
+    leave: run.leave === null ? null : id(run.leave), resume: run.resume === null ? null : renameResume(rename, run.resume),
+  }), null);
+  return {
+    compensation: {
+      retained: slots.compensation.retained.map((record) => renameCompensable(rename, record)), runs, holders: holdersOf(runs),
+      resumes: resumesOf(runs), triggers: runTriggersOf(runs),
+    },
+    instances: slots.instances.map((data) => ({ ...data, root: scope(data.root) })),
+  };
+}
+
+/** Lean's `renameSlots`: every slot family renamed, each walked; the closure's Multi-Instance marks emptied. */
+function renameSlots(rename: Rename, slots: FeatureSlots): FeatureSlots {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
   const id = (key: OccurrenceId): OccurrenceId => renameId(rename, key);
   // Renamed runs are inserted afresh under their renamed keys, as Lean's fold into an empty map inserts them.
@@ -162,6 +185,7 @@ function renameSlots(rename: Rename, issued: IssueTable, slots: FeatureSlots): F
       resumes: resumesOf(runs), triggers: runTriggersOf(runs),
     },
     instances: slots.instances.map((data) => ({ ...data, root: scope(data.root) })),
+    touchedBodies: null,
   };
 }
 
@@ -252,14 +276,182 @@ export function restoreIndexes(state: State): State {
   });
 }
 
+/** Lean's `touchedScopes`: the scope occurrence keys of the fresh scope issues of `issued`, the only ones the renaming moves. */
+function touchedScopes(issued: IssueTable): ScopeOccurrenceId[] {
+  return orderedEntries(issued).flatMap(([issue, entry]) =>
+    freshIssue(issue) !== null && entry.slot.tag === ClaimSlotTag.Scope ? [childScope(entry.slot.slot.parent, entry.slot.slot.element, issue)] : []);
+}
+
+/** Lean's `touchedItems`: the item keys of the fresh item issues of `issued`, one per role, the only ones the renaming moves. */
+function touchedItems(issued: IssueTable): ItemKey[] {
+  return orderedEntries(issued).flatMap(([issue, entry]) => freshIssue(issue) !== null && entry.slot.tag === ClaimSlotTag.Item
+    ? [{ occurrence: entry.slot.occurrence, role: ItemRole.Wait, ordinal: issue }, { occurrence: entry.slot.occurrence, role: ItemRole.Subscription, ordinal: issue }]
+    : []);
+}
+
+/** Lean's `IssueCounts`: how many fresh scope occurrence, occurrence and item issues an issue table holds. */
+interface IssueCounts {
+  readonly scopes: number;
+  readonly occurrences: number;
+  readonly items: number;
+}
+
+/** Lean's `issueCounts`: the fresh issues of `issued` counted per claim, in one walk that builds no key. */
+function issueCounts(issued: IssueTable): IssueCounts {
+  let scopes = 0, occurrences = 0, items = 0;
+  for (const [issue, entry] of orderedEntries(issued)) {
+    if (freshIssue(issue) === null) continue;
+    if (entry.slot.tag === ClaimSlotTag.Scope) scopes += 1;
+    else if (entry.slot.tag === ClaimSlotTag.Occurrence) occurrences += 1;
+    else if (entry.slot.tag === ClaimSlotTag.Item) items += 1;
+  }
+  return { scopes, occurrences, items };
+}
+
+/** Lean's `foundEntries`: the entries of `map` under the keys `touched`, each looked up once, in the order of `touched`. */
+function foundEntries<K, V>(touched: readonly K[], map: OrderedMap<K, V>, cmp: (left: K, right: K) => number): (readonly [K, V])[] {
+  return touched.flatMap((key) => {
+    const value = orderedGet(map, key, cmp);
+    return value === undefined ? [] : [[key, value] as const];
+  });
+}
+
+/**
+ * Lean's `touchedFound`: the entries of `map` the commit may move, from the smaller source: when `map` holds at most
+ * `bound` entries, its entries whose key `moves`, else the keys `touched()` names (`bound` of them), each looked up,
+ * built only then.
+ */
+function touchedFound<K, V>(
+  moves: (key: K) => boolean, bound: number, touched: () => readonly K[], map: OrderedMap<K, V>, cmp: (left: K, right: K) => number,
+): (readonly [K, V])[] {
+  return orderedSize(map) <= bound ? orderedEntries(map).filter(([key]) => moves(key)) : foundEntries(touched(), map, cmp);
+}
+
+/** Lean's `moveFound`: `map` with its entries `found` replaced by `moved`: their keys erased, then each moved entry inserted. */
+function moveFound<K, V>(
+  found: readonly (readonly [K, V])[], moved: readonly (readonly [K, V])[], map: OrderedMap<K, V>, cmp: (left: K, right: K) => number,
+): OrderedMap<K, V> {
+  const erased = found.reduce((kept, [key]) => orderedErase(kept, key, cmp), map);
+  return moved.reduce((into, [key, value]) => orderedInsert(into, key, value, cmp), erased);
+}
+
+/** Whether an occurrence key's own ordinal is fresh, which the issue table's fresh occurrence keys list (`freshOccurrences`). */
+function ordinalFresh(id: OccurrenceId): boolean {
+  return freshIssue(occurrenceIdParts(id).ordinal) !== null;
+}
+
+/** Lean's `TouchedEntries`: the entries of the families the indexes count, as the commit finds them under its touched keys. */
+interface TouchedEntries {
+  readonly scopes: readonly ScopeOccurrence[];
+  readonly occurrences: readonly Occurrence[];
+  readonly items: readonly OpenItem[];
+  readonly parked: readonly Parked[];
+  readonly held: readonly Held[];
+}
+
+/** Lean's `TouchedEntries.touchedBusy`. */
+function touchedBusy(entries: TouchedEntries): ScopeOccurrenceId[] {
+  return [
+    ...entries.items.flatMap(openItemBusy), ...entries.occurrences.flatMap(occurrenceBusy),
+    ...entries.scopes.flatMap((entry) => scopeOccurrenceParent(entry) ?? []), ...entries.parked.map((waiting) => waiting.scope),
+    ...entries.held.map((held) => held.scope),
+  ];
+}
+
+/** Lean's `TouchedEntries.touchedReach`. */
+function touchedReach(entries: TouchedEntries): ReachEntry[] {
+  return [
+    ...entries.items.flatMap(openItemReach), ...entries.scopes.flatMap(scopeReach), ...entries.parked.flatMap(parkedReach),
+    ...entries.held.flatMap(heldReach),
+  ];
+}
+
+/** Lean's `renameScopeOccurrence`. */
+function renameScopeOccurrence(rename: Rename, entry: ScopeOccurrence): ScopeOccurrence {
+  return {
+    ...entry, id: renameScope(rename, entry.id), position: rename(entry.position), occurrence: entry.occurrence === null ? null : renameId(rename, entry.occurrence),
+    calledInstance: entry.calledInstance === null ? null : renameInstanceName(entry.calledInstance, rename),
+  };
+}
+
+/** Lean's `renameOccurrence`. */
+function renameOccurrence(rename: Rename, position: Rename, continuation: (continuation: Continuation) => Continuation, occurrence: Occurrence): Occurrence {
+  return {
+    ...occurrence, id: renameId(rename, occurrence.id), scope: renameScope(rename, occurrence.scope), position: position(occurrence.position),
+    continuation: continuation(occurrence.continuation), activation: rename(occurrence.activation),
+  };
+}
+
+/** Lean's `renameOpenItem`. */
+function renameOpenItem(rename: Rename, item: OpenItem): OpenItem {
+  return {
+    ...item, id: renameItemKey(rename, item.id), position: rename(item.position), scope: renameScope(rename, item.scope),
+    attachedTo: item.attachedTo === null ? null : renameId(rename, item.attachedTo),
+  };
+}
+
+/** Lean's `renamedParked` and the held entry renamed: a parked arrival's scope occurrence is its key's. */
+function renamedParked(rename: Rename, waiting: Parked): Parked {
+  return { ...waiting, occurrence: renameId(rename, waiting.occurrence), scope: renameScope(rename, waiting.scope) };
+}
+
+function renamedHeld(rename: Rename, held: Held): Held {
+  return { ...held, occurrence: renameId(rename, held.occurrence), scope: renameScope(rename, held.scope) };
+}
+
+/**
+ * Lean's `renameIdled` on the seed unit's reports (`State.idleSeed`): the touched scope occurrences `scopes` it holds
+ * renamed, every count kept by the renaming; every one held is erased before any is put back renamed.
+ */
+function renameIdleSeed(rename: Rename, scopes: readonly ScopeOccurrenceId[], seeded: State["idleSeed"]): State["idleSeed"] {
+  if (seeded === null) return seeded;
+  const held = scopes.filter((scope) => orderedHas(seeded, scope, compareScopeOccurrenceId));
+  const kept = held.reduce<State["idleSeed"]>((set, scope) => orderedErase(set, scope, compareScopeOccurrenceId), seeded);
+  return held.reduce<State["idleSeed"]>((set, scope) => orderedInsert(set, renameScope(rename, scope), true, compareScopeOccurrenceId), kept);
+}
+
+/** The instances' item order (`MultiInstanceRun.iterations`). */
+function compareIndex(left: number, right: number): number {
+  return left - right;
+}
+
+/**
+ * Lean's `renameRecordAt`: a Multi-Instance run renamed at the scope occurrences `scopes`: its own scope occurrence and
+ * each running instance whose scope occurrence moves, in its active index and its instances, found from the smaller of
+ * the index and `scopes` (`touchedFound`).
+ */
+function renameRecordAt(rename: Rename, scopes: readonly ScopeOccurrenceId[], run: MultiInstanceRun): MultiInstanceRun {
+  const moved = touchedFound(scopeFresh, scopes.length, () => scopes, run.active, compareScopeOccurrenceId);
+  const iterations = moved.reduce((current, [, items]) => orderedEntries(items).reduce((inner, [item]) => {
+    const iteration = orderedGet(inner, item, compareIndex);
+    return iteration === undefined ? inner : orderedInsert(inner, item, renameIteration(rename, iteration), compareIndex);
+  }, current), run.iterations);
+  const erased = moved.reduce((active, [scope]) => orderedErase(active, scope, compareScopeOccurrenceId), run.active);
+  return {
+    ...run, scope: renameScope(rename, run.scope), iterations,
+    active: moved.reduce((active, [scope, items]) => activeMerge(active, renameScope(rename, scope), items), erased),
+  };
+}
+
+/**
+ * Lean's `bulkRename`: whether the closure issued at least as many identities as the state holds entries in the families
+ * the commit renames, so the commit renames every entry and recounts every index (`renameState`).
+ */
+function bulkRename(state: State): boolean {
+  return orderedSize(state.scopes) + orderedSize(state.occurrences) + orderedSize(state.openItems) + orderedSize(state.slots.parked) +
+    orderedSize(state.slots.held) <= orderedSize(state.issued);
+}
+
 /**
  * Lean's `renameState`: `rename` applied to every identity a committed state holds: its scope occurrences (their called
  * instances' names), occurrences (their activations, their continuations through `continuation`, which `step/commit.ts`
  * supplies, since only the step matches on `Continuation`), variable sets, open items, slots, journal, intents and
- * failure. The counters are keyed by committed keys already (`advanceCounters` inserts renamed ones), and the families
- * keyed by unit keys are empty (`orderJournal`) but the idle reports' seed unit, which it rescans (`recountBusy`).
+ * failure, every family walked and every index recounted (Lean's `recountIndexes`): the commit's renaming where the
+ * closure issued at least as much as the state holds (`bulkRename`). The counters are keyed by committed keys already
+ * (`advanceCounters` inserts renamed ones), and the families keyed by unit keys are empty (`orderJournal`) but the idle
+ * reports' seed unit, which it rescans (`recountBusy`).
  */
-export function renameState(
+function renameState(
   rename: Rename, position: Rename, continuation: (continuation: Continuation) => Continuation, state: State,
 ): State {
   const scope = (key: ScopeOccurrenceId): ScopeOccurrenceId => renameScope(rename, key);
@@ -287,7 +479,7 @@ export function renameState(
       attachedTo: item.attachedTo === null ? null : id(item.attachedTo),
     }), null),
     slots: {
-      ...renameSlots(rename, state.issued, state.slots),
+      ...renameSlots(rename, state.slots),
       // With no arrival parked there is nothing to move, and the issue table is not walked.
       parkedIndex: state.slots.parked === null ? state.slots.parkedIndex
         : renameParkedIndex(rename, state.issued, state.slots.parked, state.slots.parkedIndex, touchedArrivals(state.slots.parked, state.issued)),
@@ -300,5 +492,107 @@ export function renameState(
   return {
     ...renamed, owners: ownersOf(renamed.scopes), attached: itemsOf((item) => item.attachedTo, renamed.openItems, compareOccurrenceId),
     elements: itemsOf(itemByElement, renamed.openItems, compareStrings),
+  };
+}
+
+/**
+ * Lean's `touchedBodiesOf`: the Multi-Instance runs the commit may move, from the smaller of the runs and the closure's
+ * issued occurrences (`occurrences`, how many) and marks: those the closure wrote (`FeatureSlots.touchedBodies`) or issued.
+ */
+function touchedBodiesOf(issued: IssueTable, occurrences: number, slots: FeatureSlots): (readonly [OccurrenceId, MultiInstanceRun])[] {
+  const marks = slots.touchedBodies;
+  return touchedFound((body) => ordinalFresh(body) || orderedHas(marks, body, compareOccurrenceId), occurrences + orderedSize(marks),
+    () => [...orderedEntries(marks).map(([body]) => body), ...freshOccurrences(issued).filter((body) => !orderedHas(marks, body, compareOccurrenceId))],
+    slots.multiInstances, compareOccurrenceId);
+}
+
+/**
+ * Lean's `renameTouched`: `rename` applied to every identity a committed state holds, whole when the closure issued at
+ * least as much as the state holds (`bulkRename`), else at the entries the closure touched (`touchedFoundOf`): each
+ * family moved there (`moveFound`) and every index shifted there, so an issuing commit pays for the fewer of the
+ * closure's issues and the state's entries. The compensation records and runs and the called instances
+ * are walked (`renameWalked`). The counters are keyed by committed keys already (`advanceCounters` inserts renamed ones),
+ * and the families keyed by unit keys are empty (`orderJournal`) but the idle reports' seed unit (`State.idleSeed`).
+ */
+export function renameTouched(
+  rename: Rename, position: Rename, continuation: (continuation: Continuation) => Continuation, state: State,
+): State {
+  if (bulkRename(state)) return renameState(rename, position, continuation, state);
+  const issued = state.issued;
+  const counts = issueCounts(issued);
+  const slots = state.slots;
+  const scopes = touchedFound(scopeFresh, counts.scopes, () => touchedScopes(issued), state.scopes, compareScopeOccurrenceId);
+  const occurrences = touchedFound(ordinalFresh, counts.occurrences, () => freshOccurrences(issued), state.occurrences, compareOccurrenceId);
+  const items = touchedFound((key: ItemKey) => freshIssue(key.ordinal) !== null, 2 * counts.items, () => touchedItems(issued), state.openItems,
+    compareItemKey);
+  const arrivals = slots.parked === null ? [] : touchedArrivals(slots.parked, issued);
+  const parked = foundEntries(arrivals, slots.parked, compareOccurrenceId);
+  const held = touchedFound(ordinalFresh, counts.occurrences, () => freshOccurrences(issued), slots.held, compareOccurrenceId);
+  const movedScopes = scopes.map(([, entry]) => {
+    const moved = renameScopeOccurrence(rename, entry);
+    return [moved.id, moved] as const;
+  });
+  const movedOccurrences = occurrences.map(([, occurrence]) => {
+    const moved = renameOccurrence(rename, position, continuation, occurrence);
+    return [moved.id, moved] as const;
+  });
+  const movedItems = items.map(([, item]) => {
+    const moved = renameOpenItem(rename, item);
+    return [moved.id, moved] as const;
+  });
+  const movedParked = parked.map(([, waiting]) => {
+    const moved = renamedParked(rename, waiting);
+    return [moved.occurrence, moved] as const;
+  });
+  const movedHeld = held.map(([, entry]) => {
+    const moved = renamedHeld(rename, entry);
+    return [moved.occurrence, moved] as const;
+  });
+  const old: TouchedEntries = {
+    scopes: scopes.map(([, entry]) => entry), occurrences: occurrences.map(([, entry]) => entry), items: items.map(([, entry]) => entry),
+    parked: parked.map(([, entry]) => entry), held: held.map(([, entry]) => entry),
+  };
+  const renamed: TouchedEntries = {
+    scopes: movedScopes.map(([, entry]) => entry), occurrences: movedOccurrences.map(([, entry]) => entry),
+    items: movedItems.map(([, entry]) => entry), parked: movedParked.map(([, entry]) => entry), held: movedHeld.map(([, entry]) => entry),
+  };
+  const variables = touchedFound(scopeFresh, counts.scopes, () => touchedScopes(issued), state.variables, compareScopeOccurrenceId);
+  const bodies = touchedBodiesOf(issued, counts.occurrences, slots);
+  const claims = bodies.length === 0 ? [] : touchedScopes(issued);
+  const movedBodies = bodies.map(([, run]) => {
+    const moved = { ...renameRecordAt(rename, claims, run), occurrence: renameId(rename, run.occurrence) };
+    return [moved.occurrence, moved] as const;
+  });
+  return {
+    ...state,
+    scopes: moveFound(scopes, movedScopes, state.scopes, compareScopeOccurrenceId),
+    occurrences: moveFound(occurrences, movedOccurrences, state.occurrences, compareOccurrenceId),
+    variables: moveFound(variables, variables.map(([key, entries]) => [renameScope(rename, key), entries] as const), state.variables,
+      compareScopeOccurrenceId),
+    openItems: moveFound(items, movedItems, state.openItems, compareItemKey),
+    slots: {
+      ...slots, ...renameWalked(rename, slots),
+      parked: moveFound(parked, movedParked, slots.parked, compareOccurrenceId),
+      // With no arrival parked there is nothing to move, and the issue table is not walked.
+      parkedIndex: slots.parked === null ? slots.parkedIndex : renameParkedIndex(rename, issued, slots.parked, slots.parkedIndex, arrivals),
+      held: moveFound(held, movedHeld, slots.held, compareOccurrenceId),
+      multiInstances: moveFound(bodies, movedBodies, slots.multiInstances, compareOccurrenceId),
+      // the closure's marks, which only the renaming commit reads
+      touchedBodies: null,
+    },
+    offerSeed: renameSeed(state.offerSeed, (key) => renameScope(rename, key)),
+    journal: state.journal.map((transition) => renameTransition(rename, transition)),
+    intents: state.intents.map((intent) => ({ ...intent, origin: renameName(rename, intent.origin) })),
+    failure: state.failure === null ? null : renameFailure(rename, state.failure),
+    busyCount: busyUnmark(busyMark(state.busyCount, touchedBusy(renamed)), touchedBusy(old)),
+    reachIn: reachUnmark(reachMark(state.reachIn, touchedReach(renamed)), touchedReach(old)),
+    calledIn: countUnmark(countMark(state.calledIn, calledNames(renamed.scopes), compareInstanceName), calledNames(old.scopes), compareInstanceName),
+    owners: renamed.scopes.reduce((index, entry) => ownersPut(index, entry.id, entry.occurrence),
+      old.scopes.reduce((index, entry) => ownersDrop(index, entry.id, entry.occurrence), state.owners)),
+    attached: renamed.items.reduce((index, item) => itemsPut(index, item.id, item.attachedTo, compareOccurrenceId),
+      old.items.reduce((index, item) => itemsDrop(index, item.id, item.attachedTo, compareOccurrenceId), state.attached)),
+    elements: renamed.items.reduce((index, item) => itemsPut(index, item.id, itemByElement(item), compareStrings),
+      old.items.reduce((index, item) => itemsDrop(index, item.id, itemByElement(item), compareStrings), state.elements)),
+    idleSeed: renameIdleSeed(rename, old.scopes.map((entry) => entry.id), state.idleSeed),
   };
 }

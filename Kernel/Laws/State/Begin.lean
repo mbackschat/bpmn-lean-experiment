@@ -30,9 +30,10 @@ theorem begin_wellFormed {state : State} (formed : WellFormed program state) (re
     (admitted : ∀ id ∈ names request, Beginnable state request.scope id ∧ Unclaimed state id)
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
     (bodied : role = .multiInstanceBody →
-      (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true) :
-    WellFormed program (state.beginOccurrence request role sourceType).1 :=
+      (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
+    (covered : BeginCovered state request) : WellFormed program (state.beginOccurrence request role sourceType).1 :=
   (beginOccurrence_begins (state := state) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).wellFormed formed stands admitted roled bodied
+    covered
     (beginOccurrence_busy formed.busy formed.distinct.occurrencesKeyed request role sourceType)
     (beginOccurrence_reach formed.reach request role sourceType)
 
@@ -181,7 +182,8 @@ theorem admitted_signal {state : State} (formed : WellFormed program state) {req
     (names request).Nodup ∧ (∀ id ∈ names request,
       Beginnable { state with queuedSignals := state.queuedSignals.erase unit } request.scope id ∧
         Unclaimed { state with queuedSignals := state.queuedSignals.erase unit } id) ∧
-      InnerPlaced { state with queuedSignals := state.queuedSignals.erase unit } request := by
+      InnerPlaced { state with queuedSignals := state.queuedSignals.erase unit } request ∧
+      BeginCovered { state with queuedSignals := state.queuedSignals.erase unit } request := by
   have queued : Queued state request := .inl (mem_allSignals_of found)
   have taken : (allSignals state).Perm
       (.begin request :: allSignals { state with queuedSignals := state.queuedSignals.erase unit }) :=
@@ -190,7 +192,7 @@ theorem admitted_signal {state : State} (formed : WellFormed program state) {req
   refine ⟨nodup, fun id named => ⟨(beginnable id named).congr (.refl _) rfl (Laws.State.items_congr rfl) rfl (instanceOf_congr rfl rfl), ?_, ?_,
     fun completes => formed.settled.free queued named (SlotCompletes.shrink (before := state)
       (after := { state with queuedSignals := state.queuedSignals.erase unit }) rfl allSignals_unqueue completes)⟩,
-    formed.claimed.innerPlaced request queued⟩
+    formed.claimed.innerPlaced request queued, formed.covered.begins request queued⟩
   · intro other (claimed : Signal.begin other ∈ allSignals { state with queuedSignals := state.queuedSignals.erase unit } ∨
       Token.begin other ∈ allQueuedTokens state)
     rcases claimed with signal | token
@@ -206,7 +208,7 @@ theorem admitted_token {state : State} (formed : WellFormed program state) {requ
     (names request).Nodup ∧ (∀ id ∈ names request,
       Beginnable (state.takeToken unit) request.scope id ∧
         Unclaimed (state.takeToken unit) id) ∧
-      InnerPlaced (state.takeToken unit) request := by
+      InnerPlaced (state.takeToken unit) request ∧ BeginCovered (state.takeToken unit) request := by
   have member : Token.begin request ∈ allQueuedTokens state := mem_allQueuedTokens_of found
   have queued : Queued state request := .inr member
   have taken : (allQueuedTokens state).Perm (.begin request :: allQueuedTokens (state.takeToken unit)) := by
@@ -217,7 +219,7 @@ theorem admitted_token {state : State} (formed : WellFormed program state) {requ
     fun completes => formed.settled.free queued named
       (SlotCompletes.shrink (before := state) (after := _) rfl
         (fun _ member => member) completes)⟩,
-    formed.claimed.innerPlaced request queued⟩
+    formed.claimed.innerPlaced request queued, formed.covered.begins request queued⟩
   · intro other (claimed : Signal.begin other ∈ allSignals state ∨
       Token.begin other ∈ allQueuedTokens _) inOther
     rcases claimed with signal | token

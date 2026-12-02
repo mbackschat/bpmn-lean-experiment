@@ -188,13 +188,15 @@ structure State where
   draft : Draft := {}
   /-- The busy index (DC21, DC29): how many entries keep each scope occurrence busy, the multiplicity of each in
   `State.busyScopes` (`Laws.State.BusyCounted`), with no entry for a count of zero. Written with the entries it counts,
-  only by the State layer and `Kernel.Step` (`scripts/kernel-effects.lean`); `State.renameState` recounts it. -/
+  only by the State layer and `Kernel.Step` (`scripts/kernel-effects.lean`); the commit's renaming
+  (`State.renameTouched`) recounts it or moves it at the entries the closure touched. -/
   busyCount : TreeMap ScopeOccurrenceId Nat compare := ∅
   /-- The idle reports (DC21, DC29): every scope occurrence a writer unmarked in `busyCount` or entered, under the
   issuer (`issuing`), so `Step.settleIndexed`'s idle index (`Step.IdleRanked`) reads the scope
   occurrences that may have turned idle without a pass over the scope occurrences. Written beside `busyCount`, only by
   the State layer; a commit leaves only the seed unit's, its idle scope occurrences other than the root
-  (`Step.orderJournal`, `Laws.State.IdleTracked`), which `State.renameState` rescans. -/
+  (`Step.orderJournal`, `Laws.State.IdleTracked`), which the commit's renaming rescans or renames at the scope
+  occurrences the closure touched (`State.renameTouched`). -/
   idled : IdleReports := ∅
 
   /-- The token index (DC21, DC29): under each scope occurrence, the keys of the queued tokens that keep it busy
@@ -203,21 +205,24 @@ structure State where
   tokensIn : TokenIndex := ∅
   /-- The owner index (DC21): under each occurrence, the scope occurrences it owns (`Laws.State.OwnersIndexed`), so an
   owner's scope occurrences are one lookup (`State.ownedBy`), read without a pass over the scope occurrences. Written
-  with the scope occurrences, only by the State layer; `State.renameState` rebuilds it. -/
+  with the scope occurrences, only by the State layer; the commit's renaming (`State.renameTouched`) rebuilds it or
+  moves it at the entries the closure touched. -/
   owners : OwnerIndex := ∅
   /-- The attachment index (DC21): under each occurrence, the keys of the open items attached to it
   (`Laws.State.AttachedIndexed`), so disarming a host reads its items (`State.attachedItems`) without a pass over the open
-  items. Written with the open items, only by the State layer; `State.renameState` rebuilds it. -/
+  items. Written with the open items, only by the State layer; the commit's renaming (`State.renameTouched`) rebuilds
+  it or moves it at the entries the closure touched. -/
   attached : ItemIndex OccurrenceId := ∅
   /-- The element index (DC21): under each element's identifier, the keys of its open items (`Laws.State.ElementsIndexed`),
   so a write is offered to the Conditional items within a scope occurrence as one key range per Conditional element
   (`Feature.Subscriptions.writeCandidates`), without a pass over the open items. Written with the open items, only by the State
-  layer; `State.renameState` rebuilds it. -/
+  layer; the commit's renaming (`State.renameTouched`) rebuilds it or moves it at the entries the closure touched. -/
   elements : ItemIndex String := ∅
   /-- The reach index (DC21): under each scope occurrence, how many of its positions an Inclusive join's reach starts
   from hold each key (`State.reachEntries`, `Laws.State.ReachCounted`), so a join reads a scope occurrence's distinct
   keys (`Feature.Flow.positions`) without a pass over the tokens, items, scope occurrences and slots. Written with the
-  entries it counts, only by the State layer and `Kernel.Step`; `State.renameState` recounts it. -/
+  entries it counts, only by the State layer and `Kernel.Step`; the commit's renaming (`State.renameTouched`) recounts
+  it or moves it at the entries the closure touched. -/
   reachIn : ReachIndex := ∅
   /-- The running micro-step's reach reports (`State.reachReported`): the scope occurrences whose reach entries or parked
   occurrences' records it changed while an arrival was parked, which a parked join's offer reads
@@ -225,14 +230,15 @@ structure State where
   each micro-step (`Step.OfferQueue.markReported`) and empties it, so it is empty between micro-steps
   (`Laws.Step.Unreported`) and at commit. -/
   reporting : List ScopeOccurrenceId := []
-  /-- The scope occurrences of the arrivals the last commit's renaming touched (`State.renameState`), whose join slots
+  /-- The scope occurrences of the arrivals the last commit's renaming touched (`State.renameTouched`), whose join slots
   the next closure offers again beside its first unit's reports (`Step.settleFrom`); every other join slot of a committed
   running state was refused at its closure's end and reads alike after the commit (`Laws.Step.Rested`). Written only by
   the commit, which empties it first (`Step.orderJournal`). -/
   offerSeed : List ScopeOccurrenceId := []
   /-- The called-instance index (DC21, DC24): under each process instance name, how many standing scope occurrences call
   it (`Laws.State.CalledIndexed`), so whether a closure still names an instance (`Step.instanceLive`) is a lookup.
-  Written with the scope occurrences, only by the State layer; `State.renameState` recounts it. -/
+  Written with the scope occurrences, only by the State layer; the commit's renaming (`State.renameTouched`) recounts
+  it or moves it at the entries the closure touched. -/
   calledIn : CalledIndex := ∅
   /-- The names of the process instances whose root scope occurrence a writer removed in the closure in progress, so the
   commit prunes the activation counters of the instances the closure left (DC24, `Step.orderJournal`) by key range,
@@ -406,7 +412,7 @@ def busyScopes (state : State) : List ScopeOccurrenceId :=
     (state.occurrences.filter (·.begun)).map (·.scope) ++ state.scopes.filterMap (·.parent) ++ state.slots.keptAlive
 
 /-- One entry per position `State.reachIn` counts: flow tokens, non-passive open items, child scope occurrences with an
-element, parked arrivals and held occurrences, in one pass over the state; what `State.renameState` counts it from. The
+element, parked arrivals and held occurrences, in one pass over the state; what `State.recountIndexes` counts it from. The
 compensation runs' resumes are `Compensations.resumes`'. -/
 @[expose] def reachEntries (state : State) : List (ScopeOccurrenceId × ReachKey) :=
   state.allTokens.flatMap Token.flowReach ++ (itemList state.openItems).flatMap OpenItem.elementReach ++

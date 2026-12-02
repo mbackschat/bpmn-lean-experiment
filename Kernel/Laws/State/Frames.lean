@@ -9,7 +9,8 @@ What `WellFormed` keeps through a change of the fields it reads, stated over the
 only drop or reorder entries (`Narrows`), a change of status and failure, and a change of the variable sets alone
 (`SameButVariables`); `Kernel.Laws.State.Clear` adds the changes that remove entries along the scope tree. A frame states
 what an operation does to the process instance of the scope occurrences that stand (`State.instanceOf`), since keys read
-it and this module reads no body; `Kernel.Laws.State` proves it of each operation. Nothing executable imports this
+it and this module reads no body; `Kernel.Laws.State` proves it of each operation. It opens with how the commit's
+renaming clause `RenameCovered` passes through such changes (`RenameCovered.shrink`). Nothing executable imports this
 module.
 -/
 
@@ -20,6 +21,187 @@ namespace Kernel.Laws.State
 variable {program : Program}
 
 open Kernel
+
+/-! ## What the commit's renaming fixes, kept
+
+How `RenameCovered` passes through a change: each clause reads one family under its key, the issue table, the standing
+scope occurrences or the queued begins, so a change that keeps every entry it does not remove, grows the issue table and
+removes no held occurrence's or record's scope occurrence keeps it (`RenameCovered.shrink`); a change that adds entries
+proves the clause of each new one. -/
+
+/-- An issued continuation stays issued while the histories grow. -/
+theorem ContinuationIssued.grow {s t : State} (scopes : ScopeGrows s t) (occurrences : OccurrenceGrows s t) :
+    ∀ {continuation : Continuation}, ContinuationIssued s continuation → ContinuationIssued t continuation :=
+  fun issued => ⟨fun body same => occurrences _ (issued.body body same), fun run same => scopes.issued (issued.run run same)⟩
+
+theorem BeginCovered.grow {s t : State} (scopes : ScopeGrows s t) (occurrences : OccurrenceGrows s t)
+    {request : BeginRequest} (covered : BeginCovered s request) : BeginCovered t request :=
+  ⟨covered.1.grow scopes occurrences, covered.2⟩
+
+/-- **A change that removes entries keeps `RenameCovered`**: it keeps every scope occurrence, occurrence and item it does
+not remove, adding only scope occurrences under fresh keys no standing one holds, grows the issue table and the
+histories, keeps every held occurrence and record it does not remove with its scope occurrence standing, keeps the
+marks, and queues only begins whose continuation `before` covers. -/
+theorem RenameCovered.extend {before after : State} (covered : RenameCovered before)
+    (scopes : ∀ entry ∈ after.scopes, entry ∈ before.scopes ∨ entry.id.fresh = true ∧ entry.id ∉ standingKeys before)
+    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences)
+    (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
+    (table : TableGrows before after) (grows : ScopeGrows before after) (issued : OccurrenceGrows before after)
+    (held : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → before.slots.heldMap[k]? = some v ∧ k.scope ∈ standingKeys after)
+    (bodies : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), after.slots.multiInstanceMap[k]? = some v →
+      before.slots.multiInstanceMap[k]? = some v ∧ v.scope ∈ standingKeys after)
+    (marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true)
+    (queued : ∀ request, Queued after request → BeginCovered before request) : RenameCovered after where
+  scopes entry member committed := by
+    rcases scopes entry member with old | ⟨fresh, -⟩
+    · exact covered.scopes entry old committed
+    · rw [fresh] at committed; cases committed
+  occurrences occurrence member := covered.occurrences occurrence (occurrences occurrence member)
+  continuations occurrence member := (covered.continuations occurrence (occurrences occurrence member)).grow grows issued
+  activations occurrence member unit index fresh :=
+    let ⟨slot, tabled⟩ := covered.activations occurrence (occurrences occurrence member) unit index fresh
+    ⟨slot, table _ _ tabled⟩
+  itemPositions item member unit index fresh := table _ _ (covered.itemPositions item (items item member) unit index fresh)
+  items item member := covered.items item (items item member)
+  held k v found :=
+    let ⟨was, standing⟩ := held k v found
+    let ⟨same, _, heldIssued⟩ := covered.held k v was
+    ⟨same, standing, issued _ heldIssued⟩
+  bodies k v found := by
+    obtain ⟨was, standing⟩ := bodies k v found
+    obtain ⟨before', parent⟩ := covered.bodies k v was
+    refine ⟨standing, fun entry member named => ?_⟩
+    rcases scopes entry member with old | ⟨-, unstanding⟩
+    · exact parent entry old named
+    · exact absurd (named ▸ before') unstanding
+  touched k v found committed unmarked := by
+    obtain ⟨was, -⟩ := bodies k v found
+    refine covered.touched k v was committed ?_
+    cases mark : before.slots.touchedBodies.contains k
+    · rfl
+    · rw [marks k mark] at unmarked; cases unmarked
+  begins request member := (queued request member).grow grows issued
+
+/-- `RenameCovered.extend` for a change that adds no scope occurrence. -/
+theorem RenameCovered.shrink {before after : State} (covered : RenameCovered before)
+    (scopes : ∀ entry ∈ after.scopes, entry ∈ before.scopes)
+    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences)
+    (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
+    (table : TableGrows before after) (grows : ScopeGrows before after) (issued : OccurrenceGrows before after)
+    (held : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → before.slots.heldMap[k]? = some v ∧ k.scope ∈ standingKeys after)
+    (bodies : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), after.slots.multiInstanceMap[k]? = some v →
+      before.slots.multiInstanceMap[k]? = some v ∧ v.scope ∈ standingKeys after)
+    (marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true)
+    (queued : ∀ request, Queued after request → BeginCovered before request) : RenameCovered after :=
+  covered.extend (fun entry member => .inl (scopes entry member)) occurrences items table grows issued held bodies marks queued
+
+/-- Replacing the open items, and the item indexes beside them, by ones that each keep an old item's identity, order
+position and host keeps `RenameCovered`: no other clause reads the items. -/
+theorem RenameCovered.reitem {s : State} (covered : RenameCovered s) {items : OpenItems}
+    (kept : ∀ item ∈ itemList items, ∃ old ∈ itemList s.openItems, old.id = item.id ∧ old.position = item.position ∧
+      old.attachedTo = item.attachedTo) (attached : ItemIndex OccurrenceId := s.attached)
+    (elements : ItemIndex String := s.elements) : RenameCovered { s with openItems := items, attached, elements } where
+  scopes := covered.scopes
+  occurrences := covered.occurrences
+  continuations := covered.continuations
+  activations := covered.activations
+  itemPositions item member unit index fresh := by
+    obtain ⟨old, inside, -, ⟨position, -⟩⟩ := kept item member
+    exact covered.itemPositions old inside unit index (position ▸ fresh)
+  items item member committed := by
+    obtain ⟨old, inside, id, ⟨position, attached⟩⟩ := kept item member
+    rw [← position, ← attached]
+    exact covered.items old inside (id ▸ committed)
+  held := covered.held
+  bodies := covered.bodies
+  touched := covered.touched
+  begins := covered.begins
+
+/-- An item added under a fresh key whose fresh order position is tabled keeps `RenameCovered`; `State.putItem` changes the item indexes beside the items. -/
+theorem RenameCovered.putItem {s : State} (covered : RenameCovered s) (keyed : KeyedBy s.openItems) {item : OpenItem}
+    (fresh : ∀ other ∈ itemList s.openItems, other.id ≠ item.id)
+    (positioned : ∀ unit index, item.position = .fresh unit index → s.issued[Issue.fresh unit index]? = some .position)
+    (committed : item.id.ordinal.isFresh = false → item.position.isFresh = false ∧
+      ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false)
+    {t : State} (same : t = { s with
+      openItems := s.openItems.insert item.id item
+      busyCount := t.busyCount
+      idled := t.idled
+      attached := t.attached
+      elements := t.elements
+      reachIn := t.reachIn
+      reporting := t.reporting }) :
+    RenameCovered t := by
+  rw [same]
+  exact {
+    scopes := covered.scopes, occurrences := covered.occurrences, continuations := covered.continuations
+    activations := covered.activations
+    itemPositions := fun found member unit index isFresh => by
+      rcases (mem_itemList_insert_fresh keyed fresh).mp member with old | rfl
+      · exact covered.itemPositions found old unit index isFresh
+      · exact positioned unit index isFresh
+    items := fun found member ordinal => by
+      rcases (mem_itemList_insert_fresh keyed fresh).mp member with old | rfl
+      · exact covered.items found old ordinal
+      · exact committed ordinal
+    held := covered.held, bodies := covered.bodies, touched := covered.touched, begins := covered.begins }
+
+/-- What `RenameCovered` asks of the feature slots `slots` in the state `s`, the only clauses that read them. -/
+structure SlotsCovered (s : State) (slots : FeatureSlots) : Prop where
+  held : ∀ (k : OccurrenceId) v, slots.heldMap[k]? = some v → v = k.scope ∧ k.scope ∈ standingKeys s ∧
+    OccurrenceIssued s k
+  bodies : ∀ (k : OccurrenceId) v, slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys s ∧
+    ∀ entry ∈ s.scopes, entry.id = v.scope → entry.parent = some k.scope
+  touched : ∀ (k : OccurrenceId) v, slots.multiInstanceMap[k]? = some v → k.ordinal.isFresh = false →
+    slots.touchedBodies.contains k = false → v.scope.fresh = false ∧ ∀ x, x ∈ v.active → x.fresh = false
+
+theorem RenameCovered.slots {s : State} (covered : RenameCovered s) : SlotsCovered s s.slots :=
+  ⟨covered.held, covered.bodies, covered.touched⟩
+
+/-- Slots that keep the held occurrences, the records and the marks keep what `RenameCovered` asks of them. -/
+theorem SlotsCovered.same {s : State} {slots : FeatureSlots} (covered : SlotsCovered s s.slots)
+    (held : slots.heldMap = s.slots.heldMap) (records : slots.multiInstanceMap = s.slots.multiInstanceMap)
+    (marks : slots.touchedBodies = s.slots.touchedBodies) : SlotsCovered s slots :=
+  ⟨held ▸ covered.held, records ▸ covered.bodies, by rw [records, marks]; exact covered.touched⟩
+
+/-- Holding an occurrence that stands under an issued key in its scope occurrence keeps what `RenameCovered` asks of
+the slots. -/
+theorem SlotsCovered.hold {s : State} {slots : FeatureSlots} (covered : SlotsCovered s slots) {k : OccurrenceId}
+    (standing : k.scope ∈ standingKeys s) (issued : OccurrenceIssued s k) :
+    SlotsCovered s { slots with heldMap := slots.heldMap.insert k k.scope } := by
+  refine ⟨fun key v found => ?_, covered.bodies, covered.touched⟩
+  rw [Std.ExtTreeMap.getElem?_insert] at found
+  split at found
+  · rename_i same
+    have same : k = key := Std.LawfulEqCmp.compare_eq_iff_eq.mp same
+    subst same
+    cases found
+    exact ⟨rfl, standing, issued⟩
+  · exact covered.held key v found
+
+/-- Setting a marked record whose scope occurrence stands below its body's keeps what `RenameCovered` asks of the
+slots (`Feature.MultiInstance.setRun`). -/
+theorem SlotsCovered.record {s : State} {slots : FeatureSlots} (covered : SlotsCovered s slots) {k : OccurrenceId}
+    {record : MultiInstanceRecord} (standing : record.scope ∈ standingKeys s)
+    (parent : ∀ entry ∈ s.scopes, entry.id = record.scope → entry.parent = some k.scope) :
+    SlotsCovered s { slots with multiInstanceMap := slots.multiInstanceMap.insert k record
+                                touchedBodies := slots.touchedBodies.insert k () } := by
+  refine ⟨covered.held, fun key v found => ?_, fun key v found committed unmarked => ?_⟩
+  · rw [Std.ExtTreeMap.getElem?_insert] at found
+    split at found
+    · rename_i same
+      have same : k = key := Std.LawfulEqCmp.compare_eq_iff_eq.mp same
+      subst same
+      cases found
+      exact ⟨standing, parent⟩
+    · exact covered.bodies key v found
+  · rw [Std.ExtTreeMap.getElem?_insert] at found
+    simp only [Std.ExtTreeMap.contains_insert] at unmarked
+    split at found
+    · rename_i same
+      simp [same] at unmarked
+    · simp only [Bool.or_eq_false_iff] at unmarked
+      exact covered.touched key v found committed unmarked.2
 
 /-! ## Keys, counters and claims -/
 
@@ -74,10 +256,34 @@ structure SlotsWithin (before after : State) : Prop where
   bodies : ∀ run ∈ after.slots.multiInstances, run ∈ before.slots.multiInstances
   runs : ∀ run ∈ after.slots.compensation.runs, run ∈ before.slots.compensation.runs
   indexed : ParkedIndexed before → ParkedIndexed after
+  held : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → before.slots.heldMap[k]? = some v
 
 theorem SlotsWithin.same {before after : State} (same : after.slots = before.slots) : SlotsWithin before after :=
   ⟨fun _ member => same ▸ member, fun _ member => same ▸ member, fun _ member => same ▸ member, fun indexed => by
-    rw [ParkedIndexed, same]; exact indexed⟩
+    rw [ParkedIndexed, same]; exact indexed, fun _ _ found => same ▸ found⟩
+
+/-- A record a narrower slot set keeps was there before. -/
+theorem SlotsWithin.records {before after : State} (slots : SlotsWithin before after) {k : OccurrenceId}
+    {v : MultiInstanceRecord} (found : after.slots.multiInstanceMap[k]? = some v) : before.slots.multiInstanceMap[k]? = some v := by
+  have member := slots.bodies _ (show v.toRun k ∈ multiInstanceList after.slots.multiInstanceMap from
+    mem_multiInstanceList.mpr (by simpa only [run_occurrence, record_run] using found))
+  simpa only [run_occurrence, record_run] using mem_multiInstanceList.mp member
+
+/-- **`RenameCovered` through narrower slots** over the same scope occurrences, as `RenameCovered.shrink`. -/
+theorem RenameCovered.within {before after : State} (covered : RenameCovered before) (slots : SlotsWithin before after)
+    (scopes : after.scopes = before.scopes)
+    (occurrences : ∀ occurrence ∈ after.occurrences, occurrence ∈ before.occurrences)
+    (items : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems)
+    (table : TableGrows before after) (grows : ScopeGrows before after) (issued : OccurrenceGrows before after)
+    (queued : ∀ request, Queued after request → Queued before request)
+    (marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true := by
+      exact fun _ => id) : RenameCovered after :=
+  covered.shrink (fun _ member => scopes ▸ member) occurrences items table grows issued
+    (fun k v found => let was := slots.held k v found
+      ⟨was, by rw [standingKeys, scopes]; exact (covered.held k v was).2.1⟩)
+    (fun k v found => let was := slots.records found
+      ⟨was, by rw [standingKeys, scopes]; exact (covered.bodies k v was).1⟩)
+    marks fun request member => covered.begins request (queued request member)
 
 /-- A begun occurrence stays settled through a change that issues nothing back, adds no unbegun occurrence it issued
 before and queues no begin. -/
@@ -448,6 +654,10 @@ structure Narrows (before after : State) : Prop where
   signals : Fewer (allSignals after) (allSignals before)
   starts : ∀ fact ∈ starts after, fact ∈ starts before
   slots : SlotsWithin before after
+  /-- The closure's Multi-Instance marks stay (`RenameCovered.touched`); a change that leaves them alone proves it by
+  default. -/
+  marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true := by
+    exact fun _ => id
   issued : after.issued = before.issued
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
@@ -568,6 +778,9 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   parkedTargets := formed.parkedTargets.sub narrows.slots.parked
   parkedIndexed := narrows.slots.indexed formed.parkedIndexed
   rounds := narrows.rounds formed.rounds
+  covered := formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
+    (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
+    narrows.marks
   distinct := distinct
   startedOnce := once
   activations := ⟨by simpa only [State.counts, narrows.activations, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, forall_exists_index, and_imp] using formed.activations.positive,
@@ -680,7 +893,8 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       items := by rw [same.items, same.ordinals]; exact .refl _, tokens := by rw [same.tokens]; exact .refl _,
       signals := by rw [same.signals]; exact .refl _,
       starts := by simp only [starts, same.transitions, same.draft, List.mem_append, List.mem_flatMap, List.mem_map, Prod.exists, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, exists_eq_right, imp_self, implies_true],
-      slots := .same same.slots, issued := same.issued, issuing := same.issuing, issueNext := same.issueNext,
+      slots := .same same.slots, marks := fun _ mark => same.slots ▸ mark, issued := same.issued, issuing := same.issuing,
+      issueNext := same.issueNext,
       ran := fun _ held => same.transitions ▸ held, rounds := fun held => held.frame same.offerRounds same.transitions,
       holders := fun held => same.slots ▸ held,
       resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn,

@@ -408,6 +408,87 @@ theorem Queued.shrink {before after : State} (signals : ∀ signal ∈ allSignal
   · exact .inl (signals _ signal)
   · exact .inr (tokens _ token)
 
+/-! ## What the commit's renaming fixes (DC12, DC21) -/
+
+/-- A continuation whose identities hold no fresh issue, so the commit's re-keying keeps it (`Step.compact`). Stated by
+constructor equations, since only `Kernel.Step` and its laws match on `Continuation` (guard 1). -/
+def ContinuationSettled (continuation : Continuation) : Prop :=
+  (∀ body, continuation = .multiInstance body →
+    body.ordinal.isFresh = false ∧ ∀ segment ∈ body.scope.segments, segment.ordinal.isFresh = false) ∧
+  ∀ run, continuation = .compensation run → ∀ segment ∈ run.segments, segment.ordinal.isFresh = false
+
+/-- A continuation's identities were issued, so the commit renames each to a committed one; by constructor equations, as
+`ContinuationSettled`. -/
+def ContinuationIssued (s : State) (continuation : Continuation) : Prop :=
+  (∀ body, continuation = .multiInstance body → OccurrenceIssued s body) ∧
+  ∀ run, continuation = .compensation run → ScopeIssued s run
+
+theorem ContinuationSettled.body {continuation : Continuation} (settled : ContinuationSettled continuation) :
+    ∀ body, continuation = .multiInstance body →
+      body.ordinal.isFresh = false ∧ ∀ segment ∈ body.scope.segments, segment.ordinal.isFresh = false :=
+  settled.1
+
+theorem ContinuationSettled.run {continuation : Continuation} (settled : ContinuationSettled continuation) :
+    ∀ run, continuation = .compensation run → ∀ segment ∈ run.segments, segment.ordinal.isFresh = false :=
+  settled.2
+
+theorem ContinuationIssued.body {s : State} {continuation : Continuation} (issued : ContinuationIssued s continuation) :
+    ∀ body, continuation = .multiInstance body → OccurrenceIssued s body :=
+  issued.1
+
+theorem ContinuationIssued.run {s : State} {continuation : Continuation} (issued : ContinuationIssued s continuation) :
+    ∀ run, continuation = .compensation run → ScopeIssued s run :=
+  issued.2
+
+theorem ContinuationSettled.flow : ContinuationSettled .flow := ⟨fun _ same => (nomatch same), fun _ same => (nomatch same)⟩
+
+theorem ContinuationIssued.flow {s : State} : ContinuationIssued s .flow :=
+  ⟨fun _ same => (nomatch same), fun _ same => (nomatch same)⟩
+
+theorem ContinuationIssued.multiInstance {s : State} {body : OccurrenceId} (issued : OccurrenceIssued s body) :
+    ContinuationIssued s (.multiInstance body) :=
+  ⟨fun _ same => by cases Continuation.multiInstance.inj same; exact issued, fun _ same => (nomatch same)⟩
+
+theorem ContinuationIssued.compensation {s : State} {run : ScopeOccurrenceId} (issued : ScopeIssued s run) :
+    ContinuationIssued s (.compensation run) :=
+  ⟨fun _ same => (nomatch same), fun _ same => by cases Continuation.compensation.inj same; exact issued⟩
+
+/-- A queued begin's continuation was issued, and one that begins a reservation holds no fresh issue, since a
+reservation begun where its key leads keeps that key (`State.beginOccurrence`). -/
+def BeginCovered (s : State) (request : BeginRequest) : Prop :=
+  ContinuationIssued s request.continuation ∧ (request.reserved.isSome = true → ContinuationSettled request.continuation)
+
+/-- **The commit's renaming fixes every entry it does not touch** (DC12, DC21, `State.renameTouched`): an entry under a
+committed key holds no fresh issue the renaming would move, a held occurrence stands under an issued key in its standing
+scope occurrence, a Multi-Instance record's scope occurrence stands below its body's (`Feature.MultiInstance` enters it
+there), and a record the closure did not mark (`FeatureSlots.touchedBodies`) holds no fresh scope occurrence. A record's
+fresh running instances are issued (`SlotsSettled.placed`), standing or not, so the commit finds every entry it moves
+from the issue table and the marks (`Laws.Step.ordered_covers`). -/
+structure RenameCovered (s : State) : Prop where
+  scopes : ∀ entry ∈ s.scopes, entry.id.fresh = false → entry.position.isFresh = false ∧
+    (∀ owner, entry.occurrence = some owner → owner.ordinal.isFresh = false) ∧
+    ∀ name, entry.calledInstance = some name → name.unresolved = false
+  occurrences : ∀ occurrence ∈ s.occurrences, occurrence.id.ordinal.isFresh = false →
+    occurrence.position.isFresh = false ∧ occurrence.activation.isFresh = false ∧
+      ContinuationSettled occurrence.continuation
+  continuations : ∀ occurrence ∈ s.occurrences, ContinuationIssued s occurrence.continuation
+  /-- A fresh activation of an occurrence is in the issue table (`State.activate`), so the commit numbers it. -/
+  activations : ∀ occurrence ∈ s.occurrences, ∀ unit index, occurrence.activation = .fresh unit index →
+    ∃ slot, s.issued[Issue.fresh unit index]? = some (.activation slot)
+  /-- A fresh order position of an open item is in the issue table (`State.issuePosition`), as `IssuedBelow.positions`
+  says of a scope occurrence's. -/
+  itemPositions : ∀ item ∈ itemList s.openItems, ∀ unit index, item.position = .fresh unit index →
+    s.issued[Issue.fresh unit index]? = some .position
+  items : ∀ item ∈ itemList s.openItems, item.id.ordinal.isFresh = false → item.position.isFresh = false ∧
+    ∀ host, item.attachedTo = some host → host.ordinal.isFresh = false
+  held : ∀ (k : OccurrenceId) v, s.slots.heldMap[k]? = some v → v = k.scope ∧ k.scope ∈ standingKeys s ∧
+    OccurrenceIssued s k
+  bodies : ∀ (k : OccurrenceId) v, s.slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys s ∧
+    ∀ entry ∈ s.scopes, entry.id = v.scope → entry.parent = some k.scope
+  touched : ∀ (k : OccurrenceId) v, s.slots.multiInstanceMap[k]? = some v → k.ordinal.isFresh = false →
+    s.slots.touchedBodies.contains k = false → v.scope.fresh = false ∧ ∀ x, x ∈ v.active → x.fresh = false
+  begins : ∀ request, Queued s request → BeginCovered s request
+
 /-- The reservation `id` may begin in the scope occurrence `scope`: it was issued, and while it stands it is unbegun, no
 item waits for it or hangs on it, and it lies in `scope`'s process instance, so its key is the one its begin journals
 (`State.beginOccurrence` places a reservation in the request's scope occurrence). -/
@@ -691,6 +772,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   parkedTargets : ParkedTargets program s.slots.parkedMap
   parkedIndexed : ParkedIndexed s
   rounds : RoundsCounted s
+  covered : RenameCovered s
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
 stands (`Owned.itemOccurrences`). -/

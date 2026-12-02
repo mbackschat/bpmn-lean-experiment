@@ -30,10 +30,11 @@ open Kernel.Laws.State (Within)
 `MultiInstance.setRun` sets a body's slot record in place of every record of its occurrence, or adds it
 (`Kernel.Proofs.MultiInstance.Records` reads what it keeps). -/
 
-/-- Setting a body's slot record changes the Multi-Instance slot only. -/
+/-- Setting a body's slot record changes the Multi-Instance slot and its marks only. -/
 theorem setRun_eq (state : State) (next : MultiInstanceRun) :
     Feature.MultiInstance.setRun state next = { state with slots := { state.slots with
-      multiInstanceMap := (Feature.MultiInstance.setRun state next).slots.multiInstanceMap } } := by
+      multiInstanceMap := (Feature.MultiInstance.setRun state next).slots.multiInstanceMap
+      touchedBodies := (Feature.MultiInstance.setRun state next).slots.touchedBodies } } := by
   unfold Feature.MultiInstance.setRun
   rfl
 
@@ -41,6 +42,12 @@ theorem setRun_eq (state : State) (next : MultiInstanceRun) :
 theorem setRun_runs (state : State) (next : MultiInstanceRun) :
     (Feature.MultiInstance.setRun state next).slots.multiInstanceMap =
       state.slots.multiInstanceMap.insert next.occurrence next.toRecord := by
+  unfold Feature.MultiInstance.setRun
+  rfl
+
+/-- The marks after setting `next`: its body occurrence's among them. -/
+theorem setRun_marks (state : State) (next : MultiInstanceRun) :
+    (Feature.MultiInstance.setRun state next).slots.touchedBodies = state.slots.touchedBodies.insert next.occurrence () := by
   unfold Feature.MultiInstance.setRun
   rfl
 
@@ -262,6 +269,11 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     settled state occurrence.id
   housed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences →
     occurrence.scope ∈ Laws.State.scopeIds state
+  /-- Every occurrence sits under a key of its own scope occurrence. -/
+  keys : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.id.scope = occurrence.scope
+  /-- A held body's scope occurrence stands below its occurrence's. -/
+  linked : ∀ state run, inv state → run ∈ state.slots.multiInstances →
+    ∃ entry ∈ state.scopes, entry.id = run.scope ∧ entry.parent = some run.occurrence.scope
   /-- Every scope occurrence was issued, so one entered later is new. -/
   issued : ∀ state, inv state → ∀ entry ∈ state.scopes, Laws.State.ScopeIssued state entry.id
   /-- Every scope occurrence sits under its own key, so one entered under a new key leaves the others standing. -/
@@ -269,7 +281,7 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   /-- Every running compensation handler's context was issued, so no scope occurrence entered later is one. -/
   contexts : ∀ state, inv state → ∀ run ∈ state.slots.compensation.runs, ∀ context ∈ run.running.map (·.1),
     Laws.State.ScopeIssued state context
-  hold : ∀ state held, inv state → inv (state.hold held)
+  hold : ∀ state held, inv state → held ∈ state.occurrences → inv (state.hold held)
   /-- A scope occurrence entered below one that stands, for an element anchored there, under a key never issued before,
   which every history then holds. -/
   enter : ∀ state element parent locals owner, inv state → parent ∈ Laws.State.scopeIds state →
@@ -282,10 +294,11 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     element = occurrence.element → inv (state.signal (.arm occurrence.id element occurrence.scope)) ∧
       ∀ id, settled state id → settled (state.signal (.arm occurrence.id element occurrence.scope)) id
   begin : ∀ state request, inv state → Laws.State.names request = [] → request.scope ∈ Laws.State.scopeIds state →
-    Laws.Flow.BeginAnchored inv program state request →
+    (∃ body, request.continuation = .multiInstance body ∧ settled state body) → Laws.Flow.BeginAnchored inv program state request →
     inv (state.signal (.begin request)) ∧ ∀ id, settled state id → settled (state.signal (.begin request)) id
   defer : ∀ state requests, inv state →
-    (∀ request ∈ requests, Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds state) →
+    (∀ request ∈ requests, Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds state ∧
+      ∃ body, request.continuation = .multiInstance body ∧ settled state body) →
     (∀ request ∈ requests, Laws.Flow.BeginAnchored inv program state request) →
     inv (state.deferBegins requests) ∧ ∀ id, settled state id → settled (state.deferBegins requests) id
   /-- An instance's completion recorded: its scope occurrence left and its slot filled with an output that fits,
@@ -302,6 +315,7 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   runs : ∀ state base next loop, inv state → settled state next.occurrence → Laws.State.Placed state next →
     Laws.State.Coherent next → Opens state base next loop → Laws.Flow.Anchored inv program state next.element next.scope →
     ((∃ slot ∈ base.instances, slot ≠ .waiting) → base ∈ state.slots.multiInstances ∧ LoopOf program base.element loop) →
+    (∃ entry ∈ state.scopes, entry.id = next.scope ∧ entry.parent = some next.occurrence.scope) →
     inv (Feature.MultiInstance.setRun state next) ∧
       ∀ id, settled state id → settled (Feature.MultiInstance.setRun state next) id
   write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule)) ∧
@@ -369,7 +383,7 @@ theorem queueInstances_keeps (ops : MultiInstanceOps program inv settled)
     refine Laws.State.foldl_keeps (fun state => Entering inv settled run state instances requests) _ requests state
       (fun current request member held => ?_) entering
     obtain ⟨begun, carry⟩ := ops.begin _ _ held.1 (held.2.2.2.2.1 request member).1
-      (held.2.2.2.2.1 request member).2.1 (held.begins member)
+      (held.2.2.2.2.1 request member).2.1 ⟨_, (held.2.2.2.2.1 request member).2.2.2.1, held.2.1⟩ (held.begins member)
     exact held.frame begun (carry _ held.2.1) (by rw [Laws.State.signal_eq])
       (by rw [Laws.State.signal_eq]; exact .refl _) (by rw [Laws.State.signal_eq])
   unfold Feature.MultiInstance.queueInstances
@@ -377,7 +391,8 @@ theorem queueInstances_keeps (ops : MultiInstanceOps program inv settled)
   · exact empty signalled
   · split
     · obtain ⟨deferred, carry⟩ := ops.defer _ _ entering.1
-        (fun request member => ⟨(entering.2.2.2.2.1 request member).1, (entering.2.2.2.2.1 request member).2.1⟩)
+        (fun request member => ⟨(entering.2.2.2.2.1 request member).1, (entering.2.2.2.2.1 request member).2.1, _,
+          (entering.2.2.2.2.1 request member).2.2.2.1, entering.2.1⟩)
         fun _ member => entering.begins member
       exact empty (entering.frame deferred (carry _ entering.2.1) (by rw [Laws.State.deferBegins_eq])
         (by rw [Laws.State.deferBegins_eq]; exact .refl _) (by rw [Laws.State.deferBegins_eq]))
@@ -423,12 +438,11 @@ structure Opening (inv : State → Prop) (settled : State → OccurrenceId → P
 begin queued, under a key never issued before, which every history then holds. -/
 theorem enterInstance_entering (ops : MultiInstanceOps program inv settled)
     {run : MultiInstanceRun} {state : State} {instances : List Iteration} {requests : List BeginRequest}
-    (entering : Entering inv settled run state instances requests) (index : Nat) (locals : List (String × Value))
-    (continuation : Continuation) :
+    (entering : Entering inv settled run state instances requests) (index : Nat) (locals : List (String × Value)) :
     Entering inv settled run (state.enterScope run.element run.scope locals none).1
       (instances.set index (.active (state.enterScope run.element run.scope locals none).2))
-      (requests ++ [{ element := run.element, continuation, scope := (state.enterScope run.element run.scope
-        locals none).2 }]) ∧
+      (requests ++ [{ element := run.element, continuation := .multiInstance run.occurrence, scope := (state.enterScope
+        run.element run.scope locals none).2 }]) ∧
       Laws.State.ScopeFresh state (state.enterScope run.element run.scope locals none).1
         (state.enterScope run.element run.scope locals none).2 := by
   have anchored := entering.anchored (program := program)
@@ -463,11 +477,11 @@ theorem enterInstance_entering (ops : MultiInstanceOps program inv settled)
         simp only [State.ScopeOccurrence.parent_eq, State.ScopeOccurrenceId.parent?_child]
   · rcases List.mem_append.mp inside with old | new
     · obtain ⟨bare, standing, rest⟩ := queued request old
-      obtain ⟨incoming, entry, member, facts⟩ := rest
-      exact ⟨bare, Laws.State.mem_keys_insert_of scopesKeyed standing apart, incoming, entry,
+      obtain ⟨incoming, continued, entry, ⟨member, facts⟩⟩ := rest
+      exact ⟨bare, Laws.State.mem_keys_insert_of scopesKeyed standing apart, incoming, continued, entry,
         Laws.State.mem_scopeList_insert_of scopesKeyed member (apart entry member), facts⟩
     · rw [List.mem_singleton.mp new]
-      exact ⟨by simp only [State.names, Option.toList_none, List.append_nil], List.mem_map_of_mem Laws.State.mem_scopeList_insert_self, rfl, _,
+      exact ⟨by simp only [State.names, Option.toList_none, List.append_nil], List.mem_map_of_mem Laws.State.mem_scopeList_insert_self, rfl, rfl, _,
         Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl⟩
 
 /-- Entering the waiting slot `index` extends what entering the instances keeps and records. -/
@@ -484,7 +498,7 @@ theorem enterInstance_opening (ops : MultiInstanceOps program inv settled) {ctx 
       instances.set index (.active (s.enterScope run.element run.scope locals none).2),
       requests ++ [instanceRequest run (s.enterScope run.element run.scope locals none).2]) (done ++ [index]) := by
   obtain ⟨entering, unissued, issuedAfter, grows⟩ :=
-    enterInstance_entering ops opening.entering index locals (.multiInstance run.occurrence)
+    enterInstance_entering ops opening.entering index locals
   have below : index < instances.length := by
     rw [opening.length]
     exact (List.getElem?_eq_some_iff.mp waiting).1
@@ -735,7 +749,7 @@ boundaries or not, and began the instances, at least one, every slot waiting. -/
 theorem arriveMultiInstance_spec {ctx : Ctx} {header : Header} {envelope : Envelope} {loop : MultiInstance}
     {occurrence : Occurrence} {state after : State}
     (ran : Feature.MultiInstance.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
-    (∃ held, after = state.hold held) ∨
+    after = state.hold occurrence ∨
       (∃ writes, after = state.signal (.complete occurrence.id .outgoing writes .outward)) ∨
       ∃ locals, ∃ unarmed : Bool, ∃ strings count items, 0 < count ∧
         after = Feature.MultiInstance.beginInstances ctx loop items
@@ -751,7 +765,7 @@ theorem arriveMultiInstance_spec {ctx : Ctx} {header : Header} {envelope : Envel
   · cases ran
   · split at ran
     · cases ran
-      exact .inl ⟨_, rfl⟩
+      exact .inl rfl
     · cases ran
       exact .inr (.inl ⟨_, rfl⟩)
     · rename_i nonempty _

@@ -270,8 +270,8 @@ next ordinal above the slot's counter in `start`, the closure's starting state, 
 counter at issue gave, even for a slot whose owner the closure removed, which prunes its counters (`State.leaveScope`);
 the counters of owners that stand advance past them. The issue table empties. An issue no unit made (issued between
 micro-steps) is an invariant failure; two issuers a fixed-size name cannot tell apart (`issuerCollision`) are refused.
-A closure that issued nothing commits its state as it is, so only an issuing commit renames the whole state; that
-renaming walks every identity the state holds, linear in its size per issuing commit. -/
+A closure that issued nothing commits its state as it is, and an issuing commit renames only the entries the closure
+issued or marked (`renameTouched`), which `renameState`, the walk of every identity the state holds, specifies. -/
 def compact (schedule : BranchSchedule) (start : State) (log : RunLog) (state : State) : Outcome :=
   if state.issued.isEmpty then .ok state
   else if state.issued.any (fun issue _ => issue.unit? == some (.ofRoot .seed)) then
@@ -285,7 +285,7 @@ def compact (schedule : BranchSchedule) (start : State) (log : RunLog) (state : 
     -- one body's instances item order (`activationPlace`), and the names of the instances its Calls entered resolve with
     -- them (`InstanceName.rename`).
     let r := renameBy assigned
-    .ok { advanceCounters r next (renameState r (renameBy (positionsOf schedule start log state))
+    .ok { advanceCounters r next (renameTouched r (renameBy (positionsOf schedule start log state))
             (Continuation.rekey (renameId r) (renameScope r)) state) with issued := ∅, issuing := .ofRoot .seed, issueNext := 0 }
 
 /-- Refuse a committed state that names a called instance past `Bounds.instanceIdentityBytes` (OD14). A Call refuses
@@ -311,14 +311,15 @@ tokens, which the commit drops, kept busy; the ones standing. -/
     state.scopeMap.contains
 
 /-- The scope occurrences a commit leaves the next closure's offer queue (`State.offerSeed`), before its renaming, none
-while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), and those of the held
-occurrences and the compensation runs' resumes, whose reach entries no invariant keeps in a standing scope occurrence,
-so the renaming may move them onto any; or every parked arrival's when the closure journalled the instance's
-completion, after which its hooks may have parked arrivals that no read refused (`Laws.Step.Rested`). -/
+while nothing is parked: those of the arrivals the renaming may move (`touchedArrivals`), and those of the compensation
+runs' resumes, whose reach entries no invariant keeps in a standing scope occurrence, so the renaming may move them onto
+any; or every parked arrival's when the closure journalled the instance's completion, after which its hooks may have
+parked arrivals that no read refused (`Laws.Step.Rested`). A held occurrence's reach entry needs no seed: it stands in
+its own scope occurrence (`Laws.State.RenameCovered.held`), which the renaming moves onto no other. -/
 @[expose] def commitSeed (state : State) : List ScopeOccurrenceId :=
   if state.slots.parkedMap.isEmpty then []
   else if state.transitions.contains (.ofRoot (.idle [])) then state.slots.parked.map (·.occurrence.scope)
-  else (touchedArrivals state.slots.parkedMap state.issued).map (·.scope) ++ state.slots.held.map (·.scope) ++
+  else (touchedArrivals state.slots.parkedMap state.issued).map (·.scope) ++
     (state.slots.compensation.runMap.toList.flatMap fun entry => entry.2.reach).map (·.1)
 
 /-- Commit a settled closure: its transitions as the journal and its batches' intents as the input's intents, each in the
@@ -342,6 +343,7 @@ def orderJournal (schedule : BranchSchedule) (start : State) (outcome : Except F
           (idleCandidates state)
         busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
         reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
-        activations := pruneLeft state, leftInstances := ∅, slots := { state.slots with parkedBy := ∅ }, reporting := [], offerSeed := commitSeed state }
+        activations := pruneLeft state, leftInstances := ∅, reporting := [], offerSeed := commitSeed state
+        slots := { state.slots with parkedBy := ∅, touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies } }
 
 end Kernel.Step

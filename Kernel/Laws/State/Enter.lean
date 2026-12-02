@@ -49,6 +49,9 @@ structure ScopeAppended (before after : State) (entry : ScopeOccurrence) (locals
   failure : after.failure = before.failure
   instanceId : after.instanceId = before.instanceId
   slots : SlotsWithin before after
+  /-- The closure's Multi-Instance marks stay. -/
+  marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true := by
+    exact fun _ => id
   attachedIndex : after.attached = before.attached := by rfl
   elementsIndex : after.elements = before.elements := by rfl
 
@@ -70,6 +73,8 @@ history growing into one that holds it, the issue table growing and the issuer s
 structure Enters (before after : State) (entry : ScopeOccurrence) (locals : List (String × Value)) : Prop
     extends ScopeAppended before after entry locals where
   unissued : ¬ ScopeIssued before entry.id
+  /-- The entry's key is a fresh issue, which the commit renames. -/
+  freshId : entry.id.fresh = true
   scopeGrows : ScopeGrows before after
   entered : Historic before → ScopeIssued after entry.id
   table : TableGrows before after
@@ -305,7 +310,13 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     by rw [AttachedIndexed, enters.attachedIndex, enters.itemMap.1]; exact formed.attached,
     by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, resumes, reach, called,
     triggers, formed.parkedTargets.sub enters.slots.parked, enters.slots.indexed formed.parkedIndexed,
-    formed.rounds.frame enters.offerRounds enters.transitions⟩
+    formed.rounds.frame enters.offerRounds enters.transitions,
+    formed.covered.extend (fun found inside => (members found inside).imp id fun same => by
+        rw [same]; exact ⟨enters.freshId, fun standing => enters.unissued (below _ standing)⟩)
+      (fun _ member => hOcc ▸ member) (fun _ member => enters.items ▸ member) enters.table enters.scopeGrows occurrenceGrows
+      (fun k v found => let was := enters.slots.held k v found; ⟨was, idsGrow _ (formed.covered.held k v was).2.1⟩)
+      (fun k v found => let was := enters.slots.records found; ⟨was, idsGrow _ (formed.covered.bodies k v was).1⟩)
+      enters.marks fun request queued => formed.covered.begins request ((queuedEq request).mp queued)⟩
 
 /-- A state whose scope map is another's with one entry inserted under its own key stands on the old keys and that key. -/
 theorem keys_insert {s t : State} {k : ScopeOccurrenceId} {new : ScopeOccurrence} (map : t.scopeMap = s.scopeMap.insert k new)
@@ -354,7 +365,7 @@ theorem enterScope_wellFormed {s : State} (formed : WellFormed program s) (eleme
   have called := enterScope_called formed.called formed.distinct.scopesKeyed element parent locals owner
   rw [enterScope_eq] at grows entered table busy reach owners called ⊢
   exact Enters.wellFormed (entry := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element, position := .fresh s.issuing (s.issueNext + 1), occurrence := owner }) formed {
-      unissued := entered_unissued parent element formed.issuer.next, scopeGrows := grows, entered, table,
+      unissued := entered_unissued parent element formed.issuer.next, freshId := by simp, scopeGrows := grows, entered, table,
       issuer := fun fresh => fresh.issue_issue rfl rfl rfl rfl, occurrenceOrdinals := rfl, scopeMap := rfl,
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
       slotsFrom := fun _ _ held => entered_slots held,
@@ -442,13 +453,15 @@ theorem enterCalled_wellFormed {s : State} (formed : WellFormed program s) (call
   have indexed := enterCalled_called formed.called formed.distinct.scopesKeyed called call variables definition
   rw [enterCalled_eq _ _ _ _ _] at grows entered busy reach owners indexed ⊢
   exact Enters.wellFormed (entry := { id := call.scope.child call.element (.fresh s.issuing s.issueNext), element := some call.element, position := .fresh s.issuing (s.issueNext + 1), occurrence := some call.id, calledInstance := some ((s.instanceOf call.scope).calledBy (called.publicId call.element) call.activation) }) formed {
-      unissued := entered_unissued call.scope call.element formed.issuer.next, scopeGrows := grows, entered,
+      unissued := entered_unissued call.scope call.element formed.issuer.next, freshId := by simp, scopeGrows := grows,
+      entered,
       table := .insert_insert formed.issuer rfl, issuer := fun fresh => fresh.issue_issue rfl rfl rfl rfl,
       positionTabled := fun _ _ fresh => by obtain ⟨rfl, rfl⟩ := Issue.fresh.inj fresh; simp,
       slotsFrom := fun _ _ held => entered_slots held, occurrenceOrdinals := rfl,
       scopeMap := rfl,
       variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩, tokens := rfl, signals := rfl, activations := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl,
-      instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed⟩ } busy reach formed.tokensIn owners formed.holders
+      instanceId := rfl, slots := ⟨fun _ inside => inside, fun _ inside => inside, fun _ inside => inside, fun indexed => indexed,
+        fun _ _ found => found⟩ } busy reach formed.tokensIn owners formed.holders
       formed.resumes indexed formed.triggers stands
     (ScopeOccurrenceId.parent?_child _ _ _) (fun id named => ⟨call, member, Option.some.inj named, begun, rfl⟩)
     fun name same => by
@@ -640,9 +653,10 @@ theorem allQueuedTokens_deferBegins (s : State) (requests : List BeginRequest) :
     allQueuedTokens (s.deferBegins requests) = allQueuedTokens s ++ (requests.map Token.begin).reverse := by
   rw [deferBegins_eq]; exact allQueuedTokens_append s _
 
-/-- Deferring bare begins, each in a scope occurrence that stands, keeps a state well-formed. -/
+/-- Deferring bare begins, each in a scope occurrence that stands and continuing as issued, keeps a state well-formed. -/
 theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requests : List BeginRequest}
-    (bare : ∀ request ∈ requests, names request = [] ∧ request.scope ∈ scopeIds s) :
+    (bare : ∀ request ∈ requests, names request = [] ∧ request.scope ∈ scopeIds s)
+    (continued : ∀ request ∈ requests, ContinuationIssued s request.continuation) :
     WellFormed program (s.deferBegins requests) := by
   have fresh : ∀ request, Token.begin request ∈ (requests.map Token.begin).reverse → request ∈ requests :=
     fun request member => by simpa using member
@@ -710,7 +724,17 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   called := formed.called
   triggers := formed.triggers
   parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed
-  rounds := formed.rounds }
+  rounds := formed.rounds
+  covered := ?covered }
+  case covered =>
+    exact formed.covered.shrink (fun _ member => member) (fun _ member => member) (fun _ member => items_same member rfl)
+      (.refl _) (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _))
+      (fun k v found => ⟨found, (formed.covered.held k v found).2.1⟩) (fun k v found => ⟨found, (formed.covered.bodies k v found).1⟩)
+      (fun _ mark => mark) fun request named => (queued request named).elim (formed.covered.begins request) fun new =>
+        ⟨continued request new, fun reserved => by
+          have unnamed := (bare request new).1
+          simp only [names, List.append_eq_nil_iff, Option.toList_eq_nil_iff] at unnamed
+          simp [unnamed.1] at reserved⟩
   case claimed =>
     exact ⟨(fun item member attached reserved other inside same => formed.claimed.attached item
         (items_same member rfl) attached reserved other (items_same inside rfl) same),

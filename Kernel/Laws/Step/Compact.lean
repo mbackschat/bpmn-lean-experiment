@@ -26,7 +26,7 @@ open Kernel Kernel.Step Kernel.Laws.State
 /-! ## The scope occurrence records a commit leaves -/
 
 /-- Every scope occurrence record a commit leaves is one of the settled state, renamed. -/
-theorem compact_scopeRecord_of {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_scopeRecord_of {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     {entry : ScopeOccurrence} (member : entry ∈ t.scopes) :
     ∃ old ∈ s.scopes, entry = renamedScope (commitRenaming schedule start log s) old := by
   rcases compact_cases ran with ⟨empty, kept⟩ | ⟨_, rfl⟩
@@ -40,7 +40,7 @@ theorem compact_scopeRecord_of {start : State} {log : RunLog} {s t : State} (ran
 
 /-- A commit that renames no two standing keys alike keeps every scope occurrence record of the settled state, renamed:
 the scope map re-keys every record, so a record stands only if no other one is renamed onto its key. -/
-theorem compact_scopeRecord_mem {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_scopeRecord_mem {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (distinct : (standingKeys s).Nodup)
     (apart : ∀ x ∈ standingKeys s, ∀ y ∈ standingKeys s,
       renameScope (commitRenaming schedule start log s) x = renameScope (commitRenaming schedule start log s) y → x = y)
@@ -57,7 +57,7 @@ theorem compact_scopeRecord_mem {start : State} {log : RunLog} {s t : State} (ra
   exact renameState_scope_mem distinct apart member
 
 /-- The scope occurrences a commit leaves carry distinct keys: the re-keyed map holds one record per key. -/
-theorem compact_scopesNodup {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_scopesNodup {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (distinct : (standingKeys s).Nodup) : (standingKeys t).Nodup := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact distinct
@@ -67,7 +67,7 @@ theorem compact_scopesNodup {start : State} {log : RunLog} {s t : State} (ran : 
   exact scopeList_nodup (renameState_scopesKeyed _ _ _ _)
 
 /-- The scope map a commit leaves is keyed. -/
-theorem compact_scopesKeyed {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_scopesKeyed {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (keyed : ScopesKeyed s.scopeMap) : ScopesKeyed t.scopeMap := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact keyed
@@ -184,7 +184,7 @@ theorem layered_of_committed : ∀ {segments : List ScopeSegment}, (∀ c ∈ se
 one: the standing keys are the renamed ones, a renamed key's parent is a renamed key, a key committed before keeps its
 ordinal below its standing parent's counter, which only rises, a fresh one took an ordinal below its slot's next ordinal,
 to which the commit raises the counter, and no fresh key remains. -/
-theorem compact_history {t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_history {t : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : CountersFrom start s) (history : ScopeHistory s H)
     (parents : ∀ segment rest, ScopeOccurrenceId.ofSegments (segment :: rest) ∈ standingKeys s →
       ScopeOccurrenceId.ofSegments rest ∈ standingKeys s) :
@@ -281,7 +281,7 @@ theorem renamed_issue {start : State} {log : RunLog} {s : State} {issue : Issue}
     exact ⟨n, by simp [commitRenaming, renameBy_fresh, got]⟩
 
 /-- **The occurrence clause across the commit.** -/
-theorem compact_occurrenceIssued {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_occurrenceIssued {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : CountersFrom start s)
     (parents : ∀ segment rest, ScopeOccurrenceId.ofSegments (segment :: rest) ∈ standingKeys s →
       ScopeOccurrenceId.ofSegments rest ∈ standingKeys s)
@@ -327,7 +327,7 @@ theorem compact_occurrenceIssued {start : State} {log : RunLog} {s t : State} (r
     cases fresh
 
 /-- **The item clause across the commit.** -/
-theorem compact_itemIssued {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_itemIssued {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (occurrences : ∀ occurrence ∈ s.occurrences, OccurrenceIssued s occurrence.id)
     (owned : ∀ item ∈ itemList s.openItems, ∃ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence)
     (issued : ∀ item ∈ itemList s.openItems, ItemIssued s item.id) :
@@ -376,7 +376,7 @@ theorem compact_itemIssued {start : State} {log : RunLog} {s t : State} (ran : c
 
 /-- **`compacts_issued`: the counter class across the commit** (DC12). Every key a committed state holds was issued:
 the `IssuedBelow` clauses hold after the compaction of a settled state they held in. -/
-theorem compacts_issued {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compacts_issued {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : CountersFrom start s) (issued : IssuedBelow s)
     (owned : ∀ item ∈ itemList s.openItems, ∃ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence)
     (parents : ∀ segment rest, ScopeOccurrenceId.ofSegments (segment :: rest) ∈ standingKeys s →
@@ -573,7 +573,7 @@ theorem renameId_inj {start : State} {log : RunLog} {s : State} {H : ScopeOccurr
 
 /-- **`ItemRoles` across the commit**: an item and an occurrence of the committed state that share a key are an item and
 an occurrence of the settled state renamed, whose keys rename apart (`renameId_inj`). -/
-theorem compact_itemRoles {program : Program} {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_itemRoles {program : Program} {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : CountersFrom start s)
     (formed : WellFormed program s)
     (parents : ∀ segment rest, ScopeOccurrenceId.ofSegments (segment :: rest) ∈ standingKeys s →

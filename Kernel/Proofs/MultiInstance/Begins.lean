@@ -219,8 +219,9 @@ theorem BeginsKept.defer {program : Program} {s : State} (requests : List BeginR
   rw [Laws.State.deferBegins_eq]
   exact held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
 
-theorem BeginsKept.runs {program : Program} {s : State} (runs : MultiInstanceMap) (held : BeginsKept program T log unit s) :
-    BeginsKept program T log unit { s with slots := { s.slots with multiInstanceMap := runs } } :=
+theorem BeginsKept.runs {program : Program} {s : State} (runs : MultiInstanceMap) (marks : TreeMap OccurrenceId Unit compare)
+    (held : BeginsKept program T log unit s) :
+    BeginsKept program T log unit { s with slots := { s.slots with multiInstanceMap := runs, touchedBodies := marks } } :=
   held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
 
 /-- Dropping an occurrence's record keeps `BeginsKept`. -/
@@ -506,7 +507,7 @@ theorem beginsKept_alongside (program : Program) (T : TreeMap UnitKey Transition
   instanceBegin _ request _ _ held := held.signalBegin request
   defer _ requests _ _ held := held.defer requests
   leaveInstance le _ _ _ formed _ _ present held := held.leaveScope le formed present
-  runs _ runs _ _ held := held.runs runs
+  runs _ runs marks _ _ held := held.runs runs marks
 
 /-- Storing compensation runs that resume only by pending reservations keeps `BeginsKept`. -/
 theorem beginsKept_stores (program : Program) (T : TreeMap UnitKey Transition compare) (log : RunLog)

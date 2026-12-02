@@ -317,7 +317,8 @@ export interface State {
   readonly draft: Draft;
   /**
    * Lean's busy index (DC21, DC29): each scope occurrence's multiplicity in `busyEntries`, no entry for zero. Written with
-   * the entries it counts, only by the State layer and `step`; `renameState` and the host's decode recount it (`recountBusy`).
+   * the entries it counts, only by the State layer and `step`; the commit's renaming (`renameTouched`) recounts it or moves
+   * it at the entries the closure touched, and the host's decode recounts it (`recountBusy`).
    */
   readonly busyCount: OrderedMap<ScopeOccurrenceId, number>;
   /** Lean's `State.idled` (`idleReport`): what `step/idle.ts` indexes; at commit only the seed unit's, in `idleSeed` (`idleSeedOf`). */
@@ -325,13 +326,16 @@ export interface State {
   readonly idleSeed: OrderedMap<ScopeOccurrenceId, true>;
   /** Lean's `State.tokensIn`: the keys of the queued tokens under the scope occurrence each keeps busy; empty at commit. */
   readonly tokensIn: TokenIndex;
-  /** Lean's owner index `State.owners` (DC21), written by the State layer, rebuilt by `renameState` and on decode. */
+  /** Lean's owner index `State.owners` (DC21), written by the State layer, rebuilt or moved by `renameTouched`, rebuilt on decode. */
   readonly owners: OwnerIndex;
-  /** Lean's attachment index `State.attached` (DC21), written by the State layer, rebuilt by `renameState` and on decode. */
+  /** Lean's attachment index `State.attached` (DC21), written by the State layer, rebuilt or moved by `renameTouched`, rebuilt on decode. */
   readonly attached: AttachedIndex;
-  /** Lean's element index `State.elements` (DC21), written by the State layer, rebuilt by `renameState` and on decode. */
+  /** Lean's element index `State.elements` (DC21), written by the State layer, rebuilt or moved by `renameTouched`, rebuilt on decode. */
   readonly elements: ElementIndex;
-  /** Lean's reach index `State.reachIn` (DC21), written by the State layer and the step, recounted by `renameState` and on decode. */
+  /**
+   * Lean's reach index `State.reachIn` (DC21), written by the State layer and the step, recounted or moved by
+   * `renameTouched`, recounted on decode.
+   */
   readonly reachIn: ReachIndex;
   /**
    * Lean's `State.reporting`: the running micro-step's reach reports (`reachReported`), each one cons, written only by
@@ -339,7 +343,7 @@ export interface State {
    */
   readonly reporting: ReportList;
   /**
-   * Lean's `State.offerSeed`: the scope occurrences of the arrivals the last commit renamed (`renameState`), whose join
+   * Lean's `State.offerSeed`: the scope occurrences of the arrivals the last commit renamed (`renameTouched`), whose join
    * slots the next closure offers again beside its first unit's reports; every parked one's on decode (`restoreIndexes`).
    */
   readonly offerSeed: ReportList;
@@ -409,7 +413,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     batchIntents: [],
     outboxes: null,
     slots: {
-      parked: null, parkedIndex: null, parkedBy: null,
+      parked: null, parkedIndex: null, parkedBy: null, touchedBodies: null,
       held: null,
       multiInstances: null,
       compensation: { retained: [], runs: null, holders: null, resumes: null, triggers: null },

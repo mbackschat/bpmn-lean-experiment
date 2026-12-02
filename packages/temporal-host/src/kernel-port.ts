@@ -304,9 +304,10 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     if (issued !== null || issueNext !== 0 || issuing !== null) throw new Error("a committed state holds an issue");
     if (batchTokens.length > 0 || batchSignals.length > 0 || batchIntents.length > 0) throw new Error("a committed state holds a running batch");
     const { holders, resumes, triggers, ...compensation } = committed.slots.compensation;
-    const { parkedIndex, parkedBy, ...kept } = committed.slots;
+    const { parkedIndex, parkedBy, touchedBodies, ...kept } = committed.slots;
     if (orderedEntries(parkedIndex).some(([place]) => place.tie.rank !== 0)) throw new Error("a committed state holds a run rank");
     if (parkedBy !== null) throw new Error("a committed state holds a unit key");
+    if (touchedBodies !== null) throw new Error("a committed state holds a closure's Multi-Instance mark");
     const slots = {
       ...kept, parked: parkedList(committed.slots.parked), held: heldList(committed.slots.held),
       multiInstances: multiInstanceList(committed.slots.multiInstances).map(wireMultiInstanceRun),
@@ -334,7 +335,7 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
       triggers: null,
     };
     const slots: FeatureSlots = {
-      ...wire.slots, parked: parkedMapOf(wire.slots.parked), parkedIndex: null, parkedBy: null, held: keyed("slots.held", heldMapOf(wire.slots.held)),
+      ...wire.slots, parked: parkedMapOf(wire.slots.parked), parkedIndex: null, parkedBy: null, touchedBodies: null, held: keyed("slots.held", heldMapOf(wire.slots.held)),
       multiInstances: keyed("slots.multiInstances", multiInstanceMapOf(wire.slots.multiInstances.map(({ instances, ...run }) => ({ ...run, ...runIndexes(instances) })))), compensation,
     };
     const bound = program.options.bounds.instanceIdentityBytes;

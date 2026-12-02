@@ -151,6 +151,7 @@ public import Kernel.Laws.State.Subtree
 public import Kernel.Laws.State.Summarized
 public import Kernel.Laws.State.TokenIndex
 public import Kernel.Laws.State.Tokens
+public import Kernel.Laws.State.Touched
 public import Kernel.Laws.State.Transitions
 public import Kernel.Laws.State.Tree
 public import Kernel.Laws.State.Variables
@@ -166,6 +167,7 @@ public import Kernel.Laws.Step.CompactKeyed
 public import Kernel.Laws.Step.Compacted
 public import Kernel.Laws.Step.CompactedKeys
 public import Kernel.Laws.Step.Contract
+public import Kernel.Laws.Step.Covers
 public import Kernel.Laws.Step.Elements
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.Step.EndsFrames

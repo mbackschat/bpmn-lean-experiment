@@ -48,7 +48,9 @@ abbrev ordered (log : RunLog) (state : State) : State :=
                  (idleCandidates state)
                activations := pruneLeft state, leftInstances := ∅, busyCount := busyUnmark state.busyCount ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))
                reachIn := reachUnmark state.reachIn ((state.allTokens.take state.queuedTokens.size).flatMap Token.flowReach)
-               slots := { state.slots with parkedBy := ∅ }, reporting := [], offerSeed := commitSeed state }
+               reporting := [], offerSeed := commitSeed state
+               slots := { state.slots with parkedBy := ∅
+                                           touchedBodies := if state.issued.isEmpty then ∅ else state.slots.touchedBodies } }
 
 /-! ## The prune of the counters the closure left -/
 
@@ -75,18 +77,25 @@ theorem bounded_ok {bound : Nat} {committed : Outcome} {after : State}
     · cases ran
     · cases ran; rfl
 
+/-- The commit's compaction as the laws state it: `Step.compact` with the whole state renamed (`State.renameState`), which
+`Step.compact`'s renaming at the closure's touched entries meets wherever they cover the state (`compact_eq_spec`). -/
+def compactSpec (schedule : BranchSchedule) (start : State) (log : RunLog) (state : State) : Outcome :=
+  if state.issued.isEmpty then .ok state
+  else if state.issued.any (fun issue _ => issue.unit? == some (.ofRoot .seed)) then
+    .error (.semanticFailure .invariant "issue-outside-unit")
+  else if issuerCollision state.issued then .error (.unsupported "unit-fingerprint-collision")
+  else
+    let (assigned, next) := assign schedule start log state
+    let r := renameBy assigned
+    .ok { advanceCounters r next (renameState r (renameBy (positionsOf schedule start log state))
+            (Continuation.rekey (renameId r) (renameScope r)) state) with issued := ∅, issuing := .ofRoot .seed, issueNext := 0 }
+
 /-- A committed closure: the settled one ordered, then compacted. -/
 theorem orderJournal_ok {start : State} {outcome : Except Failure (State × RunLog)} {after : State} (ran : orderJournal schedule start outcome = .ok after) :
     ∃ settled log, outcome = .ok (settled, log) ∧ compact schedule start log (ordered log settled) = .ok after := by
   cases outcome with
   | error failure => simp [orderJournal, bind, Except.bind] at ran
   | ok settled => exact ⟨settled.1, settled.2, rfl, ran⟩
-
-/-- What a settled closure commits, given its settled state and run log. -/
-theorem orderJournal_of {start state : State} {log : RunLog} {after : State}
-    (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
-    compact schedule start log (ordered log state) = .ok after :=
-  made
 
 /-- `byRun` reorders the entries of a unit-keyed family and keeps each of them. -/
 theorem byRun_perm {α : Type} (log : RunLog) (entries : TreeMap UnitKey α compare) :
@@ -656,14 +665,47 @@ abbrev compacted (schedule : BranchSchedule) (start : State) (log : RunLog) (s :
   { advanceCounters (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s) with
     issued := ∅, issuing := .ofRoot .seed, issueNext := 0 }
 
+/-- The closure's touched entries cover the state the commit renames (`Laws.State.RenameCovers`). -/
+abbrev CommitCovers (schedule : BranchSchedule) (start : State) (log : RunLog) (s : State) : Prop :=
+  RenameCovers (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s
+
+/-- **The commit's compaction is the specified one** wherever the closure's touched entries cover the state it renames
+(`Laws.State.renameTouched_eq`). -/
+theorem compact_eq_spec {start : State} {log : RunLog} {s : State} (covers : CommitCovers schedule start log s) :
+    compact schedule start log s = compactSpec schedule start log s := by
+  unfold compact compactSpec
+  split
+  · rfl
+  · split
+    · rfl
+    · split
+      · rfl
+      · rcases hA : assign schedule start log s with ⟨assigned, next⟩
+        simp only [CommitCovers, commitRenaming, commitRekey, commitPositioning, hA] at covers
+        simp only [renameTouched_eq covers]
+
+/-- What a settled closure commits, given its settled state and run log. -/
+theorem orderJournal_compact {start state : State} {log : RunLog} {after : State}
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
+    compact schedule start log (ordered log state) = .ok after :=
+  made
+
+/-- What a settled closure commits, given its settled state and run log, wherever the closure's touched entries cover
+the ordered state (`compact_eq_spec`). -/
+theorem orderJournal_of {start state : State} {log : RunLog} {after : State}
+    (covers : CommitCovers schedule start log (ordered log state))
+    (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
+    compactSpec schedule start log (ordered log state) = .ok after := by
+  rw [← compact_eq_spec covers]; exact made
+
 /-- **A closure that issued nothing commits its state as it is.** -/
-theorem compact_empty {start : State} {log : RunLog} {s : State} (empty : s.issued.isEmpty = true) : compact schedule start log s = .ok s := by
-  simp [compact, empty]
+theorem compact_empty {start : State} {log : RunLog} {s : State} (empty : s.issued.isEmpty = true) : compactSpec schedule start log s = .ok s := by
+  simp [compactSpec, empty]
 
 /-- A commit leaves the settled state when the closure issued nothing, and `compacted` otherwise. -/
-theorem compact_cases {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) :
+theorem compact_cases {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
     (s.issued.isEmpty = true ∧ t = s) ∨ (s.issued.isEmpty = false ∧ t = compacted schedule start log s) := by
-  unfold compact at ran
+  unfold compactSpec at ran
   split at ran
   · rename_i empty
     exact .inl ⟨empty, (Except.ok.inj ran).symm⟩
@@ -818,13 +860,13 @@ private theorem apart_of_adjacent (K : List Issue) (sorted : K.Pairwise fun a b 
 /-- **Issuer names apart** (DC12): a commit that compacts leaves no two distinct units that issued at a common index and
 agree on depth, fingerprint and root, the fixed-size name the TypeScript kernel orders issuers by. Every unit numbers
 its issues from 0 (`Step.microStep`), so any two distinct issuers share index 0. -/
-theorem compact_issuersNamed {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) {unit other : UnitKey}
+theorem compact_issuersNamed {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) {unit other : UnitKey}
     {index : Nat} (held : Issue.fresh unit index ∈ s.issued) (held' : Issue.fresh other index ∈ s.issued)
     (apart : unit ≠ other) :
     ¬ (unit.spine.level = other.spine.level ∧ unit.spine.fingerprint = other.spine.fingerprint ∧ unit.root = other.root) := by
   rintro ⟨level, print, root⟩
   have clear : issuerCollision s.issued = false := by
-    unfold compact at ran
+    unfold compactSpec at ran
     split at ran
     · rename_i empty
       rw [Std.ExtTreeMap.isEmpty_iff] at empty
@@ -888,5 +930,27 @@ theorem compact_issuersNamed {start : State} {log : RunLog} {s t : State} (ran :
     (scope : ScopeOccurrenceId → ScopeOccurrenceId) (run : ScopeOccurrenceId) :
     (Continuation.compensation run).rekey occurrence scope = .compensation (scope run) := by
   simp only [Continuation.rekey]
+
+/-- The commit's compaction leaves the specified one's queues, transitions, outboxes and journal: it differs only in
+the families it moves at the touched entries (`Laws.State.renameTouched_frame`). -/
+theorem compact_frame_spec {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) :
+    ∃ t', compactSpec schedule start log s = .ok t' ∧ t.queuedTokens = t'.queuedTokens ∧
+      t.queuedSignals = t'.queuedSignals ∧ t.transitions = t'.transitions ∧ t.outboxes = t'.outboxes ∧
+      t.journal = t'.journal := by
+  unfold compact at ran
+  unfold compactSpec
+  split at ran
+  · cases ran; exact ⟨_, by simp_all, rfl, rfl, rfl, rfl, rfl⟩
+  · split at ran
+    · cases ran
+    · split at ran
+      · cases ran
+      · rename_i empty seeded collision
+        simp only [empty, seeded, collision, Bool.false_eq_true, ↓reduceIte]
+        rcases hA : assign schedule start log s with ⟨assigned, next⟩
+        simp only [hA] at ran
+        cases ran
+        refine ⟨_, rfl, ?_, ?_, ?_, ?_, ?_⟩ <;>
+          rw [advance_frame, advance_frame (renamed := renameState _ _ _ _), renameTouched_frame]
 
 end Kernel.Laws.Step

@@ -181,6 +181,7 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
         parkedBy := parkedReport s.slots.parkedBy s.issuing ((s.parkedWithin scope).filter ((s.subtree le scope).contains ·.occurrence.scope))
         heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held
         multiInstanceMap := s.slots.multiInstanceMap.filter fun _ record => !(s.subtree le scope).contains record.scope
+        touchedBodies := s.slots.touchedBodies
         compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
           retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope) }
         instances := s.slots.instances.filter (!((s.subtree le scope).filter (· != scope)).contains ·.root) }
@@ -236,7 +237,7 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
       scopeOrdinals := s.scopeOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
       occurrenceOrdinals := s.occurrenceOrdinals.filter fun slot _ => !((s.subtree le scope).filter (· != scope)).contains slot.parent
       variables := s.variables.filter fun x _ => !((s.subtree le scope).filter (· != scope)).contains x
-      slots := {
+      slots := { s.slots with
         parkedMap := s.slots.parkedMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
         parkedIndex := s.slots.parkedIndex.filter fun place _ => !(s.subtree le scope).contains place.scope
         parkedBy := parkedReport s.slots.parkedBy s.issuing ((s.parkedWithin scope).filter ((s.subtree le scope).contains ·.occurrence.scope))
@@ -395,12 +396,25 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
       instances := fun x member => ?_, activations := rfl, counters := clearInside_counters formed.distinct.scopesKeyed scope keep,
       signals := rfl, queues := clearInside_queues s scope keep, status := rfl, failure := rfl, journal := rfl,
       transitions := rfl, started := rfl,
-      slots := ⟨fun _ member => ?_, fun _ member => ?_, fun _ member => ?_, fun indexed => clear_indexed indexed _ _⟩,
+      slots := ⟨fun _ member => ?_, fun _ member => ?_, fun _ member => ?_, fun indexed => clear_indexed indexed _ _,
+        fun k v found => by
+          simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, -Std.ExtTreeMap.getElem?_filter,
+            Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
+          exact found.1⟩,
+      marks := fun k mark => by simpa [State.clearInside, State.recordCancelled, featureSlotsClear_eq] using mark,
       parkedOutside := fun waiting member within => by
         simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, parked_eq, parkedList_filter_outside,
           List.mem_filter] at member
         simp at member
         exact member.2 ((mem waiting.occurrence.scope).mpr within),
+      heldOutside := fun k v found within => by
+        simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, -Std.ExtTreeMap.getElem?_filter,
+          Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
+        exact found.2 ((mem v).mpr within),
+      recordsOutside := fun k v found within => by
+        simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, -Std.ExtTreeMap.getElem?_filter,
+          Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
+        exact found.2 ((mem v.scope).mpr within),
       bodies := by
         simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, mem_subtree_inside, multiInstances_eq,
           multiInstanceList_filter_map, record_scope],

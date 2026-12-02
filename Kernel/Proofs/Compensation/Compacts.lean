@@ -27,7 +27,7 @@ section Compacts
 variable {schedule : BranchSchedule} {start : State} {log : RunLog} {s t : State}
 
 /-- A commit keeps the next position. -/
-theorem compact_nextCompletion (ran : compact schedule start log s = .ok t) : t.nextCompletion = s.nextCompletion := by
+theorem compact_nextCompletion (ran : compactSpec schedule start log s = .ok t) : t.nextCompletion = s.nextCompletion := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · rfl
   have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
@@ -95,9 +95,10 @@ variable {schedule : BranchSchedule} {program : Program} {start state : State} {
 
 /-- **`GroupsStanding` across the commit**: a group's nested run keeps its kind and stands, renamed, in its context,
 renamed. -/
-theorem orderJournal_groupsStanding (standing : GroupsStanding state)
+theorem orderJournal_groupsStanding (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = []) (standing : GroupsStanding state)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) : GroupsStanding after := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   intro run' member grouped
   obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran member
   rw [resumesGroup_rename] at grouped
@@ -119,7 +120,7 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
                      children := other.children.map fun child => { child with occurrence := rekey child.occurrence } })
     (held : Formed precedes state)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) : Formed precedes after := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have issued := facts.issued
@@ -182,7 +183,7 @@ theorem orderJournal_formed {precedes : Compensable → Compensable → Prop} (f
       NameTabled (ordered log state) slot.processInstance := fun issue slot inside =>
     NameTabled.grow (s := state) (t := ordered log state) (fun _ _ found => found) (formed.issued.slots issue slot inside)
   refine ⟨?claims, ?retained, ?unfinished, ?completions, ?issued, ?settled, ?readied, ?keyed, ?runsIssued, ?triggers, ?ungrouped,
-    orderJournal_groupsStanding held.groupsStanding made⟩
+    orderJournal_groupsStanding formed counted batches held.groupsStanding made⟩
   case claims =>
     intro run' member record' inside retained
     rw [compact_retained ran] at retained

@@ -56,7 +56,7 @@ theorem compact_owner (formed : WellFormed program state) (counted : CountersFro
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) {root : ScopeOccurrence} (member : root ∈ after.scopes)
     {call : Occurrence} (present : call ∈ after.occurrences) (link : root.occurrence = some call.id) :
     ∃ old owner, OwnerRenamed state (commitRenaming schedule start log (ordered log state)) old owner root call := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   obtain ⟨old, inside, rfl⟩ := compact_scope_eq ran member
   obtain ⟨owner, ownerIn, mapped⟩ := compact_occurrence_of ran present
   obtain ⟨a, was, same⟩ := Option.map_eq_some_iff.mp link
@@ -79,7 +79,7 @@ theorem orderJournal_named (formed : WellFormed program state) (counted : Counte
     ∀ root ∈ after.scopes, root.calledInstance.isSome → root.occurrence.isSome ∧ ∀ call ∈ after.occurrences,
       root.occurrence = some call.id → root.calledInstance =
         some ((after.instanceOf call.scope).calledBy (program.publicId call.element) call.activation) := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have issued := facts.issued
@@ -136,7 +136,7 @@ theorem orderJournal_ownersApart (formed : WellFormed program state) (counted : 
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     ∀ first ∈ after.scopes, ∀ second ∈ after.scopes, first.calledInstance.isSome →
       second.calledInstance.isSome → first.occurrence = second.occurrence → first.id = second.id := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   intro first firstIn second secondIn firstCalled secondCalled same
   obtain ⟨one, oneIn, rfl⟩ := compact_scope_eq ran firstIn
   obtain ⟨two, twoIn, rfl⟩ := compact_scope_eq ran secondIn

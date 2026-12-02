@@ -62,6 +62,7 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "slots.parkedBy": by(kernel.compareUnitKey),
   "slots.held": by(kernel.compareOccurrenceId),
   "slots.multiInstances": by(kernel.compareOccurrenceId),
+  "slots.touchedBodies": by(kernel.compareOccurrenceId),
   "slots.compensation.runs": by(slots.compareRunKey),
   "slots.compensation.holders": by(kernel.compareScopeOccurrenceId),
   "slots.compensation.holders[]": by(slots.compareRunKey),

@@ -165,7 +165,7 @@ section Compacted
 variable {schedule : BranchSchedule} {start : State} {log : RunLog} {u t : State}
 
 /-- The commit's offer seed is the ordered state's, renamed. -/
-theorem compact_offerSeed (ran : compact schedule start log u = .ok t) :
+theorem compact_offerSeed (ran : compactSpec schedule start log u = .ok t) :
     t.offerSeed = u.offerSeed.map (renameScope (commitRenaming schedule start log u)) := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
   · rw [List.map_congr_left fun y _ =>
@@ -177,13 +177,13 @@ theorem compact_offerSeed (ran : compact schedule start log u = .ok t) :
     rw [frame, renameState_eq]
 
 /-- The commit's parked map is the ordered state's re-keyed by the renaming. -/
-theorem compact_parkedMap (ran : compact schedule start log u = .ok t) :
+theorem compact_parkedMap (ran : compactSpec schedule start log u = .ok t) :
     t.slots.parkedMap = u.slots.parkedMap.foldl (fun renamed occurrence flow =>
       renamed.insert (renameId (commitRenaming schedule start log u) occurrence) flow) ∅ := by
   rw [compact_slots ran, renameSlots_eq]
 
 /-- The commit's held map is the ordered state's re-keyed by the renaming. -/
-theorem compact_heldMap (ran : compact schedule start log u = .ok t) :
+theorem compact_heldMap (ran : compactSpec schedule start log u = .ok t) :
     t.slots.heldMap = u.slots.heldMap.foldl (fun renamed occurrence scope =>
       renamed.insert (renameId (commitRenaming schedule start log u) occurrence)
         (renameScope (commitRenaming schedule start log u) scope)) ∅ := by
@@ -191,7 +191,7 @@ theorem compact_heldMap (ran : compact schedule start log u = .ok t) :
 
 /-- At a scope occurrence `x` the renaming fixes, onto which it moves no touched arrival, the commit keeps the parked
 map: each arrival parked there is kept (`parked_kept`), and no other one is renamed there. -/
-theorem compact_parked_at (ran : compact schedule start log u = .ok t) (counted : CountersFrom start u) (owned : Owned u)
+theorem compact_parked_at (ran : compactSpec schedule start log u = .ok t) (counted : CountersFrom start u) (owned : Owned u)
     (rooted : Rooted u) (settled : SlotsSettled u) {x : ScopeOccurrenceId}
     (fixed : renameScope (commitRenaming schedule start log u) x = x)
     (untouched : ∀ o f, u.slots.parkedMap[o]? = some f → renameScope (commitRenaming schedule start log u) o.scope = x →
@@ -224,104 +224,18 @@ theorem compact_parked_at (ran : compact schedule start log u = .ok t) (counted 
     | none => rfl
     | some f => rw [back f tf] at found; cases found
 
-/-- Two items of one occurrence whose ordinals a commit renames alike have one ordinal: a committed one stays below its
-counter, at or above which the renaming takes a fresh one, and two fresh ones of one occurrence take different ordinals
-(`assign_apart`), as for occurrence keys (`renameId_inj`). -/
-theorem itemOrdinal_apart (counted : CountersFrom start u) {a b : ItemKey} (occurrence : a.occurrence = b.occurrence)
-    (presentA : ∃ o ∈ u.occurrences, o.id = a.occurrence) (presentB : ∃ o ∈ u.occurrences, o.id = b.occurrence)
-    (ai : ItemIssued u a) (bi : ItemIssued u b)
-    (same : commitRenaming schedule start log u a.ordinal = commitRenaming schedule start log u b.ordinal) :
-    a.ordinal = b.ordinal := by
-  have mixed : ∀ (c d : ItemKey) {k : Nat} {unit : UnitKey} {i : Nat}, c.occurrence = d.occurrence →
-      (∃ o ∈ u.occurrences, o.id = c.occurrence) → ItemIssued u c → ItemIssued u d → c.ordinal = .committed k →
-      d.ordinal = .fresh unit i →
-      commitRenaming schedule start log u c.ordinal = commitRenaming schedule start log u d.ordinal → False := by
-    intro c d k unit i occ present ci di ck df renamed
-    obtain ⟨m, _, parts⟩ := assign_took (schedule := schedule) (start := start) (log := log) (di.2.2 unit i df)
-      (fun _ held => nomatch held)
-    obtain ⟨got, _, low, _⟩ := parts
-    have notFresh := ci.1 k ck
-    have base : u.itemOrdinals.getD c.occurrence 0 ≤ slotBase start (.item d.occurrence) := by
-      simpa [slotBase_eq, ← occ, notFresh] using counted.items c.occurrence
-    have lt := ci.2.1 present k ck
-    rw [ck, df, commitRenaming_committed] at renamed
-    have km : k = m := Issue.committed.inj (by simpa [commitRenaming, renameBy_fresh, got] using renamed)
-    have low := Nat.le_trans base low
-    rw [← km] at low
-    exact Nat.lt_irrefl _ (Nat.lt_of_le_of_lt low lt)
-  cases ha : a.ordinal with
-  | committed k =>
-    cases hb : b.ordinal with
-    | committed k' => rw [ha, hb] at same; simpa using same
-    | fresh unit i => exact (mixed a b occurrence presentA ai bi ha hb same).elim
-  | fresh unit i =>
-    cases hb : b.ordinal with
-    | committed k' => exact (mixed b a occurrence.symm presentB bi ai hb ha same.symm).elim
-    | fresh unit' i' =>
-      have one := ai.2.2 unit i ha
-      have two := bi.2.2 unit' i' hb
-      rw [← occurrence] at two
-      obtain ⟨n, _, got, _⟩ := assign_took (schedule := schedule) (start := start) (log := log) one
-        (fun _ held => nomatch held)
-      obtain ⟨n', _, got', _⟩ := assign_took (schedule := schedule) (start := start) (log := log) two
-        (fun _ held => nomatch held)
-      rw [ha, hb] at same
-      have equal : n = n' := by simpa [commitRenaming, renameBy_fresh, got, got'] using same
-      have issues := assign_apart (schedule := schedule) (start := start) (log := log) one two
-        (fun _ held => nomatch held) (by rw [got, got', equal])
-      rw [issues]
-
-/-- A commit renames no two items of the settled state onto one key. -/
-theorem items_renamed_apart (counted : CountersFrom start u) (issued : IssuedBelow u) (owned : Owned u)
-    (rooted : Rooted u) (keys : ∀ occurrence ∈ u.occurrences, occurrence.id.scope = occurrence.scope)
-    (keyed : KeyedBy u.openItems) :
-    ∀ a ∈ Keyed.values u.openItems, ∀ b ∈ Keyed.values u.openItems,
-      (renamedItem (commitRenaming schedule start log u) a).id = (renamedItem (commitRenaming schedule start log u) b).id →
-        a = b := by
-  intro a am b bm same
-  have am' : a ∈ itemList u.openItems := by rw [itemList_values]; exact am
-  have bm' : b ∈ itemList u.openItems := by rw [itemList_values]; exact bm
-  simp only [renameItemKey_eq] at same
-  have occ : a.id.occurrence = b.id.occurrence :=
-    items_apart counted issued owned rooted keys am' bm' (by simpa using congrArg ItemKey.occurrence same)
-  have role : a.id.role = b.id.role := by simpa using congrArg ItemKey.role same
-  have present : ∀ c ∈ itemList u.openItems, ∃ o ∈ u.occurrences, o.id = c.id.occurrence := fun c cm =>
-    let ⟨o, oin, named, _⟩ := owned.itemOccurrences c cm; ⟨o, oin, named⟩
-  have ordinal := itemOrdinal_apart (schedule := schedule) (log := log) counted occ (present a am') (present b bm')
-    (issued.items a am') (issued.items b bm') (by simpa using congrArg ItemKey.ordinal same)
-  have ids : a.id = b.id := by
-    cases ka : a.id
-    cases kb : b.id
-    rw [ka, kb] at occ role ordinal
-    simp only at occ role ordinal
-    rw [occ, role, ordinal]
-  exact Keyed.KeyedOn.eq_of_key keyed am bm ids
-
 /-- At a standing scope occurrence `x` the renaming fixes, onto which it moves no held occurrence, a commit keeps the
 positions counted there: the queues are empty, each other family of the committed state is the ordered state's renamed
 (`count_renamed`), and the renaming keeps the standing scope occurrences apart (`standing_apart`). -/
-theorem compact_reachCount (ran : compact schedule start log u = .ok t) (counted : CountersFrom start u)
+theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (counted : CountersFrom start u)
     (issued : IssuedBelow u) (owned : Owned u) (rooted : Rooted u)
     (keys : ∀ occurrence ∈ u.occurrences, occurrence.id.scope = occurrence.scope) (itemsKeyed : KeyedBy u.openItems)
-    (scopesKeyed : ScopesKeyed u.scopeMap) (settled : SlotsSettled u) {x : ScopeOccurrenceId}
+    (scopesKeyed : ScopesKeyed u.scopeMap) (settled : SlotsSettled u) (covered : RenameCovered u) {x : ScopeOccurrenceId}
     (standing : x ∈ standingKeys u)
-    (fixed : renameScope (commitRenaming schedule start log u) x = x)
-    (heldOut : ∀ h ∈ u.slots.held, renameScope (commitRenaming schedule start log u) h.scope ≠ x) (k : ReachKey) :
+    (fixed : renameScope (commitRenaming schedule start log u) x = x) (k : ReachKey) :
     t.reachEntries.count (x, k) = u.reachEntries.count (x, k) := by
   have tokens := (compact_queues ran).2
-  have heldT : ((heldList t.slots.heldMap).flatMap Held.reach).count (x, k) = 0 := by
-    refine List.count_eq_zero.mpr fun member => ?_
-    obtain ⟨h, hIn, entry⟩ := List.mem_flatMap.mp member
-    have hIn' : h ∈ t.slots.held := hIn
-    rw [compact_slots ran] at hIn'
-    obtain ⟨old, oldIn, rfl⟩ := renameSlots_held_of hIn'
-    simp only [Held.reach, List.mem_singleton, Prod.mk.injEq] at entry
-    exact heldOut old oldIn entry.1.symm
-  have heldU : ((heldList u.slots.heldMap).flatMap Held.reach).count (x, k) = 0 := by
-    refine List.count_eq_zero.mpr fun member => ?_
-    obtain ⟨h, hIn, entry⟩ := List.mem_flatMap.mp member
-    simp only [Held.reach, List.mem_singleton, Prod.mk.injEq] at entry
-    exact heldOut h hIn (by rw [← entry.1, fixed])
+  have heldMap := compact_heldMap ran
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · rfl
   have fixes : Fixes (commitRenaming schedule start log u) := renameBy_fixes _
@@ -381,6 +295,22 @@ theorem compact_reachCount (ran : compact schedule start log u = .ok t) (counted
             rw [← segments, ScopeOccurrenceId.ofSegments_eta]; exact List.mem_map_of_mem (mem a am))
           rw [ScopeOccurrenceId.ofSegments_eta] at up
           exact fixStanding p up
+  have held : ((heldList (compacted schedule start log u).slots.heldMap).flatMap Held.reach).count (x, k) =
+      ((heldList u.slots.heldMap).flatMap Held.reach).count (x, k) := by
+    rw [heldMap]
+    have apart := (covers_held (schedule := schedule) (start := start) (log := log) counted rooted covered).apart
+    have perm := (perm_rekey (g := renameScope (commitRenaming schedule start log u))
+      fun a b a' b' af bf same => apart a a' b b' af bf same).map
+        (fun (entry : OccurrenceId × ScopeOccurrenceId) => ({ occurrence := entry.1, scope := entry.2 } : Held))
+    rw [List.map_map] at perm
+    refine count_renamed (r := commitRenaming schedule start log u) (h := renamedHeld (commitRenaming schedule start log u)) (by
+      rw [heldList_toList, heldList_toList, List.map_map]
+      exact perm) (fun a _ => ?_) (fun a am e member => ?_) k
+    · simp [Held.reach, renameId_eq]
+    · simp only [Held.reach, List.mem_singleton] at member
+      rw [member]
+      obtain ⟨same, standing, -⟩ := covered.held a.occurrence a.scope (mem_heldList.mp am)
+      exact fixStanding a.scope (same ▸ standing)
   have parked : ((parkedList (compacted schedule start log u).slots.parkedMap).flatMap Parked.reach).count (x, k) =
       ((parkedList u.slots.parkedMap).flatMap Parked.reach).count (x, k) := by
     rw [compact_parkedMap ran]
@@ -396,7 +326,7 @@ theorem compact_reachCount (ran : compact schedule start log u = .ok t) (counted
     · simp only [Parked.reach, List.mem_singleton] at member
       rw [member]
       exact fixStanding a.occurrence.scope (owned.parkedScopes a am)
-  rw [reachEntries_count, reachEntries_count, tokens, items, scopes, parked, heldT, heldU]
+  rw [reachEntries_count, reachEntries_count, tokens, items, scopes, parked, held]
 
 /-- A suspended occurrence moved to another scope occurrence holds its positions there. -/
 theorem suspendedReach_rescoped (waiting : Suspended) (scope : ScopeOccurrenceId) :
@@ -406,7 +336,7 @@ theorem suspendedReach_rescoped (waiting : Suspended) (scope : ScopeOccurrenceId
 
 /-- At a scope occurrence `x` the renaming fixes, onto which it moves no position a compensation run's resume holds, a
 commit holds no resume position there, nor did the ordered state. -/
-theorem compact_resumes_at (ran : compact schedule start log u = .ok t) (countedT : ResumesCounted t.slots.compensation)
+theorem compact_resumes_at (ran : compactSpec schedule start log u = .ok t) (countedT : ResumesCounted t.slots.compensation)
     (countedU : ResumesCounted u.slots.compensation) {x : ScopeOccurrenceId}
     (fixed : renameScope (commitRenaming schedule start log u) x = x)
     (resumesOut : ∀ e ∈ resumeEntries u.slots.compensation.runMap,
@@ -553,7 +483,7 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
       Quiescent hooks ctx log settled)
     (made : orderJournal program.options.branchSchedule start (.ok (settled, log)) = .ok after) :
     Rested hooks program after := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have formedT := compact_wellFormed formed counted batches keys ran
   have kept := compact_kept ran
   refine ⟨by rw [kept.batchSignals]; exact batches.1, fun running ctx' same' slot inside unseeded => ?_⟩
@@ -561,7 +491,7 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
   have quietBefore : allSignals (ordered log settled) = [] ∧ allQueuedTokens (ordered log settled) = [] :=
     ⟨facts.quietSignals, facts.quietTokens⟩
   have settledU : SlotsSettled (ordered log settled) :=
-    formed.settled.transport ⟨fun _ member => member, fun _ member => member, fun _ member => member, id⟩
+    formed.settled.transport ⟨fun _ member => member, fun _ member => member, fun _ member => member, id, fun _ _ found => found⟩
       (.of_same rfl rfl rfl (.of_eq rfl)) (.of_same rfl rfl (.of_eq rfl)) (fun _ member _ => .inl member)
       (fun _ queued => absurd queued (quiet_queued quietBefore))
       (fun _ member => by rw [quietBefore.1] at member; cases member) (fun _ member => .inl member)
@@ -596,14 +526,11 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
     exact List.mem_map_of_mem oldIn
   | false =>
   have seeded : ∀ y, (y ∈ (touchedArrivals settled.slots.parkedMap settled.issued).map (·.scope) ∨
-      y ∈ settled.slots.held.map (·.scope) ∨ y ∈ (resumeEntries settled.slots.compensation.runMap).map (·.1)) →
+      y ∈ (resumeEntries settled.slots.compensation.runMap).map (·.1)) →
       y ∈ commitSeed settled := fun y member => by
     unfold commitSeed
     simp only [nonempty, ended, Bool.false_eq_true, ite_false, List.mem_append]
-    rcases member with touched | held | resumed
-    · exact .inl (.inl touched)
-    · exact .inl (.inr held)
-    · exact .inr resumed
+    exact member
   have untouched : ∀ o f, (ordered log settled).slots.parkedMap[o]? = some f →
       renameScope (commitRenaming program.options.branchSchedule start log (ordered log settled)) o.scope = slot.scope →
       o ∉ touchedArrivals (ordered log settled).slots.parkedMap (ordered log settled).issued :=
@@ -666,10 +593,10 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
   have offer : Laws.State.OfferAgree settled after slot.scope slot.scope :=
     ⟨ReachCounts.getD_eq formed.reach formedT.reach fun k => by
       rw [compact_reachCount ran facts.counted facts.issued facts.owned facts.rooted keys formed.distinct.items
-        formed.distinct.scopesKeyed settledU standing fixed
-        (fun h hIn named => seedOut h.scope (seeded _ (.inr (.inl (List.mem_map_of_mem hIn)))) named) k, uEntries],
+        formed.distinct.scopesKeyed settledU (ordered_covered formed.issued formed.settled formed.covered quietBefore)
+        standing fixed k, uEntries],
       (compact_resumes_at ran formedT.resumes formed.resumes fixed
-        (fun e eIn named => seedOut e.1 (seeded _ (.inr (.inr (List.mem_map_of_mem eIn)))) named)).symm⟩
+        (fun e eIn named => seedOut e.1 (seeded _ (.inr (List.mem_map_of_mem eIn))) named)).symm⟩
   have slotIn : slot ∈ joinSlots settled := by
     rw [mem_joinSlots_iff taggedS, ← scopeSlots_congr taggedS taggedT agree.index]
     exact (mem_joinSlots_iff taggedT).mp inside

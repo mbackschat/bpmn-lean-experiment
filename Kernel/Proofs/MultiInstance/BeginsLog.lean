@@ -602,20 +602,21 @@ theorem unbegunKept_of
       Laws.Step.Between (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
         (.ofRoot .seed)) ∧
       ∀ occurrence ∈ (((State.initial instanceId variables businessKey).signal (.armScope State.root)).queueBatch
-        (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope) :
+        (.ofRoot .seed)).occurrences, occurrence.id.scope = occurrence.scope)
+    (counted : ∀ start program s, aux start program s → Laws.State.CountersFrom start s) :
     UnbegunKept hooks where
   step _ _ _ _ apart formedBefore committed rested unbegun occurs ran := by
     obtain ⟨_, _, ⟨kept, -⟩, more⟩ := logged_running contract phases wellFormed formed formedPipeline framing facts
       (ridesLog_self contract phases pipeline) relative auxBased entry queued formedBefore committed rested
       (fun _ => unbegun)
       (fun _ => occurs) trivial ran
-    obtain ⟨-, -, -, made⟩ := more
-    exact orderJournal_unbegunUnlooped ((kept.2 apart).1).unbegun made
+    obtain ⟨related, batches, -, made⟩ := more
+    exact orderJournal_unbegunUnlooped kept.1 (counted _ _ _ related) batches ((kept.2 apart).1).unbegun made
   start _ _ _ apart ran := by
     obtain ⟨_, _, ⟨kept, -⟩, more⟩ := logged_start contract phases wellFormed formed formedPipeline framing facts
       (ridesLog_self contract phases pipeline) relative auxBased entry queued initial fresh (fun _ _ _ _ => trivial) ran
-    obtain ⟨-, -, -, made⟩ := more
-    exact orderJournal_unbegunUnlooped ((kept.2 apart).1).unbegun made
+    obtain ⟨related, batches, -, made⟩ := more
+    exact orderJournal_unbegunUnlooped kept.1 (counted _ _ _ related) batches ((kept.2 apart).1).unbegun made
 
 include contract phases pipeline wellFormed formed formedPipeline framing facts relative auxBased entry queued in
 /-- Under hooks that keep `BeginsKept` beside `WellFormed`, and under `declarationDepthFirst`, a committed input's start
@@ -634,9 +635,9 @@ theorem beginsInOrder_of {program : Program} {before after : State} {input : Inp
   obtain ⟨_, _, ⟨kept, -⟩, more⟩ := logged_running contract phases wellFormed formed formedPipeline framing
     facts (ridesLog_self contract phases pipeline) relative auxBased entry queued formedBefore committed rested
     (fun _ => unbegun) (fun _ => occurs) trivial ran
-  obtain ⟨related, -, -, made⟩ := more
+  obtain ⟨related, batches, -, made⟩ := more
   rw [depthFirst] at made
-  exact orderJournal_madeInOrder kept.1 (counted _ _ _ related) (((kept.2 apart).2).byRun looped) made
+  exact orderJournal_madeInOrder kept.1 (counted _ _ _ related) batches (((kept.2 apart).2).byRun looped) made
 
 end Walk
 

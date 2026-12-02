@@ -40,11 +40,14 @@ theorem beginInstances_keeps (ops : MultiInstanceOps program inv settled)
     (items := items) ops coherent entering
   obtain ⟨count, running, ran, begun⟩ := begunWith
   rw [ran]
-  exact (ops.runs queued run (Laws.MultiInstance.begunRun run instances count running) loop begun.entering.1
+  refine (ops.runs queued run (Laws.MultiInstance.begunRun run instances count running) loop begun.entering.1
     begun.entering.2.1
     (begun.entering.2.2.2.1.of_instances (by rw [Laws.MultiInstance.begunRun_instances, Laws.State.instances_mk_slotsOf])
       rfl) begun.coherent begun.opens begun.entering.anchored
-    fun waiting => ⟨begun.slots ▸ (linked waiting).1, (linked waiting).2⟩).1
+    (fun waiting => ⟨begun.slots ▸ (linked waiting).1, (linked waiting).2⟩) ?_).1
+  rcases begun.entering.2.2.2.2.2 with held | ⟨entry, member, facts⟩
+  · exact ops.linked _ run begun.entering.1 held
+  · exact ⟨entry, member, facts.1, facts.2.2.2⟩
 
 /-- Writing the body's counters keeps what the body keeps while it enters. -/
 theorem written_entering (ops : MultiInstanceOps program inv settled)
@@ -124,18 +127,22 @@ theorem enterBody_entering (ops : MultiInstanceOps program inv settled) {occurre
       Laws.State.Placed current { run with iterations := Iteration.slotsOf instances } := fun _ _ scope active => by
     simp only [Laws.State.instances_mk_slotsOf] at active
     cases waiting _ active
+  have parented : some occurrence.scope = some occurrence.id.scope := by rw [ops.keys _ _ holds member]
   cases unarmed
   · have present : occurrence ∈ (_ : State).occurrences := member
     obtain ⟨armed, carryArm⟩ := armed _ entered present
     refine ⟨⟨armed, carryArm _ carried, ?_, none _ _, fun _ none => (by cases none), ?_⟩, ?_, ?_⟩ <;>
       rw [Laws.State.signal_eq]
     · exact List.mem_map_of_mem Laws.State.mem_scopeList_insert_self
-    · exact .inr ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl⟩
+    · exact .inr ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, by
+      simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented⟩
     · simp only [Bool.false_eq_true, ↓reduceIte]
     · simp only [Bool.false_eq_true, ↓reduceIte]
       exact Nat.le_refl _
   · exact ⟨⟨entered, carried, List.mem_map_of_mem Laws.State.mem_scopeList_insert_self, none _ _,
-      fun _ none => (by cases none), .inr ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl⟩⟩, rfl, Nat.le_refl _⟩
+      fun _ none => (by cases none), .inr ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, by
+      simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented⟩⟩, rfl,
+      Nat.le_refl _⟩
 
 /-- Entering the body's scope occurrence below a begun occurrence's own, which it owns, arming its boundaries or not, and
 beginning the instances below it, every slot waiting, keeps `inv`. -/
@@ -163,8 +170,8 @@ theorem arriveMultiInstance_keeps (ops : MultiInstanceOps program inv settled) {
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (named : header.id = occurrence.element)
     (ran : Feature.MultiInstance.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
     inv after := by
-  rcases arriveMultiInstance_spec ran with ⟨held, rfl⟩ | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
-  · exact ops.hold _ _ holds
+  rcases arriveMultiInstance_spec ran with rfl | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
+  · exact ops.hold _ _ holds member
   · exact ops.complete _ _ _ _ _ holds (ops.begun _ _ holds member begun) fun _ same => by cases same
   · obtain ⟨strings, count, items, ⟨_, rfl⟩⟩ := entered
     exact enterBody_keeps ops holds member begun _ named _ _ _ _ _ fun _ inside => List.eq_of_mem_replicate inside
@@ -342,7 +349,7 @@ theorem arriveMultiInstance_counted (ops : MultiInstanceOps program inv settled)
     (ran : Feature.MultiInstance.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
     (∃ held, after = state.hold held) ∨ SlotsCounted state after := by
   rcases arriveMultiInstance_spec ran with held | ⟨writes, rfl⟩ | ⟨locals, unarmed, entered⟩
-  · exact .inl held
+  · exact .inl ⟨_, held⟩
   · exact .inr (nothingCounted fun other inside scope active =>
       (ops.placed state other holds (by rwa [Laws.State.signal_eq] at inside) scope active).1)
   · obtain ⟨strings, count, items, ⟨_, rfl⟩⟩ := entered

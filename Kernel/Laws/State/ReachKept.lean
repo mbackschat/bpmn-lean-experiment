@@ -184,7 +184,7 @@ theorem takeToken_reach {s : State} (counted : ReachCounted s) (unit : UnitKey) 
 /-- The commit's empty queue (`Step.orderJournal`), which moves the index by every queued token's position. -/
 theorem unqueueAll_reach {s t : State} (counted : ReachCounted s) (queue : t.queuedTokens = ∅)
     (batch : t.batchTokens = s.batchTokens) (items : t.openItems = s.openItems) (scopes : t.scopeMap = s.scopeMap)
-    (slots : t.slots = { s.slots with parkedBy := t.slots.parkedBy })
+    (slots : t.slots = { s.slots with parkedBy := t.slots.parkedBy, touchedBodies := t.slots.touchedBodies })
     (index : t.reachIn = reachUnmark s.reachIn ((s.allTokens.take s.queuedTokens.size).flatMap Token.flowReach)) :
     ReachCounted t := by
   have queued : s.allTokens.take s.queuedTokens.size = s.queuedTokens.toList.map (·.2) := by

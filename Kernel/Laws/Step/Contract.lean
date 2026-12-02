@@ -41,11 +41,12 @@ def OccurrenceStands (state : State) (id : OccurrenceId) : Prop := ∃ occurrenc
 
 /-- A begin request `Step` may begin in `state`: the reservations it names are distinct, each beginnable in the
 request's scope occurrence and claimed by nothing queued or slotted (`Laws.State.ReservationsClaimed`), and its Event
-Sub-Process start reservation lies in that scope occurrence. A request an arrival or a start makes names none. -/
+Sub-Process start reservation lies in that scope occurrence, and its continuation is covered for the commit's renaming
+(`Laws.State.BeginCovered`). A request an arrival or a start makes names none. -/
 def Admitted (state : State) (request : BeginRequest) : Prop :=
   (Laws.State.names request).Nodup ∧ (∀ id ∈ Laws.State.names request,
     Laws.State.Beginnable state request.scope id ∧ Laws.State.Unclaimed state id) ∧
-    Laws.State.InnerPlaced state request
+    Laws.State.InnerPlaced state request ∧ Laws.State.BeginCovered state request
 
 /-! ## Queued begins
 

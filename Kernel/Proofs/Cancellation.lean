@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Proofs.Frame
-public import Kernel.Laws.Step.Settled
+public import Kernel.Laws.Step.Commits
 public import Kernel.Laws.Step.Ends
 public import Kernel.Laws.Scopes
 public import Kernel.Proofs.Cancellation.Compacts
@@ -374,7 +374,7 @@ theorem scopesKept_alongside (before : State) (program : Program) : Alongside pr
   leaveInstance le s _ scope formed _ _ _ kept :=
     kept.shrink ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).1
       ((Laws.State.removal_shrinks formed.distinct.scopesKeyed).2.1 scope).2.2
-  runs _ _ _ _ kept := kept.shrink (.refl _) (.refl _)
+  runs _ _ _ _ _ kept := kept.shrink (.refl _) (.refl _)
 
 /-- Storing compensation runs keeps the scope occurrences of any before-state. -/
 theorem scopesKept_stores (before : State) (program : Program) : StoresAlongside program (ScopesKept before) :=
@@ -497,8 +497,13 @@ theorem once_of_count {α β : Type} [BEq α] [LawfulBEq α] {facts : List (α �
 
 /-- `RemovedEndOnce` from `MicroStepsKeepEnds`: the input's start is well-formed and has ended nothing, so it keeps its
 own end facts (`Laws.Step.EndsKept.start`); its micro-steps carry them to the settled closure, whose draft is empty, so
-the removed occurrence's key, among distinct end keys, ends once in the journal, which run order only permutes. -/
-theorem removedEndOnce {hooks : Hooks} (kept : MicroStepsKeepEnds hooks)
+the removed occurrence's key, among distinct end keys, ends once in the journal, which run order only permutes. The
+closure keeps the start's counters (`aux`, `counts`), so the commit is the specified one (`Laws.Step.orderJournal_spec`). -/
+theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Prop} {base : Program → State → Prop}
+    (kept : MicroStepsKeepEnds hooks) (relative : Laws.Step.StartKeeps hooks aux) (facts : Laws.Step.StateFacts)
+    (framing : Laws.Step.Framing hooks base) (auxBased : ∀ start program s, aux start program s → base program s)
+    (entry : ∀ program s, WellFormed program s → (∀ o ∈ s.occurrences, o.id.scope = o.scope) → aux s program s)
+    (counts : ∀ start program s, aux start program s → Laws.State.CountersFrom start s)
     (settles : Laws.Step.SettlesFrom hooks WellFormed) (stable : Laws.Step.OfferStable hooks) : RemovedEndOnce hooks := by
   intro program input before after occurrence formed committed rested ran member begun gone
   rcases Laws.Step.step_ok ran with ⟨_, _, fresh, _⟩ | ⟨_, transition, runs, ran⟩
@@ -534,7 +539,14 @@ theorem removedEndOnce {hooks : Hooks} (kept : MicroStepsKeepEnds hooks)
     (fun s holds => ⟨⟨⟨Laws.State.reports_wellFormed holds.1.1.1 [], Laws.Step.EndsKept.unreport s holds.1.1.2⟩,
       holds.1.2.untabled, holds.1.2.seed⟩, holds.2⟩) _ _ _ moved settled
     ⟨movedHolds, movedDraft⟩ settling
-  have compacted := Laws.Step.orderJournal_of made
+  have keys : ∀ o ∈ start.occurrences, o.id.scope = o.scope := by
+    rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact committed.keyed
+  have done := Laws.Step.input_carries (relative.contract start) (relative.phases start) facts (relative.pipeline start)
+    framing (auxBased start) runs (entry _ _ startFormed keys)
+    (Laws.Step.advanceClock_between (Laws.Step.reset_between committed) clocked) stepped settling
+  have unbatched := Laws.Step.settle_unbatched framing.queueUnbatched
+    (Laws.Step.microStep_unbatched framing.queueUnbatched stepped) settling
+  have compacted := Laws.Step.orderJournal_spec settledFormed (counts _ _ _ done.1) unbatched made
   -- The commit renames only fresh issues; the removed occurrence's key was committed before the input.
   have stays : occurrence.id ∉ occurrenceIds settled.1 := fun inside => by
     obtain ⟨old, oldIn, same⟩ := List.mem_map.mp inside

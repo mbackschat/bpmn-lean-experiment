@@ -128,9 +128,9 @@ theorem alongside_both (a : Alongside program A) (b : Alongside program B) : Alo
     leaveInstance := fun le s run scope formed member active stands held =>
       ⟨a.leaveInstance le s run scope formed member active stands held.1,
         b.leaveInstance le s run scope formed member active stands held.2⟩
-    runs := fun s runs formed anchored held =>
-      ⟨a.runs s runs formed (fun run member => (anchored run member).mono left) held.1,
-        b.runs s runs formed (fun run member => (anchored run member).mono right) held.2⟩ }
+    runs := fun s runs marks formed anchored held =>
+      ⟨a.runs s runs marks formed (fun run member => (anchored run member).mono left) held.1,
+        b.runs s runs marks formed (fun run member => (anchored run member).mono right) held.2⟩ }
 
 /-- `OccursAlongside` of two properties together. -/
 theorem occursAlongside_both (a : OccursAlongside program A) (b : OccursAlongside program B) :

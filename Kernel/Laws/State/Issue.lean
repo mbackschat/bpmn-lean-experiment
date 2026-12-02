@@ -24,6 +24,10 @@ open Kernel
 @[simp] theorem fresh_nil : (ScopeOccurrenceId.ofSegments []).fresh = false := by
   simp only [ScopeOccurrenceId.fresh, ScopeOccurrenceId.ofSegments_segments]
 
+@[simp] theorem fresh_child (parent : ScopeOccurrenceId) (element : ElementId) (ordinal : Issue) :
+    (parent.child element ordinal).fresh = ordinal.isFresh := by
+  simp only [ScopeOccurrenceId.fresh]
+
 theorem OccurrenceId.fresh_eq (id : OccurrenceId) : id.fresh = (id.ordinal.isFresh || id.scope.fresh) := by
   simp only [OccurrenceId.fresh]
 

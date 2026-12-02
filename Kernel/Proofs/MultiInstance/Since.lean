@@ -240,7 +240,7 @@ theorem unstarted_alongside (b : State) (program : Program) : Alongside program 
     exact kept.move (.same rfl rfl rfl (.refl _) rfl)
   leaveInstance le _ _ _ formed _ _ present kept :=
     kept.move (.ofEnds (Laws.Step.leaveScope_frame formed present) (Laws.State.leaveScope_left formed present).started)
-  runs _ _ _ _ kept := kept.move (.same rfl rfl rfl (.refl _) rfl)
+  runs _ _ _ _ _ kept := kept.move (.same rfl rfl rfl (.refl _) rfl)
 
 /-- Storing compensation runs keeps `Unstarted`: it moves no occurrence and no start. -/
 theorem unstarted_stores (b : State) (program : Program) : StoresAlongside program (Unstarted b) :=

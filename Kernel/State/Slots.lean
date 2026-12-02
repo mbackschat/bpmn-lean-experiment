@@ -512,13 +512,17 @@ structure InstanceData where
 (`Kernel.Feature.Flow`), by occurrence, `FeatureSlots.parked` its list view; `heldMap` holds those at an Activity whose InputSet is unavailable
 ([BPMN 2.0.2 §10.4.2](../docs/reference/bpmn-2.0.2/README.md), `Kernel.Feature.Work`), by occurrence;
 `FeatureSlots.held` is its list view. `parkedIndex` is the parking order index of `parkedMap` (DC14, DC21,
-`Laws.State.ParkedIndexed`), written with it only by the State layer; `parkedBy` the closure's reports of it. -/
+`Laws.State.ParkedIndexed`), written with it only by the State layer; `parkedBy` the closure's reports of it.
+`touchedBodies` names the Multi-Instance records a closure wrote (`Feature.MultiInstance.setRun`), which may hold scope
+occurrences it entered under a body key it did not issue, so the commit renames them (`State.renameTouched`); empty
+in every committed state (`Step.orderJournal`, `Step.compact`). -/
 structure FeatureSlots where
   parkedMap : ParkedMap := ∅
   parkedIndex : ParkedIndex := ∅
   parkedBy : ParkedReports := ∅
   heldMap : HeldMap := ∅
   multiInstanceMap : MultiInstanceMap := ∅
+  touchedBodies : TreeMap OccurrenceId Unit compare := ∅
   compensation : Compensations := {}
   instances : List InstanceData := []
 
@@ -550,6 +554,7 @@ def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurre
     parkedBy := slots.parkedBy
     heldMap := slots.heldMap.filter fun _ scope => !gone.contains scope
     multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !gone.contains record.scope
+    touchedBodies := slots.touchedBodies
     compensation := { slots.compensation.dropScopes inside with
       retained := slots.compensation.retained.filter (!children.contains ·.scope) }
     instances := slots.instances.filter (!children.contains ·.root) }

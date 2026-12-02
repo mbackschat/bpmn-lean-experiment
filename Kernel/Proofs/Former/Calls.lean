@@ -734,7 +734,7 @@ theorem callsFormed_alongside (program : Program) : Alongside program (CallsForm
   defer _ requests _ _ held := held.same (by rw [Laws.State.deferBegins_eq]) (by rw [Laws.State.deferBegins_eq]; exact fun _ member => member)
     (by rw [Laws.State.deferBegins_eq])
   leaveInstance le _ _ _ formed _ _ present held := held.left formed (Laws.State.leaveScope_left formed present)
-  runs _ _ _ _ held := held.same rfl (fun _ member => member) rfl
+  runs _ _ _ _ _ held := held.same rfl (fun _ member => member) rfl
 
 /-- Storing compensation runs keeps the lane invariant. -/
 theorem callsFormed_stores (program : Program) : StoresAlongside program (CallsFormed program) :=

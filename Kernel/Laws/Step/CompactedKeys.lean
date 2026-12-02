@@ -4,6 +4,8 @@ public import Kernel.Laws.Step.Compacted
 public import Kernel.Laws.Step.Activations
 public import Kernel.Laws.State
 public import Kernel.Laws.State.CalledKept
+public import Kernel.Laws.State.Committed
+public import Kernel.Laws.Step.Covers
 
 /-! # Laws of the step function: occurrence keys and `WellFormed` across the commit (DC12)
 
@@ -11,11 +13,340 @@ The clauses of `Laws.State.WellFormed` that read an occurrence's public key (`La
 `Laws.State.instanceOf_eq` evaluates: a commit renames every scope occurrence with its parent link and keeps every
 called instance's identifier, so each standing scope occurrence keeps its process instance (`compact_instanceOf`), and
 each occurrence its key. With the clauses of `Kernel.Laws.Step.Compacted`, `WellFormed` holds of every committed closure
-(`orderJournal_wellFormed`), which `Kernel.Proofs.Step` gives as `Phases.runOrder`. Nothing executable imports this
-module.
+(`orderJournal_wellFormed`), which `Kernel.Proofs.Step` gives as `Phases.runOrder`; the renaming's index laws open the
+module. Nothing executable imports this module.
 -/
 
 @[expose] public section
+
+/-! ## The renaming's indexes (DC21, DC29)
+
+The commit's renaming moves each index at the entries it finds (`State.renameIndexes`): their contributions unmarked
+and their moved ones marked. Wherever the touched keys cover the state (`RenameCovers`), every other entry is fixed and
+the moved map's entries are the left-out ones and the moved ones (`Keyed.MovedAt.count_shift`), so the index keeps
+counting what it counts (`renameState_busy`, `renameState_reach`, `renameState_called`).
+-/
+
+namespace Kernel.Laws.State
+
+open Kernel Kernel.Laws.State.Keyed
+
+theorem filterMap_eq_flatMap {α β : Type} (f : α → Option β) : ∀ l : List α, l.filterMap f = l.flatMap fun a => (f a).toList
+  | [] => rfl
+  | a :: rest => by
+    cases h : f a <;> simp [h, filterMap_eq_flatMap f rest]
+
+variable {r p : Issue → Issue} {c : Continuation → Continuation} {s : State}
+
+/-- **The renaming keeps the busy index counted** wherever the touched keys cover the state. -/
+theorem renameState_busy (covers : RenameCovers r p c s) (counted : BusyCounted s) : BusyCounted (renameState r p c s) := by
+  cases bulk : bulkRename s
+  case true =>
+    obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
+    rw [made]
+    exact (BusyCounted.recount renamed).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)
+  obtain ⟨index, -⟩ := renameState_indexes r p c bulk
+  obtain ⟨scopes, occurrences, items, ⟨parked, held⟩⟩ := covers.moved
+  obtain ⟨scopeMap, occurrenceMap, openItems, ⟨parkedMap, heldMap, tokens⟩⟩ := renameState_maps r p c s
+  have tokens : allQueuedTokens (renameState r p c s) = allQueuedTokens s := by
+    unfold allQueuedTokens; rw [tokens.1, tokens.2]
+  refine counted.shift _ _ index fun x => ?_
+  have sc := scopes.count_shift (fun e => e.2.parent.toList) x
+  have oc := occurrences.count_shift (fun e => Occurrence.busy e.2) x
+  have it := items.count_shift (fun e => OpenItem.busy e.2) x
+  have pa := parked.count_shift (fun e => [e.1.scope]) x
+  have he := held.count_shift (fun e => [e.2]) x
+  rw [busyScopes_count, busyScopes_count, TouchedEntries.touchedBusy_eq, TouchedEntries.touchedBusy_eq, TouchedFound.renameFound_eq,
+    TouchedFound.countedEntries_eq, TouchedFound.countedEntries_eq, tokens]
+  simp only [keptAlive_eq, scopeList_eq, occurrenceList_eq, values, itemList_toList,
+    parkedList, heldList_toList, scopeMap, occurrenceMap, openItems, parkedMap, heldMap, filterMap_eq_flatMap,
+    List.flatMap_map, List.map_map, List.count_append, Function.comp_def] at sc oc it pa he ⊢
+  simp only [List.map_eq_flatMap] at pa he ⊢
+  omega
+
+/-- **The renaming keeps the reach index counted** wherever the touched keys cover the state. -/
+theorem renameState_reach (covers : RenameCovers r p c s) (counted : ReachCounted s) : ReachCounted (renameState r p c s) := by
+  cases bulk : bulkRename s
+  case true =>
+    obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
+    rw [made]
+    exact (ReachCounted.recount renamed).kept rfl rfl rfl rfl rfl rfl
+  obtain ⟨-, index, -⟩ := renameState_indexes r p c bulk
+  obtain ⟨scopes, -, items, ⟨parked, held⟩⟩ := covers.moved
+  obtain ⟨scopeMap, -, openItems, ⟨parkedMap, heldMap, tokens⟩⟩ := renameState_maps r p c s
+  have tokens : allQueuedTokens (renameState r p c s) = allQueuedTokens s := by
+    unfold allQueuedTokens; rw [tokens.1, tokens.2]
+  refine counted.shift _ _ index fun x => ?_
+  have sc := scopes.count_shift (fun e => ScopeOccurrence.elementReach e.2) x
+  have it := items.count_shift (fun e => OpenItem.elementReach e.2) x
+  have pa := parked.count_shift (fun e => Parked.reach { occurrence := e.1, flow := e.2 }) x
+  have he := held.count_shift (fun e => Held.reach { occurrence := e.1, scope := e.2 }) x
+  rw [reachEntries_count, reachEntries_count, TouchedEntries.touchedReach_eq, TouchedEntries.touchedReach_eq, TouchedFound.renameFound_eq,
+    TouchedFound.countedEntries_eq, TouchedFound.countedEntries_eq, tokens]
+  simp only [scopeList_eq, values, itemList_toList, parkedList, heldList_toList, scopeMap, openItems, parkedMap, heldMap,
+    List.flatMap_map, List.count_append] at sc it pa he ⊢
+  omega
+
+/-- **The renaming keeps the called-instance index counted** wherever the touched keys cover the state. -/
+theorem renameState_called (covers : RenameCovers r p c s) (indexed : CalledIndexed s) :
+    CalledIndexed (renameState r p c s) := by
+  cases bulk : bulkRename s
+  case true =>
+    obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
+    rw [made]
+    exact (CalledIndexed.recount renamed).frame rfl rfl
+  obtain ⟨-, -, index, -⟩ := renameState_indexes r p c bulk
+  obtain ⟨scopes, -⟩ := covers.moved
+  obtain ⟨scopeMap, -⟩ := renameState_maps r p c s
+  refine indexed.shift _ _ index fun x => ?_
+  have sc := scopes.count_shift (fun e => e.2.calledInstance.toList) x
+  rw [TouchedFound.renameFound_eq, TouchedFound.countedEntries_eq, TouchedFound.countedEntries_eq]
+  simp only [scopeList_eq, values, scopeMap, filterMap_eq_flatMap, List.flatMap_map, List.map_map,
+    Function.comp_def] at sc ⊢
+  omega
+
+/-- The owner index with the scope keys: what an owner drop or put keeps, each scope occurrence under its own key. -/
+def OwnersKeyed (index : OwnerIndex) (m : ScopeMap) : Prop := OwnersIndexedBy index m ∧ ScopesKeyed m
+
+theorem OwnersKeyed.leave {index : OwnerIndex} {m : ScopeMap} (keyed : OwnersKeyed index m) (e : ScopeOccurrenceId × ScopeOccurrence)
+    (found : m[e.1]? = some e.2) : OwnersKeyed (ownersDrop index e.2.id e.2.occurrence) (m.erase e.1) := by
+  have named : e.2.id = e.1 := keyed.2 _ _ found
+  have owner : ownerIn m e.1 = e.2.occurrence := by simp [ownerIn, found]
+  refine ⟨?_, fun k v at_ => ?_⟩
+  · rw [named, ← owner]; exact keyed.1.leave e.1
+  · rw [Std.ExtTreeMap.getElem?_erase] at at_
+    split at at_
+    · cases at_
+    · exact keyed.2 k v at_
+
+theorem OwnersKeyed.enter {index : OwnerIndex} {m : ScopeMap} (keyed : OwnersKeyed index m) (e : ScopeOccurrenceId × ScopeOccurrence)
+    (absent : m[e.1]? = none) (named : e.2.id = e.1) :
+    OwnersKeyed (ownersPut index e.2.id e.2.occurrence) (m.insert e.1 e.2) := by
+  have owner : ownerIn m e.1 = none := by simp [ownerIn, absent]
+  refine ⟨?_, fun k v at_ => ?_⟩
+  · have entered := keyed.1.enter e.1 e.2
+    rw [owner] at entered
+    rw [named]; exact entered
+  · rw [Std.ExtTreeMap.getElem?_insert] at at_
+    split at at_
+    · rename_i same; cases at_; rw [named]; exact Std.LawfulEqCmp.compare_eq_iff_eq.mp same
+    · exact keyed.2 k v at_
+
+/-- The item index with the item keys, as `OwnersKeyed`. -/
+def ItemsKeyed {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] (named : OpenItem → Option κ) (index : ItemIndex κ)
+    (m : OpenItems) : Prop := ItemsIndexedBy index m named ∧ KeyedBy m
+
+theorem ItemsKeyed.leave {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {named : OpenItem → Option κ}
+    {index : ItemIndex κ} {m : OpenItems} (keyed : ItemsKeyed named index m) (e : ItemKey × OpenItem)
+    (found : m[e.1]? = some e.2) : ItemsKeyed named (itemsDrop index e.2.id (named e.2)) (m.erase e.1) := by
+  have key : e.2.id = e.1 := keyed.2 _ _ found
+  refine ⟨?_, fun k v at_ => ?_⟩
+  · rw [key]
+    exact keyed.1.erase e.1 fun k' at_ => by simpa [namedIn, found] using at_
+  · rw [Std.ExtTreeMap.getElem?_erase] at at_
+    split at at_
+    · cases at_
+    · exact keyed.2 k v at_
+
+theorem ItemsKeyed.enter {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] {named : OpenItem → Option κ}
+    {index : ItemIndex κ} {m : OpenItems} (keyed : ItemsKeyed named index m) (e : ItemKey × OpenItem)
+    (absent : m[e.1]? = none) (key : e.2.id = e.1) : ItemsKeyed named (itemsPut index e.2.id (named e.2)) (m.insert e.1 e.2) := by
+  have none_ : namedIn m named e.2.id = none := by simp [namedIn, key, absent]
+  refine ⟨?_, fun k v at_ => ?_⟩
+  · have entered := keyed.1.put e.2
+    rw [none_, key] at entered
+    rw [key]; exact entered
+  · rw [Std.ExtTreeMap.getElem?_insert] at at_
+    split at at_
+    · rename_i same; cases at_; rw [key]; exact Std.LawfulEqCmp.compare_eq_iff_eq.mp same
+    · exact keyed.2 k v at_
+
+/-- **The renaming keeps the owner index** wherever the touched keys cover the state and every scope occurrence sits
+under its own key. -/
+theorem renameState_owners (covers : RenameCovers r p c s) (keyed : ScopesKeyed s.scopeMap)
+    (indexed : OwnersIndexedBy s.owners s.scopeMap) :
+    OwnersIndexedBy (renameState r p c s).owners (renameState r p c s).scopeMap := by
+  cases bulk : bulkRename s
+  case true =>
+    obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
+    rw [made]
+    exact ownersOf_indexed renamed.scopeMap
+  obtain ⟨-, -, -, ⟨index, -⟩⟩ := renameState_indexes r p c bulk
+  obtain ⟨scopes, -⟩ := covers.moved
+  obtain ⟨scopeMap, -⟩ := renameState_maps r p c s
+  have moved := scopes.indexed OwnersKeyed (fun i e => ownersDrop i e.2.id e.2.occurrence)
+    (fun i e => ownersPut i e.2.id e.2.occurrence) (fun e => e.2.id = e.1) (fun _ _ e keyed found => keyed.leave e found)
+    (fun _ _ e keyed absent named => keyed.enter e absent named) (fun _ _ _ => rfl) ⟨indexed, keyed⟩
+  rw [scopes.moveFound_eq rfl] at moved
+  simp only [List.foldl_map] at moved
+  rw [index, scopeMap, TouchedFound.renameFound_eq, TouchedFound.countedEntries_eq, TouchedFound.countedEntries_eq]
+  simp only [List.foldl_map]
+  exact moved.1
+
+/-- **The renaming keeps an item index** (`attached`, `elements`) wherever the touched keys cover the state and every
+item sits under its own key. -/
+theorem renameState_items {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] (named : OpenItem → Option κ)
+    (covers : RenameCovers r p c s) (keyed : KeyedBy s.openItems) {index : ItemIndex κ}
+    (indexed : ItemsIndexedBy index s.openItems named) :
+    ItemsIndexedBy (((touchedFoundOf s).renameFound r p c).countedEntries.items.foldl (fun index item => itemsPut index item.id (named item))
+      ((touchedFoundOf s).countedEntries.items.foldl (fun index item => itemsDrop index item.id (named item)) index))
+      (renameState r p c s).openItems named := by
+  obtain ⟨-, -, items, -⟩ := covers.moved
+  obtain ⟨-, -, openItems, -⟩ := renameState_maps r p c s
+  have moved := items.indexed (ItemsKeyed named) (fun i e => itemsDrop i e.2.id (named e.2))
+    (fun i e => itemsPut i e.2.id (named e.2)) (fun e => e.2.id = e.1) (fun _ _ e keyed found => keyed.leave e found)
+    (fun _ _ e keyed absent key => keyed.enter e absent key) (fun _ _ _ => rfl) ⟨indexed, keyed⟩
+  rw [items.moveFound_eq rfl] at moved
+  simp only [List.foldl_map] at moved
+  rw [openItems, TouchedFound.renameFound_eq, TouchedFound.countedEntries_eq, TouchedFound.countedEntries_eq]
+  simp only [List.foldl_map]
+  exact moved.1
+
+theorem renameState_attached (covers : RenameCovers r p c s) (keyed : KeyedBy s.openItems) (indexed : AttachedIndexed s) :
+    AttachedIndexed (renameState r p c s) := by
+  cases bulk : bulkRename s
+  case true =>
+    obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
+    rw [made]
+    exact itemsOf_indexed _ renamed.openItems
+  obtain ⟨-, -, -, ⟨-, index, -⟩⟩ := renameState_indexes r p c bulk
+  show ItemsIndexedBy (renameState r p c s).attached _ _
+  rw [index]
+  exact renameState_items _ covers keyed indexed
+
+theorem renameState_elements (covers : RenameCovers r p c s) (keyed : KeyedBy s.openItems) (indexed : ElementsIndexed s) :
+    ElementsIndexed (renameState r p c s) := by
+  cases bulk : bulkRename s
+  case true =>
+    obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
+    rw [made]
+    exact itemsOf_indexed _ renamed.openItems
+  obtain ⟨-, -, -, ⟨-, -, index, -⟩⟩ := renameState_indexes r p c bulk
+  show ItemsIndexedBy (renameState r p c s).elements _ _
+  rw [index]
+  exact renameState_items _ covers keyed indexed
+
+/-! ## The idle reports -/
+
+theorem mem_insertFold {f : ScopeOccurrenceId → ScopeOccurrenceId} {x : ScopeOccurrenceId} :
+    ∀ (l : List ScopeOccurrenceId) (set : TreeMap ScopeOccurrenceId Unit compare),
+      x ∈ set ∨ (∃ a ∈ l, f a = x) → x ∈ l.foldl (fun kept scope => kept.insert (f scope) ()) set
+  | [], _, held => by
+    rcases held with held | ⟨_, inside, _⟩
+    · exact held
+    · cases inside
+  | a :: rest, set, held => by
+    simp only [List.foldl_cons]
+    refine mem_insertFold rest _ ?_
+    rcases held with held | ⟨b, inside, named⟩
+    · exact .inl (Std.ExtTreeMap.mem_insert.mpr (.inr held))
+    · rcases List.mem_cons.mp inside with rfl | inside
+      · exact .inl (Std.ExtTreeMap.mem_insert.mpr (.inl (by rw [named]; exact Std.ReflCmp.compare_self)))
+      · exact .inr ⟨b, inside, named⟩
+
+theorem mem_eraseFold {x : ScopeOccurrenceId} : ∀ (l : List ScopeOccurrenceId) (set : TreeMap ScopeOccurrenceId Unit compare),
+    x ∈ set → x ∉ l → x ∈ l.foldl (fun kept scope => kept.erase scope) set
+  | [], _, held, _ => held
+  | a :: rest, set, held, out => by
+    simp only [List.foldl_cons]
+    refine mem_eraseFold rest _ (Std.ExtTreeMap.mem_erase.mpr ⟨fun same => out ?_, held⟩)
+      fun inside => out (List.mem_cons_of_mem _ inside)
+    rw [← Std.LawfulEqCmp.compare_eq_iff_eq.mp same]; exact List.mem_cons_self
+
+/-- **The renamed seed set holds each scope occurrence the seed set held, renamed**, given that the renaming fixes it
+unless it is listed (`State.renameIdled`). -/
+theorem mem_renameIdled {scopes : List ScopeOccurrenceId} {idled : IdleReports} {y : ScopeOccurrenceId}
+    (held : y ∈ idled.getD (.ofRoot .seed) ∅) (moves : y ∈ scopes ∨ renameScope r y = y) :
+    renameScope r y ∈ (renameIdled r scopes idled).getD (.ofRoot .seed) ∅ := by
+  rw [renameIdled_eq]
+  rw [Std.ExtTreeMap.getD_eq_getD_getElem?] at held
+  cases at_ : idled[UnitKey.ofRoot .seed]? with
+  | none => rw [at_] at held; simp at held
+  | some seeded =>
+    rw [at_] at held
+    simp only [Option.getD_some] at held
+    simp only [Std.ExtTreeMap.getD_insert_self]
+    rcases moves with inside | fixed
+    · exact mem_insertFold _ _ (.inr ⟨y, List.mem_filter.mpr ⟨inside, Std.ExtTreeMap.contains_iff_mem.mpr held⟩, rfl⟩)
+    · rw [fixed]
+      by_cases there : y ∈ scopes.filter seeded.contains
+      · exact mem_insertFold _ _ (.inr ⟨y, there, fixed⟩)
+      · exact mem_insertFold _ _ (.inl (mem_eraseFold _ _ held there))
+
+/-- **The renaming counts each scope occurrence busy at least as often, renamed, as the state did**: every family's
+busy entry moves with its entry, given no queued token and parents that rename with their children. -/
+theorem renameState_busy_le (covers : RenameCovers r p c s) (tokens : allQueuedTokens s = [])
+    (parents : ∀ (k : ScopeOccurrenceId) (v : ScopeOccurrence), s.scopeMap[k]? = some v → (renameScope r v.id).parent? = v.id.parent?.map (renameScope r))
+    (y : ScopeOccurrenceId) : s.busyScopes.count y ≤ (renameState r p c s).busyScopes.count (renameScope r y) := by
+  obtain ⟨scopes, occurrences, items, ⟨parked, held⟩⟩ := covers.moved
+  obtain ⟨scopeMap, occurrenceMap, openItems, ⟨parkedMap, heldMap, batch, queued⟩⟩ := renameState_maps r p c s
+  have renamedTokens : allQueuedTokens (renameState r p c s) = allQueuedTokens s := by
+    unfold allQueuedTokens; rw [batch, queued]
+  have it := count_moveAll_le items.apart (fun e => OpenItem.busy e.2) (fun e => OpenItem.busy e.2) (renameScope r)
+    (fun e _ => renameOpenItem_busy r e.2) y
+  have oc := count_moveAll_le occurrences.apart (fun e => Occurrence.busy e.2) (fun e => Occurrence.busy e.2)
+    (renameScope r) (fun e _ => renameOccurrence_busy r p c e.2) y
+  have sc := count_moveAll_le scopes.apart (fun e => e.2.parent.toList) (fun e => e.2.parent.toList) (renameScope r)
+    (fun e found => by simp only [ScopeOccurrence.parent, renameScopeOccurrence_id, parents e.1 e.2 found, Option.toList_map]) y
+  have pa := count_moveAll_le parked.apart (fun e => [e.1.scope]) (fun e => [e.1.scope]) (renameScope r)
+    (fun e _ => by simp only [renameId_scope, List.map_cons, List.map_nil]) y
+  have he := count_moveAll_le held.apart (fun e => [e.2]) (fun e => [e.2]) (renameScope r) (fun _ _ => rfl) y
+  rw [busyScopes_count, busyScopes_count, renamedTokens, tokens]
+  simp only [keptAlive_eq, scopeList_eq, occurrenceList_eq, values, itemList_toList, parkedList, heldList_toList, scopeMap,
+    occurrenceMap, openItems, parkedMap, heldMap, filterMap_eq_flatMap, List.flatMap_map, List.map_map, List.count_append,
+    List.map_nil, List.count_nil, Function.comp_def] at it oc sc pa he ⊢
+  simp only [List.map_eq_flatMap] at pa he ⊢
+  -- the parked move as `renameState_maps` states it, which `simp` leaves eta-expanded in the goal alone
+  have pa' : ((s.slots.parkedMap.toList).flatMap fun e => [e.1.scope]).count y ≤
+      (((moveAll (fun k f => (renameId r k, f)) s.slots.parkedMap).toList).flatMap fun e => [e.1.scope]).count
+        (renameScope r y) := pa
+  omega
+
+/-- **The renaming keeps every idle scope occurrence reported** wherever the touched keys cover the state, it reports
+its idle ones under the seed unit alone, no token is queued, and parents and the root rename with the keys. -/
+theorem renameState_tracked (covers : RenameCovers r p c s) (keyed : ScopesKeyed s.scopeMap) (counted : BusyCounted s)
+    (seeded : ∀ unit y, y ∈ s.idled.getD unit ∅ → unit = .ofRoot .seed) (tokens : allQueuedTokens s = [])
+    (parents : ∀ (k : ScopeOccurrenceId) (v : ScopeOccurrence), s.scopeMap[k]? = some v → (renameScope r v.id).parent? = v.id.parent?.map (renameScope r))
+    (root : renameScope r State.root = State.root) (tracked : IdleTracked s) : IdleTracked (renameState r p c s) := by
+  cases bulk : bulkRename s
+  case true =>
+    obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
+    rw [made]
+    intro entry member notRoot idle
+    refine ⟨.ofRoot .seed, mem_idleReport.mpr (.inr ⟨rfl, List.mem_filter.mpr ⟨List.mem_map_of_mem member, ?_⟩, notRoot⟩)⟩
+    simpa [State.idle] using idle
+  obtain ⟨-, -, -, ⟨-, -, -, idled⟩⟩ := renameState_indexes r p c bulk
+  have busy := renameState_busy covers counted
+  obtain ⟨scopes, -⟩ := covers.moved
+  obtain ⟨scopeMap, -⟩ := renameState_maps r p c s
+  intro entry member notRoot idle
+  obtain ⟨k', at_⟩ := mem_scopeList.mp member
+  rw [scopeMap, moveAll_getElem? scopes.apart] at at_
+  obtain ⟨⟨k, v⟩, found, moved⟩ := at_
+  obtain ⟨-, rfl⟩ := Prod.mk.inj moved
+  have vid : v.id = k := keyed k v found
+  have zero : ((renameState r p c s).busyScopes).count (renameScope r v.id) = 0 := by
+    rw [← busy, ← renameScopeOccurrence_id]
+    simpa [State.idle] using idle
+  have le := renameState_busy_le covers tokens parents v.id
+  have sIdle : s.idle v.id = true := by
+    simp only [State.idle, beq_iff_eq]; rw [counted v.id]; omega
+  have vNotRoot : v.id ≠ State.root := fun h => notRoot (by rw [renameScopeOccurrence_id, h, root])
+  obtain ⟨unit, reported⟩ := tracked v (mem_scopeList.mpr ⟨k, found⟩) vNotRoot sIdle
+  obtain rfl := seeded unit v.id reported
+  rw [idled, renameScopeOccurrence_id]
+  refine ⟨.ofRoot .seed, mem_renameIdled reported ?_⟩
+  obtain ⟨⟨T, on, fixes⟩, -⟩ := scopes
+  by_cases t : T k
+  · left
+    rw [TouchedFound.countedEntries_eq, List.map_map]
+    exact List.mem_map.mpr ⟨(k, v), (on.mem (k, v)).mpr ⟨t, found⟩, rfl⟩
+  · right
+    have same := congrArg Prod.fst (fixes k v found t)
+    simp only [renameScopeOccurrence_id] at same
+    rw [same, vid]
+
+end Kernel.Laws.State
 
 namespace Kernel.Laws.Step
 
@@ -48,7 +379,7 @@ section Keys
 variable {start : State} {log : RunLog} {s t : State}
 
 /-- A process instance reading of the settled state, renamed, is one of the committed state. -/
-theorem compact_instanceIn (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s)
+theorem compact_instanceIn (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
     (issued : IssuedBelow s) (rooted : Rooted s) (distinct : (scopeIds s).Nodup) {x : ScopeOccurrenceId} {name : InstanceName} {chain : List ScopeOccurrence} (reading : InstanceIn s x name chain) :
     InstanceIn t (renameScope (commitRenaming schedule start log s) x) (name.rename (commitRenaming schedule start log s))
       (chain.map (renamedScope (commitRenaming schedule start log s))) := by
@@ -74,7 +405,7 @@ theorem compact_instanceIn (ran : compact schedule start log s = .ok t) (counted
 
 /-- **A standing scope occurrence keeps its process instance across the commit, resolved** (KD5). `u` is any well-formed
 state with the settled state's scope occurrences and instance, through which `Laws.State.instanceIn_exists` reads it. -/
-theorem compact_instanceOf {program : Program} {u : State} (ran : compact schedule start log s = .ok t)
+theorem compact_instanceOf {program : Program} {u : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : CountersFrom start s) (formed : WellFormed program u) (scopeMap : s.scopeMap = u.scopeMap)
     (named : s.instanceId = u.instanceId) (issued : IssuedBelow s) (rooted : Rooted s) (distinct : (scopeIds s).Nodup)
     {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) :
@@ -100,7 +431,7 @@ theorem compact_instanceOf {program : Program} {u : State} (ran : compact schedu
     renamedNodup
 
 /-- An occurrence keeps its public key across the commit. -/
-theorem compact_key {program : Program} {u : State} (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s)
+theorem compact_key {program : Program} {u : State} (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
     (formed : WellFormed program u) (scopeMap : s.scopeMap = u.scopeMap) (named : s.instanceId = u.instanceId)
     (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s) (distinct : (scopeIds s).Nodup)
     {occurrence : Occurrence} (member : occurrence ∈ t.occurrences) :
@@ -126,18 +457,17 @@ theorem ordered_counts_live {log : RunLog} {state : State} {count : ActivationCo
     (live : instanceLive state count.processInstance = true) : count ∈ (ordered log state).counts :=
   mem_counts.mpr (by show (pruneLeft state)[_]? = _; rw [pruneLeft_live live]; exact mem_counts.mp member)
 
-/-- A commit keeps the called-instance index counted: an empty closure's state as it is, a renamed one recounted. -/
-theorem compact_called {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
-    (indexed : CalledIndexed s) : CalledIndexed t := by
+/-- A commit keeps the called-instance index counted: an empty closure's state as it is, a renamed one shifted at the
+entries the closure touched, or recounted (`Laws.State.renameState_called`). -/
+theorem compact_called {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (covers : CommitCovers schedule start log s) (indexed : CalledIndexed s) : CalledIndexed t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact indexed
   have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
     (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
-  obtain ⟨renamed, recounted⟩ := renameState_recounted (commitRenaming schedule start log s)
-    (commitPositioning schedule start log s) (commitRekey schedule start log s) s
-  rw [same, recounted]
-  exact (CalledIndexed.recount renamed).frame rfl rfl
+  rw [same]
+  exact (renameState_called covers indexed).frame rfl rfl
 
 /-- A standing scope occurrence's process instance is live (`Step.instanceLive`): the process instance, or the one its
 instance root calls, so the commit keeps the counters it activates under (DC24). -/
@@ -304,7 +634,7 @@ theorem renameKey_onto_committed {u : State} (keyed : ActivationsKeyed u) (table
 /-- **A counted key stays counted, renamed, across the commit** where its process instance stays live (K12g): a
 committed activation under the raised counter, whose name is resolved (`ActivationsKeyed.resolved`), a pending one
 under the slot's last ordinal and its name resolved (`advance_activation`). -/
-theorem compact_counted (ran : compact schedule start log s = .ok t) (keyed : ActivationsKeyed s)
+theorem compact_counted (ran : compactSpec schedule start log s = .ok t) (keyed : ActivationsKeyed s)
     (slots : ∀ (issue : Issue) (slot : ActivationSlot), s.issued[issue]? = some (.activation slot) →
       NameTabled s slot.processInstance) {k : OccurrenceKey}
     (live : instanceLive t (renameKey (commitRenaming schedule start log s) k).processInstanceId = true)
@@ -358,7 +688,7 @@ theorem compact_counted (ran : compact schedule start log s = .ok t) (keyed : Ac
 /-! ## The clauses over occurrence keys -/
 
 /-- **`Distinct.keys` across the commit.** -/
-theorem compact_keysDistinct {program : Program} {u : State} (ran : compact schedule start log s = .ok t)
+theorem compact_keysDistinct {program : Program} {u : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : CountersFrom start s) (formed : WellFormed program u) (scopeMap : s.scopeMap = u.scopeMap)
     (named : s.instanceId = u.instanceId) (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
     (distinct : Distinct s) (keyed : ActivationsKeyed s) (occurrences : OccurrencesCounted s) :
@@ -382,50 +712,25 @@ theorem compact_keysDistinct {program : Program} {u : State} (ran : compact sche
   rw [nodup_map_eq distinct.keys oxIn oyIn kept]
 
 /-- **`OccurrencesCounted` across the commit** (`occurrencesCounted`). -/
-theorem compact_occurrencesCounted {program : Program} {u : State} (ran : compact schedule start log s = .ok t)
+theorem compact_occurrencesCounted {program : Program} {u : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : CountersFrom start s) (formed : WellFormed program u) (scopeMap : s.scopeMap = u.scopeMap)
     (named : s.instanceId = u.instanceId) (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
     (distinct : (scopeIds s).Nodup) (keyed : ActivationsKeyed s) (occurrences : OccurrencesCounted s)
-    (called : CalledIndexed s) : OccurrencesCounted t := by
+    (covers : CommitCovers schedule start log s) (called : CalledIndexed s) : OccurrencesCounted t := by
   intro occurrence member
   obtain ⟨old, inside, same, -⟩ := compact_key ran counted formed scopeMap named issued owned rooted distinct member
   rw [same]
   exact compact_counted ran keyed issued.slots
-    (by rw [← same]; exact instanceLive_instanceOf (compact_called ran called) occurrence.scope)
+    (by rw [← same]; exact instanceLive_instanceOf (compact_called ran covers called) occurrence.scope)
     (occurrences old inside)
 
 /-- **`ReservationsUnstarted` across the commit** (`reservations`). -/
-theorem compact_reservations (ran : compact schedule start log s = .ok t) (none : starts s = []) :
+theorem compact_reservations (ran : compactSpec schedule start log s = .ok t) (none : starts s = []) :
     ReservationsUnstarted t := by
   intro occurrence member unbegun fact started
   have recorded : fact.occurrence ∈ (starts s).map (·.occurrence) := by
     rw [← compact_starts ran]; exact List.mem_map_of_mem (f := StartedFact.occurrence) started
   rw [none] at recorded; cases recorded
-
-/-- The commit's renaming moves no parked arrival but a touched one (`State.touchedArrivals`): a committed
-key's scope occurrence is committed throughout, so the renaming keeps it (`renameScope_committed`), and a fresh key is
-touched, its issue tabled under its own scope occurrence and element (`OrdinalIssued`, `mem_touchedArrivals`). -/
-theorem parked_kept (settled : SlotsSettled s) (o : OccurrenceId) (f : FlowId) (found : s.slots.parkedMap[o]? = some f)
-    (untouched : o ∉ touchedArrivals s.slots.parkedMap s.issued) : renameId (commitRenaming schedule start log s) o = o := by
-  obtain ⟨⟨H, history, held⟩, owner, -, tabled⟩ := (settled.parked { occurrence := o, flow := f } (mem_parkedList.mpr found)).1
-  cases ho : o.ordinal with
-  | committed n =>
-    have scope := (renameScope_committed (schedule := schedule) (start := start) (log := log) history held (owner n ho)).1
-    rw [renameId_eq]
-    obtain ⟨sc, el, ord⟩ := o
-    simp only at ho scope ⊢
-    rw [scope, ho, commitRenaming_committed]
-  | fresh unit index => exact absurd (mem_touchedArrivals found ho (tabled unit index ho)) untouched
-
-/-- The commit's renaming keeps the parked arrivals' keys apart: each was issued, and its scope occurrence stands
-(`Owned.parkedScopes`), so `renameId_apart` applies. -/
-theorem parked_apart (counted : CountersFrom start s) (owned : Owned s) (rooted : Rooted s) (settled : SlotsSettled s)
-    (a b : OccurrenceId) (fa fb : FlowId) (af : s.slots.parkedMap[a]? = some fa) (bf : s.slots.parkedMap[b]? = some fb)
-    (same : renameId (commitRenaming schedule start log s) a = renameId (commitRenaming schedule start log s) b) : a = b := by
-  obtain ⟨⟨H, history, held⟩, ai⟩ := (settled.parked { occurrence := a, flow := fa } (mem_parkedList.mpr af)).1
-  obtain ⟨-, bi⟩ := (settled.parked { occurrence := b, flow := fb } (mem_parkedList.mpr bf)).1
-  exact renameId_apart history counted (rooted_parents rooted) held ai bi
-    (owned.parkedScopes { occurrence := b, flow := fb } (mem_parkedList.mpr bf)) same
 
 end Keys
 
@@ -451,34 +756,32 @@ theorem ordered_counted {log : RunLog} {state : State} (counted : OccurrencesCou
     exact ⟨count, ordered_counts_live held (instanceLive_of_instanceOf indexed occurrence.scope rest.1), rest⟩
   | fresh unit index => simp only [Counted, key, activation] at held ⊢; exact held
 
-/-- A commit keeps the index counted: an empty closure's state as it is, a renamed one recounted. -/
-theorem compact_busy {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
-    (counted : BusyCounted s) : BusyCounted t := by
+/-- A commit keeps the index counted: an empty closure's state as it is, a renamed one shifted at the entries the
+closure touched, or recounted (`Laws.State.renameState_busy`). -/
+theorem compact_busy {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (covers : CommitCovers schedule start log s) (counted : BusyCounted s) : BusyCounted t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact counted
   have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
     (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
-  obtain ⟨renamed, recounted⟩ := renameState_recounted (commitRenaming schedule start log s)
-    (commitPositioning schedule start log s) (commitRekey schedule start log s) s
-  rw [same, recounted]
-  exact (BusyCounted.recount renamed).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)
+  rw [same]
+  exact (renameState_busy covers counted).frame rfl (busyScopes_congr rfl rfl rfl rfl rfl)
 
-/-- A commit keeps the reach index counted: an empty closure's state as it is, a renamed one recounted. -/
-theorem compact_reachCounted {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
-    (counted : ReachCounted s) : ReachCounted t := by
+/-- A commit keeps the reach index counted: an empty closure's state as it is, a renamed one shifted or recounted
+(`Laws.State.renameState_reach`). -/
+theorem compact_reachCounted {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (covers : CommitCovers schedule start log s) (counted : ReachCounted s) : ReachCounted t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact counted
   have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
     (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
-  obtain ⟨renamed, recounted⟩ := renameState_recounted (commitRenaming schedule start log s)
-    (commitPositioning schedule start log s) (commitRekey schedule start log s) s
-  rw [same, recounted]
-  exact (ReachCounted.recount renamed).kept rfl rfl rfl rfl rfl rfl
+  rw [same]
+  exact (renameState_reach covers counted).kept rfl rfl rfl rfl rfl rfl
 
 /-- Compaction moves no token and leaves the token index alone. -/
-theorem compact_tokensIn {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_tokensIn {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (indexed : TokensIndexed s) : TokensIndexed t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact indexed
@@ -487,36 +790,40 @@ theorem compact_tokensIn {start : State} {log : RunLog} {s t : State} (ran : com
   rw [frame, renameState_eq]
   exact indexed
 
-/-- A commit keeps the owner index coherent: an empty closure's state as it is, a renamed one with the index rebuilt. -/
-theorem compact_owners {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
-    (indexed : OwnersIndexed s) : OwnersIndexed t := by
+/-- A commit keeps the owner index coherent: an empty closure's state as it is, a renamed one with the index moved at
+the entries the closure touched, or rebuilt (`Laws.State.renameState_owners`). -/
+theorem compact_owners {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (covers : CommitCovers schedule start log s) (keyed : ScopesKeyed s.scopeMap) (indexed : OwnersIndexed s) :
+    OwnersIndexed t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact indexed
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
   rw [frame]
-  exact renameState_owners _ _ _ s
+  exact renameState_owners covers keyed indexed
 
 /-- A commit keeps the attachment index coherent: an empty closure's state as it is, a renamed one with the index
-rebuilt. -/
-theorem compact_attached {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
-    (indexed : AttachedIndexed s) : AttachedIndexed t := by
+moved at the entries the closure touched, or rebuilt (`Laws.State.renameState_attached`). -/
+theorem compact_attached {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (covers : CommitCovers schedule start log s) (keyed : KeyedBy s.openItems) (indexed : AttachedIndexed s) :
+    AttachedIndexed t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact indexed
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
   rw [frame]
-  exact renameState_attached _ _ _ s
+  exact renameState_attached covers keyed indexed
 
 /-- A commit keeps the element index coherent, as it keeps the attachment index (`compact_attached`). -/
-theorem compact_elements {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
-    (indexed : ElementsIndexed s) : ElementsIndexed t := by
+theorem compact_elements {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (covers : CommitCovers schedule start log s) (keyed : KeyedBy s.openItems) (indexed : ElementsIndexed s) :
+    ElementsIndexed t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact indexed
   have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
   unfold compacted
   rw [frame]
-  exact renameState_elements _ _ _ s
+  exact renameState_elements covers keyed indexed
 
 /-- **`WellFormed` across the commit** (`Phases.runOrder`'s compaction, DC12): a settled closure's state, ordered and
 compacted onto the counters of the state the closure started from, is well-formed when the settled state is, its
@@ -527,10 +834,11 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     (formed : WellFormed program state) (counted : CountersFrom start state)
     (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
     (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
-    (ran : compact schedule start log (ordered log state) = .ok t) : WellFormed program t := by
+    (ran : compactSpec schedule start log (ordered log state) = .ok t) : WellFormed program t := by
   have none : starts (ordered log state) = [] := by simp [starts]
   have once : StartedOnce (ordered log state) := by simp [StartedOnce, none]
   have facts := ordered_facts log formed counted batches
+  have covers : CommitCovers schedule start log (ordered log state) := ordered_covers formed counted batches
   have counted := facts.counted
   have issued := facts.issued
   have owned := facts.owned
@@ -555,16 +863,20 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
       (by rw [quietBefore.1]; exact .of_sublist (List.nil_sublist _))
       (by rw [quietBefore.2]; exact .of_sublist (List.nil_sublist _))
   have settled : SlotsSettled (ordered log state) :=
-    formed.settled.transport ⟨fun _ member => member, fun _ member => member, fun _ member => member, id⟩ issuedGrows grows (fun _ member _ => .inl member)
+    formed.settled.transport ⟨fun _ member => member, fun _ member => member, fun _ member => member, id, fun _ _ found => found⟩
+      issuedGrows grows (fun _ member _ => .inl member)
       (fun _ queued => absurd queued (quiet_queued quietBefore)) noSignal (fun _ member => .inl member)
   have typed : Typed program (ordered log state) :=
     formed.typed.shrink (fun _ member => member) (fun _ member _ => member) noSignal
   have parents := rooted_parents rooted
   have historic := historic_of issued rooted
+  have issuedAfter := compacts_issued ran counted issued
+    (fun item member => let ⟨occurrence, present, same, _⟩ := owned.itemOccurrences item member; ⟨occurrence, present, same⟩)
+    parents
+  have ownedAfter := compact_owned ran (occurrences_apart counted issued owned rooted keys distinct.occurrencesKeyed) owned quiet.2
+  have settledAfter := compact_slotsSettled ran counted issued owned rooted keys quiet settled
   exact {
-    issued := compacts_issued ran counted issued
-      (fun item member => let ⟨occurrence, present, same, _⟩ := owned.itemOccurrences item member; ⟨occurrence, present, same⟩)
-      parents
+    issued := issuedAfter
     distinct := ⟨compact_occurrencesKeyed ran distinct.occurrencesKeyed,
       compact_keyed ran distinct.items, compact_scopesKeyed ran distinct.scopesKeyed,
       compact_keysDistinct ran counted formed rfl rfl issued owned rooted distinct (ordered_activations formed.activations)
@@ -572,7 +884,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     startedOnce := compact_startedOnce ran once
     activations := compact_activations ran (ordered_activations formed.activations) issued
     reservations := compact_reservations ran none
-    owned := compact_owned ran (occurrences_apart counted issued owned rooted keys distinct.occurrencesKeyed) owned quiet.2
+    owned := ownedAfter
     rooted := compact_rooted ran issued rooted
     failure := compact_failure ran formed.failure
     queue := quiet_queueSound quiet.1
@@ -580,10 +892,10 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     occurrencesCounted := compact_occurrencesCounted ran counted formed rfl rfl issued owned rooted distinct.scopes
       (ordered_activations formed.activations)
       (fun occurrence member => by rw [keyed]; exact ordered_counted formed.occurrencesCounted formed.called occurrence member)
-      formed.called
+      covers formed.called
     ownedBelow := compact_ownedBelow ran counted issued owned rooted keys formed.ownedBelow
     claimed := compact_claimed ran counted issued owned rooted keys quiet claimed
-    settled := compact_slotsSettled ran counted issued owned rooted keys quiet settled
+    settled := settledAfter
     attachedReserved := compact_attachedReserved ran counted issued owned rooted keys formed.attachedReserved
     typed := compact_typed ran counted issued owned rooted keys quiet.1 typed
     worked := compact_worked ran counted issued owned rooted keys formed.worked
@@ -592,19 +904,21 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     bodyRoles := compact_bodyRoles ran formed.bodyRoles
     itemRoles := compact_itemRoles' ran counted issued owned rooted keys formed.itemRoles
     issuer := compact_issuerFresh ran
-    busy := compact_busy ran (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
+    busy := compact_busy ran covers (unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl)
     tokensIn := compact_tokensIn ran fun _ _ => by simp
-    owners := compact_owners ran formed.owners
-    attached := compact_attached ran formed.attached
-    elements := compact_elements ran formed.elements
+    owners := compact_owners ran covers distinct.scopesKeyed formed.owners
+    attached := compact_attached ran covers distinct.items formed.attached
+    elements := compact_elements ran covers distinct.items formed.elements
     holders := compact_holders ran formed.holders
     resumes := compact_resumes ran formed.resumes
-    reach := compact_reachCounted ran (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl)
-    called := compact_called ran formed.called
+    reach := compact_reachCounted ran covers (unqueueAll_reach formed.reach rfl rfl rfl rfl rfl rfl)
+    called := compact_called ran covers formed.called
     triggers := compact_triggers ran formed.triggers
     parkedTargets := compact_parkedTargets ran formed.parkedTargets, parkedIndexed := compact_parkedIndexed ran formed.parkedIndexed (parked_kept settled)
       (parked_apart counted owned rooted settled)
-    rounds := compact_rounds ran (.empty rfl rfl) }
+    rounds := compact_rounds ran (.empty rfl rfl)
+    covered := compact_covered ran counted issued rooted (ordered_covered formed.issued formed.settled formed.covered quietBefore)
+      issuedAfter ownedAfter settledAfter quiet }
 
 /-- **`WellFormed` across `Step.orderJournal`**, in the form `Phases.runOrder` takes it. -/
 theorem orderJournal_wellFormed {program : Program} {start state : State} {log : RunLog} {after : State}
@@ -612,7 +926,7 @@ theorem orderJournal_wellFormed {program : Program} {start state : State} {log :
     (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
     (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) : WellFormed program after :=
-  compact_wellFormed formed counted batches keys (orderJournal_of made)
+  compact_wellFormed formed counted batches keys (orderJournal_spec formed counted batches made)
 
 /-- **A committed input's journal starts each occurrence key once**: it holds the closure's start facts in run order,
 which `StartedOnce` keeps distinct, while the counters of the instances the closure left no longer bound them (DC24). -/
@@ -620,7 +934,8 @@ theorem orderJournal_journalOnce {program : Program} {start state : State} {log 
     (formed : WellFormed program state) (counters : CountersFrom start state)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     ((after.journal.flatMap (·.started)).map (·.occurrence)).Nodup := by
-  rw [compact_journalStarts (orderJournal_of made)]
+  obtain ⟨_, ran, -, ⟨-, -, -, journal⟩⟩ := compact_frame_spec (orderJournal_compact made)
+  rw [journal, compact_journalStarts ran]
   have once := formed.startedOnce
   simp only [StartedOnce, starts, List.map_append] at once
   have base := (((byRun_perm log state.transitions).flatMap_right (·.started)).map (·.occurrence)).nodup_iff.mpr

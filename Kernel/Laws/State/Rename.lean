@@ -5,6 +5,7 @@ public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.ItemIndex
+public import Kernel.Laws.State.Touched
 import all Kernel.State.Rename
 
 /-! # Laws of the state: renaming at commit (DC12)
@@ -82,7 +83,7 @@ abbrev renamedScope (r : Issue → Issue) (scope : ScopeOccurrence) : ScopeOccur
 /-- The renamed scope map re-keys every record under its renamed key (`Keyed.refold`). -/
 theorem renameState_scopes (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     (renameState r p c s).scopeMap = Keyed.refold ScopeOccurrence.id (renamedScope r) s.scopeMap := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 /-- Every scope occurrence of the renamed state is one of `s`, renamed. -/
 theorem renameState_scope_of {r p : Issue → Issue} {c : Continuation → Continuation} {s : State} {entry : ScopeOccurrence}
@@ -124,7 +125,7 @@ abbrev renamedOccurrence (r p : Issue → Issue) (c : Continuation → Continuat
 /-- The renamed occurrence map re-keys every record under its renamed key (`Keyed.refold`). -/
 theorem renameState_occurrences (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     (renameState r p c s).occurrenceMap = Keyed.refold Occurrence.id (renamedOccurrence r p c) s.occurrenceMap := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 /-- Every occurrence of the renamed state is one of `s`, renamed. -/
 theorem renameState_occurrence_of {r p : Issue → Issue} {c : Continuation → Continuation} {s : State} {entry : Occurrence}
@@ -149,7 +150,7 @@ theorem renameState_occurrencesKeyed (r p : Issue → Issue) (c : Continuation �
 theorem renameState_variables (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     (renameState r p c s).variables =
       s.variables.foldl (fun renamed scope entries => renamed.insert (renameScope r scope) entries) ∅ := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 theorem insertAll_getElem? {β : Type} (f : ScopeOccurrenceId → ScopeOccurrenceId) {y : ScopeOccurrenceId} {v : β} :
     ∀ (entries : List (ScopeOccurrenceId × β)) (acc : TreeMap ScopeOccurrenceId β compare),
@@ -186,17 +187,17 @@ theorem renameState_openItems (r p : Issue → Issue) (c : Continuation → Cont
       let item := { item with id := renameItemKey r item.id, position := r item.position, scope := renameScope r item.scope
                               attachedTo := item.attachedTo.map (renameId r) }
       renamed.insert item.id item) ∅ := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 theorem renameState_slots (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : (renameState r p c s).slots =
     { renameSlots r s.slots with
       parkedIndex := if s.slots.parkedMap.isEmpty then s.slots.parkedIndex
         else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedArrivals s.slots.parkedMap s.issued) } := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 theorem renameState_journal (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     (renameState r p c s).journal = s.journal.map (renameTransition r) := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 @[simp] theorem renameTransition_ended (r : Issue → Issue) (transition : Transition) :
     (renameTransition r transition).ended = transition.ended.map fun (key, terminal) => (renameKey r key, terminal) := by
@@ -222,23 +223,23 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
     reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn
     idled := (renameState r p c s).idled } := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 @[simp] theorem renameState_scopeOrdinals (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     (renameState r p c s).scopeOrdinals = s.scopeOrdinals := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 @[simp] theorem renameState_occurrenceOrdinals (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     (renameState r p c s).occurrenceOrdinals = s.occurrenceOrdinals := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 @[simp] theorem renameState_itemOrdinals (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     (renameState r p c s).itemOrdinals = s.itemOrdinals := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 @[simp] theorem renameState_activations (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
     (renameState r p c s).activations = s.activations := by
-  unfold renameState; rfl
+  unfold renameState; split <;> rfl
 
 /-- The renaming keeps every field but the identities it renames. -/
 theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : renameState r p c s = { s with
@@ -250,39 +251,7 @@ theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continua
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
     reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn
     idled := (renameState r p c s).idled } := by
-  unfold renameState; rfl
-
-/-- The renaming recounts the busy index from the busy list of the state it renames into, and rebuilds the owner index
-from its scope occurrences and the attachment and element indexes from its open items. -/
-theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
-    ∃ renamed : State, renameState r p c s =
-      { renamed with busyCount := busyMark ∅ renamed.busyScopes, owners := ownersOf renamed.scopeMap
-                     attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
-                     reachIn := reachMark ∅ renamed.reachEntries
-                     calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
-                     idled := idleSeed (busyMark ∅ renamed.busyScopes) (renamed.scopes.map (·.id)) } := by
-  unfold renameState; exact ⟨_, rfl⟩
-
-/-- The renaming leaves the owner index indexing the renamed scope occurrences, whatever the state it renames. -/
-theorem renameState_owners (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
-    OwnersIndexedBy (renameState r p c s).owners (renameState r p c s).scopeMap := by
-  obtain ⟨renamed, made⟩ := renameState_recounted r p c s
-  rw [made]
-  exact ownersOf_indexed renamed.scopeMap
-
-/-- The renaming leaves the attachment index indexing the renamed open items, whatever the state it renames. -/
-theorem renameState_attached (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
-    ItemsIndexedBy (renameState r p c s).attached (renameState r p c s).openItems (·.attachedTo) := by
-  obtain ⟨renamed, made⟩ := renameState_recounted r p c s
-  rw [made]
-  exact itemsOf_indexed _ renamed.openItems
-
-/-- The renaming leaves the element index indexing the renamed open items, whatever the state it renames. -/
-theorem renameState_elements (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
-    ItemsIndexedBy (renameState r p c s).elements (renameState r p c s).openItems (·.byElement) := by
-  obtain ⟨renamed, made⟩ := renameState_recounted r p c s
-  rw [made]
-  exact itemsOf_indexed _ renamed.openItems
+  unfold renameState; split <;> rfl
 
 /-- **The rebuild restores the index**: a state's owner index rebuilt from its scope occurrences, as the host's decode
 rebuilds it (`restoreIndexes`), is the index the state held wherever that index indexed them. -/
@@ -317,9 +286,10 @@ variable {r : Issue → Issue} (same : ∀ issue, r issue = issue)
 include same
 
 /-- The renaming that fixes every issue fixes the slots but for the running-context and resume indexes, which it builds
-afresh from the runs (`holdersOf`, `resumesOf`). -/
+afresh from the runs (`holdersOf`, `resumesOf`), and the closure's Multi-Instance marks, which it empties. -/
 theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
     { slots with
+      touchedBodies := ∅
       compensation := { slots.compensation with holders := holdersOf slots.compensation.runMap
                                                 resumes := resumesOf slots.compensation.runMap
                                                 triggers := runTriggersOf slots.compensation.runMap } } := by
@@ -333,7 +303,7 @@ theorem renameSlots_id (slots : FeatureSlots) : renameSlots r slots =
     cases resume <;> simp [renameResume, renameScope_id same, renameId_id same]
   have iteration : renameIteration r = id := funext fun iteration => by
     cases iteration <;> simp [renameIteration, renameScope_id same]
-  cases slots with | mk parked parkedIndex parkedBy heldMap multiInstanceMap compensation instances =>
+  cases slots with | mk parked parkedIndex parkedBy heldMap multiInstanceMap touchedBodies compensation instances =>
   cases compensation with | mk retained runMap holders resumes triggers =>
   have mapId : ∀ m : TreeMap Nat Iteration compare, m.map (fun _ => (id : Iteration → Iteration)) = m :=
     fun _ => Std.ExtTreeMap.map_id
@@ -440,7 +410,8 @@ theorem renameSlots_eq (r : Issue → Issue) (slots : FeatureSlots) : renameSlot
           { record with pending := record.pending.map (renameCompensable r)
                         running := record.running.map fun (context, record) => (renameScope r context, renameCompensable r record)
                         leave := record.leave.map (renameId r), resume := record.resume.map (renameResume r) }) ∅) }
-      instances := slots.instances.map fun data => { data with root := renameScope r data.root } } := by
+      instances := slots.instances.map fun data => { data with root := renameScope r data.root }
+      touchedBodies := ∅ } := by
   unfold renameSlots; rfl
 
 /-- A parked arrival renamed by a commit. -/
@@ -698,5 +669,361 @@ theorem renameParkedIndex_covers {r : Issue → Issue} {m : ParkedMap} {index : 
 theorem suspended_renamed (r : Issue → Issue) (resume : Resume) :
     (renameResume r resume).suspended? = resume.suspended?.map fun waiting => { waiting with scope := renameScope r waiting.scope } := by
   cases resume <;> simp [renameResume, Resume.suspended?, renameId_eq]
+
+/-! ## The commit's renaming at its touched entries -/
+
+section Touched
+
+open Kernel.Laws.State.Keyed
+
+/-- Entries of the issue table with distinct keys map to distinct keys wherever the map reads the issue back. -/
+theorem issued_filterMap_nodup {α : Type} {issued : TreeMap Issue ClaimSlot compare} {f : Issue × ClaimSlot → Option α}
+    (reads : ∀ a b x, f a = some x → f b = some x → a.1 = b.1) : (issued.toList.filterMap f).Nodup := by
+  show List.Pairwise (· ≠ ·) _
+  refine List.Pairwise.filterMap _ (fun a a' apart x inA x' inA' same => apart ?_) Std.ExtTreeMap.distinct_keys_toList
+  subst same
+  exact Std.LawfulEqCmp.compare_eq_iff_eq.mpr (reads a a' x (Option.mem_def.mp inA) (Option.mem_def.mp inA'))
+
+theorem touchedScopes_nodup (issued : TreeMap Issue ClaimSlot compare) : (touchedScopes issued).Nodup := by
+  unfold touchedScopes
+  refine issued_filterMap_nodup fun a b x fa fb => ?_
+  obtain ⟨issue, slot⟩ := a
+  obtain ⟨issue', slot'⟩ := b
+  cases issue <;> cases slot <;> simp at fa
+  cases issue' <;> cases slot' <;> simp at fb
+  subst fa
+  have := congrArg (fun x : ScopeOccurrenceId => x.segments.head?.map (·.ordinal)) fb
+  simpa using this.symm
+
+theorem freshOccurrences_nodup (issued : TreeMap Issue ClaimSlot compare) : (freshOccurrences issued).Nodup := by
+  unfold freshOccurrences
+  refine issued_filterMap_nodup fun a b x fa fb => ?_
+  obtain ⟨issue, slot⟩ := a
+  obtain ⟨issue', slot'⟩ := b
+  cases issue <;> cases slot <;> simp at fa
+  cases issue' <;> cases slot' <;> simp at fb
+  subst fa
+  have := congrArg OccurrenceId.ordinal fb
+  simpa using this.symm
+
+theorem touchedItems_nodup (issued : TreeMap Issue ClaimSlot compare) : (touchedItems issued).Nodup := by
+  unfold touchedItems
+  show List.Pairwise (· ≠ ·) _
+  rw [List.pairwise_flatMap]
+  refine ⟨fun entry _ => ?_, ?_⟩
+  · obtain ⟨issue, slot⟩ := entry
+    cases issue <;> cases slot <;> simp
+  · refine Std.ExtTreeMap.distinct_keys_toList.imp fun {a b} apart => ?_
+    obtain ⟨issue, slot⟩ := a
+    obtain ⟨issue', slot'⟩ := b
+    intro key inA key' inB same
+    subst same
+    cases issue <;> cases slot <;> simp at inA
+    cases issue' <;> cases slot' <;> simp at inB
+    apply apart
+    apply Std.LawfulEqCmp.compare_eq_iff_eq.mpr
+    rcases inA with rfl | rfl <;> rcases inB with h | h <;> simp only [ItemKey.mk.injEq] at h <;> exact h.2.2
+
+/-- A fresh scope occurrence key, its issue tabled under its parent and element, is touched. -/
+theorem mem_touchedScopes {issued : TreeMap Issue ClaimSlot compare} {x : ScopeOccurrenceId} {segment : ScopeSegment}
+    {rest : List ScopeSegment} (hx : x.segments = segment :: rest) {unit : UnitKey} {index : Nat}
+    (fresh : segment.ordinal = .fresh unit index)
+    (tabled : issued[Issue.fresh unit index]? = some (.scope { parent := .ofSegments rest, element := segment.element })) :
+    x ∈ touchedScopes issued := by
+  unfold touchedScopes
+  refine List.mem_filterMap.mpr ⟨(_, _), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr tabled, ?_⟩
+  simp only [Option.some.injEq]
+  apply ScopeOccurrenceId.ext
+  rw [hx, ScopeOccurrenceId.child_segments, ScopeOccurrenceId.ofSegments_segments, ← fresh]
+
+/-- A fresh item key, its issue tabled under its occurrence, is touched. -/
+theorem mem_touchedItems {issued : TreeMap Issue ClaimSlot compare} {key : ItemKey} {unit : UnitKey} {index : Nat}
+    (fresh : key.ordinal = .fresh unit index) (tabled : issued[Issue.fresh unit index]? = some (.item key.occurrence)) :
+    key ∈ touchedItems issued := by
+  unfold touchedItems
+  refine List.mem_flatMap.mpr ⟨(_, _), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr tabled, ?_⟩
+  obtain ⟨occurrence, role, ordinal⟩ := key
+  simp only at fresh
+  subst fresh
+  cases role <;> simp
+
+theorem touchedArrivals_nodup (parked : ParkedMap) (issued : TreeMap Issue ClaimSlot compare) :
+    (touchedArrivals parked issued).Nodup := by
+  unfold touchedArrivals
+  split
+  · show List.Pairwise (· ≠ ·) _
+    refine List.Pairwise.filterMap _ (fun a a' apart x inA x' inA' same => apart ?_) Std.ExtTreeMap.distinct_keys_toList
+    subst same
+    apply Std.LawfulEqCmp.compare_eq_iff_eq.mpr
+    split at inA <;> split at inA' <;> simp_all
+  · exact freshOccurrences_nodup issued
+
+/-- A Multi-Instance record renamed whole, as `State.renameSlots` renames every record. -/
+abbrev renamedRecord (r : Issue → Issue) (record : MultiInstanceRecord) : MultiInstanceRecord :=
+  { record with scope := renameScope r record.scope, iterations := record.iterations.map fun _ => renameIteration r
+                active := record.active.foldl (fun renamed scope items => activeMerge renamed (renameScope r scope) items) ∅ }
+
+/-- The Multi-Instance bodies the commit may move, from the closure's marks and issues (`State.touchedBodiesOf`). -/
+abbrev bodyKeys (s : State) : List OccurrenceId :=
+  s.slots.touchedBodies.keys ++ (freshOccurrences s.issued).filter (!s.slots.touchedBodies.contains ·)
+
+/-- The commit's touched keys cover every family it moves (`State.renameTouched`): each family's move fixes every entry
+whose key does not move, the keys list every moving one, and the move keeps the entries' keys apart; the parked arrivals
+the commit finds are where it moves them; and every Multi-Instance record renamed at the standing scope occurrences that
+move is the record renamed whole. -/
+structure RenameCovers (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) : Prop where
+  scopes : TouchedCovers (fun _ v => ((renameScopeOccurrence r v).id, renameScopeOccurrence r v)) ScopeOccurrenceId.fresh
+    (touchedScopes s.issued) s.scopeMap
+  variables : TouchedCovers (fun k v => (renameScope r k, v)) ScopeOccurrenceId.fresh (touchedScopes s.issued) s.variables
+  occurrences : TouchedCovers (fun _ v => ((renameOccurrence r p c v).id, renameOccurrence r p c v))
+    (fun id => id.ordinal.isFresh) (freshOccurrences s.issued) s.occurrenceMap
+  items : TouchedCovers (fun _ v => ((renameOpenItem r v).id, renameOpenItem r v)) (fun key => key.ordinal.isFresh)
+    (touchedItems s.issued) s.openItems
+  parked : MovedAt (fun k f => (renameId r k, f)) (touchedFoundOf s).parked s.slots.parkedMap
+  held : TouchedCovers (fun k v => (renameId r k, renameScope r v)) (fun id => id.ordinal.isFresh) (freshOccurrences s.issued)
+    s.slots.heldMap
+  bodies : TouchedCovers (fun k v => (renameId r k, renamedRecord r v))
+    (fun body => body.ordinal.isFresh || s.slots.touchedBodies.contains body) (bodyKeys s) s.slots.multiInstanceMap
+  records : ∀ (k : OccurrenceId) v, s.slots.multiInstanceMap[k]? = some v →
+    renameRecordAt r (touchedScopes s.issued) v = renamedRecord r v
+
+/-- The entries the commit finds, moved: each family's by its move. -/
+theorem TouchedFound.renameFound_eq (r p : Issue → Issue) (c : Continuation → Continuation) (found : TouchedFound) :
+    found.renameFound r p c = { found with
+      scopes := found.scopes.map fun e => ((renameScopeOccurrence r e.2).id, renameScopeOccurrence r e.2)
+      occurrences := found.occurrences.map fun e => ((renameOccurrence r p c e.2).id, renameOccurrence r p c e.2)
+      items := found.items.map fun e => ((renameOpenItem r e.2).id, renameOpenItem r e.2)
+      parked := found.parked.map fun e => (renameId r e.1, e.2)
+      held := found.held.map fun e => (renameId r e.1, renameScope r e.2) } := by
+  unfold TouchedFound.renameFound; rfl
+
+theorem renameRecordAt_eq (r : Issue → Issue) (scopes : List ScopeOccurrenceId) (record : MultiInstanceRecord) :
+    renameRecordAt r scopes record =
+      { record with
+        scope := renameScope r record.scope
+        iterations := (touchedFound ScopeOccurrenceId.fresh scopes.length (fun _ => scopes) record.active).foldl
+          (fun iterations entry => entry.2.foldl (fun iterations item _ => iterations.modify item (renameIteration r))
+            iterations) record.iterations
+        active := (touchedFound ScopeOccurrenceId.fresh scopes.length (fun _ => scopes) record.active).foldl
+          (fun active entry => activeMerge active (renameScope r entry.1) entry.2)
+          ((touchedFound ScopeOccurrenceId.fresh scopes.length (fun _ => scopes) record.active).foldl
+            (fun active entry => active.erase entry.1) record.active) } := by
+  unfold renameRecordAt; rfl
+
+/-- The commit finds the parked arrivals under its touched arrivals, none while nothing is parked. -/
+theorem touchedFoundOf_parked (s : State) :
+    (touchedFoundOf s).parked = foundEntries (touchedFoundOf s).arrivals s.slots.parkedMap ∧
+      (touchedFoundOf s).arrivals = if s.slots.parkedMap.isEmpty then [] else touchedArrivals s.slots.parkedMap s.issued := by
+  unfold touchedFoundOf; exact ⟨rfl, rfl⟩
+
+theorem touchedFoundOf_scopes (s : State) : (touchedFoundOf s).scopes =
+    touchedFound ScopeOccurrenceId.fresh (issueCounts s.issued).scopes (fun _ => touchedScopes s.issued) s.scopeMap := by
+  unfold touchedFoundOf; rfl
+
+/-- An empty issue table touches no scope occurrence. -/
+theorem touchedScopes_empty {issued : TreeMap Issue ClaimSlot compare} (empty : issued.isEmpty = true) :
+    touchedScopes issued = [] := by
+  unfold touchedScopes
+  rw [Std.ExtTreeMap.isEmpty_iff.mp empty]; simp
+
+/-- Every touched scope occurrence key is fresh: its head is the claim's fresh issue. -/
+theorem fresh_of_mem_touchedScopes {issued : TreeMap Issue ClaimSlot compare} {x : ScopeOccurrenceId}
+    (member : x ∈ touchedScopes issued) : x.fresh = true := by
+  unfold touchedScopes at member
+  obtain ⟨⟨issue, slot⟩, -, named⟩ := List.mem_filterMap.mp member
+  cases issue with
+  | committed n => cases slot <;> simp at named
+  | fresh unit index =>
+    cases slot with
+    | scope slot =>
+      simp only [Option.some.injEq] at named
+      rw [← named, ← ScopeOccurrenceId.ofSegments_eta (slot.parent.child _ _), ScopeOccurrenceId.child_segments, fresh_cons]
+      exact isFresh_fresh unit index
+    | _ => simp at named
+
+/-- The entries found, as the indexes count them. -/
+theorem TouchedFound.countedEntries_eq (found : TouchedFound) : found.countedEntries =
+    { scopes := found.scopes.map (·.2), occurrences := found.occurrences.map (·.2), items := found.items.map (·.2)
+      parked := found.parked.map fun e => { occurrence := e.1, flow := e.2 }
+      held := found.held.map fun e => { occurrence := e.1, scope := e.2 } } := by
+  unfold TouchedFound.countedEntries; rfl
+
+theorem TouchedEntries.touchedBusy_eq (entries : TouchedEntries) : entries.touchedBusy =
+    entries.items.flatMap OpenItem.busy ++ entries.occurrences.flatMap Occurrence.busy ++
+      entries.scopes.filterMap (·.parent) ++ entries.parked.map (·.occurrence.scope) ++ entries.held.map (·.scope) := by
+  unfold TouchedEntries.touchedBusy; rfl
+
+theorem TouchedEntries.touchedReach_eq (entries : TouchedEntries) : entries.touchedReach =
+    entries.items.flatMap OpenItem.elementReach ++ entries.scopes.flatMap ScopeOccurrence.elementReach ++
+      entries.parked.flatMap Parked.reach ++ entries.held.flatMap Held.reach := by
+  unfold TouchedEntries.touchedReach; rfl
+
+/-- Where the closure issued less than the state holds, the renaming moves the indexes at the touched entries
+(`State.renameIndexes`). -/
+theorem renameState_touched (r p : Issue → Issue) (c : Continuation → Continuation) {s : State} (touched : bulkRename s = false) :
+    renameState r p c s = renameIndexes r (touchedFoundOf s).countedEntries
+      ((touchedFoundOf s).renameFound r p c).countedEntries s (renamedContent r p c s) := by
+  unfold renameState; rw [touched]; rfl
+
+/-- The renaming's indexes, each shifted at the entries the commit finds (`State.renameIndexes`). -/
+theorem renameState_indexes (r p : Issue → Issue) (c : Continuation → Continuation) {s : State} (touched : bulkRename s = false) :
+    (renameState r p c s).busyCount = busyUnmark (busyMark s.busyCount ((touchedFoundOf s).renameFound r p c).countedEntries.touchedBusy)
+      (touchedFoundOf s).countedEntries.touchedBusy ∧
+    (renameState r p c s).reachIn = reachUnmark (reachMark s.reachIn ((touchedFoundOf s).renameFound r p c).countedEntries.touchedReach)
+      (touchedFoundOf s).countedEntries.touchedReach ∧
+    (renameState r p c s).calledIn = countUnmark (countMark s.calledIn
+      (((touchedFoundOf s).renameFound r p c).countedEntries.scopes.filterMap (·.calledInstance)))
+      ((touchedFoundOf s).countedEntries.scopes.filterMap (·.calledInstance)) ∧
+    (renameState r p c s).owners = ((touchedFoundOf s).renameFound r p c).countedEntries.scopes.foldl
+      (fun index scope => ownersPut index scope.id scope.occurrence)
+      ((touchedFoundOf s).countedEntries.scopes.foldl (fun index scope => ownersDrop index scope.id scope.occurrence) s.owners) ∧
+    (renameState r p c s).attached = ((touchedFoundOf s).renameFound r p c).countedEntries.items.foldl
+      (fun index item => itemsPut index item.id item.attachedTo)
+      ((touchedFoundOf s).countedEntries.items.foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached) ∧
+    (renameState r p c s).elements = ((touchedFoundOf s).renameFound r p c).countedEntries.items.foldl
+      (fun index item => itemsPut index item.id item.byElement)
+      ((touchedFoundOf s).countedEntries.items.foldl (fun index item => itemsDrop index item.id item.byElement) s.elements) ∧
+    (renameState r p c s).idled = renameIdled r ((touchedFoundOf s).countedEntries.scopes.map (·.id)) s.idled := by
+  rw [renameState_touched r p c touched]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Where the closure issued at least as much as the state holds, the renaming recounts the busy index from the busy list
+of the state it renames into, and rebuilds every other index from its entries (`State.recountIndexes`). -/
+theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Continuation) {s : State} (bulk : bulkRename s = true) :
+    ∃ renamed : State, renameState r p c s =
+      { renamed with busyCount := busyMark ∅ renamed.busyScopes, owners := ownersOf renamed.scopeMap
+                     attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
+                     reachIn := reachMark ∅ renamed.reachEntries
+                     calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
+                     idled := idleSeed (busyMark ∅ renamed.busyScopes) (renamed.scopes.map (·.id)) } := by
+  refine ⟨renamedContent r p c s, ?_⟩
+  show renameState r p c s = recountIndexes (renamedContent r p c s)
+  unfold renameState
+  dsimp only
+  rw [bulk]
+  rfl
+
+/-- The renaming's families, each moved whole (`State.moveAll`). -/
+theorem renameState_maps (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
+    (renameState r p c s).scopeMap = moveAll (fun _ v => ((renameScopeOccurrence r v).id, renameScopeOccurrence r v)) s.scopeMap ∧
+    (renameState r p c s).occurrenceMap =
+      moveAll (fun _ v => ((renameOccurrence r p c v).id, renameOccurrence r p c v)) s.occurrenceMap ∧
+    (renameState r p c s).openItems = moveAll (fun _ v => ((renameOpenItem r v).id, renameOpenItem r v)) s.openItems ∧
+    (renameState r p c s).slots.parkedMap = moveAll (fun k f => (renameId r k, f)) s.slots.parkedMap ∧
+    (renameState r p c s).slots.heldMap = moveAll (fun k v => (renameId r k, renameScope r v)) s.slots.heldMap ∧
+    (renameState r p c s).batchTokens = s.batchTokens ∧ (renameState r p c s).queuedTokens = s.queuedTokens := by
+  unfold renameState
+  split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem renameIdled_eq (r : Issue → Issue) (scopes : List ScopeOccurrenceId) (idled : IdleReports) :
+    renameIdled r scopes idled = match idled[UnitKey.ofRoot .seed]? with
+      | none => idled
+      | some seeded => idled.insert (.ofRoot .seed)
+          ((scopes.filter seeded.contains).foldl (fun kept scope => kept.insert (renameScope r scope) ())
+            ((scopes.filter seeded.contains).foldl (fun kept scope => kept.erase scope) seeded)) := by
+  unfold renameIdled; rfl
+
+/-- An open item renamed keeps the scope occurrence busy it kept, renamed. -/
+theorem renameOpenItem_busy (r : Issue → Issue) (item : OpenItem) :
+    OpenItem.busy (renameOpenItem r item) = (OpenItem.busy item).map (renameScope r) := by
+  unfold renameOpenItem OpenItem.busy
+  cases item.passive <;> rfl
+
+/-- An occurrence renamed keeps the scope occurrence busy it kept, renamed. -/
+theorem renameOccurrence_busy (r p : Issue → Issue) (c : Continuation → Continuation) (occurrence : Occurrence) :
+    Occurrence.busy (renameOccurrence r p c occurrence) = (Occurrence.busy occurrence).map (renameScope r) := by
+  unfold renameOccurrence Occurrence.busy
+  cases occurrence.begun <;> rfl
+
+theorem renameScopeOccurrence_eq (r : Issue → Issue) (scope : ScopeOccurrence) :
+    renameScopeOccurrence r scope = renamedScope r scope := by
+  unfold renameScopeOccurrence; rfl
+
+theorem renameOccurrence_eq (r p : Issue → Issue) (c : Continuation → Continuation) (occurrence : Occurrence) :
+    renameOccurrence r p c occurrence = renamedOccurrence r p c occurrence := by
+  unfold renameOccurrence; rfl
+
+theorem renameOpenItem_eq (r : Issue → Issue) (item : OpenItem) :
+    renameOpenItem r item = { item with id := renameItemKey r item.id, position := r item.position
+                                        scope := renameScope r item.scope, attachedTo := item.attachedTo.map (renameId r) } := by
+  unfold renameOpenItem; rfl
+
+theorem renameScopeOccurrence_id (r : Issue → Issue) (scope : ScopeOccurrence) :
+    (renameScopeOccurrence r scope).id = renameScope r scope.id := by
+  unfold renameScopeOccurrence; rfl
+
+theorem renameId_scope (r : Issue → Issue) (id : OccurrenceId) : (renameId r id).scope = renameScope r id.scope := by
+  unfold renameId; rfl
+
+/-- The covering keys move each family at the entries the commit finds. -/
+theorem RenameCovers.moved {r p : Issue → Issue} {c : Continuation → Continuation} {s : State}
+    (covers : RenameCovers r p c s) :
+    MovedAt (fun _ v => ((renameScopeOccurrence r v).id, renameScopeOccurrence r v)) (touchedFoundOf s).scopes s.scopeMap ∧
+    MovedAt (fun _ v => ((renameOccurrence r p c v).id, renameOccurrence r p c v)) (touchedFoundOf s).occurrences
+      s.occurrenceMap ∧
+    MovedAt (fun _ v => ((renameOpenItem r v).id, renameOpenItem r v)) (touchedFoundOf s).items s.openItems ∧
+    MovedAt (fun k f => (renameId r k, f)) (touchedFoundOf s).parked s.slots.parkedMap ∧
+    MovedAt (fun k v => (renameId r k, renameScope r v)) (touchedFoundOf s).held s.slots.heldMap :=
+  ⟨covers.scopes.movedAt, covers.occurrences.movedAt, covers.items.movedAt, covers.parked, covers.held.movedAt⟩
+
+/-- The commit's renaming at its touched entries keeps the whole renaming's every field but the families it moves. -/
+theorem renameTouched_frame (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
+    renameTouched r p c s = { renameState r p c s with
+      scopeMap := (renameTouched r p c s).scopeMap, occurrenceMap := (renameTouched r p c s).occurrenceMap
+      variables := (renameTouched r p c s).variables, openItems := (renameTouched r p c s).openItems
+      slots := (renameTouched r p c s).slots } := by
+  cases bulk : bulkRename s
+  · rw [renameState_touched r p c bulk]; unfold renameTouched; rw [bulk]; rfl
+  · unfold renameTouched; rw [bulk]; rfl
+
+/-- **The commit's renaming at its touched entries is the renaming of the whole state** (`State.renameTouched`,
+`State.renameState`) wherever the touched keys cover every family it moves. -/
+theorem renameTouched_eq {r p : Issue → Issue} {c : Continuation → Continuation} {s : State} (covers : RenameCovers r p c s) :
+    renameTouched r p c s = renameState r p c s := by
+  cases bulk : bulkRename s
+  case true => unfold renameTouched; rw [bulk]; rfl
+  have bodies := covers.bodies.congr (move' := fun k v => (renameId r k, renameRecordAt r (touchedScopes s.issued) v))
+    fun k v found => by rw [covers.records k v found]
+  have records := moveAll_congr (m := s.slots.multiInstanceMap)
+    (move := fun k v => (renameId r k, renameRecordAt r (touchedScopes s.issued) v))
+    (move' := fun k v => (renameId r k, renamedRecord r v)) fun k v found => by rw [covers.records k v found]
+  have scopes : moveFound (touchedFoundOf s).scopes (TouchedFound.renameFound r p c (touchedFoundOf s)).scopes s.scopeMap =
+      moveAll (fun _ v => ((renameScopeOccurrence r v).id, renameScopeOccurrence r v)) s.scopeMap :=
+    covers.scopes.movedAt.moveFound_eq (by unfold TouchedFound.renameFound; rfl)
+  have variables : moveFound
+      (touchedFound ScopeOccurrenceId.fresh (touchedFoundOf s).counts.scopes (fun _ => touchedScopes s.issued) s.variables)
+      ((touchedFound ScopeOccurrenceId.fresh (touchedFoundOf s).counts.scopes (fun _ => touchedScopes s.issued)
+        s.variables).map fun (scope, entries) => (renameScope r scope, entries)) s.variables =
+      moveAll (fun k v => (renameScope r k, v)) s.variables :=
+    covers.variables.movedAt.moveFound_eq rfl
+  have occurrences : moveFound (touchedFoundOf s).occurrences (TouchedFound.renameFound r p c (touchedFoundOf s)).occurrences
+      s.occurrenceMap = moveAll (fun _ v => ((renameOccurrence r p c v).id, renameOccurrence r p c v)) s.occurrenceMap :=
+    covers.occurrences.movedAt.moveFound_eq (by unfold TouchedFound.renameFound; rfl)
+  have items : moveFound (touchedFoundOf s).items (TouchedFound.renameFound r p c (touchedFoundOf s)).items s.openItems =
+      moveAll (fun _ v => ((renameOpenItem r v).id, renameOpenItem r v)) s.openItems :=
+    covers.items.movedAt.moveFound_eq (by unfold TouchedFound.renameFound; rfl)
+  have parked : moveFound (touchedFoundOf s).parked (TouchedFound.renameFound r p c (touchedFoundOf s)).parked
+      s.slots.parkedMap = moveAll (fun k f => (renameId r k, f)) s.slots.parkedMap :=
+    covers.parked.moveFound_eq (by unfold TouchedFound.renameFound; rfl)
+  have held : moveFound (touchedFoundOf s).held (TouchedFound.renameFound r p c (touchedFoundOf s)).held s.slots.heldMap =
+      moveAll (fun k v => (renameId r k, renameScope r v)) s.slots.heldMap :=
+    covers.held.movedAt.moveFound_eq (by unfold TouchedFound.renameFound; rfl)
+  have multi : moveFound (touchedBodiesOf s.issued (touchedFoundOf s).counts.occurrences s.slots)
+      ((touchedBodiesOf s.issued (touchedFoundOf s).counts.occurrences s.slots).map fun (body, record) =>
+        (renameId r body, renameRecordAt r (touchedScopes s.issued) record)) s.slots.multiInstanceMap =
+      moveAll (fun k v => (renameId r k, renamedRecord r v)) s.slots.multiInstanceMap := by
+    rw [← records]; exact bodies.movedAt.moveFound_eq rfl
+  have arrivals : (if s.slots.parkedMap.isEmpty then s.slots.parkedIndex
+      else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedFoundOf s).arrivals) =
+      if s.slots.parkedMap.isEmpty then s.slots.parkedIndex
+      else renameParkedIndex r s.slots.parkedMap s.slots.parkedIndex (touchedArrivals s.slots.parkedMap s.issued) := by
+    unfold touchedFoundOf
+    split <;> simp_all
+  unfold renameTouched renameState renamedContent renameSlotsAt
+  simp only [bulk, Bool.false_eq_true, ↓reduceIte]
+  rw [scopes, variables, occurrences, items, parked, held, multi, arrivals]
+  rfl
+
+end Touched
 
 end Kernel.Laws.State

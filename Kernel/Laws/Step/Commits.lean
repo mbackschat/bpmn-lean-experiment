@@ -55,35 +55,43 @@ theorem ordered_tracked {log : RunLog} {state : State} (keyed : Laws.State.Scope
   simpa using unmarked
 
 /-- A commit keeps every idle scope occurrence reported: a closure that issued nothing commits its state as it is, and
-a renaming rescans its scope occurrences (`State.renameState`). -/
-theorem compact_tracked {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+a renaming moves the reports of the scope occurrences it touches (`Laws.State.renameState_tracked`). -/
+theorem compact_tracked {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (covers : CommitCovers schedule start log s) (issued : Laws.State.IssuedBelow s) (rooted : Laws.State.Rooted s)
+    (keyed : Laws.State.ScopesKeyed s.scopeMap) (counted : Laws.State.BusyCounted s)
+    (seeded : ∀ unit y, y ∈ s.idled.getD unit ∅ → unit = .ofRoot .seed) (tokens : Laws.State.allQueuedTokens s = [])
     (tracked : Laws.State.IdleTracked s) : Laws.State.IdleTracked t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact tracked
   have same := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2
     (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
-  obtain ⟨renamed, recounted⟩ := Laws.State.renameState_recounted (commitRenaming schedule start log s)
-    (commitPositioning schedule start log s) (commitRekey schedule start log s) s
+  have kept := Laws.State.renameState_tracked covers keyed counted seeded tokens
+    (fun _ v found => renamed_parent (renameBy_fixes _)
+      (ScopeIssued.layered (issued.scopes v (Laws.State.mem_scopeList.mpr ⟨_, found⟩))))
+    (renameScope_root rooted (renameBy_fixes _)) tracked
   unfold compacted
-  rw [same, recounted]
-  intro entry member root idle
-  refine ⟨.ofRoot .seed, Laws.State.mem_idleReport.mpr (.inr ⟨rfl, List.mem_filter.mpr ⟨List.mem_map_of_mem member, ?_⟩, root⟩)⟩
-  simpa [State.idle] using idle
+  rw [same]
+  exact kept
 
 /-- A commit leaves a committed state: no transition (`orderJournal_closed`, DC4), an empty issue table (DC12), from
 a settled closure whose occurrences do, every occurrence under its own scope occurrence's key (`orderJournal_keyed`,
 DC26), and, from one that reports every idle scope occurrence, a state that does (`ordered_tracked`, `compact_tracked`). -/
-theorem orderJournal_committed {start settled : State} {log : RunLog} {after : State}
-    (ran : orderJournal schedule start (.ok (settled, log)) = .ok after)
+theorem orderJournal_committed {program : Program} {start settled : State} {log : RunLog} {after : State}
+    (ran : orderJournal schedule start (.ok (settled, log)) = .ok after) (formed : Laws.State.WellFormed program settled)
+    (counted : Laws.State.CountersFrom start settled) (batches : Unbatched settled)
     (keyed : ∀ occurrence ∈ settled.occurrences, occurrence.id.scope = occurrence.scope)
-    (scopesKeyed : Laws.State.ScopesKeyed settled.scopeMap) (tracked : Laws.State.IdleTracked settled) :
-    Laws.State.Committed after := by
-  refine ⟨(orderJournal_closed ran).2.2.1, ?_, ?_, ?_, compact_tracked (orderJournal_of ran) (ordered_tracked scopesKeyed tracked)⟩
-  · obtain ⟨_, _, _, made⟩ := orderJournal_ok ran
-    rcases compact_cases made with ⟨empty, rfl⟩ | ⟨_, rfl⟩
-    · exact Std.ExtTreeMap.isEmpty_iff.mp empty
+    (tracked : Laws.State.IdleTracked settled) : Laws.State.Committed after := by
+  have spec := orderJournal_spec formed counted batches ran
+  have facts := ordered_facts log formed counted batches
+  have seeded : ∀ unit y, y ∈ (ordered log settled).idled.getD unit ∅ → unit = .ofRoot .seed := fun unit y member => by
+    rcases Laws.State.mem_idleReport.mp member with held | ⟨rfl, -⟩
+    · simp at held
     · rfl
-  · exact orderJournal_keyed ran keyed
+  refine ⟨(orderJournal_closed ran).2.2.1, compact_issued spec, ?_, ?_,
+    compact_tracked spec (ordered_covers formed counted batches) facts.issued facts.rooted formed.distinct.scopesKeyed
+      (Laws.State.unqueueAll_busy formed.busy rfl rfl rfl rfl rfl rfl rfl) seeded facts.quietTokens
+      (ordered_tracked formed.distinct.scopesKeyed tracked)⟩
+  · exact orderJournal_keyed ran formed counted batches keyed
   · exact (orderJournal_closed ran).1
 
 /-- `Step.step` on a running instance settles with no running batch in a state that keeps `inv` and `aux start` of the
@@ -153,8 +161,8 @@ theorem running_keeps {aux : State → Program → State → Prop} (contract : H
   obtain ⟨start, settled, ⟨kept, related, unbatched, tracked, _, same, quiet⟩, made⟩ := running_relative contract
     phases.toClosurePhases pipeline relative facts framing based auxBased entry queued committed rested holds ran
   exact ⟨phases.runOrder _ _ _ settled.2 kept (counted _ _ _ related) unbatched (keyed _ _ _ related unbatched) _ made,
-    orderJournal_committed made (keyed _ _ _ related unbatched) (framing.formed _ _ (based _ _ kept)).distinct.scopesKeyed
-      tracked, orderJournal_rested framing.offers same (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related)
+    orderJournal_committed made (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related) unbatched
+      (keyed _ _ _ related unbatched) tracked, orderJournal_rested framing.offers same (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related)
         unbatched (keyed _ _ _ related unbatched) quiet made⟩
 
 /-- A start's first micro-step begins its chosen start event in the process root (`StartRan`), a body every hook
@@ -274,8 +282,8 @@ theorem step_keeps {aux : State → Program → State → Prop} (contract : Hook
       phases.toClosurePhases pipeline relative facts framing based auxBased entry queued
       (fun _ _ _ => phases.queueBatch _ _ _ _ (groupsRoots_none _) (initial _ _ _)) fresh ran
     exact ⟨phases.runOrder _ _ _ settled.2 kept (counted _ _ _ related) unbatched (keyed _ _ _ related unbatched) _ made,
-      orderJournal_committed made (keyed _ _ _ related unbatched) (framing.formed _ _ (based _ _ kept)).distinct.scopesKeyed
-        tracked, orderJournal_rested framing.offers same (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related)
+      orderJournal_committed made (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related) unbatched
+        (keyed _ _ _ related unbatched) tracked, orderJournal_rested framing.offers same (framing.formed _ _ (based _ _ kept)) (counted _ _ _ related)
           unbatched (keyed _ _ _ related unbatched) quiet made⟩
 
 end Walk

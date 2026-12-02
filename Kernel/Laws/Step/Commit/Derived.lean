@@ -268,7 +268,7 @@ theorem assign_some {start : State} {log : RunLog} {state : State} {issue : Issu
   renameBy_committed _ n
 
 /-- The keys a commit leaves standing: the settled state's, renamed, whatever the renaming (`renameState_keys`). -/
-theorem compact_scopes {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_scopes {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     {x : ScopeOccurrenceId} :
     x ∈ standingKeys t ↔ x ∈ (standingKeys s).map (renameScope (commitRenaming schedule start log s)) := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
@@ -277,14 +277,14 @@ theorem compact_scopes {start : State} {log : RunLog} {s t : State} (ran : compa
   rw [(advance_raised _ _ _).scopes]
   exact renameState_keys
 
-theorem compact_counter {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) (slot : ScopeSlot) :
+theorem compact_counter {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) (slot : ScopeSlot) :
     s.scopeOrdinals.getD slot 0 ≤ t.scopeOrdinals.getD slot 0 := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact Nat.le_refl _
   have raised := (advance_raised (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)).scopeOrdinals slot
   rwa [renameState_scopeOrdinals] at raised
 
-theorem compact_reach {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) {slot : ScopeSlot} {ordinal : Nat}
+theorem compact_reach {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) {slot : ScopeSlot} {ordinal : Nat}
     (advanced : (assign schedule start log s).2[ClaimSlot.scope slot]? = some ordinal)
     (stands : renameScope (commitRenaming schedule start log s) slot.parent ∈ standingKeys t) :
     ordinal ≤ t.scopeOrdinals.getD { slot with parent := renameScope (commitRenaming schedule start log s) slot.parent } 0 := by
@@ -352,7 +352,7 @@ theorem assign_activation_next {start : State} {log : RunLog} {state : State} {s
   omega
 
 /-- A commit changes no field but the identities, the counters and the issue table. -/
-theorem compact_frame {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) :
+theorem compact_frame {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
     t.queuedTokens = s.queuedTokens ∧ t.queuedSignals = s.queuedSignals ∧ t.transitions = s.transitions ∧
       t.outboxes = s.outboxes ∧
       t.journal.flatMap (·.ended) = s.journal.flatMap fun transition =>
@@ -377,21 +377,23 @@ theorem orderJournal_ended {start : State} {outcome : Except Failure (State × R
       (after.journal.flatMap (·.ended)).Perm ((settled.1.transitions.toList.map (·.2)).flatMap fun transition =>
         transition.ended.map fun (key, terminal) => (renameKey r key, terminal)) := by
   obtain ⟨settled, log, same, made⟩ := orderJournal_ok ran
-  rw [(compact_frame made).2.2.2.2]
+  obtain ⟨spec, made, _, ⟨_, _, _, journal⟩⟩ := compact_frame_spec made
+  rw [journal, (compact_frame made).2.2.2.2]
   exact ⟨(settled, log), _, same, (byRun_perm log settled.transitions).flatMap_right _⟩
 
 /-- No unit key outlives its closure: a committed state holds no queued token, signal, transition or keyed intent. -/
 theorem orderJournal_closed {start : State} {outcome : Except Failure (State × RunLog)} {after : State} (ran : orderJournal schedule start outcome = .ok after) :
     after.queuedTokens = ∅ ∧ after.queuedSignals = ∅ ∧ after.transitions = ∅ ∧ after.outboxes = ∅ := by
   obtain ⟨_, _, _, made⟩ := orderJournal_ok ran
+  obtain ⟨spec, made, tokens', ⟨signals', transitions', outboxes', _⟩⟩ := compact_frame_spec made
   obtain ⟨tokens, signals, parts⟩ := compact_frame made
   obtain ⟨transitions, outboxes, _⟩ := parts
-  exact ⟨tokens, signals, transitions, outboxes⟩
+  exact ⟨tokens'.trans tokens, signals'.trans signals, transitions'.trans transitions, outboxes'.trans outboxes⟩
 
 /-! ## The occurrences and items a commit leaves -/
 
 /-- Every occurrence a commit leaves is one of the settled state, renamed with its continuation. -/
-theorem compact_occurrenceRecord_of {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_occurrenceRecord_of {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     {occurrence : Occurrence} (member : occurrence ∈ t.occurrences) :
     ∃ old ∈ s.occurrences, occurrence = renamedOccurrence (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) old := by
   rcases compact_cases ran with ⟨empty, kept⟩ | ⟨_, rfl⟩
@@ -410,7 +412,7 @@ abbrev OccurrencesApart (schedule : BranchSchedule) (start : State) (log : RunLo
 
 /-- A commit that renames no two occurrences of the settled state alike keeps every one of them, renamed: the occurrence
 map re-keys every record, so a record stands only if no other one is renamed onto its key. -/
-theorem compact_occurrenceRecord_mem {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_occurrenceRecord_mem {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (apart : OccurrencesApart schedule start log s) {old : Occurrence} (member : old ∈ s.occurrences) :
     renamedOccurrence (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) old ∈ t.occurrences := by
   rcases compact_cases ran with ⟨empty, kept⟩ | ⟨_, rfl⟩
@@ -426,7 +428,7 @@ theorem compact_occurrenceRecord_mem {start : State} {log : RunLog} {s t : State
 
 /-- The key of every occurrence of the settled state stands, renamed, after the commit, whatever the renaming; its record
 does too when the renaming keeps the occurrences apart (`compact_occurrenceRecord_mem`). -/
-theorem compact_occurrenceKey_mem {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_occurrenceKey_mem {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     {old : Occurrence} (member : old ∈ s.occurrences) :
     ∃ occurrence ∈ t.occurrences, occurrence.id = renameId (commitRenaming schedule start log s) old.id := by
   rcases compact_cases ran with ⟨empty, kept⟩ | ⟨_, rfl⟩
@@ -438,7 +440,7 @@ theorem compact_occurrenceKey_mem {start : State} {log : RunLog} {s t : State} (
   exact Keyed.key_mem_refold member
 
 /-- The occurrence map a commit leaves is keyed. -/
-theorem compact_occurrencesKeyed {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_occurrencesKeyed {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (keyed : OccurrencesKeyed s.occurrenceMap) : OccurrencesKeyed t.occurrenceMap := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact keyed
@@ -447,21 +449,21 @@ theorem compact_occurrencesKeyed {start : State} {log : RunLog} {s t : State} (r
   rw [frame]
   exact renameState_occurrencesKeyed _ _ _ _
 
-theorem compact_occurrence_counter {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) (slot : ScopeSlot) :
+theorem compact_occurrence_counter {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) (slot : ScopeSlot) :
     s.occurrenceOrdinals.getD slot 0 ≤ t.occurrenceOrdinals.getD slot 0 := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact Nat.le_refl _
   have raised := (advance_raised (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)).occurrenceOrdinals slot
   rwa [renameState_occurrenceOrdinals] at raised
 
-theorem compact_item_counter {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) (occurrence : OccurrenceId) :
+theorem compact_item_counter {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) (occurrence : OccurrenceId) :
     s.itemOrdinals.getD occurrence 0 ≤ t.itemOrdinals.getD occurrence 0 := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact Nat.le_refl _
   have raised := (advance_raised (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)).itemOrdinals occurrence
   rwa [renameState_itemOrdinals] at raised
 
-theorem compact_reach_occurrence {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) {slot : ScopeSlot}
+theorem compact_reach_occurrence {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) {slot : ScopeSlot}
     {ordinal : Nat} (advanced : (assign schedule start log s).2[ClaimSlot.occurrence slot]? = some ordinal)
     (stands : renameScope (commitRenaming schedule start log s) slot.parent ∈ standingKeys t) :
     ordinal ≤ t.occurrenceOrdinals.getD { slot with parent := renameScope (commitRenaming schedule start log s) slot.parent } 0 := by
@@ -472,7 +474,7 @@ theorem compact_reach_occurrence {start : State} {log : RunLog} {s t : State} (r
   obtain ⟨z, member, same⟩ := List.mem_map.mp stands
   exact advance_occurrence advanced (same ▸ Laws.State.stands_of_mem (Laws.State.renameState_scopesKeyed _ _ _ _) member)
 
-theorem compact_reach_item {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) {occurrence : OccurrenceId}
+theorem compact_reach_item {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) {occurrence : OccurrenceId}
     {ordinal : Nat} (advanced : (assign schedule start log s).2[ClaimSlot.item occurrence]? = some ordinal)
     (present : ∃ other ∈ t.occurrences, other.id = renameId (commitRenaming schedule start log s) occurrence) :
     ordinal ≤ t.itemOrdinals.getD (renameId (commitRenaming schedule start log s) occurrence) 0 := by
@@ -485,7 +487,7 @@ theorem compact_reach_item {start : State} {log : RunLog} {s t : State} (ran : c
     rw [← same, Laws.State.occurrence?_of_mem (Laws.State.renameState_occurrencesKeyed _ _ _ _) member]; rfl)
 
 /-- An item the commit leaves is an item of the settled state renamed. -/
-theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) {item : OpenItem}
+theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) {item : OpenItem}
     (member : item ∈ itemList t.openItems) :
     ∃ old ∈ itemList s.openItems, item.id = renameItemKey (commitRenaming schedule start log s) old.id := by
   rcases compact_cases ran with ⟨empty, rfl⟩ | ⟨_, rfl⟩
@@ -511,9 +513,9 @@ theorem compact_items {start : State} {log : RunLog} {s t : State} (ran : compac
 /-! ## One shape for both commits -/
 
 /-- The feature slots a commit leaves: the settled state's, renamed. -/
-theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t) :
+theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t) :
     t.slots = { renameSlots (commitRenaming schedule start log s) s.slots with
-      parkedIndex := t.slots.parkedIndex
+      parkedIndex := t.slots.parkedIndex, touchedBodies := t.slots.touchedBodies
       compensation := { (renameSlots (commitRenaming schedule start log s) s.slots).compensation with
         holders := t.slots.compensation.holders, resumes := t.slots.compensation.resumes
         triggers := t.slots.compensation.triggers } } := by
@@ -526,7 +528,7 @@ theorem compact_slots {start : State} {log : RunLog} {s t : State} (ran : compac
 /-- A commit keeps the parking order index indexing the arrivals: the renaming moves the places of the arrivals the
 closure touched (`State.renameParkedIndex`, `State.touchedArrivals`), which are all it renames (`kept`), keeping their keys apart (`apart`), and a
 commit that renames nothing leaves the state as it was. -/
-theorem compact_parkedIndexed {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_parkedIndexed {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (indexed : ParkedIndexed s)
     (kept : ∀ o f, s.slots.parkedMap[o]? = some f → o ∉ touchedArrivals s.slots.parkedMap s.issued →
       renameId (commitRenaming schedule start log s) o = o)
@@ -552,7 +554,7 @@ theorem compact_parkedIndexed {start : State} {log : RunLog} {s t : State} (ran 
 
 /-- A commit keeps the running-context index coherent: the renaming builds it afresh from the renamed runs
 (`renameSlots`), and a commit that renames nothing leaves the state as it was. -/
-theorem compact_holders {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_holders {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (indexed : HoldersIndexed s.slots.compensation) : HoldersIndexed t.slots.compensation := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact indexed
@@ -562,7 +564,7 @@ theorem compact_holders {start : State} {log : RunLog} {s t : State} (ran : comp
   exact holdersOf_indexed _ _ _ _
 
 /-- A commit keeps the resume index counted, as it keeps the running-context index (`compact_holders`). -/
-theorem compact_resumes {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_resumes {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : ResumesCounted s.slots.compensation) : ResumesCounted t.slots.compensation := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact counted
@@ -572,7 +574,7 @@ theorem compact_resumes {start : State} {log : RunLog} {s t : State} (ran : comp
   exact resumesOf_counts _
 
 /-- A commit keeps the trigger index counted, as it keeps the resume index (`compact_resumes`). -/
-theorem compact_triggers {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_triggers {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : TriggersCounted s.slots.compensation) : TriggersCounted t.slots.compensation := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact counted
@@ -582,7 +584,7 @@ theorem compact_triggers {start : State} {log : RunLog} {s t : State} (ran : com
   exact runTriggersOf_counted _
 
 /-- The commit keeps the offer index counted: it renames neither the index nor the transitions. -/
-theorem compact_rounds {start : State} {log : RunLog} {s t : State} (ran : compact schedule start log s = .ok t)
+theorem compact_rounds {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
     (counted : RoundsCounted s) : RoundsCounted t := by
   rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
   · exact counted

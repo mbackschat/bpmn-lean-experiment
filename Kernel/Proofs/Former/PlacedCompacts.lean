@@ -29,7 +29,7 @@ section Compacts
 variable {start : State} {log : RunLog} {s t : State}
 
 /-- The instance entries a commit leaves: the settled state's, their roots renamed. -/
-theorem compact_instances (ran : compact schedule start log s = .ok t) :
+theorem compact_instances (ran : compactSpec schedule start log s = .ok t) :
     t.slots.instances = s.slots.instances.map fun data => { data with root := renameScope (commitRenaming schedule start log s) data.root } := by
   rw [compact_slots ran, renameSlots_eq]
 
@@ -42,7 +42,7 @@ theorem issued_parent {x p : ScopeOccurrenceId} (issued : ScopeIssued s x) (link
   rwa [ScopeOccurrenceId.ofSegments_eta] at parent
 
 /-- An issued key the commit renames onto a standing one stood. -/
-theorem compact_present (ran : compact schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
+theorem compact_present (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s) (rooted : Rooted s)
     {x : ScopeOccurrenceId} (issued : ScopeIssued s x) (present : renameScope (commitRenaming schedule start log s) x ∈ scopeIds t) :
     x ∈ scopeIds s := by
   rw [scopeIds, ← standingKeys, compact_scopes ran] at present
@@ -51,7 +51,7 @@ theorem compact_present (ran : compact schedule start log s = .ok t) (counted : 
   exact standing
 
 /-- A standing scope occurrence stands, renamed, after the commit. -/
-theorem compact_standing (ran : compact schedule start log s = .ok t) {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) :
+theorem compact_standing (ran : compactSpec schedule start log s = .ok t) {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) :
     renameScope (commitRenaming schedule start log s) x ∈ scopeIds t := by
   rw [scopeIds, ← standingKeys, compact_scopes ran]
   exact List.mem_map_of_mem present
@@ -81,7 +81,7 @@ theorem orderJournal_instanceRoot (formed : WellFormed program state) (counted :
     after.instanceRoot (renameScope (commitRenaming schedule start log (ordered log state)) x) =
         renameScope (commitRenaming schedule start log (ordered log state)) (state.instanceRoot x) ∧
       state.instanceRoot x ∈ scopeIds state := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have issued := facts.issued
@@ -110,7 +110,7 @@ theorem orderJournal_placedIn (formed : WellFormed program state) (counted : Cou
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) {element : ElementId} {x : ScopeOccurrenceId}
     (placed : PlacedIn program state element x) (present : x ∈ scopeIds state) :
     PlacedIn program after element (renameScope (commitRenaming schedule start log (ordered log state)) x) := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have rooted := facts.rooted
@@ -123,9 +123,10 @@ theorem orderJournal_placedIn (formed : WellFormed program state) (counted : Cou
   exact placed old inside apart
 
 /-- **`RootsStanding` across the commit.** -/
-theorem orderJournal_rootsStanding (standing : RootsStanding state)
+theorem orderJournal_rootsStanding (formed : WellFormed program state) (counted : CountersFrom start state)
+    (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = []) (standing : RootsStanding state)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) : RootsStanding after := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   intro entry member
   rw [compact_instances ran] at member
   obtain ⟨old, inside, rfl⟩ := List.mem_map.mp member
@@ -145,7 +146,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
     (held : PlacedLane program state)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) : PlacedLane program after := by
-  have ran := orderJournal_of made
+  have ran := orderJournal_spec formed counted batches made
   have facts := ordered_facts log formed counted batches
   have counted' := facts.counted
   have issued := facts.issued
@@ -177,7 +178,7 @@ theorem orderJournal_placedLane (formed : WellFormed program state) (counted : C
     occurs := ?occurs, arms := ?arms, gateways := ?gateways, completes := ?completes, compensates := ?compensates
     records := ?records, pending := ?pending, calledApart := ?calledApart, rootBare := ?rootBare, runs := ?runs
     raises := ?raises, issued := ?issued, waits := ?waits
-    rootsStanding := orderJournal_rootsStanding held.rootsStanding made }
+    rootsStanding := orderJournal_rootsStanding formed counted batches held.rootsStanding made }
   case rooted =>
     obtain ⟨entry, inside, root⟩ := held.placed.rooted
     refine ⟨_, by rw [compact_instances ran]; exact List.mem_map_of_mem inside, ?_⟩

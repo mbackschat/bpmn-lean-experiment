@@ -512,7 +512,8 @@ export interface InstanceData {
  * (`feature/flow.ts`), by occurrence: Lean's `parkedMap`, whose list view is `parkedList`; `held` holds those at an Activity whose InputSet is unavailable (BPMN 2.0.2 §10.4.2,
  * `feature/work.ts`), by occurrence: Lean's `heldMap`. `multiInstances` holds the running Multi-Instance Activities keyed
  * by body occurrence: Lean's `multiInstanceMap`. `parkedIndex` is the parking order index of `parked` (DC14, DC21), written
- * with it only by the State layer; `parkedBy` the closure's reports of it.
+ * with it only by the State layer; `parkedBy` the closure's reports of it. `touchedBodies` names the Multi-Instance runs a
+ * closure wrote (`setRun`), which the commit renames (`renameTouched`); empty in every committed state.
  */
 export interface FeatureSlots {
   readonly parked: ParkedMap;
@@ -520,6 +521,7 @@ export interface FeatureSlots {
   readonly parkedBy: OrderedMap<UnitKey, readonly Parked[]>;
   readonly held: HeldMap;
   readonly multiInstances: MultiInstanceMap;
+  readonly touchedBodies: OrderedMap<OccurrenceId, true>;
   readonly compensation: Compensations;
   readonly instances: readonly InstanceData[];
 }
@@ -552,6 +554,7 @@ export function featureSlotsClear(
     parkedBy: slots.parkedBy,
     held: orderedFilter(slots.held, (entry) => !orderedHas(gone, entry.scope, compareScopeOccurrenceId)),
     multiInstances: orderedFilter(slots.multiInstances, (run) => !orderedHas(gone, run.scope, compareScopeOccurrenceId)),
+    touchedBodies: slots.touchedBodies,
     compensation: {
       ...compensationsDropScopes(slots.compensation, inside),
       retained: slots.compensation.retained.filter((record) => !orderedHas(children, record.scope, compareScopeOccurrenceId)),

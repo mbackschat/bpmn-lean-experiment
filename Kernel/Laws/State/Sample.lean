@@ -147,6 +147,25 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   parkedTargets := fun _ member => by simp [sample] at member
   parkedIndexed := fun _ => by simp [sample]
   rounds := .empty (by simp [sample]) (by simp [sample])
+  covered := by
+    have items : ∀ {item}, item ∈ itemList (sample kind).openItems → item = innerItem kind ∨ item = outerItem kind :=
+      fun member => by
+        simpa only [sample, mem_ofItems (show ([innerItem kind, outerItem kind].map (·.id)).Nodup by
+          simp [innerItem, outerItem]), List.mem_cons, List.not_mem_nil, or_false] using member
+    refine ⟨fun entry member _ => ?_, fun occurrence member _ => ?_, fun occurrence member => ?_,
+      fun occurrence member unit index fresh => ?_, fun item member unit index fresh => ?_, fun item member _ => ?_,
+      fun _ _ found => by simp [sample] at found, fun _ _ found => by simp [sample] at found,
+      fun _ _ found => by simp [sample] at found, fun request queued => ?_⟩
+    · simp only [sample, scopes_eq, mem_sampleScopes] at member
+      rcases member with rfl | rfl <;> simp [rootScope, childScope]
+    all_goals try simp only [sample, occurrences_eq, mem_sampleOccurrences] at member
+    · rcases member with rfl | rfl | rfl <;>
+        exact ⟨by simp [subProcess, innerTask, outerTask], by simp [subProcess, innerTask, outerTask], ContinuationSettled.flow⟩
+    · rcases member with rfl | rfl | rfl <;> exact ContinuationIssued.flow
+    · rcases member with rfl | rfl | rfl <;> simp [subProcess, innerTask, outerTask] at fresh
+    · rcases items member with rfl | rfl <;> simp [innerItem, outerItem] at fresh
+    · rcases items member with rfl | rfl <;> simp [innerItem, outerItem]
+    · rcases queued with signal | token <;> simp [sample] at *
   tokensIn := fun _ _ => by simp [sample]
   owners := ownersOf_indexed sampleScopes
   attached := itemsOf_indexed (·.attachedTo) (ofItems [innerItem kind, outerItem kind])

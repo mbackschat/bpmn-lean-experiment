@@ -55,6 +55,8 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   busyCount : after.busyCount = before.busyCount
   idled : after.idled = before.idled
   continued : reserved.continuation = .flow
+  /-- The reservation's key is a fresh issue, which the commit renames. -/
+  freshKey : reserved.id.ordinal.isFresh = true
   /-- A reservation is keyed in the scope occurrence it is made in (DC26). -/
   keyed : reserved.id.scope = scope
   /-- The issue table only grows under a well-formed issuer, and a well-formed issuer stays one (DC12). -/
@@ -176,7 +178,36 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+  case covered =>
+    have table := reserves.table formed.issuer
+    have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, reserves.scopes]
+    have itemsOld : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems := fun _ inside =>
+      reserves.items ▸ inside
+    refine ⟨fun entry inside => formed.covered.scopes entry (reserves.scopes ▸ inside), fun found inside committed => ?_,
+      fun found inside => ?_, fun found inside unit index isFresh => ?_,
+      fun item inside unit index isFresh => table _ _ (formed.covered.itemPositions item (itemsOld item inside) unit index isFresh),
+      fun item inside => formed.covered.items item (itemsOld item inside), fun k v found => ?_,
+      fun k v found => ?_, fun k v found => ?_,
+      fun request queued => (formed.covered.begins request (queuedBefore request queued)).grow grows occurrenceGrows⟩
+    · rcases members found inside with rfl | held
+      · rw [reserves.freshKey] at committed; cases committed
+      · exact formed.covered.occurrences found held committed
+    · rcases members found inside with rfl | held
+      · rw [reserves.continued]; exact .flow
+      · exact (formed.covered.continuations found held).grow grows occurrenceGrows
+    · rcases members found inside with rfl | held
+      · exact ⟨_, isFresh ▸ activated.tabled⟩
+      · obtain ⟨slot, tabled⟩ := formed.covered.activations found held unit index isFresh
+        exact ⟨slot, table _ _ tabled⟩
+    · rw [reserves.slots] at found
+      obtain ⟨same, inside, below⟩ := formed.covered.held k v found
+      exact ⟨same, standing ▸ inside, occurrenceGrows _ below⟩
+    · rw [reserves.slots] at found
+      obtain ⟨inside, parent⟩ := formed.covered.bodies k v found
+      exact ⟨standing ▸ inside, fun entry member named => parent entry (reserves.scopes ▸ member) named⟩
+    · rw [reserves.slots] at found ⊢
+      exact formed.covered.touched k v found
   case issued =>
     exact ⟨fun occurrence member => by
         rcases members occurrence member with rfl | old
@@ -488,7 +519,39 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+  case covered =>
+    have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, starts_.scopes]
+    have itemsOld : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems := fun _ inside =>
+      starts_.items ▸ inside
+    have old : ∀ found ∈ after.occurrences, ∃ was ∈ before.occurrences, was.id = found.id ∧ was.position = found.position ∧
+        was.activation = found.activation ∧ was.continuation = found.continuation := fun found inside => by
+      rcases members found inside with rfl | ⟨held, _⟩
+      · exact ⟨occurrence, member, rfl, rfl, rfl, rfl⟩
+      · exact ⟨found, held, rfl, rfl, rfl, rfl⟩
+    refine ⟨fun entry inside => formed.covered.scopes entry (starts_.scopes ▸ inside), fun found inside committed => ?_,
+      fun found inside => ?_, fun found inside unit index isFresh => ?_,
+      fun item inside unit index isFresh => starts_.issued ▸ formed.covered.itemPositions item (itemsOld item inside) unit index isFresh,
+      fun item inside => formed.covered.items item (itemsOld item inside), fun k v found => ?_,
+      fun k v found => ?_, fun k v found => ?_,
+      fun request queued => (formed.covered.begins request (queuedBefore request queued)).grow grows issued⟩
+    · obtain ⟨was, held, same, ⟨position, activation, continuation⟩⟩ := old found inside
+      rw [← position, ← activation, ← continuation]
+      exact formed.covered.occurrences was held (same ▸ committed)
+    · obtain ⟨was, held, -, ⟨-, -, continuation⟩⟩ := old found inside
+      rw [← continuation]
+      exact (formed.covered.continuations was held).grow grows issued
+    · obtain ⟨was, held, -, ⟨-, activation, -⟩⟩ := old found inside
+      rw [starts_.issued]
+      exact formed.covered.activations was held unit index (activation ▸ isFresh)
+    · rw [starts_.slots] at found
+      obtain ⟨same, inside, below⟩ := formed.covered.held k v found
+      exact ⟨same, standing ▸ inside, issued _ below⟩
+    · rw [starts_.slots] at found
+      obtain ⟨inside, parent⟩ := formed.covered.bodies k v found
+      exact ⟨standing ▸ inside, fun entry member named => parent entry (starts_.scopes ▸ member) named⟩
+    · rw [starts_.slots] at found ⊢
+      exact formed.covered.touched k v found
   case issued =>
     exact ⟨fun found inside => by
         rcases members found inside with rfl | ⟨old, _⟩

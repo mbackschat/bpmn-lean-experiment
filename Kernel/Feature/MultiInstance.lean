@@ -57,9 +57,11 @@ def itemName (ctx : Ctx) (loop : MultiInstance) : Option String :=
 def runOf? (state : State) (body : OccurrenceId) : Option MultiInstanceRun :=
   state.slots.multiInstanceMap[body]?.map (·.toRun body)
 
-/-- Set a body's run in place of the one under its body occurrence's key. -/
+/-- Set a body's run in place of the one under its body occurrence's key, marked for the commit's renaming
+(`FeatureSlots.touchedBodies`). -/
 def setRun (state : State) (run : MultiInstanceRun) : State :=
-  { state with slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.insert run.occurrence run.toRecord } }
+  { state with slots := { state.slots with multiInstanceMap := state.slots.multiInstanceMap.insert run.occurrence run.toRecord
+                                           touchedBodies := state.slots.touchedBodies.insert run.occurrence () } }
 
 /-- CIB's counts on the body (CIB-INT-0018): the count, from entry in sequential mode (CIB-INT-0002); the active
 instances, which CIB never lowers below 1 in sequential mode (`SequentialMultiInstanceActivityBehavior:38-45`,

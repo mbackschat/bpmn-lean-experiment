@@ -88,6 +88,7 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
       parkedBy := slots.parkedBy
       heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
       multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope
+      touchedBodies := slots.touchedBodies
       compensation := {
         retained := slots.compensation.retained.filter (!nested.contains ·.scope)
         runMap := slots.compensation.runMap.filter fun key _ => !inside.contains key.scope
@@ -444,6 +445,10 @@ theorem mem_heldList {m : HeldMap} {h : Held} : h ∈ heldList m ↔ m[h.occurre
   · rintro ⟨⟨k, v⟩, inside, rfl⟩; exact Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
   · intro found; exact ⟨(h.occurrence, h.scope), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, rfl⟩
 
+/-- The held occurrences are the map's entries in key order. -/
+theorem heldList_toList (m : HeldMap) : heldList m = m.toList.map fun e => { occurrence := e.1, scope := e.2 } := by
+  unfold heldList; rfl
+
 /-- The held occurrences' scope occurrences are the map's values. -/
 theorem heldList_scopes (m : HeldMap) : (heldList m).map (·.scope) = m.toList.map (·.2) := by
   simp only [heldList, List.map_map]
@@ -511,18 +516,28 @@ theorem run_eq (record : MultiInstanceRecord) (occurrence : OccurrenceId) : reco
 
 /-- The parked list view of a literal's map. -/
 @[simp] theorem parked_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (parkedBy : ParkedReports) (heldMap : HeldMap)
-    (multiInstanceMap : MultiInstanceMap) (compensation : Compensations) (instances : List InstanceData) :
-    ({ parkedMap, parkedIndex, parkedBy, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).parked =
+    (multiInstanceMap : MultiInstanceMap) (touchedBodies : TreeMap OccurrenceId Unit compare) (compensation : Compensations)
+    (instances : List InstanceData) :
+    ({ parkedMap, parkedIndex, parkedBy, heldMap, multiInstanceMap, touchedBodies, compensation, instances } : FeatureSlots).parked =
       parkedList parkedMap := rfl
 
 /-- The list view of a literal's map. -/
 @[simp] theorem multiInstances_mk (parkedMap : ParkedMap) (parkedIndex : ParkedIndex) (parkedBy : ParkedReports)
-    (heldMap : HeldMap) (multiInstanceMap : MultiInstanceMap) (compensation : Compensations) (instances : List InstanceData) :
-    ({ parkedMap, parkedIndex, parkedBy, heldMap, multiInstanceMap, compensation, instances } : FeatureSlots).multiInstances =
+    (heldMap : HeldMap) (multiInstanceMap : MultiInstanceMap) (touchedBodies : TreeMap OccurrenceId Unit compare)
+    (compensation : Compensations) (instances : List InstanceData) :
+    ({ parkedMap, parkedIndex, parkedBy, heldMap, multiInstanceMap, touchedBodies, compensation, instances } : FeatureSlots).multiInstances =
       multiInstanceList multiInstanceMap := rfl
 
 @[simp] theorem run_occurrence (record : MultiInstanceRecord) (occurrence : OccurrenceId) :
     (record.toRun occurrence).occurrence = occurrence := by
+  simp only [MultiInstanceRecord.toRun]
+
+@[simp] theorem toRun_iterations (record : MultiInstanceRecord) (occurrence : OccurrenceId) :
+    (record.toRun occurrence).iterations = record.iterations := by
+  simp only [MultiInstanceRecord.toRun]
+
+@[simp] theorem toRun_active (record : MultiInstanceRecord) (occurrence : OccurrenceId) :
+    (record.toRun occurrence).active = record.active := by
   simp only [MultiInstanceRecord.toRun]
 
 theorem mem_multiInstanceList {m : MultiInstanceMap} {run : MultiInstanceRun} :

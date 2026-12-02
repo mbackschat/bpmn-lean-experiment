@@ -150,7 +150,7 @@ theorem countersFrom_alongside : Alongside program (Laws.State.CountersFrom star
     instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.same rfl rfl rfl
     defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held.same rfl rfl rfl
     leaveInstance := fun le _ _ scope _ _ _ _ held => Laws.State.leaveScope_countersFrom held scope
-    runs := fun _ _ _ _ held => held.same rfl rfl rfl }
+    runs := fun _ _ _ _ _ held => held.same rfl rfl rfl }
 
 theorem countersFrom_occurs : OccursAlongside program (Laws.State.CountersFrom start) where
   reserve s element scope formed _ _ _ held :=
@@ -258,7 +258,7 @@ theorem issuerOf_alongside : Alongside program (IssuerOf b) :=
     instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
     defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
     leaveInstance := fun le _ _ scope _ _ _ _ held => held.kept (Laws.State.leaveScope_issuerKept _ scope)
-    runs := fun _ _ _ _ held => held }
+    runs := fun _ _ _ _ _ held => held }
 
 theorem issuerOf_occurs : OccursAlongside program (IssuerOf b) where
   reserve s element scope _ _ _ _ held :=
@@ -341,7 +341,7 @@ theorem queuedFrom_alongside : Alongside program (QueuedFrom b) :=
     instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
     defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
     leaveInstance := fun le _ _ _ formed _ _ present held => held.kept (Laws.State.leaveScope_left formed present).queues
-    runs := fun _ _ _ _ held => held }
+    runs := fun _ _ _ _ _ held => held }
 
 theorem queuedFrom_occurs : OccursAlongside program (QueuedFrom b) where
   reserve s element scope _ _ _ _ held := held.kept (Laws.State.reserve_reserves s element scope).queues
@@ -500,7 +500,7 @@ theorem idleReported_alongside : Alongside program (IdleReported b) :=
       rw [Laws.State.deferBegins_eq]
       exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) rfl rfl fun _ none => none)
     leaveInstance := fun le _ _ scope _ _ _ _ held => idleReported_leave le held scope
-    runs := fun _ _ _ _ held => held.kept rfl rfl (.same rfl rfl) }
+    runs := fun _ _ _ _ _ held => held.kept rfl rfl (.same rfl rfl) }
 
 theorem idleReported_occurs : OccursAlongside program (IdleReported b) where
   reserve s element scope _ _ _ _ held :=
@@ -756,7 +756,7 @@ theorem reported_alongside : Alongside program (Reported b) :=
       rw [Laws.State.deferBegins_eq]
       exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
     leaveInstance := fun le _ _ scope _ _ _ _ held => reported_leave le held scope
-    runs := fun _ _ _ _ held => held.kept rfl (.same rfl rfl) (.same rfl rfl rfl) }
+    runs := fun _ _ _ _ _ held => held.kept rfl (.same rfl rfl) (.same rfl rfl rfl) }
 
 theorem reported_occurs : OccursAlongside program (Reported b) where
   reserve s element scope _ _ _ _ held :=

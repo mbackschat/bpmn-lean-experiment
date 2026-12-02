@@ -20,12 +20,12 @@ import {
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, orderedFind,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
-  occurrenceIdScope, heldList, runList, runReach,
+  occurrenceIdScope, runList, runReach,
 } from "../state.js";
 import { offerCounted } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
 import { instanceCallDepth } from "../state/call-depth.js";
-import { renameId, type Rename, renameScope, renameState, touchedArrivals } from "../state/rename.js";
+import { renameId, type Rename, renameScope, renameTouched, touchedArrivals } from "../state/rename.js";
 import { orderKey, runPositions, type RunLog } from "./order.js";
 
 /** The draft as the transition of the unit `unit`, the draft and the write log emptied. */
@@ -433,7 +433,7 @@ function compactAt(schedule: BranchSchedule, start: State, position: (unit: Unit
   const rename = renameBy(assigned, ([ordinal]) => ordinal);
   const continuation = (kept: Continuation): Continuation =>
     continuationRekey((id) => renameId(rename, id), (key) => renameScope(rename, key), kept);
-  const renamed = advanceCounters(rename, next, renameState(rename, renameBy(assigned, ([, position]) => position), continuation, state));
+  const renamed = advanceCounters(rename, next, renameTouched(rename, renameBy(assigned, ([, position]) => position), continuation, state));
   return committed({ ...renamed, issued: null, issuing: null, issueNext: 0 });
 }
 
@@ -489,15 +489,15 @@ function idleCandidates(state: State, dropped: readonly ScopeOccurrenceId[]): Sc
 
 /**
  * Lean's `commitSeed`: the scope occurrences a commit leaves the next closure's offer queue, before its renaming, none
- * while nothing is parked: those of the arrivals the renaming may move and of the held occurrences' and the runs'
- * resumes' reach entries, or every parked arrival's when the closure journalled the instance's completion.
+ * while nothing is parked: those of the arrivals the renaming may move and of the runs' resumes' reach entries, or every
+ * parked arrival's when the closure journalled the instance's completion. A held occurrence's reach entry stands in its
+ * own scope occurrence, which the renaming moves onto no other, so it needs no seed.
  */
 function commitSeed(state: State): ReportList {
   if (state.slots.parked === null) return null;
   const finished = orderedGet(state.transitions, unitRoot({ tag: UnitRootTag.Idle, scope: root }), compareUnitKey) !== undefined;
   const scopes = finished ? parkedList(state.slots.parked).map((waiting) => waiting.scope)
     : [...touchedArrivals(state.slots.parked, state.issued).map(occurrenceIdScope),
-      ...heldList(state.slots.held).map((held) => held.scope),
       ...runList(state.slots.compensation.runs).flatMap((run) => runReach(run).map((entry) => entry[0]))];
   return scopes.reduceRight<ReportList>((rest, scope) => ({ scope, rest }), null);
 }
@@ -519,6 +519,7 @@ export function orderJournal(schedule: BranchSchedule, start: State, state: Stat
     transitions: null, offerRounds: null, outboxes: null, queuedTokens: null, queuedSignals: null, draft: emptyDraft, busyCount,
     reachIn: reachUnmark(state.reachIn, dropped.flatMap(tokenReach)),
     idled: null, idleSeed: idleSeedOf(busyCount, idleCandidates(state, dropped.map((token) => token.scope))), tokensIn: null,
-    activations: pruneLeft(state), leftInstances: null, slots: { ...state.slots, parkedBy: null }, reporting: null, offerSeed: commitSeed(state),
+    activations: pruneLeft(state), leftInstances: null, reporting: null, offerSeed: commitSeed(state),
+    slots: { ...state.slots, parkedBy: null, touchedBodies: state.issued === null ? null : state.slots.touchedBodies },
   });
 }

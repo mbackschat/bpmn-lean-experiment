@@ -404,7 +404,7 @@ theorem runsFramed_stepAlongside (program : Program) : StepAlongside program (Ru
       (fun run member => (framed run member).owned.instanceScopes) (fun run member => (framed run member).unowned) made
     have unheld := orderJournal_instancesUnheld formed counted batches
       (fun run member => (framed run member).owned.instanceScopes) (fun run member => (framed run member).unheld) made
-    have shaped := orderJournal_shaped (program := program) (fun run member => (framed run member).shaped) made
+    have shaped := orderJournal_shaped (program := program) formed counted batches (fun run member => (framed run member).shaped) made
     refine ⟨Laws.MultiInstance.runsKeyed _, fun run member => ?_⟩
     obtain ⟨body, bodyScope, instanceScopes, ownScopes⟩ := owned run member
     exact ⟨⟨body, bodyScope, instanceScopes, ownScopes⟩, shaped run member, owns run member, unowned run member,

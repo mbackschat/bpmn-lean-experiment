@@ -103,9 +103,11 @@ structure RunsOps (program : Program) (inv : State → Prop) (settled : State �
     Laws.Flow.ResumedBy inv state element scope leave →
     inv (state.signal (.occur element scope leave writes rule)) ∧
     ∀ other, settled state other → settled (state.signal (.occur element scope leave writes rule)) other
-  /-- A handler's begin in its context, entered for it without calling an instance. -/
+  /-- A handler's begin in its context, entered for it without calling an instance, below the run's scope occurrence,
+  which stands. -/
   begin : ∀ state handler context scope, inv state → context ∈ state.scopes.map (·.id) →
     (∃ entry ∈ state.scopes, entry.id = context ∧ entry.element = some handler ∧ entry.calledInstance = none) →
+    scope ∈ state.scopes.map (·.id) →
     inv (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope })) ∧
       ∀ other, settled state other →
         settled (state.signal (.begin { element := handler, scope := context, continuation := .compensation scope })) other
@@ -445,7 +447,12 @@ theorem handler_keeps {inv : State → Prop} {settled : State → OccurrenceId �
     change ∃ entry ∈ entered.1.scopes, _
     rw [Laws.State.scopes_eq, scopesEq]
     exact ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl⟩
-  have begun := ops.begin _ handler _ scope stored.1 standsEntered entry
+  have standsScope : scope ∈ ({ entered.1 with slots := { entered.1.slots with compensation } } : State).scopes.map (·.id) := by
+    change _ ∈ entered.1.scopes.map _
+    rw [Laws.State.scopes_eq, scopesEq]
+    obtain ⟨old, inside, rfl⟩ := List.mem_map.mp stands
+    exact List.mem_map_of_mem (Laws.State.mem_scopeList_insert_of (ops.keyed state holds) inside (fresh old inside))
+  have begun := ops.begin _ handler _ scope stored.1 standsEntered entry standsScope
   have shape := ops.signalled { entered.1 with slots := { entered.1.slots with compensation } }
     (.begin { element := handler, scope := entered.2, continuation := .compensation scope })
   have scopesAfter : ∀ found, found ∈ (({ entered.1 with slots := { entered.1.slots with compensation } } : State).signal

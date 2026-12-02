@@ -82,7 +82,7 @@ theorem keyed_alongside : Alongside program Keyed :=
     instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
     defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
     leaveInstance := fun le s _ scope _ _ _ _ held => held.sublist (Laws.State.leaveScope_occurrences s scope)
-    runs := fun _ _ _ _ held => held }
+    runs := fun _ _ _ _ _ held => held }
 
 theorem keyed_occurs : OccursAlongside program Keyed where
   reserve _ element scope _ _ _ _ held := keyed_reserve held element scope

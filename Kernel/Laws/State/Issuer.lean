@@ -33,7 +33,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
     funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   have sameItems : (itemList ({ s with issuing := unit, issueNext := next, issued := tabled } : State).openItems) = itemList s.openItems :=
     items_congr rfl
-  exact {
+  refine {
   issued := ⟨fun occurrence member => issuedGrows _ (formed.issued.occurrences occurrence member),
     fun item member =>
       let ⟨owner, below, tabled⟩ := formed.issued.items item (items_same member rfl)
@@ -42,8 +42,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
     formed.issued.occurrencePositionsKept (fun _ => id) table, formed.issued.namesKept (fun _ => id) table,
     formed.issued.slotsGrow table fun issue slot held => (slots issue slot held).imp id (·.grow table)⟩
   distinct := ⟨formed.distinct.occurrencesKeyed, formed.distinct.items, formed.distinct.scopesKeyed, keys ▸ formed.distinct.keys⟩
-  startedOnce := formed.startedOnce
-  activations := formed.activations.congr rfl
+  startedOnce := formed.startedOnce, activations := formed.activations.congr rfl
   reservations := by unfold ReservationsUnstarted; rw [keys]; exact formed.reservations
   owned := ⟨formed.owned.occurrenceScopes, fun item member => formed.owned.itemScopes item (items_same member rfl),
     fun item member => formed.owned.itemOccurrences item (items_same member rfl),
@@ -82,7 +81,11 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   raises := formed.raises.transport (fun _ _ queued => queued) grows issuedGrows fun _ member _ => member
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
-  triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed, rounds := formed.rounds }
+  triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedIndexed := formed.parkedIndexed, rounds := formed.rounds
+  covered := ?covered }
+  case covered =>
+    exact formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl) table
+      grows issuedGrows (fun _ queued => queued)
 
 
 /-- Taking the running unit's next issue keeps a state well-formed under its fresh issuer (DC12): the table only

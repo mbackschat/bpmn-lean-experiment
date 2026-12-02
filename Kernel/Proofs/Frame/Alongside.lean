@@ -325,12 +325,13 @@ structure Alongside (program : Program) (rel : State → Prop) (srel : State →
   defer : ∀ s requests, WellFormed program s →
     (∀ request ∈ requests, Laws.Flow.BeginAnchored (fun t => WellFormed program t ∧ rel t) program s request) → rel s →
     rel (s.deferBegins requests)
-  /-- The Multi-Instance runs replaced by runs whose elements are anchored at their scope occurrences. -/
+  /-- The Multi-Instance runs replaced by runs whose elements are anchored at their scope occurrences, with their marks
+  for the commit (`FeatureSlots.touchedBodies`). -/
   leaveInstance : ∀ le s run scope, WellFormed program s → run ∈ s.slots.multiInstances →
     Iteration.active scope ∈ run.instances → scope ∈ scopeIds s → rel s → rel (s.leaveScope le scope)
-  runs : ∀ s (runs : MultiInstanceMap), WellFormed program s →
+  runs : ∀ s (runs : MultiInstanceMap) (marks : TreeMap OccurrenceId Unit compare), WellFormed program s →
     (∀ run ∈ multiInstanceList runs, Laws.Flow.Anchored (fun t => WellFormed program t ∧ rel t) program s run.element run.scope) →
-    rel s → rel { s with slots := { s.slots with multiInstanceMap := runs } }
+    rel s → rel { s with slots := { s.slots with multiInstanceMap := runs, touchedBodies := marks } }
 
 /-- A queued signal that queues no begin, makes no reservation and carries no trigger, no resume and places no work moves nothing `rel`
 reads. -/

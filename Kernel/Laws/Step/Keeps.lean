@@ -209,7 +209,8 @@ theorem begin_keeps (contract : HookContract hooks inv) (phases : BodyPhases inv
 /-- A request an arrival or a start makes names no reservation. -/
 theorem admitted_fresh {state : State} {element : ElementId} {scope : ScopeOccurrenceId} {incoming : Option FlowId}
     {trigger : StartTrigger} : Admitted state { element, scope, incoming, trigger } :=
-  ⟨by simp [Laws.State.names], by simp [Laws.State.names], by simp [Laws.State.InnerPlaced]⟩
+  ⟨by simp [Laws.State.names], by simp [Laws.State.names], by simp [Laws.State.InnerPlaced],
+    ⟨.flow, fun _ => .flow⟩⟩
 
 /-- The closure's next queued signal keeps `inv`: its work runs only once what it names stands, or changes nothing
 (`Laws.Step`'s queued work whose target is gone). -/

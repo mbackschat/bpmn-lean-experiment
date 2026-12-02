@@ -57,6 +57,12 @@ structure Cleared (before after : State) (scope : ScopeOccurrenceId) (keep : Lis
   slots : SlotsWithin before after
   /-- No arrival stays parked within `scope`. -/
   parkedOutside : ∀ waiting ∈ after.slots.parked, ¬ Within before waiting.occurrence.scope scope
+  /-- The closure's Multi-Instance marks stay. -/
+  marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true
+  /-- No occurrence stays held, and no Multi-Instance record stays, within `scope`. -/
+  heldOutside : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → ¬ Within before v scope
+  recordsOutside : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), after.slots.multiInstanceMap[k]? = some v →
+    ¬ Within before v.scope scope
   /-- The Multi-Instance bodies that stay are those whose scope occurrence does not lie within `scope`. -/
   bodies : after.slots.multiInstances = before.slots.multiInstances.filter (!(before.inside scope).contains ·.scope)
   issued : after.issued = before.issued
@@ -122,6 +128,18 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
     exact occurrenceStays occurrence old left
   have keys : ∀ occurrence ∈ after.occurrences, key after occurrence = key before occurrence := fun occurrence member =>
     key_congr (cleared.instances _ (housed occurrence member))
+  have covered : RenameCovered after := formed.covered.shrink (fun _ member => cleared.scopesSubset member)
+    (fun _ member => cleared.occurrencesSublist.subset member) (fun item member => ((cleared.items item).mp member).1)
+    (.of_eq cleared.issued) cleared.scopeGrows cleared.occurrenceGrows
+    (fun k v found => by
+      have was := cleared.slots.held k v found
+      obtain ⟨same, standing, -⟩ := formed.covered.held k v was
+      exact ⟨was, stays _ standing (notStrict _ (same ▸ cleared.heldOutside k v found))⟩)
+    (fun k v found => by
+      have was := cleared.slots.records found
+      exact ⟨was, stays _ (formed.covered.bodies k v was).1 (notStrict _ (cleared.recordsOutside k v found))⟩)
+    cleared.marks (fun request queued => formed.covered.begins request (queued.shrink
+      (fun _ member => cleared.signals ▸ member) (fun _ member => cleared.tokensSublist.subset member)))
   constructor
   · exact ⟨fun occurrence member => cleared.occurrenceGrows _ (formed.issued.occurrences occurrence
         (cleared.occurrencesSublist.subset member)),
@@ -256,6 +274,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
   · exact formed.parkedTargets.sub cleared.slots.parked
   · exact cleared.slots.indexed formed.parkedIndexed
   · exact formed.rounds.frame cleared.offerRounds cleared.transitions
+  · exact covered
 
 /-! ## Pruning occurrences and items -/
 
@@ -312,7 +331,12 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+  case covered =>
+    exact formed.covered.within (SlotsWithin.same prunes.slots) prunes.scopes (fun _ member => kept member) items
+      (.of_eq prunes.issued) grows prunes.occurrenceGrows
+      (fun _ queued => queued.shrink (fun _ member => prunes.signals ▸ member) (fun _ member => prunes.tokens ▸ member))
+      fun _ mark => prunes.slots ▸ mark
   case issued =>
     exact ⟨fun occurrence member => prunes.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport prunes.items (fun _ member => prunes.occurrences.subset member) prunes.ordinals
@@ -445,6 +469,12 @@ structure Left (before after : State) (scope : ScopeOccurrenceId) : Prop where
   slots : SlotsWithin before after
   /-- No arrival stays parked within `scope`. -/
   parkedOutside : ∀ waiting ∈ after.slots.parked, ¬ Within before waiting.occurrence.scope scope
+  /-- The closure's Multi-Instance marks stay. -/
+  marks : ∀ k, before.slots.touchedBodies.contains k = true → after.slots.touchedBodies.contains k = true
+  /-- No occurrence stays held, and no Multi-Instance record stays, within `scope`. -/
+  heldOutside : ∀ (k : OccurrenceId) v, after.slots.heldMap[k]? = some v → ¬ Within before v scope
+  recordsOutside : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), after.slots.multiInstanceMap[k]? = some v →
+    ¬ Within before v.scope scope
   issued : after.issued = before.issued
   issuing : after.issuing = before.issuing
   issueNext : after.issueNext = before.issueNext
@@ -488,7 +518,19 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+  case covered =>
+    exact formed.covered.shrink (fun _ member => left.scopesSubset member) (fun _ member => kept member)
+      (fun item member => ((left.items item).mp member).1) (.of_eq left.issued) grows left.occurrenceGrows
+      (fun k v found => by
+        have was := left.slots.held k v found
+        obtain ⟨same, standing, -⟩ := formed.covered.held k v was
+        exact ⟨was, stays _ standing (same ▸ left.heldOutside k v found)⟩)
+      (fun k v found => by
+        have was := left.slots.records found
+        exact ⟨was, stays _ (formed.covered.bodies k v was).1 (left.recordsOutside k v found)⟩)
+      left.marks (fun request queued => formed.covered.begins request (queued.shrink
+        (fun _ member => left.signals ▸ member) (fun _ member => left.tokensSublist.subset member)))
   case issued =>
     exact ⟨fun occurrence member => left.occurrenceGrows _ (formed.issued.occurrences occurrence (kept member)),
       issuedItems_transport left.openItemsSub (fun _ member => left.occurrencesSublist.subset member) left.ordinals

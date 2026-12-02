@@ -457,7 +457,7 @@ theorem formed_alongside (precedes : Compensable → Compensable → Prop) (prog
     rw [Laws.State.deferBegins_eq]
     exact kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
   leaveInstance le _ _ _ well _ _ present kept := kept.leaveScope le well present
-  runs _ _ _ _ kept := kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
+  runs _ _ _ _ _ kept := kept.same rfl rfl (Nat.le_refl _) rfl rfl (.refl _)
 
 /-- The completion pipeline's own phases keep `Formed` beside `WellFormed` where they keep `WellFormed`: starting a
 reservation begins it under its key and closing its items moves nothing `Formed` reads, removing an occurrence leaves

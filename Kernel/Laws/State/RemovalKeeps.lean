@@ -97,7 +97,10 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       status := by rw [shape]; exact cleared.status, failure := by rw [shape]; exact cleared.failure,
       journal := by rw [shape]; exact cleared.journal, transitions := by rw [shape]; exact cleared.transitions, started := by rw [shape]; exact cleared.started, slots := ?_,
       parkedOutside := fun waiting member =>
-        cleared.parkedOutside waiting ((leaveScope_slots s scope).1 ▸ member) }
+        cleared.parkedOutside waiting ((leaveScope_slots s scope).1 ▸ member),
+      marks := fun k mark => by rw [leaveScope_slots_eq]; exact cleared.marks k mark,
+      heldOutside := fun k v found => cleared.heldOutside k v (by rw [leaveScope_slots_eq] at found; exact found),
+      recordsOutside := fun k v found => cleared.recordsOutside k v (by rw [leaveScope_slots_eq] at found; exact found) }
   rotate_right
   · obtain ⟨parked, bodies, runs⟩ := leaveScope_slots s scope
     exact ⟨fun _ member => cleared.slots.parked _ (parked ▸ member),
@@ -106,7 +109,8 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
         have kept := cleared.slots.indexed indexed
         unfold ParkedIndexed at kept ⊢
         rw [leaveScope_slots_eq]
-        exact kept⟩
+        exact kept,
+      fun k v found => cleared.slots.held k v (by rw [leaveScope_slots_eq] at found; exact found)⟩
   · rw [shape]
     simpa only [ScopeOccurrence.parent_eq, List.not_mem_nil, or_false] using cleared.occurrences occurrence
   · rw [shape]
