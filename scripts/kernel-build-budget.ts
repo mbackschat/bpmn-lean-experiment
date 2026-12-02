@@ -2,12 +2,12 @@
  * The measured half of guard 15 and the growth probe of guard 22
  * (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation), for the hosted lanes.
  *
- * `lean` builds a fresh clone of HEAD and fails on a clean executable build above 3 minutes, a body or interface edit of
+ * `lean` builds a fresh clone of HEAD and fails on a clean executable build above 200 seconds, a body or interface edit of
  * the largest feature or admission module above 30 seconds, or any single module above 30 seconds. It also proves
  * `scripts/kernel-dispatch.lean` against a seeded violation (guard 23), which only a built kernel can show.
- * `growth` copies every feature and admission module three times under renamed namespaces and holds the fourfold kernel
- * to the same edit and module bounds and to its own clean-build bound (`budgetSeconds.fourfoldBuild`, 3.5 minutes): build
- * cost that grows with the code fails here, while the code is still small.
+ * `growth` builds the single kernel clean, then copies every feature and admission module three times under renamed
+ * namespaces and holds the copies' build to a bound per copy (`budgetSeconds.featureCopy`) and the fourfold kernel to the
+ * same edit and module bounds: build cost that grows with the features fails here, while the code is still small.
  * `typescript` needs `node_modules`, which the hosted Lean lane does not install, so the runtime lane runs it.
  * `calibrate` builds a pinned reference and prints its CPU seconds, so `lean` and `growth` hold their Lean timings to
  * the bounds in seconds on the reference runner (`calibration`): hosted runners of one image differ in speed by up to 1.7x.
@@ -26,11 +26,13 @@ import { loadTree, repositoryRoot } from "./kernel-guard-scan.ts";
 import { branchCommits, reportLines } from "./kernel-guard-report.ts";
 
 /**
- * Guard 15's bounds, and guard 22's fourfold clean build (`fourfoldBuild`). The owner set the fourfold bound apart on
- * 2026-11-30: on the slowest hosted CPU seen (AMD EPYC 7763) the fourfold kernel built in 188-194 s against 143-145 s on
- * an EPYC 9V74, identical code, so 180 s failed on about half the runners while the single kernel built in 162.5 s.
+ * Guard 15's bounds, and guard 22's bound on the build of one feature copy (`featureCopy`). The owner set both on
+ * 2026-12-02, after DC21's laws took the single kernel to 181.3 s and the fourfold one to 211.7 s on the reference
+ * runner (hosted run 46871279475, both AMD EPYC 7763), against bounds of 180 s and 210 s, while one copy of every
+ * feature and admission module still cost 10.1 s: the growth was shared law volume, which an absolute fourfold bound
+ * charged twice, and the probe now bounds what grows with the features.
  */
-export const budgetSeconds = { cleanBuild: 180, fourfoldBuild: 210, edit: 30, singleModule: 30, typeCheck: 10, tests: 60 } as const;
+export const budgetSeconds = { cleanBuild: 200, featureCopy: 15, edit: 30, singleModule: 30, typeCheck: 10, tests: 60 } as const;
 
 /**
  * The reference build that turns a hosted Lean timing into seconds on the reference runner, the AMD EPYC 7763 on which
@@ -182,6 +184,19 @@ function measureEdits(lean: Lean, directory: string, label: string, factor: numb
     });
   }
   return findings;
+}
+
+/**
+ * Guard 22: the findings of the copies' build on top of the built single kernel, its seconds per copy scaled by
+ * `factor` to the reference runner, and each copied module held to guard 15's module bound. A build that printed no
+ * timing fails (guard 23).
+ */
+export function copyFindings(seconds: number, copies: number, modules: readonly ModuleTime[], factor = 1): string[] {
+  const perCopy = seconds / copies;
+  const findings = perCopy * factor > budgetSeconds.featureCopy
+    ? [`G22 fourfold kernel: each of the ${copies} copies built in ${timing(perCopy, factor)}, above the ${budgetSeconds.featureCopy} s bound`]
+    : [];
+  return [...findings, ...buildFindings("fourfold kernel copies build", seconds, Number.POSITIVE_INFINITY, modules, factor)];
 }
 
 function cleanBuild(lean: Lean, label: string, bound: number, factor: number): string[] {
@@ -364,13 +379,22 @@ export function inflateLayer(kernelDirectory: string, layer: string, copies: rea
 function growthProbe(): string[] {
   const scale = runnerScale(process.env);
   return [...scale.findings, ...inClone((lean, directory) => {
+    // The copies build on top of the built single kernel, so their build holds only their own cost: two clean builds,
+    // subtracted, read it from 3.5 s to 12.1 s per copy on one machine and commit (2026-12-02), and a second clean build
+    // would not fit the job's 10 minutes.
+    const single = cleanBuild(lean, "kernel", budgetSeconds.cleanBuild, scale.factor);
+    if (single.some((finding) => finding.startsWith("G15 kernel: clean build failed"))) return single;
+    const copies = [2, 3, 4];
     const kernel = path.join(directory, "Kernel");
-    const created = ["Feature", "Admission"].flatMap((layer) => inflateLayer(kernel, layer, [2, 3, 4]));
-    if (created.length === 0) return ["G23: the growth probe copied no feature or admission module"];
+    const created = ["Feature", "Admission"].flatMap((layer) => inflateLayer(kernel, layer, copies));
+    if (created.length === 0) return [...single, "G23: the growth probe copied no feature or admission module"];
     const rootFile = path.join(directory, "Kernel.lean");
     const root = readFileSync(rootFile, "utf8");
     writeFileSync(rootFile, root.replace("module\n", `module\n\n${created.map((module) => `public import ${module}`).join("\n")}`));
-    return [...cleanBuild(lean, "fourfold kernel", budgetSeconds.fourfoldBuild, scale.factor), ...measureEdits(lean, directory, "fourfold kernel", scale.factor)];
+    const build = lean(kernelTargets);
+    console.log(`fourfold kernel copies build: ${timing(build.seconds, scale.factor)}, ${timing(build.seconds / copies.length, scale.factor)} per copy, ${moduleTimes(build.output).length} modules`);
+    if (build.status !== 0) return [...single, `G22 fourfold kernel: the copies' build failed\n${build.output}`];
+    return [...single, ...copyFindings(build.seconds, copies.length, moduleTimes(build.output), scale.factor), ...measureEdits(lean, directory, "fourfold kernel", scale.factor)];
   })];
 }
 

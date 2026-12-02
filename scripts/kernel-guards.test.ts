@@ -13,7 +13,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import {
-  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale, stealTicks,
+  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale, stealTicks,
   worstModule,
 } from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
@@ -497,13 +497,15 @@ test("the measured lane parses module timings, enforces its bounds and rejects a
   assert.match(buildFindings("clean", 1, 180, [])[0] ?? "", /read no module timings/u);
 });
 
-test("the growth probe holds the fourfold kernel to its own clean-build bound, the single kernel to guard 15's", () => {
-  // The slowest hosted runner's fourfold build of 2026-11-30 (AMD EPYC 7763, 194.0 s) passes the probe's bound and
-  // would fail the single kernel's.
-  const timings = [{ module: "Kernel.Step", seconds: 4 }];
-  assert.deepEqual(buildFindings("fourfold kernel clean build", 194, budgetSeconds.fourfoldBuild, timings), []);
-  assert.equal(buildFindings("kernel clean build", 194, budgetSeconds.cleanBuild, timings).length, 1);
-  assert.equal(buildFindings("fourfold kernel clean build", 211, budgetSeconds.fourfoldBuild, timings).length, 1);
+test("the growth probe holds the copies' build to its bound per copy and its modules to guard 15's", () => {
+  // 86afaddc5's copies cost (211.7 - 181.3) / 3 = 10.1 s each on the reference runner (hosted run 46871279475).
+  const timings = [{ module: "Kernel.FeatureCopy2.Flow", seconds: 4 }];
+  assert.deepEqual(copyFindings(30.4, 3, timings), []);
+  assert.deepEqual(copyFindings(30.4, 3, timings, 1.5), [
+    "G22 fourfold kernel: each of the 3 copies built in 15.2 s on the reference runner (10.1 s here), above the 15 s bound",
+  ]);
+  assert.match(copyFindings(30.4, 3, [{ module: "Kernel.FeatureCopy2.Flow", seconds: 31 }]).join("\n"), /FeatureCopy2\.Flow took 31\.0 s, above 30 s/u);
+  assert.match(copyFindings(30.4, 3, []).join("\n"), /read no module timings/u);
 });
 
 test("the measured lane holds its Lean timings to the bounds in seconds on the reference runner", () => {
@@ -512,10 +514,10 @@ test("the measured lane holds its Lean timings to the bounds in seconds on the r
   assert.equal(at(calibration.referenceCpuSeconds), 1);
   // A runner twice as fast as the reference: 120 s here is 240 s there, so it fails a bound its own seconds pass.
   assert.deepEqual(buildFindings("kernel clean build", 120, budgetSeconds.cleanBuild, timings, at(calibration.referenceCpuSeconds / 2)), [
-    "G15 kernel clean build: 240.0 s on the reference runner (120.0 s here), above the 180 s bound",
+    "G15 kernel clean build: 240.0 s on the reference runner (120.0 s here), above the 200 s bound",
   ]);
-  // A slower runner: 190 s here is about 175 s there, within the bound its own seconds breach.
-  assert.deepEqual(buildFindings("kernel clean build", 190, budgetSeconds.cleanBuild, timings, at(60)), []);
+  // A slower runner: 210 s here is about 193 s there, within the bound its own seconds breach.
+  assert.deepEqual(buildFindings("kernel clean build", 210, budgetSeconds.cleanBuild, timings, at(60)), []);
   assert.match(buildFindings("edit", 20, budgetSeconds.edit, [{ module: "Kernel.Step", seconds: 20 }], 2).join("\n"), /Kernel\.Step took 40\.0 s on the reference runner/u);
 });
 

@@ -23,7 +23,7 @@ const projectRoot = fileURLToPath(new URL("../", import.meta.url));
  * Allowance for one focused native driver build.
  *
  * Measured on the old library: a cold build of one driver's closure took 3 min 36 s at one Lean thread on the hosted
- * runner (2026-10-22); the kernel's clean executable build is bounded by guard 15's 3 minutes.
+ * runner (2026-10-22); the kernel's clean executable build is bounded by guard 15's 200 seconds.
  */
 export const nativeLeanDriverBuildTimeoutMs = 600_000;
 
