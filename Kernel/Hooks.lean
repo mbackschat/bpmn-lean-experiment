@@ -254,10 +254,11 @@ def Ctx.nameFits (ctx : Ctx) (state : State) (name : InstanceName) (bound : Nat)
 /-- Whether `element`, running in the scope occurrence `scope`, is an instance of its own Multi-Instance Activity:
 `scope` is a Multi-Instance instance's and belongs to `element`. An element inside an instance of an enclosing
 Multi-Instance Sub-Process, or inside a called instance of a Multi-Instance Call, runs in a scope of another element
-(#116). -/
+(#116). The scope's element is asked first: one lookup rules out the scopes of other elements, nearly every scope,
+before the role (`Step.scopeRole`) may pass over the running Multi-Instance Activities. -/
 def Ctx.runsAsInstance (ctx : Ctx) (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : Bool :=
-  ctx.scopeRole state scope == .multiInstanceInstance &&
-    (state.scopeOf? scope).bind (·.element) == some element
+  (state.scopeOf? scope).bind (·.element) == some element &&
+    ctx.scopeRole state scope == .multiInstanceInstance
 
 /-- `bindings` with only the last binding of each target, by target name: a target bound twice keeps the value written
 last, as CIB's sequential writes do, and the bindings, one per target, then commute, so they are kept in the name order

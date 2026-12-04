@@ -537,7 +537,7 @@ theorem runsAsInstance_entry {ctx : Ctx} {state : State} {element : ElementId} {
     (runs : ctx.runsAsInstance state element scope = true) :
     ∃ entry, state.scopeOf? scope = some entry ∧ entry.element = some element := by
   unfold Ctx.runsAsInstance at runs
-  have found := beq_iff_eq.mp ((Bool.and_eq_true _ _).mp runs).2
+  have found := beq_iff_eq.mp ((Bool.and_eq_true _ _).mp runs).1
   cases entry : state.scopeOf? scope with
   | none => simp [entry] at found
   | some entry' =>
