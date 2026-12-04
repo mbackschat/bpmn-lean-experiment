@@ -143,18 +143,21 @@ theorem retain_eq (state : State) (kept added : List Compensable) :
   unfold State.retain; rfl
 
 theorem storeRun_eq (state : State) (run : CompensationRun) :
-    state.storeRun run = { state with slots := { state.slots with compensation := state.slots.compensation.putRun run } } := by
+    state.storeRun run = { state with slots := { state.slots with compensation := state.slots.compensation.putRun run }
+                                      reporting := state.reachReported (state.slots.compensation.putReach run) } := by
   unfold State.storeRun; rfl
 
 theorem startRun_eq (state : State) (kept : List Compensable) (run : CompensationRun) :
     state.startRun kept run =
       { state with slots := { state.slots with
           compensation := { state.slots.compensation.putRun run with
-            retained := kept, touchedRetained := min kept.length state.slots.compensation.touchedRetained } } } := by
+            retained := kept, touchedRetained := min kept.length state.slots.compensation.touchedRetained } }
+                   reporting := state.reachReported (state.slots.compensation.putReach run) } := by
   unfold State.startRun; rfl
 
 theorem eraseRun_eq (state : State) (key : RunKey) :
-    state.eraseRun key = { state with slots := { state.slots with compensation := state.slots.compensation.removeRun key } } := by
+    state.eraseRun key = { state with slots := { state.slots with compensation := state.slots.compensation.removeRun key }
+                                      reporting := state.reachReported (state.slots.compensation.removeReach key) } := by
   unfold State.eraseRun; rfl
 
 theorem unholdRun_eq (state : State) (key : RunKey) (context : ScopeOccurrenceId) :
@@ -163,7 +166,8 @@ theorem unholdRun_eq (state : State) (key : RunKey) (context : ScopeOccurrenceId
   unfold State.unholdRun; rfl
 
 theorem dropRuns_eq (state : State) (inside : List ScopeOccurrenceId) :
-    state.dropRuns inside = { state with slots := { state.slots with compensation := state.slots.compensation.dropScopes inside } } := by
+    state.dropRuns inside = { state with slots := { state.slots with compensation := state.slots.compensation.dropScopes inside }
+                                         reporting := state.reachReported (state.slots.compensation.dropReach inside) } := by
   unfold State.dropRuns; rfl
 
 end Kernel.Laws.State

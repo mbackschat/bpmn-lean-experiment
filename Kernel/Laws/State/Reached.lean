@@ -5,12 +5,11 @@ public import Kernel.Laws.State.ReachKept
 /-! # Laws of the kernel state: the reach reports a body makes (DC21)
 
 What the offer of a parked join slot reads of its scope occurrence beside its arrivals (`ReachAgree`): the reach entries
-(`State.reachIn`) and the records of the parked occurrences keyed in it (`State.occurrenceMap`). Every writer of either
-reports the scope occurrences it changes while an arrival is parked (`State.reachReported`, `State.reporting`), so a
+(`State.reachIn`), the records of the parked occurrences keyed in it (`State.occurrenceMap`) and the compensation runs'
+resumes there (`Compensations.resumes`). Every writer of any of them reports the scope occurrences it changes while an
+arrival is parked (`State.reachReported`, `State.reporting`; a compensation writer through `ResumesReported`), so a
 body and the hooks its conclusion runs leave every scope occurrence where the state they started from parked an arrival
-as it was, or report it, or report a parking change there (`ReachReported`). The compensation runs' resumes, which an
-Inclusive join reads too, are not reported here: the closure marks the scope occurrences that hold them before or after
-each micro-step (`Step.OfferQueue.markReported`). Nothing executable imports this module.
+as it was, or report it, or report a parking change there (`ReachReported`). Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -29,8 +28,9 @@ def OfferAgree (s t : State) (scope scope' : ScopeOccurrenceId) : Prop :=
 /-- `s` and `t` agree at the scope occurrence `x` on what a parked join's offer reads there besides the arrivals and
 the resumes: the reach entries, and the record of every occurrence keyed in `x` that `s` holds parked. -/
 def ReachAgree (s t : State) (x : ScopeOccurrenceId) : Prop :=
-  s.reachIn.getD x ∅ = t.reachIn.getD x ∅ ∧ ∀ id : OccurrenceId, id.scope = x → s.slots.parkedMap.contains id = true →
-    s.occurrenceMap[id]? = t.occurrenceMap[id]?
+  s.reachIn.getD x ∅ = t.reachIn.getD x ∅ ∧ (∀ id : OccurrenceId, id.scope = x → s.slots.parkedMap.contains id = true →
+    s.occurrenceMap[id]? = t.occurrenceMap[id]?) ∧
+    s.slots.compensation.resumes.getD x ∅ = t.slots.compensation.resumes.getD x ∅
 
 /-- Every reach report of `s` is one of `t`. -/
 def ReachGrows (s t : State) : Prop := ∀ x ∈ s.reporting, x ∈ t.reporting
@@ -41,8 +41,9 @@ def ReachStep (s t : State) : Prop :=
   ReachGrows s t ∧ ∀ x, ReachAgree s t x ∨ x ∈ t.reporting ∨ s.slots.parkedMap.isEmpty = true
 
 theorem ReachStep.same {s t : State} (index : t.reachIn = s.reachIn) (records : t.occurrenceMap = s.occurrenceMap)
-    (reports : t.reporting = s.reporting) : ReachStep s t :=
-  ⟨fun _ inside => reports ▸ inside, fun _ => .inl ⟨index ▸ rfl, fun _ _ _ => records ▸ rfl⟩⟩
+    (reports : t.reporting = s.reporting)
+    (resumes : t.slots.compensation.resumes = s.slots.compensation.resumes := by exact rfl) : ReachStep s t :=
+  ⟨fun _ inside => reports ▸ inside, fun _ => .inl ⟨index ▸ rfl, fun _ _ _ => records ▸ rfl, resumes ▸ rfl⟩⟩
 
 /-- A writer that reports `scopes` and the records `ids` (`State.reachReported`) and agrees at every scope occurrence it
 does not report keeps `ReachStep`. -/
@@ -88,46 +89,70 @@ theorem reachUnmark_getD_apart (index : ReachIndex) {entries : List (ScopeOccurr
 
 /-- A writer that moves the reach index by `added` and `removed`, writes the occurrence records only under `ids`, and
 reports `scopes`, which hold the scope occurrence of every entry it moves, and the records `ids` keeps `ReachStep`. -/
-theorem ReachStep.move {s t : State} {scopes : List ScopeOccurrenceId} {ids : List OccurrenceId}
+theorem ReachStep.moveOff {s t : State} {scopes : List ScopeOccurrenceId} {ids : List OccurrenceId}
     (added removed : List (ScopeOccurrenceId × ReachKey)) (index : t.reachIn = reachUnmark (reachMark s.reachIn added) removed)
     (records : ∀ id : OccurrenceId, id ∉ ids → t.occurrenceMap[id]? = s.occurrenceMap[id]?)
     (reports : t.reporting = s.reachReported scopes ids)
-    (covers : ∀ entry ∈ added ++ removed, entry.1 ∈ scopes) : ReachStep s t :=
+    (covers : ∀ entry ∈ added ++ removed, entry.1 ∈ scopes)
+    (resumes : ∀ x, x ∉ scopes → t.slots.compensation.resumes.getD x ∅ = s.slots.compensation.resumes.getD x ∅) :
+    ReachStep s t :=
   .report reports fun x unlisted unparked => by
     have apart : ∀ entry ∈ added ++ removed, entry.1 ≠ x := fun entry member same => unlisted (same ▸ covers entry member)
-    refine ⟨?_, fun id scope parked => (records id fun member => ?_).symm⟩
+    refine ⟨?_, fun id scope parked => (records id fun member => ?_).symm, (resumes x unlisted).symm⟩
     · rw [index, reachUnmark_getD_apart _ fun entry member => apart entry (List.mem_append_right _ member),
         reachMark_getD_apart _ fun entry member => apart entry (List.mem_append_left _ member)]
     · rw [unparked id member scope] at parked
       cases parked
 
+/-- `ReachStep.moveOff` for a writer that keeps the resumes. -/
+theorem ReachStep.move {s t : State} {scopes : List ScopeOccurrenceId} {ids : List OccurrenceId}
+    (added removed : List (ScopeOccurrenceId × ReachKey)) (index : t.reachIn = reachUnmark (reachMark s.reachIn added) removed)
+    (records : ∀ id : OccurrenceId, id ∉ ids → t.occurrenceMap[id]? = s.occurrenceMap[id]?)
+    (reports : t.reporting = s.reachReported scopes ids)
+    (covers : ∀ entry ∈ added ++ removed, entry.1 ∈ scopes)
+    (resumes : t.slots.compensation.resumes = s.slots.compensation.resumes := by exact rfl) : ReachStep s t :=
+  .moveOff added removed index records reports covers fun _ _ => by rw [resumes]
+
 /-- A writer that moves the reach index by `added` and `removed`, keeps the records and reports the scope occurrences
 of the entries it moves keeps `ReachStep`. -/
 theorem ReachStep.shift {s t : State} (added removed : List (ScopeOccurrenceId × ReachKey))
     (index : t.reachIn = reachUnmark (reachMark s.reachIn added) removed) (records : t.occurrenceMap = s.occurrenceMap)
-    (reports : t.reporting = s.reachReported ((added ++ removed).map (·.1))) : ReachStep s t :=
-  .move added removed index (fun _ _ => by rw [records]) reports fun entry member => List.mem_map.mpr ⟨entry, member, rfl⟩
+    (reports : t.reporting = s.reachReported ((added ++ removed).map (·.1)))
+    (resumes : t.slots.compensation.resumes = s.slots.compensation.resumes := by exact rfl) : ReachStep s t :=
+  .move added removed index (fun _ _ => by rw [records]) reports (fun entry member => List.mem_map.mpr ⟨entry, member, rfl⟩)
+    resumes
 
 /-- A writer that keeps the reach index, writes the records only under `ids` and reports them keeps `ReachStep`. -/
 theorem ReachStep.records {s t : State} {ids : List OccurrenceId} (index : t.reachIn = s.reachIn)
     (records : ∀ id : OccurrenceId, id ∉ ids → t.occurrenceMap[id]? = s.occurrenceMap[id]?)
-    (reports : t.reporting = s.reachReported [] ids) : ReachStep s t :=
-  .move [] [] index records reports fun _ member => nomatch member
+    (reports : t.reporting = s.reachReported [] ids)
+    (resumes : t.slots.compensation.resumes = s.slots.compensation.resumes := by exact rfl) : ReachStep s t :=
+  .move [] [] index records reports (fun _ member => nomatch member) resumes
 
 /-- A writer that keeps the reach index and writes the record `id` alone, reporting its scope occurrence whether or not
 an arrival is parked (`State.withoutRecord`), keeps `ReachStep`. -/
 theorem ReachStep.record {s t : State} {id : OccurrenceId} (index : t.reachIn = s.reachIn)
     (records : ∀ other : OccurrenceId, other ≠ id → t.occurrenceMap[other]? = s.occurrenceMap[other]?)
-    (reports : t.reporting = id.scope :: s.reporting) : ReachStep s t := by
+    (reports : t.reporting = id.scope :: s.reporting)
+    (resumes : t.slots.compensation.resumes = s.slots.compensation.resumes := by exact rfl) : ReachStep s t := by
   refine ⟨fun x inside => reports ▸ .tail _ inside, fun x => ?_⟩
   by_cases same : x = id.scope
   · exact .inr (.inl (reports ▸ same ▸ .head _))
-  · refine .inl ⟨index ▸ rfl, fun other scope _ => (records other fun named => same (named ▸ scope.symm)).symm⟩
+  · refine .inl ⟨index ▸ rfl, fun other scope _ => (records other fun named => same (named ▸ scope.symm)).symm, resumes ▸ rfl⟩
 
 /-- Two states that differ only in the order of their reports agree on `ReachStep`. -/
 theorem ReachStep.perm {s t : State} (index : t.reachIn = s.reachIn) (records : t.occurrenceMap = s.occurrenceMap)
-    (reports : s.reporting.Perm t.reporting) : ReachStep s t :=
-  ⟨fun _ inside => reports.mem_iff.mp inside, fun _ => .inl ⟨index ▸ rfl, fun _ _ _ => records ▸ rfl⟩⟩
+    (reports : s.reporting.Perm t.reporting)
+    (resumes : t.slots.compensation.resumes = s.slots.compensation.resumes := by exact rfl) : ReachStep s t :=
+  ⟨fun _ inside => reports.mem_iff.mp inside, fun _ => .inl ⟨index ▸ rfl, fun _ _ _ => records ▸ rfl, resumes ▸ rfl⟩⟩
+
+/-- A writer of the compensation runs that reports the scope occurrences `scopes` whose resumes it moves, and keeps the
+reach index and the records, keeps `ReachStep` (DC21). -/
+theorem ReachStep.resumes {s t : State} {scopes : List ScopeOccurrenceId} (index : t.reachIn = s.reachIn)
+    (records : t.occurrenceMap = s.occurrenceMap) (reports : t.reporting = s.reachReported scopes)
+    (resumes : ∀ x, x ∉ scopes → t.slots.compensation.resumes.getD x ∅ = s.slots.compensation.resumes.getD x ∅) :
+    ReachStep s t :=
+  .report (ids := []) reports fun x unlisted _ => ⟨index ▸ rfl, fun _ _ _ => records ▸ rfl, (resumes x unlisted).symm⟩
 
 /-- Two writers that keep the parked map between them compose: what the first leaves agreeing at a scope occurrence,
 the second agrees on, since the records it compares are those of the same parked occurrences. -/
@@ -137,7 +162,7 @@ theorem ReachStep.trans {s t u : State} (first : ReachStep s t) (second : ReachS
   rcases first.2 x with agree | reported | empty
   · rcases second.2 x with agree' | reported | empty
     · exact .inl ⟨agree.1.trans agree'.1, fun id scope held =>
-        (agree.2 id scope held).trans (agree'.2 id scope (parked ▸ held))⟩
+        (agree.2.1 id scope held).trans (agree'.2.1 id scope (parked ▸ held)), agree.2.2.trans agree'.2.2⟩
     · exact .inr (.inl reported)
     · exact .inr (.inr (parked ▸ empty))
   · exact .inr (.inl (second.1 _ reported))
@@ -181,7 +206,7 @@ def ReachReported (b s : State) : Prop :=
     ReachAgree b s x ∨ x ∈ s.reporting ∨ ∃ w ∈ s.slots.parkedBy.getD b.issuing [], w.occurrence.scope = x
 
 theorem ReachReported.refl (b : State) : ReachReported b b :=
-  ⟨rfl, fun _ inside => inside, fun _ _ => .inl ⟨rfl, fun _ _ _ => rfl⟩⟩
+  ⟨rfl, fun _ inside => inside, fun _ _ => .inl ⟨rfl, fun _ _ _ => rfl, rfl⟩⟩
 
 theorem parked_of_isEmpty {s : State} (empty : s.slots.parkedMap.isEmpty = true) (w : Parked) : w ∉ s.slots.parked := by
   intro member
@@ -223,9 +248,9 @@ theorem ReachReported.kept {b s t : State} (held : ReachReported b s) (parked : 
     Classical.byContradiction fun gone => lost ⟨v, inB, scopeV, gone⟩
   rcases local_ x ⟨w, member, scope⟩ with agree | reported | ⟨v, reportedV, scopeV⟩
   · rcases step.2 x with agree' | reported | empty
-    · refine .inl ⟨agree.1.trans agree'.1, fun id scopeId parkedB => ?_⟩
+    · refine .inl ⟨agree.1.trans agree'.1, fun id scopeId parkedB => ?_, agree.2.2.trans agree'.2.2⟩
       obtain ⟨v, inB, rfl⟩ := parked_of_contains parkedB
-      exact (agree.2 _ scopeId parkedB).trans (agree'.2 _ scopeId (contains_of_parked (kept v inB scopeId)))
+      exact (agree.2.1 _ scopeId parkedB).trans (agree'.2.1 _ scopeId (contains_of_parked (kept v inB scopeId)))
     · exact .inr (.inl reported)
     · exact absurd (kept w member scope) (parked_of_isEmpty empty w)
   · exact .inr (.inl (step.1 _ reported))
@@ -247,9 +272,9 @@ theorem ReachReported.trans {b s t : State} (first : ReachReported b s) (parked 
     Classical.byContradiction fun gone => lost ⟨v, inB, scopeV, gone⟩
   rcases local_ x ⟨w, member, scope⟩ with agree | reported | ⟨v, reportedV, scopeV⟩
   · rcases second.2.2 x ⟨w, kept w member scope, scope⟩ with agree' | reported | ⟨v, reportedV, scopeV⟩
-    · refine .inl ⟨agree.1.trans agree'.1, fun id scopeId parkedB => ?_⟩
+    · refine .inl ⟨agree.1.trans agree'.1, fun id scopeId parkedB => ?_, agree.2.2.trans agree'.2.2⟩
       obtain ⟨v, inB, rfl⟩ := parked_of_contains parkedB
-      exact (agree.2 _ scopeId parkedB).trans (agree'.2 _ scopeId (contains_of_parked (kept v inB scopeId)))
+      exact (agree.2.1 _ scopeId parkedB).trans (agree'.2.1 _ scopeId (contains_of_parked (kept v inB scopeId)))
     · exact .inr (.inl reported)
     · exact .inr (.inr ⟨v, issuer ▸ reportedV, scopeV⟩)
   · exact .inr (.inl (second.2.1 _ reported))
@@ -266,5 +291,86 @@ theorem Reported.refl (b : State) : Reported b b := ⟨.refl b, .refl b⟩
 theorem Reported.kept {b s t : State} (held : Reported b s) (issuing : t.issuing = s.issuing) (parked : ParkedStep s t)
     (reach : ReachStep s t) : Reported b t :=
   ⟨held.1.kept issuing parked, held.2.kept held.1 issuing reach parked.1⟩
+
+/-- `putRun` moves the resumes only at the scope occurrences `putReach` names. -/
+theorem putRun_resumes_off (c : Compensations) (run : CompensationRun) (x : ScopeOccurrenceId) (out : x ∉ c.putReach run) :
+    (c.putRun run).resumes.getD x ∅ = c.resumes.getD x ∅ := by
+  simp only [Compensations.putReach, List.map_append, List.mem_append, List.mem_map, not_or, not_exists, not_and] at out
+  show (reachUnmark (reachMark c.resumes run.toRecord.reach) _).getD x ∅ = _
+  rw [reachUnmark_getD_apart _ fun e m same => out.2 e m same, reachMark_getD_apart _ fun e m same => out.1 e m same]
+
+/-- `removeRun` moves the resumes only at the scope occurrences `removeReach` names. -/
+theorem removeRun_resumes_off (c : Compensations) (key : RunKey) (x : ScopeOccurrenceId) (out : x ∉ c.removeReach key) :
+    (c.removeRun key).resumes.getD x ∅ = c.resumes.getD x ∅ := by
+  simp only [Compensations.removeReach, List.mem_map, not_exists, not_and] at out
+  exact reachUnmark_getD_apart _ fun e m same => out e m same
+
+/-- Every run of a scope occurrence of `inside` resumes only where `dropReach` names. -/
+theorem dropReach_apart {c : Compensations} {inside : List ScopeOccurrenceId} {x : ScopeOccurrenceId}
+    (out : x ∉ c.dropReach inside) {key : RunKey} (member : key.scope ∈ inside) {record : RunRecord}
+    (found : c.runMap[key]? = some record) : x ∉ record.reach.map (·.1) := by
+  intro reached
+  obtain ⟨entry, inReach, named⟩ := List.mem_map.mp reached
+  refine out (List.mem_flatMap.mpr ⟨key.scope, member, List.mem_map.mpr ⟨entry, List.mem_flatMap.mpr ⟨record, ?_, inReach⟩,
+    named⟩⟩)
+  rw [Range.rangeValues_eq_filter _ (runAt_interval key.scope)]
+  exact List.mem_map.mpr ⟨(key, record),
+    List.mem_filter.mpr ⟨Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, beq_self_eq_true _⟩, rfl⟩
+
+/-- `dropScopes` moves the resumes only at the scope occurrences `dropReach` names: each run it removes is one of the
+runs it started from, in a scope occurrence of `inside`. -/
+theorem dropScopes_resumes_off (c : Compensations) (inside : List ScopeOccurrenceId) (x : ScopeOccurrenceId)
+    (out : x ∉ c.dropReach inside) : (c.dropScopes inside).resumes.getD x ∅ = c.resumes.getD x ∅ := by
+  refine (dropScopes_within (fun d => (∀ (key : RunKey) (record : RunRecord), d.runMap[key]? = some record → c.runMap[key]? = some record) ∧
+      d.resumes.getD x ∅ = c.resumes.getD x ∅) inside (fun d key member held => ⟨?_, ?_⟩) c
+    ⟨fun _ _ found => found, rfl⟩).2
+  · intro other record found
+    rw [removeRun_runMap, Std.ExtTreeMap.getElem?_erase] at found
+    split at found
+    · nomatch found
+    · exact held.1 other record found
+  · rw [removeRun_resumes_off d key x ?_, held.2]
+    simp only [Compensations.removeReach, List.mem_map, List.mem_flatMap, not_exists, not_and]
+    intro entry ⟨record, listed, inReach⟩ named
+    cases look : d.runMap[key]? with
+    | none => rw [look] at listed; nomatch listed
+    | some found =>
+      rw [look, Option.toList_some, List.mem_singleton] at listed
+      exact dropReach_apart out member (held.1 key found look) (List.mem_map.mpr ⟨entry, listed ▸ inReach, named⟩)
+
+/-- `reporting` keeps `s`'s reports and names every scope occurrence where the compensation runs `compensation` resume
+otherwise than `s`'s, unless `s` parks nothing: what a compensation writer reports (DC21). -/
+def ResumesReported (s : State) (compensation : Compensations) (reporting : List ScopeOccurrenceId) : Prop :=
+  (∀ x ∈ s.reporting, x ∈ reporting) ∧ ∀ x, s.slots.compensation.resumes.getD x ∅ = compensation.resumes.getD x ∅ ∨
+    x ∈ reporting ∨ s.slots.parkedMap.isEmpty = true
+
+/-- A writer that keeps the resumes reports nothing new. -/
+theorem ResumesReported.same (s : State) {compensation : Compensations}
+    (resumes : compensation.resumes = s.slots.compensation.resumes) : ResumesReported s compensation s.reporting :=
+  ⟨fun _ inside => inside, fun _ => .inl (by rw [resumes])⟩
+
+/-- A writer that reports `scopes` and keeps the resumes off them reports what it moves. -/
+theorem ResumesReported.reached {s : State} {compensation : Compensations} {scopes : List ScopeOccurrenceId}
+    (resumes : ∀ x, x ∉ scopes → compensation.resumes.getD x ∅ = s.slots.compensation.resumes.getD x ∅) :
+    ResumesReported s compensation (s.reachReported scopes) := by
+  have step := ReachStep.resumes (s := s)
+    (t := { s with slots := { s.slots with compensation }, reporting := s.reachReported scopes }) rfl rfl rfl resumes
+  exact ⟨step.1, fun x => (step.2 x).imp (·.2.2) id⟩
+
+/-- `putRun` reports the resumes it moves (`putRun_resumes_off`). -/
+theorem ResumesReported.putRun (s : State) (run : CompensationRun) :
+    ResumesReported s (s.slots.compensation.putRun run) (s.reachReported (s.slots.compensation.putReach run)) :=
+  .reached fun x out => putRun_resumes_off _ _ x out
+
+/-- `removeRun` reports the resumes it moves (`removeRun_resumes_off`). -/
+theorem ResumesReported.removeRun (s : State) (key : RunKey) :
+    ResumesReported s (s.slots.compensation.removeRun key) (s.reachReported (s.slots.compensation.removeReach key)) :=
+  .reached fun x out => removeRun_resumes_off _ _ x out
+
+/-- Storing compensation runs with what `ResumesReported` says keeps `ReachStep`. -/
+theorem ResumesReported.reachStep {s : State} {compensation : Compensations} {reporting : List ScopeOccurrenceId}
+    (reported : ResumesReported s compensation reporting) :
+    ReachStep s { s with slots := { s.slots with compensation }, reporting } :=
+  ⟨reported.1, fun x => (reported.2 x).imp (fun same => ⟨rfl, fun _ _ _ => rfl, same⟩) id⟩
 
 end Kernel.Laws.State

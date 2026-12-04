@@ -224,8 +224,8 @@ structure State where
   entries it counts, only by the State layer and `Kernel.Step`; the commit's renaming (`State.renameTouched`) recounts
   it or moves it at the entries the closure touched. -/
   reachIn : ReachIndex := ∅
-  /-- The running micro-step's reach reports (`State.reachReported`): the scope occurrences whose reach entries or parked
-  occurrences' records it changed while an arrival was parked, which a parked join's offer reads
+  /-- The running micro-step's reach reports (`State.reachReported`): the scope occurrences whose reach entries, parked
+  occurrences' records or compensation resumes it changed while an arrival was parked, which a parked join's offer reads
   (`Laws.State.ReachReported`), each report one cons. Written only by the State layer; the closure reads it once after
   each micro-step (`Step.OfferQueue.markReported`) and empties it, so it is empty between micro-steps
   (`Laws.Step.Unreported`) and at commit. -/

@@ -113,18 +113,21 @@ def retain (state : State) (kept added : List Compensable) : State :=
 
 /-- `run` in place of the compensation run under its key (`Compensations.putRun`). -/
 def storeRun (state : State) (run : CompensationRun) : State :=
-  { state with slots := { state.slots with compensation := state.slots.compensation.putRun run } }
+  { state with slots := { state.slots with compensation := state.slots.compensation.putRun run }
+               reporting := state.reachReported (state.slots.compensation.putReach run) }
 
 /-- A new compensation run `run`, which took its records out of the retained ones, leaving `kept`, a sublist of them,
 with the mark of their trailing records the closure may have written. -/
 def startRun (state : State) (kept : List Compensable) (run : CompensationRun) : State :=
   { state with slots := { state.slots with
       compensation := { state.slots.compensation.putRun run with
-        retained := kept, touchedRetained := min kept.length state.slots.compensation.touchedRetained } } }
+        retained := kept, touchedRetained := min kept.length state.slots.compensation.touchedRetained } }
+               reporting := state.reachReported (state.slots.compensation.putReach run) }
 
 /-- The compensation run of key `key` gone. -/
 def eraseRun (state : State) (key : RunKey) : State :=
-  { state with slots := { state.slots with compensation := state.slots.compensation.removeRun key } }
+  { state with slots := { state.slots with compensation := state.slots.compensation.removeRun key }
+               reporting := state.reachReported (state.slots.compensation.removeReach key) }
 
 /-- The handler context `context` no longer running in the run of key `key`. -/
 def unholdRun (state : State) (key : RunKey) (context : ScopeOccurrenceId) : State :=
@@ -132,7 +135,8 @@ def unholdRun (state : State) (key : RunKey) (context : ScopeOccurrenceId) : Sta
 
 /-- The compensation runs in the scope occurrences `inside` gone. -/
 def dropRuns (state : State) (inside : List ScopeOccurrenceId) : State :=
-  { state with slots := { state.slots with compensation := state.slots.compensation.dropScopes inside } }
+  { state with slots := { state.slots with compensation := state.slots.compensation.dropScopes inside }
+               reporting := state.reachReported (state.slots.compensation.dropReach inside) }
 
 end State
 

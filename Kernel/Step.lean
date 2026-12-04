@@ -430,7 +430,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
         settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
           (idle.reported schedule (log.record unit) unit after)
             runs
-            (offers.markReported unit state after) { after with reporting := [] }
+            (offers.markReported unit after) { after with reporting := [] }
       | none =>
         match nextIndexed hooks ctx log queue idle state with
         | (some (unit, token), queue, idle) => do
@@ -439,7 +439,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
           settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
             (idle.reported schedule (log.record unit) unit after)
               runs
-              (offers.markReported unit state after) { after with reporting := [] }
+              (offers.markReported unit after) { after with reporting := [] }
         | (none, queue, idle) =>
           match idleIndexed hooks body log idle state with
           | (some scope, idle) =>
@@ -452,7 +452,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
               settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
                 (idle.reported schedule (log.record unit) unit after)
                   runs
-                  (offers.markReported unit state after) { after with reporting := [] }
+                  (offers.markReported unit after) { after with reporting := [] }
           | (none, idle) => do
             let (found, offers) := reofferIndexed hooks body log state offers
             match ← found with
@@ -465,7 +465,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
                 settleIndexed hooks ctx fuel work (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
                   (idle.reported schedule (log.record unit) unit after)
                     runs
-                    (offers.markReported unit state after) { after with reporting := [] }
+                    (offers.markReported unit after) { after with reporting := [] }
             | none =>
               if state.idle State.root && state.queuedSignals.isEmpty then
                 let unit := UnitKey.ofRoot (.idle [])
@@ -484,7 +484,7 @@ def settleFrom (hooks : Hooks) (ctx : Ctx) (fuel work : Nat) (unit : UnitKey) (s
   let log := RunLog.record {} unit
   settleIndexed hooks ctx fuel work log (TokenQueue.ofQueued log state.queuedTokens)
     (IdleRanked.seeded ctx.program.options.branchSchedule log state) (seededRuns ctx.program.options.branchSchedule log state)
-    (OfferQueue.markReported unit start state { pending := start.offerSeed }) { state with reporting := [] }
+    (OfferQueue.markReported unit state { pending := start.offerSeed }) { state with reporting := [] }
 
 /-- Run an input's transition on a running instance, then settle. The input starts from an empty per-input record
 (journal, intents, draft and write log), and the records it completes take the compensation counter as it stands as

@@ -165,7 +165,8 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
       rw [clearInside_parkedMap, clearInside_parkedMap, tree, slots]
     have clearedReports : (State.withoutRecord s id |>.clearInside le scope).reporting.Perm
         (id.scope :: (s.clearInside le scope).reporting) := by
-      rw [clearInside_reporting, clearInside_reporting, cleared, items, tree, tokens, reachCleared]
+      have runs : (State.withoutRecord s id).slots.compensation = s.slots.compensation := by rw [withoutRecord_eq]
+      rw [clearInside_reporting, clearInside_reporting, cleared, items, tree, tokens, reachCleared, runs]
       exact reachReported_cons slots own _ _
     have clearedScopes : (State.withoutRecord s id |>.clearInside le scope).scopeMap = (s.clearInside le scope).scopeMap := by
       rw [clearInside_scopeMap_keys, clearInside_scopeMap_keys, withoutRecord_scopeMap]

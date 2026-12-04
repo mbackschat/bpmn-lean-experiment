@@ -5,6 +5,7 @@ public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.Resumes
 public import Kernel.Laws.State.Invariant
+public import Kernel.Laws.State.Reached
 
 /-! # Laws of compensation and Transaction cancellation: the rules
 
@@ -424,14 +425,15 @@ def StoredFrom (program : Program) (state : State) (resumed : Resume → Prop) (
 /-- What the compensation hooks need of the state operations they apply, for an invariant `inv`. -/
 structure CompensationOps (program : Program) (inv : State → Prop) : Prop where
   /-- The retained records replaced, from where `StoredFrom` says, and the runs by some of them. -/
-  store : ∀ state compensation, inv state → (∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs) →
+  store : ∀ state compensation reporting, inv state → (∀ run ∈ compensation.runs, run ∈ state.slots.compensation.runs) →
     StoredFrom program state (fun _ => False) compensation →
     (Laws.State.HoldersIndexed state.slots.compensation → Laws.State.HoldersIndexed compensation) →
     (Laws.State.ResumesCounted state.slots.compensation → Laws.State.ResumesCounted compensation) →
     (Laws.State.TriggersCounted state.slots.compensation → Laws.State.TriggersCounted compensation) →
     Laws.State.RecordsTabled state compensation →
     (Laws.State.TouchedCommitted state.slots.compensation → Laws.State.TouchedCommitted compensation) →
-    inv { state with slots := { state.slots with compensation } }
+    Laws.State.ResumesReported state compensation reporting →
+    inv { state with slots := { state.slots with compensation }, reporting }
   /-- The records retained and claimed are tabled and the runs leave issued occurrences (`Laws.State.RecordsTabled`). -/
   tabled : ∀ state, inv state → Laws.State.RecordsTabled state state.slots.compensation
   /-- A standing occurrence's key is tabled, so a record of its completion is. -/

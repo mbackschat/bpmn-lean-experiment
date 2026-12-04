@@ -392,6 +392,21 @@ for the commit's renaming. -/
       holders := holdersUnmark compensation.holders key [context]
       touchedRuns := compensation.touchedRuns.insert key () }
 
+/-- The scope occurrences whose resumes `putRun run` moves: those of the replaced run's and of `run`'s (DC21). -/
+@[expose] def Compensations.putReach (compensation : Compensations) (run : CompensationRun) : List ScopeOccurrenceId :=
+  (run.toRecord.reach ++ (compensation.runMap[run.key]?).toList.flatMap RunRecord.reach).map (·.1)
+
+/-- The scope occurrences whose resumes `removeRun key` moves: those of the removed run's (DC21). -/
+@[expose] def Compensations.removeReach (compensation : Compensations) (key : RunKey) : List ScopeOccurrenceId :=
+  ((compensation.runMap[key]?).toList.flatMap RunRecord.reach).map (·.1)
+
+/-- The scope occurrences whose resumes `dropScopes inside` moves: those of the dropped runs', each scope occurrence's
+runs one key range (`RunKey.scopeAnchor`) (DC21). -/
+@[expose] def Compensations.dropReach (compensation : Compensations) (inside : List ScopeOccurrenceId) :
+    List ScopeOccurrenceId :=
+  inside.flatMap fun scope =>
+    ((rangeValues compensation.runMap (RunKey.scopeAnchor scope) (·.scope == scope)).flatMap RunRecord.reach).map (·.1)
+
 /-- The scope occurrences `scopes` as a keyed set, built once, so that asking whether a scope occurrence is one of them
 is one lookup, never a pass over the list (DC21). -/
 @[expose] def scopeSet (scopes : List ScopeOccurrenceId) : TreeMap ScopeOccurrenceId Unit compare :=

@@ -14,7 +14,7 @@ import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDr
 import { below, clearedItems, clearedOccurrences, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
 import { eraseRange, rangeValues } from "./range.js";
 import { Terminal } from "./journal.js";
-import { featureSlotsClear, parkedReport, type ScopeOccurrenceId } from "./slots.js";
+import { compensationsDropReach, featureSlotsClear, parkedReport, type ScopeOccurrenceId } from "./slots.js";
 
 /** The closure's order of positions (`ctxPositionLe`), which orders the scope occurrences a removal leaves (DC25). */
 type PositionLe = (left: Issue, right: Issue) => boolean;
@@ -158,8 +158,8 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     },
     busyCount: busyUnmark(journalled.busyCount, gone),
     reachIn: reachUnmark(journalled.reachIn, clearedReach(state, scope, items, takenUnits)),
-    reporting: reachReported(journalled, () => clearedReach(state, scope, items, takenUnits).map(([at]) => at),
-      removed.map((occurrence) => occurrence.id)),
+    reporting: reachReported(journalled, () => [...clearedReach(state, scope, items, takenUnits).map(([at]) => at),
+      ...compensationsDropReach(state.slots.compensation, inside)], removed.map((occurrence) => occurrence.id)),
     calledIn: countUnmark(journalled.calledIn, called, compareInstanceName),
     leftInstances: leftRecord(journalled.leftInstances, called),
     idled: idleReport(journalled.idled, issuerUnit(journalled), gone),

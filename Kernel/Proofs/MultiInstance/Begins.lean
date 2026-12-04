@@ -201,9 +201,9 @@ theorem BeginsKept.removeVariable {program : Program} {s : State} (target : Scop
 
 /-- Storing compensation runs that resume only by reservations pending in `s` or in a state that kept the relation
 keeps `BeginsKept`. -/
-theorem BeginsKept.storeRuns {program : Program} {s : State} (compensation : Compensations)
+theorem BeginsKept.storeRuns {program : Program} {s : State} (compensation : Compensations) {reporting : List ScopeOccurrenceId}
     (resumes : ResumesPending (BeginsKept program T log unit) s compensation) (held : BeginsKept program T log unit s) :
-    BeginsKept program T log unit { s with slots := { s.slots with compensation } } :=
+    BeginsKept program T log unit { s with slots := { s.slots with compensation }, reporting } :=
   held.carry fun apart => ⟨fun o inside _ => .inl inside, fun element named => by
       rcases named with occur | compensate | resumed
       · exact .inl (.inl occur)
@@ -514,7 +514,7 @@ theorem beginsKept_stores (program : Program) (T : TreeMap UnitKey Transition co
     (unit : UnitKey) :
     StoresAlongside program (BeginsKept program T log unit) :=
   { (beginsKept_alongside program T log unit).toFrameAlongside with
-    storeRuns := fun _ compensation _ _ resumes _ held => held.storeRuns compensation resumes }
+    storeRuns := fun _ compensation _ _ resumes _ held _ _ => held.storeRuns compensation resumes }
 
 /-- The phases a micro-step's body runs keep `BeginsKept` of a snapshot of the transitions, which they journal nothing
 to; cancelling is `FrameAlongside.cancelOccurrence`. -/

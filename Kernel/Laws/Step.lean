@@ -211,7 +211,7 @@ theorem settleFrom_eq {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {unit : Unit
       settleIndexed hooks ctx fuel work (RunLog.record {} unit) (TokenQueue.ofQueued (RunLog.record {} unit) state.queuedTokens)
         (IdleRanked.seeded ctx.program.options.branchSchedule (RunLog.record {} unit) state)
         (seededRuns ctx.program.options.branchSchedule (RunLog.record {} unit) state)
-        (OfferQueue.markReported unit start state { pending := start.offerSeed }) { state with reporting := [] } := by
+        (OfferQueue.markReported unit state { pending := start.offerSeed }) { state with reporting := [] } := by
   unfold settleFrom; rfl
 
 /-- Two binds of one outcome agree when their continuations agree on its value. -/
@@ -250,7 +250,7 @@ theorem settleIndexed_eq_of {hooks : Hooks} {ctx : Ctx}
       R (log.record unit) (queue.ran (log.record unit) unit after.queuedTokens)
         (idle.reported ctx.program.options.branchSchedule (log.record unit) unit after)
         (rereadRuns ctx.program.options.branchSchedule runs (log.record unit) unit after)
-        (offers.markReported unit before after) { after with reporting := [] }) :
+        (offers.markReported unit after) { after with reporting := [] }) :
     ∀ (fuel work : Nat) (log : RunLog) (queue : TokenQueue) (idle : IdleRanked) (runs : ParkedIndex) (offers : OfferQueue)
       (state : State), R log queue idle runs offers state →
       settleIndexed hooks ctx fuel work log queue idle runs offers state = settle hooks ctx fuel work log state := by

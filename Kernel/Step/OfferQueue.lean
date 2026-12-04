@@ -8,11 +8,11 @@ public import Kernel.Step.Order
 `Step.reoffer?` offers every join slot at every quiescent point, so a closure that keeps many slots parked pays for
 each of them at each point. A refused offer reads, of the state, only its scope occurrence's reach entries, resumes and
 parked arrivals' records and its slot's arrivals (`Laws.Step.OfferStable`), and every writer of the reach entries, the
-records and the arrivals reports the scope occurrence (`FeatureSlots.parkedBy`, `State.reporting`). So the closure keeps,
-in its settle record beside the run log, the slots that may fire (`OfferQueue`): a slot refused at a quiescent point
-stays out until a micro-step reports its scope occurrence, or holds resumes there before or after it: the resumes stand
-only beside a compensation run, in its throw's scope occurrence, so a micro-step takes those few scope occurrences rather
-than its compensation writers reporting. A micro-step only leaves the scope occurrences pending, which the next read marks
+resumes, the records and the arrivals reports the scope occurrence (`FeatureSlots.parkedBy`, `State.reporting`). So the
+closure keeps, in its settle record beside the run log, the slots that may fire (`OfferQueue`): a slot refused at a
+quiescent point stays out until a micro-step reports its scope occurrence. A compensation writer reports the scope
+occurrences of the resumes it moves alone (`Compensations.putReach`, `removeReach`, `dropReach`), so a micro-step's
+reports never grow with the resumes the state holds. A micro-step only leaves the scope occurrences pending, which the next read marks
 (`OfferQueue.markPending`), and a closure starts from the commit's offer seed and its first unit's reports
 (`Step.settleFrom`), as every other slot was refused at the last closure's end (`Laws.Step.Rested`). The queue orders the slots as `offerKeys` does, so the first one that fires is `reoffer?`'s
 (`Laws.Step.reofferIndexed_eq`). Its places under `declarationDepthFirst` carry run positions, so the queue lives beside
@@ -77,13 +77,13 @@ def OfferQueue.markPending (ctx : Ctx) (log : RunLog) (state : State) (queue : O
       else ((scopeSlots state scope).foldl (mark ctx log state) marked.1, marked.2.insert scope ())) (queue, ∅)).1 with
     pending := [] }
 
-/-- The queue once the unit `unit` ran from `before` to `state`, with pending each scope occurrence it reported
-(`State.reporting`, `FeatureSlots.parkedBy`) and each holding resumes before or after it (`Compensations.resumes`),
-unless `state` parks nothing, so it has no join slot. -/
-def OfferQueue.markReported (unit : UnitKey) (before state : State) (queue : OfferQueue) : OfferQueue :=
+/-- The queue once the unit `unit` ran to `state`, with pending each scope occurrence it reported (`State.reporting`,
+among them every one whose resumes a compensation writer moved, and `FeatureSlots.parkedBy`), unless `state` parks
+nothing, so it has no join slot. -/
+def OfferQueue.markReported (unit : UnitKey) (state : State) (queue : OfferQueue) : OfferQueue :=
   if state.slots.parkedMap.isEmpty then queue
   else { queue with pending := state.reporting ++ (state.slots.parkedBy.getD unit []).map (·.occurrence.scope) ++
-    before.slots.compensation.resumes.keys ++ state.slots.compensation.resumes.keys ++ queue.pending }
+    queue.pending }
 
 /-- `reoffer?` over the queue's live places, the least first: a slot that is refused, or holds no arrival, leaves the
 queue; the first that fires, or fails, ends the read and keeps its place. `fuel` bounds the walk by the queue's size. -/

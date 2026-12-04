@@ -307,14 +307,14 @@ theorem runsOps_alongside {program : Program} (side : StoresAlongside program re
   keyed s holds := ops.keyed s holds.1
   slotsIssued s holds := ops.slotsIssued s holds.1
   tabled s holds := ops.tabled s holds.1
-  store s compensation holds kept contexts resumes provenance indexed counted triggered tabled committed :=
-    have stored := ops.store s compensation holds.1 kept contexts (fun run member element at_ leave resumed =>
+  store s compensation reporting holds kept contexts resumes provenance indexed counted triggered tabled committed reported :=
+    have stored := ops.store s compensation reporting holds.1 kept contexts (fun run member element at_ leave resumed =>
       (resumes run member element at_ leave resumed).imp fun _ => And.imp_left And.left)
-      (provenance.weaken fun _ => And.left) indexed counted triggered tabled committed
+      (provenance.weaken fun _ => And.left) indexed counted triggered tabled committed reported
     ⟨⟨stored.1, side.storeRuns s compensation holds.1 (fun run member context running =>
       (contexts run member context running).imp_right fun none ⟨body, inside, active⟩ => none body inside active)
       (fun run member element at_ leave resumed => .inr ((resumes run member element at_ leave resumed).imp
-        fun _ => And.imp_left And.right)) provenance holds.2⟩, stored.2⟩
+        fun _ => And.imp_left And.right)) provenance holds.2 reporting reported⟩, stored.2⟩
   enter s element parent locals holds stands anchor :=
     have entered := ops.enter s element parent locals holds.1 stands anchor
     ⟨⟨entered.1, side.enterScope s element parent locals none holds.1 stands
@@ -498,11 +498,12 @@ theorem compensationOps_alongside {program : Program} (side : StoresAlongside pr
   tabled s holds := ops.tabled s holds.1
   keyTabled s holds := ops.keyTabled s holds.1
   linkedIssued s holds := ops.linkedIssued s holds.1
-  store s compensation holds runs provenance indexed counted triggered tabled committed :=
-    ⟨ops.store s compensation holds.1 runs provenance indexed counted triggered tabled committed, side.storeRuns s compensation holds.1
+  store s compensation reporting holds runs provenance indexed counted triggered tabled committed reported :=
+    ⟨ops.store s compensation reporting holds.1 runs provenance indexed counted triggered tabled committed reported,
+      side.storeRuns s compensation holds.1
       (fun run member _ inside => .inl ⟨run, runs run member, inside⟩)
       (fun run member _ at_ leave resumed => .inl (.inr (.inr ⟨run, runs run member, at_, leave, resumed⟩)))
-      (provenance.mono fun _ => False.elim) holds.2⟩
+      (provenance.mono fun _ => False.elim) holds.2 reporting reported⟩
   takeCompletion s holds := ⟨ops.takeCompletion s holds.1, side.takeCompletion s holds.2⟩
   issued := ops.issued
   fail s failure holds := ⟨ops.fail s failure holds.1, side.signal holds.2 _⟩
@@ -684,7 +685,7 @@ theorem endsKept_alongside (b : State) (x : Option (OccurrenceId × OccurrenceKe
 theorem endsKept_stores (b : State) (x : Option (OccurrenceId × OccurrenceKey)) (program : Program) :
     StoresAlongside program (Laws.Step.EndsKept b x) :=
   { (endsKept_alongside b x program).toFrameAlongside with
-    storeRuns := fun _ _ _ _ _ _ kept => kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _) }
+    storeRuns := fun _ _ _ _ _ _ kept _ _ => kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _) }
 
 /-- The closure's phases keep an input's end facts from its start: journalling the draft as its unit's transition
 permutes them, and beginning and cancelling frame them (`Kernel.Laws.Step.EndsFrames`). Ordering the journal at the

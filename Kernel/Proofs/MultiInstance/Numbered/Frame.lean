@@ -251,9 +251,10 @@ theorem NumberedBy.signalBegin {below : Issue → Issue → Prop} {program : Pro
 /-- Storing compensation runs keeps `Numbered` when each reservation they resume is pending already or of an element
 that does not loop. -/
 theorem NumberedBy.storeRuns {below : Issue → Issue → Prop} {program : Program} {s : State} (compensation : Compensations)
-    (resumes : ∀ run ∈ compensation.runs, ∀ element at_ leave, run.resume = some (.occur element at_ leave) →
+    {reporting : List ScopeOccurrenceId} (resumes : ∀ run ∈ compensation.runs, ∀ element at_ leave, run.resume = some (.occur element at_ leave) →
       OccurPending s element ∨ ∀ loop, ¬ LoopOf program element loop)
-    (held : NumberedBy below program s) : NumberedBy below program { s with slots := { s.slots with compensation } } :=
+    (held : NumberedBy below program s) :
+    NumberedBy below program { s with slots := { s.slots with compensation }, reporting } :=
   held.shrink (.same rfl (fun _ inside => inside) rfl (.of_kept (.of_eq rfl rfl rfl rfl)) fun element pending => by
     rcases pending with occur | compensate | resumed
     · exact .inl (.inl occur)

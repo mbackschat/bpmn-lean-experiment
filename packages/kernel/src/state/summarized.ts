@@ -12,7 +12,10 @@
 import {
   busyMark,
   busyUnmark,
+  compensationsDropReach,
   compensationsDropScopes,
+  compensationsPutReach,
+  compensationsRemoveReach,
   compensationsRemoveRun,
   compensationsPutRun,
   compensationsUnholdContext,
@@ -176,9 +179,12 @@ export function retain(state: State, kept: readonly Compensable[], added: readon
   return { ...state, slots: { ...state.slots, compensation: { ...compensation, retained: [...kept, ...added], touchedRetained } } };
 }
 
-/** `run` in place of the compensation run under its key (`compensationsPutRun`). */
+/** `run` in place of the compensation run under its key (`compensationsPutRun`), reporting the resumes it moves. */
 export function storeRun(state: State, run: CompensationRun): State {
-  return { ...state, slots: { ...state.slots, compensation: compensationsPutRun(state.slots.compensation, run) } };
+  return {
+    ...state, slots: { ...state.slots, compensation: compensationsPutRun(state.slots.compensation, run) },
+    reporting: reachReported(state, () => compensationsPutReach(state.slots.compensation, run)),
+  };
 }
 
 /** A new compensation run `run`, which took its records out of the retained ones, leaving `kept`, marked for the commit. */
@@ -186,12 +192,16 @@ export function startRun(state: State, kept: readonly Compensable[], run: Compen
   return {
     ...state, slots: { ...state.slots, compensation: { ...compensationsPutRun(state.slots.compensation, run), retained: kept,
       touchedRetained: Math.min(kept.length, state.slots.compensation.touchedRetained) } },
+    reporting: reachReported(state, () => compensationsPutReach(state.slots.compensation, run)),
   };
 }
 
 /** The compensation run `trigger` started in `scope` gone. */
 export function eraseRun(state: State, scope: ScopeOccurrenceId, trigger: OccurrenceName): State {
-  return { ...state, slots: { ...state.slots, compensation: compensationsRemoveRun(state.slots.compensation, { scope, trigger }) } };
+  return {
+    ...state, slots: { ...state.slots, compensation: compensationsRemoveRun(state.slots.compensation, { scope, trigger }) },
+    reporting: reachReported(state, () => compensationsRemoveReach(state.slots.compensation, { scope, trigger })),
+  };
 }
 
 /** The handler context `context` no longer running in the run `trigger` started in `scope`. */
@@ -201,5 +211,8 @@ export function unholdRun(state: State, scope: ScopeOccurrenceId, trigger: Occur
 
 /** The compensation runs in the scope occurrences `inside` gone. */
 export function dropRuns(state: State, inside: readonly ScopeOccurrenceId[]): State {
-  return { ...state, slots: { ...state.slots, compensation: compensationsDropScopes(state.slots.compensation, inside) } };
+  return {
+    ...state, slots: { ...state.slots, compensation: compensationsDropScopes(state.slots.compensation, inside) },
+    reporting: reachReported(state, () => compensationsDropReach(state.slots.compensation, inside)),
+  };
 }

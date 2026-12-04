@@ -140,12 +140,13 @@ theorem quieted_scopes {s t : State} (quieted : Quieted s t) : t.scopes = s.scop
 /-! The State layer's compensation primitives, each read as `s` holding the compensation slot it writes. -/
 
 theorem storeRun_stored (s : State) (run : CompensationRun) :
-    s.storeRun run = stored s (s.slots.compensation.putRun run) :=
+    s.storeRun run = stored s (s.slots.compensation.putRun run) (s.reachReported (s.slots.compensation.putReach run)) :=
   Laws.State.storeRun_eq s run
 
 theorem startRun_stored (s : State) (kept : List Compensable) (run : CompensationRun) :
     s.startRun kept run = stored s { s.slots.compensation.putRun run with
-      retained := kept, touchedRetained := min kept.length s.slots.compensation.touchedRetained } :=
+      retained := kept, touchedRetained := min kept.length s.slots.compensation.touchedRetained }
+      (s.reachReported (s.slots.compensation.putReach run)) :=
   Laws.State.startRun_eq s kept run
 
 theorem retain_stored (s : State) (kept added : List Compensable) :
@@ -154,7 +155,7 @@ theorem retain_stored (s : State) (kept added : List Compensable) :
   Laws.State.retain_eq s kept added
 
 theorem eraseRun_stored (s : State) (key : RunKey) :
-    s.eraseRun key = stored s (s.slots.compensation.removeRun key) :=
+    s.eraseRun key = stored s (s.slots.compensation.removeRun key) (s.reachReported (s.slots.compensation.removeReach key)) :=
   Laws.State.eraseRun_eq s key
 
 theorem unholdRun_stored (s : State) (key : RunKey) (context : ScopeOccurrenceId) :
@@ -162,7 +163,8 @@ theorem unholdRun_stored (s : State) (key : RunKey) (context : ScopeOccurrenceId
   Laws.State.unholdRun_eq s key context
 
 theorem dropRuns_stored (s : State) (inside : List ScopeOccurrenceId) :
-    s.dropRuns inside = stored s (s.slots.compensation.dropScopes inside) :=
+    s.dropRuns inside = stored s (s.slots.compensation.dropScopes inside)
+      (s.reachReported (s.slots.compensation.dropReach inside)) :=
   Laws.State.dropRuns_eq s inside
 
 /-- `Compensation.beginHandler` keeps what `BeginKept` says, given what the advance of a group's nested run keeps. -/
@@ -427,18 +429,18 @@ of `run` with `readied` marked starts, and storing the advanced run under its ke
 `advance` and a join's `Signal.compensationReady` (DC30) store. -/
 theorem stored_formed {precedes : Compensable → Compensable → Prop} {scope : ScopeOccurrenceId}
     {trigger : OccurrenceName} {s begun : State} {run : CompensationRun} {readied : List Nat} {later : List Compensable}
-    {started : List (ScopeOccurrenceId × Compensable)} (runIn : run ∈ s.slots.compensation.runs)
-    (keyed : Keyed scope trigger run)
+    {started : List (ScopeOccurrenceId × Compensable)} {reporting : List ScopeOccurrenceId}
+    (runIn : run ∈ s.slots.compensation.runs) (keyed : Keyed scope trigger run)
     (post : BegunFormed precedes scope (started.map (·.2)) (started.map (·.1)) s begun)
     (perm : (later ++ started.map (·.2)).Perm run.pending) (progress : run.pending ≠ [] ∨ run.running ≠ [])
     (advanced : Advances precedes { run with readied } { run with readied, pending := later, running := run.running ++ started }
       (started.map (·.2))) (unblocked : ReadiedUnblocked precedes { run with readied }) :
     AdvanceFormed precedes scope trigger s (stored begun (begun.slots.compensation.putRun
-      { run with readied, pending := later, running := run.running ++ started })) := by
+      { run with readied, pending := later, running := run.running ++ started }) reporting) := by
   have member := post.kept run runIn
   have split := Laws.Compensation.runList_mem_isRun _ member keyed
   have runsPerm : (stored begun (begun.slots.compensation.putRun
-      { run with readied, pending := later, running := run.running ++ started })).slots.compensation.runs.Perm (begun.slots.compensation.runs.filter (!Feature.Compensation.isRun scope trigger ·) ++
+      { run with readied, pending := later, running := run.running ++ started }) reporting).slots.compensation.runs.Perm (begun.slots.compensation.runs.filter (!Feature.Compensation.isRun scope trigger ·) ++
         [{ run with readied, pending := later, running := run.running ++ started }]) :=
     Laws.Compensation.runList_put_isRun _ keyed
   have resumed : ({ run with readied, pending := later, running := run.running ++ started } : CompensationRun).resume =

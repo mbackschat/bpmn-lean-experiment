@@ -143,7 +143,7 @@ theorem countersFrom_frame : FrameAlongside program (Laws.State.CountersFrom sta
       same.activations
 
 theorem countersFrom_stores : StoresAlongside program (Laws.State.CountersFrom start) :=
-  { countersFrom_frame start program with storeRuns := fun _ _ _ _ _ _ held => held.same rfl rfl rfl }
+  { countersFrom_frame start program with storeRuns := fun _ _ _ _ _ _ held _ _ => held.same rfl rfl rfl }
 
 theorem countersFrom_alongside : Alongside program (Laws.State.CountersFrom start) :=
   { countersFrom_frame start program with
@@ -251,7 +251,7 @@ theorem issuerOf_frame : FrameAlongside program (IssuerOf b) where
     held.kept ⟨same.transitions, same.issuing⟩
 
 theorem issuerOf_stores : StoresAlongside program (IssuerOf b) :=
-  { issuerOf_frame b program with storeRuns := fun _ _ _ _ _ _ held => held }
+  { issuerOf_frame b program with storeRuns := fun _ _ _ _ _ _ held _ _ => held }
 
 theorem issuerOf_alongside : Alongside program (IssuerOf b) :=
   { issuerOf_frame b program with
@@ -334,7 +334,7 @@ theorem queuedFrom_frame : FrameAlongside program (QueuedFrom b) where
   removeVariable s target name _ held := held.kept (Laws.State.removeVariable_same s target name).queues
 
 theorem queuedFrom_stores : StoresAlongside program (QueuedFrom b) :=
-  { queuedFrom_frame b program with storeRuns := fun _ _ _ _ _ _ held => held }
+  { queuedFrom_frame b program with storeRuns := fun _ _ _ _ _ _ held _ _ => held }
 
 theorem queuedFrom_alongside : Alongside program (QueuedFrom b) :=
   { queuedFrom_frame b program with
@@ -491,7 +491,7 @@ theorem idleReported_frame : FrameAlongside program (IdleReported b) where
     held.kept same.scopes same.issuing (.same same.busyCount same.idled)
 
 theorem idleReported_stores : StoresAlongside program (IdleReported b) :=
-  { idleReported_frame b program with storeRuns := fun _ _ _ _ _ _ held => held.kept rfl rfl (.same rfl rfl) }
+  { idleReported_frame b program with storeRuns := fun _ _ _ _ _ _ held _ _ => held.kept rfl rfl (.same rfl rfl) }
 
 theorem idleReported_alongside : Alongside program (IdleReported b) :=
   { idleReported_frame b program with
@@ -669,15 +669,16 @@ theorem reserve_reachStep (s : State) (element : ElementId) (scope : ScopeOccurr
     ReachStep s (s.reserve element scope).1 :=
   have kept := Laws.State.reserve_reserves s element scope
   .records kept.reachIndex (fun _ outside => by rw [kept.occurrenceMap]; exact Laws.State.insertIfNew_getElem?_other _ _ outside)
-    kept.reporting
+    kept.reporting (congrArg (·.compensation.resumes) kept.slots)
 
 /-- Clearing reports the reach entries it unmarks and the records it removes. -/
 theorem clear_reachStep (le : Issue → Issue → Bool) (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     ReachStep s (s.clearInside le scope keep) := by
   obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s scope keep
   rw [made]
-  exact .move [] _ rfl (fun _ outside => Laws.State.filter_cleared_getElem? _ _ outside) rfl
-    fun _ member => List.mem_map_of_mem member
+  exact .moveOff [] _ rfl (fun _ outside => Laws.State.filter_cleared_getElem? _ _ outside) rfl
+    (fun _ member => List.mem_append_left _ (List.mem_map_of_mem member))
+    fun x out => Laws.State.dropScopes_resumes_off _ _ x fun member => out (List.mem_append_right _ member)
 
 /-- `State.queueBatch` parks and reports nothing. -/
 theorem parkedReported_queueBatch {b s : State} {unit : UnitKey} {grouped : Nat → Option UnitKey}
@@ -739,14 +740,16 @@ theorem reported_frame : FrameAlongside program (Reported b) where
       fun _ member => List.mem_map_of_mem member)
   setVariable s target name value _ held :=
     have same := Laws.State.setVariable_same s target name value
-    held.kept same.issuing (parkedStep_slots same.slots) (.same same.reachIn same.occurrenceMap same.reporting)
+    held.kept same.issuing (parkedStep_slots same.slots) (.same same.reachIn same.occurrenceMap same.reporting
+      (congrArg (·.compensation.resumes) same.slots))
   removeVariable s target name _ held :=
     have same := Laws.State.removeVariable_same s target name
-    held.kept same.issuing (parkedStep_slots same.slots) (.same same.reachIn same.occurrenceMap same.reporting)
+    held.kept same.issuing (parkedStep_slots same.slots) (.same same.reachIn same.occurrenceMap same.reporting
+      (congrArg (·.compensation.resumes) same.slots))
 
 theorem reported_stores : StoresAlongside program (Reported b) :=
   { reported_frame b program with
-    storeRuns := fun _ _ _ _ _ _ held => held.kept rfl (.same rfl rfl) (.same rfl rfl rfl) }
+    storeRuns := fun _ _ _ _ _ _ held _ reported => held.kept rfl (.same rfl rfl) reported.reachStep }
 
 theorem reported_alongside : Alongside program (Reported b) :=
   { reported_frame b program with

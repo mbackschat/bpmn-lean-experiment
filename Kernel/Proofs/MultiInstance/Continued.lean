@@ -207,7 +207,7 @@ theorem continued_stores (program : Program) : StoresAlongside program Continued
   removeVariable s target name _ kept :=
     have same := Laws.State.removeVariable_same s target name
     kept.same (Laws.Step.removeVariable_frame s target name).issued same.occurrences same.signals same.tokens
-  storeRuns _ _ _ _ _ _ kept := kept.same (fun _ issued => issued) rfl rfl rfl
+  storeRuns _ _ _ _ _ _ kept _ _ := kept.same (fun _ issued => issued) rfl rfl rfl
 
 /-- Subscriptions' reservations, queued occurrences, compensations and raises, and a Call's entry keep `Continued`. -/
 theorem continued_occursAlongside (program : Program) : OccursAlongside program Continued where

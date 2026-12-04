@@ -531,13 +531,12 @@ theorem reofferIndexed_eq {hooks : Hooks} {ctx : Ctx} {log : RunLog} {state : St
   exact ⟨spec.1.trans (firstOf_live_eq tagged issuers covered clear), spec.2⟩
 
 /-- `OfferQueue.markReported` restated: unchanged when the state it left parks nothing, and otherwise with pending each
-scope occurrence the micro-step from `before` to `state` of the unit reported, parked under the unit, or where a
-compensation run holds a resume on either side. -/
-theorem markReported_eq (unit : UnitKey) (before state : State) (queue : OfferQueue) :
-    OfferQueue.markReported unit before state queue =
+scope occurrence the unit's micro-step to `state` reported or parked under the unit. -/
+theorem markReported_eq (unit : UnitKey) (state : State) (queue : OfferQueue) :
+    OfferQueue.markReported unit state queue =
       if state.slots.parkedMap.isEmpty then queue
       else { queue with pending := state.reporting ++ (state.slots.parkedBy.getD unit []).map (·.occurrence.scope) ++
-        before.slots.compensation.resumes.keys ++ state.slots.compensation.resumes.keys ++ queue.pending } := by
+        queue.pending } := by
   unfold OfferQueue.markReported; rfl
 
 end Kernel.Laws.Step

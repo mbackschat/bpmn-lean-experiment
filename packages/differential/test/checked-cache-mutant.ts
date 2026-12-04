@@ -13,7 +13,8 @@ type Mutant = Readonly<{ module: RegExp; writer: string; from: string; to: strin
  * the content, no longer its index. The reach reports' mutant drops every report, since in a closure the writers that
  * move a scope occurrence's reach entries come in pairs under one unit, so one writer's dropped report is masked by the
  * other's. The offer queue's mutant marks no reported scope occurrence's join slots again, so a slot refused once stays
- * out of the queue; its resume mutant marks none of a scope occurrence where a compensation run holds a resume.
+ * out of the queue; the resume mutant drops `eraseRun`'s report of the scope occurrences whose resumes it removes, so a
+ * join slot there stays out of the queue.
  */
 const mutants: Readonly<Record<string, Mutant>> = {
   "Kernel.State.tokensIn": {
@@ -91,9 +92,9 @@ const mutants: Readonly<Record<string, Mutant>> = {
     from: "    return pending === queue.pending ? queue : { ...queue, pending };\n",
     to: "    return queue;\n",
   },
-  "Kernel.Step.OfferQueue.markReported": {
-    module: /\/packages\/kernel\/dist\/step\/offer-queue\.js$/u, writer: "offerQueueMarkReported",
-    from: "    if (before.slots.compensation.resumes !== null) {\n        for (const [scope] of orderedEntries(before.slots.compensation.resumes))\n            scopes = { scope, rest: scopes };\n    }\n    if (state.slots.compensation.resumes !== null) {\n        for (const [scope] of orderedEntries(state.slots.compensation.resumes))\n            scopes = { scope, rest: scopes };\n    }\n",
+  "Kernel.Compensations.removeReach": {
+    module: /\/packages\/kernel\/dist\/state\/summarized\.js$/u, writer: "eraseRun",
+    from: "        reporting: reachReported(state, () => compensationsRemoveReach(state.slots.compensation, { scope, trigger })),\n",
     to: "",
   },
   "Kernel.Compensations.triggers": {

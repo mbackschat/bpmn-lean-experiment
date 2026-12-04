@@ -111,13 +111,15 @@ theorem dropWithin_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
       s.slots.compensation.runs := by
     rw [Laws.State.runList_filter]; simp only [Laws.State.key_scope]; exact List.filter_sublist
   let dropped := s.slots.compensation.dropScopes (s.inside scope)
+  let reporting := s.reachReported (s.slots.compensation.dropReach (s.inside scope))
   have tame := tame_fewer (holders := dropped.holders) (resumes := dropped.resumes) (triggers := dropped.triggers)
-    (tame_of before formed.retained formed.keyed) fewer
-  have moves := moves_fewer (holders := dropped.holders) (resumes := dropped.resumes) (triggers := dropped.triggers) s
-    fewer
+    (reporting := reporting) (tame_of before formed.retained formed.keyed) fewer
+  have moves := moves_fewer (holders := dropped.holders) (resumes := dropped.resumes) (triggers := dropped.triggers)
+    (reporting := reporting) s fewer
   rw [Laws.Compensation.dropWithin_spec, dropRuns_stored, Laws.State.dropScopes_eq] at after ⊢
   exact formed_of formed tame.retained tame.keyed
-    (apart_of_counts (counted_fewer (holders := dropped.holders) (resumes := dropped.resumes) (triggers := dropped.triggers) s fewer) formed.completions formed.issued moves.issued)
+    (apart_of_counts (counted_fewer (holders := dropped.holders) (resumes := dropped.resumes) (triggers := dropped.triggers)
+      (reporting := reporting) s fewer) formed.completions formed.issued moves.issued)
     (fun run inside => .inl (fewer.subset inside)) (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped)
 
 theorem failCompensation_formed (hooks : Hooks) {ctx : Ctx} {handler : ScopeOccurrenceId} {code : String}
@@ -352,7 +354,8 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
           next.trigger = trigger ∧ BegunFormed (Depends ctx.program (footprintReads ctx) (footprintWrites ctx)) scope
             (started.map (·.2))
             (started.map (·.1)) (opened state others { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken }) begun ∧
-          after = stored begun (begun.slots.compensation.putRun next)) := by
+          after = stored begun (begun.slots.compensation.putRun next)
+            (begun.reachReported (begun.slots.compensation.putReach next))) := by
   obtain ⟨taken, others, rest⟩ := Laws.Compensation.compensate_spec ran
   obtain ⟨takes, perm, -, advanced⟩ := rest
   rw [startRun_stored] at advanced

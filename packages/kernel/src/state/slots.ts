@@ -7,7 +7,7 @@ import { type OccurrenceRef } from "./input.js";
 import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
-import { eraseRange, rangeKeys } from "./range.js";
+import { eraseRange, rangeKeys, rangeValues } from "./range.js";
 import { compareParkedPlace, type ParkedIndex, parkedIndexClear, type ParkedPlace, placeOfArrival } from "./parked-order.js";
 /** Re-exported for `hooks.ts` and `step/order.ts`, which read the settle record of fresh arrivals through `state.ts`. */
 export { compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival };
@@ -340,6 +340,27 @@ export function compensationsRemoveRun(compensation: Compensations, key: RunKey)
     resumes: reachUnmark(compensation.resumes, runReach(erased)),
     triggers: countUnmark(compensation.triggers, [key.trigger.processInstanceId], compareInstanceName),
   };
+}
+
+/** Lean's `Compensations.putReach`: the scope occurrences whose resumes `putRun run` moves, the replaced run's and `run`'s. */
+export function compensationsPutReach(compensation: Compensations, run: CompensationRun): ScopeOccurrenceId[] {
+  const replaced = orderedGet(compensation.runs, runKeyOf(run), compareRunKey);
+  return [...runReach(run), ...runReach(replaced)].map(([at]) => at);
+}
+
+/** Lean's `Compensations.removeReach`: the scope occurrences whose resumes `removeRun key` moves, the removed run's. */
+export function compensationsRemoveReach(compensation: Compensations, key: RunKey): ScopeOccurrenceId[] {
+  return runReach(orderedGet(compensation.runs, key, compareRunKey)).map(([at]) => at);
+}
+
+/**
+ * Lean's `Compensations.dropReach`: the scope occurrences whose resumes `dropScopes inside` moves, the dropped runs',
+ * each scope occurrence's runs one key range (`runKeyScopeAnchor`).
+ */
+export function compensationsDropReach(compensation: Compensations, inside: readonly ScopeOccurrenceId[]): ScopeOccurrenceId[] {
+  return inside.flatMap((scope) =>
+    rangeValues(compensation.runs, runKeyScopeAnchor(scope), (key) => compareScopeOccurrenceId(key.scope, scope) === 0,
+      compareRunKey).flatMap(runReach).map(([at]) => at));
 }
 
 /** Lean's `Compensations.moveRuns`: the runs `found` replaced by `moved`, each through `removeRun` and `putRun`. */

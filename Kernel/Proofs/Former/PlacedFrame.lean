@@ -299,16 +299,16 @@ theorem PlacedLane.bodied (refs : ReferencesPlaced program) (formed : WellFormed
 
 /-- Compensation records and runs stored from where `Laws.Compensation.StoredFrom` says keep the lane. -/
 theorem PlacedLane.stored (refs : ReferencesPlaced program) (formed : WellFormed program s) (lane : PlacedLane program s)
-    {compensation : Compensations}
+    {compensation : Compensations} {reporting : List ScopeOccurrenceId}
     (stored : Laws.Compensation.StoredFrom program s
       (Laws.Compensation.ResumeQueued (fun t => WellFormed program t ∧ Placing program t) s) compensation) :
-    PlacedLane program { s with slots := { s.slots with compensation } } := by
+    PlacedLane program { s with slots := { s.slots with compensation }, reporting } := by
   have move : ∀ {element x}, PlacedIn program s element x →
-      PlacedIn program { s with slots := { s.slots with compensation } } element x :=
+      PlacedIn program { s with slots := { s.slots with compensation }, reporting } element x :=
     fun placed => placed.same rfl fun _ inside => inside
   have record : ∀ {record x}, Laws.Compensation.RecordFrom program s record x →
       (x ∈ scopeIds s → ∀ element ∈ Laws.Compensation.recordElements record,
-        PlacedIn program { s with slots := { s.slots with compensation } } element x) ∧ Laws.State.ScopeIssued s x :=
+        PlacedIn program { s with slots := { s.slots with compensation }, reporting } element x) ∧ Laws.State.ScopeIssued s x :=
     fun from_ => ⟨fun stands element inside => move (recordFrom_placed refs formed lane from_ stands element inside),
       recordFrom_issued formed lane from_⟩
   refine lane.within formed rfl rfl rfl (.refl _) (fun _ member => .inl member) listKept listKept
@@ -485,7 +485,7 @@ theorem placedAlongside (program : Program) : Alongside program (Placing program
 /-- Storing compensation records and runs keeps the placement lane under its premise. -/
 theorem placedStores (program : Program) : StoresAlongside program (Placing program) :=
   { (placedAlongside program).toFrameAlongside with
-    storeRuns := fun _ _ formed _ _ stored held refs => (held refs).stored refs formed stored }
+    storeRuns := fun _ _ formed _ _ stored held _ _ refs => (held refs).stored refs formed stored }
 
 /-- The features' reservations, queued triggers and a Call's entry of its called root keep the placement lane under
 its premise. -/

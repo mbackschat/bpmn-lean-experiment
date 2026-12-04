@@ -374,7 +374,7 @@ theorem scopesKept_alongside (before : State) (program : Program) : Alongside pr
 /-- Storing compensation runs keeps the scope occurrences of any before-state. -/
 theorem scopesKept_stores (before : State) (program : Program) : StoresAlongside program (ScopesKept before) :=
   { (scopesKept_alongside before program).toFrameAlongside with
-    storeRuns := fun _ _ _ _ _ _ kept => kept.shrink (.refl _) (.refl _) }
+    storeRuns := fun _ _ _ _ _ _ kept _ _ => kept.shrink (.refl _) (.refl _) }
 
 /-- `Step`'s phases keep the scope occurrences of a committed, well-formed before-state: journalling moves no scope
 occurrence nor the counter, beginning issues at most one identity and enters no scope occurrence, cancelling drops some

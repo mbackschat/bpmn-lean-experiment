@@ -88,21 +88,34 @@ theorem removeKeys_runMap (keys : List RunKey) : ∀ compensation : Compensation
   | cons key rest ih => exact fun compensation => ih (compensation.removeRun key)
 
 /-- What each `removeRun` keeps, removing runs one key at a time keeps. -/
-theorem removeRuns_induct (P : Compensations → Prop)
-    (step : ∀ compensation key, P compensation → P (compensation.removeRun key))
-    (keys : List RunKey) :
+theorem removeRuns_induct (P : Compensations → Prop) (Q : RunKey → Prop) (keys : List RunKey) (within : ∀ key ∈ keys, Q key)
+    (step : ∀ compensation key, Q key → P compensation → P (compensation.removeRun key)) :
     ∀ compensation, P compensation → P (keys.foldl Compensations.removeRun compensation) := by
   induction keys with
   | nil => exact fun _ held => held
-  | cons key rest ih => exact fun compensation held => ih _ (step compensation key held)
+  | cons key rest ih =>
+    exact fun compensation held =>
+      ih (fun other member => within other (.tail _ member)) _ (step compensation key (within key (.head _)) held)
+
+/-- What each `removeRun` of a run in a scope occurrence of `inside` keeps, `Compensations.dropScopes` keeps. -/
+theorem dropScopes_within (P : Compensations → Prop) (inside : List ScopeOccurrenceId)
+    (step : ∀ compensation key, key.scope ∈ inside → P compensation → P (compensation.removeRun key)) :
+    ∀ compensation, P compensation → P (compensation.dropScopes inside) := by
+  induction inside with
+  | nil => exact fun _ held => held
+  | cons scope rest ih =>
+    intro compensation held
+    refine ih (fun c key member => step c key (.tail _ member)) _
+      (removeRuns_induct P (·.scope = scope) _ (fun key member => ?_) (fun c key same => step c key (same ▸ .head _))
+        compensation held)
+    rw [Range.rangeKeys_eq_filter _ (runAt_interval scope), List.mem_filter] at member
+    exact beq_iff_eq.mp member.2
 
 /-- What each `removeRun` keeps, `Compensations.dropScopes` keeps. -/
 theorem dropScopes_induct (P : Compensations → Prop)
     (step : ∀ compensation key, P compensation → P (compensation.removeRun key))
-    (inside : List ScopeOccurrenceId) : ∀ compensation, P compensation → P (compensation.dropScopes inside) := by
-  induction inside with
-  | nil => exact fun _ held => held
-  | cons scope rest ih => exact fun compensation held => ih _ (removeRuns_induct P step _ compensation held)
+    (inside : List ScopeOccurrenceId) : ∀ compensation, P compensation → P (compensation.dropScopes inside) :=
+  dropScopes_within P inside fun compensation key _ => step compensation key
 
 /-- Removing the runs of one scope occurrence, read as its key range, leaves the others. -/
 theorem removeScope_getElem? (compensation : Compensations) (scope : ScopeOccurrenceId) (key : RunKey) :

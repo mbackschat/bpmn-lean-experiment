@@ -10,8 +10,9 @@
  *   that holds a context;
  * - `checked-cache-run.ts offer-witness` runs `offerWitnessModel` and prints what the checked build saw, as no corpus
  *   case offers again, at a later quiescent point of one closure, a join slot it found refused at an earlier one;
- * - `checked-cache-run.ts resume-witness` marks the offer queue after a hand-built micro-step that removes a resume where
- *   a join is parked and prints how many join slots it marked, as no writer reports a resume's scope occurrence.
+ * - `checked-cache-run.ts resume-witness` marks the offer queue after a hand-built micro-step that removes a resume, through
+ *   its writer (`eraseRun`, which reports the scope occurrences of the resume it removes), where a join is parked, and
+ *   prints how many scope occurrences it left pending, as no corpus case removes a run's resume where a join is parked.
  */
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -129,7 +130,8 @@ async function resumeWitness(): Promise<{ marked: number }> {
     leave: null, resume: { tag: kernel.ResumeTag.Occur, element: "Join", scope, leave: kernel.leaveOutgoing }, joins: [], readied: [],
   };
   const before: State = { ...parked, slots: { ...parked.slots, compensation: slots.compensationsPutRun(parked.slots.compensation, run) } };
-  const queue = offers.offerQueueMarkReported(kernel.seedUnit, before, parked, offers.offerQueuePending(null));
+  const after = summarized.eraseRun(before, run.scope, run.trigger);
+  const queue = offers.offerQueueMarkReported(kernel.seedUnit, before, after, offers.offerQueuePending(null));
   let marked = 0;
   for (let list = queue.pending; list !== null; list = list.rest) for (let at = list.scopes; at !== null; at = at.rest) marked += 1;
   return { marked };

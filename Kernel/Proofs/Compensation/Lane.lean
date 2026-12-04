@@ -201,8 +201,8 @@ theorem childrenCompletions_one (record : Compensable) :
 
 /-- `s` holding `compensation`: what each compensation primitive of `Kernel.State.Summarized` writes, read without its
 body (`Proofs.Compensation.storeRun_stored` and its siblings). -/
-def stored (s : State) (compensation : Compensations) : State :=
-  { s with slots := { s.slots with compensation } }
+def stored (s : State) (compensation : Compensations) (reporting : List ScopeOccurrenceId := s.reporting) : State :=
+  { s with slots := { s.slots with compensation }, reporting }
 
 /-- What entering a context changes: a scope occurrence at its parent's counter, that counter stepped, nothing else a
 hook reads. -/
@@ -367,7 +367,7 @@ theorem left_parent {s : State} (scopesKeyed : Laws.State.ScopesKeyed s.scopeMap
 
 /-- `s` with `run` put under its key, as a group's handler begins its nested run. -/
 def withRun (s : State) (run : CompensationRun) : State :=
-  stored s (s.slots.compensation.putRun run)
+  stored s (s.slots.compensation.putRun run) (s.reachReported (s.slots.compensation.putReach run))
 
 /-- A run in a scope occurrence no run holds adds it to the runs, up to order. -/
 theorem withRun_runs {s : State} {run : CompensationRun}
@@ -513,9 +513,9 @@ theorem moves_withRetained {s : State} (tame : Tame s) (element : ElementId) {pa
 
 /-- Fewer runs, the retained records kept: what a tame state keeps. -/
 theorem tame_fewer {s : State} (tame : Tame s) {runs : RunMap} {holders : Holders} {resumes : ReachIndex}
-    {triggers : TreeMap InstanceName Nat compare}
+    {triggers : TreeMap InstanceName Nat compare} {reporting : List ScopeOccurrenceId}
     (fewer : (runList runs).Sublist s.slots.compensation.runs) :
-    Tame (stored s { s.slots.compensation with runMap := runs, holders, resumes, triggers }) :=
+    Tame (stored s { s.slots.compensation with runMap := runs, holders, resumes, triggers } reporting) :=
   ⟨tame.retained, runsKeyed _, fun run inside => tame.runsIssued run (fewer.subset inside),
     fun run inside => tame.running run (fewer.subset inside), tame.scopes,
     fun run inside => tame.grouped run (fewer.subset inside), tame.parents,
@@ -523,17 +523,17 @@ theorem tame_fewer {s : State} (tame : Tame s) {runs : RunMap} {holders : Holder
     fun run inside => tame.groupsStanding run (fewer.subset inside), tame.scopesKeyed⟩
 
 theorem moves_fewer (s : State) {runs : RunMap} {holders : Holders} {resumes : ReachIndex}
-    {triggers : TreeMap InstanceName Nat compare}
+    {triggers : TreeMap InstanceName Nat compare} {reporting : List ScopeOccurrenceId}
     (fewer : (runList runs).Sublist s.slots.compensation.runs) :
-    Moves s (stored s { s.slots.compensation with runMap := runs, holders, resumes, triggers }) :=
+    Moves s (stored s { s.slots.compensation with runMap := runs, holders, resumes, triggers } reporting) :=
   ⟨Nat.le_refl _, .of_same rfl rfl (.of_eq rfl), fun _ inside => .inl inside, rfl, rfl, ⟨[], by simp [stored, Laws.State.allSignals], by simp⟩,
-    ungrouped_sublist (t := stored s { s.slots.compensation with runMap := runs, holders, resumes, triggers }) fewer,
+    ungrouped_sublist (t := stored s { s.slots.compensation with runMap := runs, holders, resumes, triggers } reporting) fewer,
     fun run inside => ⟨run, fewer.subset inside, rfl⟩, fun _ inside => inside, .of_eq rfl⟩
 
 theorem counted_fewer (s : State) {runs : RunMap} {holders : Holders} {resumes : ReachIndex}
-    {triggers : TreeMap InstanceName Nat compare}
+    {triggers : TreeMap InstanceName Nat compare} {reporting : List ScopeOccurrenceId}
     (fewer : (runList runs).Sublist s.slots.compensation.runs)
-    (n : Nat) : (completions (stored s { s.slots.compensation with runMap := runs, holders, resumes, triggers }).slots.compensation).count n ≤
+    (n : Nat) : (completions (stored s { s.slots.compensation with runMap := runs, holders, resumes, triggers } reporting).slots.compensation).count n ≤
       (completions s.slots.compensation).count n :=
   count_completions_le (before := s.slots.compensation) (after := { s.slots.compensation with runMap := runs, holders, resumes, triggers })
     (List.Sublist.refl _) fewer n

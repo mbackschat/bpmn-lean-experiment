@@ -3,7 +3,6 @@ module
 public import Kernel.Laws.Step
 public import Kernel.Laws.State.Fire
 public import Kernel.Laws.Compensation.Runs
-public import Kernel.Laws.State.Reached
 public import Kernel.Laws.State.RemovalCommutes
 
 /-! # Proofs: the frame a property carried beside `WellFormed` passes through
@@ -311,7 +310,8 @@ structure StoresAlongside (program : Program) (rel : State → Prop) : Prop exte
   storeRuns : ∀ s (compensation : Compensations), WellFormed program s →
     StoresHeldOrFresh s compensation → ResumesPending rel s compensation →
     Laws.Compensation.StoredFrom program s (Laws.Compensation.ResumeQueued (fun t => WellFormed program t ∧ rel t) s)
-      compensation → rel s → rel { s with slots := { s.slots with compensation } }
+      compensation → rel s → ∀ reporting, Laws.State.ResumesReported s compensation reporting →
+      rel { s with slots := { s.slots with compensation }, reporting }
 
 /-- `FrameAlongside` with the operations of the record that carries none of its premises,
 `Laws.MultiInstance.MultiInstanceOps`: queuing and deferring the begins of instances, leaving an active Multi-Instance

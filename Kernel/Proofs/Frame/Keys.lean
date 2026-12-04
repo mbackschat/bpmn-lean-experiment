@@ -75,7 +75,7 @@ theorem keyed_frame : FrameAlongside program Keyed where
   removeVariable s target name _ held := held.same (Laws.State.removeVariable_same s target name).occurrences
 
 theorem keyed_stores : StoresAlongside program Keyed :=
-  { keyed_frame program with storeRuns := fun _ _ _ _ _ _ held => held }
+  { keyed_frame program with storeRuns := fun _ _ _ _ _ _ held _ _ => held }
 
 theorem keyed_alongside : Alongside program Keyed :=
   { keyed_frame program with

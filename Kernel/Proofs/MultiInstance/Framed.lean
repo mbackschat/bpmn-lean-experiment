@@ -343,7 +343,7 @@ theorem runsFramed_frameAlongside (program : Program) : StoresAlongside program 
     have same := Laws.State.removeVariable_same s target name
     kept.carry (.equal same.scopes same.occurrences (congrArg (·.multiInstances) same.slots)
       (congrArg (·.compensation.runs) same.slots))
-  storeRuns s compensation _ fresh _ _ kept :=
+  storeRuns s compensation _ fresh _ _ kept _ _ :=
     kept.carry ⟨.refl _, fun _ _ o present _ => ⟨o, present, rfl, rfl, rfl⟩, fun _ inside => .inl inside,
       fun _ _ _ inside _ => inside, fresh⟩
 

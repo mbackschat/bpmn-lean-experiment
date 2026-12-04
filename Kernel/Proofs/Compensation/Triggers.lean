@@ -206,6 +206,7 @@ theorem queuedTriggers_pop {s : State} {scope : ScopeOccurrenceId} {activity : O
 def opened (s : State) (others : List Compensable) (run : CompensationRun) : State :=
   stored s { s.slots.compensation.putRun run with
     retained := others, touchedRetained := min others.length s.slots.compensation.touchedRetained }
+    (s.reachReported (s.slots.compensation.putReach run))
 
 /-- A new run keyed apart from every run adds it to the runs, up to order. -/
 theorem opened_runs {s : State} {others : List Compensable} {run : CompensationRun}

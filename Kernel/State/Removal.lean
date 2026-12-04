@@ -68,9 +68,9 @@ def disarm (state : State) (host : OccurrenceId) : State :=
 
 /-- The positions `clearInside` removes inside `scope`: the queued tokens under `taken` and the running batch's inside,
 the open items `items` it closes, the nested scope occurrences, and the arrivals parked and the occurrences held inside;
-the compensation runs' resumes go with the runs (`Compensations.dropScopes`). Whether a scope occurrence lies inside is
-one lookup (`State.insideHas`), and the parked arrivals are read as the key range within `scope` (`parkedWithin`), so
-no pass tests an entry against the subtree's list (DC21). -/
+the compensation runs' resumes go with the runs (`Compensations.dropScopes`), reported apart (`Compensations.dropReach`).
+Whether a scope occurrence lies inside is one lookup (`State.insideHas`), and the parked arrivals are read as the key
+range within `scope` (`parkedWithin`), so no pass tests an entry against the subtree's list (DC21). -/
 @[expose] def clearedReach (state : State) (scope : ScopeOccurrenceId) (items : List OpenItem) (taken : List UnitKey) :
     List (ScopeOccurrenceId × ReachKey) :=
   taken.flatMap (fun unit => (state.queuedTokens[unit]?).toList.flatMap Token.flowReach) ++
@@ -130,8 +130,8 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
           ((state.parkedWithin scope).filter (state.insideHas scope ·.occurrence.scope)) }
       busyCount := busyUnmark journalled.busyCount gone
       reachIn := reachUnmark journalled.reachIn (state.clearedReach scope items taken.2.1)
-      reporting := journalled.reachReported ((state.clearedReach scope items taken.2.1).map (·.1))
-        (removed.map (·.id))
+      reporting := journalled.reachReported ((state.clearedReach scope items taken.2.1).map (·.1) ++
+        state.slots.compensation.dropReach inside) (removed.map (·.id))
       calledIn := countUnmark journalled.calledIn called
       leftInstances := leftRecord journalled.leftInstances called
       idled := idleReport journalled.idled journalled.issuing gone }

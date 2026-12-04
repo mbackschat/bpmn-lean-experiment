@@ -245,7 +245,7 @@ theorem unstarted_alongside (b : State) (program : Program) : Alongside program 
 /-- Storing compensation runs keeps `Unstarted`: it moves no occurrence and no start. -/
 theorem unstarted_stores (b : State) (program : Program) : StoresAlongside program (Unstarted b) :=
   { (unstarted_alongside b program).toFrameAlongside with
-    storeRuns := fun _ _ _ _ _ _ kept => kept.move (.same rfl rfl rfl (.refl _) rfl) }
+    storeRuns := fun _ _ _ _ _ _ kept _ _ => kept.move (.same rfl rfl rfl (.refl _) rfl) }
 
 /-- The state operations the hooks apply keep `Snapshots`: none sets a body's record, and each keeps or removes
 some. -/
@@ -287,7 +287,7 @@ theorem snapshots_frameAlongside (b : State) (program : Program) : StoresAlongsi
     kept.shrink fun _ inside => (Laws.State.setVariable_same s target name value).slots ▸ inside
   removeVariable s target name _ kept :=
     kept.shrink fun _ inside => (Laws.State.removeVariable_same s target name).slots ▸ inside
-  storeRuns _ _ _ _ _ _ kept := kept.same rfl
+  storeRuns _ _ _ _ _ _ kept _ _ := kept.same rfl
 
 /-- The state operations keep `Unstarted` and `Snapshots` together. -/
 theorem since_frameAlongside (b : State) (program : Program) :
@@ -329,13 +329,13 @@ theorem since_frameAlongside (b : State) (program : Program) :
       ⟨one.setVariable s target name value formed kept.1, two.setVariable s target name value formed kept.2⟩
     removeVariable := fun s target name formed kept =>
       ⟨one.removeVariable s target name formed kept.1, two.removeVariable s target name formed kept.2⟩
-    storeRuns := fun s compensation formed fresh resumes provenance kept =>
+    storeRuns := fun s compensation formed fresh resumes provenance kept reporting reported =>
       ⟨one.storeRuns s compensation formed fresh (fun run member element at_ leave resumed =>
           (resumes run member element at_ leave resumed).imp_right (·.imp fun _ => And.imp_left And.left))
-          (provenance.weaken fun _ held => ⟨held.1, held.2.1⟩) kept.1,
+          (provenance.weaken fun _ held => ⟨held.1, held.2.1⟩) kept.1 reporting reported,
         two.storeRuns s compensation formed fresh (fun run member element at_ leave resumed =>
           (resumes run member element at_ leave resumed).imp_right (·.imp fun _ => And.imp_left And.right))
-          (provenance.weaken fun _ held => ⟨held.1, held.2.2⟩) kept.2⟩ }
+          (provenance.weaken fun _ held => ⟨held.1, held.2.2⟩) kept.2 reporting reported⟩ }
 
 /-- Subscriptions' reservations and queued occurrences keep `Unstarted` and `Snapshots`: they move the occurrences as
 `Laws.Step.EndsStep` says, keep the draft's starts and keep every body's record. -/
