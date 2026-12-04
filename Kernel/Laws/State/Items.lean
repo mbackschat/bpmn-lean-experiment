@@ -146,7 +146,7 @@ theorem items_same {s t : State} {item : OpenItem} (member : item ∈ itemList t
 /-- The items in opening order are the items: `itemsInOrder` only orders them. -/
 @[simp] theorem mem_itemsInOrder {le : Issue → Issue → Bool} {m : OpenItems} {item : OpenItem} :
     item ∈ itemsInOrder le m ↔ item ∈ itemList m := by
-  unfold itemsInOrder; exact List.mem_mergeSort
+  unfold itemsInOrder inOpenOrder; exact List.mem_mergeSort
 
 @[simp] theorem mem_ofItems {items : List OpenItem} (nodup : (items.map (·.id)).Nodup) {item : OpenItem} :
     item ∈ itemList (ofItems items) ↔ item ∈ items := by

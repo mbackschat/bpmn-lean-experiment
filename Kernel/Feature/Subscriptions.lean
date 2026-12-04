@@ -192,12 +192,14 @@ def arm (ctx : Ctx) (host : OccurrenceId) (element : ElementId) (scope : ScopeOc
       subscribe ctx arming state boundary.subscription boundary.id scope (some host) false evaluate
 
 /-- The Conditional boundaries of the occurrence that opened `scope`, evaluated at `scope`'s arming when they are
-enabled with its Event Sub-Process starts (`enabledWith`); the ones that hold come back in declaration order. -/
+enabled with its Event Sub-Process starts (`enabledWith`); the ones that hold come back in declaration order. The host's
+items are read off the attachment index (`State.attachedItems`, DC21) and only they are ordered (`inOpenOrder`), never
+every open item: the order the whole map's sort gives them (`Laws.State.attachedItems_eq`). -/
 def enabledBoundaries (ctx : Ctx) (scope : ScopeOccurrenceId) (state : State) : Except Failure (State × List OpenItem) :=
   match (state.scopeOf? scope).bind (·.occurrence) with
   | some host =>
     if enabledWith ctx state host != some scope then .ok (state, []) else
-    ((itemsInOrder ctx.positionLe state.openItems).filter fun item => item.attachedTo == some host && (ctx.program.boundary? item.element).isSome).foldlM
+    ((inOpenOrder ctx.positionLe (state.attachedItems host)).filter fun item => (ctx.program.boundary? item.element).isSome).foldlM
       (fun (state, fired) item =>
         match itemCondition? ctx item with
         | none => pure (state, fired)

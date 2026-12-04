@@ -84,10 +84,10 @@ export { reachKey, reachKeyParts, reachKeys, ReachKeyTag, type ReachEntry, type 
 export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.js";
 import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
-  compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
+  compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
 } from "./state/items.js";
 export {
-  compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
+  compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
 };
 export { orderedFilter, orderedFind, orderedGetD, orderedInsertIfNew, orderedMapValues, orderedModify, orderedSelect, orderedValues, orderedMaxKey, orderedMinKey };
 // The closure's unit keys and keyed maps reach the step through this hub, as `Kernel.State` re-exports them (guard 15).

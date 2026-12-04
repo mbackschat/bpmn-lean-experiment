@@ -77,11 +77,17 @@ export function openItemsOf(items: readonly OpenItem[]): OpenItems | undefined {
 }
 
 /**
- * Lean's `itemsInOrder`: the open items of `items` in the order they opened, by `OpenItem.position` under the position
- * order `notAfter` (`issueNotAfter`): for every reading that depends on order. A stable sort, as Lean's `mergeSort`.
+ * Lean's `inOpenOrder`: `items` in the order they opened, by `OpenItem.position` under the position order `notAfter`
+ * (`issueNotAfter`), a stable sort of the key order they come in, as Lean's `mergeSort`: for a part of the open items read
+ * off an index, which then reads in the order the whole map's sort (`itemsInOrder`) gives that part.
  */
+export function inOpenOrder(notAfter: (left: Issue, right: Issue) => boolean, items: readonly OpenItem[]): readonly OpenItem[] {
+  return [...items].sort((left, right) => notAfter(left.position, right.position) ? (notAfter(right.position, left.position) ? 0 : -1) : 1);
+}
+
+/** Lean's `itemsInOrder`: the open items of `items` in the order they opened (`inOpenOrder`): for every reading that depends on order. */
 export function itemsInOrder(notAfter: (left: Issue, right: Issue) => boolean, items: OpenItems): readonly OpenItem[] {
-  return itemList(items).sort((left, right) => notAfter(left.position, right.position) ? (notAfter(right.position, left.position) ? 0 : -1) : 1);
+  return inOpenOrder(notAfter, itemList(items));
 }
 
 /** The open item keyed `key`: Lean's `items[key]?`. */

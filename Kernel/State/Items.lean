@@ -81,9 +81,14 @@ abbrev OpenItems := TreeMap ItemKey OpenItem compare
 /-- The open items of `items` in key order. -/
 def itemList (items : OpenItems) : List OpenItem := items.toList.map (·.2)
 
-/-- The open items of `items` in the order they opened, by `OpenItem.position` under the position order `le`
-(`Issue.notAfter`): for every reading that depends on order. -/
+/-- `items` in the order they opened, by `OpenItem.position` under the position order `le` (`Issue.notAfter`), a stable
+sort of the key order they come in: for a part of the open items read off an index, which then reads in the order the
+whole map's sort (`itemsInOrder`) gives that part, since a stable sort under a total preorder commutes with a filter. -/
+def inOpenOrder (le : Issue → Issue → Bool) (items : List OpenItem) : List OpenItem :=
+  items.mergeSort fun a b => le a.position b.position
+
+/-- The open items of `items` in the order they opened (`inOpenOrder`): for every reading that depends on order. -/
 def itemsInOrder (le : Issue → Issue → Bool) (items : OpenItems) : List OpenItem :=
-  (itemList items).mergeSort fun a b => le a.position b.position
+  inOpenOrder le (itemList items)
 
 end Kernel

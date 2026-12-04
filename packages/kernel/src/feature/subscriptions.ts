@@ -101,12 +101,12 @@ import {
   visible,
   SemanticCause,
   semanticFailure,
-  itemAt, itemsInOrder, type OccurrenceId,
+  inOpenOrder, itemAt, type OccurrenceId,
   scopeOf,
   ownedBy,
 } from "../state.js";
 import {
-  EvaluationTag, admitValues, boundaryFire, deliveryTriggerChannel, evalContext,
+  EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
   messageTriggerChannel, ctxPositionLe, disarm, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
 } from "../hooks.js";
 import { ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, successor } from "../il/timer.js";
@@ -434,14 +434,16 @@ export function arm(ctx: Ctx, host: OccurrenceId, element: ElementId, scope: Sco
 
 /**
  * The Conditional boundaries of the occurrence that opened `scope`, evaluated at `scope`'s arming when they are enabled
- * with its Event Sub-Process starts (`enabledWith`); the ones that hold come back in declaration order.
+ * with its Event Sub-Process starts (`enabledWith`); the ones that hold come back in declaration order. The host's items
+ * are read off the attachment index (`attachedItems`, DC21) and only they are ordered (`inOpenOrder`), never every open
+ * item.
  */
 function enabledBoundaries(ctx: Ctx, scope: ScopeOccurrenceId, state: State): Result<readonly [State, readonly OpenItem[]]> {
   const host = scopeOf(state, scope)?.occurrence ?? null;
   if (host === null || enabledWith(ctx, state, host) !== scope) return committed([state, []]);
   let current = state;
   const fired: OpenItem[] = [];
-  for (const item of itemsInOrder(ctxPositionLe(ctx, state), state.openItems).filter((open) => open.attachedTo === host && programBoundary(ctx.program, open.element) !== null)) {
+  for (const item of inOpenOrder(ctxPositionLe(ctx, state), attachedItems(state, host)).filter((open) => programBoundary(ctx.program, open.element) !== null)) {
     const condition = conditionOf(ctx, item);
     if (condition === null) continue;
     const next = evaluateItem(ctx, item, condition, current);
