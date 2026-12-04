@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { hardCeiling } from "./source-measure.ts";
+import { sizeFindings } from "./source-measure.ts";
 
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -232,7 +232,7 @@ export function shapeFindings(root = projectRoot): string[] {
   return [...sources].flatMap(([relative, source]) => {
     const nonblank = source.split("\n").filter((line) => line.trim() !== "").length;
     const findings: string[] = [];
-    if (nonblank > hardCeiling) findings.push(`${relative}: ${nonblank} nonblank lines, above ${hardCeiling.toLocaleString("en-US")}`);
+    findings.push(...sizeFindings(relative, source));
     if ((relative === path.join("Kernel", "Step.lean") || relative.endsWith(path.join("kernel", "src", "step.ts"))) && nonblank > 600) {
       findings.push(`${relative}: ${nonblank} nonblank lines, above Step's 600`);
     }

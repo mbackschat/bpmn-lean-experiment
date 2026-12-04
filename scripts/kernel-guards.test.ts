@@ -838,11 +838,13 @@ test("the structural guards of kernel-structure.ts reject seeded violations and 
     "Kernel/Hooks.lean": `module\nimport all Kernel.Step\n-- "bpmn-2.0.2-private"\ndef p := "bpmn-2.0.2-private"\n`,
     "Kernel/Step.lean": `module\n${"def x := 1\n".repeat(650)}`,
     "Kernel/Feature/Huge.lean": `module\n${"def y := 1\n".repeat(1600)}`,
+    "Kernel/Feature/Marked.lean": `module\n-- guard-exception(10): a split would cycle through the owning feature\n${"def z := 1\n".repeat(1600)}`,
     "packages/kernel/src/index.ts": `export * from "./run.js";\n`,
   });
   const shape = shapeFindings(seededTree.root).join("\n");
   assert.match(shape, /Kernel\/Step\.lean: \d+ nonblank lines, above Step's 600/u);
   assert.match(shape, /Kernel\/Feature\/Huge\.lean: \d+ nonblank lines, above 1,200/u);
+  assert.doesNotMatch(shape, /Marked\.lean/u, "a file above the ceiling with a size-exception mark passes guard 10");
   assert.match(shape, /Kernel\/Hooks\.lean: import all outside Laws/u);
   assert.match(shape, /index\.ts: export \*/u);
   assert.match(profileLiteralFindings(seededTree.root).join("\n"), /profile identifier bpmn-2\.0\.2-private/u);

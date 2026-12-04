@@ -22,6 +22,8 @@ import {
   isJavaScriptSourcePath,
   isTypeScriptSourcePath,
   nonblankLines,
+  sizeExceptionReportLines,
+  sizeFindings,
 } from "./source-measure.ts";
 import {
   erasableSyntaxDiagnostics,
@@ -153,6 +155,27 @@ test("the headroom report names only files near the ceiling, with their room lef
     ]),
     [`SOURCE_HEADROOM near.lean ${hardCeiling - 10}/${hardCeiling} nonblank, 10 lines before the ceiling`],
   );
+});
+
+test("a file above the ceiling passes only with a size-exception mark, and a mark below it is stale", () => {
+  const body = (lines: number): string => "x\n".repeat(lines);
+  const mark = "-- guard-exception(10): no owned contract boundary, the halves share private lemmas\n";
+  assert.deepEqual(sizeFindings("over.lean", body(hardCeiling + 1)), [
+    `over.lean: ${hardCeiling + 1} nonblank lines, above 1,200 without a guard-exception(10) mark`,
+  ]);
+  assert.deepEqual(sizeFindings("marked.lean", mark + body(hardCeiling + 5)), []);
+  assert.deepEqual(sizeFindings("stale.ts", "// guard-exception(10): an import cycle between the two halves\n" + body(10)), [
+    "stale.ts: guard-exception(10) on 11 nonblank lines, at or under 1,200; remove the mark",
+  ]);
+  assert.deepEqual(sizeFindings("bare.lean", "-- guard-exception(10): short\n" + body(hardCeiling)), [
+    `bare.lean: ${hardCeiling + 1} nonblank lines, above 1,200 without a guard-exception(10) mark`,
+  ]);
+  assert.deepEqual(sizeFindings("quoted.ts", 'const s = "guard-exception(10): inside a string literal";\n' + body(hardCeiling)), [
+    `quoted.ts: ${hardCeiling + 1} nonblank lines, above 1,200 without a guard-exception(10) mark`,
+  ]);
+  assert.deepEqual(sizeExceptionReportLines([{ path: "marked.lean", source: mark + body(hardCeiling + 5) }]), [
+    `SOURCE_EXCEPTION marked.lean ${hardCeiling + 6} nonblank: no owned contract boundary, the halves share private lemmas`,
+  ]);
 });
 
 test("source enumeration includes non-ignored files before commit", (context) => {
@@ -353,11 +376,11 @@ test("hand-written source stays within the module-size ceiling", () => {
     lines: nonblankLines(source),
   }));
   assert.deepEqual(
-    measurements.filter(({ lines }) => lines > hardCeiling),
+    sources.flatMap(({ path, source }) => sizeFindings(path, source)),
     [],
-    `hand-written source exceeds the ${hardCeiling}-nonblank-line ceiling`,
+    `hand-written source exceeds the ${hardCeiling}-nonblank-line ceiling without a size exception, or carries a stale one`,
   );
-  for (const line of headroomReportLines(measurements)) {
+  for (const line of [...headroomReportLines(measurements), ...sizeExceptionReportLines(sources)]) {
     process.stdout.write(`${line}\n`);
   }
   const umbrellaViolations = leanUmbrellaModules.flatMap((path) => {
