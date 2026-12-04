@@ -151,7 +151,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   holders := fun _ _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty,
       not_false_eq_true, getElem?_neg, reduceCtorEq, List.mem_map, Prod.exists, exists_and_right, exists_eq_right,
       false_and, exists_false]
-  resumes := by rw [initial_eq]; exact resumesOf_counts ∅
+  resumes := by rw [initial_eq]; exact ReachCounts.none
   reach := initial_reach instanceId variables businessKey
   called := initial_called instanceId variables businessKey
   triggers := fun _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, runMap_keys_empty, List.map_nil,

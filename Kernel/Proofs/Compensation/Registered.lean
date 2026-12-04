@@ -110,14 +110,14 @@ theorem dropWithin_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
   have fewer : (runList (s.slots.compensation.runMap.filter fun key _ => !(s.inside scope).contains key.scope)).Sublist
       s.slots.compensation.runs := by
     rw [Laws.State.runList_filter]; simp only [Laws.State.key_scope]; exact List.filter_sublist
-  let kept := s.slots.compensation.runMap.filter fun key _ => !(s.inside scope).contains key.scope
-  let held := holdersOf kept
-  have tame := tame_fewer (holders := held) (resumes := resumesOf kept) (triggers := runTriggersOf kept)
+  let dropped := s.slots.compensation.dropScopes (s.inside scope)
+  have tame := tame_fewer (holders := dropped.holders) (resumes := dropped.resumes) (triggers := dropped.triggers)
     (tame_of before formed.retained formed.keyed) fewer
-  have moves := moves_fewer (holders := held) (resumes := resumesOf kept) (triggers := runTriggersOf kept) s fewer
+  have moves := moves_fewer (holders := dropped.holders) (resumes := dropped.resumes) (triggers := dropped.triggers) s
+    fewer
   rw [Laws.Compensation.dropWithin_spec, dropRuns_stored, Laws.State.dropScopes_eq] at after ⊢
   exact formed_of formed tame.retained tame.keyed
-    (apart_of_counts (counted_fewer (holders := held) (resumes := resumesOf kept) (triggers := runTriggersOf kept) s fewer) formed.completions formed.issued moves.issued)
+    (apart_of_counts (counted_fewer (holders := dropped.holders) (resumes := dropped.resumes) (triggers := dropped.triggers) s fewer) formed.completions formed.issued moves.issued)
     (fun run inside => .inl (fewer.subset inside)) (triggers_moved before (.refl s) after moves formed.triggers formed.ungrouped)
 
 theorem failCompensation_formed (hooks : Hooks) {ctx : Ctx} {handler : ScopeOccurrenceId} {code : String}

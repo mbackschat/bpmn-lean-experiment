@@ -207,10 +207,11 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
           ((s.scopesBelow scope).filter (((s.subtree le scope).filter (· != scope)).contains ·.id)).filterMap (·.parent) ++
           s.slots.keptAlive.filter (s.subtree le scope).contains) } :=
   ⟨_, by
-    simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, dropScopes_eq, insideHas_fun s le scope,
+    simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, insideHas_fun s le scope,
       contains_filter_ne, keptAlive_subtree s le scope,
       Range.eraseRange_eq_filter _ (RangeScopes.below_interval scope), foldl_eraseCounters, Range.foldl_erase_eq_filter,
       Range.foldl_erase_map_eq_filter]
+    rw [dropScopes_eq]
     rfl⟩
 
 /-- **`State.clearInside` drops what lies inside the scope occurrence** (`State.subtree`), its own record kept, and journals
@@ -517,19 +518,19 @@ theorem leaveScope_slots_eq (s : State) (scope : ScopeOccurrenceId) :
       instances := (s.clearInside le scope).slots.instances.filter (·.root != scope) } := by
   simp only [State.leaveScope]
 
-/-- Clearing builds the running-context index afresh from the runs it keeps, so the index is coherent after it whatever
-it was before (`FeatureSlots.clear`). -/
-theorem clearInside_indexed (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
-    HoldersIndexed (s.clearInside le scope keep).slots.compensation := by
+/-- Clearing moves the running-context index with the runs it drops (`FeatureSlots.clear`), so a coherent index stays
+coherent. -/
+theorem clearInside_indexed {s : State} (indexed : HoldersIndexed s.slots.compensation) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) : HoldersIndexed (s.clearInside le scope keep).slots.compensation := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made]
-  exact holdersOf_indexed _ _ _ _ _ _
+  exact dropScopes_indexed indexed _
 
-/-- Leaving a scope occurrence keeps the index its clearing builds. -/
-theorem leaveScope_indexed (s : State) (scope : ScopeOccurrenceId) :
+/-- Leaving a scope occurrence keeps the index its clearing keeps. -/
+theorem leaveScope_indexed {s : State} (indexed : HoldersIndexed s.slots.compensation) (scope : ScopeOccurrenceId) :
     HoldersIndexed (s.leaveScope le scope).slots.compensation := by
   rw [leaveScope_slots_eq]
-  exact clearInside_indexed s scope []
+  exact clearInside_indexed indexed scope []
 
 /-- `State.leaveScope` clears the scope occurrence, then removes it and its variable set, and keeps the instance. -/
 theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :

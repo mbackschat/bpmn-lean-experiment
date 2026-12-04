@@ -69,14 +69,14 @@ theorem clearInside_shrinks (s : State) (scope : ScopeOccurrenceId) (keep : List
   exact List.filter_sublist.map _
 
 /-- Clearing a scope occurrence drops the compensation records retained strictly inside it and the runs inside it, its
-own included, and keeps the others in order, the running-context and resume indexes built afresh from the runs it keeps. -/
+own included, and keeps the others in order, the indexes moved with the runs it drops (`Compensations.dropScopes`). -/
 theorem clearInside_compensation (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le scope keep).slots.compensation =
       { retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope)
         runMap := s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope
-        holders := holdersOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope)
-        resumes := resumesOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope)
-        triggers := runTriggersOf (s.slots.compensation.runMap.filter fun key _ => !(s.subtree le scope).contains key.scope)
+        holders := (s.slots.compensation.dropScopes (s.subtree le scope)).holders
+        resumes := (s.slots.compensation.dropScopes (s.subtree le scope)).resumes
+        triggers := (s.slots.compensation.dropScopes (s.subtree le scope)).triggers
         touchedRuns := s.slots.compensation.touchedRuns, touchedRetained := s.slots.compensation.touchedRetained } := by
   obtain ⟨_, made⟩ := clearInside_eq s scope keep
   rw [made, dropScopes_eq]

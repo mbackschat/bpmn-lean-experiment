@@ -119,7 +119,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   issuer := ⟨fun _ _ held => by simp [sample] at held, fun _ _ held => by simp [sample] at held,
     fun _ _ _ held => by simp [sample] at held⟩
   holders := fun _ _ => by simp [sample]
-  resumes := resumesOf_counts ∅
+  resumes := ReachCounts.none
   reach := by
     -- `Inner`'s item in `Sub#0`; `Outer`'s item and the child `Sub#0` in the root.
     refine (ReachCounts.recount [(subScope, .element ⟨"Inner"⟩), (processRoot, .element ⟨"Outer"⟩),

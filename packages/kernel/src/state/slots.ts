@@ -7,7 +7,7 @@ import { type OccurrenceRef } from "./input.js";
 import { type Binding } from "./wait.js";
 /** Re-exported for `raise.ts`, as Lean's `Kernel.State.Raise` sees `Kernel.State.Wait` only through this module. */
 export { type Binding };
-import { eraseRange } from "./range.js";
+import { eraseRange, rangeKeys } from "./range.js";
 import { compareParkedPlace, type ParkedIndex, parkedIndexClear, type ParkedPlace, placeOfArrival } from "./parked-order.js";
 /** Re-exported for `hooks.ts` and `step/order.ts`, which read the settle record of fresh arrivals through `state.ts`. */
 export { compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival };
@@ -261,17 +261,23 @@ export function runMapOf(runs: readonly CompensationRun[]): RunMap | undefined {
   return orderedOfSortedChecked(runs.map((run) => [runKeyOf(run), run] as const), compareRunKey);
 }
 
-/** Lean's `holdersOf`: the running-context index of `runs`, built afresh. */
+/**
+ * The running-context index of `runs`, built afresh: the host decode's rebuild (`restoreIndexes`), which a coherent
+ * state holds (Lean's `Laws.State.HoldersIndexed`).
+ */
 export function holdersOf(runs: RunMap): Holders {
   return runList(runs).reduce<Holders>((holders, run) => holdersMark(holders, runKeyOf(run), runContexts(run)), null);
 }
 
-/** Lean's `resumesOf`: the resume index of `runs`, counted afresh. */
+/** The resume index of `runs`, counted afresh: the host decode's rebuild (Lean's `Laws.State.ResumesCounted`). */
 export function resumesOf(runs: RunMap): ReachIndex {
   return runList(runs).reduce<ReachIndex>((index, run) => reachMark(index, runReach(run)), null);
 }
 
-/** Lean's `runTriggersOf`: the trigger index of `runs` built afresh, how many runs each process instance name throws in. */
+/**
+ * The trigger index of `runs` built afresh, how many runs each process instance name throws in: the host decode's
+ * rebuild (Lean's `Laws.State.TriggersCounted`).
+ */
 export function runTriggersOf(runs: RunMap): TriggerIndex {
   return countMark(null, orderedEntries(runs).map(([key]) => key.trigger.processInstanceId), compareInstanceName);
 }
@@ -364,11 +370,19 @@ export function scopeSet(scopes: readonly ScopeOccurrenceId[]): OrderedMap<Scope
   return scopes.reduce<OrderedMap<ScopeOccurrenceId, true>>((set, scope) => orderedInsert(set, scope, true, compareScopeOccurrenceId), null);
 }
 
-/** Lean's `Compensations.dropScopes`: the runs whose scope occurrence lies in `inside` gone, the indexes built afresh. */
+/** Lean's `RunKey.scopeAnchor`: the key that anchors the run keys of `scope`, which lead with it. */
+export function runKeyScopeAnchor(scope: ScopeOccurrenceId): RunKey {
+  return { scope, trigger: { processInstanceId: "", element: "", activation: 0 } };
+}
+
+/**
+ * Lean's `Compensations.dropScopes`: the runs whose scope occurrence lies in `inside` gone, each through `removeRun`,
+ * so every index shifts at the runs it drops alone; a scope occurrence's runs are one key range (`runKeyScopeAnchor`).
+ */
 export function compensationsDropScopes(compensation: Compensations, inside: readonly ScopeOccurrenceId[]): Compensations {
-  const gone = scopeSet(inside);
-  const runs = orderedFilter(compensation.runs, (run) => !orderedHas(gone, run.scope, compareScopeOccurrenceId));
-  return { ...compensation, runs, holders: holdersOf(runs), resumes: resumesOf(runs), triggers: runTriggersOf(runs) };
+  return inside.reduce((kept, scope) =>
+    rangeKeys(kept.runs, runKeyScopeAnchor(scope), (key) => compareScopeOccurrenceId(key.scope, scope) === 0,
+      compareRunKey).reduce(compensationsRemoveRun, kept), compensation);
 }
 
 /**

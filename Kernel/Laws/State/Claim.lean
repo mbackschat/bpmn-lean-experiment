@@ -230,15 +230,15 @@ theorem clearInside_inner {s : State} (formed : WellFormed program s) {occurrenc
   have present := formed.owned.occurrenceScopes occurrence member
   have cleared := clearInside_cleared (le := le) formed present (occurrence.id :: inner.toList)
   have busy := clearInside_busy (le := le) formed.busy formed.tokensIn formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
-  have holders := clearInside_indexed (le := le) s occurrence.scope (occurrence.id :: inner.toList)
-  have resumes := clearInside_resumes (le := le) s occurrence.scope (occurrence.id :: inner.toList)
+  have holders := clearInside_indexed (le := le) formed.holders occurrence.scope (occurrence.id :: inner.toList)
+  have resumes := clearInside_resumes (le := le) formed.resumes occurrence.scope (occurrence.id :: inner.toList)
   have reach := clearInside_reach (le := le) formed.reach formed.tokensIn formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
   have tokensIn := clearInside_tokensIn (le := le) formed.tokensIn occurrence.scope (occurrence.id :: inner.toList)
   have owners := clearInside_owners (le := le) formed.rangeKeyed formed.owners occurrence.scope (occurrence.id :: inner.toList)
   have attachedIndex := clearInside_attached (le := le) formed.rangeKeyed formed.attached occurrence.scope (occurrence.id :: inner.toList)
   have elementsIndex := clearInside_elements (le := le) formed.rangeKeyed formed.elements occurrence.scope (occurrence.id :: inner.toList)
   have called := clearInside_called (le := le) formed.called formed.rangeKeyed occurrence.scope (occurrence.id :: inner.toList)
-  have triggers := clearInside_triggers (le := le) s occurrence.scope (occurrence.id :: inner.toList)
+  have triggers := clearInside_triggers (le := le) formed.triggers occurrence.scope (occurrence.id :: inner.toList)
   generalize s.clearInside le occurrence.scope (occurrence.id :: inner.toList) = after at cleared busy holders tokensIn owners attachedIndex elementsIndex resumes reach called triggers ⊢
   have notStrict : ¬ StrictlyWithin s occurrence.scope occurrence.scope := fun strict => strict.2 rfl
   have kept : ∀ found ∈ s.occurrences, found.id ∈ occurrence.id :: inner.toList →

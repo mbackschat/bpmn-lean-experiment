@@ -154,12 +154,12 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
   obtain ⟨n, depth⟩ := (formed.rooted.2.2 child member).depth
   obtain ⟨_, _, parentDepth⟩ := Depth.parent formed member link depth
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp (parentDepth.present formed)
-  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_indexed s child.id)
+  refine ⟨left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed child.id) (leaveScope_indexed formed.holders child.id)
         (leaveScope_tokensIn formed.tokensIn child.id) (leaveScope_owners formed.rangeKeyed formed.owners child.id)
         (leaveScope_attached formed.rangeKeyed formed.attached child.id)
-        (leaveScope_elements formed.rangeKeyed formed.elements child.id) (leaveScope_resumes s child.id)
+        (leaveScope_elements formed.rangeKeyed formed.elements child.id) (leaveScope_resumes formed.resumes child.id)
         (leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed child.id)
-        (leaveScope_called formed.called formed.rangeKeyed child.id) (leaveScope_triggers s child.id),
+        (leaveScope_called formed.called formed.rangeKeyed child.id) (leaveScope_triggers formed.triggers child.id),
     List.mem_map.mpr ⟨entry, (left.scopes entry).mpr
     ⟨inside, fun within => parent_not_within formed member link (named ▸ within)⟩, named⟩, left⟩
 
@@ -253,12 +253,12 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         · exact absurd (.refl _) away
         · exact later
     obtain ⟨commutes, kept, stands, rest⟩ := ih (t.leaveScope le first.id)
-      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_indexed t first.id)
+      (left.wellFormed formed present notRoot (leaveScope_busy formed.busy formed.tokensIn formed.rangeKeyed first.id) (leaveScope_indexed formed.holders first.id)
         (leaveScope_tokensIn formed.tokensIn first.id) (leaveScope_owners formed.rangeKeyed formed.owners first.id)
         (leaveScope_attached formed.rangeKeyed formed.attached first.id)
-        (leaveScope_elements formed.rangeKeyed formed.elements first.id) (leaveScope_resumes t first.id)
+        (leaveScope_elements formed.rangeKeyed formed.elements first.id) (leaveScope_resumes formed.resumes first.id)
         (leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id)
-        (leaveScope_called formed.called formed.rangeKeyed first.id) (leaveScope_triggers t first.id))
+        (leaveScope_called formed.called formed.rangeKeyed first.id) (leaveScope_triggers formed.triggers first.id))
       ((left.occurrences record).mpr ⟨member, outside⟩)
       (fun occurrence inside same => only occurrence (left.occurrencesSublist.subset inside) same)
       (List.nodup_cons.mp nodup).2 restPlaced restUnowned

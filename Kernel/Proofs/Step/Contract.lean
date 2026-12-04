@@ -285,13 +285,15 @@ theorem dropWithin_keeps {inv : State → Prop} {program : Program} (ops : Laws.
          (Laws.State.dropScopes_runMap _ _ ▸ member)).1
      have retained : ∀ record ∈ (state.slots.compensation.dropScopes (state.inside scope)).retained,
          record ∈ state.slots.compensation.retained := fun _ member => by
-       rw [Laws.State.dropScopes_eq] at member; exact member
+       rw [Laws.State.dropScopes_retained] at member; exact member
      exact ⟨ops.store _ _ holds runs
-       (.held (fun _ member => member) fun run member => ⟨run, runs run member, rfl, rfl, fun _ => id⟩)
-       (fun _ => Laws.State.dropScopes_indexed _ _) (fun _ => Laws.State.dropScopes_resumes _ _)
-       (fun _ => Laws.State.dropScopes_triggers _ _) ((ops.tabled state holds).sub runs retained)
-       (fun committed => committed.keep runs ⟨by rw [Laws.State.dropScopes_eq] <;> exact .refl _, fun _ mark => by
-         rw [Laws.State.dropScopes_eq]; exact mark, by rw [Laws.State.dropScopes_eq] <;> exact Nat.min_le_right _ _⟩), _, rfl⟩
+       (.held (fun _ member => retained _ member) fun run member => ⟨run, runs run member, rfl, rfl, fun _ => id⟩)
+       (fun indexed => Laws.State.dropScopes_indexed indexed _) (fun counted => Laws.State.dropScopes_resumes counted _)
+       (fun counted => Laws.State.dropScopes_triggers counted _) ((ops.tabled state holds).sub runs retained)
+       (fun committed => committed.keep runs ⟨by rw [Laws.State.dropScopes_retained]; exact .refl _, fun _ mark => by
+         rw [Laws.State.dropScopes_touchedRuns]; exact mark, by
+         rw [Laws.State.dropScopes_touchedRetained, Laws.State.dropScopes_retained]
+         exact Nat.min_le_right _ _⟩), _, rfl⟩
 
 /-- `Hooks.handlerCompleted` keeps `inv` for a handler whose context stands. -/
 theorem handlerCompleted_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program}

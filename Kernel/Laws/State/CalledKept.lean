@@ -10,7 +10,7 @@ process instances the compensation runs throw in (`TriggersCounted`), the two fa
 closure still names an instance (`Step.instanceLive`, DC24). Every writer of the scope occurrences is an owner primitive
 of the State layer and every writer of the runs a compensation primitive (`scripts/kernel-effects.lean`), so each law
 is kept once per primitive: each moves its index by the entries it adds and removes (`countMark_shift`), and a renaming
-or a clearing that rebuilds the runs recounts it. Nothing executable imports this module.
+or a clearing moves it through the run primitives it calls. Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -165,18 +165,18 @@ section Clearing
 
 variable {le : Issue → Issue → Bool}
 
-/-- Clearing builds the trigger index afresh from the runs it keeps (`Compensations.dropScopes`). -/
-theorem clearInside_triggers (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
-    TriggersCounted (s.clearInside le scope keep).slots.compensation := by
+/-- Clearing moves the trigger index with the runs it drops (`Compensations.dropScopes`). -/
+theorem clearInside_triggers {s : State} (counted : TriggersCounted s.slots.compensation) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) : TriggersCounted (s.clearInside le scope keep).slots.compensation := by
   obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
   rw [made]
-  exact runTriggersOf_counted _
+  exact dropScopes_triggers counted _
 
-/-- Leaving a scope occurrence keeps the trigger index its clearing builds. -/
-theorem leaveScope_triggers (s : State) (scope : ScopeOccurrenceId) :
+/-- Leaving a scope occurrence keeps the trigger index its clearing keeps. -/
+theorem leaveScope_triggers {s : State} (counted : TriggersCounted s.slots.compensation) (scope : ScopeOccurrenceId) :
     TriggersCounted (s.leaveScope le scope).slots.compensation := by
   rw [leaveScope_slots_eq]
-  exact clearInside_triggers s scope []
+  exact clearInside_triggers counted scope []
 
 end Clearing
 

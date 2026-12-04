@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Busy
 public import Kernel.Laws.State.Reach
+public import Kernel.Laws.State.Resumes
 
 /-! # Laws of the kernel state: the reach indexes kept
 
@@ -481,18 +482,18 @@ theorem removeOccurrence_reach {s : State} (counted : ReachCounted s) (indexed :
   exact leaveAll_reach _ _ (withoutRecord_reach counted id) (by rw [withoutRecord_eq]; exact indexed)
     (withoutRecord_rangeKeyed ready id)
 
-/-- Clearing builds the resume index afresh from the runs it keeps (`Compensations.dropScopes`). -/
-theorem clearInside_resumes (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
-    ResumesCounted (s.clearInside le scope keep).slots.compensation := by
+/-- Clearing moves the resume index with the runs it drops (`Compensations.dropScopes`). -/
+theorem clearInside_resumes {s : State} (counted : ResumesCounted s.slots.compensation) (scope : ScopeOccurrenceId)
+    (keep : List OccurrenceId) : ResumesCounted (s.clearInside le scope keep).slots.compensation := by
   obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
   rw [made]
-  exact resumesOf_counts _
+  exact dropScopes_resumes counted _
 
-/-- Leaving a scope occurrence keeps the resume index its clearing builds. -/
-theorem leaveScope_resumes (s : State) (scope : ScopeOccurrenceId) :
+/-- Leaving a scope occurrence keeps the resume index its clearing keeps. -/
+theorem leaveScope_resumes {s : State} (counted : ResumesCounted s.slots.compensation) (scope : ScopeOccurrenceId) :
     ResumesCounted (s.leaveScope le scope).slots.compensation := by
   rw [leaveScope_slots_eq]
-  exact clearInside_resumes s scope []
+  exact clearInside_resumes counted scope []
 
 end Clearing
 

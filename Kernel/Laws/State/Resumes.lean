@@ -55,10 +55,9 @@ theorem unholdContext_resumes {compensation : Compensations} (counted : ResumesC
       else record).reach = record.reach := fun _ c => by cases c <;> rfl
   simp only [resumeEntries, Std.ExtTreeMap.toList_map, List.flatMap_map, keep]
 
-theorem dropScopes_resumes (compensation : Compensations) (inside : List ScopeOccurrenceId) :
-    ResumesCounted (compensation.dropScopes inside) := by
-  rw [dropScopes_eq]
-  exact resumesOf_counts _
+theorem dropScopes_resumes {compensation : Compensations} (counted : ResumesCounted compensation)
+    (inside : List ScopeOccurrenceId) : ResumesCounted (compensation.dropScopes inside) :=
+  dropScopes_induct ResumesCounted (fun _ key held => removeRun_resumes held key) inside compensation counted
 
 theorem flatMap_singleton_eq_map {α β : Type} (l : List α) (f : α → β) : l.flatMap (fun a => [f a]) = l.map f := by
   induction l with
@@ -72,11 +71,6 @@ theorem count_keys {κ ν α : Type} [Ord κ] [Std.TransOrd κ] [BEq α] (m : Tr
   rw [← Std.ExtTreeMap.map_fst_toList_eq_keys, List.map_map, flatMap_singleton_eq_map]; rfl
 
 @[simp] theorem runMap_keys_empty : (∅ : RunMap).keys = [] := Std.ExtTreeMap.keys_eq_nil_iff.mpr rfl
-
-/-- The trigger index of runs built afresh counts them (`runTriggersOf`). -/
-theorem runTriggersOf_counted (runs : RunMap) (name : InstanceName) :
-    (runTriggersOf runs).getD name 0 = (runs.keys.map (·.trigger.processInstanceId)).count name :=
-  countMark_empty _ name
 
 theorem retained_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (retained : List Compensable) :
     TriggersCounted { compensation with retained } :=
@@ -118,9 +112,8 @@ theorem unholdContext_triggers {compensation : Compensations} (counted : Trigger
   rw [unholdContext_runMap, Std.ExtTreeMap.keys_map]
   exact counted name
 
-theorem dropScopes_triggers (compensation : Compensations) (inside : List ScopeOccurrenceId) :
-    TriggersCounted (compensation.dropScopes inside) := by
-  rw [dropScopes_eq]
-  exact runTriggersOf_counted _
+theorem dropScopes_triggers {compensation : Compensations} (counted : TriggersCounted compensation)
+    (inside : List ScopeOccurrenceId) : TriggersCounted (compensation.dropScopes inside) :=
+  dropScopes_induct TriggersCounted (fun _ key held => removeRun_triggers held key) inside compensation counted
 
 end Kernel.Laws.State

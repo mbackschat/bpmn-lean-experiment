@@ -254,7 +254,7 @@ theorem ReachCounts.congr {index : ReachIndex} {entries after : List (ScopeOccur
     (counted : ReachCounts index entries) (same : ∀ x, after.count x = entries.count x) : ReachCounts index after :=
   ⟨fun scope key => by rw [same]; exact counted.count scope key, counted.positive⟩
 
-/-- A recount of `entries` counts them (`State.renameState`, `resumesOf`, and the host's decode in TypeScript). -/
+/-- A recount of `entries` counts them (`State.renameState`, and the host's decode in TypeScript). -/
 theorem ReachCounts.recount (entries : List (ScopeOccurrenceId × ReachKey)) : ReachCounts (reachMark ∅ entries) entries :=
   ⟨fun scope key => by rw [reachMark_count]; simp [reachCount], reachMark_positive (fun _ _ held => by simp at held) _⟩
 
@@ -271,15 +271,10 @@ theorem ReachCounted.frame {s t : State} (counted : ReachCounted s) (index : t.r
   show ReachCounts t.reachIn t.reachEntries
   rw [index, entries]; exact counted
 
-/-- The resume index of runs built afresh counts their resumes (`resumesOf`). -/
-theorem resumesOf_eq (runs : RunMap) : resumesOf runs = reachMark ∅ (resumeEntries runs) := by
-  rw [resumesOf, Std.ExtTreeMap.foldl_eq_foldl_toList, resumeEntries]
-  generalize (∅ : ReachIndex) = index
-  induction runs.toList generalizing index with
-  | nil => rfl
-  | cons entry rest ih => simp only [List.foldl_cons, List.flatMap_cons, reachMark_append, ih]
-
-theorem resumesOf_counts (runs : RunMap) : ReachCounts (resumesOf runs) (resumeEntries runs) := by
-  rw [resumesOf_eq]; exact ReachCounts.recount _
+/-- No runs hold no resumes, and the empty index counts them. -/
+theorem ReachCounts.none : ReachCounts (∅ : ReachIndex) (resumeEntries ∅) := by
+  have empty : resumeEntries (∅ : RunMap) = [] := by simp [resumeEntries]
+  rw [empty]
+  exact ReachCounts.recount []
 
 end Kernel.Laws.State

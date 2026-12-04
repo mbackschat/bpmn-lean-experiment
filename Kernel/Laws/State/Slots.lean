@@ -69,15 +69,99 @@ theorem scopeSet_contains (scopes : List ScopeOccurrenceId) (x : ScopeOccurrence
         beq_false_of_ne fun equal => same (Std.LawfulEqCmp.eq_of_compare equal).symm
       simp [same, differs]
 
-/-- `Compensations.dropScopes` filters the runs by the scope occurrences of `inside` and builds the indexes afresh from
-the runs that stay. -/
+/-- The run keys of one scope occurrence are one interval with its anchor. -/
+theorem runAt_interval (scope : ScopeOccurrenceId) : Range.Interval (RunKey.scopeAnchor scope) (·.scope == scope) := by
+  intro a b c ha hc hab hbc
+  have pa : a.scope = scope := by rcases ha with rfl | named <;> simp_all [RunKey.scopeAnchor]
+  have pc : c.scope = scope := by rcases hc with rfl | named <;> simp_all [RunKey.scopeAnchor]
+  have hab : compare a.scope b.scope ≠ .gt := RangeScopes.then_ne_gt hab
+  have hbc : compare b.scope c.scope ≠ .gt := RangeScopes.then_ne_gt hbc
+  rw [pa] at hab
+  rw [pc] at hbc
+  exact .inr (by simp [← RangeScopes.eq_of_le_le hab hbc])
+
+/-- Removing runs one key at a time erases their keys from the run map. -/
+theorem removeKeys_runMap (keys : List RunKey) : ∀ compensation : Compensations,
+    (keys.foldl Compensations.removeRun compensation).runMap = keys.foldl (·.erase ·) compensation.runMap := by
+  induction keys with
+  | nil => exact fun _ => rfl
+  | cons key rest ih => exact fun compensation => ih (compensation.removeRun key)
+
+/-- What each `removeRun` keeps, removing runs one key at a time keeps. -/
+theorem removeRuns_induct (P : Compensations → Prop)
+    (step : ∀ compensation key, P compensation → P (compensation.removeRun key))
+    (keys : List RunKey) :
+    ∀ compensation, P compensation → P (keys.foldl Compensations.removeRun compensation) := by
+  induction keys with
+  | nil => exact fun _ held => held
+  | cons key rest ih => exact fun compensation held => ih _ (step compensation key held)
+
+/-- What each `removeRun` keeps, `Compensations.dropScopes` keeps. -/
+theorem dropScopes_induct (P : Compensations → Prop)
+    (step : ∀ compensation key, P compensation → P (compensation.removeRun key))
+    (inside : List ScopeOccurrenceId) : ∀ compensation, P compensation → P (compensation.dropScopes inside) := by
+  induction inside with
+  | nil => exact fun _ held => held
+  | cons scope rest ih => exact fun compensation held => ih _ (removeRuns_induct P step _ compensation held)
+
+/-- Removing the runs of one scope occurrence, read as its key range, leaves the others. -/
+theorem removeScope_getElem? (compensation : Compensations) (scope : ScopeOccurrenceId) (key : RunKey) :
+    ((rangeKeys compensation.runMap (RunKey.scopeAnchor scope) (·.scope == scope)).foldl Compensations.removeRun
+      compensation).runMap[key]? = if key.scope == scope then none else compensation.runMap[key]? := by
+  rw [removeKeys_runMap, Range.foldl_erase_getElem?, Range.rangeKeys_eq_filter _ (runAt_interval scope)]
+  simp only [List.mem_filter, Range.mem_keys]
+  cases key.scope == scope <;> cases compensation.runMap[key]? <;> simp
+
+theorem dropScopes_getElem? (inside : List ScopeOccurrenceId) : ∀ (compensation : Compensations) (key : RunKey),
+    (compensation.dropScopes inside).runMap[key]? =
+      if inside.contains key.scope then none else compensation.runMap[key]? := by
+  induction inside with
+  | nil => intro compensation key; simp [Compensations.dropScopes]
+  | cons scope rest ih =>
+    intro compensation key
+    refine (ih ((rangeKeys compensation.runMap (RunKey.scopeAnchor scope) (·.scope == scope)).foldl
+      Compensations.removeRun compensation) key).trans ?_
+    rw [removeScope_getElem?]
+    rw [List.contains_cons]
+    cases later : rest.contains key.scope <;> cases same : key.scope == scope <;> rfl
+
+@[simp] theorem dropScopes_runMap (compensation : Compensations) (inside : List ScopeOccurrenceId) :
+    (compensation.dropScopes inside).runMap = compensation.runMap.filter fun key _ => !inside.contains key.scope := by
+  refine Std.ExtTreeMap.ext_getElem? fun key => ?_
+  rw [dropScopes_getElem?, Std.ExtTreeMap.getElem?_filter']
+  cases inside.contains key.scope <;> cases compensation.runMap[key]? <;> simp [Option.filter_some]
+
+@[simp] theorem dropScopes_retained (compensation : Compensations) (inside : List ScopeOccurrenceId) :
+    (compensation.dropScopes inside).retained = compensation.retained :=
+  dropScopes_induct (·.retained = compensation.retained) (fun _ _ same => same) inside compensation rfl
+
+@[simp] theorem dropScopes_touchedRuns (compensation : Compensations) (inside : List ScopeOccurrenceId) :
+    (compensation.dropScopes inside).touchedRuns = compensation.touchedRuns :=
+  dropScopes_induct (·.touchedRuns = compensation.touchedRuns) (fun _ _ same => same) inside compensation rfl
+
+@[simp] theorem dropScopes_touchedRetained (compensation : Compensations) (inside : List ScopeOccurrenceId) :
+    (compensation.dropScopes inside).touchedRetained = compensation.touchedRetained :=
+  dropScopes_induct (·.touchedRetained = compensation.touchedRetained) (fun _ _ same => same) inside compensation rfl
+
+/-- `Compensations.dropScopes` filters the runs by the scope occurrences of `inside` and keeps the retained records and
+the marks; its indexes are coherent where the compensation's are (`dropScopes_indexed`, `dropScopes_resumes`,
+`dropScopes_triggers`). -/
 theorem dropScopes_eq (compensation : Compensations) (inside : List ScopeOccurrenceId) :
     compensation.dropScopes inside = { compensation with
       runMap := compensation.runMap.filter fun key _ => !inside.contains key.scope
-      holders := holdersOf (compensation.runMap.filter fun key _ => !inside.contains key.scope)
-      resumes := resumesOf (compensation.runMap.filter fun key _ => !inside.contains key.scope)
-      triggers := runTriggersOf (compensation.runMap.filter fun key _ => !inside.contains key.scope) } := by
-  simp only [Compensations.dropScopes, scopeSet_contains]
+      holders := (compensation.dropScopes inside).holders
+      resumes := (compensation.dropScopes inside).resumes
+      triggers := (compensation.dropScopes inside).triggers } := by
+  have retained := dropScopes_retained compensation inside
+  have runs := dropScopes_runMap compensation inside
+  have marks := dropScopes_touchedRuns compensation inside
+  have marked := dropScopes_touchedRetained compensation inside
+  generalize compensation.dropScopes inside = dropped at retained runs marks marked ⊢
+  cases dropped
+  cases compensation
+  simp only at retained runs marks marked
+  subst retained runs marks marked
+  rfl
 
 /-- `FeatureSlots.clear` filters each slot by the scope occurrences it removes: what `Kernel.Laws.State.Removal` reads
 of the slots when it clears a scope occurrence. -/
@@ -92,12 +176,13 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
       compensation := {
         retained := slots.compensation.retained.filter (!nested.contains ·.scope)
         runMap := slots.compensation.runMap.filter fun key _ => !inside.contains key.scope
-        holders := holdersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
-        resumes := resumesOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
-        triggers := runTriggersOf (slots.compensation.runMap.filter fun key _ => !inside.contains key.scope)
+        holders := (slots.compensation.dropScopes inside).holders
+        resumes := (slots.compensation.dropScopes inside).resumes
+        triggers := (slots.compensation.dropScopes inside).triggers
         touchedRuns := slots.compensation.touchedRuns, touchedRetained := slots.compensation.touchedRetained }
       instances := slots.instances.filter (!nested.contains ·.root) } := by
-  simp only [FeatureSlots.clear, dropScopes_eq, parked_eraseScopes, index_eraseScopes, scopeSet_contains]
+  simp only [FeatureSlots.clear, parked_eraseScopes, index_eraseScopes, scopeSet_contains]
+  rw [dropScopes_eq]
 
 /-- Clearing scope occurrences keeps the parking order index indexing the arrivals (`clear_covers`). -/
 theorem clear_indexed {slots : FeatureSlots} (covers : Covers slots.parkedIndex slots.parkedMap) (inside nested : List ScopeOccurrenceId) :
@@ -670,35 +755,6 @@ theorem mem_holdersUnmark (holders : Holders) (key : RunKey) (contexts : List Sc
     · rintro ⟨inside, notAny⟩
       exact ⟨⟨inside, fun ⟨eq, h⟩ => notAny ⟨eq, .inl h⟩⟩, fun ⟨eq, h⟩ => notAny ⟨eq, .inr h⟩⟩
 
-/-- The index built afresh from `runs` holds exactly its runs' contexts. -/
-theorem mem_holdersOf (runs : RunMap) (context : ScopeOccurrenceId) (key : RunKey) :
-    key ∈ (holdersOf runs).getD context ∅ ↔
-      ∃ record, runs[key]? = some record ∧ context ∈ record.running.map (·.1) := by
-  unfold holdersOf
-  rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
-  suffices folded : ∀ (entries : List (RunKey × RunRecord)) (holders : Holders),
-      key ∈ (entries.foldl (fun holders entry => holdersMark holders entry.1 entry.2.contexts) holders).getD context ∅ ↔
-        key ∈ holders.getD context ∅ ∨ ∃ record, (key, record) ∈ entries ∧ context ∈ record.running.map (·.1) by
-    rw [folded]
-    simp only [Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty, false_or]
-    exact exists_congr fun record => and_congr_left' Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some
-  intro entries
-  induction entries with
-  | nil => simp
-  | cons head rest ih =>
-    intro holders
-    rw [List.foldl_cons, ih, mem_holdersMark, contexts_eq]
-    constructor
-    · rintro ((inside | ⟨rfl, member⟩) | ⟨record, inside, member⟩)
-      · exact .inl inside
-      · exact .inr ⟨head.2, .head _, member⟩
-      · exact .inr ⟨record, .tail _ inside, member⟩
-    · rintro (inside | ⟨record, inside, member⟩)
-      · exact .inl (.inl inside)
-      · rcases List.mem_cons.mp inside with same | later
-        · subst same; exact .inl (.inr ⟨rfl, member⟩)
-        · exact .inr ⟨record, later, member⟩
-
 @[simp] theorem putRun_runMap (compensation : Compensations) (run : CompensationRun) :
     (compensation.putRun run).runMap = compensation.runMap.put run := by
   unfold Compensations.putRun; rfl
@@ -752,20 +808,6 @@ theorem putRun_runs (compensation : Compensations) (run : CompensationRun) :
 @[simp] theorem unholdContext_retained (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) :
     (compensation.unholdContext key context).retained = compensation.retained := by
   unfold Compensations.unholdContext; rfl
-
-@[simp] theorem dropScopes_runMap (compensation : Compensations) (inside : List ScopeOccurrenceId) :
-    (compensation.dropScopes inside).runMap = compensation.runMap.filter fun key _ => !inside.contains key.scope := by
-  rw [dropScopes_eq]
-
-@[simp] theorem dropScopes_retained (compensation : Compensations) (inside : List ScopeOccurrenceId) :
-    (compensation.dropScopes inside).retained = compensation.retained := by
-  rw [dropScopes_eq]
-
-/-- A compensation with the index built afresh from its runs is indexed, whatever its resume index. -/
-theorem holdersOf_indexed (retained : List Compensable) (runMap : RunMap) (resumes : ReachIndex)
-    (triggers : TreeMap InstanceName Nat compare) (touchedRuns : TreeMap RunKey Unit compare) (touchedRetained : Nat) :
-    HoldersIndexed { retained, runMap, holders := holdersOf runMap, resumes, triggers, touchedRuns, touchedRetained } :=
-  fun context key => mem_holdersOf runMap context key
 
 /-- Replacing the retained records keeps the index: it summarizes the runs alone. -/
 theorem retained_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation) (retained : List Compensable) :
@@ -837,11 +879,9 @@ theorem unholdContext_indexed {compensation : Compensations} (indexed : HoldersI
       · rename_i apart
         exact ⟨⟨source, rfl, member⟩, fun ⟨eq, _⟩ => apart (beq_iff_eq.mpr eq)⟩
 
-theorem dropScopes_indexed (compensation : Compensations) (inside : List ScopeOccurrenceId) :
-    HoldersIndexed (compensation.dropScopes inside) := by
-  intro context key
-  rw [dropScopes_runMap, dropScopes_eq]
-  exact mem_holdersOf _ context key
+theorem dropScopes_indexed {compensation : Compensations} (indexed : HoldersIndexed compensation)
+    (inside : List ScopeOccurrenceId) : HoldersIndexed (compensation.dropScopes inside) :=
+  dropScopes_induct HoldersIndexed (fun _ key held => removeRun_indexed held key) inside compensation indexed
 
 /-! ## The readers of the running-context index -/
 

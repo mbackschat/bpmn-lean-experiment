@@ -250,6 +250,11 @@ instance : Std.LawfulEqOrd RunKey where
     subst scopes same
     rfl
 
+/-- The key that anchors the run keys of `scope`, which lead with it (`Ord RunKey`): a key range read of them starts
+here (DC21). -/
+def RunKey.scopeAnchor (scope : ScopeOccurrenceId) : RunKey :=
+  { scope, trigger := { processInstanceId := .named "", element := ⟨""⟩, activation := .committed 0 } }
+
 /-- A compensation run's record under its key (`RunMap`): the `CompensationRun` without its scope occurrence and
 trigger, which the key holds, so one run per key holds by type. -/
 structure RunRecord where
@@ -331,20 +336,6 @@ def holdersUnmark (holders : Holders) (key : RunKey) (contexts : List ScopeOccur
     let rest := (holders.getD context ∅).erase key
     if rest.isEmpty then holders.erase context else holders.insert context rest) holders
 
-/-- The running-context index of `runs`, built afresh: what a writer that rewrites every run anyway (a clearing, a
-drop, the commit's rename) writes. -/
-def holdersOf (runs : RunMap) : Holders :=
-  runs.foldl (fun holders key record => holdersMark holders key record.contexts) ∅
-
-/-- The resume index of `runs`, counted afresh: what a writer that rewrites every run anyway (a clearing, a drop, the
-commit's rename) writes. -/
-@[expose] def resumesOf (runs : RunMap) : ReachIndex :=
-  runs.foldl (fun index _ record => reachMark index record.reach) ∅
-
-/-- The trigger index of `runs` built afresh: how many runs each process instance name throws in. -/
-@[expose] def runTriggersOf (runs : RunMap) : TreeMap InstanceName Nat compare :=
-  countMark ∅ (runs.keys.map (·.trigger.processInstanceId))
-
 /-- `Kernel.Feature.Compensation`'s data: the retained records and the triggers in progress, with the running-context
 index `holders` of the runs, their resume index `resumes` (DC21): under each scope occurrence, how many of the
 occurrences the runs' resumes hold suspended there are positions of each key (`RunRecord.reach`), which an Inclusive
@@ -406,11 +397,14 @@ is one lookup, never a pass over the list (DC21). -/
 @[expose] def scopeSet (scopes : List ScopeOccurrenceId) : TreeMap ScopeOccurrenceId Unit compare :=
   scopes.foldl (fun set scope => set.insert scope ()) ∅
 
-/-- The runs whose scope occurrence lies in `inside` gone, the indexes built afresh from the runs that stay. -/
+/-- The runs whose scope occurrence lies in `inside` gone, each through `removeRun`, so every index shifts at the runs
+it drops alone: a scope occurrence's runs are one key range (`RunKey.scopeAnchor`), read in O((runs + 1) · log size)
+(DC21). -/
 @[expose] def Compensations.dropScopes (compensation : Compensations) (inside : List ScopeOccurrenceId) : Compensations :=
-  let gone := scopeSet inside
-  let runMap := compensation.runMap.filter fun key _ => !gone.contains key.scope
-  { compensation with runMap, holders := holdersOf runMap, resumes := resumesOf runMap, triggers := runTriggersOf runMap }
+  inside.foldl (fun compensation scope =>
+    (rangeKeys compensation.runMap (RunKey.scopeAnchor scope) (·.scope == scope)).foldl Compensations.removeRun
+      compensation)
+    compensation
 
 /-- The run holding the context `context`, the first in key order: the run under the index's least key there, which
 the read checks holds `context`, so an incoherent index finds no run rather than a wrong one (DC29: read as the first run
