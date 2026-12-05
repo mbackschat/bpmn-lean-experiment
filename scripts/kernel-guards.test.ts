@@ -358,6 +358,26 @@ test("guard 6 rejects a literal longer than 50 lines and accepts `decide (a < b)
   assert.deepEqual(proofPlacementFindings(fixture({ "Kernel/Publish.lean": "module\ndef order (a b : Nat) : Bool := decide (a < b)\n" })), []);
 });
 
+test("guard 6 rejects partial, unsafe, implemented_by and opaque definitions outside the IL codecs and lets a codec keep partial", () => {
+  const seeds: ReadonlyArray<readonly [string, string, RegExp]> = [
+    ["Kernel/Feature/Flow.lean", "module\nnamespace Kernel.Feature.Flow\npartial def spin (n : Nat) : Nat := spin n\nend Kernel.Feature.Flow\n", /Kernel\/Feature\/Flow\.lean:3: partial outside the IL codecs/u],
+    ["Kernel/Step.lean", "module\nunsafe def cast (n : Nat) : Nat := n\n", /Kernel\/Step\.lean:2: unsafe outside the IL codecs/u],
+    ["Kernel/Registry.lean", "module\ndef slow (n : Nat) : Nat := n\n@[implemented_by slow] def fast (n : Nat) : Nat := n\n", /Kernel\/Registry\.lean:3: implemented_by outside the IL codecs/u],
+    ["Kernel/Hooks.lean", "module\nopaque hidden : Nat → Nat := fun n => n\n", /Kernel\/Hooks\.lean:2: opaque definition outside the IL codecs/u],
+    ["Kernel/Laws/Other.lean", "module\nprivate partial def loop (n : Nat) : Nat := loop n\n", /Kernel\/Laws\/Other\.lean:2: partial outside the IL codecs/u],
+  ];
+  for (const [file, body, pattern] of seeds) seeded(proofPlacementFindings, { [file]: body }, pattern);
+  const codecs = fixture({
+    "Kernel/IL/Codec.lean": "module\npartial def jsonMembers (n : Nat) : Nat := n\n",
+    "Kernel/IL/Codec/Value.lean": "module\npartial def valueToJson (n : Nat) : Nat := n\n",
+  });
+  assert.deepEqual(proofPlacementFindings(codecs), []);
+  seeded(proofPlacementFindings, { "Kernel/IL/CodecOther.lean": "module\npartial def jsonMembers (n : Nat) : Nat := n\n" }, /Kernel\/IL\/CodecOther\.lean:2: partial outside the IL codecs/u);
+  const mentioned = fixture({ "Kernel/Step.lean": "module\n-- a partial order, unsafe in prose\ndef partialOrder (n : Nat) : Nat := n\ndef text : String := \"partial unsafe implemented_by\"\n" });
+  assert.deepEqual(proofPlacementFindings(mentioned), []);
+  assert.deepEqual(proofPlacementFindings(fixture({ "Kernel/Hooks.lean": "module\nopaque hidden : Nat\n" })), [], "the register row names `opaque … :=` only");
+});
+
 holdsItsGround("guard 9 (binder cap and constructor shape)", shapeLimitFindings, {
   "Kernel/Feature/Flow.lean": `module
 def f : Nat × Nat × Nat × Nat × Nat → Nat

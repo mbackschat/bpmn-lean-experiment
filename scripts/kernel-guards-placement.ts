@@ -25,6 +25,8 @@ import {
 const kernelPrefix = "packages/kernel/src/";
 
 const reductionTactics = new Set(["decide", "native_decide", "cbv"]);
+/** Keywords that let a definition escape Lean's termination and kernel checks; only the IL codecs may use `partial`. */
+const totalityEscapes = new Set(["partial", "unsafe", "implemented_by"]);
 const engineWord = /^(?:Kernel\.)?(?:Step|Run|Registry|AdmissionRegistry)\./u;
 
 function featureFamily(file: string): string | null {
@@ -40,7 +42,26 @@ function bodyMentionsEngine(tokens: readonly Token[], declaration: LeanDeclarati
   return tokens.slice(declaration.tokenStart, declaration.tokenEnd).some((token) => token.kind === TokenKind.Word && engineWord.test(token.text));
 }
 
-/** Guard 6: proofs stay in `Laws` and `Proofs`, and nothing reduces the engine. */
+/** The IL codecs read arbitrary JSON, whose depth no structural recursion bounds; `Step` and every other module stay total. */
+function isIlCodec(file: string): boolean {
+  return /^Kernel\/IL\/Codec(?:\.lean$|\/)/u.test(file);
+}
+
+/** True when the declaration carries an implementation, a `:=` outside every bracket group (a binder default is not one). */
+function hasImplementation(tokens: readonly Token[], declaration: LeanDeclaration): boolean {
+  for (let i = declaration.tokenStart; i < declaration.tokenEnd; i += 1) {
+    const token = tokens[i];
+    if (token?.kind !== TokenKind.Punct) continue;
+    if (token.text === ":=") return true;
+    if (token.text === "(" || token.text === "[" || token.text === "{" || token.text === "⟨") i = closeOf(tokens, i) - 1;
+  }
+  return false;
+}
+
+/**
+ * Guard 6: proofs stay in `Laws` and `Proofs`, nothing reduces the engine, and no Lean module outside the IL codecs
+ * declares `partial`, `unsafe`, `@[implemented_by]` or `opaque … :=`, so `Step` stays pure and total.
+ */
 export function proofPlacementFindings(tree: KernelTree): string[] {
   if (tree.lean.length === 0) return [emptyInputFinding(6, "Lean kernel modules")];
   const findings: string[] = [];
@@ -60,7 +81,15 @@ export function proofPlacementFindings(tree: KernelTree): string[] {
     const report = (line: number, message: string): void => {
       if (!isJustified(source, line, 6)) findings.push(finding(6, source, line, message));
     };
+    if (!isIlCodec(source.file)) {
+      for (const token of tokens) {
+        if (token.kind === TokenKind.Word && totalityEscapes.has(token.text)) report(token.line, `${token.text} outside the IL codecs`);
+      }
+    }
     for (const declaration of leanDeclarations(tokens)) {
+      if (declaration.kind === "opaque" && !isIlCodec(source.file) && hasImplementation(tokens, declaration)) {
+        report(declaration.line, "opaque definition outside the IL codecs");
+      }
       if (executable && (declaration.kind === "theorem" || declaration.kind === "lemma")) {
         report(declaration.line, `${declaration.kind} ${declaration.name} in an executable module`);
       }
