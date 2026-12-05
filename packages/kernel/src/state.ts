@@ -36,7 +36,7 @@ import {
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
-  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
   multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 } from "./state/slots.js";
 import { type InstanceFailure, type Origin, type Raised, raisedIsCancel, RaisedTag } from "./state/raise.js";
@@ -55,7 +55,7 @@ export {
   featureSlotsClear, holdersOf, resumesOf, runTriggersOf, featureSlotsKeptAlive, resumeSuspended, type InstanceData, type Iteration, IterationTag,
   type Leave, leaveFlows, leaveOutgoing, leaveRaised, LeaveTag, type MultiInstanceRun, type Parked, type ParkedMap, parkedEquals, parkedLeastBy, parkedList, parkedMapOf, type Held,
   type HeldMap, type Resume, runAnchor, insertHeld, insertRun, lookupRun, iterationList, runIndexes, runBeginAt, runFill, runActiveIndex, activeMerge, type ActiveIndex, waitingFor, putRun, insertVariable, insertVariableIfNew, ResumeTag,
-  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, multiInstanceList,
+  type ScopeOccurrenceId, type Suspended, type Variables, variablesOfBindings, heldList, heldMapOf, type MultiInstanceMap, instanceRunning, multiInstanceList,
   multiInstanceMapOf, type RunMap, runList, runMapOf, variableList, variableSetOf, variablesList, variablesMapOf, parkedPickStep, parkedReport, parkedReported, compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival,
 };
 

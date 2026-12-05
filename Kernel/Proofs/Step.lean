@@ -385,7 +385,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     have filled := Laws.State.fill_coherent coherent (by rw [← coherent.getElem?]; exact slot) output
     have kept := Proofs.MultiInstance.settled_setRun (next := Laws.MultiInstance.recorded run index output results)
       left.settled body placed
-      ⟨filled.dense, filled.waiting, filled.running, filled.compact, filled.counted, filled.begun⟩
+      ⟨filled.dense, filled.waiting, filled.running, filled.compact, filled.counted, filled.begun, filled.under⟩
     have parented : ∃ body ∈ (state.leaveScope le entry.id).scopes,
         body.id = (Laws.MultiInstance.recorded run index output results).scope ∧
         body.parent = some (Laws.MultiInstance.recorded run index output results).occurrence.scope := by

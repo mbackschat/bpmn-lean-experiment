@@ -14,7 +14,7 @@ export { compareParkedPlace, type ParkedIndex, type ParkedPlace, placeOfArrival 
 import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
-  compareScopeOccurrenceId, compareUnitKey, countMark, countUnmark, type UnitKey,
+  scopeParent, compareScopeOccurrenceId, compareUnitKey, countMark, countUnmark, type UnitKey,
   type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedGetD, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
   orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
   reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark,
@@ -490,6 +490,42 @@ export function multiInstanceList(runs: MultiInstanceMap): MultiInstanceRun[] {
   return orderedValues(runs);
 }
 
+/**
+ * Lean's `runsUnder`: the body occurrences of the runs entered in the scope occurrence `scope`, in key order: one key
+ * range, since a run's key is its body occurrence, whose key leads with the scope occurrence it stands in (DC21).
+ */
+function runsUnder(runs: MultiInstanceMap, scope: ScopeOccurrenceId): OccurrenceId[] {
+  return rangeKeys(runs, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId);
+}
+
+/**
+ * Lean's `instanceRunning`: whether some run lists `scope` as a running instance's, read off the runs entered in
+ * `scope`'s grandparent only. It asks what a pass over every run would (`Laws.State.instanceRunning_eq`) while each
+ * instance runs in a child of its body's scope occurrence and each body's scope occurrence is a child of the one its
+ * key leads with (`Laws.State.Coherent.under`, `Laws.State.RangeKeyed.runs`).
+ */
+export function instanceRunning(runs: MultiInstanceMap, scope: ScopeOccurrenceId): boolean {
+  const body = scopeParent(scope);
+  const entered = body === null ? null : scopeParent(body);
+  return entered !== null && runsUnder(runs, entered).some((key) => orderedHas(orderedGet(runs, key, compareOccurrenceId)!.active, scope, compareScopeOccurrenceId));
+}
+
+/**
+ * Lean's `clearRun`: `runs` without the runs whose body scope occurrence is `scope`, read off its parent's key range
+ * (DC21): the filter of every run only for runs keyed as `Laws.State.RangeKeyed.runs` holds.
+ */
+function clearRun(runs: MultiInstanceMap, scope: ScopeOccurrenceId): MultiInstanceMap {
+  const entered = scopeParent(scope);
+  return entered === null ? runs : runsUnder(runs, entered)
+    .filter((key) => orderedGet(runs, key, compareOccurrenceId)!.scope === scope)
+    .reduce((left, key) => orderedErase(left, key, compareOccurrenceId), runs);
+}
+
+/** Lean's `clearRuns`: `runs` without the runs whose body scope occurrence is one of `inside`, each through `clearRun`. */
+function clearRuns(runs: MultiInstanceMap, inside: readonly ScopeOccurrenceId[]): MultiInstanceMap {
+  return inside.reduce(clearRun, runs);
+}
+
 /** The run map whose list view is `runs`, `undefined` when they are not in key order: the state decode. */
 export function multiInstanceMapOf(runs: readonly MultiInstanceRun[]): MultiInstanceMap | undefined {
   return orderedOfSortedChecked(runs.map((run) => [run.occurrence, run] as const), compareOccurrenceId);
@@ -591,8 +627,9 @@ export function featureSlotsKeptAlive(slots: FeatureSlots): readonly ScopeOccurr
 /**
  * The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
  * arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
- * occurrence (DC21); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never
- * a pass over the list. One of the three places that enumerate the slots.
+ * occurrence (DC21), and the Multi-Instance runs off each one's parent's key range (`clearRuns`); the other families ask
+ * each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a pass over the list. One of the three
+ * places that enumerate the slots.
  */
 export function featureSlotsClear(
   slots: FeatureSlots,
@@ -607,7 +644,7 @@ export function featureSlotsClear(
     parkedIndex: inside.reduce(parkedIndexClear, slots.parkedIndex),
     parkedBy: slots.parkedBy,
     held: orderedFilter(slots.held, (entry) => !orderedHas(gone, entry.scope, compareScopeOccurrenceId)),
-    multiInstances: orderedFilter(slots.multiInstances, (run) => !orderedHas(gone, run.scope, compareScopeOccurrenceId)),
+    multiInstances: clearRuns(slots.multiInstances, inside),
     touchedBodies: slots.touchedBodies,
     compensation: {
       ...compensationsDropScopes(slots.compensation, inside),

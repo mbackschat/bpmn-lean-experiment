@@ -283,6 +283,8 @@ structure Coherent (run : MultiInstanceRun) : Prop where
   counted : run.completed = (run.instances.filter Iteration.isFilled).length
   /-- The completed and the running instances are the begun ones. -/
   begun : run.completed + (run.instances.filter Iteration.isRunning).length = run.begun
+  /-- Every running instance runs in a child of the body's scope occurrence (`beginInstances`). -/
+  under : ∀ scope item, item ∈ run.active.getD scope ∅ → scope.parent? = some run.scope
 
 /-- The first `n` instances of `instances`, keyed by item, read back by item. -/
 theorem slotsOf_prefix (instances : List Iteration) (n : Nat) :
@@ -494,7 +496,8 @@ theorem waitingFor_coherent (run : MultiInstanceRun) (count : Nat) :
   rw [waitingFor_eq]
   have size := slotsOf_size (List.replicate count Iteration.waiting)
   rw [List.length_replicate] at size
-  refine ⟨fun i => ?_, fun index => ?_, fun scope index => ?_, ActiveCompact.empty, ?_, ?_⟩ <;> dsimp only at *
+  refine ⟨fun i => ?_, fun index => ?_, fun scope index => ?_, ActiveCompact.empty, ?_, ?_,
+    fun _ _ listed => by simp at listed⟩ <;> dsimp only at *
   · rw [size, ← Std.ExtTreeMap.isSome_getElem?_iff_mem, slotsOf_getElem?]
     simp only [List.getElem?_replicate, Option.isSome_ite]
   · rw [size, slotsOf_getElem?, List.getElem?_replicate]
@@ -519,7 +522,8 @@ theorem waiting_coherent {run : MultiInstanceRun} {instances : List Iteration}
     have coherent := waitingFor_coherent ⟨scope, element, occurrence, members, strings, ∅, 0, 0, ∅, results⟩
       instances.length
     rw [waitingFor_eq, ← List.eq_replicate_iff.mpr ⟨rfl, waiting⟩] at coherent
-    exact ⟨coherent.dense, coherent.waiting, coherent.running, coherent.compact, coherent.counted, coherent.begun⟩
+    exact ⟨coherent.dense, coherent.waiting, coherent.running, coherent.compact, coherent.counted, coherent.begun,
+      coherent.under⟩
 
 /-- Setting the waiting instance `index` to `slot` adds `slot` to the instances that a predicate false of a waiting
 one counts. -/
@@ -551,8 +555,8 @@ theorem beginAt_instances {run : MultiInstanceRun} (coherent : Coherent run) {in
 
 /-- Beginning the next instance in item order keeps a run coherent. -/
 theorem beginAt_coherent {run : MultiInstanceRun} (coherent : Coherent run) {index : Nat}
-    (first : run.begun = index) (below : index < run.iterations.size) (scope : ScopeOccurrenceId) :
-    Coherent (run.beginAt index scope) := by
+    (first : run.begun = index) (below : index < run.iterations.size) (scope : ScopeOccurrenceId)
+    (parent : scope.parent? = some run.scope) : Coherent (run.beginAt index scope) := by
   have mem : index ∈ run.iterations := (coherent.dense index).mpr below
   have waits : run.iterations[index]? = some .waiting := (coherent.waiting index).mpr ⟨by omega, below⟩
   have size : (run.iterations.insert index (.active scope)).size = run.iterations.size := by
@@ -564,7 +568,12 @@ theorem beginAt_coherent {run : MultiInstanceRun} (coherent : Coherent run) {ind
     rw [waits] at this
     exact Option.some.inj ((List.getElem?_eq_getElem _).symm.trans this)
   unfold MultiInstanceRun.beginAt at inst ⊢
-  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.add scope index, ?_, ?_⟩ <;> dsimp only at *
+  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.add scope index, ?_, ?_,
+    fun s i listed => ?_⟩ <;> dsimp only at *
+  rotate_left 5
+  · rcases mem_activeAdd.mp listed with ⟨rfl, -⟩ | listed
+    · exact parent
+    · exact coherent.under s i listed
   · rw [Std.ExtTreeMap.mem_insert, size, ← coherent.dense i]
     constructor
     · rintro (same | member)
@@ -622,7 +631,8 @@ theorem fill_coherent {run : MultiInstanceRun} (coherent : Coherent run) {scope 
   unfold MultiInstanceRun.fill at inst ⊢
   rw [held] at inst ⊢
   dsimp only at inst ⊢
-  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.drop scope index, ?_, ?_⟩ <;> dsimp only
+  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, coherent.compact.drop scope index, ?_, ?_,
+    fun s i listed => coherent.under s i (mem_activeDrop.mp listed).2⟩ <;> dsimp only
   · rw [Std.ExtTreeMap.mem_insert, size, ← coherent.dense i]
     constructor
     · rintro (same | member)
@@ -679,7 +689,8 @@ theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) 
     (ended : ∀ output, g (.completed output) = .completed output)
     (mapped : next.iterations = run.iterations.map fun _ => g) (begun : next.begun = run.begun)
     (count : next.completed = run.completed)
-    (rekeyed : next.active = activeRenamed f run.active) :
+    (rekeyed : next.active = activeRenamed f run.active)
+    (under : ∀ s i, i ∈ run.active.getD s ∅ → (f s).parent? = some next.scope) :
     Coherent next := by
   have size : next.iterations.size = run.iterations.size := by rw [mapped]; exact Std.ExtTreeMap.size_map
   have get : ∀ i, next.iterations[i]? = run.iterations[i]?.map g := fun i => by
@@ -696,7 +707,12 @@ theorem rename_coherent {run next : MultiInstanceRun} (coherent : Coherent run) 
     cases slot <;> simp [waiting, active, ended, Iteration.isFilled]
   have runningKept : ∀ slot, Iteration.isRunning (g slot) = Iteration.isRunning slot := fun slot => by
     cases slot <;> simp [waiting, active, ended, Iteration.isRunning]
-  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, rekeyed ▸ coherent.compact.renamed f, ?_, ?_⟩
+  refine ⟨fun i => ?_, fun i => ?_, fun s i => ?_, rekeyed ▸ coherent.compact.renamed f, ?_, ?_,
+    fun s i listed => ?_⟩
+  rotate_left 5
+  · rw [rekeyed, mem_activeRenamed] at listed
+    obtain ⟨old, rfl, listed⟩ := listed
+    exact under old i listed
   · rw [← Std.ExtTreeMap.isSome_getElem?_iff_mem, get, size, Option.isSome_map, Std.ExtTreeMap.isSome_getElem?_iff_mem]
     exact coherent.dense i
   · rw [get, size, begun, ← coherent.waiting i]
@@ -781,5 +797,42 @@ theorem Coherent.activeIndex_eq {run : MultiInstanceRun} (coherent : Coherent ru
       rw [← coherent.getElem?, List.getElem?_eq_getElem (by omega)]; exact congrArg some ((holds _).mp matched)
     have := Nat.isLE_compare.mp (below j ((coherent.running scope j).mp other))
     omega
+
+/-- **Reading the runs entered in a scope's grandparent is the pass over every run** (`Step.scopeRole`), for coherent
+runs (`Coherent.under`: an instance's scope occurrence is a child of its body's) keyed by where they were entered
+(`RunsKeyed`: a body's scope occurrence is a child of the one its key leads with). -/
+theorem instanceRunning_eq {runs : MultiInstanceMap} (coherent : ∀ run ∈ multiInstanceList runs, Coherent run)
+    (keyed : RunsKeyed runs)
+    (scope : ScopeOccurrenceId) :
+    instanceRunning runs scope = (multiInstanceList runs).any (·.active.contains scope) := by
+  apply Bool.eq_iff_iff.mpr
+  rw [List.any_eq_true]
+  unfold instanceRunning
+  constructor
+  · intro running
+    split at running
+    · cases running
+    · obtain ⟨key, _, holds⟩ := List.any_eq_true.mp running
+      cases found : runs[key]? with
+      | none => rw [found] at holds; cases holds
+      | some v =>
+        rw [found] at holds
+        refine ⟨v.toRun key, mem_multiInstanceList.mpr (by simp [found]), ?_⟩
+        simpa using holds
+  · rintro ⟨run, member, holds⟩
+    have formed := coherent run member
+    obtain ⟨item, listed⟩ := formed.compact scope (Std.ExtTreeMap.contains_iff_mem.mp holds)
+    have parent := formed.under scope item listed
+    have found := mem_multiInstanceList.mp member
+    have grand : run.scope.parent? = some run.occurrence.scope := by
+      have := keyed _ _ found; rwa [record_scope] at this
+    rw [parent, Option.bind_some, grand]
+    refine List.any_eq_true.mpr ⟨run.occurrence, mem_runsUnder.mpr ⟨Std.ExtTreeMap.isSome_getElem?_iff_mem.mp
+      (by simp [found]), rfl⟩, ?_⟩
+    have same : run.toRecord.active = run.active := by
+      conv => rhs; rw [← run_record run]
+      rw [toRun_active]
+    rw [found]
+    simpa [same] using holds
 
 end Kernel.Laws.State

@@ -219,22 +219,24 @@ theorem keyedFold_run (ctx : Ctx) (loop : MultiInstance) (items : Array Value) (
 
 /-- Beginning the `k` instances from the begun count on keeps a run coherent. -/
 theorem beginFold_coherent (enter : State → Nat → State × ScopeOccurrenceId)
-    (request : ScopeOccurrenceId → BeginRequest) :
+    (request : ScopeOccurrenceId → BeginRequest) {body : ScopeOccurrenceId}
+    (parent : ∀ s index, (enter s index).2.parent? = some body) :
     ∀ (k : Nat) (run : MultiInstanceRun) (s : State) (requests : List BeginRequest),
-      Laws.State.Coherent run → run.begun + k ≤ run.iterations.size →
+      Laws.State.Coherent run → run.scope = body → run.begun + k ≤ run.iterations.size →
       Laws.State.Coherent ((List.range' run.begun k).foldl
         (fun (acc : State × MultiInstanceRun × List BeginRequest) index =>
           ((enter acc.1 index).1, acc.2.1.beginAt index (enter acc.1 index).2, request (enter acc.1 index).2 :: acc.2.2))
         (s, run, requests)).2.1
-  | 0, _, _, _, coherent, _ => coherent
-  | k + 1, run, s, requests, coherent, bound => by
+  | 0, _, _, _, coherent, _, _ => coherent
+  | k + 1, run, s, requests, coherent, entered, bound => by
     have stepped := Laws.State.beginAt_coherent coherent rfl (by omega) (enter s run.begun).2
+      (by rw [entered]; exact parent s run.begun)
     have kept : (run.beginAt run.begun (enter s run.begun).2).iterations.size = run.iterations.size := by
       unfold MultiInstanceRun.beginAt
       rw [Std.ExtTreeMap.size_insert,
         ite_eq_left (Std.ExtTreeMap.contains_iff_mem.mpr ((coherent.dense _).mpr (by omega)))]
-    have ih := beginFold_coherent enter request k _ (enter s run.begun).1 (request (enter s run.begun).2 :: requests)
-      stepped (by rw [kept]; exact (show run.begun + 1 + k ≤ run.iterations.size by omega))
+    have ih := beginFold_coherent enter request parent k _ (enter s run.begun).1 (request (enter s run.begun).2 :: requests)
+      stepped (by unfold MultiInstanceRun.beginAt; exact entered) (by rw [kept]; exact (show run.begun + 1 + k ≤ run.iterations.size by omega))
     simp only [List.range'_succ, List.foldl_cons]
     exact ih
 
@@ -245,7 +247,9 @@ theorem keyedFold_coherent (ctx : Ctx) (loop : MultiInstance) (items : Array Val
   obtain ⟨k, named, bound⟩ := opening_range loop.mode coherent.begun_le
   unfold keyedFold
   rw [named]
-  exact beginFold_coherent (enterAt ctx loop items run) (requestOf run) k run state [] coherent bound
+  exact beginFold_coherent (enterAt ctx loop items run) (requestOf run) (body := run.scope)
+    (fun s index => by simp only [enterAt, Laws.State.enterScope_eq]; exact Laws.State.ScopeOccurrenceId.parent?_child _ _ _)
+    k run state [] coherent rfl bound
 
 /-! ## Preservation
 
@@ -939,7 +943,7 @@ theorem Completes.recorded_coherent {ctx : Ctx} {body : OccurrenceId} {scope : S
     (done : Completes ctx body scope state after run loop index output) (coherent : Laws.State.Coherent run)
     (results : List String) : Laws.State.Coherent (recorded run index output results) := by
   have filled := Laws.State.fill_coherent coherent (coherent.held_of done.named) output
-  exact ⟨filled.dense, filled.waiting, filled.running, filled.compact, filled.counted, filled.begun⟩
+  exact ⟨filled.dense, filled.waiting, filled.running, filled.compact, filled.counted, filled.begun, filled.under⟩
 
 /-! ## The output collection
 

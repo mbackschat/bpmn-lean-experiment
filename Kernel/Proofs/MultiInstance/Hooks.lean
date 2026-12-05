@@ -263,8 +263,8 @@ theorem counted_bodies {state counted : State} {scope : ScopeOccurrenceId} {next
   rcases mem_setRun (state := state.leaveScope le scope) kept with ⟨held, _⟩ | same
   · rw [(Laws.State.leaveScope_slots state scope).2.1] at held
     obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) state scope []
-    rw [made, Laws.State.multiInstances_mk, Laws.State.multiInstanceList_filter_map, ← Laws.State.multiInstances_eq] at held
-    exact .inl (List.mem_filter.mp held).1
+    rw [made, Laws.State.multiInstances_mk, Laws.State.mem_multiInstanceList] at held
+    exact .inl (Laws.State.mem_multiInstanceList.mpr (Laws.State.clearRuns_sub _ held))
   · exact .inr same
 
 /-- Setting the body's slot record after `Begun` enters each instance anew holding its counter, under `cibLocals` and

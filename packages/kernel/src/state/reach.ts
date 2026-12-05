@@ -11,7 +11,7 @@ import { compareScopeOccurrenceId, type ScopeOccurrenceId } from "./key.js";
  * this module. */
 export {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
-  type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
+  type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId, scopeParent,
   compareScopeOccurrenceId, compareUnitKey, type UnitKey,
 } from "./key.js";
 export {

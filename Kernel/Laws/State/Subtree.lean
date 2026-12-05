@@ -193,17 +193,27 @@ structure RangeKeyed (s : State) : Prop where
   occurrenceScopes : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope
   items : KeyedBy s.openItems
   itemScopes : ∀ item ∈ itemList s.openItems, item.id.occurrence.scope = item.scope
+  /-- A Multi-Instance body's scope occurrence is a child of the one its key leads with (`RenameCovered.bodies`), so a
+  clearing reads a scope occurrence's runs off its parent's key range (`clearRuns_eq`). -/
+  runs : RunsKeyed s.slots.multiInstanceMap
 
 theorem WellFormed.rangeKeyed {s : State} (formed : WellFormed program s) : RangeKeyed s :=
   ⟨formed.distinct.scopesKeyed, formed.distinct.occurrencesKeyed, formed.owned.occurrenceKeys, formed.distinct.items,
     fun item member => by
       obtain ⟨occurrence, present, same, facts⟩ := formed.owned.itemOccurrences item member
-      rw [← same, formed.owned.occurrenceKeys occurrence present, facts.2]⟩
+      rw [← same, formed.owned.occurrenceKeys occurrence present, facts.2],
+    fun k v found => by
+      obtain ⟨standing, parent⟩ := formed.covered.bodies k v found
+      obtain ⟨entry, member, same⟩ := List.mem_map.mp standing
+      exact same ▸ parent entry member same⟩
 
 /-- What only cuts the three maps keeps them `RangeKeyed`: every removal (`clearInside_rangeKeyed`, …). -/
 theorem RangeKeyed.sub {s t : State} (ready : RangeKeyed s) (scopes : ScopesSub t.scopeMap s.scopeMap)
-    (occurrences : OccurrencesSub t.occurrenceMap s.occurrenceMap) (items : ItemsSub t.openItems s.openItems) :
+    (occurrences : OccurrencesSub t.occurrenceMap s.occurrenceMap) (items : ItemsSub t.openItems s.openItems)
+    (runs : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), t.slots.multiInstanceMap[k]? = some v →
+      s.slots.multiInstanceMap[k]? = some v) :
     RangeKeyed t where
+  runs k v found := ready.runs k v (runs k v found)
   scopes := scopes.keyed ready.scopes
   occurrences := occurrences.keyed ready.occurrences
   occurrenceScopes o member := by

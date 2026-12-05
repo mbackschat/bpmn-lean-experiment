@@ -1083,6 +1083,7 @@ theorem scopeRole_handler {state : State} {scope : ScopeOccurrenceId} :
 running-scope index replaced did, written out below, for a state whose runs are coherent, as `WellFormed` holds them
 (`SlotsSettled.coherent`): the index lists exactly the running instances (`Laws.State.Coherent.contains_eq`). -/
 theorem scopeRole_eq {state : State} (coherent : ∀ run ∈ state.slots.multiInstances, Laws.State.Coherent run)
+    (keyed : Laws.State.RunsKeyed state.slots.multiInstanceMap)
     (scope : ScopeOccurrenceId) :
     Step.scopeRole state scope =
       let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
@@ -1093,12 +1094,12 @@ theorem scopeRole_eq {state : State} (coherent : ∀ run ∈ state.slots.multiIn
           | .waiting => false
           | .completed _ => false) then .multiInstanceInstance
       else .ordinary := by
-  have same : state.slots.multiInstances.any (·.active.contains scope) =
+  have same : Kernel.instanceRunning state.slots.multiInstanceMap scope =
       state.slots.multiInstances.any (fun run => run.instances.any fun
         | .active held => held == scope
         | .waiting => false
         | .completed _ => false) := by
-    rw [Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
+    rw [Laws.State.instanceRunning_eq coherent keyed scope, Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
     exact exists_congr fun run => and_congr_right fun member => by
       rw [(coherent run member).contains_eq scope]; exact Iff.rfl
   unfold Step.scopeRole
