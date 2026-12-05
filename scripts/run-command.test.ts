@@ -130,10 +130,14 @@ test(
   },
 );
 
+// Only the interrupt phase is timed: the controller's cold start and TypeScript import took 0.3–1.0 s at 48 parallel
+// copies on 8 cores and over 3 s in a guard run beside Lean builds (2026-12-05), so a test-wide 3 s bound failed on load
+// rather than on an escape. The outer bound only catches a controller that never starts; the parent and the runner's
+// deadline (30 s) outlive both bounds, so only the interrupt can end the group in time.
 test(
   "terminates the owned process group when the command runner is interrupted",
-  { timeout: 3_000 },
-  async () => {
+  { timeout: 20_000 },
+  async (t) => {
     const directory = await mkdtemp(
       path.join(tmpdir(), "bpmn-run-command-interrupt-test-"),
     );
@@ -141,7 +145,6 @@ test(
     const runnerUrl = pathToFileURL(
       path.join(process.cwd(), "scripts/run-command.ts"),
     ).href;
-    // The parent and the runner's own deadline outlive the test, so only the interrupt can end the group in time.
     const controllerSource = [
       `import { runCommand } from ${JSON.stringify(runnerUrl)};`,
       `await runCommand("/bin/sh", ["-c", ${JSON.stringify(parentScript(30, false))}, "parent", ${JSON.stringify(readyPath)}], {`,
@@ -168,10 +171,13 @@ test(
         controllerClosed,
         () => "controller exited before establishing its process group",
       );
-      descendant = Number(await readFile(readyPath, "utf8"));
-      controller.kill("SIGTERM");
-      await controllerClosed;
-      await waitForExit(descendant);
+      const established = Number(await readFile(readyPath, "utf8"));
+      descendant = established;
+      await t.test("the interrupt ends the group", { timeout: 3_000 }, async () => {
+        controller.kill("SIGTERM");
+        await controllerClosed;
+        await waitForExit(established);
+      });
     } finally {
       controller.kill("SIGKILL");
       killIfAlive(descendant);
