@@ -57,6 +57,7 @@ export const keyOrders: Readonly<Record<string, Order>> = {
   "reachIn[]": by(types.compareStrings),
   calledIn: by(kernel.compareInstanceName),
   leftInstances: by(kernel.compareInstanceName),
+  refs: by(kernel.compareOccurrenceKey),
   "slots.parked": by(kernel.compareOccurrenceId),
   "slots.parkedIndex": by(kernel.compareParkedPlace),
   "slots.parkedBy": by(kernel.compareUnitKey),
@@ -225,8 +226,12 @@ export type IndexRow = Readonly<{
   read: (state: State) => unknown;
   /** The weighted tuples the index holds. */
   index: (value: unknown) => Weights;
-  /** The weighted tuples the content of `state` says the index holds: the row's coherence law. */
-  law: (state: State) => Weights;
+  /**
+   * The weighted tuples the content of `state` says the index holds: the row's coherence law. `state` may be a part of
+   * the state `whole`, a step's structural delta, whose entries a row reads in `whole` where an entry's tuple reads more
+   * of the state than the entry itself.
+   */
+  law: (state: State, whole: State) => Weights;
 }>;
 
 const busyWeights = (count: unknown): Weights => {
@@ -238,6 +243,13 @@ const busyWeights = (count: unknown): Weights => {
 const reachWeights = (outer: unknown): Weights => {
   const weights: Weights = new Map();
   for (const [scope, inner] of entriesOf(outer)) for (const [key, n] of entriesOf(inner)) add(weights, `${keyText(scope)}|${keyText(key)}`, n as number);
+  return weights;
+};
+
+/** A map from a key to one value as tuples of the key and the value. */
+const entryWeights = (index: unknown): Weights => {
+  const weights: Weights = new Map();
+  for (const [key, value] of entriesOf(index)) add(weights, `${keyText(key)}|${keyText(value)}`, 1);
   return weights;
 };
 
@@ -356,6 +368,19 @@ export const indexRows: readonly IndexRow[] = [
     },
   },
   {
+    // An occurrence's key reads its process instance off the scope occurrences (`keyOf`), which a step's delta holds
+    // only where they changed, so the key is read in the whole state the occurrence stands in. A key that changes while
+    // its record does not is outside the delta; Lean proves no micro-step changes one (`Laws.State.RefsIndexed.frame`).
+    lean: "Kernel.State.refs", read: (state) => state.refs, index: entryWeights,
+    law: (state, whole) => {
+      const weights: Weights = new Map();
+      for (const occurrence of kernel.occurrenceList(state.occurrences)) {
+        add(weights, `${keyText(kernel.keyOf(whole, occurrence))}|${keyText(occurrence.id)}`, 1);
+      }
+      return weights;
+    },
+  },
+  {
     lean: "Kernel.MultiInstanceRecord.begun", read: (state) => state.slots.multiInstances,
     index: (runs) => runWeights(runs, (run) => [[keyText(run.occurrence), run.begun]]),
     law: (state) => runWeights(state.slots.multiInstances, (run) => [[keyText(run.occurrence), slots.runIndexes(slots.iterationList(run)).begun]]),
@@ -400,7 +425,7 @@ export type Violation = Readonly<{ row: string; at: "micro-step" | "quiescent" |
 /** Every row's whole index against its whole law. */
 export function checkWhole(state: State, at: Violation["at"]): Violation[] {
   return indexRows.flatMap((row) => {
-    const detail = differing(row.index(row.read(state)), row.law(state));
+    const detail = differing(row.index(row.read(state)), row.law(state, state));
     return detail.length === 0 ? [] : [{ row: row.lean, at, detail }];
   });
 }
@@ -445,7 +470,7 @@ export function checkStep(before: State, after: State): Violation[] {
   const { added, removed } = delta(before, after) as { added: State; removed: State };
   return [...indexRows.flatMap((row) => {
     const indexChange = minus(row.index(row.read(added)), row.index(row.read(removed)));
-    const lawChange = minus(row.law(added), row.law(removed));
+    const lawChange = minus(row.law(added, after), row.law(removed, before));
     const detail = differing(indexChange, lawChange);
     return detail.length === 0 ? [] : [{ row: row.lean, at: "micro-step" as const, detail }];
   }), ...reportViolations(before, after)];

@@ -224,7 +224,7 @@ theorem renameState_eq (r p : Issue → Issue) (c : Continuation → Continuatio
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
     reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn
-    idled := (renameState r p c s).idled } := by
+    idled := (renameState r p c s).idled, refs := (renameState r p c s).refs } := by
   unfold renameState; split <;> rfl
 
 @[simp] theorem renameState_scopeOrdinals (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
@@ -252,7 +252,7 @@ theorem renameState_frame (r p : Issue → Issue) (c : Continuation → Continua
     busyCount := (renameState r p c s).busyCount, owners := (renameState r p c s).owners
     attached := (renameState r p c s).attached, elements := (renameState r p c s).elements
     reachIn := (renameState r p c s).reachIn, calledIn := (renameState r p c s).calledIn
-    idled := (renameState r p c s).idled } := by
+    idled := (renameState r p c s).idled, refs := (renameState r p c s).refs } := by
   unfold renameState; split <;> rfl
 
 /-- **The rebuild restores the index**: a state's owner index rebuilt from its scope occurrences, as the host's decode
@@ -906,6 +906,11 @@ theorem touchedFoundOf_scopes (s : State) : (touchedFoundOf s).scopes =
     touchedFound ScopeOccurrenceId.fresh (issueCounts s.issued).scopes (fun _ => touchedScopes s.issued) s.scopeMap := by
   unfold touchedFoundOf; rfl
 
+theorem touchedFoundOf_occurrences (s : State) : (touchedFoundOf s).occurrences =
+    touchedFound (·.ordinal.isFresh) (issueCounts s.issued).occurrences (fun _ => freshOccurrences s.issued)
+      s.occurrenceMap := by
+  unfold touchedFoundOf; rfl
+
 /-- An empty issue table touches no scope occurrence. -/
 theorem touchedScopes_empty {issued : TreeMap Issue ClaimSlot compare} (empty : issued.isEmpty = true) :
     touchedScopes issued = [] := by
@@ -969,9 +974,18 @@ theorem renameState_indexes (r p : Issue → Issue) (c : Continuation → Contin
     (renameState r p c s).elements = ((touchedFoundOf s).renameFound r p c).countedEntries.items.foldl
       (fun index item => itemsPut index item.id item.byElement)
       ((touchedFoundOf s).countedEntries.items.foldl (fun index item => itemsDrop index item.id item.byElement) s.elements) ∧
-    (renameState r p c s).idled = renameIdled r ((touchedFoundOf s).countedEntries.scopes.map (·.id)) s.idled := by
+    (renameState r p c s).idled = renameIdled r ((touchedFoundOf s).countedEntries.scopes.map (·.id)) s.idled ∧
+    (renameState r p c s).refs = ((touchedFoundOf s).renameFound r p c).countedEntries.occurrences.foldl
+      (fun refs occurrence => refs.insert ((renamedContent r p c s).keyOf occurrence) occurrence.id)
+      ((touchedFoundOf s).countedEntries.occurrences.foldl (fun refs occurrence => refs.erase (s.keyOf occurrence)) s.refs) := by
   rw [renameState_touched r p c touched]
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- The renaming's content holds the renamed state's scope occurrences and instance identifier, which its keys read. -/
+theorem renamedContent_keys (r p : Issue → Issue) (c : Continuation → Continuation) (s : State) :
+    (renameState r p c s).scopeMap = (renamedContent r p c s).scopeMap ∧
+      (renameState r p c s).instanceId = (renamedContent r p c s).instanceId := by
+  unfold renameState; split <;> exact ⟨rfl, rfl⟩
 
 /-- Where the closure issued at least as much as the state holds, the renaming recounts the busy index from the busy list
 of the state it renames into, and rebuilds every other index from its entries (`State.recountIndexes`). -/
@@ -981,7 +995,8 @@ theorem renameState_recounted (r p : Issue → Issue) (c : Continuation → Cont
                      attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
                      reachIn := reachMark ∅ renamed.reachEntries
                      calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
-                     idled := idleSeed (busyMark ∅ renamed.busyScopes) (renamed.scopes.map (·.id)) } := by
+                     idled := idleSeed (busyMark ∅ renamed.busyScopes) (renamed.scopes.map (·.id))
+                     refs := renamed.refsOf } := by
   refine ⟨renamedContent r p c s, ?_⟩
   show renameState r p c s = recountIndexes (renamedContent r p c s)
   unfold renameState
@@ -1058,7 +1073,7 @@ theorem renameTouched_frame (r p : Issue → Issue) (c : Continuation → Contin
     renameTouched r p c s = { renameState r p c s with
       scopeMap := (renameTouched r p c s).scopeMap, occurrenceMap := (renameTouched r p c s).occurrenceMap
       variables := (renameTouched r p c s).variables, openItems := (renameTouched r p c s).openItems
-      slots := (renameTouched r p c s).slots } := by
+      slots := (renameTouched r p c s).slots, refs := (renameTouched r p c s).refs } := by
   cases bulk : bulkRename s
   · rw [renameState_touched r p c bulk]; unfold renameTouched; rw [bulk]; rfl
   · unfold renameTouched; rw [bulk]; rfl

@@ -165,11 +165,12 @@ theorem join_arrivals_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     List.zipIdx_nil, List.foldl_nil, List.isEmpty_nil, ite_true, busyPut_def, idlePut_def, keyOf_eq,
     Std.ExtTreeMap.getElem?_insert, apart₁, apart₂, ite_false, noneU, noneV, freshU, freshV, Option.toList_none,
     List.flatMap_nil, List.filterMap_nil, List.map_nil, busyUnmark_nil, idleReport_nil, reachUnmark_nil,
-    Option.elim_none, inst, key, occurrence_busy_def, parkedReach_def, ite_true]
+    Option.elim_none, inst, key, occurrence_busy_def, parkedReach_def, ite_true, refsErase_none]
   have places : Parked.placeAt 0 ⟨⟨scope, join, .fresh u 0⟩, a⟩ ≠ Parked.placeAt 0 ⟨⟨scope, join, .fresh v 0⟩, b⟩ :=
     fun same => keys (by simpa only [ofArrival_occurrence] using congrArg ParkedPlace.occurrence same)
   congr 1
   case e_occurrenceMap => exact Keyed.insert_comm_ne _ _ _ keys
+  case e_refs => exact Keyed.insert_comm_ne _ _ _ fun same => issues _ _ (congrArg OccurrenceKey.activation same)
   case e_issued => exact Keyed.insert_pairs_comm _ _ _ _ _ (issues 0 0) (issues 0 _) (issues _ 0) (issues _ _)
   case e_transitions => exact Keyed.insert_comm_ne _ _ _ distinct
   case e_reachIn => exact reachMark_swap ..

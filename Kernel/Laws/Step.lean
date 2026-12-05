@@ -822,7 +822,9 @@ theorem occurrenceOf?_some {ctx : Ctx} {state : State} {ref : OccurrenceRef} {oc
   unfold occurrenceOf? at found
   have holds := List.find?_some found
   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.any_eq_true] at holds
-  exact ⟨List.mem_of_find?_eq_some found, ⟨holds.1.2, holds.1.1.2, holds.2⟩, holds.1.1.1.2, holds.1.1.1.1⟩
+  obtain ⟨_, read⟩ := Laws.Hooks.mem_refOccurrences (List.mem_of_find?_eq_some found)
+  refine ⟨(Laws.State.occurrence?_some read).1, ⟨holds.1.2, holds.1.1.2, holds.2⟩, holds.1.1.1.2,
+    holds.1.1.1.1.imp_right fun ⟨item, inside, same⟩ => ⟨item, Laws.Hooks.mem_ownItems inside, same⟩⟩
 
 /-! ### What each body ran
 

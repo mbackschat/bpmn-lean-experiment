@@ -422,11 +422,14 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
         (Laws.State.leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (Laws.State.leaveScope_elements formed.rangeKeyed formed.elements first.id) (Laws.State.leaveScope_resumes formed.resumes first.id)
         (Laws.State.leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id)
-        (Laws.State.leaveScope_called formed.called formed.rangeKeyed first.id) (Laws.State.leaveScope_triggers formed.triggers first.id))
+        (Laws.State.leaveScope_called formed.called formed.rangeKeyed first.id)
+        (Laws.State.leaveScope_refs formed.refs formed.distinct.apart le first.id) (Laws.State.leaveScope_triggers formed.triggers first.id))
         ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2 restPlaced restUnowned
         (side.leaveScope le t first.id formed present (.inl ⟨first, firstMember, rfl, record.id, firstOwned⟩) kept)
       simp only [List.foldl_cons]
-      exact ⟨(Laws.State.leaveAll_realign rest (Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.rangeKeyed)).trans
+      exact ⟨(Laws.State.leaveAll_realign rest (Laws.State.leaveScope_withoutRecord t record.id first.id apart
+        (fun found at_ => by
+          rw [Laws.State.record_found formed member at_]; exact Laws.State.leaveScope_instanceOf formed present member outside) formed.rangeKeyed)).trans
         commutes, kept, none⟩
   have scopesNodup : s.scopes.Nodup :=
     List.Pairwise.of_map (R := (· ≠ ·)) (S := (· ≠ ·)) (·.id) (fun _ _ apart same => apart (congrArg _ same))

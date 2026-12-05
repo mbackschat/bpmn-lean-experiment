@@ -104,6 +104,10 @@ structure Draft where
   cancelled : List Occurrence := []
   ready : List OccurrenceKey := []
 
+/-- The reference index's shape (`State.refs`): an occurrence's identity under its public key, which no two
+occurrences share (`Laws.State.Distinct.keys`). -/
+abbrev RefIndex := TreeMap OccurrenceKey OccurrenceId compare
+
 structure State where
   instanceId : String
   status : InstanceStatus := .running
@@ -244,6 +248,12 @@ structure State where
   commit prunes the activation counters of the instances the closure left (DC24, `Step.orderJournal`) by key range,
   without a pass over the counters. Written beside `calledIn`, only by the State layer; emptied at commit. -/
   leftInstances : LeftInstances := ∅
+  /-- The reference index (DC21): under each occurrence's public key (`State.keyOf`), its identity
+  (`Laws.State.RefsIndexed`), so a command resolves the occurrence its reference names (`Step.occurrenceOf?`,
+  `Hooks.itemDetail?`) by one lookup per element the reference's public identifier names, never by a pass over the
+  occurrences or the open items. Written with the occurrences, only by the State layer; the commit's renaming
+  (`State.renameTouched`) rebuilds it or moves it at the entries the closure touched. -/
+  refs : RefIndex := ∅
 
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
 completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader of
@@ -445,6 +455,22 @@ writes a counter and two units' activations commute. -/
 def activate (state : State) (processInstance : InstanceName) (element : ElementId) (role : ActivationRole) : State × Issue :=
   state.issue (.activation { processInstance, element, role })
 
+/-- The public key of an occurrence. -/
+def keyOf (state : State) (occurrence : Occurrence) : OccurrenceKey :=
+  { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element
+    activation := occurrence.activation, role := occurrence.role }
+
+/-- The reference index of `state`'s occurrences, built in one pass (`State.refs`): what the commit's renaming writes
+when it renames every entry (`recountIndexes`). -/
+def refsOf (state : State) : RefIndex :=
+  state.occurrenceMap.foldl (fun refs _ occurrence => refs.insert (state.keyOf occurrence) occurrence.id) ∅
+
+/-- `refs` without the public key in `state` of the record under `id`, if one stands (`State.refs`). -/
+def refsErase (state : State) (refs : RefIndex) (id : OccurrenceId) : RefIndex :=
+  match state.occurrenceMap[id]? with
+  | some occurrence => refs.erase (state.keyOf occurrence)
+  | none => refs
+
 /-- A reservation for `element` in `scope`: issued and numbered now, begun only when its trigger arrives. Its key is
 fresh, so it joins the occurrences without displacing one (`insertIfNew`, so that no state loses a record to it). -/
 def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : State × Occurrence :=
@@ -453,17 +479,14 @@ def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : 
   let (state, activation) := state.activate inst element .element
   let occurrence : Occurrence := { id, element, scope, activation, position := id.ordinal, begun := false }
   ({ state with occurrenceMap := state.occurrenceMap.insertIfNew occurrence.id occurrence
+                refs := if state.occurrenceMap.contains occurrence.id then state.refs
+                  else state.refs.insert (state.keyOf occurrence) occurrence.id
                 reporting := state.reachReported [] [occurrence.id] }, occurrence)
 
 /-- The occurrence keyed `id`: one lookup in the map (DC21), checked like `scopeOf?` (`Laws.State.occurrence?_some`,
 `Laws.State.occurrence?_find`). -/
 def occurrence? (state : State) (id : OccurrenceId) : Option Occurrence :=
   (state.occurrenceMap[id]?).filter (·.id == id)
-
-/-- The public key of an occurrence. -/
-def keyOf (state : State) (occurrence : Occurrence) : OccurrenceKey :=
-  { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element
-    activation := occurrence.activation, role := occurrence.role }
 
 /-- `occurrence`'s busy entries in place of those of the record under its key (`State.busyCount`), written beside the
 insert of every occurrence that begins. -/
@@ -499,6 +522,7 @@ def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationR
         -- activation and role; its old record and item counter go by key, as `State.withoutRecord` drops them (DC21).
         let (state, id) := { state with
             occurrenceMap := state.occurrenceMap.erase reserved.id
+            refs := state.refsErase state.refs reserved.id
             reporting := reserved.id.scope :: state.reporting
             itemOrdinals := state.itemOrdinals.erase reserved.id
             busyCount := busyUnmark state.busyCount ((state.occurrenceMap[reserved.id]?).toList.flatMap Occurrence.busy)
@@ -516,6 +540,7 @@ def beginOccurrence (state : State) (request : BeginRequest) (role : ActivationR
     scope := request.scope, continuation := request.continuation, incoming := request.incoming, begun := true }
   let entered := { state with
     occurrenceMap := state.occurrenceMap.insert begun.id begun, busyCount := state.busyPut begun, idled := state.idlePut begun
+    refs := state.refsErase state.refs begun.id |>.insert (state.keyOf begun) begun.id
     reporting := state.reachReported [] [begun.id] }
   (recordStart entered begun sourceType, begun)
 

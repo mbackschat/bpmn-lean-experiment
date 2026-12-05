@@ -95,6 +95,11 @@ function atOrBelow(scope: ScopeOccurrenceId, key: ScopeOccurrenceId): boolean {
   return key === scope || below(scope, key);
 }
 
+/** Lean's `State.ownItems`: the open items of the occurrence `id`, in key order, one key range (DC21). */
+export function ownItems(state: State, id: OccurrenceId): OpenItem[] {
+  return rangeValues(state.openItems, { occurrence: id, role: ItemRole.Wait, ordinal: 0 }, (key) => key.occurrence === id, compareItemKey);
+}
+
 /** The occurrences keyed in `scope`, in key order: one key range (`State.occurrencesAt`, DC21). */
 function occurrencesAt(state: State, scope: ScopeOccurrenceId): Occurrence[] {
   return rangeValues(state.occurrences, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId);

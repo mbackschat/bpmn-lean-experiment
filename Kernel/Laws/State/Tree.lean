@@ -193,4 +193,9 @@ theorem freshParked_def (s : State) (runs : ParkedIndex) (le : Issue → Issue �
           fun place => { occurrence := place.occurrence, flow := place.flow }) := by
   simp only [State.freshParked]
 
+/-- An occurrence's items are one key range of the open items (`State.ownItems`). -/
+theorem ownItems_def (state : State) (id : OccurrenceId) :
+    state.ownItems id = rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id) := by
+  unfold State.ownItems; rfl
+
 end Kernel.Laws.State

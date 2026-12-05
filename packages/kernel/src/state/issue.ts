@@ -8,7 +8,7 @@
  */
 import { assertNever, compareStrings, type ElementId } from "../il/types.js";
 import {
-  ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeSlot, type InstanceName, type FreshIssue, freshIssue, type Issue, occurrenceIdParts, type OccurrenceId, pushUnit,
+  ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareScopeSlot, type InstanceName, type FreshIssue, freshIssue, type Issue, occurrenceIdParts, type OccurrenceId, type OccurrenceKey, pushUnit,
   type IssuerLead, issuerLead, type IssuerText, rootScope, sameUnitKey, scopeHead, type ScopeOccurrenceId, type ScopeSlot, type UnitKey, unitRoot, UnitRootTag,
   UnitStepTag,
 } from "./key.js";
@@ -175,6 +175,15 @@ function roleRank(role: ActivationRole): number {
 export function compareActivationSlot(left: ActivationSlot, right: ActivationSlot): number {
   return compareInstanceName(left.processInstance, right.processInstance) ||
     compareStrings(left.element, right.element) || roleRank(left.role) - roleRank(right.role);
+}
+
+/**
+ * Lean's `OccurrenceKey` order: by the counter slot (`compareActivationSlot`), then the activation, the order of the
+ * reference index (`State.refs`).
+ */
+export function compareOccurrenceKey(left: OccurrenceKey, right: OccurrenceKey): number {
+  return compareInstanceName(left.processInstanceId, right.processInstanceId) || compareStrings(left.element, right.element) ||
+    roleRank(left.role) - roleRank(right.role) || compareIssue(left.activation, right.activation);
 }
 
 /** The activation counters whose list view is `entries`, `undefined` when they are not in key order: the decode. */

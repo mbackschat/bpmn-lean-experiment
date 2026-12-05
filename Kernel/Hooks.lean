@@ -321,10 +321,20 @@ def Ctx.requireMappings (ctx : Ctx) (context : EvalContext) (mappings : List Map
     Except Failure (List (String × Value)) :=
   ctx.requireMappingsWith (fun _ => context) mappings
 
-/-- The open item with the public identity `occurrence` whose view has the detail `detail` reads, with that detail. -/
+/-- The occurrences the reference `ref` may name, in key order: under the reference's public key, the one the
+reference index holds (`State.refs`) for each element its public identifier names (`Program.publicNamed`), one lookup
+each (DC21), never a pass over the occurrences. -/
+def Ctx.refOccurrences (ctx : Ctx) (state : State) (ref : OccurrenceRef) : List Occurrence :=
+  ((ctx.program.publicNamed ref.element).filterMap fun element =>
+    (state.refs[({ processInstanceId := .named ref.processInstanceId, element, activation := .committed ref.activation } :
+      OccurrenceKey)]?).bind state.occurrence?).mergeSort fun a b => compare a.id b.id != .gt
+
+/-- The open item with the public identity `occurrence` whose view has the detail `detail` reads, with that detail: the
+first in the order the items opened (`inOpenOrder`) among the items of the occurrences the reference may name
+(`Ctx.refOccurrences`), each read as its key range (`State.ownItems`), never a pass over the open items. -/
 def itemDetail? {α : Type} (ctx : Ctx) (state : State) (occurrence : OccurrenceRef) (detail : WaitView → Option α) :
     Option (OpenItem × α) :=
-  (itemsInOrder ctx.positionLe state.openItems).findSome? fun item =>
+  (inOpenOrder ctx.positionLe ((ctx.refOccurrences state occurrence).flatMap (state.ownItems ·.id))).findSome? fun item =>
     if ctx.program.publicId item.element == occurrence.element &&
         ((state.occurrence? item.id.occurrence).map (·.activation)) == some (.committed occurrence.activation) &&
         (state.instanceOf item.scope).text == occurrence.processInstanceId

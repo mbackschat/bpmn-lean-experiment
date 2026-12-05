@@ -136,6 +136,7 @@ public import Kernel.Laws.State.RangeScopes
 public import Kernel.Laws.State.Reach
 public import Kernel.Laws.State.ReachKept
 public import Kernel.Laws.State.Reached
+public import Kernel.Laws.State.Refs
 public import Kernel.Laws.State.Removal
 public import Kernel.Laws.State.RemovalCommutes
 public import Kernel.Laws.State.RemovalIssuer

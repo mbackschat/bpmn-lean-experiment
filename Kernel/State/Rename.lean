@@ -272,6 +272,8 @@ def renameIndexes (old new : TouchedEntries) (state renamed : State) : State :=
       (old.items.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached)
     elements := new.items.foldl (fun index item => itemsPut index item.id item.byElement)
       (old.items.foldl (fun index item => itemsDrop index item.id item.byElement) state.elements)
+    refs := new.occurrences.foldl (fun refs occurrence => refs.insert (renamed.keyOf occurrence) occurrence.id)
+      (old.occurrences.foldl (fun refs occurrence => refs.erase (state.keyOf occurrence)) state.refs)
     idled := renameIdled r (old.scopes.map (·.id)) state.idled }
 
 /-- Whether the closure issued at least as many identities as the state holds entries in the families the commit
@@ -281,13 +283,14 @@ def bulkRename (state : State) : Bool :=
   state.scopeMap.size + state.occurrenceMap.size + state.openItems.size + state.slots.parkedMap.size +
     state.slots.heldMap.size ≤ state.issued.size
 
-/-- `renamed` with the busy, owner, attachment, element, reach, called-instance and idle indexes recounted and rebuilt
+/-- `renamed` with the busy, owner, attachment, element, reach, called-instance, reference and idle indexes recounted and rebuilt
 from its entries, in one pass over them. -/
 def recountIndexes (renamed : State) : State :=
   let counted := busyMark ∅ renamed.busyScopes
   { renamed with busyCount := counted, owners := ownersOf renamed.scopeMap
                  attached := itemsOf (·.attachedTo) renamed.openItems, elements := itemsOf (·.byElement) renamed.openItems
                  reachIn := reachMark ∅ renamed.reachEntries, calledIn := countMark ∅ (renamed.scopes.filterMap (·.calledInstance))
+                 refs := renamed.refsOf
                  idled := idleSeed counted (renamed.scopes.map (·.id)) }
 
 /-- `state` with every identity but its indexes' renamed by `r`, every family walked: `renameState`'s content. -/

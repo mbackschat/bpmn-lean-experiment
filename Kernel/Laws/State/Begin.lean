@@ -36,6 +36,7 @@ theorem begin_wellFormed {state : State} (formed : WellFormed program state) (re
     covered
     (beginOccurrence_busy formed.busy formed.distinct.occurrencesKeyed request role sourceType)
     (beginOccurrence_reach formed.reach request role sourceType)
+    (beginOccurrence_refs formed.refs formed.distinct.apart request role sourceType)
 
 /-- The occurrence a request whose reservations are beginnable begins in a scope occurrence that stands owns no scope
 occurrence: a fresh one is issued there under a key never issued, and a reservation is unbegun, while a scope
@@ -118,7 +119,7 @@ theorem reserve_wellFormed {state : State} (formed : WellFormed program state) (
       ∀ request, Queued (state.reserve element scope).1 request → (state.reserve element scope).2.id ∉ names request :=
   (reserve_reserves state element scope).wellFormed formed stands
     ((reserve_reserves state element scope).busy formed.busy formed.distinct.occurrencesKeyed)
-    ((reserve_reserves state element scope).reach formed.reach)
+    ((reserve_reserves state element scope).reach formed.reach) (reserve_refs formed.refs element scope)
 
 /-- Starting an occurrence that no queued begin names and no open item waits on. -/
 theorem startReserved_wellFormed {state : State} (formed : WellFormed program state) {occurrence : Occurrence}
@@ -285,7 +286,8 @@ theorem clearInside_wellFormed {s : State} (formed : WellFormed program s) {scop
     (clearInside_attached formed.rangeKeyed formed.attached scope keep)
     (clearInside_elements formed.rangeKeyed formed.elements scope keep) (clearInside_resumes formed.resumes scope keep)
     (clearInside_reach formed.reach formed.tokensIn formed.rangeKeyed scope keep)
-    (clearInside_called formed.called formed.rangeKeyed scope keep) (clearInside_triggers formed.triggers scope keep)
+    (clearInside_called formed.called formed.rangeKeyed scope keep)
+    (clearInside_refs formed.refs formed.distinct.apart le scope keep) (clearInside_triggers formed.triggers scope keep)
 
 /-- Clearing everything inside a present scope occurrence keeps a state well-formed: what hangs on an occurrence lies in
 its scope occurrence, so nothing left outside hangs on one removed. -/

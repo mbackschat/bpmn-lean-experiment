@@ -80,7 +80,9 @@ theorem disarm_eq {s : State} (ready : RangeKeyed s) (indexed : AttachedIndexed 
     busyCount := busyUnmark s.busyCount (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy)
     reachIn := reachUnmark s.reachIn (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.elementReach), reporting := s.reachReported ((((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.elementReach).map (·.1)) (((itemList s.openItems).filter (·.attachedTo == some host)).filterMap fun item => ((s.occurrenceMap[item.id.occurrence]?).filter (!·.begun)).map fun _ => item.id.occurrence)
     idled := idleReport s.idled s.issuing
-      (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy) } := by
+      (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy)
+    refs := (((itemList s.openItems).filter (·.attachedTo == some host)).filterMap fun item =>
+      ((s.occurrenceMap[item.id.occurrence]?).filter (!·.begun)).map fun _ => item.id.occurrence).foldl s.refsErase s.refs } := by
   have dropped : ∀ id, (((itemList s.openItems).filter (·.attachedTo == some host)).filterMap fun item =>
       ((s.occurrenceMap[item.id.occurrence]?).filter (!·.begun)).map fun _ => item.id.occurrence).contains id =
       s.occurrences.any fun occurrence =>

@@ -160,6 +160,7 @@ const witnesses: Readonly<Record<string, string | null>> = {
   "Kernel.State.busyCount": "scenarios/activity-boundary-message/message-wins.scenario.json",
   "Kernel.State.owners": "scenarios/embedded-subprocess-completion/a-then-b.scenario.json",
   "Kernel.State.attached": "scenarios/activity-boundary-message/message-wins.scenario.json",
+  "Kernel.State.refs": "scenarios/activity-boundary-message/message-wins.scenario.json",
   "Kernel.State.elements": "scenarios/activity-boundary-message/message-wins.scenario.json",
   "Kernel.State.reachIn": "scenarios/embedded-subprocess-completion/a-then-b.scenario.json",
   "Kernel.State.offerRounds": "scenarios/parallel-fork-join/a-then-b.scenario.json",

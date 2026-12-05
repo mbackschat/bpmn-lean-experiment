@@ -442,7 +442,8 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     (roled : ((program.element? request.element).bind (·.event?)).isSome = true → role = .element)
     (bodied : role = .multiInstanceBody →
       (((program.element? request.element).bind (·.envelope?)).bind (·.multiInstance)).isSome = true)
-    (covered : BeginCovered before request) (busy : BusyCounted after) (reach : ReachCounted after) :
+    (covered : BeginCovered before request) (busy : BusyCounted after) (reach : ReachCounted after)
+    (refs : KeysApart (key before) after.occurrenceMap → RefsBy (key before) after.refs after.occurrenceMap) :
     WellFormed program after := by
   have keys : ∀ occurrence, key after occurrence = key before occurrence := fun _ => key_congr (begins.instances _)
   have grows : ScopeGrows before after :=
@@ -510,10 +511,23 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
     rcases members occurrence member with rfl | ⟨old, _⟩
     · exact begins.scope ▸ stands
     · exact formed.owned.occurrenceScopes occurrence old
+  have distinctAfter : Distinct after := by
+    refine ⟨begins.occurrencesKeyed formed.distinct.occurrencesKeyed, begins.itemMap.1 ▸ formed.distinct.items,
+      begins.scopeMap ▸ formed.distinct.scopesKeyed, ?_⟩
+    · rw [funext keys, (perm.map _).nodup_iff, List.map_append, List.nodup_append]
+      refine ⟨formed.distinct.keys.sublist (List.filter_sublist.map _), by simp only [List.map_cons, List.map_nil,
+          List.nodup_cons, List.not_mem_nil, not_false_eq_true, List.nodup_nil, and_self], ?_⟩
+      intro k old other new
+      obtain ⟨occurrence, inside, named⟩ := List.mem_map.mp old
+      simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at new
+      subst named new
+      obtain ⟨member, differs⟩ := List.mem_filter.mp inside
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at differs
+      exact keyNew occurrence member differs.1 differs.2
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
   case covered =>
     have table := begins.table formed.issuer
     have queuedOld : ∀ request, Queued after request → Queued before request := fun _ queued =>
@@ -591,19 +605,12 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
           exact ⟨slot, (begins.table formed.issuer) _ _ held⟩,
       formed.issued.namesKept (fun _ member => begins.scopes ▸ member) (begins.table formed.issuer),
       formed.issued.slotsGrow (begins.table formed.issuer) (begins.slotsFrom formed.issuer formed.issued)⟩
-  case distinct =>
-    refine ⟨begins.occurrencesKeyed formed.distinct.occurrencesKeyed, begins.itemMap.1 ▸ formed.distinct.items,
-      begins.scopeMap ▸ formed.distinct.scopesKeyed, ?_⟩
-    · rw [funext keys, (perm.map _).nodup_iff, List.map_append, List.nodup_append]
-      refine ⟨formed.distinct.keys.sublist (List.filter_sublist.map _), by simp only [List.map_cons, List.map_nil,
-          List.nodup_cons, List.not_mem_nil, not_false_eq_true, List.nodup_nil, and_self], ?_⟩
-      intro k old other new
-      obtain ⟨occurrence, inside, named⟩ := List.mem_map.mp old
-      simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at new
-      subst named new
-      obtain ⟨member, differs⟩ := List.mem_filter.mp inside
-      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at differs
-      exact keyNew occurrence member differs.1 differs.2
+  case distinct => exact distinctAfter
+  case refs =>
+    have apartAfter : KeysApart (key before) after.occurrenceMap := by
+      have := distinctAfter.apart
+      rwa [funext keys] at this
+    exact (refs apartAfter).congr (fun _ => rfl) fun _ o _ => keys o
   case startedOnce =>
     unfold StartedOnce
     rw [startsAfter, List.map_append, List.nodup_append]

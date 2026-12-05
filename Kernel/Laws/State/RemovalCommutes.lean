@@ -65,7 +65,7 @@ theorem withoutRecord_realign {u v : State} (aligned : Realign u v) (id : Occurr
     Realign (State.withoutRecord u id) (State.withoutRecord v id) := by
   obtain ⟨r, perm, rfl⟩ := aligned
   refine ⟨id.scope :: r, by rw [withoutRecord_reporting]; exact perm.cons _, ?_⟩
-  rw [withoutRecord_eq, withoutRecord_eq]
+  rw [withoutRecord_eq, withoutRecord_eq, refsErase_congr (s := u) (t := { u with reporting := r }) rfl rfl rfl]
 
 /-- Leaving scope occurrences one after another keeps two states realigned. -/
 theorem leaveAll_realign : ∀ (owned : List ScopeOccurrence) {u v : State}, Realign u v →
@@ -74,10 +74,79 @@ theorem leaveAll_realign : ∀ (owned : List ScopeOccurrence) {u v : State}, Rea
   | [], _, _, aligned => aligned
   | first :: rest, _, _, aligned => leaveAll_realign rest (leaveScope_realign aligned first.id)
 
+/-- Two reference erasures commute: an erasure removes one key whatever the others. -/
+theorem refsErase_comm (s : State) (refs : RefIndex) (a b : OccurrenceId) :
+    s.refsErase (s.refsErase refs a) b = s.refsErase (s.refsErase refs b) a := by
+  simp only [refsErase_eq, eraseBy]
+  split <;> split <;> try rfl
+  exact Std.ExtTreeMap.ext_getElem? fun k => by
+    simp only [Std.ExtTreeMap.getElem?_erase]
+    split <;> split <;> rfl
+
+theorem refsErase_foldl_comm (s : State) (l : List Occurrence) (refs : RefIndex) (id : OccurrenceId) :
+    l.foldl (fun refs occurrence => s.refsErase refs occurrence.id) (s.refsErase refs id) =
+      s.refsErase (l.foldl (fun refs occurrence => s.refsErase refs occurrence.id) refs) id := by
+  induction l generalizing refs with
+  | nil => rfl
+  | cons first rest ih => simp only [List.foldl_cons, refsErase_comm s refs id first.id, ih]
+
+/-- Leaving a scope occurrence that holds no record `id` erases the same references whether or not the record was
+removed first, provided the leaving keeps the record's process instance. -/
+theorem leaveScope_withoutRecord_refs (s : State) (id : OccurrenceId) (scope : ScopeOccurrenceId)
+    (apart : ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.scope ∉ s.subtree le scope)
+    (named : ∀ record, s.occurrenceMap[id]? = some record →
+      (s.leaveScope le scope).instanceOf record.scope = s.instanceOf record.scope)
+    (ready : RangeKeyed s) :
+    ((State.withoutRecord s id).leaveScope le scope).refs = (State.withoutRecord (s.leaveScope le scope) id).refs := by
+  have cleared := withoutRecord_clearedOccurrences (le := le) s id scope apart ready
+  have others : ∀ occurrence ∈ s.clearedOccurrences le scope [], occurrence.id ≠ id := fun occurrence inside same => by
+    obtain ⟨member, within, _⟩ := (mem_clearedOccurrences_iff ready scope [] occurrence).mp inside
+    exact apart occurrence member same within
+  have kept : (s.clearedOccurrences le scope []).any (·.id == id) = false :=
+    List.any_eq_false.mpr fun o inside same => others o inside (by simpa using same)
+  obtain ⟨_, clearedEq⟩ := clearInside_eq (le := le) s scope []
+  have left : (s.leaveScope le scope).occurrenceMap[id]? = s.occurrenceMap[id]? := by
+    rw [(leaveScope_eq (le := le) s scope).1, clearedEq]
+    simp only [Std.ExtTreeMap.getElem?_filter', kept, Bool.not_false]
+    cases s.occurrenceMap[id]? <;> rfl
+  have atId : ∀ refs, (s.leaveScope le scope).refsErase refs id = s.refsErase refs id := fun refs => by
+    rw [refsErase_eq, refsErase_eq]
+    unfold eraseBy
+    rw [left]
+    cases found : s.occurrenceMap[id]? with
+    | none => rfl
+    | some record => simp only [keyOf_eq, key_congr (named record found)]
+  have erased : ∀ refs, ∀ occurrence ∈ s.clearedOccurrences le scope [],
+      (State.withoutRecord s id).refsErase refs occurrence.id = s.refsErase refs occurrence.id := fun refs occurrence inside => by
+    have keys : (State.withoutRecord s id).keyOf = s.keyOf := funext fun o => by
+      rw [keyOf_eq, keyOf_eq]
+      exact key_congr (instanceOf_congr (by rw [withoutRecord_eq]) (by rw [withoutRecord_eq]) _)
+    have map : (State.withoutRecord s id).occurrenceMap = s.occurrenceMap.erase id := by rw [withoutRecord_eq]
+    rw [refsErase_eq, refsErase_eq, keys, map]
+    unfold eraseBy
+    simp only [Std.ExtTreeMap.getElem?_erase, Std.compare_eq_iff_eq, Ne.symm (others occurrence inside), ite_false]
+  have folded : ∀ (l : List Occurrence), (∀ o ∈ l, o ∈ s.clearedOccurrences le scope []) → ∀ refs,
+      l.foldl (fun refs occurrence => (State.withoutRecord s id).refsErase refs occurrence.id) refs =
+        l.foldl (fun refs occurrence => s.refsErase refs occurrence.id) refs := by
+    intro l
+    induction l with
+    | nil => intro _ _; rfl
+    | cons first rest ih =>
+      intro inside refs
+      simp only [List.foldl_cons, erased refs first (inside first (List.mem_cons_self ..))]
+      exact ih (fun o member => inside o (List.mem_cons_of_mem _ member)) _
+  obtain ⟨_, clearedAfter⟩ := clearInside_eq (le := le) (State.withoutRecord s id) scope []
+  rw [(leaveScope_eq (le := le) _ scope).1, withoutRecord_eq (s.leaveScope le scope), atId,
+    (leaveScope_eq (le := le) s scope).1, clearedEq, clearedAfter]
+  simp only
+  rw [cleared, folded _ (fun _ inside => inside), withoutRecord_eq, refsErase_foldl_comm]
+
 /-- Leaving a scope occurrence that holds no record `id` commutes with removing the record, up to the order of the reach
 reports: removing the record last ends in the state removing it first ends in, with the same reports in another order. -/
 theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeOccurrenceId)
     (apart : ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.scope ∉ s.subtree le scope)
+    (named : ∀ record, s.occurrenceMap[id]? = some record →
+      (s.leaveScope le scope).instanceOf record.scope = s.instanceOf record.scope)
     (ready : RangeKeyed s) :
     Realign ((State.withoutRecord s id).leaveScope le scope) (State.withoutRecord (s.leaveScope le scope) id) := by
   have keyed := ready.occurrences
@@ -176,10 +245,13 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
     exact reachReported_cons clearedParked clearedReports _ _
   have stripped := leaveScope_withoutRecord_stripped (le := le) s id scope apart ready
   refine ⟨_, reach, ?_⟩
-  exact (show _ = { { State.withoutRecord (s.leaveScope le scope) id with busyCount := ∅, idled := ∅, reporting := [] } with
+  have refs := leaveScope_withoutRecord_refs s id scope apart named ready
+  exact (show _ = { { State.withoutRecord (s.leaveScope le scope) id with
+        busyCount := ∅, idled := ∅, reporting := [], refs := ∅ } with
       busyCount := (State.withoutRecord (s.leaveScope le scope) id).busyCount
       idled := (State.withoutRecord (s.leaveScope le scope) id).idled
-      reporting := (State.withoutRecord (s.leaveScope le scope) id).reporting } from rfl).trans
-    (by rw [← stripped, ← busy, ← reported])
+      reporting := (State.withoutRecord (s.leaveScope le scope) id).reporting
+      refs := (State.withoutRecord (s.leaveScope le scope) id).refs } from rfl).trans
+    (by rw [← stripped, ← busy, ← reported, ← refs])
 
 end Kernel.Laws.State

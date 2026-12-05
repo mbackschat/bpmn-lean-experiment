@@ -129,6 +129,29 @@ instance : Std.LawfulEqOrd ActivationSlot where
     subst instances elements
     cases role <;> cases role' <;> simp_all [ActivationRole.slotRank]
 
+/-- The counter slot that numbers an occurrence key's activation. -/
+def OccurrenceKey.counterSlot (key : OccurrenceKey) : ActivationSlot :=
+  { processInstance := key.processInstanceId, element := key.element, role := key.role }
+
+/-- By the counter slot, then the activation: the order of the reference index (`State.refs`). -/
+instance : Ord OccurrenceKey where
+  compare := compareLex (compareOn OccurrenceKey.counterSlot) (compareOn (·.activation))
+
+instance : Std.TransOrd OccurrenceKey := inferInstanceAs <| Std.TransCmp (compareLex _ _)
+
+instance : Std.LawfulEqOrd OccurrenceKey where
+  eq_of_compare {a b} h := by
+    have h : compareLex (compareOn OccurrenceKey.counterSlot) (compareOn fun key : OccurrenceKey => key.activation) a b = .eq := h
+    rw [compareLex_eq_eq] at h
+    have slots : a.counterSlot = b.counterSlot := Std.LawfulEqOrd.eq_of_compare h.1
+    have activations : a.activation = b.activation := Std.LawfulEqOrd.eq_of_compare h.2
+    obtain ⟨inst, element, activation, role⟩ := a
+    obtain ⟨inst', element', activation', role'⟩ := b
+    simp only [OccurrenceKey.counterSlot, ActivationSlot.mk.injEq] at slots
+    obtain ⟨rfl, rfl, rfl⟩ := slots
+    simp only at activations
+    rw [activations]
+
 /-- The slot a fresh issue takes its committed ordinal in at commit (DC12), one constructor per counter map, so the
 commit's assignment keys exactly what each counter compares (P07 F3): a scope occurrence's (parent, element)
 (`State.scopeOrdinals`), an occurrence's (scope occurrence, element) (`State.occurrenceOrdinals`), an item's occurrence

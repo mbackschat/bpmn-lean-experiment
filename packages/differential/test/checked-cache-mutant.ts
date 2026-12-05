@@ -51,6 +51,10 @@ const mutants: Readonly<Record<string, Mutant>> = {
     from: "owners: ownersDrop(cleared.owners, scope, entry?.occurrence ?? null),",
     to: "owners: cleared.owners,",
   },
+  "Kernel.State.refs": {
+    module: /\/packages\/kernel\/dist\/state\/removal\.js$/u, writer: "withoutRecord",
+    from: "refs: refsErase(state, state.refs, id),", to: "refs: state.refs,",
+  },
   "Kernel.State.attached": {
     module: /\/packages\/kernel\/dist\/state\/busy\.js$/u, writer: "itemIndexesMoved",
     from: "const attached = itemsDrop(indexes.attached, key, old?.attachedTo ?? null, compareOccurrenceId);",

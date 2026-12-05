@@ -6,6 +6,7 @@ public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.TokenIndex
 public import Kernel.Laws.State.Occurrence
+public import Kernel.Laws.State.Refs
 public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Reach
 public import Kernel.Laws.State.ActivationCounts
@@ -938,6 +939,26 @@ theorem CalledIndexed.frame {s t : State} (indexed : CalledIndexed s) (index : t
     (scopes : t.scopeMap = s.scopeMap) : CalledIndexed t := fun x => by
   rw [index, scopes_congr scopes]; exact indexed x
 
+/-- The reference index holds each occurrence's identity under its public key and nothing else (DC21, DC29), so a
+reference resolves by lookup (`Hooks.Ctx.refOccurrences`). Every writer of the occurrences moves it with them
+(`Kernel.Laws.State.Refs`); a writer of the scope occurrences keeps every standing occurrence's key. -/
+abbrev RefsIndexed (s : State) : Prop := RefsBy (key s) s.refs s.occurrenceMap
+
+/-- A writer of neither the index nor the occurrences that keeps every occurrence's key keeps it. -/
+theorem RefsIndexed.frame {s t : State} (indexed : RefsIndexed s) (index : t.refs = s.refs)
+    (occurrences : t.occurrenceMap = s.occurrenceMap) (keys : ∀ o ∈ s.occurrences, key t o = key s o) : RefsIndexed t := by
+  unfold RefsIndexed
+  rw [index]
+  exact indexed.congr (fun x => by rw [occurrences]) fun id o at_ =>
+    keys o (mem_occurrenceList.mpr ⟨id, at_⟩)
+
+/-- No two occurrences share a key: their keys are apart in the map. -/
+theorem Distinct.apart {s : State} (distinct : Distinct s) : KeysApart (key s) s.occurrenceMap := by
+  intro id id' o o' at_ at' same
+  have member : o ∈ s.occurrences := mem_occurrenceList.mpr ⟨id, at_⟩
+  have member' : o' ∈ s.occurrences := mem_occurrenceList.mpr ⟨id', at'⟩
+  rw [← distinct.occurrencesKeyed _ _ at_, ← distinct.occurrencesKeyed _ _ at', nodup_map_eq distinct.keys member member' same]
+
 /-- `State.tokensIn` indexes `State.queuedTokens` (`TokensIndexedBy`). -/
 abbrev TokensIndexed (s : State) : Prop := TokensIndexedBy s.tokensIn s.queuedTokens
 
@@ -981,6 +1002,7 @@ structure WellFormed (program : Program) (s : State) : Prop where
   resumes : ResumesCounted s.slots.compensation
   reach : ReachCounted s
   called : CalledIndexed s
+  refs : RefsIndexed s
   triggers : TriggersCounted s.slots.compensation
   parkedTargets : ParkedTargets program s.slots.parkedMap
   parkedArrived : ParkedArrived s
@@ -1189,7 +1211,8 @@ def sample (kind : OpenKind) : State :=
     busyCount := ((∅ : TreeMap ScopeOccurrenceId Nat compare).insert processRoot 4).insert subScope 2
     reachIn := reachMark ∅ [(subScope, .element ⟨"Inner"⟩), (processRoot, .element ⟨"Outer"⟩), (processRoot, .element ⟨"Sub"⟩)]
     owners := ownersOf sampleScopes, attached := itemsOf (·.attachedTo) (ofItems [innerItem kind, outerItem kind])
-    elements := itemsOf (·.byElement) (ofItems [innerItem kind, outerItem kind]) }
+    elements := itemsOf (·.byElement) (ofItems [innerItem kind, outerItem kind])
+    refs := State.refsOf { instanceId := "p", scopeMap := sampleScopes, occurrenceMap := sampleOccurrences } }
 
 /-- The sample's standing keys are its history. -/
 theorem sample_historic (kind : OpenKind) : Historic (sample kind) :=

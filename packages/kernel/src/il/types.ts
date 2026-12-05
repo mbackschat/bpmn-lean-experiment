@@ -889,6 +889,18 @@ export function programPublicId(program: Program, id: ElementId): ElementId {
 }
 
 /**
+ * Lean's `Program.publicNamed`: the identifiers whose public identifier (`programPublicId`) may be `id`, every element's
+ * and boundary's whose author wrote `id`, and `id` itself, each once. One pass over the program, never over a state.
+ */
+export function programPublicNamed(program: Program, id: ElementId): ElementId[] {
+  const named = [id, ...program.elements.flatMap((element) => [
+    ...(elementHeader(element).origin.sourceId === id ? [elementHeader(element).id] : []),
+    ...(elementEnvelope(element)?.boundaries ?? []).filter((boundary) => boundary.sourceId === id).map((boundary) => boundary.id),
+  ])];
+  return named.filter((candidate, index) => named.indexOf(candidate) === index);
+}
+
+/**
  * Whether the element's occurrences are published: a Link Event, throw or catch, publishes none, since its token passes
  * on as if the Sequence Flow connected the elements around it (`onward`), the observation contract's Link exception
  * ([publication](../../../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#flow-node-occurrences),

@@ -628,6 +628,14 @@ def publicId (program : Program) (id : ElementId) : ElementId :=
   | some element => ⟨element.header.origin.sourceId⟩
   | none => ((program.boundary? id).map fun (_, boundary) => ⟨boundary.sourceId⟩).getD id
 
+/-- The identifiers whose public identifier (`publicId`) may be `id`: every element's and boundary's whose author wrote
+`id`, and `id` itself, which names itself where no element or boundary has it. One pass over the program, never over a
+state, which an occurrence reference resolves through (`Hooks.Ctx.refOccurrences`). -/
+def publicNamed (program : Program) (id : ElementId) : List ElementId :=
+  (id :: program.elements.flatMap fun element =>
+    (if element.header.origin.sourceId == id.value then [element.header.id] else []) ++
+      ((element.envelope?.map fun envelope => (envelope.boundaries.filter (·.sourceId == id.value)).map (·.id)).getD [])).eraseDups
+
 end Program
 
 /-- Whether the element's occurrences are published: a Link Event, throw or catch, publishes none, since its token

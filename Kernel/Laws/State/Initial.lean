@@ -155,6 +155,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   resumes := by rw [initial_eq]; exact ReachCounts.none
   reach := initial_reach instanceId variables businessKey
   called := initial_called instanceId variables businessKey
+  refs := by rw [initial_eq]; exact RefsBy.empty
   triggers := fun _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, runMap_keys_empty, List.map_nil,
       List.count_nil]
   parkedTargets := fun _ member => by simp only [initial_eq, parkedList_empty, List.not_mem_nil] at member

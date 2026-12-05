@@ -76,6 +76,11 @@ def occurrencesAt (state : State) (scope : ScopeOccurrenceId) : List Occurrence 
 def occurrencesWithin (state : State) (scope : ScopeOccurrenceId) : List Occurrence :=
   rangeValues state.occurrenceMap (OccurrenceId.anchor scope) (atOrBelow scope ·.scope)
 
+/-- The open items of the occurrence `id`, in key order: one key range, since an item's key leads with its occurrence's
+(DC21). -/
+def ownItems (state : State) (id : OccurrenceId) : List OpenItem :=
+  rangeValues state.openItems ⟨id, .wait, default⟩ (·.occurrence == id)
+
 /-- The arrivals parked within `scope`, its own and those below it, in key order: one key range, since a parked key is
 its occurrence's (DC21). -/
 def parkedWithin (state : State) (scope : ScopeOccurrenceId) : List Parked :=

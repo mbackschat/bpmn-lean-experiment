@@ -14,7 +14,7 @@ import {
   orderedInsert, occurrenceList, heldList, type ReportList, type RunMap, runList, type ParkedMap, type UnitKey, orderedGet, orderedErase, orderedSize,
   scopeList, itemList, allTokens, featureSlotsKeptAlive, heldReach, resumesOf, occurrenceBusy, openItemBusy, openItemReach,
   parkedReach, type ReachEntry, scopeOccurrenceParent, scopeReach, tokenReach, compareInstanceName, runTriggersOf,
-  type CompensationRun, type Compensations, compareRunKey, compensationsMoveRuns,
+  type CompensationRun, type Compensations, compareRunKey, compensationsMoveRuns, compareOccurrenceKey, keyOf, refsOf,
 } from "../state.js";
 import { assertNever, compareStrings } from "../il/types.js";
 import { calledNames, countMark, countUnmark, idleSeedOf, itemByElement, itemsDrop, itemsOf, itemsPut, ownersDrop, ownersOf, ownersPut } from "./busy.js";
@@ -275,7 +275,7 @@ export function recountBusy(state: State): State {
 export function restoreIndexes(state: State): State {
   const compensation = state.slots.compensation;
   return recountBusy({
-    ...state, offerSeed: parkedList(state.slots.parked).reduceRight<ReportList>((rest, waiting) => ({ scope: waiting.scope, rest }), null), owners: ownersOf(state.scopes), attached: itemsOf((item) => item.attachedTo, state.openItems, compareOccurrenceId),
+    ...state, refs: refsOf(state), offerSeed: parkedList(state.slots.parked).reduceRight<ReportList>((rest, waiting) => ({ scope: waiting.scope, rest }), null), owners: ownersOf(state.scopes), attached: itemsOf((item) => item.attachedTo, state.openItems, compareOccurrenceId),
     elements: itemsOf(itemByElement, state.openItems, compareStrings),
     slots: {
       ...state.slots,
@@ -474,7 +474,7 @@ function renameState(
     failure: state.failure === null ? null : renameFailure(rename, state.failure),
   });
   return {
-    ...renamed, owners: ownersOf(renamed.scopes), attached: itemsOf((item) => item.attachedTo, renamed.openItems, compareOccurrenceId),
+    ...renamed, refs: refsOf(renamed), owners: ownersOf(renamed.scopes), attached: itemsOf((item) => item.attachedTo, renamed.openItems, compareOccurrenceId),
     elements: itemsOf(itemByElement, renamed.openItems, compareStrings),
   };
 }
@@ -547,7 +547,7 @@ export function renameTouched(
     const moved = { ...renameRecordAt(rename, claims, run), occurrence: renameId(rename, run.occurrence) };
     return [moved.occurrence, moved] as const;
   });
-  return {
+  const moved: State = {
     ...state,
     scopes: moveFound(scopes, movedScopes, state.scopes, compareScopeOccurrenceId),
     occurrences: moveFound(occurrences, movedOccurrences, state.occurrences, compareOccurrenceId),
@@ -578,5 +578,11 @@ export function renameTouched(
     elements: renamed.items.reduce((index, item) => itemsPut(index, item.id, itemByElement(item), compareStrings),
       old.items.reduce((index, item) => itemsDrop(index, item.id, itemByElement(item), compareStrings), state.elements)),
     idleSeed: renameIdleSeed(rename, old.scopes.map((entry) => entry.id), state.idleSeed),
+  };
+  // Each moved occurrence's key is read in the renamed state, whose scope occurrences name its process instance.
+  return {
+    ...moved,
+    refs: renamed.occurrences.reduce((index, occurrence) => orderedInsert(index, keyOf(moved, occurrence), occurrence.id, compareOccurrenceKey),
+      old.occurrences.reduce((index, occurrence) => orderedErase(index, keyOf(state, occurrence), compareOccurrenceKey), state.refs)),
   };
 }

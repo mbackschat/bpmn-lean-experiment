@@ -24,6 +24,55 @@ variable {program : Program}
 
 open Kernel
 
+/-! ## The reference index across a reservation and a begin (DC21, DC29) -/
+
+/-- A reservation puts its occurrence's key unless a record already stands under its identity, which it keeps. -/
+theorem reserve_refs {s : State} (indexed : RefsIndexed s) (element : ElementId) (scope : ScopeOccurrenceId)
+    (apart : KeysApart (key s) (s.reserve element scope).1.occurrenceMap) :
+    RefsBy (key s) (s.reserve element scope).1.refs (s.reserve element scope).1.occurrenceMap := by
+  obtain ⟨map, refs⟩ := reserve_refs_eq s element scope
+  rw [refs]
+  rw [map] at apart ⊢
+  generalize (s.reserve element scope).2 = o at apart ⊢
+  by_cases present : o.id ∈ s.occurrenceMap
+  · have same : ∀ x, (s.occurrenceMap.insertIfNew o.id o)[x]? = s.occurrenceMap[x]? := fun x => by
+      rw [Std.ExtTreeMap.getElem?_insertIfNew]
+      simp only [present, not_true_eq_false, and_false, ↓reduceIte]
+      try rfl
+    simp only [Std.ExtTreeMap.contains_iff_mem, present, ↓reduceIte]
+    exact indexed.congr same fun _ _ _ => rfl
+  · have same : ∀ x, (s.occurrenceMap.insertIfNew o.id o)[x]? = (s.occurrenceMap.insert o.id o)[x]? := fun x => by
+      rw [Std.ExtTreeMap.getElem?_insertIfNew, Std.ExtTreeMap.getElem?_insert]; simp [present]
+    simp only [Std.ExtTreeMap.contains_iff_mem, present, ↓reduceIte]
+    exact (indexed.insert (Std.ExtTreeMap.getElem?_eq_none present) (apart.congr fun x => (same x).symm)).congr same
+      fun _ _ _ => rfl
+
+/-- A begin puts its occurrence's key in place of its record's, after a reservation begun elsewhere (DC26) lost its
+record. -/
+theorem beginOccurrence_refs {s : State} (indexed : RefsIndexed s) (apart : KeysApart (key s) s.occurrenceMap)
+    (request : BeginRequest) (role : ActivationRole) (sourceType : String)
+    (apartAfter : KeysApart (key s) (s.beginOccurrence request role sourceType).1.occurrenceMap) :
+    RefsBy (key s) (s.beginOccurrence request role sourceType).1.refs
+      (s.beginOccurrence request role sourceType).1.occurrenceMap := by
+  obtain ⟨base, _, _, placed⟩ := beginOccurrence_placed s request role sourceType
+  obtain ⟨_, based, made⟩ := placed
+  rw [made] at apartAfter ⊢
+  generalize (s.beginOccurrence request role sourceType).2 = o at apartAfter ⊢
+  dsimp only at apartAfter ⊢
+  have keys : base.keyOf = key s := by
+    rcases based with rfl | ⟨id, rfl⟩
+    · exact keyOf_eq_key _
+    · rw [keyOf_eq_key, key_in, key_in]
+  have before : RefsBy (key s) base.refs base.occurrenceMap ∧ KeysApart (key s) base.occurrenceMap := by
+    rcases based with rfl | ⟨id, rfl⟩
+    · exact ⟨indexed, apart⟩
+    · refine ⟨?_, apart.erase id⟩
+      show RefsBy (key s) (s.refsErase s.refs id) (s.occurrenceMap.erase id)
+      rw [refsErase_eq, keyOf_eq_key]
+      exact indexed.eraseBy apart (fun _ _ at_ => at_) id
+  rw [refsErase_eq, keys]
+  exact before.1.put before.2 apartAfter
+
 /-! ## The phases of `Step`
 
 That each phase `Step` runs itself keeps `WellFormed` (`Laws.Step.Phases`, which `Kernel.Proofs.State` assembles). -/
@@ -191,7 +240,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [(keeps _).2.2.2],
     formed.elements.same fun key => by
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [Laws.State.byElement_def, keeps],
-    formed.holders, formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds,
+    formed.holders, formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds,
     formed.covered.reitem fun item member => by
       obtain ⟨old, inside, rfl⟩ := back item member
       rw [kept old]; exact ⟨old, inside, rfl, rfl, rfl⟩⟩
@@ -311,6 +360,7 @@ theorem takeCompletion_wellFormed {s : State} (formed : WellFormed program s) : 
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
+  refs := by unfold RefsIndexed; rw [keys]; exact formed.refs
   triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedArrived := formed.parkedArrived,
   parkedIndexed := formed.parkedIndexed, rounds := formed.rounds
   covered := formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl)
@@ -370,6 +420,7 @@ theorem signal_wellFormed {s : State} {signal : Signal} (formed : WellFormed pro
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := formed.busy.frame rfl (busyScopes_congr rfl rfl rfl rfl rfl), tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := formed.holders
   resumes := formed.resumes, reach := formed.reach.kept rfl rfl rfl rfl rfl rfl, called := formed.called
+  refs := by unfold RefsIndexed; rw [keys]; exact formed.refs
   triggers := formed.triggers, parkedTargets := formed.parkedTargets, parkedArrived := formed.parkedArrived,
   parkedIndexed := formed.parkedIndexed, rounds := formed.rounds
   covered := ?covered }
@@ -571,7 +622,7 @@ theorem addItem_wellFormed {s : State} (formed : WellFormed program s) {item : O
     formed.settled.transport (.same rfl) (.refl _) (.refl _) (fun _ member _ => .inl member) (fun _ queued => queued)
       (fun _ member => member) (fun _ member => .inl member), ?attachedReserved, ?typed, ?worked, formed.roles,
     formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, ?itemRoles, formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached.put item, formed.elements.put item, formed.holders,
-    formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds,
+    formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds,
     formed.covered.putItem formed.distinct.items fresh positioned committed rfl⟩
   case itemRoles =>
     intro found inside
@@ -706,7 +757,7 @@ theorem openSubscription_wellFormed {s : State} (formed : WellFormed program s) 
   rw [openSubscription_eq]
   have reserves := reserve_reserves s element scope
   obtain ⟨reserved, unnamed⟩ := reserves.wellFormed formed stands (reserves.busy formed.busy formed.distinct.occurrencesKeyed)
-    (reserves.reach formed.reach)
+    (reserves.reach formed.reach) (reserve_refs formed.refs element scope)
   generalize s.reserve element scope = pair at reserves reserved unnamed
   obtain ⟨t, reservation⟩ := pair
   dsimp only at reserves reserved unnamed ⊢
@@ -804,7 +855,7 @@ theorem slots_wellFormed {s t : State} (formed : WellFormed program s) (settled 
   issuer := formed.issuer.same rfl rfl rfl rfl
   busy := busy
   tokensIn := formed.tokensIn, owners := formed.owners, attached := formed.attached, elements := formed.elements, holders := holders
-  resumes := resumes, reach := reach, called := formed.called, triggers := triggers, parkedTargets := targets,
+  resumes := resumes, reach := reach, called := formed.called, refs := by unfold RefsIndexed; rw [keys]; exact formed.refs, triggers := triggers, parkedTargets := targets,
   parkedArrived := arrived,
   parkedIndexed := indexed
   rounds := formed.rounds
@@ -878,7 +929,7 @@ theorem emit_wellFormed {s : State} (formed : WellFormed program s) (flows : Lis
       ⟨fun other inside => rest.1 other (items_same inside rfl), rest.2⟩), (fun item member => formed.worked item (items_same member rfl)),
     formed.roles, formed.raises.same rfl rfl rfl rfl rfl rfl, formed.bodyRoles, (fun item member => formed.itemRoles item (items_same member rfl)),
     formed.issuer.same rfl rfl rfl rfl, busy, formed.tokensIn, formed.owners, formed.attached, formed.elements, formed.holders,
-    formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds,
+    formed.resumes, reach, formed.called, (by unfold RefsIndexed; rw [keys]; exact formed.refs), formed.triggers, formed.parkedTargets, formed.parkedArrived, formed.parkedIndexed, formed.rounds,
     formed.covered.within (.same rfl) rfl (fun _ member => member) (fun _ member => items_same member rfl) (.refl _)
       (.of_same rfl rfl (.refl _)) (.of_same rfl rfl rfl (.refl _)) queuedOld fun _ => id⟩
   · rcases List.mem_append.mp (tokens ▸ member) with old | new

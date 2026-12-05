@@ -353,18 +353,69 @@ theorem beginOccurrence_incoming (state : State) (request : BeginRequest) (role 
 theorem reserve_incoming (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
     (state.reserve element scope).2.incoming = none := by rfl
 
+/-- `State.instanceOf` reads only the scope occurrences and the instance identifier. -/
+theorem instanceOf_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (named : t.instanceId = s.instanceId)
+    (x : ScopeOccurrenceId) : t.instanceOf x = s.instanceOf x := by
+  have found : t.scopeOf? = s.scopeOf? := by funext id; simp [State.scopeOf?, scopes]
+  have called : t.calledRoot = s.calledRoot := by funext id; simp [State.calledRoot, found]
+  have go : ∀ segments, State.instanceRoot.go t segments = State.instanceRoot.go s segments := by
+    intro segments
+    induction segments with
+    | nil => simp [State.instanceRoot.go]
+    | cons segment rest ih => simp [State.instanceRoot.go, called, State.stands, found, ih]
+  simp [State.instanceOf, State.instanceRoot, go, found, named]
+
+/-- `State.instanceOf` as a function of the two fields it reads, so a simp normal form (`instanceOf_in`) compares two
+states' readings by those fields alone. -/
+def instanceOfIn (scopes : ScopeMap) (named : String) (x : ScopeOccurrenceId) : InstanceName :=
+  ({ instanceId := named, scopeMap := scopes } : State).instanceOf x
+
+theorem instanceOf_in (t : State) (x : ScopeOccurrenceId) : t.instanceOf x = instanceOfIn t.scopeMap t.instanceId x :=
+  (instanceOf_congr (s := t) (t := { instanceId := t.instanceId, scopeMap := t.scopeMap }) rfl rfl x).symm
+
+/-- `State.refsErase` erases through the record the occurrence map holds (`eraseBy`). -/
+theorem refsErase_eq (s : State) (refs : RefIndex) (id : OccurrenceId) :
+    s.refsErase refs id = eraseBy s.keyOf s.occurrenceMap refs id := by
+  unfold State.refsErase eraseBy
+  cases s.occurrenceMap[id]? <;> rfl
+
+/-- Erasing the key of an identity the occurrence map does not hold leaves the reference index as it is. -/
+theorem refsErase_none {s : State} {id : OccurrenceId} (absent : s.occurrenceMap[id]? = none) (refs : RefIndex) :
+    s.refsErase refs id = refs := by
+  unfold State.refsErase; rw [absent]
+
+/-- `State.keyOf` is the key the laws read, as a function. -/
+theorem keyOf_eq_key (s : State) : s.keyOf = key s := funext fun _ => by simp only [State.keyOf, key]
+
+/-- `key` as a function of the two fields it reads (`instanceOfIn`). -/
+def keyIn (scopes : ScopeMap) (named : String) (occurrence : Occurrence) : OccurrenceKey :=
+  key { instanceId := named, scopeMap := scopes } occurrence
+
+theorem key_in (t : State) : key t = keyIn t.scopeMap t.instanceId :=
+  funext fun _ => key_congr (instanceOf_congr (s := { instanceId := t.instanceId, scopeMap := t.scopeMap }) (t := t) rfl rfl _)
+
+/-- The reference index rebuilt from the occurrences (`State.refsOf`, as the commit's bulk renaming and the host's
+decode rebuild it) indexes them wherever their keys are apart. -/
+theorem refsOf_indexed {s : State} (keyed : OccurrencesKeyed s.occurrenceMap) (apart : KeysApart (key s) s.occurrenceMap) :
+    RefsBy (key s) s.refsOf s.occurrenceMap := by
+  unfold State.refsOf
+  rw [keyOf_eq_key]
+  exact RefsBy.ofFold keyed apart
+
 /-- `beginOccurrence` places the begun occurrence over its state, without the reservation's record in DC26. -/
 theorem beginOccurrence_placed (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     ∃ (base : State) (issued : TreeMap Issue ClaimSlot compare) (issueNext : Nat) (draft : Draft),
       (base = state ∨ ∃ id, base = { state with
-        occurrenceMap := state.occurrenceMap.erase id, itemOrdinals := state.itemOrdinals.erase id
+        occurrenceMap := state.occurrenceMap.erase id, refs := state.refsErase state.refs id, itemOrdinals := state.itemOrdinals.erase id
         busyCount := busyUnmark state.busyCount ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy)
         idled := idleReport state.idled state.issuing ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy), reporting := id.scope :: state.reporting }) ∧
       (state.beginOccurrence request role sourceType).1 = { base with
         issued, issueNext, draft, busyCount := base.busyPut (state.beginOccurrence request role sourceType).2, idled := base.idlePut (state.beginOccurrence request role sourceType).2
         occurrenceMap := base.occurrenceMap.insert (state.beginOccurrence request role sourceType).2.id
-          (state.beginOccurrence request role sourceType).2, reporting := base.reachReported [] [(state.beginOccurrence request role sourceType).2.id] } := by
-  simp only [State.beginOccurrence, State.recordStart]
+          (state.beginOccurrence request role sourceType).2, reporting := base.reachReported [] [(state.beginOccurrence request role sourceType).2.id]
+        refs := (base.refsErase base.refs (state.beginOccurrence request role sourceType).2.id).insert
+          (base.keyOf (state.beginOccurrence request role sourceType).2) (state.beginOccurrence request role sourceType).2.id } := by
+  simp only [State.beginOccurrence, State.recordStart, refsErase_eq, keyOf_eq_key, key_in]
   (split <;> try split) <;> first | exact ⟨state, _, _, _, .inl rfl, rfl⟩ | exact ⟨_, _, _, _, .inr ⟨_, rfl⟩, rfl⟩
 
 theorem startReserved_placed (state : State) (occurrence : Occurrence) (sourceType : String) (unbegun : occurrence.begun = false) :
@@ -389,18 +440,6 @@ theorem isCancel_error (code : String) (message : Option String) : (Raised.error
 /-- A Cancel raise is one (`Raised.isCancel`), so it queues its origin as a trigger. -/
 theorem isCancel_cancel : Raised.cancel.isCancel = true := by
   simp [Raised.isCancel]
-
-/-- `State.instanceOf` reads only the scope occurrences and the instance identifier. -/
-theorem instanceOf_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (named : t.instanceId = s.instanceId)
-    (x : ScopeOccurrenceId) : t.instanceOf x = s.instanceOf x := by
-  have found : t.scopeOf? = s.scopeOf? := by funext id; simp [State.scopeOf?, scopes]
-  have called : t.calledRoot = s.calledRoot := by funext id; simp [State.calledRoot, found]
-  have go : ∀ segments, State.instanceRoot.go t segments = State.instanceRoot.go s segments := by
-    intro segments
-    induction segments with
-    | nil => simp [State.instanceRoot.go]
-    | cons segment rest ih => simp [State.instanceRoot.go, called, State.stands, found, ih]
-  simp [State.instanceOf, State.instanceRoot, go, found, named]
 
 /-- `setVariable` changes only the variable sets and the write log. -/
 theorem setVariable_same (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
@@ -471,11 +510,11 @@ theorem beginOccurrence_eq {s : State} {request : BeginRequest} (fresh : request
             (.fresh s.issuing (s.issueNext + 1)) (.activation ⟨s.instanceOf request.scope, request.element, role⟩)
           issueNext := s.issueNext + 2, occurrenceMap := s.occurrenceMap.insert begun.id begun
           busyCount := s.busyPut begun, idled := s.idlePut begun, reporting := s.reachReported [] [begun.id]
+          refs := (s.refsErase s.refs begun.id).insert (s.keyOf begun) begun.id
           draft := { s.draft with started := s.draft.started ++ [{ occurrence := s.keyOf begun, owner := request.scope, sourceType }] } },
         begun) := by
   simp [State.beginOccurrence, fresh, State.activate, State.issueOccurrence, State.issue, State.recordStart, State.busyPut,
-    State.keyOf, State.idlePut, State.reachReported]
-  apply instanceOf_congr <;> rfl
+    State.keyOf, State.idlePut, State.reachReported, State.refsErase, instanceOf_in]
 
 /-- `beginOccurrence` holds the occurrence it begins, begun. -/
 theorem beginOccurrence_mem (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
@@ -861,6 +900,16 @@ theorem initial_eq (instanceId : String) (variables : List (String × Value)) (b
 theorem keyOf_eq (state : State) (occurrence : Occurrence) : state.keyOf occurrence = key state occurrence := by
   simp only [State.keyOf, key]
 
+/-- `State.refsErase` reads only the occurrence map and the process instances. -/
+theorem refsErase_congr {s t : State} (occurrences : t.occurrenceMap = s.occurrenceMap) (scopes : t.scopeMap = s.scopeMap)
+    (named : t.instanceId = s.instanceId) : t.refsErase = s.refsErase := by
+  funext refs id
+  rw [refsErase_eq, refsErase_eq, occurrences]
+  have keys : t.keyOf = s.keyOf := funext fun o => by
+    rw [keyOf_eq, keyOf_eq]
+    exact key_congr (instanceOf_congr scopes named _)
+  rw [keys]
+
 
 /-- `State.instanceOf` reads the process instance `InstanceIn` states, in a state whose scope identifiers are distinct
 and whose parentless scope occurrences are the root: its search takes one step per segment of the key and one more, and
@@ -908,6 +957,14 @@ theorem instanceOf_eq {s : State} (keyed : ScopesKeyed s.scopeMap)
 theorem reserve_slots (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
     (state.reserve element scope).1.slots = state.slots := by
   simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
+
+/-- A reservation puts its record and its key unless a record already stands under its identity. -/
+theorem reserve_refs_eq (s : State) (element : ElementId) (scope : ScopeOccurrenceId) :
+    (s.reserve element scope).1.occurrenceMap =
+        s.occurrenceMap.insertIfNew (s.reserve element scope).2.id (s.reserve element scope).2 ∧
+      (s.reserve element scope).1.refs = if s.occurrenceMap.contains (s.reserve element scope).2.id then s.refs
+        else s.refs.insert (key s (s.reserve element scope).2) (s.reserve element scope).2.id := by
+  constructor <;> simp only [State.reserve, State.activate, State.issueOccurrence, State.issue, keyOf_eq_key, key_in]
 
 /-- `State.reserve`. -/
 theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :

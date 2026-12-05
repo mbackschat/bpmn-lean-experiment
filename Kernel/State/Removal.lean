@@ -60,6 +60,7 @@ def disarm (state : State) (host : OccurrenceId) : State :=
       attached := attached.foldl (fun index item => itemsDrop index item.id item.attachedTo) state.attached
       elements := attached.foldl (fun index item => itemsDrop index item.id item.byElement) state.elements
       occurrenceMap := dropped.foldl (·.erase ·) state.occurrenceMap
+      refs := dropped.foldl state.refsErase state.refs
       itemOrdinals := dropped.foldl (·.erase ·) state.itemOrdinals
       busyCount := busyUnmark state.busyCount (attached.flatMap OpenItem.busy)
       reachIn := reachUnmark state.reachIn (attached.flatMap OpenItem.elementReach)
@@ -120,6 +121,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       elements := items.foldl (fun index item => itemsDrop index item.id item.byElement) journalled.elements
       itemOrdinals := removed.foldl (fun ordinals occurrence => ordinals.erase occurrence.id) journalled.itemOrdinals
       occurrenceMap := removed.foldl (fun occurrences occurrence => occurrences.erase occurrence.id) journalled.occurrenceMap
+      refs := removed.foldl (fun refs occurrence => state.refsErase refs occurrence.id) journalled.refs
       scopeMap := eraseRange journalled.scopeMap scope fun key => below scope.segments key.segments
       owners := (state.scopesBelow scope).foldl (fun index entry => ownersDrop index entry.id entry.occurrence)
         journalled.owners
@@ -169,6 +171,7 @@ reports of leaving a scope occurrence that may release the last parked arrival (
 def withoutRecord (state : State) (id : OccurrenceId) : State :=
   { state with
     occurrenceMap := state.occurrenceMap.erase id
+    refs := state.refsErase state.refs id
     reporting := id.scope :: state.reporting
     itemOrdinals := state.itemOrdinals.erase id
     busyCount := busyUnmark state.busyCount ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy)

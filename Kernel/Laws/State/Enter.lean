@@ -56,6 +56,7 @@ structure ScopeAppended (before after : State) (entry : ScopeOccurrence) (locals
   compensationMarks : MarksKept before.slots.compensation after.slots.compensation := by exact .same _
   attachedIndex : after.attached = before.attached := by rfl
   elementsIndex : after.elements = before.elements := by rfl
+  refsIndex : after.refs = before.refs := by rfl
 
 /-- The occurrences stay: the occurrence map does (`occurrenceMap`). -/
 theorem ScopeAppended.occurrences {before after : State} {entry : ScopeOccurrence} {locals : List (String × Value)}
@@ -324,7 +325,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     enters.issuer formed.issuer, busy, indexed, owners,
     by rw [AttachedIndexed, enters.attachedIndex, enters.itemMap.1]; exact formed.attached,
     by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, resumes, reach, called,
-    triggers, formed.parkedTargets.sub enters.slots.parked,
+    formed.refs.frame enters.refsIndex enters.occurrenceMap keys, triggers, formed.parkedTargets.sub enters.slots.parked,
     formed.parkedArrived.sub enters.slots.parked (fun _ member => hOcc ▸ member), enters.slots.indexed formed.parkedIndexed,
     formed.rounds.frame enters.offerRounds enters.transitions,
     formed.covered.extend (runs := fun run member => let was := enters.slots.runs run member
@@ -743,6 +744,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   resumes := formed.resumes
   reach := reach
   called := formed.called
+  refs := by unfold RefsIndexed; rw [keys]; exact formed.refs
   triggers := formed.triggers
   parkedTargets := formed.parkedTargets, parkedArrived := formed.parkedArrived, parkedIndexed := formed.parkedIndexed
   rounds := formed.rounds

@@ -4,6 +4,7 @@ public import Kernel.Hooks
 public import Kernel.Laws.Data.Values
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Summarized
+import Kernel.Laws.State.Tree
 import all Kernel.Hooks
 
 /-! # Laws of the hooks module
@@ -46,6 +47,27 @@ theorem hold_ready (state : State) (occurrence : Occurrence) :
   rw [hold_eq, Laws.State.putHeld_eq]
   exact ⟨rfl, rfl⟩
 
+/-- An occurrence a reference may name is one the state finds by its identity (`Laws.State.occurrence?_some`). -/
+theorem mem_refOccurrences {ctx : Ctx} {state : State} {ref : OccurrenceRef} {occurrence : Occurrence}
+    (member : occurrence ∈ ctx.refOccurrences state ref) : ∃ id, state.occurrence? id = some occurrence := by
+  unfold Ctx.refOccurrences at member
+  obtain ⟨_, _, found⟩ := List.mem_filterMap.mp (List.mem_mergeSort.mp member)
+  obtain ⟨id, _, read⟩ := Option.bind_eq_some_iff.mp found
+  exact ⟨id, read⟩
+
+/-- An item of an occurrence's key range stands. -/
+theorem mem_ownItems {state : State} {id : OccurrenceId} {item : OpenItem} (member : item ∈ state.ownItems id) :
+    item ∈ itemList state.openItems := by
+  rw [Laws.State.ownItems_def] at member
+  obtain ⟨k, found⟩ := Laws.State.Range.mem_rangeValues member
+  exact Laws.State.mem_itemList.mpr ⟨k, found⟩
+
+/-- An item read off the items of some occurrences stands. -/
+theorem mem_ownItemsIn {le : Issue → Issue → Bool} {state : State} {occurrences : List Occurrence} {item : OpenItem}
+    (member : item ∈ inOpenOrder le (occurrences.flatMap (state.ownItems ·.id))) : item ∈ itemList state.openItems := by
+  obtain ⟨occurrence, _, inside⟩ := List.mem_flatMap.mp (Laws.State.mem_inOpenOrder.mp member)
+  exact mem_ownItems inside
+
 /-- The item an input addresses is one of the state's open items, and its element, its occurrence's activation and
 its instance are the ones the input's reference names. -/
 theorem itemDetail?_some {α : Type} {ctx : Ctx} {state : State} {ref : OccurrenceRef} {detail : WaitView → Option α}
@@ -60,8 +82,32 @@ theorem itemDetail?_some {α : Type} {ctx : Ctx} {state : State} {ref : Occurren
     obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp made
     obtain ⟨rfl, _⟩ := Prod.mk.inj same
     simp only [Bool.and_eq_true, beq_iff_eq] at matches_
-    exact ⟨Laws.State.mem_itemsInOrder.mp member, matches_.1.1, matches_.1.2, matches_.2⟩
+    exact ⟨mem_ownItemsIn member, matches_.1.1, matches_.1.2, matches_.2⟩
   · simp at made
+
+/-- **The item an input addresses opened first** among the items of the occurrences its reference may name that match
+the reference and carry the detail: every item before it in their opening order (`inOpenOrder`) that matches lacks the
+detail. Reading those items by key range instead of all open items keeps the choice the opening order makes. -/
+theorem itemDetail?_first {α : Type} {ctx : Ctx} {state : State} {ref : OccurrenceRef} {detail : WaitView → Option α}
+    {item : OpenItem} {value : α} (found : itemDetail? ctx state ref detail = some (item, value)) :
+    ∃ earlier later, inOpenOrder ctx.positionLe ((ctx.refOccurrences state ref).flatMap (state.ownItems ·.id)) =
+        earlier ++ item :: later ∧
+      ∀ other ∈ earlier, ctx.program.publicId other.element = ref.element →
+        (state.occurrence? other.id.occurrence).map (·.activation) = some (.committed ref.activation) →
+        (state.instanceOf other.scope).text = ref.processInstanceId → detail other.kind.view = none := by
+  unfold itemDetail? at found
+  obtain ⟨earlier, first, later, chosen⟩ := List.findSome?_eq_some_iff.mp found
+  obtain ⟨split, picked, before⟩ := chosen
+  have same : first = item := by
+    split at picked
+    · obtain ⟨_, _, pair⟩ := Option.map_eq_some_iff.mp picked
+      exact (Prod.mk.inj pair).1
+    · cases picked
+  refine ⟨earlier, later, same ▸ split, fun other inside element activation named => ?_⟩
+  have skipped := before other inside
+  simp only [element, activation, named, beq_self_eq_true, Bool.and_self, ↓reduceIte, Option.map_eq_none_iff]
+    at skipped
+  exact skipped
 
 theorem itemDetail?_mem {α : Type} {ctx : Ctx} {state : State} {occurrence : OccurrenceRef}
     {detail : WaitView → Option α} {item : OpenItem} {value : α}

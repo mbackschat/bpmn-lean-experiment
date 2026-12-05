@@ -506,6 +506,14 @@ theorem rangeKeys_eq_filter (m : ExtTreeMap κ ν compare) {anchor : κ} {inside
     filter_eq_anchor inside anchor sorted, contains]
   simp only [List.filter_reverse, List.reverse_reverse, List.filter_filter]
 
+omit [LawfulEqOrd κ] in
+/-- A value read off a key range stands in the map. -/
+theorem mem_rangeValues {m : ExtTreeMap κ ν compare} {anchor : κ} {inside : κ → Bool} {value : ν}
+    (member : value ∈ rangeValues m anchor inside) : ∃ k : κ, m[k]? = some value := by
+  unfold rangeValues at member
+  obtain ⟨k, _, found⟩ := List.mem_filterMap.mp member
+  exact ⟨k, found⟩
+
 /-- **`rangeValues_eq_filter`**: reading the values of a key range is the filter of the list view, in key order. -/
 theorem rangeValues_eq_filter (m : ExtTreeMap κ ν compare) {anchor : κ} {inside : κ → Bool}
     (interval : Interval anchor inside) : rangeValues m anchor inside = (m.toList.filter (inside ·.1)).map (·.2) := by

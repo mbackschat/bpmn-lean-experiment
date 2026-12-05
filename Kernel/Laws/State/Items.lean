@@ -143,6 +143,11 @@ theorem items_congr {s t : State} (same : t.openItems = s.openItems) : itemList 
 theorem items_same {s t : State} {item : OpenItem} (member : item ∈ itemList t.openItems)
     (same : t.openItems = s.openItems) : item ∈ itemList s.openItems := items_congr same ▸ member
 
+/-- `inOpenOrder` only orders its items. -/
+@[simp] theorem mem_inOpenOrder {le : Issue → Issue → Bool} {items : List OpenItem} {item : OpenItem} :
+    item ∈ inOpenOrder le items ↔ item ∈ items := by
+  unfold inOpenOrder; exact List.mem_mergeSort
+
 /-- The items in opening order are the items: `itemsInOrder` only orders them. -/
 @[simp] theorem mem_itemsInOrder {le : Issue → Issue → Bool} {m : OpenItems} {item : OpenItem} :
     item ∈ itemsInOrder le m ↔ item ∈ itemList m := by

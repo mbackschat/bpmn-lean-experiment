@@ -768,6 +768,7 @@ structure SlotsOnly (s t : State) : Prop where
   attached : t.attached = s.attached := by rfl
   elements : t.elements = s.elements := by rfl
   calledIn : t.calledIn = s.calledIn := by rfl
+  refs : t.refs = s.refs := by rfl
 
 /-- `t` with the fields `SlotsOnly` names taken from `s`. -/
 abbrev SlotsOnly.onto (s t : State) : State :=
@@ -778,7 +779,7 @@ abbrev SlotsOnly.onto (s t : State) : State :=
            batchSignals := s.batchSignals, queuedSignals := s.queuedSignals, failure := s.failure
            transitions := s.transitions, offerRounds := s.offerRounds, draft := s.draft, tokensIn := s.tokensIn
            owners := s.owners
-           attached := s.attached, elements := s.elements, calledIn := s.calledIn }
+           attached := s.attached, elements := s.elements, calledIn := s.calledIn, refs := s.refs }
 
 theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s t := by
   unfold SlotsOnly.onto
@@ -786,7 +787,7 @@ theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s
     ← same.queuedTokens, ← same.variables, ← same.openItems, ← same.itemOrdinals, ← same.scopeOrdinals,
     ← same.occurrenceOrdinals, ← same.issuing, ← same.issueNext, ← same.issued, ← same.activations,
     ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.offerRounds, ← same.draft, ← same.tokensIn,
-    ← same.owners, ← same.attached, ← same.elements, ← same.calledIn]
+    ← same.owners, ← same.attached, ← same.elements, ← same.calledIn, ← same.refs]
 
 /-! ## Narrowing -/
 
@@ -833,6 +834,9 @@ structure Narrows (before after : State) : Prop where
   /-- The called-instance index is kept with the scope map (`CalledIndexed`); a change that leaves it alone proves it
   by default. -/
   calledIn : after.calledIn = before.calledIn := by rfl
+  /-- The reference index is kept with the occurrence map (`RefsIndexed`); a change that leaves it alone proves it by
+  default. -/
+  refs : after.refs = before.refs := by rfl
   /-- The token index stays coherent (`TokensIndexed`); a change that leaves the queue and the index alone proves it by
   default. -/
   tokensIn : TokensIndexedBy before.tokensIn before.queuedTokens → TokensIndexedBy after.tokensIn after.queuedTokens := by
@@ -939,6 +943,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   resumes := narrows.resumes formed.resumes
   reach := reach
   called := formed.called.frame narrows.calledIn narrows.scopeMap
+  refs := formed.refs.frame narrows.refs narrows.occurrenceMap fun o _ => keys o
   triggers := narrows.triggers formed.triggers
   parkedTargets := formed.parkedTargets.sub narrows.slots.parked
   parkedArrived := formed.parkedArrived.sub narrows.slots.parked fun _ member => narrows.occurrences ▸ member
@@ -968,8 +973,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
     (by simp only [scopeIds, narrows.scopes, List.mem_map, imp_self, implies_true]) (fun x _ => narrows.instances x) issued grows
     narrows.signals narrows.tokens
   settled := settled
-  attachedReserved := formed.attachedReserved.shrink (fun _ member => items member)
-    fun _ member _ => narrows.occurrences ▸ member
+  attachedReserved := formed.attachedReserved.shrink (fun _ member => items member) fun _ member _ => narrows.occurrences ▸ member
   typed := formed.typed.shrink (fun _ member => items member) (fun _ member _ => narrows.occurrences ▸ member)
     fun _ member => narrows.signals.subset member
   worked := formed.worked.shrink (fun _ member => items member) fun _ member _ => narrows.occurrences ▸ member
@@ -1038,6 +1042,7 @@ structure SameButVariables (before after : State) : Prop where
   reachIn : after.reachIn = before.reachIn := by rfl
   reporting : after.reporting = before.reporting := by rfl
   calledIn : after.calledIn = before.calledIn := by rfl
+  refs : after.refs = before.refs := by rfl
   offerRounds : after.offerRounds = before.offerRounds := by rfl
 
 theorem SameButVariables.scopes {before after : State} (same : SameButVariables before after) : after.scopes = before.scopes := by
@@ -1064,7 +1069,7 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       issueNext := same.issueNext,
       ran := fun _ held => same.transitions ▸ held, rounds := fun held => held.frame same.offerRounds same.transitions,
       holders := fun held => same.slots ▸ held,
-      resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn,
+      resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn, refs := same.refs,
       tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners,
       attached := fun held => by rw [same.attached, same.items]; exact held,
       elements := fun held => by rw [same.elements, same.items]; exact held }

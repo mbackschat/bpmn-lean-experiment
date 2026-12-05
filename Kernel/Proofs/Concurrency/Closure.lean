@@ -176,7 +176,7 @@ theorem closure_units_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     List.zipIdx_nil, List.foldl_nil, List.isEmpty_nil, ite_true, busyPut_def, idlePut_def, keyOf_eq,
     freshOccurrence, freshItem, Option.toList_none,
     List.flatMap_nil, List.filterMap_nil, List.map_nil, busyUnmark_nil, idleReport_nil, reachUnmark_nil,
-    inst, key, occurrence_busy_def]
+    inst, key, occurrence_busy_def, refsErase_none]
   congr 1
   case e_transitions => exact Keyed.insert_comm_ne _ _ _ distinct
   case e_offerRounds =>

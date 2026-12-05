@@ -21,7 +21,7 @@ import {
   eventPayloadCatch,
   programBoundary,
   programElement,
-  programPublicId,
+  programPublicId, programPublicNamed,
   utf8ByteSize,
   type ActivityPayload,
   type Boundary,
@@ -89,9 +89,9 @@ import {
   type WriteEvent,
   SemanticCause,
   semanticFailure,
-  issueNotAfter, type Issue, itemsInOrder, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
+  issueNotAfter, type Issue, type OccurrenceId, type ParkedIndex, type UnitKey, activationCount, ClaimSlotTag,
   compareClaimSlot, compareIssue, compareIssuePlace, freshIssue, type InstanceName, instanceTextWith, orderedEntries, orderedGet,
-  scopeOf, type ActivationSlot, orderedSize,
+  scopeOf, type ActivationSlot, orderedSize, compareOccurrenceId, compareOccurrenceKey, inOpenOrder, ActivationRole,
 } from "./state.js";
 // Lean's `Kernel.Hooks` re-exports `Kernel.State.Removal` to the features and `Kernel.Step`; so does this module, which
 // keeps the removal module's direct importers to this hub (guard 15).
@@ -102,7 +102,8 @@ import { putHeld } from "./state/summarized.js";
 // The closure's token take, re-exported to `step.ts`, and the token index's busy read, to the features, as Lean's
 // `Kernel.Hooks` re-exports `Kernel.State.Summarized` (guard 15).
 export { offerCounted, takeToken, tokensBusy } from "./state/summarized.js";
-export { inside, itemKeysWithin } from "./state/tree.js";
+export { inside, itemKeysWithin, ownItems } from "./state/tree.js";
+import { ownItems } from "./state/tree.js";
 
 /**
  * An in-kernel evaluation. A failure is an absent reference (`unknown-variable`), which `Mapping.dialect` reads, or a
@@ -594,11 +595,29 @@ export function ctxRequireMappings(ctx: Ctx, context: EvalContext, mappings: rea
   return ctxRequireMappingsWith(ctx, () => context, mappings);
 }
 
-/** The open item with the public identity `occurrence` whose view has the detail `detail` reads, with that detail. */
+/**
+ * Lean's `Ctx.refOccurrences`: the occurrences the reference `ref` may name, in key order, one lookup in the reference
+ * index (`State.refs`) for each element its public identifier names (`programPublicNamed`, DC21).
+ */
+export function refOccurrences(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence[] {
+  return programPublicNamed(ctx.program, ref.element).flatMap((element) => {
+    const id = orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: ActivationRole.Element },
+      compareOccurrenceKey);
+    const found = id === undefined ? null : occurrenceOf(state, id);
+    return found === null ? [] : [found];
+  }).sort((left, right) => compareOccurrenceId(left.id, right.id));
+}
+
+/**
+ * The open item with the public identity `occurrence` whose view has the detail `detail` reads, with that detail: the
+ * first in the order the items opened among the items of the occurrences the reference may name (`refOccurrences`),
+ * each read as its key range (`ownItems`), never a pass over the open items.
+ */
 export function itemDetailOf<T>(
   ctx: Ctx, state: State, occurrence: OccurrenceRef, detail: (view: WaitView) => T | null,
 ): readonly [OpenItem, T] | null {
-  for (const item of itemsInOrder(ctxPositionLe(ctx, state), state.openItems)) {
+  const items = refOccurrences(ctx, state, occurrence).flatMap((found) => ownItems(state, found.id));
+  for (const item of inOpenOrder(ctxPositionLe(ctx, state), items)) {
     if (programPublicId(ctx.program, item.element) !== occurrence.element ||
       occurrenceOf(state, item.id.occurrence)?.activation !== occurrence.activation || // a committed activation is its number
       instanceText(instanceOf(state, item.scope)) !== occurrence.processInstanceId) continue;

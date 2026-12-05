@@ -7,14 +7,13 @@ import { assertNever, elementActivity, programElement, programPublicId } from ".
 import {
   ActivationRole, CommandActionTag, FailureTag, SignalTag, WriteRule, committed, failed, instanceOf, instanceText, ownScope,
   semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Occurrence, type OccurrenceRef,
-  type OpenItem, type IncidentDetail, type Outcome, type ScopeOccurrenceId, type Signal, type State, orderedFind,
-  orderedAny,
+  type OpenItem, type IncidentDetail, type Outcome, type ScopeOccurrenceId, type Signal, type State,
 } from "../state.js";
-import { admitThen, itemDetailOf, itemOf, type Ctx, type Hooks } from "../hooks.js";
+import { admitThen, itemDetailOf, itemOf, ownItems, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
 /** The begun occurrence with the public identity `ref`, the instance rather than the body of a Multi-Instance element. */
 function occurrenceOfRef(ctx: Ctx, state: State, ref: OccurrenceRef): Occurrence | null {
-  return orderedFind(state.occurrences, (occurrence) =>
-    (occurrence.begun || orderedAny(state.openItems, (_, item) => item.id.occurrence === occurrence.id)) && occurrence.role === ActivationRole.Element && occurrence.activation === ref.activation &&
+  return refOccurrences(ctx, state, ref).find((occurrence) =>
+    (occurrence.begun || ownItems(state, occurrence.id).some((item) => item.id.occurrence === occurrence.id)) && occurrence.role === ActivationRole.Element && occurrence.activation === ref.activation &&
     programPublicId(ctx.program, occurrence.element) === ref.element &&
     instanceText(instanceOf(state, occurrence.scope)) === ref.processInstanceId) ?? null;
 }

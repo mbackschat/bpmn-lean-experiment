@@ -51,6 +51,7 @@ const scripts: Readonly<Record<WitnessId, Script>> = {
   record: { model: models.recordModel, perAdd: 8, probe: complete("probe", "Instance_1", "CKill", 1) },
   called: { model: models.calledModel, perAdd: 16, probe: complete("probe", "call:10:Instance_1:4:Cell:1", "Sign", 1) },
   attached: { model: models.attachedModel, perAdd: 16, probe: complete("probe", "Instance_1", "Work", 1) },
+  items: { model: models.itemsModel, perAdd: 1, probe: complete("probe", "Instance_1", "Spawn", 1) },
   queue: null,
 };
 
@@ -69,6 +70,7 @@ const familySizes: Readonly<Record<string, (state: State) => number>> = {
   calledIn: (state) => orderedEntries(state.calledIn).length,
   activations: (state) => orderedEntries(state.activations).length,
   attached: (state) => orderedEntries(state.attached).length,
+  refs: (state) => orderedEntries(state.refs).length,
 };
 
 async function programOf(model: string, id: WitnessId): Promise<Program> {

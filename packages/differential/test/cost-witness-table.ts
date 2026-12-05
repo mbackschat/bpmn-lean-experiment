@@ -34,6 +34,7 @@ export const witnesses = {
   queue: { mechanisms: ["token queue"], families: [], per: "microStep", n: 1024 },
   called: { mechanisms: ["called-instance index", "activation index"], families: ["calledIn", "activations", "scopes"], per: "probe", n: 2048 },
   attached: { mechanisms: ["item index"], families: ["attached", "openItems"], per: "probe", n: 1024 },
+  items: { mechanisms: ["reference index"], families: ["refs", "openItems", "occurrences"], per: "probe", n: 1024 },
 } as const satisfies Record<string, Witness>;
 
 export type WitnessId = keyof typeof witnesses;
@@ -122,5 +123,11 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   attached: {
     mechanism: "item index", witness: "attached",
     edits: [answered("attached", "state/busy.js", "orderedEntries(orderedGet(index, key, cmp) ?? null)", "orderedEntries(__cw.scanGet(index, key, cmp) ?? null)")],
+  },
+  refs: {
+    mechanism: "reference index", witness: "items",
+    edits: [answered("refs", "hooks.js",
+      "orderedGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: ActivationRole.Element }, compareOccurrenceKey)",
+      "__cw.scanGet(state.refs, { processInstanceId: ref.processInstanceId, element, activation: ref.activation, role: ActivationRole.Element }, compareOccurrenceKey)")],
   },
 };

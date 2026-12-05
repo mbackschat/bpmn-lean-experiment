@@ -203,3 +203,9 @@ export const queueModel = (n: number): string => bpmn("Queue", `  <bpmn:process 
     ${Array.from({ length: n }, (_, at) => flow(`q${String(at + 1)}`, "Fork", "End")).join("\n    ")}
   </bpmn:process>
 `);
+
+/**
+ * Members: occurrences of the User Task `Spawn`, one per `Add`, each with its open item; the probe completes the first
+ * member, so its command resolves one of N open items of one element by the reference it names.
+ */
+export const itemsModel = growing("Items", `<bpmn:userTask id="Spawn" />`, `<bpmn:userTask id="Cell" />`);

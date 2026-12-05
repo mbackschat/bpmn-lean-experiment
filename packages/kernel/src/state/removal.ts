@@ -6,7 +6,7 @@
  */
 import {
   busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
-  occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet,
+  occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
   parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope,
 } from "../state.js";
@@ -62,6 +62,7 @@ export function disarm(state: State, host: OccurrenceId): State {
     openItems: items.reduce((open, item) => orderedErase(open, item.id, compareItemKey), state.openItems),
     ...itemIndexesCut(state, items),
     occurrences: dropped.reduce((occurrences, id) => orderedErase(occurrences, id, compareOccurrenceId), state.occurrences),
+    refs: dropped.reduce((refs, id) => refsErase(state, refs, id), state.refs),
     itemOrdinals: dropped.reduce((ordinals, id) => orderedErase(ordinals, id, compareOccurrenceId), state.itemOrdinals),
     // The occurrences dropped are unbegun, so they kept nothing busy.
     busyCount: busyUnmark(state.busyCount, closed),
@@ -146,6 +147,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     ...itemIndexesCut(journalled, items),
     itemOrdinals: removed.reduce((ordinals, occurrence) => orderedErase(ordinals, occurrence.id, compareOccurrenceId), journalled.itemOrdinals),
     occurrences: removed.reduce((occurrences, occurrence) => orderedErase(occurrences, occurrence.id, compareOccurrenceId), journalled.occurrences),
+    refs: removed.reduce((refs, occurrence) => refsErase(state, refs, occurrence.id), journalled.refs),
     scopes: eraseRange(journalled.scopes, scope, (key) => below(scope, key), compareScopeOccurrenceId),
     owners: belowScope.reduce((index, entry) => ownersDrop(index, entry.id, entry.occurrence), journalled.owners),
     scopeOrdinals: nested.reduce(eraseCounters, journalled.scopeOrdinals),
@@ -213,6 +215,7 @@ export function withoutRecord(state: State, id: OccurrenceId): State {
   return {
     ...state,
     occurrences: orderedErase(state.occurrences, id, compareOccurrenceId),
+    refs: refsErase(state, state.refs, id),
     itemOrdinals: orderedErase(state.itemOrdinals, id, compareOccurrenceId),
     // Reported whether or not an arrival is parked, as Lean's does, so it commutes with leaving up to order.
     reporting: { scope: occurrenceIdScope(id), rest: state.reporting },

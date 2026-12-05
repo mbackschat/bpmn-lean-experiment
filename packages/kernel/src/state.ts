@@ -82,7 +82,7 @@ export { busyMark, busyUnmark, idleReport, idleReportedScopes, idleSeedOf, occur
 import { reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark } from "./state/reach.js";
 export { reachKey, reachKeyParts, reachKeys, ReachKeyTag, type ReachEntry, type ReachIndex, type ReachKey, reachMark, reachUnmark } from "./state/reach.js";
 export { heldReach, parkedReach, runReach, suspendedReach } from "./state/slots.js";
-import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
+import { type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareOccurrenceKey, type Issuer, type IssueTable, issuerFor, issuerUnit, seedUnit } from "./state/issue.js";
 import {
   compareItemKey, insertItem, type ItemKey, itemAt, itemKeyText, inOpenOrder, itemList, ItemRole, itemsInOrder, type OpenItem, type OpenItems, openItemsOf, sameItemKey,
 } from "./state/items.js";
@@ -99,7 +99,7 @@ export {
   compareOccurrenceName, compareInstanceName, ActivationRole, type OccurrenceId, type OccurrenceKey, sameInstanceName,
 } from "./state/key.js";
 export {
-  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, committedScope, finishUnit, idleUnit, type Issued, type Issuer, issuerFor, issuerUnit,
+  type ActivationSlot, type ClaimSlot, ClaimSlotTag, compareActivationSlot, compareClaimSlot, compareIssuePlace, compareOccurrenceKey, committedScope, finishUnit, idleUnit, type Issued, type Issuer, issuerFor, issuerUnit,
   type IssueTable, issueNotAfter, occurrenceFresh, positionOutsideIssueTable, positionUnit, offerBase, offerUnit, readyUnit, scopeFresh, seedUnit,
 } from "./state/issue.js";
 export {
@@ -351,7 +351,15 @@ export interface State {
   readonly calledIn: CalledIndex;
   /** Lean's `State.leftInstances`: the called instances the closure's scope removals left, read by the commit's prune; emptied at commit. */
   readonly leftInstances: LeftInstances;
+  /**
+   * Lean's reference index `State.refs` (DC21): each occurrence's identity under its public key (`keyOf`), written with
+   * the occurrences by the State layer, rebuilt or moved by `renameTouched`, rebuilt on decode.
+   */
+  readonly refs: RefIndex;
 }
+
+/** Lean's `RefIndex` (`State.refs`): an occurrence's identity under its public key, which no two occurrences share. */
+export type RefIndex = OrderedMap<OccurrenceKey, OccurrenceId>;
 
 /**
  * Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
@@ -425,7 +433,7 @@ export function initial(instanceId: string, variables: readonly Binding[], busin
     transitions: null, offerRounds: null,
     draft: emptyDraft,
     busyCount: null,
-    idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, offerSeed: null, calledIn: null, leftInstances: null,
+    idled: null, idleSeed: null, tokensIn: null, owners: null, attached: null, elements: null, reachIn: null, reporting: null, offerSeed: null, calledIn: null, leftInstances: null, refs: null,
   };
 }
 
@@ -630,7 +638,9 @@ export function reserve(state: State, element: ElementId, scope: ScopeOccurrence
     begun: false,
   };
   const occurrences = orderedInsertIfNew(issued.occurrences, occurrence.id, occurrence, compareOccurrenceId);
-  return [{ ...issued, occurrences, reporting: reachReported(issued, () => [], [occurrence.id]) }, occurrence];
+  const refs = orderedHas(issued.occurrences, occurrence.id, compareOccurrenceId) ? issued.refs
+    : orderedInsert(issued.refs, keyOf(issued, occurrence), occurrence.id, compareOccurrenceKey);
+  return [{ ...issued, occurrences, refs, reporting: reachReported(issued, () => [], [occurrence.id]) }, occurrence];
 }
 
 /** Lean's `State.occurrence?`: the occurrence keyed `id`, by one lookup in the map (DC21). */
@@ -646,6 +656,18 @@ export function keyOf(state: State, occurrence: Occurrence): OccurrenceKey {
     activation: occurrence.activation,
     role: occurrence.role,
   };
+}
+
+/** Lean's `State.refsOf`: the reference index of `state`'s occurrences, built in one pass, what the bulk renaming writes. */
+export function refsOf(state: State): RefIndex {
+  return orderedEntries(state.occurrences).reduce<RefIndex>((refs, [, occurrence]) =>
+    orderedInsert(refs, keyOf(state, occurrence), occurrence.id, compareOccurrenceKey), null);
+}
+
+/** Lean's `State.refsErase`: `refs` without the public key in `state` of the record under `id`, if one stands. */
+export function refsErase(state: State, refs: RefIndex, id: OccurrenceId): RefIndex {
+  const occurrence = orderedGet(state.occurrences, id, compareOccurrenceId);
+  return occurrence === undefined ? refs : orderedErase(refs, keyOf(state, occurrence), compareOccurrenceKey);
 }
 
 /** The journal fact that `occurrence` started, at the moment it begins. */
@@ -680,7 +702,8 @@ export function beginOccurrence(
     const indexes = { busyCount: busyUnmark(state.busyCount, unmarked), idled: idleReport(state.idled, issuerUnit(state), unmarked) };
     // Reported whether or not an arrival is parked, as `withoutRecord` reports the record it drops.
     const reporting: ReportList = { scope: occurrenceIdScope(reserved.id), rest: state.reporting };
-    const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, ...indexes, reporting }, request.scope, reserved.element);
+    const refs = refsErase(state, state.refs, reserved.id);
+    const [issued, id] = issueOccurrence({ ...state, occurrences, itemOrdinals, ...indexes, reporting, refs }, request.scope, reserved.element);
     [current, occurrence] = [issued, { ...reserved, id }];
   } else {
     const [keyed, id, ordinal] = issueOccurrence(state, request.scope, request.element);
@@ -700,7 +723,8 @@ export function beginOccurrence(
   }
   const begun: Occurrence = { ...occurrence, scope: request.scope, continuation: request.continuation, incoming: request.incoming, begun: true };
   const reporting = reachReported(current, () => [], [begun.id]);
-  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), ...busyPut(current, begun), reporting }, begun, sourceType), begun];
+  const refs = orderedInsert(refsErase(current, current.refs, begun.id), keyOf(current, begun), begun.id, compareOccurrenceKey);
+  return [recordStart({ ...current, occurrences: insertOccurrence(current.occurrences, begun), ...busyPut(current, begun), reporting, refs }, begun, sourceType), begun];
 }
 
 /**

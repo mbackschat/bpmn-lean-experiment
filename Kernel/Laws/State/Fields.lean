@@ -101,7 +101,9 @@ def stateRows : List Field := [
   ordered ``Kernel.State.reporting "the running micro-step's reach reports in the order its writers made them, which `Step.OfferQueue.markReported` reads, empty between micro-steps (`Laws.Step.Unreported`)",
   ordered ``Kernel.State.offerSeed "the commit's renamed arrivals' scope occurrences in its arrivals' key order, which `Step.settleFrom` marks for the next closure's offer queue",
   ⟨``Kernel.State.calledIn, .index [``Kernel.State.scopeMap] fun state => { state with calledIn := ∅ }⟩,
-  content ``Kernel.State.leftInstances]
+  content ``Kernel.State.leftInstances,
+  ⟨``Kernel.State.refs, .index [``Kernel.State.occurrenceMap, ``Kernel.State.scopeMap, ``Kernel.State.instanceId]
+    fun state => { state with refs := ∅ }⟩]
 
 /-- The rows of the entries of `State`'s collections. -/
 def entryRows : List Field := [
@@ -161,12 +163,7 @@ def journalRows : List Field := [
   -- `StartedFact`
   content ``Kernel.StartedFact.occurrence,
   content ``Kernel.StartedFact.owner,
-  content ``Kernel.StartedFact.sourceType,
-  -- `OccurrenceKey`
-  content ``Kernel.OccurrenceKey.processInstanceId,
-  content ``Kernel.OccurrenceKey.element,
-  content ``Kernel.OccurrenceKey.activation,
-  content ``Kernel.OccurrenceKey.role]
+  content ``Kernel.StartedFact.sourceType]
 
 /-- The rows of the feature slots. -/
 def slotRows : List Field := [

@@ -145,6 +145,16 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
         (by simp [rootScope, childScope, processRoot, subScope])).mpr fun _ => by simp
     rw [(scopes.flatMap_right _).count_eq]
     simp [sample, rootScope, childScope]
+  refs := by
+    have distinct : Distinct (sample kind) := ⟨occurrencesKeyed_ofOccurrences _, keyedBy_ofItems _, scopesKeyed_ofScopes _,
+      (sampleOccurrences_perm.map _).nodup_iff.mpr (by simp [key, sample, subProcess, innerTask, outerTask])⟩
+    let base : State := { instanceId := "p", scopeMap := sampleScopes, occurrenceMap := sampleOccurrences }
+    have keys : key base = key (sample kind) :=
+      funext fun _ => key_congr (instanceOf_congr (s := sample kind) (t := base) rfl rfl _)
+    have built := refsOf_indexed (s := base)
+      distinct.occurrencesKeyed (by rw [keys]; exact distinct.apart)
+    rw [keys] at built
+    exact built
   triggers := fun _ => by simp [sample]
   parkedTargets := fun _ member => by simp [sample] at member
   parkedArrived := fun _ member => by simp [sample] at member

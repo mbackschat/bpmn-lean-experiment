@@ -502,13 +502,16 @@ private theorem leaveOwned_frame {record : Occurrence} :
         (Laws.State.leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (Laws.State.leaveScope_elements formed.rangeKeyed formed.elements first.id) (Laws.State.leaveScope_resumes formed.resumes first.id)
         (Laws.State.leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id)
-        (Laws.State.leaveScope_called formed.called formed.rangeKeyed first.id) (Laws.State.leaveScope_triggers formed.triggers first.id))
+        (Laws.State.leaveScope_called formed.called formed.rangeKeyed first.id)
+        (Laws.State.leaveScope_refs formed.refs formed.distinct.apart le first.id) (Laws.State.leaveScope_triggers formed.triggers first.id))
       ((left.occurrences record).mpr ⟨member, outside⟩) (List.nodup_cons.mp nodup).2
       restPlaced
     obtain ⟨within, recorded, fewer, rest⟩ := rest
     obtain ⟨stands, instances⟩ := rest
     simp only [leaveAll, List.foldl_cons] at commutes frame within recorded fewer stands instances ⊢
-    exact ⟨(Laws.State.leaveAll_realign rest (Laws.State.leaveScope_withoutRecord t record.id first.id apart formed.rangeKeyed)).trans commutes, (leaveScope_frame formed present).trans formed left.occurrencesSublist.subset frame
+    exact ⟨(Laws.State.leaveAll_realign rest (Laws.State.leaveScope_withoutRecord t record.id first.id apart
+        (fun found at_ => by
+          rw [Laws.State.record_found formed member at_]; exact Laws.State.leaveScope_instanceOf formed present member outside) formed.rangeKeyed)).trans commutes, (leaveScope_frame formed present).trans formed left.occurrencesSublist.subset frame
       (fun _ none => by cases none), fun o inside => left.occurrencesSublist.subset (within o inside), recorded,
       List.Subset.trans fewer left.scopesSubset, stands, fun x inside => (instances x inside).trans (left.instances x
         (List.map_subset _ fewer inside))⟩

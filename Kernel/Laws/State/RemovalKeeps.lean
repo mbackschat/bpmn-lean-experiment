@@ -134,6 +134,20 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       (List.mem_map.mpr ⟨entry, old, rfl⟩) fun above upper within => (scopes above).mpr ⟨upper, fun inner => ?_⟩
     exact outside (within.trans inner)
 
+/-- Leaving a present scope occurrence keeps the process instance of every occurrence that lies outside it. -/
+theorem leaveScope_instanceOf {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId}
+    (present : scope ∈ scopeIds s) {record : Occurrence} (member : record ∈ s.occurrences)
+    (outside : ¬ Within s record.scope scope) :
+    (s.leaveScope le scope).instanceOf record.scope = s.instanceOf record.scope := by
+  have left := leaveScope_left (le := le) formed present
+  obtain ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.occurrenceScopes record member)
+  exact left.instances _ (List.mem_map.mpr ⟨entry, (left.scopes entry).mpr ⟨inside, named ▸ outside⟩, named⟩)
+
+/-- The record under `record`'s identity in a well-formed state is `record`. -/
+theorem record_found {s : State} (formed : WellFormed program s) {record found : Occurrence} (member : record ∈ s.occurrences)
+    (at_ : s.occurrenceMap[record.id]? = some found) : found = record :=
+  Option.some.inj (at_.symm.trans ((mem_occurrenceList_keyed formed.distinct.occurrencesKeyed).mp member))
+
 /-- A scope occurrence with a depth stands. -/
 theorem Depth.present {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} {n : Nat} (depth : Depth s scope n) :
     scope ∈ scopeIds s := by
@@ -159,7 +173,8 @@ theorem leaveChild_wellFormed {s : State} (formed : WellFormed program s) {child
         (leaveScope_attached formed.rangeKeyed formed.attached child.id)
         (leaveScope_elements formed.rangeKeyed formed.elements child.id) (leaveScope_resumes formed.resumes child.id)
         (leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed child.id)
-        (leaveScope_called formed.called formed.rangeKeyed child.id) (leaveScope_triggers formed.triggers child.id),
+        (leaveScope_called formed.called formed.rangeKeyed child.id)
+        (leaveScope_refs formed.refs formed.distinct.apart le child.id) (leaveScope_triggers formed.triggers child.id),
     List.mem_map.mpr ⟨entry, (left.scopes entry).mpr
     ⟨inside, fun within => parent_not_within formed member link (named ▸ within)⟩, named⟩, left⟩
 
@@ -193,14 +208,15 @@ theorem withoutRecord_wellFormed {s : State} (formed : WellFormed program s) {id
       exact getD_erase_ne ((mem_occurrenceList_erase formed.distinct.occurrencesKeyed).mp member).2
   have busy := withoutRecord_busy formed.busy formed.distinct.occurrencesKeyed id
   have reach := withoutRecord_reach formed.reach id
-  rw [withoutRecord_eq] at kept ordinals busy reach ⊢
+  have refs := withoutRecord_refs formed.refs formed.distinct.apart id
+  rw [withoutRecord_eq] at kept ordinals busy reach refs ⊢
   refine Prunes.wellFormed formed {
       scopeMap := rfl, scopeOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       occurrencesSub := Keyed.Sub.erase _ _, occurrences := by
         simpa only [withoutRecord_eq, occurrences_eq] using withoutRecord_occurrences_sublist s id, items := ItemsSub.refl _, ordinals := ordinals, tokens := rfl, signals := rfl, variables := rfl,
       activations := rfl, occurrenceGrows := .refl _, journal := rfl, transitions := rfl, started := rfl, status := rfl, failure := rfl,
       slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, waited := fun item member occurrence inside link => ?_,
-      owners := fun entry member occurrence inside owned => ?_ } busy formed.attached formed.elements reach
+      owners := fun entry member occurrence inside owned => ?_ } busy formed.attached formed.elements reach refs
   · refine kept occurrence inside fun same => ?_
     rcases link with waits | hangs
     · exact (free item (items_same member rfl)).1 (waits ▸ same)
@@ -258,13 +274,19 @@ private theorem leaveOwned {id : OccurrenceId} {record : Occurrence} :
         (leaveScope_attached formed.rangeKeyed formed.attached first.id)
         (leaveScope_elements formed.rangeKeyed formed.elements first.id) (leaveScope_resumes formed.resumes first.id)
         (leaveScope_reach formed.reach formed.tokensIn formed.rangeKeyed first.id)
-        (leaveScope_called formed.called formed.rangeKeyed first.id) (leaveScope_triggers formed.triggers first.id))
+        (leaveScope_called formed.called formed.rangeKeyed first.id)
+        (leaveScope_refs formed.refs formed.distinct.apart le first.id) (leaveScope_triggers formed.triggers first.id))
       ((left.occurrences record).mpr ⟨member, outside⟩)
       (fun occurrence inside same => only occurrence (left.occurrencesSublist.subset inside) same)
       (List.nodup_cons.mp nodup).2 restPlaced restUnowned
     obtain ⟨fewer, none⟩ := rest
     simp only [List.foldl_cons]
-    exact ⟨(leaveAll_realign rest (leaveScope_withoutRecord t id first.id apart formed.rangeKeyed)).trans commutes, kept, stands,
+    have named : ∀ found, t.occurrenceMap[id]? = some found →
+        (t.leaveScope le first.id).instanceOf found.scope = t.instanceOf found.scope := fun found at_ => by
+      have inside : found ∈ t.occurrences := mem_occurrenceList.mpr ⟨id, at_⟩
+      rw [only found inside (formed.distinct.occurrencesKeyed id found at_)]
+      exact leaveScope_instanceOf formed present member outside
+    exact ⟨(leaveAll_realign rest (leaveScope_withoutRecord t id first.id apart named formed.rangeKeyed)).trans commutes, kept, stands,
       left.openItemsSub.trans fewer, none⟩
 
 /-- The reach reports are no part of well-formedness: any reports keep a state well-formed, so `Step.settle` emptying
@@ -309,13 +331,14 @@ theorem disarm_wellFormed {s : State} (formed : WellFormed program s) (host : Oc
   have reach := disarm_reach formed.reach formed.rangeKeyed formed.attached host
   have attached := disarm_attached formed.rangeKeyed formed.attached host
   have elements := disarm_elements formed.rangeKeyed formed.attached formed.elements host
-  rw [disarm_eq formed.rangeKeyed formed.attached] at busy reach attached elements ⊢
+  have refs := disarm_refs formed.refs formed.distinct.apart host
+  rw [disarm_eq formed.rangeKeyed formed.attached] at busy reach attached elements refs ⊢
   refine Prunes.wellFormed formed {
       scopeMap := rfl, scopeOrdinals := rfl, instances := instanceOf_congr rfl rfl,
       occurrencesSub := OccurrencesSub.filter _ _, occurrences := occurrenceList_filter_val_sublist _ _, items := ItemsSub.filter _ _, ordinals := fun occurrence member => getD_filter_keep fun _ => ?_, tokens := rfl,
       signals := rfl, variables := rfl, activations := rfl, occurrenceGrows := .refl _, journal := rfl, transitions := rfl, started := rfl,
       status := rfl, failure := rfl, slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, waited := fun item member occurrence inside link => ?_,
-      owners := fun entry _ occurrence inside owned => ?_ } busy attached elements reach
+      owners := fun entry _ occurrence inside owned => ?_ } busy attached elements reach refs
   · obtain ⟨present, kept⟩ := mem_occurrenceList_filter_val.mp member
     simp only [Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_false, Bool.and_eq_true, beq_iff_eq]
     rintro other held ⟨⟨same, unbegun⟩, attached⟩
