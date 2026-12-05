@@ -2,7 +2,7 @@
  * The measured half of guard 15 and the growth probe of guard 22
  * (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation), for the hosted lanes.
  *
- * `lean` builds a fresh clone of HEAD and fails on a clean executable build above 200 seconds, a body or interface edit of
+ * `lean` builds a fresh clone of HEAD and fails on a clean executable build above the open stage's bound (`cleanBuildBound`), a body or interface edit of
  * the largest feature or admission module above 30 seconds, or any single module above 30 seconds. It also proves
  * `scripts/kernel-dispatch.lean` against a seeded violation (guard 23), which only a built kernel can show.
  * `growth` builds the single kernel clean, then copies every feature and admission module three times under renamed
@@ -26,13 +26,66 @@ import { loadTree, repositoryRoot } from "./kernel-guard-scan.ts";
 import { branchCommits, reportLines } from "./kernel-guard-report.ts";
 
 /**
- * Guard 15's bounds, and guard 22's bound on the build of one feature copy (`featureCopy`). The owner set both on
- * 2026-12-02, after DC21's laws took the single kernel to 181.3 s and the fourfold one to 211.7 s on the reference
- * runner (hosted run 46871279475, both AMD EPYC 7763), against bounds of 180 s and 210 s, while one copy of every
- * feature and admission module still cost 10.1 s: the growth was shared law volume, which an absolute fourfold bound
- * charged twice, and the probe now bounds what grows with the features.
+ * Guard 15's fixed bounds, and guard 22's bound on the build of one feature copy (`featureCopy`), which the owner set on
+ * 2026-12-02 after DC21's laws took the fourfold kernel to 211.7 s on the reference runner (hosted run 46871279475, AMD
+ * EPYC 7763) against an absolute 210 s, while one copy of every feature and admission module still cost 10.1 s: the
+ * growth was shared law volume, which an absolute fourfold bound charged twice, and the probe now bounds what grows with
+ * the features. The clean build's bound is the open stage's (`cleanBuildBound`).
  */
-export const budgetSeconds = { cleanBuild: 200, featureCopy: 15, edit: 30, singleModule: 30, typeCheck: 10, tests: 60 } as const;
+export const budgetSeconds = { featureCopy: 15, edit: 30, singleModule: 30, typeCheck: 10, tests: 60 } as const;
+
+/** One stage's clean-build budget: its baseline, a hosted calibrated clean build, and the seconds the owner approved on top. */
+export type StageBudget = Readonly<{
+  stage: string;
+  /** The owner's approval, `YYYY-MM-DD`. */
+  approved: string;
+  /** The hosted Verify run whose calibrated clean build is the baseline. */
+  baselineRun: number;
+  baselineSeconds: number;
+  budgetSeconds: number;
+  note: string;
+}>;
+
+/** The run-to-run noise every budget includes: about 2% of the clean build (2026-12-04, hosted calibrated runs). */
+export const noiseAllowanceSeconds = 4;
+
+/**
+ * Guard 15's clean-build budget per stage, the open stage last (owner, 2026-12-04). Planned proof volume outgrows any one
+ * absolute ceiling (K5 alone about 31,000 lines, at 0.3-1.0 s per 100 lines), so each stage's budget is priced from the
+ * last calibrated seconds per proof line when the stage starts and approved by the owner before it is added; an overrun
+ * is a missed budget, reported at once and resolved by restructuring, less proof volume or the owner's decision, never by
+ * a row the owner did not approve. K0's row restates the 200 s the owner set on 2026-12-02.
+ */
+export const stageBudgets: readonly StageBudget[] = [
+  {
+    stage: "K0", approved: "2026-12-02", baselineRun: 46871279475, baselineSeconds: 181.3, budgetSeconds: 18.7,
+    note: "DC21's indexes stop at +7.0 G Lean instructions paired against 8181b3fcb, and no unit starts past +5.0 G before the root has assessed this headroom (owner, 2026-12-05)",
+  },
+];
+
+/** The clean-build bound of the open stage of `budgets`: its baseline plus its budget, in reference-runner seconds. */
+export function cleanBuildBound(budgets: readonly StageBudget[] = stageBudgets): number {
+  const open = budgets.at(-1);
+  if (open === undefined) throw new Error("G15: the stage budget table names no stage");
+  return Math.round((open.baselineSeconds + open.budgetSeconds) * 10) / 10;
+}
+
+/** What makes `budgets` unfit to bound the build: no row, a stage twice, approval out of order, a malformed row. */
+export function stageBudgetFindings(budgets: readonly StageBudget[]): string[] {
+  if (budgets.length === 0) return ["G15: the stage budget table names no stage"];
+  return budgets.flatMap((row, index) => {
+    const earlier = budgets.slice(0, index);
+    const previous = earlier.at(-1);
+    return [
+      ...(earlier.some((other) => other.stage === row.stage) ? [`G15: stage ${row.stage} has two rows`] : []),
+      ...(/^\d{4}-\d{2}-\d{2}$/u.test(row.approved) ? [] : [`G15: stage ${row.stage} has the approval date ${row.approved}, not YYYY-MM-DD`]),
+      ...(previous !== undefined && row.approved < previous.approved ? [`G15: stage ${row.stage} was approved before ${previous.stage}, the row above it`] : []),
+      ...(Number.isSafeInteger(row.baselineRun) && row.baselineRun > 0 ? [] : [`G15: stage ${row.stage} names no hosted baseline run`]),
+      ...(row.baselineSeconds > 0 ? [] : [`G15: stage ${row.stage} has no baseline seconds`]),
+      ...(row.budgetSeconds >= noiseAllowanceSeconds ? [] : [`G15: stage ${row.stage}'s budget ${row.budgetSeconds} s is below the ${noiseAllowanceSeconds} s noise allowance`]),
+    ];
+  });
+}
 
 /**
  * The reference build that turns a hosted Lean timing into seconds on the reference runner, the AMD EPYC 7763 on which
@@ -347,7 +400,7 @@ function measureLean(): string[] {
   console.log(reportLines(loadTree(), branchCommits()).join("\n"));
   const scale = runnerScale(process.env);
   return [...scale.findings, ...inClone((lean, directory) => {
-    const findings = [...cleanBuild(lean, "kernel", budgetSeconds.cleanBuild, scale.factor), ...measureEdits(lean, directory, "kernel", scale.factor)];
+    const findings = [...cleanBuild(lean, "kernel", cleanBuildBound(), scale.factor), ...measureEdits(lean, directory, "kernel", scale.factor)];
     return [...findings, ...proveDispatchScan(lean, directory)];
   })];
 }
@@ -382,7 +435,7 @@ function growthProbe(): string[] {
     // The copies build on top of the built single kernel, so their build holds only their own cost: two clean builds,
     // subtracted, read it from 3.5 s to 12.1 s per copy on one machine and commit (2026-12-02), and a second clean build
     // would not fit the job's 10 minutes.
-    const single = cleanBuild(lean, "kernel", budgetSeconds.cleanBuild, scale.factor);
+    const single = cleanBuild(lean, "kernel", cleanBuildBound(), scale.factor);
     if (single.some((finding) => finding.startsWith("G15 kernel: clean build failed"))) return single;
     const copies = [2, 3, 4];
     const kernel = path.join(directory, "Kernel");

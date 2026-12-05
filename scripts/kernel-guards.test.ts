@@ -12,8 +12,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import {
-  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale, stealTicks,
-  worstModule,
+  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale,
+  stageBudgetFindings, stageBudgets, stealTicks, worstModule,
 } from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
 import { loadTree, repositoryRoot, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
@@ -507,16 +507,32 @@ test("the growth probe holds the copies' build to its bound per copy and its mod
   assert.match(copyFindings(30.4, 3, []).join("\n"), /read no module timings/u);
 });
 
+test("guard 15's clean-build bound is the open stage's baseline plus its approved budget, from a well-formed table", () => {
+  assert.deepEqual(stageBudgetFindings(stageBudgets), []);
+  // K0's row restates the 200 s the owner set on 2026-12-02 (run 46871279475 measured 181.3 s).
+  assert.equal(cleanBuildBound(), 200);
+  const [open] = stageBudgets;
+  assert.ok(open !== undefined);
+  const next = { ...open, stage: "K1", approved: "2026-12-20", baselineRun: 1, baselineSeconds: 190.4, budgetSeconds: 21.3 };
+  assert.equal(cleanBuildBound([open, next]), 211.7);
+  assert.match(stageBudgetFindings([]).join("\n"), /names no stage/u);
+  assert.match(stageBudgetFindings([open, { ...next, stage: open.stage }]).join("\n"), /K0 has two rows/u);
+  assert.match(stageBudgetFindings([open, { ...next, approved: "2026-12-01" }]).join("\n"), /K1 was approved before K0/u);
+  assert.match(stageBudgetFindings([{ ...open, approved: "2 December" }]).join("\n"), /approval date 2 December/u);
+  assert.match(stageBudgetFindings([{ ...open, budgetSeconds: 3.9 }]).join("\n"), /below the 4 s noise allowance/u);
+  assert.match(stageBudgetFindings([{ ...open, baselineRun: 0 }]).join("\n"), /no hosted baseline run/u);
+});
+
 test("the measured lane holds its Lean timings to the bounds in seconds on the reference runner", () => {
   const timings = [{ module: "Kernel.Step", seconds: 4 }];
   const at = (referenceCpu: number): number => runnerScale({ [referenceCpuVariable]: String(referenceCpu) }).factor;
   assert.equal(at(calibration.referenceCpuSeconds), 1);
   // A runner twice as fast as the reference: 120 s here is 240 s there, so it fails a bound its own seconds pass.
-  assert.deepEqual(buildFindings("kernel clean build", 120, budgetSeconds.cleanBuild, timings, at(calibration.referenceCpuSeconds / 2)), [
+  assert.deepEqual(buildFindings("kernel clean build", 120, cleanBuildBound(), timings, at(calibration.referenceCpuSeconds / 2)), [
     "G15 kernel clean build: 240.0 s on the reference runner (120.0 s here), above the 200 s bound",
   ]);
   // A slower runner: 210 s here is about 193 s there, within the bound its own seconds breach.
-  assert.deepEqual(buildFindings("kernel clean build", 210, budgetSeconds.cleanBuild, timings, at(60)), []);
+  assert.deepEqual(buildFindings("kernel clean build", 210, cleanBuildBound(), timings, at(60)), []);
   assert.match(buildFindings("edit", 20, budgetSeconds.edit, [{ module: "Kernel.Step", seconds: 20 }], 2).join("\n"), /Kernel\.Step took 40\.0 s on the reference runner/u);
 });
 
