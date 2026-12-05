@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.Flow.Rules
 public import Kernel.Laws.State.Key
 public import Kernel.Laws.State.Occurrence
+import Kernel.Laws.State.Parked
 
 /-! # Laws of flow: the witnesses
 
@@ -176,7 +177,7 @@ def doneAtC : State := { waitingAtC with occurrenceMap := Laws.State.ofOccurrenc
 
 /-- The one arrival parked at `J`. -/
 theorem mem_parkedAtJ {w : Parked} : w ∈ waitingAtC.slots.parked ↔ w = arrivedA := by
-  simp only [waitingAtC, FeatureSlots.parked, parkedList, List.mem_map, Prod.exists,
+  simp only [waitingAtC, FeatureSlots.parked, Laws.State.parkedList_def, List.mem_map, Prod.exists,
     Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, Std.ExtTreeMap.getElem?_insert]
   constructor
   · rintro ⟨k, v, found, rfl⟩

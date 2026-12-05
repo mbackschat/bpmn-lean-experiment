@@ -362,8 +362,8 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
   · exact stands
   apply And.left
   refine ops.store state _ _ holds (fun run member => ?_) (fun run member context running => ?_)
-    (Laws.Compensation.put_resumes holds (fun _ old => old) pending)
-    (.put (compensation := { state.slots.compensation with retained := others }) (.held
+    (Laws.Compensation.putRun_pending holds (fun _ old => old) pending)
+    (.startRun (c := state.slots.compensation) (.held
       (fun record kept => ((takes.2 record).mp kept).1) fun run member => ⟨run, member, rfl, rfl, fun _ => id⟩)
       (fun record selected => ?_) fun next same => .inr (queued next same))
     (fun indexed => Laws.State.startRun_indexed indexed _ _) (fun counted => Laws.State.startRun_resumes counted _ _)
@@ -371,16 +371,16 @@ theorem compensate_keeps {inv : State → Prop} {settled : State → OccurrenceI
     (((ops.tabled state holds).put (fun record selected => (ops.tabled state holds).retained record
         ((takes.1 record).mp selected).1) (fun _ none => by cases none) left).retain
       (fun record kept => (ops.tabled state holds).retained record ((takes.2 record).mp kept).1) _)
-    (fun committed => (committed.put _).take (by rw [Laws.State.putRun_retained]; exact rest.2.1))
+    (fun committed => committed.startRun rest.2.1)
     (.reached fun x out => Laws.State.putRun_resumes_off _ _ x out)
-  · rcases Laws.State.mem_put_or member with old | new
+  · rcases Laws.State.mem_putRun_or member with old | new
     · exact .inl old
     · rw [new]
       refine .inr ⟨⟨fun occurrence leave same => (resumable _ same).1 occurrence leave rfl,
         fun context same => (resumable _ same).2 context rfl, fun _ running => ?_⟩,
         stands, issued, counted⟩
       simp at running
-  · rcases Laws.State.mem_put_or member with old | new
+  · rcases Laws.State.mem_putRun_or member with old | new
     · exact .inl ⟨run, old, running⟩
     · rw [new] at running
       simp at running

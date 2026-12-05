@@ -842,7 +842,7 @@ theorem unhold_keeps {inv : State → Prop} {settled : State → OccurrenceId �
     (fun indexed => Laws.State.unholdContext_indexed indexed owner.key context)
     (fun counted => Laws.State.unholdContext_resumes counted owner.key context)
     (fun counted => Laws.State.unholdContext_triggers counted owner.key context)
-    ((ops.tabled state holds).unhold owner.key context) (fun committed => committed.unhold owner.key context) (.same state rfl)
+    ((ops.tabled state holds).unhold owner.key context) (fun committed => committed.unhold owner.key context) (.same state (Laws.State.resumes_unholdContext ..))
   simp only [Feature.Compensation.unhold, Laws.State.unholdRun_eq]
   exact ⟨stored.1, .same stored.2 rfl (.refl _) rfl (.refl _)⟩
 
@@ -1060,10 +1060,10 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                   (.refl _)), fun _ =>
                 ⟨fun entry member =>
                 keptScopes entry member, fun other member stood differs =>
-                  Laws.State.mem_put_old (keptRuns other member stood) (Laws.State.key_ne_of_scope (own ▸ differs))⟩⟩
+                  Laws.State.mem_putRun_old (keptRuns other member stood) (Laws.State.key_ne_of_scope (own ▸ differs))⟩⟩
               case fit =>
                 intro other member
-                rcases Laws.State.mem_put_or member with old | new
+                rcases Laws.State.mem_putRun_or member with old | new
                 · exact .inl old
                 · rw [new]
                   have scopeStands : scope ∈ started.1.scopes.map (·.id) :=
@@ -1091,7 +1091,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                   · exact tabled.pending run stood held.2 (keptPending held begun)
               case contexts =>
                 intro other inside context running
-                rcases Laws.State.mem_put_or inside with old | new
+                rcases Laws.State.mem_putRun_or inside with old | new
                 · exact .inl ⟨other, old, running⟩
                 · rw [new] at running
                   simp only [List.map_append, List.mem_append] at running
@@ -1101,11 +1101,11 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                     have below := ops.slotsIssued state holds body (keptFollows.2.2.2.1 body inside) context active
                     exact (keptPlaced context started).1.1 below
               case resumes =>
-                exact put_resumes keptHolds (fun _ old => old)
+                exact putRun_pending keptHolds (fun _ old => old)
                   fun _ _ _ resumed => held_pending holds member resumed
               case stored =>
-                refine .held (fun _ member => member) fun other inside => ?_
-                rcases Laws.State.mem_put_or inside with old | new
+                refine .held (fun _ member => by simpa only [Laws.State.putRun_retained] using member) fun other inside => ?_
+                rcases Laws.State.mem_putRun_or inside with old | new
                 · exact ⟨other, old, rfl, rfl, fun _ => id⟩
                 · rw [new]
                   refine ⟨run, keptRuns run member (own ▸ stands), rfl, rfl, fun record waiting => ?_⟩
@@ -1179,25 +1179,25 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
               inv (withRun pending) ∧ ∀ id, settled entered id → settled (withRun pending) id :=
             fun pending from_ tabledPending => by
               refine ops.store entered _ _ enter.1 (fun run member => ?_) (fun run member context running => ?_)
-                (put_resumes enter.1 (fun _ old => old) fun _ _ _ same => by cases same)
+                (putRun_pending enter.1 (fun _ old => old) fun _ _ _ same => by cases same)
                 (StoredFrom.put (.held (fun _ member => member) fun run member => ⟨run, member, rfl, rfl, fun _ => id⟩)
                   from_ fun _ same => .inl ⟨_, (Option.some.inj same).symm⟩)
                 (fun indexed => Laws.State.putRun_indexed indexed _) (fun counted => Laws.State.putRun_resumes counted _)
                   (fun counted => Laws.State.putRun_triggers counted _)
                 ((ops.tabled entered enter.1).put tabledPending (fun _ none => by cases none) fun _ none => by cases none)
                 (·.put _) (.putRun _ _)
-              · rcases Laws.State.mem_put_or member with old | new
+              · rcases Laws.State.mem_putRun_or member with old | new
                 · exact .inl old
                 · rw [new]
                   refine .inr ⟨⟨fun _ _ same => ?_, fun _ same => ?_, fun _ running => ?_⟩,
                     ⟨List.mem_map.mpr ⟨_, (scopes _).mpr (.inr rfl), rfl⟩, fun _ held => by
-                      simp [Resume.suspended?] at held,
+                      simp [Laws.State.suspended?_complete, Laws.State.suspended?_occur, Laws.State.suspended?_group] at held,
                       triggered ▸ (ops.stands entered owner enter.1 (slotsEq ▸ owned)).2.2⟩⟩
                   · cases same
                   · cases same
                     rfl
                   · simp only [List.map_nil, List.not_mem_nil] at running
-              · rcases Laws.State.mem_put_or member with old | new
+              · rcases Laws.State.mem_putRun_or member with old | new
                 · exact .inl ⟨run, old, running⟩
                 · rw [new] at running
                   simp only [List.map_nil, List.not_mem_nil] at running
@@ -1205,7 +1205,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
           rw [Laws.State.storeRun_eq] at nested
           obtain ⟨nestedHolds, nestedFollows, keeps⟩ := advances _ _ _ _ (stored _ children childrenTabled).1 standsNested nested
           have unheld : ∀ pending, Unheld (withRun pending) key := fun _ run member running => by
-            rcases Laws.State.mem_put_or member with old | new
+            rcases Laws.State.mem_putRun_or member with old | new
             · exact unissued ((ops.fits state run holds (slotsEq ▸ old)).2.2 _ running).1
             · rw [new] at running
               simp only [List.map_nil, List.not_mem_nil] at running
@@ -1223,7 +1223,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
             · change ¬ Laws.State.ScopeIssued entered entry.id at later
               rw [named] at later
               exact absurd issuedAfter later
-          · refine Laws.State.mem_put_old (slotsEq ▸ member) (Laws.State.key_ne_of_scope fun same => ?_)
+          · refine Laws.State.mem_putRun_old (slotsEq ▸ member) (Laws.State.key_ne_of_scope fun same => ?_)
             obtain ⟨found, inside, named⟩ := List.mem_map.mp stood
             exact fresh found inside (named.trans same)
           · obtain ⟨found, inside, same⟩ := List.mem_map.mp stood

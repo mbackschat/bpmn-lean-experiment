@@ -14,7 +14,7 @@ namespace Kernel.Proofs.Compensation
 
 open Kernel
 open Kernel.Laws.Compensation (RunsOps Follows ready_spec handlerCompleted_spec holdEnd_keeps runs_keep unhold_keeps
-  isRun_iff unhold_eq put_resumes held_pending)
+  isRun_iff unhold_eq put_resumes putRun_pending held_pending)
 
 /-- `Hooks.handlerCompleted` keeps what a release keeps (`ReleaseKeeps`) of a context that stands, also when it leaves
 the context and queues the run's end instead (`holdEnd`, DC30). -/
@@ -59,7 +59,7 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
         (fun counted => Laws.State.putRun_triggers counted _) ?tabled (·.put _) (.putRun _ _)).2 rfl (.refl _) rfl (.refl _))⟩
     case fit =>
       intro other inside
-      rcases Laws.State.mem_put_or inside with old | new
+      rcases Laws.State.mem_putRun_or inside with old | new
       · exact .inl old
       · rw [new]
         refine .inr ⟨⟨fun occurrence leave resumes => followsBegun.2.2.1 _ (fits.1 occurrence leave resumes), fits.2.1,
@@ -83,7 +83,7 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
           exact tabled.pending owner ownerBegun _ (List.mem_of_find?_eq_some join.pending)
     case contexts =>
       intro other inside entered running
-      rcases Laws.State.mem_put_or inside with old | new
+      rcases Laws.State.mem_putRun_or inside with old | new
       · exact .inl ⟨other, old, running⟩
       · rw [new] at running
         simp only [List.map_append, List.mem_append, List.map_cons, List.map_nil, List.mem_singleton] at running
@@ -92,10 +92,10 @@ theorem ready_keep {inv : State → Prop} {settled : State → OccurrenceId → 
         · refine .inr fun body inside active => ?_
           exact bounds.1 (ops.slotsIssued state holds body (followsBegun.2.2.2.1 body inside) _ active)
     case resumes =>
-      exact put_resumes keptBegun (fun _ old => old) fun _ _ _ resumed => held_pending holds member resumed
+      exact putRun_pending keptBegun (fun _ old => old) fun _ _ _ resumed => held_pending holds member resumed
     case stored =>
-      refine .held (fun _ member => member) fun other inside => ?_
-      rcases Laws.State.mem_put_or inside with old | new
+      refine .held (fun _ member => by simpa only [Laws.State.putRun_retained] using member) fun other inside => ?_
+      rcases Laws.State.mem_putRun_or inside with old | new
       · exact ⟨other, old, rfl, rfl, fun _ => id⟩
       · rw [new]
         refine ⟨owner, ownerBegun, rfl, rfl, fun record waiting => ?_⟩

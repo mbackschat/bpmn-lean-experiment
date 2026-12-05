@@ -8,6 +8,7 @@ public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Touched
 import all Kernel.State.Rename
 import Kernel.Laws.State.Busy
+import Kernel.Laws.State.Parked
 
 /-! # Laws of the state: renaming at commit (DC12)
 
@@ -492,7 +493,7 @@ theorem removeRuns_runMap : ∀ (runs : List CompensationRun) (compensation : Co
     (runs.foldl (fun kept run => kept.removeRun run.key) compensation).runMap =
       runs.foldl (fun kept run => kept.erase run.key) compensation.runMap
   | [], _ => rfl
-  | _ :: runs, _ => removeRuns_runMap runs _
+  | _ :: runs, _ => by rw [List.foldl_cons, List.foldl_cons, removeRuns_runMap runs _, removeRun_runMap]
 
 /-- Putting runs reads the run map alone. -/
 theorem putRuns_runMap : ∀ (runs : List CompensationRun) (compensation : Compensations),
@@ -511,7 +512,7 @@ theorem moveRuns_runMap (r : Issue → Issue) (found : List (RunKey × RunRecord
   have put : ∀ (m : RunMap) (e : RunKey × RunRecord), m.put (renamedRun r (e.2.toRun e.1)) =
       m.insert (runMove r e.1 e.2).1 (runMove r e.1 e.2).2 := fun _ _ => by
     rw [RunMap.put_eq, key_mk, toRecord_mk, toRun_eq]
-  unfold Compensations.moveRuns
+  simp only [Laws.State.moveRuns_def]
   rw [Keyed.moveFound_def]
   rw [putRuns_runMap, removeRuns_runMap]
   simp only [List.foldl_map, List.map_map, Function.comp_def, put, erased]
@@ -520,7 +521,7 @@ theorem moveRuns_runMap (r : Issue → Issue) (found : List (RunKey × RunRecord
 theorem moveRuns_keeps (P : Compensations → Prop) (put : ∀ c run, P c → P (c.putRun run))
     (remove : ∀ c key, P c → P (c.removeRun key)) (found moved : List CompensationRun) {compensation : Compensations}
     (holds : P compensation) : P (compensation.moveRuns found moved) := by
-  unfold Compensations.moveRuns
+  simp only [Laws.State.moveRuns_def]
   have removed : ∀ (runs : List CompensationRun) c, P c → P (runs.foldl (fun kept run => kept.removeRun run.key) c) :=
     fun runs => by
       induction runs with
@@ -753,7 +754,7 @@ theorem renameParkedIndex_covers {r : Issue → Issue} {m : ParkedMap} {index : 
 /-- A renamed resume holds the occurrence its old one holds suspended, in its scope occurrence renamed. -/
 theorem suspended_renamed (r : Issue → Issue) (resume : Resume) :
     (renameResume r resume).suspended? = resume.suspended?.map fun waiting => { waiting with scope := renameScope r waiting.scope } := by
-  cases resume <;> simp [renameResume, Resume.suspended?, renameId_eq]
+  cases resume <;> simp [renameResume, Laws.State.suspended?_complete, Laws.State.suspended?_occur, Laws.State.suspended?_group, renameId_eq]
 
 /-! ## The commit's renaming at its touched entries -/
 

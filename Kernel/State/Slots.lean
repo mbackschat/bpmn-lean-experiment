@@ -288,7 +288,7 @@ structure Suspended where
 /-- The occurrence a compensation run's resume holds suspended, a waiting Compensation throw's or a caught Cancel's
 boundary, which continues once the run's handlers have completed; none for a group's nested run, which resumes the run
 holding it, whose own resume counts. -/
-@[expose] def Resume.suspended? : Resume → Option Suspended
+def Resume.suspended? : Resume → Option Suspended
   | .complete occurrence leave => some { element := occurrence.element, scope := occurrence.scope, leave }
   | .occur element scope leave => some { element, scope, leave }
   | .group _ => none
@@ -296,14 +296,14 @@ holding it, whose own resume counts. -/
 /-- A suspended occurrence is a position an Inclusive join's reach starts from (CIB-INT-0016): of the element it leaves
 from by its outgoing flows, or of each flow it leaves on, in its scope occurrence; one that leaves raising continues on
 none. -/
-@[expose] def Suspended.reach (waiting : Suspended) : List (ScopeOccurrenceId × ReachKey) :=
+def Suspended.reach (waiting : Suspended) : List (ScopeOccurrenceId × ReachKey) :=
   match waiting.leave with
   | .outgoing => [(waiting.scope, .element waiting.element)]
   | .flows selected => selected.map fun sequenceFlow => (waiting.scope, .flow sequenceFlow)
   | .raised => []
 
 /-- A compensation run's record is the positions of the occurrence its resume holds suspended (`Resume.suspended?`). -/
-@[expose] def RunRecord.reach (record : RunRecord) : List (ScopeOccurrenceId × ReachKey) :=
+def RunRecord.reach (record : RunRecord) : List (ScopeOccurrenceId × ReachKey) :=
   (record.resume.bind Resume.suspended?).toList.flatMap Suspended.reach
 
 /-- The compensation runs in progress, each its record under its key. Every reader looks a run up by its key
@@ -361,7 +361,7 @@ abbrev Compensations.runs (compensation : Compensations) : List CompensationRun 
 
 /-- `run` in place of the run under its key, the indexes moved with it: the contexts and the resume the replaced run
 held go, the ones `run` holds come; marked for the commit's renaming. -/
-@[expose] def Compensations.putRun (compensation : Compensations) (run : CompensationRun) : Compensations :=
+def Compensations.putRun (compensation : Compensations) (run : CompensationRun) : Compensations :=
   let replaced := (compensation.runMap[run.key]?).toList.flatMap (·.contexts)
   { compensation with
       runMap := compensation.runMap.put run
@@ -373,7 +373,7 @@ held go, the ones `run` holds come; marked for the commit's renaming. -/
       touchedRuns := compensation.touchedRuns.insert run.key () }
 
 /-- The run of key `key` gone, with the contexts and the resume it held. -/
-@[expose] def Compensations.removeRun (compensation : Compensations) (key : RunKey) : Compensations :=
+def Compensations.removeRun (compensation : Compensations) (key : RunKey) : Compensations :=
   { compensation with
       runMap := compensation.runMap.erase key
       holders := holdersUnmark compensation.holders key ((compensation.runMap[key]?).toList.flatMap (·.contexts))
@@ -381,28 +381,28 @@ held go, the ones `run` holds come; marked for the commit's renaming. -/
       triggers := countUnmark compensation.triggers ((compensation.runMap[key]?).toList.map fun _ => key.trigger.processInstanceId) }
 
 /-- The runs `found` replaced by `moved`, each through `removeRun` and `putRun`, so every index shifts at them alone. -/
-@[expose] def Compensations.moveRuns (found moved : List CompensationRun) (compensation : Compensations) : Compensations :=
+def Compensations.moveRuns (found moved : List CompensationRun) (compensation : Compensations) : Compensations :=
   moved.foldl Compensations.putRun (found.foldl (fun kept run => kept.removeRun run.key) compensation)
 
 /-- The context `context` no longer running in the run of key `key`: that run's record alone, found by its key, marked
 for the commit's renaming. -/
-@[expose] def Compensations.unholdContext (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) : Compensations :=
+def Compensations.unholdContext (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) : Compensations :=
   { compensation with
       runMap := compensation.runMap.modify key fun record => { record with running := record.running.filter (·.1 != context) }
       holders := holdersUnmark compensation.holders key [context]
       touchedRuns := compensation.touchedRuns.insert key () }
 
 /-- The scope occurrences whose resumes `putRun run` moves: those of the replaced run's and of `run`'s (DC21). -/
-@[expose] def Compensations.putReach (compensation : Compensations) (run : CompensationRun) : List ScopeOccurrenceId :=
+def Compensations.putReach (compensation : Compensations) (run : CompensationRun) : List ScopeOccurrenceId :=
   (run.toRecord.reach ++ (compensation.runMap[run.key]?).toList.flatMap RunRecord.reach).map (·.1)
 
 /-- The scope occurrences whose resumes `removeRun key` moves: those of the removed run's (DC21). -/
-@[expose] def Compensations.removeReach (compensation : Compensations) (key : RunKey) : List ScopeOccurrenceId :=
+def Compensations.removeReach (compensation : Compensations) (key : RunKey) : List ScopeOccurrenceId :=
   ((compensation.runMap[key]?).toList.flatMap RunRecord.reach).map (·.1)
 
 /-- The scope occurrences whose resumes `dropScopes inside` moves: those of the dropped runs', each scope occurrence's
 runs one key range (`RunKey.scopeAnchor`) (DC21). -/
-@[expose] def Compensations.dropReach (compensation : Compensations) (inside : List ScopeOccurrenceId) :
+def Compensations.dropReach (compensation : Compensations) (inside : List ScopeOccurrenceId) :
     List ScopeOccurrenceId :=
   inside.flatMap fun scope =>
     ((rangeValues compensation.runMap (RunKey.scopeAnchor scope) (·.scope == scope)).flatMap RunRecord.reach).map (·.1)
@@ -448,13 +448,13 @@ structure Parked where
 abbrev Parked.placeAt (rank : Nat) (waiting : Parked) : ParkedPlace := .ofArrival rank waiting.occurrence waiting.flow
 
 /-- A parked arrival is a position of its flow, parked, in its scope occurrence (`State.reachIn`). -/
-@[expose] def Parked.reach (waiting : Parked) : List (ScopeOccurrenceId × ReachKey) :=
+def Parked.reach (waiting : Parked) : List (ScopeOccurrenceId × ReachKey) :=
   [(waiting.occurrence.scope, .parked waiting.flow)]
 
 /-- The parked arrival of `entries` whose occurrence's issue comes first under `le`, the first of those tied. The
 arrivals at one join in one scope occurrence are occurrences of one element there, so their issues are their order
 positions (DC13): committed ordinals in the order the commit numbered them, then the closure's issues in its unit order. -/
-@[expose] def Parked.leastBy (le : Issue → Issue → Bool) (entries : List Parked) : Option Parked :=
+def Parked.leastBy (le : Issue → Issue → Bool) (entries : List Parked) : Option Parked :=
   entries.foldl (init := none) fun found waiting =>
     match found with
     | some best => if le best.occurrence.ordinal waiting.occurrence.ordinal then found else some waiting
@@ -479,7 +479,7 @@ abbrev ParkedMap := TreeMap OccurrenceId FlowId compare
 
 /-- The parked arrivals of `parked` in key order, the list view the state codec writes and the readers filter; no reader
 takes an order from it. Exposed so a law witness can read a literal state's arrivals without the slot laws. -/
-@[expose] def parkedList (parked : ParkedMap) : List Parked := parked.toList.map fun (occurrence, flow) => { occurrence, flow }
+def parkedList (parked : ParkedMap) : List Parked := parked.toList.map fun (occurrence, flow) => { occurrence, flow }
 
 /-- The arrivals whose parking each unit of the closure changed, under the unit, as each was parked: what it parked,
 took off or cleared, which the closure's settle record of fresh arrivals re-reads once the unit ran
@@ -488,7 +488,7 @@ took off or cleared, which the closure's settle record of fresh arrivals re-read
 abbrev ParkedReports := TreeMap UnitKey (List Parked) compare
 
 /-- `reports` with `arrivals` reported under `issuer`. -/
-@[expose] def parkedReport (reports : ParkedReports) (issuer : UnitKey) (arrivals : List Parked) : ParkedReports :=
+def parkedReport (reports : ParkedReports) (issuer : UnitKey) (arrivals : List Parked) : ParkedReports :=
   if arrivals.isEmpty then reports else reports.insert issuer (arrivals ++ reports.getD issuer [])
 
 /-- Every arrival `reports` holds under any unit, a list whose one reader re-reads each arrival from the state
@@ -504,7 +504,7 @@ structure Held where
 
 /-- A held occurrence is a position of its element in its scope occurrence (`State.reachIn`), which it leaves by its
 outgoing flows once its InputSet is available. -/
-@[expose] def Held.reach (held : Held) : List (ScopeOccurrenceId × ReachKey) := [(held.scope, .element held.occurrence.element)]
+def Held.reach (held : Held) : List (ScopeOccurrenceId × ReachKey) := [(held.scope, .element held.occurrence.element)]
 
 /-- The held occurrences, each its scope occurrence under its occurrence's key (DC21), so one entry per occurrence
 holds by type. The Ready list a micro-step journals stays per occurrence (PD2). -/

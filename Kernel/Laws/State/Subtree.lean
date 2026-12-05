@@ -273,7 +273,7 @@ theorem parkedWithin_eq (s : State) (scope : ScopeOccurrenceId) :
       ((l.map (·.1)).filter (State.atOrBelow scope ·.scope)).filterMap (fun occurrence =>
         (s.slots.parkedMap[occurrence]?).map fun flow => ({ occurrence, flow } : Parked)) =
       (l.map fun (occurrence, flow) => ({ occurrence, flow } : Parked)).filter (State.atOrBelow scope ·.occurrence.scope) from
-    read _ fun _ h => h
+    by rw [parkedList_def]; exact read _ fun _ h => h
   intro l
   induction l with
   | nil => intro _; rfl

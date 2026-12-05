@@ -259,6 +259,14 @@ theorem put_resumes {inv : State → Prop} {state : State} {runs : RunMap} {run 
   (Laws.State.mem_put_or member).elim (fun old => held_pending holds (held other old) resumed) fun new =>
     pending element at_ leave (new ▸ resumed)
 
+/-- `put_resumes` read through `putRun`. -/
+theorem putRun_pending {inv : State → Prop} {state : State} {c : Compensations} {run : CompensationRun}
+    (holds : inv state) (held : ∀ other ∈ runList c.runMap, other ∈ state.slots.compensation.runs)
+    (pending : ∀ element at_ leave, run.resume = some (.occur element at_ leave) → Laws.Step.PendingIn inv element) :
+    ∀ other ∈ (c.putRun run).runs, ∀ element at_ leave, other.resume = some (.occur element at_ leave) →
+      Laws.Step.PendingIn inv element := fun other member =>
+  put_resumes holds held pending other (by rwa [Laws.State.putRun_runs] at member)
+
 /-- A run that ends by queuing a completion or an occurrence keeps what `Compensation.advance` keeps. -/
 theorem Ended.queue {inv : State → Prop} {settled : State → OccurrenceId → Prop} {program : Program} (ops : RunsOps program inv settled)
     {state ended : State} {scope : ScopeOccurrenceId} (done : Ended inv settled scope state ended) {signal : Signal}
@@ -341,6 +349,18 @@ theorem StoredFrom.put {program : Program} {state : State} {resumed : Resume →
   rcases Laws.State.mem_runList_put.mp member with rfl | ⟨old, _⟩
   · exact ⟨pending, fun resume same => .inr (resumes resume same)⟩
   · exact stored.2 other old
+
+/-- `StoredFrom.put` as `State.startRun` writes the run: put, the retained records replaced by `kept`. -/
+theorem StoredFrom.startRun {program : Program} {state : State} {resumed : Resume → Prop}
+    {c : Compensations} {kept : List Compensable} {touched : Nat} {run : CompensationRun}
+    (stored : StoredFrom program state resumed { c with retained := kept })
+    (pending : ∀ record ∈ run.pending, RecordFrom program state record run.scope)
+    (resumes : ∀ resume, run.resume = some resume → (∃ context, resume = .group context) ∨ resumed resume) :
+    StoredFrom program state resumed { c.putRun run with retained := kept, touchedRetained := touched } := by
+  have put := stored.put pending resumes
+  unfold StoredFrom at put ⊢
+  simp only [Laws.State.runs_eq, Laws.State.putRun_runMap, Laws.State.putRun_retained] at put ⊢
+  exact put
 
 /-- Where a record comes from reads only the scope occurrences, the occurrences and the compensation slot. -/
 theorem RecordHeld.congr {program : Program} {s t : State} {elements : List ElementId} {scope : ScopeOccurrenceId}

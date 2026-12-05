@@ -166,11 +166,11 @@ theorem parkedReach_iff {s : State} (counted : ReachCounted s) (scope : ScopeOcc
     · cases t <;> simp [Laws.State.flowReach_flow, Laws.State.flowReach_begin] at ht
     · simp only [Laws.State.openItem_elementReach_def] at hi; split at hi <;> simp at hi
     · simp only [Laws.State.scopeOccurrence_elementReach_def] at hc; split at hc <;> simp at hc
-    · simp only [Parked.reach, List.mem_singleton, Prod.mk.injEq, ReachKey.parked.injEq] at hr
+    · simp only [Laws.State.parkedReach_def, List.mem_singleton, Prod.mk.injEq, ReachKey.parked.injEq] at hr
       exact ⟨w, hw, hr.2.symm, hr.1.symm⟩
-    · simp [Held.reach] at hh
+    · simp [Laws.State.heldReach_def] at hh
   · rintro ⟨w, hw, rfl, rfl⟩
-    exact .inl (.inr ⟨w, hw, by simp [Parked.reach]⟩)
+    exact .inl (.inr ⟨w, hw, by simp [Laws.State.parkedReach_def]⟩)
 
 /-- A live place of a bucket names an arrival parked in the bucket's scope occurrence. -/
 private theorem place_parked {s : State} {p : ParkedPlace} {scope : ScopeOccurrenceId} {element : ElementId}

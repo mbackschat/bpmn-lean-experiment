@@ -441,11 +441,11 @@ theorem stored_formed {precedes : Compensable → Compensable → Prop} {scope :
   have split := Laws.Compensation.runList_mem_isRun _ member keyed
   have runsPerm : (stored begun (begun.slots.compensation.putRun
       { run with readied, pending := later, running := run.running ++ started }) reporting).slots.compensation.runs.Perm (begun.slots.compensation.runs.filter (!Feature.Compensation.isRun scope trigger ·) ++
-        [{ run with readied, pending := later, running := run.running ++ started }]) :=
-    Laws.Compensation.runList_put_isRun _ keyed
+        [{ run with readied, pending := later, running := run.running ++ started }]) := by
+    rw [stored_putRun_runs]; exact Laws.Compensation.runList_put_isRun _ keyed
   have resumed : ({ run with readied, pending := later, running := run.running ++ started } : CompensationRun).resume =
     run.resume := rfl
-  refine ⟨⟨post.tame.retained, ?_, fun other inside => ?_, fun other inside context running => ?_, post.tame.scopes,
+  refine ⟨⟨fun record inside => post.tame.retained record (by rwa [stored_putRun_retained] at inside), ?_, fun other inside => ?_, fun other inside context running => ?_, post.tame.scopes,
     fun other inside context resumed' => ?_, post.tame.parents,
     fun other inside context running entry entered named => ?_, post.tame.issuer.same rfl rfl rfl rfl,
     fun other inside grouped => by
@@ -455,7 +455,7 @@ theorem stored_formed {precedes : Compensable → Compensable → Prop} {scope :
     post.tame.scopesKeyed⟩,
     ?_, fun n => ?_, fun other inside => ?_,
     fun _ other inside differs => ?_, fun other inside keyed' => ?_, fun other inside differs' => ?_,
-    fun _ => ⟨fun record below => post.retained record below, fun other inside => ?_⟩,
+    fun _ => ⟨fun record below => by rw [stored_putRun_retained]; exact post.retained record below, fun other inside => ?_⟩,
     fun _ entry inside => post.scopesKept entry inside⟩
   · exact runsKeyed _
   · rcases List.mem_append.mp (runsPerm.mem_iff.mp inside) with old | new
@@ -565,7 +565,7 @@ theorem advance_formed {precedes : Compensable → Compensable → Prop} {ctx : 
   · obtain ⟨_, _, dropped, rest⟩ := ended
     obtain ⟨ended, droppedEq, endedEq, rest⟩ := rest
     obtain ⟨resumedNone, resumedComplete, resumedOccur, resumedGroup⟩ := rest
-    rw [eraseRun_stored] at droppedEq
+    rw [eraseRun_stored, Laws.State.removeRun_def] at droppedEq
     have fewer : (runList (s.slots.compensation.runMap.erase { scope, trigger })).Sublist s.slots.compensation.runs := by
       rw [Laws.Compensation.runList_erase_isRun]; exact List.filter_sublist
     have quieted : Quieted dropped ended := by
@@ -674,8 +674,7 @@ theorem unhold_mapped (u : State) (owner : CompensationRun) (context : ScopeOccu
   have runMap := Laws.State.unholdContext_runMap u.slots.compensation owner.key context
   rw [maps] at runMap
   unfold mapped
-  rw [← runMap]
-  rfl
+  rw [← runMap, Laws.State.unholdContext_def]
 
 /-- An advance of the run `owner` from `u`, a state `s` moved to whose runs are some of `s`'s, with `owner`'s handler in
 `context` no longer running, keeps what `ReleaseKept` says from `s`: what `release` and `Signal.compensationReady` run. -/

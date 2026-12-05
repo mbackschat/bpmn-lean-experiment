@@ -208,11 +208,21 @@ def opened (s : State) (others : List Compensable) (run : CompensationRun) : Sta
     retained := others, touchedRetained := min others.length s.slots.compensation.touchedRetained }
     (s.reachReported (s.slots.compensation.putReach run))
 
+theorem opened_runs_eq (s : State) (others : List Compensable) (run : CompensationRun) :
+    (opened s others run).slots.compensation.runs = runList (s.slots.compensation.runMap.put run) :=
+  Laws.State.putRun_runs s.slots.compensation run
+
+theorem mem_opened {s : State} {others : List Compensable} {run : CompensationRun} :
+    run ∈ (opened s others run).slots.compensation.runs := by
+  rw [opened_runs_eq]; exact Laws.State.mem_put_new _ _
+
 /-- A new run keyed apart from every run adds it to the runs, up to order. -/
 theorem opened_runs {s : State} {others : List Compensable} {run : CompensationRun}
     (fresh : ∀ other ∈ s.slots.compensation.runs, other.scope = run.scope → other.trigger ≠ run.trigger) :
-    (opened s others run).slots.compensation.runs.Perm (s.slots.compensation.runs ++ [run]) :=
-  Laws.State.runList_put_fresh fun other inside same =>
+    (opened s others run).slots.compensation.runs.Perm (s.slots.compensation.runs ++ [run]) := by
+  rw [Laws.State.runs_eq, show (opened s others run).slots.compensation.runMap = s.slots.compensation.runMap.put run from
+    Laws.State.putRun_runMap _ _]
+  exact Laws.State.runList_put_fresh fun other inside same =>
     fresh other inside (Laws.State.key_eq_iff.mp same).1 (Laws.State.key_eq_iff.mp same).2
 
 /-- A new run that is no group's, in an issued scope occurrence, with no handler running and keyed apart from every run,
@@ -228,23 +238,23 @@ theorem tame_opened {s : State} (tame : Tame s) {others : List Compensable} {run
     tame.scopesKeyed⟩
   · exact runsKeyed _
   · simp only [opened, stored] at inside
-    rcases Laws.State.mem_put_or inside with old | rfl
+    rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.runsIssued other old
     · exact issued
   · simp only [opened, stored] at inside
-    rcases Laws.State.mem_put_or inside with old | rfl
+    rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.running other old context running
     · rw [idle] at running; cases running
   · simp only [opened, stored] at inside
-    rcases Laws.State.mem_put_or inside with old | rfl
+    rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.grouped other old context resumed
     · rw [resumed] at free; cases free
   · simp only [opened, stored] at inside
-    rcases Laws.State.mem_put_or inside with old | rfl
+    rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.runningIn other old context running
     · rw [idle] at running; cases running
   · simp only [opened, stored] at inside
-    rcases Laws.State.mem_put_or inside with old | rfl
+    rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact tame.groupsStanding other old grouped
     · rw [free] at grouped; cases grouped
 
@@ -253,7 +263,7 @@ theorem readied_opened {precedes : Compensable → Compensable → Prop} {s : St
     {run : CompensationRun} (readied : RunsReadied precedes s) (none : run.readied = []) :
     RunsReadied precedes (opened s others run) := fun other inside => by
   simp only [opened, stored] at inside
-  rcases Laws.State.mem_put_or inside with old | rfl
+  rcases Laws.State.mem_putRun_or inside with old | rfl
   · exact readied other old
   · exact fun _ member => by rw [none] at member; cases member
 
@@ -310,7 +320,7 @@ theorem triggers_opened {queue s : State} {scope : ScopeOccurrenceId} {activity 
       exact (queuedEq.append_left _).symm
     exact held.nodup_iff.mpr apart.apart
   · simp only [opened, stored] at inside
-    rcases Laws.State.mem_put_or inside with old | rfl
+    rcases Laws.State.mem_putRun_or inside with old | rfl
     · exact apart.grouped other (runs other old) grouped (queuedEq.mem_iff.mpr (List.mem_cons_of_mem _ queuedIn))
     · rw [free] at grouped; cases grouped
   · exact counted _ (apart.counted _ (queuedEq.mem_iff.mpr (List.mem_cons_of_mem _ inside)))

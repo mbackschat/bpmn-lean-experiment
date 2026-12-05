@@ -689,7 +689,7 @@ theorem mem_runsOf {log : RunLog} {s : State} {p : ParkedPlace} :
           p = .ofArrival (parkedRank log entry.1.ordinal) entry.1 entry.2 by
     rw [step]
     simp only [Std.ExtTreeMap.getElem?_empty, Option.isSome_none, Bool.false_eq_true, false_or, FeatureSlots.parked,
-      parkedList, List.mem_map, Parked.placeAt]
+      Laws.State.parkedList_def, List.mem_map, Parked.placeAt]
     constructor
     · rintro ⟨entry, inside, fresh, rfl⟩
       exact ⟨_, ⟨entry, inside, rfl⟩, fresh, rfl⟩

@@ -204,6 +204,14 @@ body (`Proofs.Compensation.storeRun_stored` and its siblings). -/
 def stored (s : State) (compensation : Compensations) (reporting : List ScopeOccurrenceId := s.reporting) : State :=
   { s with slots := { s.slots with compensation }, reporting }
 
+theorem stored_putRun_retained (s : State) (c : Compensations) (run : CompensationRun) (reporting : List ScopeOccurrenceId) :
+    (stored s (c.putRun run) reporting).slots.compensation.retained = c.retained :=
+  Laws.State.putRun_retained c run
+
+theorem stored_putRun_runs (s : State) (c : Compensations) (run : CompensationRun) (reporting : List ScopeOccurrenceId) :
+    (stored s (c.putRun run) reporting).slots.compensation.runs = runList (c.runMap.put run) :=
+  Laws.State.putRun_runs c run
+
 /-- What entering a context changes: a scope occurrence at its parent's counter, that counter stepped, nothing else a
 hook reads. -/
 theorem entered_eq (s : State) (element : ElementId) (parent : ScopeOccurrenceId) (locals : List (String × Value)) :
@@ -372,8 +380,10 @@ def withRun (s : State) (run : CompensationRun) : State :=
 /-- A run in a scope occurrence no run holds adds it to the runs, up to order. -/
 theorem withRun_runs {s : State} {run : CompensationRun}
     (fresh : ∀ other ∈ s.slots.compensation.runs, other.scope ≠ run.scope) :
-    (withRun s run).slots.compensation.runs.Perm (s.slots.compensation.runs ++ [run]) :=
-  Laws.State.runList_put_fresh fun other inside same => fresh other inside (Laws.State.key_eq_iff.mp same).1
+    (withRun s run).slots.compensation.runs.Perm (s.slots.compensation.runs ++ [run]) := by
+  rw [show (withRun s run).slots.compensation.runs = runList (s.slots.compensation.runMap.put run) from
+    Laws.State.putRun_runs _ _]
+  exact Laws.State.runList_put_fresh fun other inside same => fresh other inside (Laws.State.key_eq_iff.mp same).1
 
 /-- `s` with `records` added to its retained records, as a handler begins in a context holding its record's children. -/
 def withRetained (s : State) (records : List Compensable) : State :=

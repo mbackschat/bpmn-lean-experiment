@@ -228,7 +228,7 @@ theorem occurrence_id {s : State} {id : OccurrenceId} {o : Occurrence} (found : 
 theorem slotOffer_single (ctx : Ctx) (program : Program) (w : Parked) :
     slotOffer ctx ([w].filter fun other => other.occurrence.scope == w.occurrence.scope &&
       program.target? other.flow == program.target? w.flow) = some w := by
-  simp only [slotOffer, Parked.leastBy, BEq.rfl, Bool.and_self, List.filter_cons_of_pos, List.filter_nil,
+  simp only [slotOffer, Laws.State.leastBy_def, BEq.rfl, Bool.and_self, List.filter_cons_of_pos, List.filter_nil,
       List.foldl_cons, List.foldl_nil]
 
 /-- An offer `offerParked` refused in `s` finds the arrival's occurrence record there. -/

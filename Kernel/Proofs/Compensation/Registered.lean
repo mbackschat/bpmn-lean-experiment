@@ -239,7 +239,7 @@ theorem compensate_formed (hooks : Hooks) {ctx : Ctx} {scope : ScopeOccurrenceId
     (triggers_moved before (⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ : Twin s (opened s others _)) after post.moves triggers.1
       triggers.2)
   rcases post.runs run inside with ⟨held, other⟩ | good
-  · simp only [opened, stored] at held
+  · rw [opened_runs_eq] at held
     rcases Laws.State.mem_put_or held with old | rfl
     · exact .inl old
     · exact absurd ⟨rfl, rfl⟩ other
@@ -303,7 +303,7 @@ theorem advance_ended {ctx : Ctx} {scope : ScopeOccurrenceId} {trigger : Occurre
   · obtain ⟨_, _, dropped, rest⟩ := ended
     obtain ⟨ended, droppedEq, endedEq, rest⟩ := rest
     obtain ⟨resumedNone, resumedComplete, resumedOccur, _⟩ := rest
-    rw [eraseRun_stored] at droppedEq
+    rw [eraseRun_stored, Laws.State.removeRun_def] at droppedEq
     have quieted : Quieted dropped ended := by
       rw [endedEq]
       cases run.leave with
@@ -360,15 +360,16 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
   obtain ⟨takes, perm, -, advanced⟩ := rest
   rw [startRun_stored] at advanced
   have firstNew : ∀ run, FirstOf (Keyed scope trigger)
-      (runList (state.slots.compensation.runMap.put { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken })) run →
+      (opened state others { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken }).slots.compensation.runs run →
       run = { trigger, scope, pending := taken, leave, resume, joins := Feature.Compensation.joinsOf ctx taken } := fun run first => by
+    rw [opened_runs_eq] at first
     rcases Laws.State.mem_put_or first.mem with old | new
     · exact absurd first.1.2 (fresh.1 run old first.1.1)
     · exact new
   refine ⟨taken, others, takes, ?_⟩
   rcases taken with _ | ⟨record, rest⟩
   · have ended := advance_ended (fun run first => by rw [firstNew run first]; exact ⟨rfl, rfl, fresh.2⟩) advanced
-    exact .inl ⟨rfl, ended⟩
+    exact .inl ⟨rfl, ended.1, ended.2.trans (congrArg (List.filter _) (opened_runs_eq ..))⟩
   have stands : scope ∈ Laws.State.scopeIds state := by
     obtain ⟨retainedIn, covered, _⟩ := (takes.1 record).1 (List.mem_cons_self ..)
     rcases Laws.Compensation.visibleScopes_mem covered with same | ⟨entry, inside, named⟩
@@ -405,7 +406,7 @@ theorem compensate_shape {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Opt
   simp only [List.foldl_nil, List.append_nil] at law afterEq
   subst afterEq
   have post := chain_formed (runs_form (precedes_depends ctx) less).2.2 chain tame (readied_opened formed.readied rfl) stands
-    ⟨_, Laws.State.mem_put_new _ _, rfl⟩
+    ⟨_, mem_opened, rfl⟩
   rw [storeRun_stored]
   exact .inr ⟨started, begun, _, advances_of (precedes_depends ctx) law, rfl, rfl, post, rfl⟩
 
@@ -438,8 +439,8 @@ theorem compensate_takesOut {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : 
     exact inside.2 ⟨sameScope, sameTrigger⟩
   obtain ⟨law, scopeNamed, named, rest⟩ := rest
   obtain ⟨post, rfl⟩ := rest
-  exact ⟨fun record below => post.retained record below,
-    .inr ⟨next, Laws.State.mem_put_new _ _, scopeNamed, named, _, law⟩⟩
+  exact ⟨fun record below => by rw [stored_putRun_retained]; exact post.retained record below,
+    .inr ⟨next, by rw [stored_putRun_runs]; exact Laws.State.mem_put_new _ _, scopeNamed, named, _, law⟩⟩
 
 theorem compensate_inOrder {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : Option ElementId}
     {trigger : OccurrenceName} {leave : Option OccurrenceId} {resume : Option Resume} {state after : State}
@@ -469,9 +470,9 @@ theorem compensate_inOrder {ctx : Ctx} {scope : ScopeOccurrenceId} {activity : O
       exact ⟨rfl, rfl⟩
   obtain ⟨_, scopeNamed, named, rest⟩ := rest
   obtain ⟨post, rfl⟩ := rest
-  rcases Laws.State.mem_put_or inside with kept | new
+  rcases Laws.State.mem_putRun_or inside with kept | new
   · rcases post.plain next kept with older | late
-    · rcases Laws.State.mem_put_or older with oldest | new
+    · rcases Laws.State.mem_put_or (by rwa [opened_runs_eq] at older) with oldest | new
       · exact unique oldest
       · refine absurd ?_ other
         rw [new]

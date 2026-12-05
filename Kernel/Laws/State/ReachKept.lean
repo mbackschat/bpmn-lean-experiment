@@ -113,7 +113,7 @@ theorem putItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.
 
 theorem parkedList_reach (m : ParkedMap) :
     (parkedList m).flatMap Parked.reach = m.toList.flatMap fun p => Parked.reach { occurrence := p.1, flow := p.2 } := by
-  simp only [parkedList, List.flatMap_map]
+  simp only [Laws.State.parkedList_def, List.flatMap_map]
 
 /-- Parking moves the index by the arrival's position, less the one its key held before. -/
 theorem park_reach {s : State} (counted : ReachCounted s) (waiting : Parked) : ReachCounted (s.park waiting) := by
@@ -503,6 +503,6 @@ end Clearing
 theorem resumes_reach (runs : RunMap) :
     ((runList runs).filterMap (·.resume.bind Resume.suspended?)).flatMap Suspended.reach = resumeEntries runs := by
   rw [← flatMap_toList_filterMap, runList_eq, List.flatMap_map, resumeEntries]
-  simp only [toRun_eq, RunRecord.reach]
+  simp only [toRun_eq, Laws.State.runRecordReach_def]
 
 end Kernel.Laws.State

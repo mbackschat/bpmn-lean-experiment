@@ -1,7 +1,7 @@
 module
 
 public import Kernel.Laws.State.Keyed
-public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.Parked
 
 /-! # Laws of the kernel state: a Multi-Instance run's instances and their indexes
 

@@ -332,11 +332,11 @@ theorem parked_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : Scop
     | none => simp [t] at leaves
     | some target =>
       have apart : target ≠ gateway := fun same => keep.2 (by rw [t, same])
-      exact ⟨.parked waiting.flow, List.mem_flatMap.mpr ⟨waiting, member, by simp [Parked.reach, keep.1]⟩,
+      exact ⟨.parked waiting.flow, List.mem_flatMap.mpr ⟨waiting, member, by simp [Laws.State.parkedReach_def, keep.1]⟩,
         by simpa [reachFlows, reachNext, t, apart] using leaves⟩
   · rintro ⟨key, entry, leaves⟩
     obtain ⟨waiting, member, keyed⟩ := List.mem_flatMap.mp entry
-    simp only [Parked.reach, List.mem_singleton, Prod.mk.injEq] at keyed
+    simp only [Laws.State.parkedReach_def, List.mem_singleton, Prod.mk.injEq] at keyed
     obtain ⟨here, rfl⟩ := keyed
     cases t : ctx.program.target? waiting.flow with
     | none => simp [reachFlows, reachNext, t] at leaves
@@ -353,18 +353,18 @@ theorem suspended_flows {ctx : Ctx} {gateway : ElementId} {scope : ScopeOccurren
   obtain ⟨element, here, leave⟩ := waiting
   cases leave with
   | outgoing =>
-    simp only [Suspended.reach, suspendedFlows, List.mem_singleton, Prod.mk.injEq]
+    simp only [Laws.State.suspendedReach_def, suspendedFlows, List.mem_singleton, Prod.mk.injEq]
     constructor
     · rintro ⟨rfl, leaves⟩; exact ⟨.element element, ⟨rfl, rfl⟩, leaves⟩
     · rintro ⟨key, ⟨rfl, rfl⟩, leaves⟩; exact ⟨rfl, leaves⟩
   | flows selected =>
-    simp only [Suspended.reach, suspendedFlows, List.mem_map, Prod.mk.injEq]
+    simp only [Laws.State.suspendedReach_def, suspendedFlows, List.mem_map, Prod.mk.injEq]
     constructor
     · rintro ⟨rfl, member⟩; exact ⟨.flow flow, ⟨flow, member, rfl, rfl⟩, by simp [reachFlows]⟩
     · rintro ⟨key, ⟨chosen, member, rfl, rfl⟩, leaves⟩
       simp only [reachFlows, List.mem_singleton] at leaves
       exact ⟨rfl, leaves ▸ member⟩
-  | raised => simp [Suspended.reach, suspendedFlows]
+  | raised => simp [Laws.State.suspendedReach_def, suspendedFlows]
 
 /-- The flows the suspended occurrences of `scope` among `waits` leave on are those of their positions' keys. -/
 theorem suspendedList_reach {ctx : Ctx} {gateway : ElementId} {scope : ScopeOccurrenceId} {flow : FlowId} (waits : List Suspended) :
@@ -386,7 +386,7 @@ theorem suspended_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : S
         ∃ key, (scope, key) ∈ resumeEntries s.slots.compensation.runMap ∧ flow ∈ reachFlows ctx gateway key := by
   have held : (s.slots.held.map fun held => ({ element := held.occurrence.element, scope := held.scope, leave := .outgoing } :
       Suspended)).flatMap Suspended.reach = s.slots.held.flatMap Held.reach := by
-    rw [List.flatMap_map]; rfl
+    rw [List.flatMap_map]; congr 1; funext held; rw [Laws.State.suspendedReach_def, Laws.State.heldReach_def]
   rw [suspendedOf, List.filter_append, List.flatMap_append, List.mem_append, suspendedList_reach, suspendedList_reach,
     held, resumes_reach]
 

@@ -216,7 +216,8 @@ theorem committed_of_empty (empty : u.issued.isEmpty = true) (keyed : Activation
       record (records.running run member held inside)⟩,
     fun id leave => ordinal (records.leaves run member id leave),
     fun id leave resume => ordinal (settled.resumed run member id leave resume).1,
-    fun element at_ leave resume => scope (resumes run member { element, scope := at_, leave } (by rw [resume]; rfl))⟩,
+    fun element at_ leave resume => scope (resumes run member { element, scope := at_, leave }
+      (by rw [resume, Option.bind_some, Laws.State.suspended?_occur]))⟩,
     fun r inside => record (records.retained r inside)⟩
   · obtain ⟨entry, present, named⟩ := List.mem_map.mp (standing run member)
     exact scope (named ▸ issued.scopes entry present)

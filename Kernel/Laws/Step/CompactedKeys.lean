@@ -59,7 +59,7 @@ theorem renameState_busy (covers : RenameCovers r p c s) (counted : BusyCounted 
   rw [busyScopes_count, busyScopes_count, TouchedEntries.touchedBusy_eq, TouchedEntries.touchedBusy_eq, TouchedFound.renameFound_eq,
     TouchedFound.countedEntries_eq, TouchedFound.countedEntries_eq, tokens]
   simp only [keptAlive_eq, scopeList_eq, occurrenceList_eq, values, itemList_toList,
-    parkedList, heldList_toList, scopeMap, occurrenceMap, openItems, parkedMap, heldMap, filterMap_eq_flatMap,
+    Laws.State.parkedList_def, heldList_toList, scopeMap, occurrenceMap, openItems, parkedMap, heldMap, filterMap_eq_flatMap,
     List.flatMap_map, List.map_map, List.count_append, Function.comp_def] at sc oc it pa he ⊢
   simp only [List.map_eq_flatMap] at pa he ⊢
   omega
@@ -83,7 +83,7 @@ theorem renameState_reach (covers : RenameCovers r p c s) (counted : ReachCounte
   have he := held.count_shift (fun e => Held.reach { occurrence := e.1, scope := e.2 }) x
   rw [reachEntries_count, reachEntries_count, TouchedEntries.touchedReach_eq, TouchedEntries.touchedReach_eq, TouchedFound.renameFound_eq,
     TouchedFound.countedEntries_eq, TouchedFound.countedEntries_eq, tokens]
-  simp only [scopeList_eq, values, itemList_toList, parkedList, heldList_toList, scopeMap, openItems, parkedMap, heldMap,
+  simp only [scopeList_eq, values, itemList_toList, Laws.State.parkedList_def, heldList_toList, scopeMap, openItems, parkedMap, heldMap,
     List.flatMap_map, List.count_append] at sc it pa he ⊢
   omega
 
@@ -292,7 +292,7 @@ theorem renameState_busy_le (covers : RenameCovers r p c s) (tokens : allQueuedT
     (fun e _ => by simp only [renameId_scope, List.map_cons, List.map_nil]) y
   have he := count_moveAll_le held.apart (fun e => [e.2]) (fun e => [e.2]) (renameScope r) (fun _ _ => rfl) y
   rw [busyScopes_count, busyScopes_count, renamedTokens, tokens]
-  simp only [keptAlive_eq, scopeList_eq, occurrenceList_eq, values, itemList_toList, parkedList, heldList_toList, scopeMap,
+  simp only [keptAlive_eq, scopeList_eq, occurrenceList_eq, values, itemList_toList, Laws.State.parkedList_def, heldList_toList, scopeMap,
     occurrenceMap, openItems, parkedMap, heldMap, filterMap_eq_flatMap, List.flatMap_map, List.map_map, List.count_append,
     List.map_nil, List.count_nil, Function.comp_def] at it oc sc pa he ⊢
   simp only [List.map_eq_flatMap] at pa he ⊢
@@ -791,7 +791,7 @@ theorem compensation_moved (counted : CountersFrom start s) (keyed : Activations
             (log := log) (settled.resumed run member id exit resumed).1 (completeC id exit resumed)).2]
         | occur element at_ exit =>
           simp only [Option.map_some, renameResume_occur, scope (covered.resumesIssued run member
-            ⟨element, at_, exit⟩ (by rw [resumed]; rfl)) (occurC element at_ exit resumed)]
+            ⟨element, at_, exit⟩ (by rw [resumed, Option.bind_some, Laws.State.suspended?_occur])) (occurC element at_ exit resumed)]
         | group context =>
           simp only [Option.map_some, renameResume_group, placed.1 context resumed, scopeEq]
     simp only [renamedRun, scopeEq, triggerEq, pendingEq, runningEq, leaveEq, resumeEq]

@@ -211,7 +211,7 @@ theorem ReachReported.refl (b : State) : ReachReported b b :=
 
 theorem parked_of_isEmpty {s : State} (empty : s.slots.parkedMap.isEmpty = true) (w : Parked) : w ∉ s.slots.parked := by
   intro member
-  rw [FeatureSlots.parked, parkedList, Std.ExtTreeMap.isEmpty_iff.mp empty] at member
+  rw [FeatureSlots.parked, Laws.State.parkedList_def, Std.ExtTreeMap.isEmpty_iff.mp empty] at member
   simp at member
 
 /-- An occurrence the parked map holds is the occurrence of a parked arrival. -/
@@ -220,12 +220,12 @@ theorem parked_of_contains {s : State} {id : OccurrenceId} (held : s.slots.parke
   rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists] at held
   obtain ⟨flow, found⟩ := held
   refine ⟨{ occurrence := id, flow }, ?_, rfl⟩
-  rw [FeatureSlots.parked, parkedList, List.mem_map]
+  rw [FeatureSlots.parked, Laws.State.parkedList_def, List.mem_map]
   exact ⟨(id, flow), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, rfl⟩
 
 theorem contains_of_parked {s : State} {w : Parked} (member : w ∈ s.slots.parked) :
     s.slots.parkedMap.contains w.occurrence = true := by
-  rw [FeatureSlots.parked, parkedList, List.mem_map] at member
+  rw [FeatureSlots.parked, Laws.State.parkedList_def, List.mem_map] at member
   obtain ⟨⟨id, flow⟩, listed, rfl⟩ := member
   rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp listed]
   rfl
@@ -296,20 +296,23 @@ theorem Reported.kept {b s t : State} (held : Reported b s) (issuing : t.issuing
 /-- `putRun` moves the resumes only at the scope occurrences `putReach` names. -/
 theorem putRun_resumes_off (c : Compensations) (run : CompensationRun) (x : ScopeOccurrenceId) (out : x ∉ c.putReach run) :
     (c.putRun run).resumes.getD x ∅ = c.resumes.getD x ∅ := by
-  simp only [Compensations.putReach, List.map_append, List.mem_append, List.mem_map, not_or, not_exists, not_and] at out
+  simp only [Laws.State.putReach_def, List.map_append, List.mem_append, List.mem_map, not_or, not_exists, not_and] at out
+  rw [Laws.State.putRun_def]
   show (reachUnmark (reachMark c.resumes run.toRecord.reach) _).getD x ∅ = _
   rw [reachUnmark_getD_apart _ fun e m same => out.2 e m same, reachMark_getD_apart _ fun e m same => out.1 e m same]
 
 /-- `removeRun` moves the resumes only at the scope occurrences `removeReach` names. -/
 theorem removeRun_resumes_off (c : Compensations) (key : RunKey) (x : ScopeOccurrenceId) (out : x ∉ c.removeReach key) :
     (c.removeRun key).resumes.getD x ∅ = c.resumes.getD x ∅ := by
-  simp only [Compensations.removeReach, List.mem_map, not_exists, not_and] at out
+  simp only [Laws.State.removeReach_def, List.mem_map, not_exists, not_and] at out
+  rw [Laws.State.removeRun_def]
   exact reachUnmark_getD_apart _ fun e m same => out e m same
 
 /-- Every run of a scope occurrence of `inside` resumes only where `dropReach` names. -/
 theorem dropReach_apart {c : Compensations} {inside : List ScopeOccurrenceId} {x : ScopeOccurrenceId}
     (out : x ∉ c.dropReach inside) {key : RunKey} (member : key.scope ∈ inside) {record : RunRecord}
     (found : c.runMap[key]? = some record) : x ∉ record.reach.map (·.1) := by
+  rw [Laws.State.dropReach_def] at out
   intro reached
   obtain ⟨entry, inReach, named⟩ := List.mem_map.mp reached
   refine out (List.mem_flatMap.mpr ⟨key.scope, member, List.mem_map.mpr ⟨entry, List.mem_flatMap.mpr ⟨record, ?_, inReach⟩,
@@ -331,7 +334,7 @@ theorem dropScopes_resumes_off (c : Compensations) (inside : List ScopeOccurrenc
     · nomatch found
     · exact held.1 other record found
   · rw [removeRun_resumes_off d key x ?_, held.2]
-    simp only [Compensations.removeReach, List.mem_map, List.mem_flatMap, not_exists, not_and]
+    simp only [Laws.State.removeReach_def, List.mem_map, List.mem_flatMap, not_exists, not_and]
     intro entry ⟨record, listed, inReach⟩ named
     cases look : d.runMap[key]? with
     | none => rw [look] at listed; nomatch listed

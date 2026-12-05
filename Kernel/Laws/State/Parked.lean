@@ -1,12 +1,13 @@
 module
 
-public import Kernel.State.Slots
+public import Kernel.Laws.State.Slots
 public import Kernel.Laws.State.ParkedOrder
 
 /-! # Laws of the kernel state: the parked arrivals
 
-What the parked map's list view (`parkedList`, exposed) holds, read without `Kernel.State.Slots`' bodies: its arrivals,
-each on its flow's target (`ParkedTargets`), and the parking order index that indexes them (`Covers`).
+What the parked map's list view (`parkedList`) holds, read through `Kernel.Laws.State.Slots`' equations: its arrivals,
+each on its flow's target (`ParkedTargets`), the parking order index that indexes them (`Covers`), and the arrivals a body
+reports (`ParkedStep`).
 Nothing executable imports this module.
 -/
 
@@ -21,22 +22,22 @@ open Kernel
 theorem parked_eq (slots : FeatureSlots) : slots.parked = parkedList slots.parkedMap := rfl
 
 theorem mem_parkedList {m : ParkedMap} {w : Parked} : w ∈ parkedList m ↔ m[w.occurrence]? = some w.flow := by
-  simp only [parkedList, List.mem_map]
+  simp only [parkedList_def, List.mem_map]
   constructor
   · rintro ⟨⟨k, v⟩, inside, rfl⟩; exact Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp inside
   · intro found; exact ⟨(w.occurrence, w.flow), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found, rfl⟩
 
 /-- The parked arrivals' scope occurrences are their keys'. -/
 theorem parkedList_scopes (m : ParkedMap) : (parkedList m).map (·.occurrence.scope) = m.toList.map (·.1.scope) := by
-  simp only [parkedList, List.map_map]
+  simp only [parkedList_def, List.map_map]
   rfl
 
-@[simp] theorem parkedList_empty : parkedList (∅ : ParkedMap) = [] := by simp [parkedList]
+@[simp] theorem parkedList_empty : parkedList (∅ : ParkedMap) = [] := by simp [parkedList_def]
 
 /-- A filter of the map filters the list view, in key order. -/
 theorem parkedList_filter (m : ParkedMap) (p : Parked → Bool) :
     parkedList (m.filter fun occurrence flow => p { occurrence, flow }) = (parkedList m).filter p := by
-  simp only [parkedList, Std.ExtTreeMap.toList_filter, List.filter_map]; rfl
+  simp only [parkedList_def, Std.ExtTreeMap.toList_filter, List.filter_map]; rfl
 
 /-- Clearing scope occurrences filters the list view by the arrivals' scope occurrences. -/
 theorem parkedList_filter_scope (m : ParkedMap) (p : ScopeOccurrenceId → Bool) :
@@ -108,7 +109,7 @@ theorem mem_parkedList_insert_fresh {m : ParkedMap} {k : OccurrenceId} {flow : F
 /-- The parked map's arrivals in strictly increasing occurrence key order. -/
 theorem parkedList_sorted (m : ParkedMap) :
     (parkedList m).Pairwise fun a b => compare a.occurrence b.occurrence = .lt := by
-  simp only [parkedList, List.pairwise_map]
+  simp only [parkedList_def, List.pairwise_map]
   exact Std.ExtTreeMap.ordered_keys_toList (t := m) |>.imp fun lt => lt
 
 /-- The parked map lists each arrival once. -/
@@ -174,5 +175,78 @@ theorem clear_covers {index : ParkedIndex} {parked : ParkedMap} (covers : Covers
         rw [got]
         simp_all [Option.filter, Parked.placeAt, Laws.State.ofArrival_def]
       · cases xf
+
+/-- Clearing scope occurrences keeps the parking order index indexing the arrivals (`clear_covers`). -/
+theorem clear_indexed {slots : FeatureSlots} (covers : Covers slots.parkedIndex slots.parkedMap) (inside nested : List ScopeOccurrenceId) :
+    Covers (slots.clear inside nested).parkedIndex (slots.clear inside nested).parkedMap := by
+  rw [featureSlotsClear_eq]; exact clear_covers covers inside
+
+/-! ## The parked arrivals a body reports (DC21) -/
+
+theorem mem_parkedReport {reports : ParkedReports} {issuer u : UnitKey} {arrivals : List Parked} {w : Parked} :
+    w ∈ (parkedReport reports issuer arrivals).getD u [] ↔ w ∈ reports.getD u [] ∨ u = issuer ∧ w ∈ arrivals := by
+  rw [parkedReport_def]
+  split
+  · rename_i empty
+    simp [List.isEmpty_iff.mp empty]
+  · rw [Std.ExtTreeMap.getD_insert]
+    by_cases same : u = issuer
+    · subst same
+      simp [Std.ReflCmp.compare_self, or_comm]
+    · have apart : compare issuer u ≠ .eq := fun eq => same (Std.LawfulEqOrd.eq_of_compare eq).symm
+      simp [apart, same]
+
+/-- What a writer of the parked map keeps of the parked arrivals from `s` to `t`: every report of `s`, and every
+arrival `t` holds parked as `s` did, or `t` reports it under its issuer. -/
+def ParkedStep (s t : State) : Prop :=
+  (∀ issuer w, w ∈ s.slots.parkedBy.getD issuer [] → w ∈ t.slots.parkedBy.getD issuer []) ∧
+    ∀ w : Parked, (w ∈ t.slots.parked ↔ w ∈ s.slots.parked) ∨ w ∈ t.slots.parkedBy.getD t.issuing []
+
+theorem ParkedStep.same {s t : State} (map : t.slots.parkedMap = s.slots.parkedMap)
+    (reports : t.slots.parkedBy = s.slots.parkedBy) : ParkedStep s t :=
+  ⟨fun _ _ inside => reports ▸ inside, fun _ => .inl (by simp only [FeatureSlots.parked, map])⟩
+
+/-- A writer that reports `listed` under the issuer and changes the parking of no arrival it does not list keeps
+`ParkedStep`. -/
+theorem ParkedStep.report {s t : State} {listed : List Parked}
+    (reports : t.slots.parkedBy = parkedReport s.slots.parkedBy t.issuing listed)
+    (covers : ∀ w : Parked, (w ∈ t.slots.parked ↔ w ∈ s.slots.parked) ∨ w ∈ listed) : ParkedStep s t :=
+  ⟨fun _ _ inside => by rw [reports, mem_parkedReport]; exact .inl inside,
+    fun w => (covers w).imp_right fun listedW => by rw [reports, mem_parkedReport]; exact .inr ⟨rfl, listedW⟩⟩
+
+theorem ParkedStep.trans {s t u : State} (first : ParkedStep s t) (second : ParkedStep t u) (issuing : u.issuing = t.issuing) :
+    ParkedStep s u :=
+  ⟨fun _ _ inside => second.1 _ _ (first.1 _ _ inside), fun w => by
+    rcases second.2 w with same | reported
+    · rcases first.2 w with same' | reportedT
+      · exact .inl (same.trans same')
+      · exact .inr (by rw [issuing]; exact second.1 _ _ reportedT)
+    · exact .inr reported⟩
+
+/-- What a micro-step's body and the hooks its conclusion run keep of the parked arrivals of the state `b` the body
+started from (DC21): the issuer, every report, and every arrival `s` holds parked as `b` did, or `s` reports it under
+the issuer. The closure's settle record re-reads the reported ones (`Step.rereadRuns`). -/
+def ParkedReported (b s : State) : Prop :=
+  s.issuing = b.issuing ∧ (∀ issuer w, w ∈ b.slots.parkedBy.getD issuer [] → w ∈ s.slots.parkedBy.getD issuer []) ∧
+    ∀ w : Parked, (w ∈ s.slots.parked ↔ w ∈ b.slots.parked) ∨ w ∈ s.slots.parkedBy.getD b.issuing []
+
+theorem ParkedReported.refl (b : State) : ParkedReported b b :=
+  ⟨rfl, fun _ _ inside => inside, fun _ => .inl Iff.rfl⟩
+
+/-- A writer that keeps the issuer and `ParkedStep` keeps `ParkedReported`. -/
+theorem ParkedReported.kept {b s t : State} (held : ParkedReported b s) (issuing : t.issuing = s.issuing)
+    (step : ParkedStep s t) : ParkedReported b t := by
+  obtain ⟨issuer, grows, local_⟩ := held
+  refine ⟨issuing.trans issuer, fun u w inside => step.1 u w (grows u w inside), fun w => ?_⟩
+  rcases step.2 w with same | reported
+  · rcases local_ w with same' | reportedS
+    · exact .inl (same.trans same')
+    · exact .inr (step.1 _ _ reportedS)
+  · exact .inr (by rw [issuing, issuer] at reported; exact reported)
+
+/-- `ParkedReported` composes: what `s` reports is reported in `t`, under the one issuer. -/
+theorem ParkedReported.trans {b s t : State} (first : ParkedReported b s) (second : ParkedReported s t) :
+    ParkedReported b t :=
+  first.kept second.1 ⟨second.2.1, fun w => by rw [second.1]; exact second.2.2 w⟩
 
 end Kernel.Laws.State

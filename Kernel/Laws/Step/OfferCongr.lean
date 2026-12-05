@@ -42,7 +42,7 @@ theorem leastBy_congr {le le' : Issue → Issue → Bool} {entries : List Parked
     (agree : ∀ a ∈ entries, ∀ b ∈ entries,
       le' a.occurrence.ordinal b.occurrence.ordinal = le a.occurrence.ordinal b.occurrence.ordinal) :
     Parked.leastBy le' entries = Parked.leastBy le entries := by
-  unfold Parked.leastBy
+  simp only [Laws.State.leastBy_def]
   suffices ∀ (acc : Option Parked), (∀ best, acc = some best → best ∈ entries) → ∀ rest : List Parked, rest ⊆ entries →
       rest.foldl (fun found waiting => match found with
         | some best => if le' best.occurrence.ordinal waiting.occurrence.ordinal then found else some waiting

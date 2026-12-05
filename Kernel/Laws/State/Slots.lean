@@ -3,7 +3,7 @@ module
 public import Kernel.State.Slots
 import all Kernel.State.Slots
 public import Kernel.Laws.State.RangeScopes
-public import Kernel.Laws.State.Parked
+public import Kernel.Laws.State.ParkedOrder
 
 /-! # Laws of the kernel state: the feature slots
 
@@ -16,6 +16,97 @@ executable imports this module.
 namespace Kernel.Laws.State
 
 open Kernel
+
+/-! ## The slots' readers and the compensation runs' upkeep as equations -/
+
+theorem suspended?_complete (occurrence : OccurrenceId) (leave : Leave) :
+    (Resume.complete occurrence leave).suspended? = some { element := occurrence.element, scope := occurrence.scope, leave } := by
+  unfold Resume.suspended?; rfl
+
+theorem suspended?_occur (element : ElementId) (scope : ScopeOccurrenceId) (leave : Leave) :
+    (Resume.occur element scope leave).suspended? = some { element, scope, leave } := by
+  unfold Resume.suspended?; rfl
+
+theorem suspended?_group (context : ScopeOccurrenceId) : (Resume.group context).suspended? = none := by
+  unfold Resume.suspended?; rfl
+
+theorem suspendedReach_def (waiting : Suspended) : waiting.reach = match waiting.leave with
+    | .outgoing => [(waiting.scope, .element waiting.element)]
+    | .flows selected => selected.map fun sequenceFlow => (waiting.scope, .flow sequenceFlow)
+    | .raised => [] := by
+  unfold Suspended.reach; cases waiting.leave <;> rfl
+
+theorem runRecordReach_def (record : RunRecord) :
+    record.reach = (record.resume.bind Resume.suspended?).toList.flatMap Suspended.reach := by
+  unfold RunRecord.reach; rfl
+
+theorem putRun_def (compensation : Compensations) (run : CompensationRun) : compensation.putRun run =
+    let replaced := (compensation.runMap[run.key]?).toList.flatMap (·.contexts)
+    { compensation with
+        runMap := compensation.runMap.put run
+        holders := holdersMark (holdersUnmark compensation.holders run.key replaced) run.key (run.running.map (·.1))
+        resumes := reachUnmark (reachMark compensation.resumes run.toRecord.reach)
+          ((compensation.runMap[run.key]?).toList.flatMap RunRecord.reach)
+        triggers := countUnmark (countMark compensation.triggers [run.trigger.processInstanceId])
+          ((compensation.runMap[run.key]?).toList.map fun _ => run.trigger.processInstanceId)
+        touchedRuns := compensation.touchedRuns.insert run.key () } := by
+  unfold Compensations.putRun; rfl
+
+theorem removeRun_def (compensation : Compensations) (key : RunKey) : compensation.removeRun key =
+    { compensation with
+        runMap := compensation.runMap.erase key
+        holders := holdersUnmark compensation.holders key ((compensation.runMap[key]?).toList.flatMap (·.contexts))
+        resumes := reachUnmark compensation.resumes ((compensation.runMap[key]?).toList.flatMap RunRecord.reach)
+        triggers := countUnmark compensation.triggers
+          ((compensation.runMap[key]?).toList.map fun _ => key.trigger.processInstanceId) } := by
+  unfold Compensations.removeRun; rfl
+
+theorem moveRuns_def (found moved : List CompensationRun) (compensation : Compensations) :
+    compensation.moveRuns found moved =
+      moved.foldl Compensations.putRun (found.foldl (fun kept run => kept.removeRun run.key) compensation) := by
+  unfold Compensations.moveRuns; rfl
+
+theorem unholdContext_def (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) :
+    compensation.unholdContext key context = { compensation with
+      runMap := compensation.runMap.modify key fun record => { record with running := record.running.filter (·.1 != context) }
+      holders := holdersUnmark compensation.holders key [context]
+      touchedRuns := compensation.touchedRuns.insert key () } := by
+  unfold Compensations.unholdContext; rfl
+
+theorem putReach_def (compensation : Compensations) (run : CompensationRun) : compensation.putReach run =
+    (run.toRecord.reach ++ (compensation.runMap[run.key]?).toList.flatMap RunRecord.reach).map (·.1) := by
+  unfold Compensations.putReach; rfl
+
+theorem removeReach_def (compensation : Compensations) (key : RunKey) :
+    compensation.removeReach key = ((compensation.runMap[key]?).toList.flatMap RunRecord.reach).map (·.1) := by
+  unfold Compensations.removeReach; rfl
+
+theorem dropReach_def (compensation : Compensations) (inside : List ScopeOccurrenceId) : compensation.dropReach inside =
+    inside.flatMap fun scope =>
+      ((rangeValues compensation.runMap (RunKey.scopeAnchor scope) (·.scope == scope)).flatMap RunRecord.reach).map (·.1) := by
+  unfold Compensations.dropReach; rfl
+
+theorem parkedReach_def (waiting : Parked) : waiting.reach = [(waiting.occurrence.scope, .parked waiting.flow)] := by
+  unfold Parked.reach; rfl
+
+theorem leastBy_def (le : Issue → Issue → Bool) (entries : List Parked) : Parked.leastBy le entries =
+    entries.foldl (init := none) fun found waiting =>
+      match found with
+      | some best => if le best.occurrence.ordinal waiting.occurrence.ordinal then found else some waiting
+      | none => some waiting := by
+  unfold Parked.leastBy; rfl
+
+theorem parkedList_def (parked : ParkedMap) :
+    parkedList parked = parked.toList.map fun (occurrence, flow) => { occurrence, flow } := by
+  unfold parkedList; rfl
+
+theorem parkedReport_def (reports : ParkedReports) (issuer : UnitKey) (arrivals : List Parked) :
+    parkedReport reports issuer arrivals =
+      if arrivals.isEmpty then reports else reports.insert issuer (arrivals ++ reports.getD issuer []) := by
+  unfold parkedReport; rfl
+
+theorem heldReach_def (held : Held) : held.reach = [(held.scope, .element held.occurrence.element)] := by
+  unfold Held.reach; rfl
 
 /-- `Variables.ofBindings` inserts the bindings in order, so a name bound twice keeps the value bound last. -/
 theorem ofBindings_eq (bindings : List (String × Value)) :
@@ -305,11 +396,6 @@ theorem featureSlotsClear_eq_of {slots : FeatureSlots} (keyed : RunsKeyed slots.
       heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
       multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope } := by
   rw [featureSlotsClear_eq, clearRuns_eq inside keyed, heldFilter_eq heldKeyed fun scope => !inside.contains scope]
-
-/-- Clearing scope occurrences keeps the parking order index indexing the arrivals (`clear_covers`). -/
-theorem clear_indexed {slots : FeatureSlots} (covers : Covers slots.parkedIndex slots.parkedMap) (inside nested : List ScopeOccurrenceId) :
-    Covers (slots.clear inside nested).parkedIndex (slots.clear inside nested).parkedMap := by
-  rw [featureSlotsClear_eq]; exact clear_covers covers inside
 
 /-- The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`Feature.Flow.positions`,
 CIB-INT-0016): each held occurrence, which leaves by its outgoing flows once its InputSet is available, and each
@@ -969,12 +1055,34 @@ theorem putRun_runs (compensation : Compensations) (run : CompensationRun) :
     (compensation.putRun run).runs = runList (compensation.runMap.put run) := by
   rw [runs_eq, putRun_runMap]
 
+/-- `mem_put_or` read through `putRun`, for any compensations whose run map is the one `putRun` writes (`map`). -/
+theorem mem_putRun_or {c d : Compensations} {next run : CompensationRun} (member : run ∈ d.runs)
+    (map : d.runMap = (c.putRun next).runMap := by exact rfl) : run ∈ runList c.runMap ∨ run = next :=
+  mem_put_or (by rw [runs_eq, map, putRun_runMap] at member; exact member)
+
+/-- `mem_put_old` read through `putRun`. -/
+theorem mem_putRun_old {c : Compensations} {next run : CompensationRun} (inside : run ∈ runList c.runMap)
+    (apart : run.key ≠ next.key) : run ∈ (c.putRun next).runs := by
+  rw [putRun_runs]; exact mem_put_old inside apart
+
+@[simp] theorem resumes_unholdContext (compensation : Compensations) (key : RunKey) (context : ScopeOccurrenceId) :
+    (compensation.unholdContext key context).resumes = compensation.resumes := by
+  unfold Compensations.unholdContext; rfl
+
 @[simp] theorem removeRun_runMap (compensation : Compensations) (key : RunKey) :
     (compensation.removeRun key).runMap = compensation.runMap.erase key := by
   unfold Compensations.removeRun; rfl
 
 @[simp] theorem removeRun_retained (compensation : Compensations) (key : RunKey) :
     (compensation.removeRun key).retained = compensation.retained := by
+  unfold Compensations.removeRun; rfl
+
+@[simp] theorem removeRun_touchedRuns (compensation : Compensations) (key : RunKey) :
+    (compensation.removeRun key).touchedRuns = compensation.touchedRuns := by
+  unfold Compensations.removeRun; rfl
+
+@[simp] theorem removeRun_touchedRetained (compensation : Compensations) (key : RunKey) :
+    (compensation.removeRun key).touchedRetained = compensation.touchedRetained := by
   unfold Compensations.removeRun; rfl
 
 /-- Taking a context off one run's record by its key is the map over every record that trims that one alone. -/

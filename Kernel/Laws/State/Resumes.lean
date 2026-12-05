@@ -25,6 +25,7 @@ theorem retained_resumes {compensation : Compensations} (counted : ResumesCounte
 
 theorem putRun_resumes {compensation : Compensations} (counted : ResumesCounted compensation) (run : CompensationRun) :
     ResumesCounted (compensation.putRun run) := by
+  rw [putRun_def]
   show ReachCounts (reachUnmark (reachMark compensation.resumes run.toRecord.reach)
     ((compensation.runMap[run.key]?).toList.flatMap RunRecord.reach)) (resumeEntries (compensation.runMap.put run))
   refine ReachCounts.shift counted _ _ fun x => ?_
@@ -39,6 +40,7 @@ theorem startRun_resumes {compensation : Compensations} (counted : ResumesCounte
 
 theorem removeRun_resumes {compensation : Compensations} (counted : ResumesCounted compensation) (key : RunKey) :
     ResumesCounted (compensation.removeRun key) := by
+  rw [removeRun_def]
   show ReachCounts (reachUnmark compensation.resumes ((compensation.runMap[key]?).toList.flatMap RunRecord.reach))
     (resumeEntries (compensation.runMap.erase key))
   rw [← reachMark_nil compensation.resumes]
@@ -50,10 +52,12 @@ theorem removeRun_resumes {compensation : Compensations} (counted : ResumesCount
 /-- Ending a context's run keeps the run's resume, so the resume index. -/
 theorem unholdContext_resumes {compensation : Compensations} (counted : ResumesCounted compensation) (key : RunKey)
     (context : ScopeOccurrenceId) : ResumesCounted (compensation.unholdContext key context) := by
-  refine ReachCounts.congr (show ReachCounts (compensation.unholdContext key context).resumes _ from counted) fun x => ?_
+  have same : (compensation.unholdContext key context).resumes = compensation.resumes := by rw [unholdContext_def]
+  refine ReachCounts.congr (show ReachCounts (compensation.unholdContext key context).resumes (resumeEntries compensation.runMap)
+    by rw [same]; exact counted) fun x => ?_
   rw [unholdContext_runMap]
   have keep : ∀ (record : RunRecord) (c : Bool), (if c = true then { record with running := record.running.filter (·.1 != context) }
-      else record).reach = record.reach := fun _ c => by cases c <;> rfl
+      else record).reach = record.reach := fun _ c => by cases c <;> simp [runRecordReach_def]
   simp only [resumeEntries, Std.ExtTreeMap.toList_map, List.flatMap_map, keep]
 
 theorem dropScopes_resumes {compensation : Compensations} (counted : ResumesCounted compensation)
@@ -80,6 +84,7 @@ theorem retained_triggers {compensation : Compensations} (counted : TriggersCoun
 theorem putRun_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (run : CompensationRun) :
     TriggersCounted (compensation.putRun run) := by
   intro name
+  rw [putRun_def]
   show (countUnmark (countMark compensation.triggers [run.trigger.processInstanceId])
     ((compensation.runMap[run.key]?).toList.map fun _ => run.trigger.processInstanceId)).getD name 0 =
       ((compensation.runMap.put run).keys.map (·.trigger.processInstanceId)).count name
@@ -98,6 +103,7 @@ theorem startRun_triggers {compensation : Compensations} (counted : TriggersCoun
 theorem removeRun_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (key : RunKey) :
     TriggersCounted (compensation.removeRun key) := by
   intro name
+  rw [removeRun_def]
   show (countUnmark compensation.triggers ((compensation.runMap[key]?).toList.map fun _ =>
     key.trigger.processInstanceId)).getD name 0 = ((compensation.runMap.erase key).keys.map (·.trigger.processInstanceId)).count name
   rw [← countMark_nil compensation.triggers]
@@ -110,7 +116,7 @@ theorem removeRun_triggers {compensation : Compensations} (counted : TriggersCou
 /-- Ending a context's run keeps the run, so the trigger index. -/
 theorem unholdContext_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (key : RunKey)
     (context : ScopeOccurrenceId) : TriggersCounted (compensation.unholdContext key context) := fun name => by
-  show compensation.triggers.getD name 0 = _
+  rw [show (compensation.unholdContext key context).triggers = compensation.triggers by rw [unholdContext_def]]
   rw [unholdContext_runMap, Std.ExtTreeMap.keys_map]
   exact counted name
 

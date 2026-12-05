@@ -284,13 +284,22 @@ theorem TouchedCommitted.unhold {c : Compensations} (committed : TouchedCommitte
 theorem TouchedCommitted.remove {c : Compensations} (committed : TouchedCommitted c) (key : RunKey) :
     TouchedCommitted (c.removeRun key) :=
   committed.keep (fun run member => by rw [runs_eq, removeRun_runMap, mem_runList_erase] at member; exact member.1)
-    ⟨.refl _, fun _ held => held, Nat.min_le_right _ _⟩
+    ⟨by simp only [removeRun_retained]; exact .refl _, fun _ held => by rw [removeRun_touchedRuns]; exact held,
+      by simp only [removeRun_retained, removeRun_touchedRetained]; exact Nat.min_le_right _ _⟩
 
 /-- A sublist of the retained records keeps what the closure did not write committed. -/
 theorem TouchedCommitted.take {c : Compensations} (committed : TouchedCommitted c) {kept : List Compensable}
     (sub : kept.Sublist c.retained) :
     TouchedCommitted { c with retained := kept, touchedRetained := min kept.length c.touchedRetained } :=
   ⟨committed.1, fun record member => committed.2 record (mem_take_of_sublist sub (Nat.le_refl _) member)⟩
+
+/-- A run put and a sublist of the retained records kept, as `State.startRun` writes them, keep what the closure did
+not write committed. -/
+theorem TouchedCommitted.startRun {c : Compensations} (committed : TouchedCommitted c) {run : CompensationRun}
+    {kept : List Compensable} (sub : kept.Sublist c.retained) :
+    TouchedCommitted { c.putRun run with retained := kept, touchedRetained := min kept.length c.touchedRetained } := by
+  have taken := (committed.put run).take (kept := kept) (by rw [putRun_retained]; exact sub)
+  rwa [putRun_touchedRetained] at taken
 
 /-- A sublist of the retained records followed by added ones, the added marked, keeps what the closure did not write
 committed. -/

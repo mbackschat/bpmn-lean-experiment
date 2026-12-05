@@ -306,8 +306,8 @@ theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (cou
     refine count_renamed (r := commitRenaming schedule start log u) (h := renamedHeld (commitRenaming schedule start log u)) (by
       rw [heldList_toList, heldList_toList, List.map_map]
       exact perm) (fun a _ => ?_) (fun a am e member => ?_) k
-    · simp [Held.reach, renameId_eq]
-    · simp only [Held.reach, List.mem_singleton] at member
+    · simp [Laws.State.heldReach_def, renameId_eq]
+    · simp only [Laws.State.heldReach_def, List.mem_singleton] at member
       rw [member]
       obtain ⟨same, standing, -⟩ := covered.held a.occurrence a.scope (mem_heldList.mp am)
       exact fixStanding a.scope (same ▸ standing)
@@ -319,11 +319,11 @@ theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (cou
         (fun (entry : OccurrenceId × FlowId) => ({ occurrence := entry.1, flow := entry.2 } : Parked))
     rw [List.map_map] at perm
     refine count_renamed (r := commitRenaming schedule start log u) (h := renamedParked (commitRenaming schedule start log u)) (by
-      unfold parkedList
+      simp only [Laws.State.parkedList_def]
       rw [List.map_map]
       exact perm) (fun a _ => ?_) (fun a am e member => ?_) k
-    · simp [Parked.reach, renameId_eq]
-    · simp only [Parked.reach, List.mem_singleton] at member
+    · simp [Laws.State.parkedReach_def, renameId_eq]
+    · simp only [Laws.State.parkedReach_def, List.mem_singleton] at member
       rw [member]
       exact fixStanding a.occurrence.scope (owned.parkedScopes a am)
   rw [reachEntries_count, reachEntries_count, tokens, items, scopes, parked, held]
@@ -331,13 +331,13 @@ theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (cou
 /-- A suspended occurrence moved to another scope occurrence holds its positions there. -/
 theorem suspendedReach_rescoped (waiting : Suspended) (scope : ScopeOccurrenceId) :
     Suspended.reach { waiting with scope } = (Suspended.reach waiting).map fun entry => (scope, entry.2) := by
-  unfold Suspended.reach
+  simp only [Laws.State.suspendedReach_def]
   cases waiting.leave <;> simp [List.map_map]
 
 /-- A suspended occurrence holds its positions in its own scope occurrence. -/
 theorem suspendedReach_scope {waiting : Suspended} {e : ScopeOccurrenceId × ReachKey} (member : e ∈ waiting.reach) :
     e.1 = waiting.scope := by
-  unfold Suspended.reach at member
+  simp only [Laws.State.suspendedReach_def] at member
   cases leaves : waiting.leave <;> simp [leaves] at member <;> (try obtain ⟨_, _, rfl⟩ := member) <;> (try rw [member]) <;> rfl
 
 /-- At a standing scope occurrence `x` the renaming fixes, a commit keeps the positions the compensation runs' resumes
@@ -457,7 +457,7 @@ theorem initial_seeded {hooks : Hooks} {ctx : Ctx} {payload : StartInput} {initi
   refine ⟨fresh.2.2, fresh.2.1, ⟨fun slot inside _ _ => ?_, fun slot p dirty => by simp at dirty⟩⟩
   have tagged : Tagged initial.slots.parkedIndex := by
     rw [fresh.1]
-    exact tagged_of_covers (parked := ∅) fun place => by simp [parkedList]
+    exact tagged_of_covers (parked := ∅) fun place => by simp [Laws.State.parkedList_def]
   obtain ⟨q, member, -⟩ := (mem_joinScopes tagged).mp (mem_joinSlots.mp inside).1
   rw [fresh.1] at member
   simp at member
