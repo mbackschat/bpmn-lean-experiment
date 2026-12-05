@@ -72,18 +72,14 @@ function mark(ctx: Ctx, log: RunLog, state: State, queue: OfferQueue, slot: Slot
 }
 
 /**
- * Lean's `OfferQueue.markReported`: the queue once the unit `unit` ran from `before` to `state`, with pending each scope
- * occurrence it reported (`reporting`, among them every one whose resumes a compensation writer moved, and `parkedBy`),
- * unless `state` parks nothing. Lean appends them before the pending ones; the read marks them as a set, so they join in
- * any order. The unit runs once in its closure, so its parked arrivals are new to `state` when the parking map changed,
- * which is all `before` is read for here; Lean's definition, which reads `parkedBy` whole, takes no `before`.
+ * Lean's `OfferQueue.markReported`: the queue once the unit `unit` ran to `state`, with pending each scope occurrence it
+ * reported (`reporting`, among them every one whose resumes a compensation writer moved, and `parkedBy`), unless `state`
+ * parks nothing. Lean appends them before the pending ones; the read marks them as a set, so they join in any order.
  */
-export function offerQueueMarkReported(unit: UnitKey, before: State, state: State, queue: OfferQueue): OfferQueue {
+export function offerQueueMarkReported(unit: UnitKey, state: State, queue: OfferQueue): OfferQueue {
   if (state.slots.parked === null) return queue;
   let scopes: ReportList = null;
-  if (state.slots.parkedBy !== before.slots.parkedBy) {
-    for (const waiting of orderedGetD(state.slots.parkedBy, unit, compareUnitKey, [])) scopes = { scope: waiting.scope, rest: scopes };
-  }
+  for (const waiting of orderedGetD(state.slots.parkedBy, unit, compareUnitKey, [])) scopes = { scope: waiting.scope, rest: scopes };
   let pending = queue.pending;
   if (scopes !== null) pending = { scopes, rest: pending };
   if (state.reporting !== null) pending = { scopes: state.reporting, rest: pending };

@@ -131,7 +131,7 @@ async function resumeWitness(): Promise<{ marked: number }> {
   };
   const before: State = { ...parked, slots: { ...parked.slots, compensation: slots.compensationsPutRun(parked.slots.compensation, run) } };
   const after = summarized.eraseRun(before, run.scope, run.trigger);
-  const queue = offers.offerQueueMarkReported(kernel.seedUnit, before, after, offers.offerQueuePending(null));
+  const queue = offers.offerQueueMarkReported(kernel.seedUnit, after, offers.offerQueuePending(null));
   let marked = 0;
   for (let list = queue.pending; list !== null; list = list.rest) for (let at = list.scopes; at !== null; at = at.rest) marked += 1;
   return { marked };

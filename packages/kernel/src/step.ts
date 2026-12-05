@@ -455,7 +455,7 @@ function idleIndexed(
  */
 function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: State, unit: UnitKey): Outcome {
   // Lean's `settleFrom`: the offer queue starts from the commit's renamed arrivals and the first unit's reports.
-  let offers = offerQueueMarkReported(unit, opening, start, offerQueuePending(opening.offerSeed));
+  let offers = offerQueueMarkReported(unit, start, offerQueuePending(opening.offerSeed));
   let state = start.reporting === null ? start : { ...start, reporting: null };
   let log = runRecord(emptyRunLog, unit);
   let queue = tokenQueueOf(log, state.queuedTokens);
@@ -508,13 +508,12 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
         () => committed(fired.state), state);
     }
     if (!stepped.ok) return stepped;
-    const before = state;
     state = stepped.value;
     log = runRecord(log, ran);
     queue = tokenQueueRan(queue, log, ran, state.queuedTokens);
     idleIndex = idleRankedReported(schedule, idleIndex, log, ran, state);
     runs = rereadRuns(schedule, runs, log, ran, state);
-    offers = offerQueueMarkReported(ran, before, state, offers);
+    offers = offerQueueMarkReported(ran, state, offers);
     if (state.reporting !== null) state = { ...state, reporting: null };
   }
 }
