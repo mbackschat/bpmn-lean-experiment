@@ -521,6 +521,10 @@ test("guard 15's clean-build bound is the open stage's baseline plus its approve
   assert.match(stageBudgetFindings([{ ...open, approved: "2 December" }]).join("\n"), /approval date 2 December/u);
   assert.match(stageBudgetFindings([{ ...open, budgetSeconds: 3.9 }]).join("\n"), /below the 4 s noise allowance/u);
   assert.match(stageBudgetFindings([{ ...open, baselineRun: 0 }]).join("\n"), /no hosted baseline run/u);
+  assert.match(stageBudgetFindings([{ ...open, baselineSeconds: 0 }]).join("\n"), /no baseline seconds/u);
+  assert.match(stageBudgetFindings([{ ...open, baselineSeconds: Number.POSITIVE_INFINITY }]).join("\n"), /no baseline seconds/u);
+  assert.match(stageBudgetFindings([{ ...open, budgetSeconds: Number.POSITIVE_INFINITY }]).join("\n"), /not a finite number of seconds/u);
+  assert.match(stageBudgetFindings([{ ...open, approved: "2026-13-45" }]).join("\n"), /approval date 2026-13-45/u);
 });
 
 test("the measured lane holds its Lean timings to the bounds in seconds on the reference runner", () => {

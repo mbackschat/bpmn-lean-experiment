@@ -70,6 +70,13 @@ export function cleanBuildBound(budgets: readonly StageBudget[] = stageBudgets):
   return Math.round((open.baselineSeconds + open.budgetSeconds) * 10) / 10;
 }
 
+/** Whether `text` is a `YYYY-MM-DD` date that exists in the calendar. */
+function isCalendarDate(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(text)) return false;
+  const date = new Date(`${text}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text);
+}
+
 /** What makes `budgets` unfit to bound the build: no row, a stage twice, approval out of order, a malformed row. */
 export function stageBudgetFindings(budgets: readonly StageBudget[]): string[] {
   if (budgets.length === 0) return ["G15: the stage budget table names no stage"];
@@ -78,11 +85,13 @@ export function stageBudgetFindings(budgets: readonly StageBudget[]): string[] {
     const previous = earlier.at(-1);
     return [
       ...(earlier.some((other) => other.stage === row.stage) ? [`G15: stage ${row.stage} has two rows`] : []),
-      ...(/^\d{4}-\d{2}-\d{2}$/u.test(row.approved) ? [] : [`G15: stage ${row.stage} has the approval date ${row.approved}, not YYYY-MM-DD`]),
+      ...(isCalendarDate(row.approved) ? [] : [`G15: stage ${row.stage} has the approval date ${row.approved}, not a YYYY-MM-DD calendar date`]),
       ...(previous !== undefined && row.approved < previous.approved ? [`G15: stage ${row.stage} was approved before ${previous.stage}, the row above it`] : []),
       ...(Number.isSafeInteger(row.baselineRun) && row.baselineRun > 0 ? [] : [`G15: stage ${row.stage} names no hosted baseline run`]),
-      ...(row.baselineSeconds > 0 ? [] : [`G15: stage ${row.stage} has no baseline seconds`]),
-      ...(row.budgetSeconds >= noiseAllowanceSeconds ? [] : [`G15: stage ${row.stage}'s budget ${row.budgetSeconds} s is below the ${noiseAllowanceSeconds} s noise allowance`]),
+      ...(Number.isFinite(row.baselineSeconds) && row.baselineSeconds > 0 ? [] : [`G15: stage ${row.stage} has no baseline seconds`]),
+      ...(!Number.isFinite(row.budgetSeconds)
+        ? [`G15: stage ${row.stage}'s budget ${row.budgetSeconds} is not a finite number of seconds`]
+        : row.budgetSeconds >= noiseAllowanceSeconds ? [] : [`G15: stage ${row.stage}'s budget ${row.budgetSeconds} s is below the ${noiseAllowanceSeconds} s noise allowance`]),
     ];
   });
 }
