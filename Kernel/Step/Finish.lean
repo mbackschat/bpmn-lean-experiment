@@ -34,6 +34,19 @@ def finishOf? (ctx : Ctx) (state : State) (work : SignalWork) : Option MultiInst
     | true, [body] => state.slots.multiInstanceMap[body]?.map (·.toRun body)
     | _, _ => none
 
+/-- Whether the running micro-step is a join firing offered under `BranchSchedule.orderInvariant`, a unit whose key
+ends in an offer (`UnitKey.offerUnit?`), whose completions all run as units of their own, a lone one included, so every
+firing has one unit shape (DC22). Not `UnitKey.offerBase?`, which also maps a compensation readiness root to its
+trigger's offers, where `State.offerRounds` counts them. Under `declarationDepthFirst` a re-offered Inclusive join keeps
+its lone completion in place, as CIB continues the arriving execution. -/
+def offerFiring (ctx : Ctx) (state : State) : Bool :=
+  match ctx.program.options.branchSchedule with
+  | .declarationDepthFirst => false
+  | .orderInvariant =>
+    match state.issuing.parent?, state.issuing.root with
+    | some (_, .offer _ _), _ | none, .offer _ _ => true
+    | _, _ => false
+
 /-- The least ordinal whose group unit key `key` names is neither queued nor run in the closure, which is the number
 of the group's units before, since a queued one leaves the queue only to run. A probe per earlier unit, never a scan of
 the closure's transitions. -/

@@ -86,3 +86,31 @@ test("under orderInvariant an Inclusive join fires as its own unit too", () => {
   const state = started(forked("orderInvariant", { inclusive: { candidates: [], default: null } }));
   assert.ok(joinTransitions(state).some((line) => line.startsWith("idle")), joinTransitions(state).join("; "));
 });
+
+/**
+ * `S -> X`, an Exclusive split whose default `x1` enters the Inclusive join `J` and whose `x2`, never taken, enters it
+ * through the User Task `Z`; `J` leads to the User Task `U`. `J` fires on the one arrival through `x1`.
+ */
+function single(schedule: string): Program {
+  const json = model([
+    start("S"), gateway("X", { exclusive: { candidates: ["x2"], default: "x1" } }), activity("Z", userWork()),
+    gateway("J", { inclusive: { candidates: [], default: null } }), activity("U", userWork()), end("E"),
+  ], [
+    flow("s", "S", "X"), flow("x1", "X", "J"), flow("x2", "X", "Z", { simpleBoolean: { body: { literal: { value: false } } } }),
+    flow("z", "Z", "J"), flow("j", "J", "U"), flow("u", "U", "E"),
+  ])(base());
+  const decoded = decodeProgram(wired(withOptions(json, { branchSchedule: schedule })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.equal(admit(decoded.value), null);
+  return decoded.value;
+}
+
+test("under orderInvariant an Inclusive join firing on one arrival runs its completion as a unit of its own (DC22)", () => {
+  // The idle firing ends nothing itself: its one completion is queued under its unit, as a firing that consumes two
+  // arrivals queues each, so every firing has one unit shape.
+  assert.deepEqual(joinTransitions(started(single("orderInvariant"))), ["arrive began 1 ended ", "idle began  ended ", "signal began  ended 1"]);
+});
+
+test("under declarationDepthFirst the same one-arrival Inclusive join fires in place", () => {
+  assert.deepEqual(joinTransitions(started(single("declarationDepthFirst"))), ["arrive began 1 ended 1"]);
+});

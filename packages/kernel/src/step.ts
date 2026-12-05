@@ -55,7 +55,7 @@ import { advanceClock, admitChoicesThen, command, deliverEffectResult } from "./
 import { perform, requireScope, queuedNames, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
 import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
-import { finishOf, groupKey, groupsFresh } from "./step/finish.js";
+import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
 export function signalName(next: Signal): string {
@@ -282,7 +282,7 @@ function absorb(hooks: Hooks, ctx: Ctx, before: number, state: State): Outcome {
   const queued = state.batchSignals.slice(before);
   const only = queued.length === 1 ? queued[0] ?? null : null;
   const sole = only === null ? null : signalRun(hooks, ctx, only);
-  return sole?.completion === true && finishOf(ctx, state, sole) === null
+  return sole?.completion === true && finishOf(ctx, state, sole) === null && !offerFiring(ctx, state)
     ? perform(sole, { ...state, batchSignals: state.batchSignals.slice(0, before) }) : committed(state);
 }
 

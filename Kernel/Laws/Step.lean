@@ -555,7 +555,7 @@ theorem absorb_ok {hooks : Hooks} {ctx : Ctx} {before : Nat} {state after : Stat
     dsimp only at ran
     split at ran
     · rename_i completion
-      have completion := (Bool.and_eq_true _ _ ▸ completion).1
+      have completion := (Bool.and_eq_true _ _ ▸ (Bool.and_eq_true _ _ ▸ completion).1).1
       cases sole <;> simp only [signalWork, Bool.false_eq_true] at completion
       exact .inr ⟨_, _, _, _, queued, by simpa [signalWork] using (perform_ok ran).2.2⟩
     · exact .inl (Except.ok.inj ran).symm

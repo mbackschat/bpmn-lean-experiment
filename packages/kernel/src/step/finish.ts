@@ -11,8 +11,8 @@
  */
 import { BranchSchedule, assertNever } from "../il/types.js";
 import {
-  SemanticCause, committed, compareUnitKey, compensationsGet, finishUnit, lookupRun, orderedHas, readyUnit, runAnchor,
-  semanticFailure,
+  SemanticCause, UnitRootTag, committed, compareUnitKey, compensationsGet, finishUnit, issuerUnit, lookupRun, offerBase,
+  orderedHas, readyUnit, runAnchor, semanticFailure,
   type MultiInstanceRun, type Result, type State, type UnitKey,
 } from "../state.js";
 import type { Ctx } from "../hooks.js";
@@ -31,6 +31,27 @@ export function finishOf(ctx: Ctx, state: State, work: SignalRun): MultiInstance
       const [body, ...rest] = work.acts;
       return work.completion && body !== undefined && rest.length === 0
         ? lookupRun(state.slots.multiInstances, body) : null;
+    }
+  }
+  return assertNever(ctx.program.options.branchSchedule);
+}
+
+/**
+ * Lean's `offerFiring`: whether the running micro-step is a join firing offered under `orderInvariant`, a unit whose key
+ * ends in an offer (`offerUnit`), whose completions all run as units of their own, a lone one included, so every firing
+ * has one unit shape (DC22). Not `offerBase`, which also maps a compensation readiness root to its trigger's offers.
+ * Under `declarationDepthFirst` a re-offered Inclusive join keeps its lone completion in place, as CIB continues the
+ * arriving execution.
+ */
+export function offerFiring(ctx: Ctx, state: State): boolean {
+  switch (ctx.program.options.branchSchedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return false;
+    case BranchSchedule.OrderInvariant: {
+      // Below a root, `offerBase` holds exactly for a key ending in an offer step; at a root it also holds for a readiness
+      // root, so the root's tag decides there.
+      const unit = issuerUnit(state);
+      return unit.parent !== null ? offerBase(unit) !== null : unit.root.tag === UnitRootTag.Offer;
     }
   }
   return assertNever(ctx.program.options.branchSchedule);

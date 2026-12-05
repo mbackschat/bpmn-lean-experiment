@@ -207,12 +207,13 @@ def dispatchSignal (hooks : Hooks) (ctx : Ctx) (signal : Signal) (state : State)
   (signalWork hooks ctx signal).perform state
 
 /-- Run a completion when it is the only signal the micro-step enqueued, inside the micro-step, as `dispatchSignal` runs
-it (`SignalWork.perform`); never a body's finish, which runs under its own root (`finishOf?`). -/
+it (`SignalWork.perform`); never a body's finish, which runs under its own root (`finishOf?`), nor an offered join
+firing's, which runs as a unit of its own (`offerFiring`, DC22). -/
 def absorb (hooks : Hooks) (ctx : Ctx) (before : Nat) (state : State) : Outcome :=
   match state.batchSignals.drop before with
   | [sole] =>
     let work := signalWork hooks ctx sole
-    if work.completion && (finishOf? ctx state work).isNone then
+    if work.completion && (finishOf? ctx state work).isNone && !offerFiring ctx state then
       work.perform { state with batchSignals := state.batchSignals.take before }
     else .ok state
   | _ => .ok state
