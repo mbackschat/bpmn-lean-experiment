@@ -12,7 +12,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 
 import {
-  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale,
+  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale,
   stageBudgetFindings, stageBudgets, stealTicks, worstModule,
 } from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
@@ -500,6 +500,14 @@ test("guard 9 reports an edit to a hub's laws module as a shape edit", () => {
   const report = shapeEditReport([{ sha: "d".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State.lean"] }]).join("\n");
   assert.match(report, /shape edits on this branch: 1/u);
   assert.equal(shapeEditReport([{ sha: "e".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State/Tree.lean"] }])[0], "shape edits on this branch: 0");
+});
+
+// Verify run 47531521624 read one commit at 201.7 s and 185.3 s: one reference build per job carries about 3% noise.
+test("guard 15 holds the run's mean calibrated clean build to the stage bound, never a single reading", () => {
+  assert.deepEqual(cleanBoundFindings([201.7, 185.3], 200), []);
+  assert.deepEqual(cleanBoundFindings([205, 201], 200), ["G15 kernel clean build: the mean of 2 calibrated readings, 203.0 s, is above the 200 s bound"]);
+  assert.match(cleanBoundFindings([], 200).join("\n"), /G23 kernel clean build: no calibrated reading/u);
+  assert.match(cleanBoundFindings([Number.NaN, 190], 200).join("\n"), /G23 kernel clean build: a reading is not a finite number of seconds/u);
 });
 
 test("the measured lane parses module timings, enforces its bounds and rejects an unread timing", () => {

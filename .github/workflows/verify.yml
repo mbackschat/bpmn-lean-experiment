@@ -192,6 +192,8 @@ jobs:
     if: needs.changes.outputs.product1 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      clean: ${{ steps.checks.outputs.clean }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,6 +231,7 @@ jobs:
         run: node scripts/clean-committed-head.ts
 
       - name: Verify Lean executable checks
+        id: checks
         run: ./scripts/verify.sh lean-checks
 
       - name: Stage checked Lean output for the integration lane
@@ -246,6 +249,8 @@ jobs:
     if: needs.changes.outputs.product1 == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      clean: ${{ steps.growth.outputs.clean }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -275,6 +280,7 @@ jobs:
         run: node scripts/clean-committed-head.ts
 
       - name: Verify Lean growth probe
+        id: growth
         run: ./scripts/verify.sh lean-growth
 
   # The retained-evidence replay ran every scenario in one job and outgrew its 20-minute limit as scenarios were retained
@@ -651,6 +657,29 @@ jobs:
           }
           # A requested replay must have run and succeeded in every shard; a skipped job is no success.
           test "${{ github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true }}" = "false" || test "${{ needs.replace_cib_evidence.result }}" = "success"
+
+      # Guard 15 bounds the mean of the run's two calibrated clean builds: one job's reading carries its reference
+      # build's noise (Verify run 47531521624 read one commit at 201.7 s and 185.3 s).
+      - name: Check out source
+        if: needs.changes.outputs.product1 == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve pinned Node version
+        if: needs.changes.outputs.product1 == 'true'
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        if: needs.changes.outputs.product1 == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+
+      - name: Bound the run's mean clean build
+        if: needs.changes.outputs.product1 == 'true'
+        run: node scripts/kernel-build-budget.ts bound ${{ needs.verify_lean_checks.outputs.clean }} ${{ needs.verify_lean_growth.outputs.clean }}
 
   # Staged handoffs are restored only within their own run, so a verified run
   # deletes them instead of leaving them to crowd the incremental `lake-` caches

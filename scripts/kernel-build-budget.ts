@@ -16,7 +16,7 @@
  * Effect: none on the working tree. Bounds change only by owner decision.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, cpus, loadavg, tmpdir } from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -69,6 +69,32 @@ export function cleanBuildBound(budgets: readonly StageBudget[] = stageBudgets):
   if (open === undefined) throw new Error("G15: the stage budget table names no stage");
   return Math.round((open.baselineSeconds + open.budgetSeconds) * 10) / 10;
 }
+
+/**
+ * Guard 15's clean-build bound over one Verify run: the mean of its calibrated clean builds (the Lean checks job's and
+ * the growth probe's), since one reading carries its reference build's noise. Verify run 47531521624 read one commit at
+ * 201.7 s and 185.3 s, with the same build CPU as the run before; eight readings of one kernel shape spread 182-202 s
+ * (2026-12-05). The bound and its noise allowance are unchanged.
+ */
+export function cleanBoundFindings(readings: readonly number[], bound: number = cleanBuildBound()): string[] {
+  if (readings.length === 0) return ["G23 kernel clean build: no calibrated reading reached the bound"];
+  if (!readings.every(Number.isFinite)) return ["G23 kernel clean build: a reading is not a finite number of seconds"];
+  const mean = readings.reduce((sum, reading) => sum + reading, 0) / readings.length;
+  return mean > bound ? [`G15 kernel clean build: the mean of ${readings.length} calibrated readings, ${mean.toFixed(1)} s, is above the ${bound} s bound`] : [];
+}
+
+/**
+ * Where a lane records its calibrated clean build for the run's bound: the step's GitHub output (`clean`), read by
+ * `verify-complete`, and a local `verify.sh all`'s record file. With neither, the lane bounds its own single reading.
+ */
+function recordCleanBuild(seconds: number): boolean {
+  const targets = [process.env.GITHUB_OUTPUT, process.env[cleanRecordVariable]].filter((target): target is string => target !== undefined && target !== "");
+  for (const target of targets) appendFileSync(target, target === process.env.GITHUB_OUTPUT ? `clean=${seconds.toFixed(1)}\n` : `${seconds.toFixed(1)}\n`);
+  return targets.length > 0;
+}
+
+/** The environment variable naming a local `verify.sh all`'s record file of calibrated clean builds. */
+export const cleanRecordVariable = "KERNEL_BUILD_CLEAN_RECORD";
 
 /** Whether `text` is a `YYYY-MM-DD` date that exists in the calendar. */
 function isCalendarDate(text: string): boolean {
@@ -261,12 +287,21 @@ export function copyFindings(seconds: number, copies: number, modules: readonly 
   return [...findings, ...buildFindings("fourfold kernel copies build", seconds, Number.POSITIVE_INFINITY, modules, factor)];
 }
 
+/** The clean build's findings; its wall clock meets the bound here only when no record target defers it to the run. */
 function cleanBuild(lean: Lean, label: string, bound: number, factor: number): string[] {
   const build = lean(kernelTargets);
   const host = build.cpuSeconds === null ? "" : `, CPU ${build.cpuSeconds.toFixed(1)} s, host steal ${build.stealSeconds?.toFixed(1) ?? "unknown"} s`;
   console.log(`${label} clean build: ${timing(build.seconds, factor)}, ${moduleTimes(build.output).length} modules${host}`);
   if (build.status !== 0) return [`G15 ${label}: clean build failed\n${build.output}`];
-  return buildFindings(`${label} clean build`, build.seconds, bound, moduleTimes(build.output), factor);
+  const deferred = recordCleanBuild(build.seconds * factor);
+  return buildFindings(`${label} clean build`, build.seconds, deferred ? Number.POSITIVE_INFINITY : bound, moduleTimes(build.output), factor);
+}
+
+/** `bound <seconds>...`: the run's calibrated clean builds against the open stage's bound. */
+function boundRun(): string[] {
+  const readings = process.argv.slice(3).map(Number);
+  console.log(`kernel clean build readings: ${process.argv.slice(3).join(", ") || "none"}; bound ${cleanBuildBound()} s`);
+  return cleanBoundFindings(readings);
 }
 
 /** Guard 23: the dispatch scan rejects a match on a guarded type in a module that does not own it, a `Laws` module
@@ -477,10 +512,10 @@ function measureTypeScript(): string[] {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const modes: Readonly<Record<string, () => string[]>> = { calibrate, lean: measureLean, growth: growthProbe, typescript: measureTypeScript };
+  const modes: Readonly<Record<string, () => string[]>> = { calibrate, lean: measureLean, growth: growthProbe, bound: boundRun, typescript: measureTypeScript };
   const mode = modes[process.argv[2] ?? ""];
   if (mode === undefined) {
-    console.error("usage: node scripts/kernel-build-budget.ts calibrate|lean|growth|typescript");
+    console.error("usage: node scripts/kernel-build-budget.ts calibrate|lean|growth|bound <seconds>...|typescript");
     process.exit(2);
   }
   const findings = mode();

@@ -87,8 +87,13 @@ case "${1:-all}" in
   all)
     verify_common
     verify_lean_library
+    # Guard 15 bounds the mean of the two lanes' calibrated clean builds, as hosted `verify-complete` does.
+    KERNEL_BUILD_CLEAN_RECORD=$(mktemp)
+    export KERNEL_BUILD_CLEAN_RECORD
     verify_lean_checks
     verify_lean_growth
+    node scripts/kernel-build-budget.ts bound $(cat "$KERNEL_BUILD_CLEAN_RECORD")
+    rm -f "$KERNEL_BUILD_CLEAN_RECORD"
     verify_runtime
     verify_temporal
     verify_pipeline
