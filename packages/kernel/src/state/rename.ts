@@ -264,9 +264,10 @@ export function recountBusy(state: State): State {
 
 /**
  * Every derived index of `state` rebuilt from the content it summarizes: the busy and reach indexes recounted
- * (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`) and the running-context,
- * resume and trigger indexes built afresh (`holdersOf`, `resumesOf`, `runTriggersOf`), as `renameState` rebuilds them, and
- * the parking order index built afresh (`parkedIndexOf`), which `renameState` renames at the closure's arrivals instead.
+ * (`recountBusy`), the owner, attachment and element indexes built afresh (`ownersOf`, `itemsOf`), as the bulk rename
+ * (`renameState`) rebuilds them, the running-context, resume and trigger indexes built afresh (`holdersOf`, `resumesOf`,
+ * `runTriggersOf`), which `renameState` moves at the runs it renames instead (`compensationsMoveRuns`), and the parking
+ * order index built afresh (`parkedIndexOf`), which `renameState` renames at the closure's arrivals instead.
  * What the host restores a decoded state to, since the wire carries no derived index. The wire carries no commit's
  * renamed arrivals either, so the offer seed holds every parked arrival's scope occurrence, which offers every join slot.
  */
