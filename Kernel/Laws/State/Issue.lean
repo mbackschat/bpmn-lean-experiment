@@ -105,6 +105,13 @@ theorem notAfter_fresh (units : UnitKey → UnitKey → Ordering) (u v : UnitKey
     Issue.notAfter units (.fresh unit index) (.committed b) = false := by
   simp only [Issue.notAfter]
 
+theorem notAfter_fresh_fresh (units : UnitKey → UnitKey → Ordering) (unit : UnitKey) (index : Nat) (other : UnitKey)
+    (index' : Nat) : Issue.notAfter units (.fresh unit index) (.fresh other index') = match units unit other with
+      | .lt => true
+      | .gt => false
+      | .eq => decide (index ≤ index') := by
+  unfold Issue.notAfter; rfl
+
 /-- Two positions each not after the other are one, under a unit order whose ties are equal keys (DC13). -/
 theorem notAfter_antisymm {units : UnitKey → UnitKey → Ordering} [Std.OrientedCmp units]
     (tied : ∀ a b, units a b = .eq → a = b) {p q : Issue} (first : Issue.notAfter units p q = true)

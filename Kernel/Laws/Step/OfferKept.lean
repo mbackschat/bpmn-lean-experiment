@@ -159,12 +159,12 @@ theorem notAfter_record {schedule : BranchSchedule} {log : RunLog} {unit : UnitK
   | orderInvariant => rfl
   | declarationDepthFirst =>
     cases p with
-    | committed a => cases q <;> rfl
+    | committed a => cases q <;> simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh]
     | fresh u i =>
       cases q with
-      | committed b => rfl
+      | committed b => simp only [Laws.State.notAfter_fresh_committed]
       | fresh v j =>
-        simp only [Issue.notAfter, issuerOrder, compareLex, compareOn, orderKey_fst,
+        simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh, issuerOrder, compareLex, compareOn, orderKey_fst,
           runPosition_kept unlogged (lp u i rfl), runPosition_kept unlogged (lq v j rfl)]
 
 /-- Between micro-steps every fresh position of an occurrence record of a well-formed state is a unit's the log
@@ -233,7 +233,7 @@ theorem slotsAgree_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after
       · rintro ⟨w, member, fresh, rfl⟩
         have old := (same w scope).mp member
         exact ⟨w, old, fresh, by rw [parkedRank_record unlogged (logged w old)]⟩
-  · simp only [Ctx.positionLe]
+  · simp only [Laws.Hooks.positionLe_eq]
     exact notAfter_record unlogged (logged a aIn) (logged b bIn)
   · obtain ⟨w, member, rfl⟩ := parked_of_contains contains
     exact (reach_unreported reachSince unreported ⟨w, member, scope⟩).2.1 _ scope contains

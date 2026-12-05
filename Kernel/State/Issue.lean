@@ -199,7 +199,7 @@ instance : Std.LawfulEqOrd ClaimSlot where
 one, which the closure in progress issued; two pending positions by their units under `units`, then by their index in the
 unit. `units` is the closure's order of units, which `unitCtx` chooses by the branch schedule, so every site that
 orders positions reads that one choice. -/
-@[expose] def Issue.notAfter (units : UnitKey → UnitKey → Ordering) : Issue → Issue → Bool
+def Issue.notAfter (units : UnitKey → UnitKey → Ordering) : Issue → Issue → Bool
   | .committed a, .committed b => a ≤ b
   | .committed _, .fresh _ _ => true
   | .fresh _ _, .committed _ => false

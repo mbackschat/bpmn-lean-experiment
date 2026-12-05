@@ -414,7 +414,7 @@ theorem positionLe_committed {ctx ctx' : Ctx} {a b : Issue} (ca : a.isFresh = fa
   | committed m =>
     cases b with
     | fresh _ _ => simp at cb
-    | committed n => rfl
+    | committed n => simp only [Laws.Hooks.positionLe_eq, Laws.State.notAfter_committed]
 
 /-! ## A commit leaves a rested state -/
 

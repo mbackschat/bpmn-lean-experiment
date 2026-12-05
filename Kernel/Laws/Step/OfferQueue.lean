@@ -4,6 +4,7 @@ public import Kernel.Step.OfferQueue
 public import Kernel.Laws.Step.OfferSlots
 public import Kernel.Laws.Step.OfferSkip
 import all Kernel.Step.OfferQueue
+import Kernel.Laws.Hooks
 
 /-! # Laws of the step function: the offer queue (DC21)
 
@@ -265,15 +266,15 @@ theorem place_lt_ddf {log : RunLog} {p q : Issue} {k k' : SlotKey}
   | committed a =>
     cases q with
     | committed b =>
-      simp only [Issue.notAfter, decide_eq_true_eq] at le tie
+      simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh, decide_eq_true_eq] at le tie
       simp only [offerOrder, compareLex, compareOn, Std.ReflCmp.compare_self]
       exact nat_then_lt le tie
     | fresh v j => rfl
   | fresh u i =>
     cases q with
-    | committed b => simp [Issue.notAfter] at le
+    | committed b => simp [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh] at le
     | fresh v j =>
-      simp only [Issue.notAfter, issuerOrder, compareLex, compareOn, orderKey_fst] at le tie
+      simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh, issuerOrder, compareLex, compareOn, orderKey_fst] at le tie
       simp only [offerOrder, compareLex, compareOn, Std.ReflCmp.compare_self]
       cases ranks : compare (log.runPosition u) (log.runPosition v) with
       | lt => rfl
@@ -318,7 +319,7 @@ theorem offerKeys_sorted {ctx : Ctx} {log : RunLog} {state : State} (tagged : Ta
     rw [schedule] at issuers
     simp only
     have le_eq : ∀ p q, ctx.positionLe p q = Issue.notAfter (issuerOrder .declarationDepthFirst log) p q := fun p q => by
-      simp only [Ctx.positionLe, issuers]
+      simp only [Laws.Hooks.positionLe_eq, issuers]
     have sorted := mergeSort_lex (le := fun a b : SlotKey × Issue => ctx.positionLe a.2 b.2)
       (l := (joinSlots state).map fun slot => (slot, slotPosition ctx state slot))
       (r := fun a b => compare a.1 b.1 = .lt)

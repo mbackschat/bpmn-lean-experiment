@@ -229,7 +229,8 @@ theorem rested_seeded {hooks : Hooks} (stable : OfferStable hooks) {program : Pr
   rw [seed] at unseeded
   exact slotTry_transport (ctx := settleCtx ctx {} before) (ctx' := settleCtx ctx {} start) stable
     ⟨rfl, tagged, slots ▸ tagged, fun _ _ => by rw [slots], fun _ _ => by simp only [runsOf_slots {} slots],
-      fun _ _ => by rw [slots], fun _ _ _ _ _ _ => rfl⟩ rested.1 (batch.trans rested.1) keys
+      fun _ _ => by rw [slots],
+      fun _ _ _ _ _ _ => by rw [Laws.Hooks.positionLe_eq, Laws.Hooks.positionLe_eq]⟩ rested.1 (batch.trans rested.1) keys
     (fun _ o _ _ found => ⟨o, by simp only [Laws.State.occurrence?_def] at found ⊢; rw [records]; exact found, rfl, rfl⟩)
     ⟨by rw [reach], by rw [slots]⟩ (rested.2 running ctx same slot ((joins slot).mp inside) unseeded)
 
