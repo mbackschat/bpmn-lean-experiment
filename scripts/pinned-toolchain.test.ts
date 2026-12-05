@@ -118,6 +118,15 @@ test("keeps concurrent local Lean processes below the brake and the brake within
   assert.ok(brakeMib <= Math.floor(5e9 / 2 ** 20));
 });
 
+// The local brakes protect the owner's host and change only by owner decision (docs/kernel/ENGINEERING-POLICY.md, the Lean
+// and Node bullets). The figures are restated here, as `pipeline-budget.test.ts` restates its budget, so that a change shows
+// as a guard edit in review and never as a silent manifest edit; the environment can only lower them (`memory-brake.test.ts`).
+test("pins the local Node and Lean memory-brake figures, which only an owner decision changes", async () => {
+  const pins = await ownerPins();
+  assert.equal(pins.nodeMemoryBrakeMib, "2048", "config.nodeMemoryBrakeMiB changed: a different Node brake is an owner decision, edited here only with that approval");
+  assert.equal(pins.leanMemoryBrakeMib, "4768", "config.leanMemoryBrakeMiB changed: a different Lean brake is an owner decision, edited here only with that approval");
+});
+
 test("derives the pins in every wrapper, doctor, and CI consumer", async () => {
   const pins = await ownerPins();
   const workflows: string[] = [];
