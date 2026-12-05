@@ -447,7 +447,7 @@ theorem FrameAlongside.withdrawInside {rel : State → Prop} {program : Program}
     (kept : rel s) (scope : ScopeOccurrenceId) : rel (s.withdrawInside scope) := by
   rw [Laws.State.withdrawInside_eq]
   exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
-    (reachStep := .shift [] _ rfl rfl rfl)) kept
+    (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)) kept
 
 /-- Withdrawing the items inside scope occurrences, one after another, moves nothing `rel` reads. -/
 theorem FrameAlongside.withdrawAll {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) :
@@ -463,7 +463,7 @@ theorem FrameAlongside.withdrawOccurrence {rel : State → Prop} {program : Prog
   refine side.withdrawAll _ _ (side.disarm _ id (Laws.State.closeOwnItems_wellFormed formed id) ?_)
   rw [Laws.State.closeOwnItems_def]
   exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
-    (reachStep := .shift [] _ rfl rfl rfl)) kept
+    (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)) kept
 
 /-- Cancelling an occurrence of a well-formed state withdraws its items (`FrameAlongside.withdrawOccurrence`), removes
 it (`FrameAlongside.removeOccurrence`, given what dropping a record that owns no scope occurrence keeps) and journals
@@ -563,7 +563,7 @@ theorem FrameAlongside.closeItem {program : Program} (side : FrameAlongside prog
     rel (s.closeItem id) := by
   rw [Laws.State.closeItem_eq]
   exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
-    (reachStep := .shift [] _ rfl rfl rfl)) kept
+    (reachStep := .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)) kept
 
 end Items
 

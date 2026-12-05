@@ -69,14 +69,14 @@ theorem flatMap_toList_filterMap {α β γ : Type} (l : List α) (g : α → Opt
 
 theorem emit_reach {s : State} (counted : ReachCounted s) (flows : List FlowId) (scope : ScopeOccurrenceId) :
     ReachCounted (s.emit flows scope) := by
-  refine counted.shift ((flows.map (Token.flow · scope)).flatMap Token.flowReach) [] (by rw [emit_eq]; rfl) fun x => ?_
+  refine counted.shift ((flows.map (Token.flow · scope)).flatMap Token.flowReach) [] (by rw [emit_eq]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   rw [reachEntries_count, reachEntries_count, emit_eq]
   simp only [allQueuedTokens, List.flatMap_append, List.count_append, List.count_nil]
   omega
 
 theorem deferBegins_reach {s : State} (counted : ReachCounted s) (requests : List BeginRequest) :
     ReachCounted (s.deferBegins requests) := by
-  refine counted.shift [] [] (by rw [deferBegins_eq]; rfl) fun x => ?_
+  refine counted.shift [] [] (by rw [deferBegins_eq]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have none : ((requests.map Token.begin).reverse.flatMap Token.flowReach) = [] := by
     simp [List.flatMap_reverse, Token.flowReach]
   rw [reachEntries_count, reachEntries_count, deferBegins_eq]
@@ -85,7 +85,7 @@ theorem deferBegins_reach {s : State} (counted : ReachCounted s) (requests : Lis
 
 theorem closeItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (id : ItemKey) :
     ReachCounted (s.closeItem id) := by
-  refine counted.shift [] ((s.openItems[id]?).toList.flatMap OpenItem.elementReach) (by rw [closeItem_eq]; rfl) fun x => ?_
+  refine counted.shift [] ((s.openItems[id]?).toList.flatMap OpenItem.elementReach) (by rw [closeItem_eq]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have := count_flatMap_erase (key := OpenItem.id) keyed id OpenItem.elementReach x
   rw [reachEntries_count, reachEntries_count, closeItem_eq]
   simp only [allQueuedTokens, itemList_toList, values, List.count_nil] at *
@@ -94,7 +94,7 @@ theorem closeItem_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy 
 theorem closeOwnItems_reach {s : State} (counted : ReachCounted s) (keyed : KeyedBy s.openItems) (id : OccurrenceId) :
     ReachCounted (s.closeOwnItems id) := by
   refine counted.shift [] (((itemList s.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.elementReach)
-    (by rw [closeOwnItems_eq _ _ keyed]; rfl) fun x => ?_
+    (by rw [closeOwnItems_eq _ _ keyed]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have kept := values_filter_val s.openItems fun item => item.id.occurrence != id
   have := count_flatMap_filter (itemList s.openItems) (·.id.occurrence == id) OpenItem.elementReach x
   rw [reachEntries_count, reachEntries_count, closeOwnItems_eq _ _ keyed]
@@ -126,7 +126,7 @@ theorem park_reach {s : State} (counted : ReachCounted s) (waiting : Parked) : R
   omega
 
 theorem unpark_reach {s : State} (counted : ReachCounted s) (consumed : List Parked) : ReachCounted (s.unpark consumed) := by
-  refine counted.shift [] ((State.unparkedOf s.slots.parkedMap consumed).flatMap Parked.reach) (by rw [unpark_eq]; rfl)
+  refine counted.shift [] ((State.unparkedOf s.slots.parkedMap consumed).flatMap Parked.reach) (by rw [unpark_eq]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl)
     fun x => ?_
   have hp := unparkedOf_perm s.slots.parkedMap consumed
   have hc := (List.Perm.flatMap_right Parked.reach hp).count_eq x
@@ -160,7 +160,7 @@ theorem flatMap_reach_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey
 /-- Changing an open item's kind keeps its scope occurrence, element and passivity, so its position. -/
 theorem rekindItem_reach {s : State} (counted : ReachCounted s) (id : ItemKey) (kind : OpenKind) :
     ReachCounted (s.rekindItem id kind) := by
-  refine counted.shift [] [] (by rw [rekindItem_eq]; rfl) fun x => ?_
+  refine counted.shift [] [] (by rw [rekindItem_eq]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have := congrArg (List.count x) (flatMap_reach_rekind id kind s.openItems.toList)
   rw [reachEntries_count, reachEntries_count, rekindItem_eq]
   simp only [allQueuedTokens, itemList_toList, List.count_nil] at *
@@ -172,7 +172,7 @@ theorem take_reach {s : State} (counted : ReachCounted s) (unit : UnitKey) (busy
     (reports : IdleReports) (index : TokenIndex) (reached : List ScopeOccurrenceId) :
     ReachCounted { s with queuedTokens := s.queuedTokens.erase unit, idled := reports, tokensIn := index, busyCount := busy, reporting := reached
                           reachIn := reachUnmark s.reachIn ((s.queuedTokens[unit]?).toList.flatMap Token.flowReach) } := by
-  refine counted.shift [] ((s.queuedTokens[unit]?).toList.flatMap Token.flowReach) rfl fun x => ?_
+  refine counted.shift [] ((s.queuedTokens[unit]?).toList.flatMap Token.flowReach) (by simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have := count_flatMap_erase_pair s.queuedTokens unit (fun _ => Token.flowReach) x
   rw [reachEntries_count, reachEntries_count]
   simp only [allQueuedTokens, List.flatMap_append, List.flatMap_map, List.count_append, List.count_nil] at *
@@ -193,7 +193,7 @@ theorem unqueueAll_reach {s t : State} (counted : ReachCounted s) (queue : t.que
   have queued : s.allTokens.take s.queuedTokens.size = s.queuedTokens.toList.map (·.2) := by
     rw [allTokens_eq, allQueuedTokens]
     exact List.take_left' (by rw [List.length_map, Std.ExtTreeMap.length_toList])
-  refine counted.shift [] ((s.queuedTokens.toList.map (·.2)).flatMap Token.flowReach) (by rw [index, queued]; rfl) fun x => ?_
+  refine counted.shift [] ((s.queuedTokens.toList.map (·.2)).flatMap Token.flowReach) (by rw [index, queued]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   rw [reachEntries_count, reachEntries_count]
   simp only [allQueuedTokens, List.flatMap_append, List.count_append, List.count_nil] at *
   rw [queue, batch, items, scopes, slots]
@@ -215,7 +215,7 @@ theorem queueBatch_reach {s : State} (counted : ReachCounted s) (unit : UnitKey)
   have slots : (s.queueBatch unit grouped).slots = s.slots := by rw [queueBatch_grouped_eq]
   refine counted.shift [] ((s.batchTokens.zipIdx.filterMap fun (entry : Token × Nat) =>
     s.queuedTokens[unit.tokenUnit entry.2]?).flatMap Token.flowReach)
-    (by rw [queueBatch_grouped_eq, ← flatMap_toList_filterMap]; rfl) fun x => ?_
+    (by rw [queueBatch_grouped_eq, ← flatMap_toList_filterMap]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   rw [reachEntries_count, reachEntries_count, items, scopes, slots]
   have := (List.perm_iff_count.mp moved) x
   simp only [allQueuedTokens, inserted, batch, List.append_nil, List.flatMap_append, List.count_append, List.count_nil]
@@ -259,7 +259,7 @@ theorem enterCalled_reach {s : State} (counted : ReachCounted s) (keyed : Scopes
 theorem initial_reach (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     ReachCounted (State.initial instanceId variables businessKey) := by
   rw [initial_eq]
-  refine ReachCounts.congr (ReachCounts.recount []) fun x => ?_
+  refine ReachCounts.congr (by simpa only [Laws.State.reachMark_nil] using ReachCounts.recount []) fun x => ?_
   have root := ((toList_insert_perm_erase (m := (∅ : ScopeMap)) (unit := State.root)
     (value := { id := State.root, element := none, position := 0 })).map (·.2)).flatMap_right ScopeOccurrence.elementReach
   rw [reachEntries_count, scopeList_toList, root.count_eq]
@@ -312,7 +312,7 @@ theorem Reserves.reach {before after : State} {element : ElementId} {scope : Sco
 theorem disarm_reach {s : State} (counted : ReachCounted s) (ready : RangeKeyed s) (indexed : AttachedIndexed s)
     (host : OccurrenceId) : ReachCounted (s.disarm host) := by
   refine counted.shift [] (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.elementReach)
-    (by rw [disarm_eq ready indexed]; rfl) fun x => ?_
+    (by rw [disarm_eq ready indexed]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have kept := values_filter_val s.openItems fun item => item.attachedTo != some host
   have := count_flatMap_filter (itemList s.openItems) (·.attachedTo == some host) OpenItem.elementReach x
   rw [reachEntries_count, reachEntries_count, disarm_eq ready indexed]
@@ -325,7 +325,7 @@ theorem disarm_reach {s : State} (counted : ReachCounted s) (ready : RangeKeyed 
 theorem withdrawInside_reach {s : State} (counted : ReachCounted s) (ready : RangeKeyed s) (scope : ScopeOccurrenceId) :
     ReachCounted (s.withdrawInside scope) := by
   refine counted.shift [] (((itemList s.openItems).filter fun item => (s.inside scope).contains item.scope).flatMap OpenItem.elementReach)
-    (by rw [withdrawInside_eq_of ready]; rfl) fun x => ?_
+    (by rw [withdrawInside_eq_of ready]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have kept := values_filter_val s.openItems fun item => !(s.inside scope).contains item.scope
   have := count_flatMap_filter (itemList s.openItems) (fun item => (s.inside scope).contains item.scope) OpenItem.elementReach x
   rw [reachEntries_count, reachEntries_count, withdrawInside_eq_of ready]
@@ -429,7 +429,7 @@ theorem clearInside_reach {s : State} (counted : ReachCounted s) (indexed : Toke
       rcases (mem_subtree s le scope entry.id).mp member with same | below
       · simp [same] at other
       · exact ((mem_nestedKeys s scope entry.id).mp below).2
-  refine counted.shift [] _ (by rw [made]; rfl) fun x => ?_
+  refine counted.shift [] _ (by rw [made]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have taken := indexed.taken_reach (s.subtree le scope) x
   have queued := count_flatMap_filter (s.queuedTokens.toList.map (·.2)) ((s.subtree le scope).contains ·.busyScope) Token.flowReach x
   have batch := count_flatMap_filter s.batchTokens ((s.subtree le scope).contains ·.busyScope) Token.flowReach x
@@ -457,7 +457,7 @@ theorem leaveScope_reach {s : State} (counted : ReachCounted s) (indexed : Token
   have made := (leaveScope_eq (le := le) s scope).1
   have keyed := clearInside_keyed (le := le) ready.scopes scope []
   refine cleared.shift [] (((s.clearInside le scope).scopes.filter fun (entry : ScopeOccurrence) => entry.id == scope).flatMap
-    ScopeOccurrence.elementReach) (by rw [made, scopes_eq, scopeList_eq, Keyed.values_filter_key (key := ScopeOccurrence.id) keyed]; rfl)
+    ScopeOccurrence.elementReach) (by rw [made, scopes_eq, scopeList_eq, Keyed.values_filter_key (key := ScopeOccurrence.id) keyed]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl)
     fun x => ?_
   have split := count_flatMap_filter (s.clearInside le scope).scopes (·.id == scope) ScopeOccurrence.elementReach x
   have tokens : allQueuedTokens (s.leaveScope le scope) = allQueuedTokens (s.clearInside le scope) := by rw [made]; rfl

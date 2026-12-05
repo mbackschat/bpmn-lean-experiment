@@ -13,7 +13,7 @@ over the tokens, items, scope occurrences and slots. `State.reachIn` counts the 
 Its TypeScript pair is `state/reach.ts`.
 -/
 
-@[expose] public section
+public section
 
 namespace Kernel
 

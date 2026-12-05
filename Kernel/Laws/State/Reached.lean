@@ -72,18 +72,18 @@ theorem ReachStep.report {s t : State} {scopes : List ScopeOccurrenceId} {ids : 
 theorem reachMark_getD_apart (index : ReachIndex) {entries : List (ScopeOccurrenceId × ReachKey)} {x : ScopeOccurrenceId}
     (apart : ∀ entry ∈ entries, entry.1 ≠ x) : (reachMark index entries).getD x ∅ = index.getD x ∅ := by
   induction entries generalizing index with
-  | nil => rfl
+  | nil => rw [Laws.State.reachMark_nil]
   | cons entry rest ih =>
-    show (reachMark (reachMark index [entry]) rest).getD x ∅ = _
+    rw [Laws.State.reachMark_cons]
     rw [ih _ fun other member => apart other (.tail _ member)]
     exact reachMark_one_other index entry.2 (apart entry (.head _))
 
 theorem reachUnmark_getD_apart (index : ReachIndex) {entries : List (ScopeOccurrenceId × ReachKey)} {x : ScopeOccurrenceId}
     (apart : ∀ entry ∈ entries, entry.1 ≠ x) : (reachUnmark index entries).getD x ∅ = index.getD x ∅ := by
   induction entries generalizing index with
-  | nil => rfl
+  | nil => rw [Laws.State.reachUnmark_nil]
   | cons entry rest ih =>
-    show (reachUnmark (reachUnmark index [entry]) rest).getD x ∅ = _
+    rw [Laws.State.reachUnmark_cons]
     rw [ih _ fun other member => apart other (.tail _ member)]
     exact reachUnmark_one_other index entry.2 (apart entry (.head _))
 
@@ -127,7 +127,8 @@ theorem ReachStep.records {s t : State} {ids : List OccurrenceId} (index : t.rea
     (records : ∀ id : OccurrenceId, id ∉ ids → t.occurrenceMap[id]? = s.occurrenceMap[id]?)
     (reports : t.reporting = s.reachReported [] ids)
     (resumes : t.slots.compensation.resumes = s.slots.compensation.resumes := by exact rfl) : ReachStep s t :=
-  .move [] [] index records reports (fun _ member => nomatch member) resumes
+  .move [] [] (by rw [index, Laws.State.reachMark_nil, Laws.State.reachUnmark_nil]) records reports (fun _ member => nomatch member)
+    resumes
 
 /-- A writer that keeps the reach index and writes the record `id` alone, reporting its scope occurrence whether or not
 an arrival is parked (`State.withoutRecord`), keeps `ReachStep`. -/

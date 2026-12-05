@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.State.Count
+import all Kernel.State.Reach
 
 /-! # Laws of the kernel state: the reach index
 
@@ -38,6 +39,19 @@ def resumeEntries (runs : RunMap) : List (ScopeOccurrenceId × ReachKey) := runs
 
 /-- The resume index counts the positions the runs' resumes hold (`Compensations.resumes`). -/
 abbrev ResumesCounted (compensation : Compensations) : Prop := ReachCounts compensation.resumes (resumeEntries compensation.runMap)
+
+/-! ## The index's upkeep: one entry after another -/
+
+@[simp] theorem reachMark_nil (index : ReachIndex) : reachMark index [] = index := by
+  unfold reachMark; rfl
+
+theorem reachMark_cons (index : ReachIndex) (entry : ScopeOccurrenceId × ReachKey) (rest : List (ScopeOccurrenceId × ReachKey)) :
+    reachMark index (entry :: rest) = reachMark (reachMark index [entry]) rest := by
+  unfold reachMark; rfl
+
+theorem reachUnmark_cons (index : ReachIndex) (entry : ScopeOccurrenceId × ReachKey) (rest : List (ScopeOccurrenceId × ReachKey)) :
+    reachUnmark index (entry :: rest) = reachUnmark (reachUnmark index [entry]) rest := by
+  unfold reachUnmark; rfl
 
 theorem compare_eq_iff_scope {x y : ScopeOccurrenceId} : compare x y = .eq ↔ x = y :=
   ⟨Std.LawfulEqCmp.eq_of_compare, fun h => h ▸ Std.ReflCmp.compare_self⟩
@@ -189,7 +203,8 @@ theorem reachUnmark_positive {index : ReachIndex} (positive : ReachPositive inde
     · rw [reachUnmark_one_other index k same] at held ⊢
       exact positive scope key held
 
-@[simp] theorem reachUnmark_nil (index : ReachIndex) : reachUnmark index [] = index := rfl
+@[simp] theorem reachUnmark_nil (index : ReachIndex) : reachUnmark index [] = index := by
+  unfold reachUnmark; rfl
 
 theorem reachMark_append (index : ReachIndex) (first second : List (ScopeOccurrenceId × ReachKey)) :
     reachMark index (first ++ second) = reachMark (reachMark index first) second := by

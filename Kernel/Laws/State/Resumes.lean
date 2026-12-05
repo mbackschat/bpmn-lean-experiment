@@ -41,6 +41,7 @@ theorem removeRun_resumes {compensation : Compensations} (counted : ResumesCount
     ResumesCounted (compensation.removeRun key) := by
   show ReachCounts (reachUnmark compensation.resumes ((compensation.runMap[key]?).toList.flatMap RunRecord.reach))
     (resumeEntries (compensation.runMap.erase key))
+  rw [← reachMark_nil compensation.resumes]
   refine ReachCounts.shift counted [] _ fun x => ?_
   have := count_flatMap_erase_pair compensation.runMap key (fun _ => RunRecord.reach) x
   simp only [resumeEntries, List.count_nil] at *
