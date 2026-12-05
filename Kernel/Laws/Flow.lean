@@ -594,6 +594,19 @@ theorem foldl_signalComplete_length (ids : List OccurrenceId) (leave : Leave) :
     simp only [List.foldl_cons]
     omega
 
+/-- **An arrival only parks (DC16).** Under `orderInvariant` a join arrival no offer runs, on its flow's target and
+with more than one incoming flow, parks and fires nothing, whatever the join's readiness and flows. -/
+theorem join_parks {ctx : Ctx} {occurrence : Occurrence} {incoming : List FlowId} {state : State} {flow : FlowId}
+    {ready : State → Bool} {flows : State → Except Failure (List FlowId)}
+    (invariant : ctx.program.options.branchSchedule = .orderInvariant) (arrived : occurrence.incoming = some flow)
+    (several : 1 < incoming.length) (unoffered : state.slots.parkedMap.contains occurrence.id = false)
+    (onTarget : ctx.program.target? flow = some occurrence.id.element) :
+    Feature.Flow.join ctx occurrence incoming state ready flows = .ok (state.park { occurrence := occurrence.id, flow }) := by
+  unfold Feature.Flow.join Feature.Flow.parksOnly
+  simp only [arrived, invariant, unoffered, onTarget, bind, Except.bind]
+  rw [ite_eq_right (by omega)]
+  simp
+
 theorem unpark_batchSignals (state : State) (consumed : List Parked) :
     (state.unpark consumed).batchSignals = state.batchSignals := by
   rw [Laws.State.unpark_eq]

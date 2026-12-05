@@ -450,6 +450,24 @@ theorem beginOccurrence_issues {s : State} {request : BeginRequest} (fresh : req
       (.fresh s.issuing (s.issueNext + 1)) (.activation ⟨s.instanceOf request.scope, request.element, role⟩) := by
   simp [State.beginOccurrence, fresh, State.activate, State.issueOccurrence, State.issue, State.recordStart]
 
+/-- A fresh begin, whole: the begun occurrence (`beginOccurrence_issues`) inserted under its key with its busy entries
+and start fact, its two issues tabled; for a law that compares two units' begins in every field. -/
+theorem beginOccurrence_eq {s : State} {request : BeginRequest} (fresh : request.reserved = none) (role : ActivationRole)
+    (sourceType : String) :
+    s.beginOccurrence request role sourceType =
+      let begun : Occurrence := ⟨⟨request.scope, request.element, .fresh s.issuing s.issueNext⟩, request.element, request.scope,
+        .fresh s.issuing (s.issueNext + 1), .fresh s.issuing s.issueNext, role, request.continuation, request.incoming, true⟩
+      ({ s with
+          issued := (s.issued.insert (.fresh s.issuing s.issueNext) (.occurrence ⟨request.scope, request.element⟩)).insert
+            (.fresh s.issuing (s.issueNext + 1)) (.activation ⟨s.instanceOf request.scope, request.element, role⟩)
+          issueNext := s.issueNext + 2, occurrenceMap := s.occurrenceMap.insert begun.id begun
+          busyCount := s.busyPut begun, idled := s.idlePut begun, reporting := s.reachReported [] [begun.id]
+          draft := { s.draft with started := s.draft.started ++ [{ occurrence := s.keyOf begun, owner := request.scope, sourceType }] } },
+        begun) := by
+  simp [State.beginOccurrence, fresh, State.activate, State.issueOccurrence, State.issue, State.recordStart, State.busyPut,
+    State.keyOf, State.idlePut, State.reachReported]
+  apply instanceOf_congr <;> rfl
+
 /-- `beginOccurrence` holds the occurrence it begins, begun. -/
 theorem beginOccurrence_mem (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     (state.beginOccurrence request role sourceType).2 ∈ (state.beginOccurrence request role sourceType).1.occurrences ∧
