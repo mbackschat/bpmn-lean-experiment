@@ -442,9 +442,9 @@ theorem closureStep_runsExact (contract : HookContract hooks inv) (phases : Clos
   unfold RunsExact at exact ⊢
   generalize ctx.program.options.branchSchedule = schedule at exact ⊢
   cases schedule with
-  | orderInvariant => rfl
+  | orderInvariant => rw [Laws.Step.scheduledRuns_orderInvariant, Laws.Step.scheduledRuns_orderInvariant]
   | declarationDepthFirst =>
-    simp only [scheduledRuns] at exact ⊢
+    simp only [Laws.Step.scheduledRuns_orderInvariant, Laws.Step.scheduledRuns_declarationDepthFirst] at exact ⊢
     rw [exact]
     exact rereadRuns_eq unlogged logged reported
 
@@ -497,9 +497,9 @@ theorem runsExact_first {schedule : BranchSchedule} {program : Program} {unit : 
     RunsExact schedule (RunLog.record {} unit) (seededRuns schedule (RunLog.record {} unit) moved) moved := by
   unfold RunsExact
   cases schedule with
-  | orderInvariant => rfl
+  | orderInvariant => rw [Laws.Step.scheduledRuns_orderInvariant, Laws.Step.scheduledRuns_orderInvariant]
   | declarationDepthFirst =>
-    simp only [scheduledRuns]
+    simp only [Laws.Step.scheduledRuns_orderInvariant, Laws.Step.scheduledRuns_declarationDepthFirst]
     rw [seededRuns_declarationDepthFirst]
     refine rereadOne_seeded fun w member fresh => Laws.State.mem_parkedReported (unit := unit) ?_
     rcases parked.2 w with same | reported

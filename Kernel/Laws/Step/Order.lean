@@ -20,6 +20,21 @@ namespace Kernel.Laws.Step
 
 open Kernel Kernel.Step
 
+/-! ## The closure's order and settle record as equations -/
+
+theorem issuerOrder_orderInvariant (log : RunLog) : issuerOrder .orderInvariant log = UnitKey.breadth.val := by
+  unfold issuerOrder; rfl
+
+theorem issuerOrder_declarationDepthFirst (log : RunLog) :
+    issuerOrder .declarationDepthFirst log = compareLex (compareOn fun unit => (orderKey log unit 0).1) compare := by
+  unfold issuerOrder; rfl
+
+theorem scheduledRuns_orderInvariant (runs : ParkedIndex) : scheduledRuns .orderInvariant runs = ∅ := by
+  unfold scheduledRuns; rfl
+
+theorem scheduledRuns_declarationDepthFirst (runs : ParkedIndex) : scheduledRuns .declarationDepthFirst runs = runs := by
+  unfold scheduledRuns; rfl
+
 /-! ## The run log -/
 
 /-- A unit just recorded ran at the next position; every other unit the log recorded keeps its own. (An unrecorded one

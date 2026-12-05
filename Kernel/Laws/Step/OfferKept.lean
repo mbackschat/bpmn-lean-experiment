@@ -156,7 +156,7 @@ theorem notAfter_record {schedule : BranchSchedule} {log : RunLog} {unit : UnitK
     {p q : Issue} (lp : ∀ u i, p = .fresh u i → u ∈ log.positions) (lq : ∀ u i, q = .fresh u i → u ∈ log.positions) :
     Issue.notAfter (issuerOrder schedule (log.record unit)) p q = Issue.notAfter (issuerOrder schedule log) p q := by
   cases schedule with
-  | orderInvariant => rfl
+  | orderInvariant => rw [Laws.Step.issuerOrder_orderInvariant, Laws.Step.issuerOrder_orderInvariant]
   | declarationDepthFirst =>
     cases p with
     | committed a => cases q <;> simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh]
@@ -164,7 +164,7 @@ theorem notAfter_record {schedule : BranchSchedule} {log : RunLog} {unit : UnitK
       cases q with
       | committed b => simp only [Laws.State.notAfter_fresh_committed]
       | fresh v j =>
-        simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh, issuerOrder, compareLex, compareOn, orderKey_fst,
+        simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh, Laws.Step.issuerOrder_orderInvariant, Laws.Step.issuerOrder_declarationDepthFirst, compareLex, compareOn, orderKey_fst,
           runPosition_kept unlogged (lp u i rfl), runPosition_kept unlogged (lq v j rfl)]
 
 /-- Between micro-steps every fresh position of an occurrence record of a well-formed state is a unit's the log
@@ -223,9 +223,9 @@ theorem slotsAgree_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after
   · show ((scheduledRuns ctx.program.options.branchSchedule (runsOf log state))[p]?).isSome = true ↔
       ((scheduledRuns ctx.program.options.branchSchedule (runsOf (log.record unit) after))[p]?).isSome = true
     cases ctx.program.options.branchSchedule with
-    | orderInvariant => exact Iff.rfl
+    | orderInvariant => simp only [Laws.Step.scheduledRuns_orderInvariant]
     | declarationDepthFirst =>
-      simp only [scheduledRuns]
+      simp only [Laws.Step.scheduledRuns_orderInvariant, Laws.Step.scheduledRuns_declarationDepthFirst]
       rw [mem_runsOf, mem_runsOf]
       constructor
       · rintro ⟨w, member, fresh, rfl⟩

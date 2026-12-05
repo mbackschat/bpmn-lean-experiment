@@ -7,6 +7,7 @@ public import Kernel.Laws.State.Rename
 public import Kernel.Laws.Step.Raised
 import all Kernel.Step.Commit
 import Kernel.Laws.State
+import Kernel.Laws.Step.Order
 
 /-! # Laws of the step function: commit
 
@@ -29,6 +30,42 @@ namespace Kernel.Laws.Step
 variable {schedule : BranchSchedule}
 
 open Kernel Kernel.Step Kernel.Laws.State
+
+/-! ## The commit's readers as equations -/
+
+theorem issueRank_committed (schedule : BranchSchedule) (log : RunLog) (ordinal : Nat) :
+    issueRank schedule log (.committed ordinal) = 0 := by
+  unfold issueRank; rfl
+
+theorem issueRank_fresh_declarationDepthFirst (log : RunLog) (unit : UnitKey) (index : Nat) :
+    issueRank .declarationDepthFirst log (.fresh unit index) = (orderKey log unit 0).1 + 1 := by
+  unfold issueRank; rfl
+
+theorem issueRank_fresh_orderInvariant (log : RunLog) (unit : UnitKey) (index : Nat) :
+    issueRank .orderInvariant log (.fresh unit index) = 0 := by
+  unfold issueRank; rfl
+
+theorem tieOrder_declarationDepthFirst : tieOrder .declarationDepthFirst = compare := by
+  unfold tieOrder; rfl
+
+theorem tieOrder_orderInvariant : tieOrder .orderInvariant = UnitKey.breadth.val := by
+  unfold tieOrder; rfl
+
+theorem instanceLive_def (state : State) (name : InstanceName) : instanceLive state name =
+    (name == .named state.instanceId || state.calledIn.getD name 0 != 0 ||
+      state.slots.compensation.triggers.getD name 0 != 0) := by
+  unfold instanceLive; rfl
+
+theorem idleCandidates_def (state : State) : idleCandidates state =
+    (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
+      state.scopeMap.contains := by
+  unfold idleCandidates; rfl
+
+theorem commitSeed_def (state : State) : commitSeed state =
+    if state.slots.parkedMap.isEmpty then []
+    else if state.transitions.contains (.ofRoot (.idle [])) then state.slots.parked.map (·.occurrence.scope)
+    else (touchedArrivals state.slots.parkedMap state.issued).map (·.scope) := by
+  unfold commitSeed; rfl
 
 /-- The draft journalled as the transition of the unit `unit`, the draft and the write log emptied. -/
 theorem journalDraft_eq {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
@@ -419,7 +456,7 @@ theorem issueRank_notAfter (schedule : BranchSchedule) (log : RunLog) (a b : Iss
     Issue.notAfter (issuerOrder schedule log) a b =
       (issueRank schedule log a < issueRank schedule log b ||
         issueRank schedule log a == issueRank schedule log b && Issue.notAfter (tieOrder schedule) a b) := by
-  cases a <;> cases b <;> cases schedule <;> simp only [issueRank, tieOrder, issuerOrder] <;> try simp
+  cases a <;> cases b <;> cases schedule <;> simp only [issueRank, tieOrder, Laws.Step.issuerOrder_orderInvariant, Laws.Step.issuerOrder_declarationDepthFirst] <;> try simp
   rename_i u i v j
   simp only [notAfter_fresh, compareLex, compareOn]
   rcases Nat.lt_trichotomy (orderKey log u 0).1 (orderKey log v 0).1 with lt | eq | gt

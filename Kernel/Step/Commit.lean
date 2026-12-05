@@ -80,7 +80,7 @@ def assignStep (base : ClaimSlot → Nat) (acc : TreeMap Issue Nat compare × Tr
 
 /-- An issue's rank in `issuerOrder`, read from the run log: under `declarationDepthFirst` a fresh issue's unit's run
 position, above every committed issue's 0; under `orderInvariant` 0, since that order reads no log. -/
-@[expose] def issueRank (schedule : BranchSchedule) (log : RunLog) : Issue → Nat
+def issueRank (schedule : BranchSchedule) (log : RunLog) : Issue → Nat
   | .committed _ => 0
   | .fresh unit _ =>
     match schedule with
@@ -89,7 +89,7 @@ position, above every committed issue's 0; under `orderInvariant` 0, since that 
 
 /-- `issuerOrder` between two units of one `issueRank`: the unit keys under `declarationDepthFirst`, whose run positions
 tie, the breadth order itself under `orderInvariant`. -/
-@[expose] def tieOrder (schedule : BranchSchedule) : UnitKey → UnitKey → Ordering :=
+def tieOrder (schedule : BranchSchedule) : UnitKey → UnitKey → Ordering :=
   match schedule with
   | .declarationDepthFirst => compare
   | .orderInvariant => UnitKey.breadth.val
@@ -209,7 +209,7 @@ count the scope occurrences' called instances and the runs' throwers (`Laws.Stat
 model a run's thrower runs in the run's own instance, so the last clause keeps no counter the first two drop; the lane
 does not prove that relation, which would tie a caught Cancel's trigger to its Transaction's instance
 (`Feature.Propagation.leaveOccurrence`). -/
-@[expose] def instanceLive (state : State) (name : InstanceName) : Bool :=
+def instanceLive (state : State) (name : InstanceName) : Bool :=
   name == .named state.instanceId || state.calledIn.getD name 0 != 0 ||
     state.slots.compensation.triggers.getD name 0 != 0
 
@@ -306,7 +306,7 @@ def boundIdentities (bound : Nat) (state : State) : Outcome :=
 
 /-- The scope occurrences a settled closure may leave idle: those `state` reports under any unit and those its queued
 tokens, which the commit drops, kept busy; the ones standing. -/
-@[expose] def idleCandidates (state : State) : List ScopeOccurrenceId :=
+def idleCandidates (state : State) : List ScopeOccurrenceId :=
   (idleReportedScopes state.idled ++ (state.allTokens.take state.queuedTokens.size).map (·.busyScope)).filter
     state.scopeMap.contains
 
@@ -316,7 +316,7 @@ the closure journalled the instance's completion, after which its hooks may have
 (`Laws.Step.Rested`). A held occurrence's or a compensation run's resume reach entry needs no seed: the one stands in its
 own scope occurrence (`Laws.State.RenameCovered.held`), the other in an issued one (`Laws.State.ResumesIssued`), which
 the renaming moves onto no standing one but itself. -/
-@[expose] def commitSeed (state : State) : List ScopeOccurrenceId :=
+def commitSeed (state : State) : List ScopeOccurrenceId :=
   if state.slots.parkedMap.isEmpty then []
   else if state.transitions.contains (.ofRoot (.idle [])) then state.slots.parked.map (·.occurrence.scope)
   else (touchedArrivals state.slots.parkedMap state.issued).map (·.scope)

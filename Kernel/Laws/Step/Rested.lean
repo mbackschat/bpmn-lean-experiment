@@ -396,9 +396,9 @@ theorem runs_agree {ctx ctx' : Ctx} (program : ctx'.program = ctx.program) {log 
     ((scheduledRuns ctx'.program.options.branchSchedule (runsOf log' t))[p]?).isSome = true
   rw [program]
   cases ctx.program.options.branchSchedule with
-  | orderInvariant => exact Iff.rfl
+  | orderInvariant => simp only [Laws.Step.scheduledRuns_orderInvariant]
   | declarationDepthFirst =>
-    simp only [scheduledRuns]
+    simp only [Laws.Step.scheduledRuns_orderInvariant, Laws.Step.scheduledRuns_declarationDepthFirst]
     rw [mem_runsOf, mem_runsOf]
     constructor
     · rintro ⟨w, member, fresh, rfl⟩
@@ -520,13 +520,13 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
   cases ended : settled.transitions.contains (.ofRoot (.idle [])) with
   | true =>
     refine absurd oldScope (seedOut _ ?_)
-    unfold commitSeed
+    simp only [Laws.Step.commitSeed_def]
     simp only [nonempty, ended, Bool.false_eq_true, ite_false, ite_true]
     exact List.mem_map_of_mem oldIn
   | false =>
   have seeded : ∀ y, y ∈ (touchedArrivals settled.slots.parkedMap settled.issued).map (·.scope) →
       y ∈ commitSeed settled := fun y member => by
-    unfold commitSeed
+    simp only [Laws.Step.commitSeed_def]
     simp only [nonempty, ended, Bool.false_eq_true, ite_false]
     exact member
   have untouched : ∀ o f, (ordered log settled).slots.parkedMap[o]? = some f →

@@ -739,7 +739,7 @@ theorem instanceLive_of_run {state : State} (counted : TriggersCounted state.slo
   have positive : 0 < (state.slots.compensation.runMap.keys.map (·.trigger.processInstanceId)).count
       run.trigger.processInstanceId :=
     List.count_pos_iff.mpr (List.mem_map.mpr ⟨run.key, present, by rw [key_trigger]⟩)
-  simp only [instanceLive, Bool.or_eq_true, bne_iff_ne, ne_eq, counted run.trigger.processInstanceId]
+  simp only [Laws.Step.instanceLive_def, Bool.or_eq_true, bne_iff_ne, ne_eq, counted run.trigger.processInstanceId]
   exact .inr (by omega)
 
 /-- The ordered state keeps every counter of a process instance the settled state still names (`pruneLeft_live`). -/

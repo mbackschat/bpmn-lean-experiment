@@ -45,6 +45,7 @@ theorem ordered_tracked {log : RunLog} {state : State} (keyed : Laws.State.Scope
       ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))).getD entry.id 0 = 0 := by
     simpa [Laws.State.idle_def] using idle
   have candidate : entry.id ∈ idleCandidates state := by
+    rw [Laws.Step.idleCandidates_def]
     refine List.mem_filter.mpr ⟨?_, Std.ExtTreeMap.mem_iff_contains.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr
       (by rw [(Laws.State.mem_scopeList_keyed keyed).mp member]; rfl))⟩
     rcases Laws.State.busyUnmark_idle (marked := []) (by rw [Laws.State.busyMark_nil]; exact unmarked) with before | dropped

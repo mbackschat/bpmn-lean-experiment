@@ -361,7 +361,7 @@ theorem instanceLive_of_called {state : State} (indexed : CalledIndexed state) {
     instanceLive state name = true := by
   have counted : 0 < (state.scopes.flatMap (·.calledInstance.toList)).count name :=
     List.count_pos_iff.mpr (List.mem_flatMap.mpr ⟨entry, member, by simp [called]⟩)
-  simp only [instanceLive, Bool.or_eq_true, bne_iff_ne, ne_eq, indexed name]
+  simp only [Laws.Step.instanceLive_def, Bool.or_eq_true, bne_iff_ne, ne_eq, indexed name]
   exact .inl (.inr (by omega))
 
 section Keys
@@ -459,7 +459,7 @@ instance root calls, so the commit keeps the counters it activates under (DC24).
 theorem instanceLive_of_instanceOf {state : State} (indexed : CalledIndexed state) (scope : ScopeOccurrenceId)
     {name : InstanceName} (named : name = state.instanceOf scope) : instanceLive state name = true := by
   rw [instanceOf_root] at named
-  have self : name = .named state.instanceId → instanceLive state name = true := fun same => by simp [instanceLive, same]
+  have self : name = .named state.instanceId → instanceLive state name = true := fun same => by simp [Laws.Step.instanceLive_def, same]
   cases found : state.scopeOf? (state.instanceRoot scope) with
   | none => simp only [found, Option.bind_none, Option.getD_none] at named; exact self named
   | some y =>
@@ -642,7 +642,7 @@ theorem compact_counted (ran : compactSpec schedule start log s = .ok t) (keyed 
     rw [← live]
     unfold compacted
     rw [advance_frame]
-    simp only [instanceLive, renameKey_eq]
+    simp only [Laws.Step.instanceLive_def, renameKey_eq]
   rw [renameKey_eq]
   unfold Counted at held
   split at held
