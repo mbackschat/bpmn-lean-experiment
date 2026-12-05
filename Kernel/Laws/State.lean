@@ -420,6 +420,15 @@ theorem setVariable_variables (state : State) (target : ScopeOccurrenceId) (name
   unfold State.setVariable
   rfl
 
+/-- `setVariable`, whole: the target's set binds the name to the value and the write is logged; for a law that compares
+two units' states in every field. -/
+theorem setVariable_eq (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
+    state.setVariable target name value = { state with
+      writes := state.writes ++ [{ scope := target, name,
+                                   kind := if (state.variables.getD target ∅).contains name then .update else .create }]
+      variables := state.variables.insert target ((state.variables.getD target ∅).insert name value) } := by
+  simp only [State.setVariable]
+
 /-- A scope occurrence's own variables are its set's list view, in name order. -/
 theorem ownVariables_eq (state : State) (scope : ScopeOccurrenceId) :
     state.ownVariables scope = (state.variables.getD scope ∅).toList := by

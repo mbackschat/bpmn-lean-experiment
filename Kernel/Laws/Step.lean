@@ -618,6 +618,14 @@ theorem absorb_quiet {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
   unfold absorb
   rw [none_]
 
+/-- A body that enqueued no lone signal, two or more included, leaves nothing to absorb. -/
+theorem absorb_unsole {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
+    (several : ∀ sole, state.batchSignals.drop before ≠ [sole]) : absorb hooks ctx before state = .ok state := by
+  unfold absorb
+  split
+  · rename_i sole same; exact absurd same (several sole)
+  · rfl
+
 /-- A transition that cancelled nothing, under hooks whose write notification changes nothing, is its journalled draft
 with the batches queued under its unit and the issuer reset (`conclude_ok`, forward). -/
 theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
@@ -631,6 +639,44 @@ theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cau
   unfold conclude
   simp only [journalDraft_eq, clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, quiet, unsignalled,
     List.mapM_nil, List.getElem?_nil, Option.join_none, groupsFresh_nil, Bool.not_true, Bool.false_eq_true, ite_false]
+
+/-- A transition that cancelled nothing, under hooks whose write notification changes nothing, whose batch's signals
+take no group root (`groupKey?`: no body's finish and no compensation readiness, DC30), is its journalled draft with
+the batches queued under its unit, each signal at its index, and the issuer reset (`conclude_quiet` for a batch with
+signals). -/
+theorem conclude_ungrouped {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
+    {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t)
+    (clean : state.draft.cancelled = [])
+    (ungrouped : ∀ signal ∈ state.batchSignals,
+      groupKey? ctx (journalDraft unit cause element owner state) (signalWork hooks ctx signal) = .ok none) :
+    conclude hooks ctx unit cause element owner state =
+      .ok { (journalDraft unit cause element owner state).queueBatch unit with issuing := .ofRoot .seed, issueNext := 0 } := by
+  have signals : (journalDraft unit cause element owner state).batchSignals = state.batchSignals := by
+    rw [journalDraft_eq]
+  have keyed : ∀ l : List Signal, (∀ signal ∈ l,
+      groupKey? ctx (journalDraft unit cause element owner state) (signalWork hooks ctx signal) = .ok none) →
+      l.mapM (fun signal => groupKey? ctx (journalDraft unit cause element owner state) (signalWork hooks ctx signal)) =
+        .ok (l.map fun _ => none) := by
+    intro l
+    induction l with
+    | nil => intro _; rfl
+    | cons first rest ih =>
+      intro each
+      simp only [List.mapM_cons, each first (by simp), ih (fun signal member => each signal (by simp [member])), bind,
+        Except.bind, pure, Except.pure, List.map_cons]
+  have fresh : ∀ (t : State) (l : List Signal), groupsFresh t (l.map fun _ => none) = true := by
+    intro t l
+    induction l with
+    | nil => exact groupsFresh_nil t
+    | cons _ _ ih => simp only [List.map_cons, groupsFresh_none, ih]
+  unfold conclude
+  simp only [clean, List.foldlM_nil, pure, Except.pure, bind, Except.bind, quiet, signals, keyed _ ungrouped, fresh,
+    Bool.not_true, Bool.false_eq_true, ite_false]
+  have grouped : (fun (index : Nat) => (state.batchSignals.map fun _ => (none : Option UnitKey))[index]?.join) =
+      fun _ => none := by
+    funext index
+    cases found : state.batchSignals[index]? <;> simp [found]
+  rw [grouped]
 
 /-- No running batch: what every micro-step leaves, since `Step.conclude` moves the batches under its unit. -/
 abbrev Unbatched (state : State) : Prop :=

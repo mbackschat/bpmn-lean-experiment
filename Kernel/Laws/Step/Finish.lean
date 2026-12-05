@@ -82,6 +82,11 @@ theorem groupsFresh_nil (state : State) : groupsFresh state [] = true := by
   unfold groupsFresh
   rfl
 
+/-- A signal that takes no group root leaves the rest of its batch's roots to decide freshness. -/
+theorem groupsFresh_none (state : State) (rest : List (Option UnitKey)) :
+    groupsFresh state (none :: rest) = groupsFresh state rest := by
+  simp only [groupsFresh]
+
 /-- Two group roots of one batch that share a key are not fresh, so `Step.conclude` fails the micro-step rather than let
 `State.queueBatch` overwrite the first signal with the second (`Laws.Step.conclude_collision`). -/
 theorem groupsFresh_repeat {state : State} {key : UnitKey} {rest : List (Option UnitKey)} (again : some key ∈ rest) :
