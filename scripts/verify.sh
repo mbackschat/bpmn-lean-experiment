@@ -55,6 +55,18 @@ verify_lean_growth() {
   node scripts/kernel-build-budget.ts growth
 }
 
+# Guard 15 bounds the mean of the two lanes' calibrated clean builds, as hosted `verify_lean_bound` does; each lane run
+# alone bounds its own reading.
+verify_lean_measured() {
+  KERNEL_BUILD_CLEAN_RECORD=$(mktemp)
+  export KERNEL_BUILD_CLEAN_RECORD
+  verify_lean_checks
+  verify_lean_growth
+  node scripts/kernel-build-budget.ts bound $(cat "$KERNEL_BUILD_CLEAN_RECORD")
+  rm -f "$KERNEL_BUILD_CLEAN_RECORD"
+  unset KERNEL_BUILD_CLEAN_RECORD
+}
+
 verify_runtime() {
   ./scripts/pnpm.sh run build:verification-typescript
   ./scripts/pnpm.sh run test:kernel
@@ -87,13 +99,7 @@ case "${1:-all}" in
   all)
     verify_common
     verify_lean_library
-    # Guard 15 bounds the mean of the two lanes' calibrated clean builds, as hosted `verify-complete` does.
-    KERNEL_BUILD_CLEAN_RECORD=$(mktemp)
-    export KERNEL_BUILD_CLEAN_RECORD
-    verify_lean_checks
-    verify_lean_growth
-    node scripts/kernel-build-budget.ts bound $(cat "$KERNEL_BUILD_CLEAN_RECORD")
-    rm -f "$KERNEL_BUILD_CLEAN_RECORD"
+    verify_lean_measured
     verify_runtime
     verify_temporal
     verify_pipeline

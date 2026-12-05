@@ -619,6 +619,35 @@ jobs:
           CI: "true"
         run: ./scripts/verify.sh pipeline
 
+  # Guard 15 bounds the mean of the run's two calibrated clean builds: one job's reading carries its reference build's
+  # noise (Verify run 47531521624 read one commit at 201.7 s and 185.3 s).
+  verify_lean_bound:
+    name: verify Lean clean-build bound
+    needs:
+      - changes
+      - verify_lean_checks
+      - verify_lean_growth
+    if: needs.changes.outputs.product1 == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve pinned Node version
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+
+      - name: Bound the run's mean clean build
+        run: node scripts/kernel-build-budget.ts bound ${{ needs.verify_lean_checks.outputs.clean }} ${{ needs.verify_lean_growth.outputs.clean }}
+
   # One stable check name for branch protection. `always()` is required:
   # without it a failed verification leaves this job skipped, and a skipped
   # check can satisfy a required-check rule instead of blocking it.
@@ -629,6 +658,7 @@ jobs:
       - verify_lean
       - verify_lean_checks
       - verify_lean_growth
+      - verify_lean_bound
       - verify_runtime
       - verify_temporal
       - verify_pipeline
@@ -651,35 +681,13 @@ jobs:
             test "${{ needs.verify_lean.result }}" = "success"
             test "${{ needs.verify_lean_checks.result }}" = "success"
             test "${{ needs.verify_lean_growth.result }}" = "success"
+            test "${{ needs.verify_lean_bound.result }}" = "success"
             test "${{ needs.verify_runtime.result }}" = "success"
             test "${{ needs.verify_temporal.result }}" = "success"
             test "${{ needs.verify_pipeline.result }}" = "success"
           }
           # A requested replay must have run and succeeded in every shard; a skipped job is no success.
           test "${{ github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true }}" = "false" || test "${{ needs.replace_cib_evidence.result }}" = "success"
-
-      # Guard 15 bounds the mean of the run's two calibrated clean builds: one job's reading carries its reference
-      # build's noise (Verify run 47531521624 read one commit at 201.7 s and 185.3 s).
-      - name: Check out source
-        if: needs.changes.outputs.product1 == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Resolve pinned Node version
-        if: needs.changes.outputs.product1 == 'true'
-        id: pins
-        run: |
-          eval "$(./scripts/pinned-toolchain.sh)"
-          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Node
-        if: needs.changes.outputs.product1 == 'true'
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ steps.pins.outputs.node }}
-
-      - name: Bound the run's mean clean build
-        if: needs.changes.outputs.product1 == 'true'
-        run: node scripts/kernel-build-budget.ts bound ${{ needs.verify_lean_checks.outputs.clean }} ${{ needs.verify_lean_growth.outputs.clean }}
 
   # Staged handoffs are restored only within their own run, so a verified run
   # deletes them instead of leaving them to crowd the incremental `lake-` caches

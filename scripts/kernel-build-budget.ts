@@ -84,8 +84,8 @@ export function cleanBoundFindings(readings: readonly number[], bound: number = 
 }
 
 /**
- * Where a lane records its calibrated clean build for the run's bound: the step's GitHub output (`clean`), read by
- * `verify-complete`, and a local `verify.sh all`'s record file. With neither, the lane bounds its own single reading.
+ * Where a lane records its calibrated clean build for the run's bound: the step's GitHub output (`clean`), read by the
+ * `verify_lean_bound` job, and a local `verify.sh all`'s record file. With neither, the lane bounds its own reading.
  */
 function recordCleanBuild(seconds: number): boolean {
   const targets = [process.env.GITHUB_OUTPUT, process.env[cleanRecordVariable]].filter((target): target is string => target !== undefined && target !== "");
