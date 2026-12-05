@@ -78,7 +78,7 @@ theorem deferBegins_reach {s : State} (counted : ReachCounted s) (requests : Lis
     ReachCounted (s.deferBegins requests) := by
   refine counted.shift [] [] (by rw [deferBegins_eq]; simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) fun x => ?_
   have none : ((requests.map Token.begin).reverse.flatMap Token.flowReach) = [] := by
-    simp [List.flatMap_reverse, Token.flowReach]
+    simp [List.flatMap_reverse, Laws.State.flowReach_flow, Laws.State.flowReach_begin]
   rw [reachEntries_count, reachEntries_count, deferBegins_eq]
   simp only [allQueuedTokens, List.flatMap_append, none, List.count_append, List.count_nil]
   omega

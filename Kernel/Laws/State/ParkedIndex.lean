@@ -160,7 +160,7 @@ theorem parkedReach_iff {s : State} (counted : ReachCounted s) (scope : ScopeOcc
   simp only [List.mem_append, List.mem_flatMap]
   constructor
   · rintro ((((⟨t, _, ht⟩ | ⟨i, _, hi⟩) | ⟨c, _, hc⟩) | ⟨w, hw, hr⟩) | ⟨h, _, hh⟩)
-    · cases t <;> simp [Token.flowReach] at ht
+    · cases t <;> simp [Laws.State.flowReach_flow, Laws.State.flowReach_begin] at ht
     · simp only [Laws.State.openItem_elementReach_def] at hi; split at hi <;> simp at hi
     · simp only [Laws.State.scopeOccurrence_elementReach_def] at hc; split at hc <;> simp at hc
     · simp only [Parked.reach, List.mem_singleton, Prod.mk.injEq, ReachKey.parked.injEq] at hr

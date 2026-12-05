@@ -565,14 +565,6 @@ theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal)
     state.recordEnd key terminal = { state with draft := { state.draft with ended := state.draft.ended ++ [(key, terminal)] } } := by
   simp only [State.recordEnd]
 
-/-- A flow token keeps its own scope occurrence busy. -/
-theorem busyScope_flow (flow : FlowId) (scope : ScopeOccurrenceId) : (Token.flow flow scope).busyScope = scope := by
-  simp only [Token.busyScope]
-
-/-- A deferred begin keeps the scope occurrence it begins in busy. -/
-theorem busyScope_begin (request : BeginRequest) : (Token.begin request).busyScope = request.scope := by
-  simp only [Token.busyScope]
-
 /-- Every queued token: the closure's queued content and the running micro-step's batch, a membership view (DC4). -/
 theorem allTokens_eq (state : State) : state.allTokens = allQueuedTokens state := by
   simp only [State.allTokens, allQueuedTokens]

@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State.Busy
+public import Kernel.Laws.State.Token
 import all Kernel.State.Busy
 
 /-! # Laws of the kernel state: the indexes' upkeep as equations

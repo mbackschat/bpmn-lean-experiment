@@ -37,17 +37,17 @@ inductive Token where
   | begin (request : BeginRequest)
 
 /-- A flow token is a position of its flow in its scope occurrence; a deferred begin is none. -/
-@[expose] def Token.flowReach : Token → List (ScopeOccurrenceId × ReachKey)
+def Token.flowReach : Token → List (ScopeOccurrenceId × ReachKey)
   | .flow sequenceFlow scope => [(scope, .flow sequenceFlow)]
   | .begin _ => []
 
 /-- The scope occurrence an entry keeps busy: a flow token's own, a deferred begin's the one its request begins in. -/
-@[expose] def Token.busyScope : Token → ScopeOccurrenceId
+def Token.busyScope : Token → ScopeOccurrenceId
   | .flow _ scope => scope
   | .begin request => request.scope
 
 /-- The flow a token arrives on; a deferred begin arrives on none. -/
-@[expose] def Token.arrivalFlow? : Token → Option FlowId
+def Token.arrivalFlow? : Token → Option FlowId
   | .flow sequenceFlow _ => some sequenceFlow
   | .begin _ => none
 
