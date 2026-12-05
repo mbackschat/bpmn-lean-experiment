@@ -34,6 +34,10 @@ verify_lean_library() {
   # DC29's field table against the state's structures, after its self-test.
   ./scripts/lake.sh run scripts/kernel-fields.lean --self-test
   ./scripts/lake.sh run scripts/kernel-fields.lean
+  # Guard 6's axiom check of every Laws and Proofs theorem, after its self-test. It stays here, in the lane that already
+  # owns the library build, so guard 15's clean-build measurement in `verify_lean_checks` never includes it.
+  ./scripts/lake.sh run scripts/kernel-axioms.lean --self-test
+  ./scripts/lake.sh run scripts/kernel-axioms.lean
 }
 
 # The integration lane restores this stage's output, so it builds every native driver a package test runs.

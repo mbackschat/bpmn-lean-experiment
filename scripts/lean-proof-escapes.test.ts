@@ -11,8 +11,10 @@ import { readWorktreeSources } from "./worktree-source-read.ts";
  * AA-17 oracle: maintained Lean carries no proof escape and declares no axiom of its own.
  *
  * Lean reports `sorry` as a warning, so a build with a `sorry` or `admit` stays green, and an
- * `axiom` declaration silently widens every dependent theorem's footprint. Guard 6 of the kernel
- * rewrite proposal rejects `native_decide` in the kernel; this guard has no recorded exceptions
+ * `axiom` declaration silently widens every dependent theorem's footprint. Guard 6 rejects
+ * `native_decide` only in an executable module or where it reduces `Step`, `Run` or a registry; the
+ * axiom scan (`scripts/kernel-axioms.lean`) rejects the axiom it adds to any `Laws` or `Proofs`
+ * theorem. This guard has no recorded exceptions
  * because no maintained site exists. Lean outside the kernel (the scan scripts, the retained A12
  * legacy tree) is not maintained proof and is not scanned.
  */

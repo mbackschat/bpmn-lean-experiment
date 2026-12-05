@@ -193,6 +193,14 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   for (const stage of ["verify_common", "verify_lean_library", "verify_lean_checks", "verify_lean_growth", "verify_lean_measured", "verify_runtime", "verify_temporal", "verify_pipeline"]) {
     assert.notEqual(shellFunction(verifyScript, stage), null, `${stage} must own one verification stage`);
   }
+  // Guard 6's axiom scan runs after the library build, in the lane that owns it; guard 15's timed lanes never include it.
+  assert.match(
+    shellFunction(verifyScript, "verify_lean_library") ?? "",
+    /lake\.sh build Kernel kernelRun\n[\s\S]*lake\.sh run scripts\/kernel-axioms\.lean --self-test\n\s+\.\/scripts\/lake\.sh run scripts\/kernel-axioms\.lean\n/u,
+  );
+  for (const stage of ["verify_lean_checks", "verify_lean_growth", "verify_lean_measured"]) {
+    assert.doesNotMatch(shellFunction(verifyScript, stage) ?? "", /kernel-axioms/u, `${stage} is a guard 15 lane`);
+  }
   assert.match(verifyScript, /all\)\n\s+verify_common\n\s+verify_lean_library\n\s+verify_lean_measured\n\s+verify_runtime\n\s+verify_temporal\n\s+verify_pipeline\n\s+;;/u);
   assert.match(shellFunction(verifyScript, "verify_lean_measured") ?? "", /verify_lean_checks\n\s+verify_lean_growth\n\s+node scripts\/kernel-build-budget\.ts bound /u);
   assert.match(verifyScript, /lean-library\) verify_lean_library ;;/u);
