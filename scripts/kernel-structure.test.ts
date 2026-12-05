@@ -218,6 +218,22 @@ test("a body its namesake Laws submodule opens is opened by no other Laws module
   ]);
 });
 
+test("no executable module exposes a body, in any attribute list or on a section, while Laws and Proofs may", () => {
+  assert.deepEqual(shapeFindingsOf({
+    "Kernel/State/Slots.lean": "module\n/-- `@[expose] def quoted` -/\n@[expose] def activeAdd (index : Nat) := index\n" +
+      "-- @[expose] def commented := 1\n@[inline, expose] def reachReported := 1\n",
+    "Kernel/State/Reach.lean": "module\n@[expose] public section\nend\n",
+    "Kernel/Step/Commit.lean": "module\n@[expose]\ndef issueRank? : Nat := 0\ndef name := \"@[expose] def literal\"\n",
+    "Kernel/Laws/State/Slots.lean": "module\n@[expose] public section\n@[expose] def lawShape := 1\n",
+    "Kernel/Proofs/Step.lean": "module\n@[expose] def proofShape := 1\n",
+  }), [
+    "Kernel/State/Reach.lean:2: @[expose] in an executable module (section)",
+    "Kernel/State/Slots.lean:3: @[expose] in an executable module (activeAdd)",
+    "Kernel/State/Slots.lean:5: @[expose] in an executable module (reachReported)",
+    "Kernel/Step/Commit.lean:2: @[expose] in an executable module (issueRank?)",
+  ]);
+});
+
 test("the name clause rejects a helper defined twice and exempts only the two halves of one family", () => {
   const root = mkdtempSync(path.join(tmpdir(), "kernel-names-"));
   try {

@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { analyzeLeanSource } from "./lean-source-analysis.ts";
 import { sizeFindings } from "./source-measure.ts";
 
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -215,8 +216,24 @@ function importAllFindings(relative: string, source: string, openers: ReadonlyMa
   });
 }
 
+/** Guard 5's exposure clause: no executable module is `@[expose]`, so every body stays hidden from importers and a body
+ * edit is never an interface edit (cause 3). An executable module is any Lean module under `Kernel` outside `Kernel/Laws`
+ * and `Kernel/Proofs`; the attribute counts in any attribute list (`@[inline, expose]`) and on a section, and nowhere in
+ * a comment or literal. Each finding names the line and the declaration or section it exposes. */
+function exposeFindings(relative: string, source: string): string[] {
+  const file = relative.split(path.sep).join("/");
+  if (!/^Kernel(?:\/.*)?\.lean$/u.test(file) || /^Kernel\/(?:Laws|Proofs)\//u.test(file)) return [];
+  const code = analyzeLeanSource(source).code;
+  return [...code.matchAll(/@\[[^\]]*\bexpose\b[^\]]*\]\s*(?:(?:public|private|protected|noncomputable|partial)\s+)*(\w+)\s*([^\s(:]*)/gu)]
+    .map((match) => {
+      const line = code.slice(0, match.index).split("\n").length;
+      const declared = match[1] === "section" ? "section" : (match[2] ?? "");
+      return `${file}:${line}: @[expose] in an executable module (${declared})`;
+    });
+}
+
 /** Guards 5, 9 and 10: a file above the source-size ceiling, `Step` above 600, `import all` outside a module's own `Laws`
- * module, `export *`. */
+ * module, `@[expose]` in an executable module, `export *`. */
 export function shapeFindings(root = projectRoot): string[] {
   const scanned = [
     path.join(root, "Kernel.lean"),
@@ -237,6 +254,7 @@ export function shapeFindings(root = projectRoot): string[] {
       findings.push(`${relative}: ${nonblank} nonblank lines, above Step's 600`);
     }
     findings.push(...importAllFindings(relative, source, openers));
+    findings.push(...exposeFindings(relative, source));
     if (/^export \* from/mu.test(source) && relative.startsWith(path.join("packages", "kernel"))) {
       findings.push(`${relative}: export *`);
     }
