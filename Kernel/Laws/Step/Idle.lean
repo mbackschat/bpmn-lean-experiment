@@ -49,6 +49,12 @@ theorem mem_foldl_insertPlace : ∀ (places : List IdlePlace) (set : TreeMap Idl
     Prop :=
   ∀ entry ∈ state.scopes, entry.id ≠ State.root → state.idle entry.id = true → idlePlace schedule log entry ∈ places
 
+/-- `IdleCovered` reads of the state only the scope occurrences and the busy index. -/
+theorem IdleCovered.of_same {schedule : BranchSchedule} {log : RunLog} {s t : State} {places : TreeMap IdlePlace Unit idleOrder}
+    (covered : IdleCovered schedule log s places) (scopes : t.scopeMap = s.scopeMap) (count : t.busyCount = s.busyCount) :
+    IdleCovered schedule log t places := fun entry member root idle =>
+  covered entry (by simpa only [State.scopes, scopes] using member) root (by rwa [Laws.State.idle_congr count] at idle)
+
 /-- The scope occurrence an index place names, when it is one `state` holds idle at that place. -/
 private theorem placed_entry {schedule : BranchSchedule} {log : RunLog} {state : State} (keyed : ScopesKeyed state.scopeMap)
     {entry : ScopeOccurrence} (member : entry ∈ state.scopes) :

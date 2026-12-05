@@ -148,7 +148,8 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
     rw [Laws.State.queueBatch_grouped_eq]
   have recorded : (written.queueBatch unit grouped).transitions = state.transitions.insert unit transition := by
     rw [queuedTransitions, writtenTransitions, transitions]
-  have idleQueued := framing.queueIdle _ _ unit grouped ((idleMid.kept rfl rfl (.same rfl rfl)).trans idleWritten)
+  have idleQueued := framing.queueIdle _ _ unit grouped ((idleMid.kept rfl rfl (.same rfl rfl)).trans
+    (idleWritten.of_base rfl rfl rfl rfl))
   refine ⟨written.batchTokens.length, ⟨fun i below => ?_, fun key inside => ?_⟩, ⟨fun key inside => ?_, ?_,
     fun key inside => ?_⟩, fun entry member root idle => ?_, idleQueued.2.1⟩
   · show (written.queueBatch unit grouped).queuedTokens.contains _ = true
@@ -170,7 +171,8 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
     rcases inside with same | old
     · exact .inr (Std.LawfulEqOrd.eq_of_compare same).symm
     · exact .inl old
-  · exact idleQueued.2.2 entry member root idle
+  · exact (idleQueued.2.2 entry member root (by simpa only [Laws.State.idle_def] using idle)).imp
+      (fun held => ⟨held.1, by simpa only [Laws.State.idle_def] using held.2⟩) id
 
 /-- A closure micro-step leaves what `QueuedBy` says. -/
 theorem closureStep_queued (contract : HookContract hooks inv) (phases : ClosurePhases inv) (facts : StateFacts)
@@ -297,7 +299,7 @@ theorem settle_tracked (contract : HookContract hooks inv) (phases : ClosurePhas
       (fun _ _ _ _ related step =>
         ⟨closureStep_carries contract phases facts pipeline framing based related.1.1 related.1.2 step,
           (closureStep_queued contract phases facts pipeline framing based related.1.1 related.1.2 step).tracked related.2⟩)
-      (fun _ held => ⟨⟨phases.unreport _ _ held.1.1, held.1.2.untabled, held.1.2.seed⟩, held.2⟩)
+      (fun _ held => ⟨⟨phases.unreport _ _ held.1.1, held.1.2.untabled, held.1.2.seed⟩, held.2.of_same rfl rfl rfl⟩)
       fuel work log state after ⟨⟨holds, between⟩, tracked⟩ ran).2
 
 /-- A closure micro-step keeps the index covering the queue once the index adds the places of the tokens it queued. -/
@@ -574,7 +576,7 @@ theorem first_journalled (contract : HookContract hooks inv) (phases : ClosurePh
 theorem reset_unqueued {before start : State} {at? : Option Nat} (committed : Laws.State.Committed before)
     (clocked : advanceClock at? { before with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := before.nextCompletion } = .ok start) :
     start.queuedTokens = ∅ ∧ start.transitions = ∅ ∧ Laws.State.IdleTracked start := by
-  rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact ⟨committed.unqueued, rfl, committed.tracked⟩
+  rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> exact ⟨committed.unqueued, rfl, committed.tracked.of_same rfl rfl rfl⟩
 
 /-- A fresh instance queues no token, has run no unit and holds no scope occurrence but the root before its start
 micro-step. -/

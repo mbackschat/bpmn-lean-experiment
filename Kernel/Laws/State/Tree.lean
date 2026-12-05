@@ -107,14 +107,14 @@ theorem inside_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (scope : S
     t.inside scope = s.inside scope := by
   simp only [State.inside, State.nestedKeys, scopes]
 
-/-- `State.subtree` reads only the scope occurrences. -/
-theorem subtree_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) :
-    t.subtree le scope = s.subtree le scope := by
+/-- `State.subtree` reads only the scope occurrences and their lookups (`Laws.State.subtree_congr`). -/
+theorem subtree_congr_of {s t : State} (scopes : t.scopeMap = s.scopeMap) (found : ∀ x, t.scopeOf? x = s.scopeOf? x)
+    (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) : t.subtree le scope = s.subtree le scope := by
   have ranks : ∀ outer inner, t.ranks outer inner = s.ranks outer inner := by
     intro outer inner
     induction inner with
     | nil => simp [State.ranks]
-    | cons segment rest ih => simp [State.ranks, ih, State.scopeOf?, scopes]
+    | cons segment rest ih => simp [State.ranks, ih, found]
   simp [State.subtree, State.nestedKeys, ranks, scopes]
 
 /-! ## Reads within a scope occurrence, as key ranges (DC21)

@@ -43,12 +43,12 @@ theorem ordered_tracked {log : RunLog} {state : State} (keyed : Laws.State.Scope
   intro entry member root idle
   have unmarked : (busyUnmark state.busyCount
       ((state.allTokens.take state.queuedTokens.size).map (·.busyScope))).getD entry.id 0 = 0 := by
-    simpa [State.idle] using idle
+    simpa [Laws.State.idle_def] using idle
   have candidate : entry.id ∈ idleCandidates state := by
     refine List.mem_filter.mpr ⟨?_, Std.ExtTreeMap.mem_iff_contains.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr
       (by rw [(Laws.State.mem_scopeList_keyed keyed).mp member]; rfl))⟩
     rcases Laws.State.busyUnmark_idle (marked := []) (by exact unmarked) with before | dropped
-    · obtain ⟨unit, reported⟩ := tracked entry member root (by simpa [State.idle] using before)
+    · obtain ⟨unit, reported⟩ := tracked entry member root (by simpa [Laws.State.idle_def] using before)
       exact List.mem_append_left _ (mem_idleReportedScopes reported)
     · exact List.mem_append_right _ dropped
   refine ⟨.ofRoot .seed, Laws.State.mem_idleReport.mpr (.inr ⟨rfl, List.mem_filter.mpr ⟨candidate, ?_⟩, root⟩)⟩
@@ -71,7 +71,7 @@ theorem compact_tracked {start : State} {log : RunLog} {s t : State} (ran : comp
     (renameScope_root rooted (renameBy_fixes _)) tracked
   unfold compacted
   rw [same]
-  exact kept
+  exact kept.of_same rfl rfl rfl
 
 /-- A commit leaves a committed state: no transition (`orderJournal_closed`, DC4), an empty issue table (DC12), from
 a settled closure whose occurrences do, every occurrence under its own scope occurrence's key (`orderJournal_keyed`,

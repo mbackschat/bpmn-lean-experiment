@@ -34,6 +34,302 @@ variable {program : Program}
 
 open Kernel
 
+/-! ## The readers' bodies
+
+`Kernel.State`'s readers keep their bodies hidden from every importer; these are their equations, and what follows from
+them is proved here or above this module. -/
+
+theorem reachReported_def (state : State) (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) :
+    state.reachReported scopes ids =
+      if state.slots.parkedMap.isEmpty then state.reporting else scopes ++ ids.map (·.scope) ++ state.reporting := by
+  unfold State.reachReported; rfl
+
+/-- The reports read only the parked map and the reports before. -/
+theorem reachReported_congr {s t : State} (parked : t.slots.parkedMap = s.slots.parkedMap) (reporting : t.reporting = s.reporting)
+    (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) : t.reachReported scopes ids = s.reachReported scopes ids := by
+  rw [reachReported_def, reachReported_def, parked, reporting]
+
+theorem scopeOf?_def (state : State) (id : ScopeOccurrenceId) :
+    state.scopeOf? id = (state.scopeMap[id]?).filter (·.id == id) := by
+  unfold State.scopeOf?; rfl
+
+/-- The lookup reads only the scope map. -/
+theorem scopeOf?_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (id : ScopeOccurrenceId) :
+    t.scopeOf? id = s.scopeOf? id := by
+  rw [scopeOf?_def, scopeOf?_def, scopes]
+
+theorem calledAt_def (state : State) (id : ScopeOccurrenceId) :
+    state.calledAt id = (state.scopeMap[id]?).toList.filterMap (·.calledInstance) := by
+  unfold State.calledAt; rfl
+
+theorem ownedBy_def (state : State) (owner : OccurrenceId) :
+    state.ownedBy owner = ownedIn state.owners state.scopeMap owner := by
+  unfold State.ownedBy; rfl
+
+theorem reachEntries_def (state : State) : state.reachEntries =
+    state.allTokens.flatMap Token.flowReach ++ (itemList state.openItems).flatMap OpenItem.elementReach ++
+      state.scopes.flatMap ScopeOccurrence.elementReach ++ state.slots.parked.flatMap Parked.reach ++
+      state.slots.held.flatMap Held.reach := by
+  unfold State.reachEntries; rfl
+
+theorem idle_def (state : State) (scope : ScopeOccurrenceId) : state.idle scope = (state.busyCount.getD scope 0 == 0) := by
+  unfold State.idle; rfl
+
+/-- Idleness reads only the busy index. -/
+theorem idle_congr {s t : State} (count : t.busyCount = s.busyCount) : t.idle = s.idle := by
+  funext scope; rw [idle_def, idle_def, count]
+
+theorem activationCount_def (state : State) (slot : ActivationSlot) :
+    state.activationCount slot = state.activations.getD slot 0 := by
+  unfold State.activationCount; rfl
+
+/-- The counter read reads only the activation counters. -/
+theorem activationCount_congr {s t : State} (same : t.activations = s.activations) (slot : ActivationSlot) :
+    t.activationCount slot = s.activationCount slot := by
+  rw [activationCount_def, activationCount_def, same]
+
+theorem occurrence?_def (state : State) (id : OccurrenceId) :
+    state.occurrence? id = (state.occurrenceMap[id]?).filter (·.id == id) := by
+  unfold State.occurrence?; rfl
+
+theorem busyPut_def (state : State) (occurrence : Occurrence) : state.busyPut occurrence =
+    busyUnmark (busyMark state.busyCount occurrence.busy) ((state.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy) := by
+  unfold State.busyPut; rfl
+
+theorem idlePut_def (state : State) (occurrence : Occurrence) : state.idlePut occurrence =
+    idleReport state.idled state.issuing ((state.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy) := by
+  unfold State.idlePut; rfl
+
+theorem root_eq : State.root = ScopeOccurrenceId.ofSegments [] := by
+  unfold State.root; rfl
+
+theorem mem_idleReport {reports : IdleReports} {at_ : UnitKey} {scopes : List ScopeOccurrenceId} {count : UnitKey}
+    {x : ScopeOccurrenceId} :
+    x ∈ (idleReport reports at_ scopes).getD count ∅ ↔
+      x ∈ reports.getD count ∅ ∨ count = at_ ∧ x ∈ scopes ∧ x ≠ State.root := by
+  rw [idleReport, mem_idleInsert, List.mem_filter, bne_iff_ne, ← root_eq]
+
+/-- What a micro-step's body and the hooks its conclusion run keep of the idle scope occurrences of the state `b` the
+body started from (DC21, DC29): the issuer, every report, and every scope occurrence other than the root that `s` holds
+idle is one `b` held idle, entry for entry, or `s` reports it under the issuer. The closure's idle index reads it
+(`Laws.Step.IdleIndexed`). -/
+def IdleReported (b s : State) : Prop :=
+  s.issuing = b.issuing ∧ (∀ issuer x, x ∈ b.idled.getD issuer ∅ → x ∈ s.idled.getD issuer ∅) ∧
+    ∀ entry ∈ s.scopes, entry.id ≠ State.root → s.idle entry.id = true →
+      (entry ∈ b.scopes ∧ b.idle entry.id = true) ∨ entry.id ∈ s.idled.getD b.issuing ∅
+
+/-- What a writer of the busy index keeps of idleness from `s` to `t`: every report of `s`, and every scope occurrence
+`t` holds idle `s` held idle or `t` reports under its issuer. -/
+def IdleStep (s t : State) : Prop :=
+  (∀ issuer x, x ∈ s.idled.getD issuer ∅ → x ∈ t.idled.getD issuer ∅) ∧
+    ∀ x, x ≠ State.root → t.idle x = true → s.idle x = true ∨ x ∈ t.idled.getD t.issuing ∅
+
+theorem IdleStep.same {s t : State} (count : t.busyCount = s.busyCount) (idled : t.idled = s.idled) : IdleStep s t :=
+  ⟨fun _ _ inside => idled ▸ inside, fun x _ idle => .inl (by unfold State.idle at idle ⊢; rw [count] at idle; exact idle)⟩
+
+/-- A writer that marks `marked`, unmarks `unmarked` and reports `reported` under its issuer, which holds every scope
+occurrence it unmarks, keeps `IdleStep`. -/
+theorem IdleStep.unmark {s t : State} {marked unmarked reported : List ScopeOccurrenceId}
+    (count : t.busyCount = busyUnmark (busyMark s.busyCount marked) unmarked)
+    (idled : t.idled = idleReport s.idled t.issuing reported) (covers : ∀ x ∈ unmarked, x ∈ reported) : IdleStep s t := by
+  refine ⟨fun u x inside => ?_, fun x root idle => ?_⟩
+  · rw [idled, mem_idleReport]
+    exact .inl inside
+  · unfold State.idle at idle ⊢
+    rw [count, beq_iff_eq] at idle
+    rcases busyUnmark_idle idle with zero | unmarked
+    · exact .inl (by rw [zero]; rfl)
+    · exact .inr (by rw [idled, mem_idleReport]; exact .inr ⟨rfl, covers _ unmarked, root⟩)
+
+theorem IdleStep.trans {s t u : State} (first : IdleStep s t) (second : IdleStep t u) (issuing : u.issuing = t.issuing) :
+    IdleStep s u :=
+  ⟨fun _ x inside => second.1 _ x (first.1 _ x inside), fun x root idle => by
+    rcases second.2 x root idle with idleT | reported
+    · rcases first.2 x root idleT with idleS | reportedT
+      · exact .inl idleS
+      · exact .inr (second.1 _ x (issuing ▸ reportedT))
+    · exact .inr reported⟩
+
+/-- A writer that keeps the issuer and `IdleStep`, and whose scope occurrences are old ones or reported under the
+issuer, keeps `IdleReported`. -/
+theorem IdleReported.step {b s t : State} (held : IdleReported b s) (issuing : t.issuing = s.issuing) (step : IdleStep s t)
+    (scopes : ∀ entry ∈ t.scopes, entry.id ≠ State.root → entry ∈ s.scopes ∨ entry.id ∈ t.idled.getD t.issuing ∅) :
+    IdleReported b t := by
+  obtain ⟨issuer, grows, local_⟩ := held
+  have toB : t.issuing = b.issuing := issuing.trans issuer
+  refine ⟨toB, fun u x inside => step.1 u x (grows u x inside), fun entry member root idle => ?_⟩
+  rcases scopes entry member root with old | new
+  · rcases step.2 _ root idle with idleBefore | new
+    · rcases local_ entry old root idleBefore with kept | reportedBefore
+      · exact .inl kept
+      · exact .inr (step.1 _ _ reportedBefore)
+    · exact .inr (toB ▸ new)
+  · exact .inr (toB ▸ new)
+
+/-- `IdleReported` reads of its base only the issuer, the reports, the scope occurrences and the busy index. -/
+theorem IdleReported.of_base {b b' s : State} (held : IdleReported b' s) (issuing : b'.issuing = b.issuing)
+    (idled : b'.idled = b.idled) (scopes : b'.scopeMap = b.scopeMap) (count : b'.busyCount = b.busyCount) : IdleReported b s := by
+  obtain ⟨issuer, grows, local_⟩ := held
+  refine ⟨issuer.trans issuing, fun u x inside => grows u x (idled ▸ inside), fun entry member root idle => ?_⟩
+  rcases local_ entry member root idle with ⟨old, idleB⟩ | reported
+  · exact .inl ⟨by simpa only [State.scopes, scopes] using old, by rwa [idle_congr count] at idleB⟩
+  · exact .inr (issuing ▸ reported)
+
+theorem IdleReported.refl (b : State) : IdleReported b b :=
+  ⟨rfl, fun _ _ inside => inside, fun _ member _ idle => .inl ⟨member, idle⟩⟩
+
+/-- `IdleReported` composes: what `s` reports is reported in `t`, under the one issuer. -/
+theorem IdleReported.trans {b s t : State} (first : IdleReported b s) (second : IdleReported s t) : IdleReported b t := by
+  obtain ⟨issuer, grows, local_⟩ := first
+  obtain ⟨issuer', grows', local'⟩ := second
+  refine ⟨issuer'.trans issuer, fun u x inside => grows' u x (grows u x inside), fun entry member root idle => ?_⟩
+  rcases local' entry member root idle with ⟨old, idleS⟩ | reported
+  · rcases local_ entry old root idleS with kept | reportedS
+    · exact .inl kept
+    · exact .inr (grows' _ _ reportedS)
+  · exact .inr (issuer ▸ reported)
+
+/-- A writer that keeps the scope occurrences, the issuer and `IdleStep` keeps `IdleReported`. -/
+theorem IdleReported.kept {b s t : State} (held : IdleReported b s) (scopes : t.scopes = s.scopes)
+    (issuing : t.issuing = s.issuing) (step : IdleStep s t) : IdleReported b t :=
+  held.step issuing step fun _ member _ => .inl (scopes ▸ member)
+
+/-! ### The checked lookups
+
+`State.scopeOf?` and `State.occurrence?` find one record by one lookup in its map (DC21). -/
+
+theorem occurrence?_some {state : State} {id : OccurrenceId} {occurrence : Occurrence}
+    (found : state.occurrence? id = some occurrence) : occurrence ∈ state.occurrences ∧ occurrence.id = id := by
+  unfold State.occurrence? at found
+  rw [occurrences_eq, occurrenceList_eq]; exact Keyed.checked_some found
+
+/-- The occurrence lookup is the list view's search by key wherever every occurrence sits under its own key. -/
+theorem occurrence?_find {state : State} (keyed : OccurrencesKeyed state.occurrenceMap) (id : OccurrenceId) :
+    state.occurrence? id = state.occurrences.find? (·.id == id) := by
+  unfold State.occurrence?; rw [occurrences_eq, occurrenceList_eq]; exact Keyed.checked_find keyed id
+
+theorem occurrence?_none {state : State} {id : OccurrenceId} (keyed : OccurrencesKeyed state.occurrenceMap)
+    (absent : state.occurrence? id = none) : ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id :=
+  fun occurrence member same => by
+    rw [occurrence?_find keyed] at absent
+    simpa [same] using List.find?_eq_none.mp absent occurrence member
+
+/-- What the scope occurrence lookup finds stands under the key it was asked for. -/
+theorem scopeOf?_some {state : State} {id : ScopeOccurrenceId} {scope : ScopeOccurrence}
+    (found : state.scopeOf? id = some scope) : scope ∈ state.scopes ∧ scope.id = id := by
+  unfold State.scopeOf? at found
+  rw [scopes_eq, scopeList_eq]; exact Keyed.checked_some found
+
+/-- The scope occurrence lookup is the list view's search by key wherever every scope occurrence sits under its own
+key. -/
+theorem scopeOf?_find {state : State} (keyed : ScopesKeyed state.scopeMap) (id : ScopeOccurrenceId) :
+    state.scopeOf? id = state.scopes.find? (·.id == id) := by
+  unfold State.scopeOf?; rw [scopes_eq, scopeList_eq]; exact Keyed.checked_find keyed id
+
+/-- A keyed map's lookup finds each of its scope occurrences under its own key. -/
+theorem scopeOf?_of_mem {state : State} (keyed : ScopesKeyed state.scopeMap) {scope : ScopeOccurrence}
+    (member : scope ∈ state.scopes) : state.scopeOf? scope.id = some scope := by
+  unfold State.scopeOf?; rw [scopes_eq, scopeList_eq] at member; exact Keyed.checked_of_mem keyed member
+
+/-- The lookup finds nothing where no scope occurrence carries the key. -/
+theorem scopeOf?_none_of {state : State} {id : ScopeOccurrenceId} (absent : ∀ scope ∈ state.scopes, scope.id ≠ id) :
+    state.scopeOf? id = none := by
+  unfold State.scopeOf?; rw [scopes_eq, scopeList_eq] at absent; exact Keyed.checked_none_of absent
+
+/-- A scope occurrence stands exactly when the lookup finds one. -/
+theorem stands_eq (state : State) (id : ScopeOccurrenceId) : state.stands id = (state.scopeOf? id).isSome := by
+  unfold State.stands; rfl
+
+/-- What stands is a scope occurrence under its key. -/
+theorem mem_of_stands {state : State} {id : ScopeOccurrenceId} (stands : state.stands id = true) :
+    ∃ scope ∈ state.scopes, scope.id = id := by
+  obtain ⟨scope, found⟩ := Option.isSome_iff_exists.mp stands
+  exact ⟨scope, scopeOf?_some found⟩
+
+/-- A key no scope occurrence of the list view carries does not stand. -/
+theorem stands_false_of {state : State} {id : ScopeOccurrenceId} (absent : state.scopes.any (·.id == id) = false) :
+    state.stands id = false := by
+  rw [stands_eq, scopeOf?_none_of fun scope member same => by simp at absent; exact absent scope member same]; rfl
+
+/-- A scope occurrence of a keyed map stands. -/
+theorem stands_of_mem {state : State} (keyed : ScopesKeyed state.scopeMap) {scope : ScopeOccurrence}
+    (member : scope ∈ state.scopes) : state.stands scope.id = true := by
+  rw [stands_eq, scopeOf?_of_mem keyed member]; rfl
+
+/-- In a keyed map a scope occurrence stands exactly when the list view holds one under its key. -/
+theorem stands_any {state : State} (keyed : ScopesKeyed state.scopeMap) (id : ScopeOccurrenceId) :
+    state.stands id = state.scopes.any (·.id == id) := by
+  rw [stands_eq, scopeOf?_find keyed]
+  cases search : state.scopes.find? (·.id == id) with
+  | none => simpa using List.find?_eq_none.mp search
+  | some scope =>
+    simp only [Option.isSome_some]
+    exact (List.any_eq_true.mpr ⟨scope, List.mem_of_find?_eq_some search, List.find?_some search⟩).symm
+
+/-- A keyed map's lookup finds each of its occurrences under its own key. -/
+theorem occurrence?_of_mem {state : State} (keyed : OccurrencesKeyed state.occurrenceMap) {occurrence : Occurrence}
+    (member : occurrence ∈ state.occurrences) : state.occurrence? occurrence.id = some occurrence := by
+  unfold State.occurrence?; rw [occurrences_eq, occurrenceList_eq] at member; exact Keyed.checked_of_mem keyed member
+
+/-- The occurrence lookup finds nothing where no occurrence carries the key. -/
+theorem occurrence?_none_of {state : State} {id : OccurrenceId} (absent : ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id) :
+    state.occurrence? id = none := by
+  unfold State.occurrence?; rw [occurrences_eq, occurrenceList_eq] at absent; exact Keyed.checked_none_of absent
+
+/-! ### An owner's scope occurrences
+
+What `State.ownedBy` reads off the owner index (DC21): scope occurrences that stand and name the owner, whatever the
+state (`mem_ownedBy`), and, wherever the index indexes the scope occurrences, exactly the filter of `State.scopes` by
+owner in its order (`ownedBy_eq`), so a reader that replaced that filter, or a first match in it, reads what it read
+(`ownedBy_find?`, `ownedBy_head?`). -/
+
+/-- `State.ownedBy` reads what it finds standing and naming the owner, whatever the state. -/
+theorem mem_ownedBy {s : State} {owner : OccurrenceId} {entry : ScopeOccurrence} (member : entry ∈ s.ownedBy owner) :
+    entry ∈ s.scopes ∧ entry.occurrence = some owner := by
+  obtain ⟨⟨scope, found⟩, named⟩ := mem_ownedIn member
+  exact ⟨mem_scopeList.mpr ⟨scope, found⟩, named⟩
+
+/-- **`State.ownedBy` is the filter of the scope occurrences by owner**, in the same order, wherever the owner index
+indexes them (`OwnersIndexedBy`). -/
+theorem ownedBy_eq {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (owner : OccurrenceId) :
+    s.ownedBy owner = s.scopes.filter (·.occurrence == some owner) := by
+  rw [State.ownedBy, ownedIn_eq indexed, scopes_eq, scopeList_eq]
+  rfl
+
+/-- The first owned scope occurrence `p` selects is the first scope occurrence of the owner that `p` selects. -/
+theorem ownedBy_find? {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (owner : OccurrenceId)
+    (p : ScopeOccurrence → Bool) :
+    (s.ownedBy owner).find? p = s.scopes.find? fun entry => entry.occurrence == some owner && p entry := by
+  rw [ownedBy_eq indexed, List.find?_filter]
+  congr 1
+  funext entry
+  rw [Bool.beq_eq_decide_eq]
+  simp
+
+/-- The first owned scope occurrence is the first scope occurrence of the owner. -/
+theorem ownedBy_head? {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (owner : OccurrenceId) :
+    (s.ownedBy owner).head? = s.scopes.find? (·.occurrence == some owner) := by
+  rw [ownedBy_eq indexed, List.head?_filter]
+
+/-- A committed count's activation stands at or below its slot's `activationCount`, the counters keyed: `find?` meets
+the one entry of the slot. -/
+theorem le_activationCount {u : State} {count : ActivationCount} (member : count ∈ u.counts) :
+    count.count ≤ u.activationCount { processInstance := count.processInstance, element := count.element, role := count.role } := by
+  simp [State.activationCount, Std.ExtTreeMap.getD_eq_getD_getElem?, mem_counts.mp member]
+
+/-- Pruning counters lowers every slot's count. -/
+theorem filter_activationCount {u : State} (p : ActivationSlot → Nat → Bool) (slot : ActivationSlot) :
+    ({ u with activations := u.activations.filter p } : State).activationCount slot ≤ u.activationCount slot := by
+  simp only [State.activationCount, Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.getElem?_filter']
+  cases u.activations[slot]? with
+  | none => simp
+  | some n => simp only [Option.filter]; split <;> simp
+
+/-- `State.subtree` reads only the scope occurrences. -/
+theorem subtree_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) :
+    t.subtree le scope = s.subtree le scope :=
+  subtree_congr_of scopes (scopeOf?_congr scopes) le scope
+
 /-! ## Operations
 
 What `Kernel.State`'s operations do to the fields the laws read. -/

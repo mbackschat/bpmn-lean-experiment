@@ -6,6 +6,7 @@ public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Rename
 public import Kernel.Laws.Step.Raised
 import all Kernel.Step.Commit
+import Kernel.Laws.State
 
 /-! # Laws of the step function: commit
 
@@ -491,12 +492,17 @@ kept. -/
 theorem activation_raise_ge (state : State) (slot key : ActivationSlot) (ordinal : Nat) :
     state.activationCount key ≤ ({ state with
         activations := state.activations.insert slot (max (ordinal - 1) (state.activationCount slot)) } : State).activationCount key := by
-  simp only [State.activationCount, Std.ExtTreeMap.getD_insert]
+  simp only [Laws.State.activationCount_def, Std.ExtTreeMap.getD_insert]
   split
   · rename_i same
     rw [← Std.LawfulEqOrd.eq_of_compare same]
     exact Nat.le_max_right _ _
   · exact Nat.le_refl _
+
+/-- Raising an activation counter is the insert `advance_step` states, over the slot's `activationCount`. -/
+theorem raiseCounter_activations (state : State) (slot : ActivationSlot) (ordinal : Nat) :
+    raiseCounter state.activations slot ordinal = state.activations.insert slot (max ordinal (state.activationCount slot)) := by
+  unfold raiseCounter; rw [Laws.State.activationCount_def]
 
 /-- One advance step raises: it changes one counter, never lowering it. -/
 theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : ClaimSlot) (ordinal : Nat) :
@@ -523,20 +529,21 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
         else state) := by
   cases slot <;> dsimp only <;> try split
   case scope.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun key => raiseCounter_ge _ _ key _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
+    exact ⟨rfl, rfl, rfl, fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def]⟩
   case occurrence.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun key => raiseCounter_ge _ _ key _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp [Laws.State.activationCount_def], fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def]⟩
   case item.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun key => raiseCounter_ge _ _ key _, fun _ => Nat.le_refl _⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def]⟩
   case activation.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun key => activation_raise_ge _ _ key _⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun key => activation_raise_ge _ _ key _⟩
   case position =>
-    exact ⟨rfl, rfl, rfl, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def]⟩
   all_goals exact .refl state
 
 theorem advance_raised (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :
     Raised renamed (advanceCounters r next renamed) := by
   unfold advanceCounters
+  simp only [raiseCounter_activations]
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
   exact foldl_raised (fun state (x : ClaimSlot × Nat) => advance_step r renamed state x.1 x.2) _ _
 
@@ -556,6 +563,7 @@ theorem advance_scope {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compar
     (stands : renamed.stands (renameScope r slot.parent) = true) :
     ordinal ≤ (advanceCounters r next renamed).scopeOrdinals.getD { slot with parent := renameScope r slot.parent } 0 := by
   unfold advanceCounters
+  simp only [raiseCounter_activations]
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
   refine foldl_reaches (x := (ClaimSlot.scope slot, ordinal)) (fun state x => advance_step r renamed state x.1 x.2)
     (fun a b raised held => Nat.le_trans held (raised.scopeOrdinals _)) (fun state => ?_) _ _
@@ -571,13 +579,14 @@ theorem advance_activation {r : Issue → Issue} {next : TreeMap ClaimSlot Nat c
     (live : instanceLive renamed (slot.processInstance.rename r) = true) :
     ordinal - 1 ≤ (advanceCounters r next renamed).activationCount { slot with processInstance := slot.processInstance.rename r } := by
   unfold advanceCounters
+  simp only [raiseCounter_activations]
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
   refine foldl_reaches (x := (ClaimSlot.activation slot, ordinal)) (fun state x => advance_step r renamed state x.1 x.2)
     (fun a b raised held => Nat.le_trans held (raised.activations _)) (fun state => ?_) _ _
     (Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr advanced)
   dsimp only
   rw [ite_eq_left live]
-  simp only [State.activationCount, Std.ExtTreeMap.getD_insert_self]
+  simp only [Laws.State.activationCount_def, Std.ExtTreeMap.getD_insert_self]
   exact Nat.le_max_left _ _
 
 theorem advance_occurrence {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare} {renamed : State}
@@ -585,6 +594,7 @@ theorem advance_occurrence {r : Issue → Issue} {next : TreeMap ClaimSlot Nat c
     (stands : renamed.stands (renameScope r slot.parent) = true) :
     ordinal ≤ (advanceCounters r next renamed).occurrenceOrdinals.getD { slot with parent := renameScope r slot.parent } 0 := by
   unfold advanceCounters
+  simp only [raiseCounter_activations]
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
   refine foldl_reaches (x := (ClaimSlot.occurrence slot, ordinal)) (fun state x => advance_step r renamed state x.1 x.2)
     (fun a b raised held => Nat.le_trans held (raised.occurrenceOrdinals _)) (fun state => ?_) _ _
@@ -598,6 +608,7 @@ theorem advance_item {r : Issue → Issue} {next : TreeMap ClaimSlot Nat compare
     (present : (renamed.occurrence? (renameId r occurrence)).isSome = true) :
     ordinal ≤ (advanceCounters r next renamed).itemOrdinals.getD (renameId r occurrence) 0 := by
   unfold advanceCounters
+  simp only [raiseCounter_activations]
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
   refine foldl_reaches (x := (ClaimSlot.item occurrence, ordinal)) (fun state x => advance_step r renamed state x.1 x.2)
     (fun a b raised held => Nat.le_trans held (raised.itemOrdinals _)) (fun state => ?_) _ _
@@ -616,6 +627,7 @@ theorem advance_activations {P : TreeMap ActivationSlot Nat compare → Prop} (r
       P (counts.insert { slot with processInstance := slot.processInstance.rename r } count)) :
     P (advanceCounters r next renamed).activations := by
   unfold advanceCounters
+  simp only [raiseCounter_activations]
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
   refine foldl_holds (Q := fun state => P state.activations) _ (fun state x member kept => ?_) renamed held
   obtain ⟨slot, ordinal⟩ := x
@@ -667,6 +679,13 @@ emptied. -/
 abbrev compacted (schedule : BranchSchedule) (start : State) (log : RunLog) (s : State) : State :=
   { advanceCounters (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s) with
     issued := ∅, issuing := .ofRoot .seed, issueNext := 0 }
+
+/-- The compacted state's activation counters are the advanced ones. -/
+theorem compacted_activationCount (schedule : BranchSchedule) (start : State) (log : RunLog) (s : State) (slot : ActivationSlot) :
+    (compacted schedule start log s).activationCount slot =
+      (advanceCounters (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s)
+        (commitPositioning schedule start log s) (commitRekey schedule start log s) s)).activationCount slot := by
+  rw [Laws.State.activationCount_def, Laws.State.activationCount_def]
 
 /-- The closure's touched entries cover the state the commit renames (`Laws.State.RenameCovers`). -/
 abbrev CommitCovers (schedule : BranchSchedule) (start : State) (log : RunLog) (s : State) : Prop :=
@@ -758,6 +777,7 @@ theorem advance_frame (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compar
                      activations := (advanceCounters r next renamed).activations } := by
   show CountersOnly renamed _
   unfold advanceCounters
+  simp only [raiseCounter_activations]
   rw [Std.ExtTreeMap.foldl_eq_foldl_toList]
   generalize next.toList = entries
   have fold : ∀ (f : State → ClaimSlot × Nat → State),

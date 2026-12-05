@@ -297,18 +297,4 @@ theorem cancel_without_end_rejected (kind : OpenKind) :
   subst cancelled
   simp [ended] at length
 
-/-- A committed count's activation stands at or below its slot's `activationCount`, the counters keyed: `find?` meets
-the one entry of the slot. -/
-theorem le_activationCount {u : State} {count : ActivationCount} (member : count ∈ u.counts) :
-    count.count ≤ u.activationCount { processInstance := count.processInstance, element := count.element, role := count.role } := by
-  simp [State.activationCount, Std.ExtTreeMap.getD_eq_getD_getElem?, mem_counts.mp member]
-
-/-- Pruning counters lowers every slot's count. -/
-theorem filter_activationCount {u : State} (p : ActivationSlot → Nat → Bool) (slot : ActivationSlot) :
-    ({ u with activations := u.activations.filter p } : State).activationCount slot ≤ u.activationCount slot := by
-  simp only [State.activationCount, Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.getElem?_filter']
-  cases u.activations[slot]? with
-  | none => simp
-  | some n => simp only [Option.filter]; split <;> simp
-
 end Kernel.Laws.State

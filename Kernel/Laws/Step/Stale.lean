@@ -3,6 +3,7 @@ module
 public import Kernel.Step.Stale
 public import Kernel.Laws.Step.Ran
 import all Kernel.Step.Stale
+import Kernel.Laws.State
 
 /-! # Laws of the step function: queued work whose target is gone
 

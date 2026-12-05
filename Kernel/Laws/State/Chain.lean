@@ -35,7 +35,7 @@ def InstanceRoot (s : State) (scope root : ScopeOccurrenceId) : Prop :=
 /-- What a scope occurrence sees reads only the scope occurrences and the variable sets. -/
 theorem visible_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (variables : t.variables = s.variables)
     (program : Program) (scope : ScopeOccurrenceId) : t.visible program scope = s.visible program scope := by
-  have found : t.scopeOf? = s.scopeOf? := by funext id; simp only [State.scopeOf?, scopes]
+  have found : t.scopeOf? = s.scopeOf? := funext (scopeOf?_congr scopes)
   have shows : t.shows program = s.shows program := by
     funext id name; simp only [shows_eq, found]
   have called : t.calledRoot = s.calledRoot := by

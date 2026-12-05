@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State
+import Kernel.Laws.State
 
 /-! # Laws of the kernel state: a committed state
 
@@ -20,6 +21,12 @@ commit leaves (`Step.idleSeed`) and a closure keeps, since a micro-step keeps ev
 idle (`Laws.Step.QueuedBy`). -/
 @[expose] def IdleTracked (s : State) : Prop :=
   ∀ entry ∈ s.scopes, entry.id ≠ State.root → s.idle entry.id = true → ∃ unit, entry.id ∈ s.idled.getD unit ∅
+
+/-- `IdleTracked` reads only the scope occurrences, the busy index and the reports. -/
+theorem IdleTracked.of_same {s t : State} (held : IdleTracked s) (scopes : t.scopeMap = s.scopeMap)
+    (count : t.busyCount = s.busyCount) (idled : t.idled = s.idled) : IdleTracked t := fun entry member root idle => by
+  rw [idled]
+  exact held entry (by simpa only [State.scopes, scopes] using member) root (by rwa [idle_congr count] at idle)
 
 /-- A committed state: no unit has a transition and no token is queued (DC4), the issue table is empty (DC12), and every occurrence's key leads
 with the scope occurrence it stands in (DC26's `KeysAgree` occurrence clause, which the input's closure starts from),

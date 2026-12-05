@@ -8,6 +8,7 @@ public import Kernel.Feature.Propagation
 import all Kernel.Feature.Propagation
 public import Kernel.Feature.Propagation.Throws
 import all Kernel.Feature.Propagation.Throws
+import Kernel.Laws.State
 
 /-! # Laws of propagation: the feature's hooks
 

@@ -28,7 +28,7 @@ theorem indexes_unreport {ctx : Ctx} {log : RunLog} {queue : TokenQueue} {idle :
     Indexed log queue { state with reporting := [] } ∧
       IdleIndexed ctx.program.options.branchSchedule log idle { state with reporting := [] } ∧
       RunsExact ctx.program.options.branchSchedule log runs { state with reporting := [] } :=
-  ⟨⟨indexed.placed, indexed.covers, indexed.ran⟩, ⟨idled.covered, idled.journalled, idled.below, idled.distinct⟩,
+  ⟨⟨indexed.placed, indexed.covers, indexed.ran⟩, ⟨idled.covered.of_same rfl rfl, idled.journalled, idled.below, idled.distinct⟩,
     exact.unreport⟩
 
 /-- `Step.settleIndexed` runs as `Step.settle` from a state that reports nothing and that the token schedule index, the
@@ -230,7 +230,7 @@ theorem rested_seeded {hooks : Hooks} (stable : OfferStable hooks) {program : Pr
   exact slotTry_transport (ctx := settleCtx ctx {} before) (ctx' := settleCtx ctx {} start) stable
     ⟨rfl, tagged, slots ▸ tagged, fun _ _ => by rw [slots], fun _ _ => by simp only [runsOf_slots {} slots],
       fun _ _ => by rw [slots], fun _ _ _ _ _ _ => rfl⟩ rested.1 (batch.trans rested.1) keys
-    (fun _ o _ _ found => ⟨o, by unfold State.occurrence? at found ⊢; rw [records]; exact found, rfl, rfl⟩)
+    (fun _ o _ _ found => ⟨o, by simp only [Laws.State.occurrence?_def] at found ⊢; rw [records]; exact found, rfl, rfl⟩)
     ⟨by rw [reach], by rw [slots]⟩ (rested.2 running ctx same slot ((joins slot).mp inside) unseeded)
 
 /-- `Step.step` on a running instance settles in a state that keeps `inv` of the program it runs, whose journal and

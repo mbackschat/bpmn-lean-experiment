@@ -220,7 +220,7 @@ as it is. -/
 
 /-- `State.occurrence?` finds the record of the key it is asked. -/
 theorem occurrence_id {s : State} {id : OccurrenceId} {o : Occurrence} (found : s.occurrence? id = some o) : o.id = id := by
-  unfold State.occurrence? at found
+  simp only [Laws.State.occurrence?_def] at found
   obtain ⟨-, named⟩ := Option.filter_eq_some_iff.mp found
   exact beq_iff_eq.mp named
 

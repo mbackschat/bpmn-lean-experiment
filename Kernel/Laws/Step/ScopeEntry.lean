@@ -118,7 +118,7 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
     simp only [ownerIn, Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.bind_none,
       ownersDrop, ownersPut]
   case e_calledIn | e_leftInstances =>
-    simp only [State.calledAt, Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
+    simp only [Laws.State.calledAt_def, Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
       List.filterMap_nil, countUnmark, leftRecord, List.foldl_nil]
 
 end Kernel.Laws.Step

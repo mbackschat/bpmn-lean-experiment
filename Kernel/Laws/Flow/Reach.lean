@@ -396,7 +396,8 @@ theorem mem_positionsScan {ctx : Ctx} {s : State} (indexed : TokensIndexed s) {g
     flow ∈ positionsScan ctx s gateway scope ↔
       (∃ key, (scope, key) ∈ s.reachEntries ∧ flow ∈ reachFlows ctx gateway key) ∨
         ∃ key, (scope, key) ∈ resumeEntries s.slots.compensation.runMap ∧ flow ∈ reachFlows ctx gateway key := by
-  unfold positionsScan State.reachEntries
+  unfold positionsScan
+  rw [Laws.State.reachEntries_def]
   simp only [List.mem_append, items_reach (gateway := gateway), children_reach (gateway := gateway), parked_reach,
     suspended_reach (gateway := gateway), or_and_right, exists_or, or_assoc]
   -- simp does not rewrite with `queued_reach`, whose left side holds the token reader's eta-expanded projection.

@@ -51,7 +51,7 @@ theorem ReachStep.report {s t : State} {scopes : List ScopeOccurrenceId} {ids : 
     (reports : t.reporting = s.reachReported scopes ids)
     (agree : ∀ x, x ∉ scopes → (∀ id ∈ ids, id.scope = x → s.slots.parkedMap.contains id = false) → ReachAgree s t x) :
     ReachStep s t := by
-  unfold State.reachReported at reports
+  rw [reachReported_def] at reports
   refine ⟨fun x inside => ?_, fun x => ?_⟩
   · rw [reports]
     split

@@ -112,7 +112,8 @@ theorem CountersFrom.lower {start s t : State} (counted : CountersFrom start s)
     (occurrences : ∀ slot, t.occurrenceOrdinals.getD slot 0 ≤ s.occurrenceOrdinals.getD slot 0)
     (items : ∀ occurrence, t.itemOrdinals.getD occurrence 0 ≤ s.itemOrdinals.getD occurrence 0)
     (positions : t.nextOrder ≤ s.nextOrder := by exact Nat.le_refl _)
-    (activations : ∀ slot, t.activationCount slot ≤ s.activationCount slot := by exact fun _ => Nat.le_refl _) :
+    (activations : ∀ slot, t.activationCount slot ≤ s.activationCount slot :=
+      by exact fun slot => Nat.le_of_eq (by simp only [activationCount_def])) :
     CountersFrom start t :=
   ⟨fun slot => Nat.le_trans (scopes slot) (counted.scopes slot),
     fun slot => Nat.le_trans (occurrences slot) (counted.occurrences slot),
@@ -126,7 +127,7 @@ theorem CountersFrom.same {start s t : State} (counted : CountersFrom start s) (
     CountersFrom start t :=
   counted.lower (fun _ => by rw [scopes]; exact Nat.le_refl _) (fun _ => by rw [occurrences]; exact Nat.le_refl _)
     (fun _ => by rw [items]; exact Nat.le_refl _) (by rw [positions]; exact Nat.le_refl _)
-    (fun _ => by simp only [State.activationCount, activations]; exact Nat.le_refl _)
+    (fun slot => Nat.le_of_eq (activationCount_congr activations slot))
 
 /-- `State.clearInside` prunes counters only. -/
 theorem clearInside_countersFrom {start s : State} (counted : CountersFrom start s) (scope : ScopeOccurrenceId)

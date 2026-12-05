@@ -157,7 +157,7 @@ theorem instanceRoot_child {program : Program} {s : State} (formed : WellFormed 
 /-- The instance root reads only the scope occurrences. -/
 theorem instanceRoot_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (x : ScopeOccurrenceId) :
     t.instanceRoot x = s.instanceRoot x := by
-  have found : t.scopeOf? = s.scopeOf? := by funext id; simp only [State.scopeOf?, scopes]
+  have found : t.scopeOf? = s.scopeOf? := funext (Laws.State.scopeOf?_congr scopes)
   obtain ⟨goT, startT, zeroT, stepT⟩ := Laws.State.instanceRoot_go t
   obtain ⟨goS, startS, zeroS, stepS⟩ := Laws.State.instanceRoot_go s
   have called : ∀ y, t.calledRoot y = s.calledRoot y := fun y => by

@@ -272,14 +272,14 @@ abbrev scopes (state : State) : List ScopeOccurrence := scopeList state.scopeMap
 cancellation order reads their order (`State.clearInside`). -/
 abbrev occurrences (state : State) : List Occurrence := occurrenceList state.occurrenceMap
 
-@[expose] def root : ScopeOccurrenceId := .ofSegments []
+def root : ScopeOccurrenceId := .ofSegments []
 
 /-- The reach reports once a writer changes the reach entries of `scopes` and the occurrence records `ids`
 (`State.reporting`): the scopes, and the scope occurrence of each record. A record of an occurrence that is not parked is
 reported too, which only marks join slots the offer then finds refused, and saves a parked-map lookup per record. None
 while no arrival is parked, since only a parked join slot is offered again and parking reports its own scope occurrence
 (`FeatureSlots.parkedBy`), so a closure that parks nothing, which moves a token at nearly every writer, pays no report. -/
-@[inline, expose] def reachReported (state : State) (scopes : List ScopeOccurrenceId)
+@[inline] def reachReported (state : State) (scopes : List ScopeOccurrenceId)
     (ids : List OccurrenceId := []) : List ScopeOccurrenceId :=
   if state.slots.parkedMap.isEmpty then state.reporting
   else scopes ++ ids.map (·.scope) ++ state.reporting
@@ -363,12 +363,12 @@ def queueBatch (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKe
 /-- The standing scope occurrence keyed `id`: one lookup in the map (DC21), which checks that the record it finds
 carries `id`, so what it finds needs no invariant (`Laws.State.scopeOf?_some`); where every record sits under its own
 key it is the list view's search (`Laws.State.scopeOf?_find`). -/
-@[expose] def scopeOf? (state : State) (id : ScopeOccurrenceId) : Option ScopeOccurrence :=
+def scopeOf? (state : State) (id : ScopeOccurrenceId) : Option ScopeOccurrence :=
   (state.scopeMap[id]?).filter (·.id == id)
 
 /-- The instance the scope occurrence keyed `id` calls, as a list: empty when it calls none or is absent; what a writer
 that replaces or removes the entry unmarks from the called-instance index (`calledIn`). -/
-@[expose] def calledAt (state : State) (id : ScopeOccurrenceId) : List InstanceName :=
+def calledAt (state : State) (id : ScopeOccurrenceId) : List InstanceName :=
   (state.scopeMap[id]?).toList.filterMap (·.calledInstance)
 
 /-- Whether `scope` is the root of a called process instance, which hides its caller's variables. -/
@@ -377,7 +377,7 @@ def calledRoot (state : State) (scope : ScopeOccurrenceId) : Bool :=
 
 /-- The scope occurrences the occurrence `owner` owns, in key order, read off the owner index (DC21) without a pass over
 the scope occurrences: the filter of `State.scopes` by owner wherever the index indexes them (`Laws.State.ownedBy_eq`). -/
-@[expose] def ownedBy (state : State) (owner : OccurrenceId) : List ScopeOccurrence := ownedIn state.owners state.scopeMap owner
+def ownedBy (state : State) (owner : OccurrenceId) : List ScopeOccurrence := ownedIn state.owners state.scopeMap owner
 
 /-- The local or child scope occurrence an occurrence `host` owns, when its inputs or its Scope gave it one. A called
 instance's root belongs to the callee and is never the host's own. -/
@@ -390,7 +390,7 @@ def ownScope (state : State) (host : OccurrenceId) (scope : ScopeOccurrenceId) :
   (state.localScope? host).getD scope
 
 /-- Whether the scope occurrence `scope` stands. -/
-@[expose] def stands (state : State) (scope : ScopeOccurrenceId) : Bool :=
+def stands (state : State) (scope : ScopeOccurrenceId) : Bool :=
   (state.scopeOf? scope).isSome
 
 /-- The root of the process instance `scope` belongs to: the nearest called-instance root, else the process root. The
@@ -414,7 +414,7 @@ def busyScopes (state : State) : List ScopeOccurrenceId :=
 /-- One entry per position `State.reachIn` counts: flow tokens, non-passive open items, child scope occurrences with an
 element, parked arrivals and held occurrences, in one pass over the state; what `State.recountIndexes` counts it from. The
 compensation runs' resumes are `Compensations.resumes`'. -/
-@[expose] def reachEntries (state : State) : List (ScopeOccurrenceId × ReachKey) :=
+def reachEntries (state : State) : List (ScopeOccurrenceId × ReachKey) :=
   state.allTokens.flatMap Token.flowReach ++ (itemList state.openItems).flatMap OpenItem.elementReach ++
     state.scopes.flatMap ScopeOccurrence.elementReach ++ state.slots.parked.flatMap Parked.reach ++ state.slots.held.flatMap Held.reach
 
@@ -422,7 +422,7 @@ compensation runs' resumes are `Compensations.resumes`'. -/
 scope occurrence and no feature slot entry. It reads the busy index, which counts them: a read of the content the index
 summarizes (DC29), equal to `!state.busyScopes.contains scope` in every state the index counts
 (`Laws.State.idle_busyScopes`). -/
-@[expose] def idle (state : State) (scope : ScopeOccurrenceId) : Bool :=
+def idle (state : State) (scope : ScopeOccurrenceId) : Bool :=
   state.busyCount.getD scope 0 == 0
 
 /-- The entries a micro-step's scans run over: tokens, occurrences, open items, scope occurrences and queued signals.
@@ -436,7 +436,7 @@ def instanceOf (state : State) (scope : ScopeOccurrenceId) : InstanceName :=
   ((state.scopeOf? (state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId)
 
 /-- The last activation `slot`'s counter in `state` issued, 0 if it has none. -/
-@[expose] def activationCount (state : State) (slot : ActivationSlot) : Nat :=
+def activationCount (state : State) (slot : ActivationSlot) : Nat :=
   state.activations.getD slot 0
 
 /-- A fresh activation of `element` under `role` in `processInstance`: the running unit's next issue, which the commit
@@ -457,7 +457,7 @@ def reserve (state : State) (element : ElementId) (scope : ScopeOccurrenceId) : 
 
 /-- The occurrence keyed `id`: one lookup in the map (DC21), checked like `scopeOf?` (`Laws.State.occurrence?_some`,
 `Laws.State.occurrence?_find`). -/
-@[expose] def occurrence? (state : State) (id : OccurrenceId) : Option Occurrence :=
+def occurrence? (state : State) (id : OccurrenceId) : Option Occurrence :=
   (state.occurrenceMap[id]?).filter (·.id == id)
 
 /-- The public key of an occurrence. -/
@@ -467,11 +467,11 @@ def keyOf (state : State) (occurrence : Occurrence) : OccurrenceKey :=
 
 /-- `occurrence`'s busy entries in place of those of the record under its key (`State.busyCount`), written beside the
 insert of every occurrence that begins. -/
-@[expose] def busyPut (state : State) (occurrence : Occurrence) : TreeMap ScopeOccurrenceId Nat compare :=
+def busyPut (state : State) (occurrence : Occurrence) : TreeMap ScopeOccurrenceId Nat compare :=
   busyUnmark (busyMark state.busyCount occurrence.busy) ((state.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy)
 
 /-- The idle reports once `busyPut` unmarks the record under `occurrence`'s key (`State.idled`). -/
-@[expose] def idlePut (state : State) (occurrence : Occurrence) : IdleReports :=
+def idlePut (state : State) (occurrence : Occurrence) : IdleReports :=
   idleReport state.idled state.issuing ((state.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy)
 
 /-- The journal fact that `occurrence` started, at the moment it begins. -/

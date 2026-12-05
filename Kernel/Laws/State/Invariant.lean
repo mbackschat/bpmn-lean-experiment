@@ -5,7 +5,8 @@ public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.History
 public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.TokenIndex
-public import Kernel.Laws.State.Owned
+public import Kernel.Laws.State.Occurrence
+public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Reach
 public import Kernel.Laws.State.ActivationCounts
 public import Kernel.Laws.State.Rounds

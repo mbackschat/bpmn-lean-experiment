@@ -556,7 +556,8 @@ theorem removedEndOnce {hooks : Hooks} {aux : State → Program → State → Pr
   -- The commit renames the end keys (`Laws.Step.compact_frame`); only the removed occurrence's renames onto its key,
   -- which is committed under a resolved name and at or below the start's counter (`Laws.Step.renameKey_onto_committed`).
   have startCount : start.activationCount = before.activationCount := by
-    rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> rfl
+    rcases Laws.Step.advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;> funext slot <;>
+      simp only [Laws.State.activationCount_def]
   obtain ⟨n, fixedActivation, resolvedName, below⟩ : ∃ n, (before.keyOf occurrence).activation = .committed n ∧
       (before.keyOf occurrence).processInstanceId.unresolved = false ∧
       n ≤ start.activationCount (Laws.Step.slotOf (before.keyOf occurrence)) := by

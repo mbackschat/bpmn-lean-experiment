@@ -270,7 +270,8 @@ its busy entries, less those of the record it replaces. -/
 theorem putOccurrence_busy {s : State} (counted : BusyCounted s) (keyed : OccurrencesKeyed s.occurrenceMap)
     (occurrence : Occurrence) :
     BusyCounted { s with occurrenceMap := s.occurrenceMap.insert occurrence.id occurrence, busyCount := s.busyPut occurrence } := by
-  refine counted.shift occurrence.busy ((s.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy) rfl fun x => ?_
+  refine counted.shift occurrence.busy ((s.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy)
+    (busyPut_def s occurrence) fun x => ?_
   have := count_flatMap_insert (key := Occurrence.id) keyed (k := occurrence.id) (new := occurrence) rfl Occurrence.busy x
   rw [busyScopes_count, busyScopes_count]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, List.map_append,
@@ -566,7 +567,7 @@ end Clearing
 the absence from it. -/
 theorem idle_busyScopes {s : State} (counted : BusyCounted s) (scope : ScopeOccurrenceId) :
     s.idle scope = !s.busyScopes.contains scope := by
-  unfold State.idle
+  rw [idle_def]
   rw [counted scope]
   cases member : s.busyScopes.contains scope <;> simp_all [List.count_eq_zero]
 

@@ -314,7 +314,7 @@ theorem renameState_tracked (covers : RenameCovers r p c s) (keyed : ScopesKeyed
     rw [made]
     intro entry member notRoot idle
     refine ⟨.ofRoot .seed, mem_idleReport.mpr (.inr ⟨rfl, List.mem_filter.mpr ⟨List.mem_map_of_mem member, ?_⟩, notRoot⟩)⟩
-    simpa [State.idle] using idle
+    simpa [Laws.State.idle_def] using idle
   obtain ⟨-, -, -, ⟨-, -, -, idled⟩⟩ := renameState_indexes r p c bulk
   have busy := renameState_busy covers counted
   obtain ⟨scopes, -⟩ := covers.moved
@@ -327,11 +327,11 @@ theorem renameState_tracked (covers : RenameCovers r p c s) (keyed : ScopesKeyed
   have vid : v.id = k := keyed k v found
   have zero : ((renameState r p c s).busyScopes).count (renameScope r v.id) = 0 := by
     rw [← busy, ← renameScopeOccurrence_id]
-    simpa [State.idle] using idle
+    simpa [Laws.State.idle_def] using idle
   have le := renameState_busy_le covers tokens parents v.id
   have sIdle : s.idle v.id = true := by
-    simp only [State.idle, beq_iff_eq]; rw [counted v.id]; omega
-  have vNotRoot : v.id ≠ State.root := fun h => notRoot (by rw [renameScopeOccurrence_id, h, root])
+    simp only [Laws.State.idle_def, beq_iff_eq]; rw [counted v.id]; omega
+  have vNotRoot : v.id ≠ State.root := fun h => notRoot (by rw [renameScopeOccurrence_id, h, root, Laws.State.root_eq])
   obtain ⟨unit, reported⟩ := tracked v (mem_scopeList.mpr ⟨k, found⟩) vNotRoot sIdle
   obtain rfl := seeded unit v.id reported
   rw [idled, renameScopeOccurrence_id]
@@ -481,7 +481,7 @@ abbrev slotOf (key : OccurrenceKey) : ActivationSlot :=
 theorem counted_of_count {u : State} {slot : ActivationSlot} {n : Nat} (positive : 0 < n) (below : n ≤ u.activationCount slot) :
     ∃ count ∈ u.counts, count.processInstance = slot.processInstance ∧ count.element = slot.element ∧
       count.role = slot.role ∧ n ≤ count.count := by
-  simp only [State.activationCount, Std.ExtTreeMap.getD_eq_getD_getElem?] at below
+  simp only [Laws.State.activationCount_def, Std.ExtTreeMap.getD_eq_getD_getElem?] at below
   cases found : u.activations[slot]? with
   | none => simp only [found, Option.getD_none] at below; omega
   | some c =>
@@ -632,8 +632,9 @@ theorem compact_counted (ran : compactSpec schedule start log s = .ok t) (keyed 
       (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)).activations slot
     have keep : (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s)
         (commitRekey schedule start log s) s).activationCount slot = s.activationCount slot := by
-      simp only [renameState_activations, State.activationCount]
+      simp only [renameState_activations, Laws.State.activationCount_def]
     rw [keep] at up
+    rw [compacted_activationCount]
     exact up
   have liveRenamed : instanceLive (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s)
       (commitRekey schedule start log s) s) (k.processInstanceId.rename (commitRenaming schedule start log s)) = true := by
@@ -663,6 +664,7 @@ theorem compact_counted (ran : compactSpec schedule start log s = .ok t) (keyed 
       rename_resolved _ (tabled_resolved (schedule := schedule) (start := start) (log := log) slots held)
     have reach := advance_activation (r := commitRenaming schedule start log s) next (by rw [twice]; exact liveRenamed)
     simp only [twice] at reach
+    rw [← compacted_activationCount] at reach
     obtain ⟨c, inside, cn, more⟩ := counted_of_count (n := n) (u := compacted schedule start log s) (by omega)
       (Nat.le_trans (by omega) reach)
     obtain ⟨ce, cr, cc⟩ := more

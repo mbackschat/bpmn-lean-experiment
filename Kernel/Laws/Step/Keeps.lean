@@ -579,7 +579,7 @@ theorem closureStep_concludes {side : Program → State → Prop} (contract : Ho
   | token _ quiet next ran =>
     have taken : TokenTaken ctx.program { state with issuing := unit, issueNext := 0 } _
         { (state.takeToken unit) with issuing := unit, issueNext := 0 } :=
-      ⟨quiet, unit, log, (nextToken_mem next).2, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq] <;> rfl⟩
+      ⟨quiet, unit, log, (nextToken_mem next).2, by rw [Laws.State.takeToken_eq, Laws.State.takeToken_eq] <;> simp only [Laws.State.reachReported_def]⟩
     exact moveToken_concludes (ctx := settleCtx ctx log state) contract phases pipeline sideContract sidePhases sidePipeline facts
       (Laws.State.takeToken_issuing state unit unit 0 ▸ phases.untoken _ _ _ rfl holds)
       (Laws.State.takeToken_issuing state unit unit 0 ▸ sidePhases.untoken _ _ _ rfl sideHolds)

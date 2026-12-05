@@ -3,6 +3,7 @@ module
 public import Kernel.Hooks
 public import Kernel.Laws.Propagation.Rules
 import Kernel.Laws.Step.Elements
+import Kernel.Laws.State
 public import Kernel.Feature.Propagation.Candidates
 import all Kernel.Feature.Propagation.Candidates
 

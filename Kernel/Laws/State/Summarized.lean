@@ -2,6 +2,7 @@ module
 
 public import Kernel.State.Summarized
 import all Kernel.State.Summarized
+import Kernel.Laws.State
 public import Kernel.Laws.State.Parked
 
 /-! # Laws of the kernel state: the owner primitives of the summarized fields
@@ -37,7 +38,7 @@ theorem tokensBusy_def (state : State) (scope : ScopeOccurrenceId) :
 /-- Taking a token off the queue commutes with setting the issuer. -/
 theorem takeToken_issuing (state : State) (unit issuing : UnitKey) (next : Nat) :
     { state.takeToken unit with issuing, issueNext := next } = { state with issuing, issueNext := next }.takeToken unit := by
-  simp only [State.takeToken, State.reachReported]
+  simp only [State.takeToken, reachReported_def]
 
 theorem rekindItem_eq (state : State) (id : ItemKey) (kind : OpenKind) :
     state.rekindItem id kind =

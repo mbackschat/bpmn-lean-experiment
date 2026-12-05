@@ -25,7 +25,7 @@ open Kernel.Laws.State.Keyed
 theorem reachEntries_eq (s : State) : s.reachEntries = (allQueuedTokens s).flatMap Token.flowReach ++
     (itemList s.openItems).flatMap OpenItem.elementReach ++ s.scopes.flatMap ScopeOccurrence.elementReach ++
       s.slots.parked.flatMap Parked.reach ++ s.slots.held.flatMap Held.reach := by
-  simp only [State.reachEntries, allTokens_eq]
+  simp only [reachEntries_def, allTokens_eq]
 
 /-- The positions as the sum of their families, each read off its map: tokens, open items, child scope occurrences,
 parked arrivals and held occurrences. -/

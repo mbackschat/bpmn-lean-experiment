@@ -24,7 +24,7 @@ it included. -/
 theorem reachReported_cons {s t : State} (parked : s.slots.parkedMap = t.slots.parkedMap) {x : ScopeOccurrenceId}
     (reports : s.reporting.Perm (x :: t.reporting)) (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) :
     (s.reachReported scopes ids).Perm (x :: t.reachReported scopes ids) := by
-  unfold State.reachReported
+  simp only [reachReported_def]
   rw [parked]
   split
   · exact reports
@@ -34,7 +34,7 @@ theorem reachReported_cons {s t : State} (parked : s.slots.parkedMap = t.slots.p
 theorem reachReported_perm {s t : State} (parked : s.slots.parkedMap = t.slots.parkedMap)
     (reports : s.reporting.Perm t.reporting) (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) :
     (s.reachReported scopes ids).Perm (t.reachReported scopes ids) := by
-  unfold State.reachReported
+  simp only [reachReported_def]
   rw [parked]
   split
   · exact reports

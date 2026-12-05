@@ -124,7 +124,6 @@ public import Kernel.Laws.State.KeyOrder
 public import Kernel.Laws.State.Keyed
 public import Kernel.Laws.State.Map
 public import Kernel.Laws.State.Occurrence
-public import Kernel.Laws.State.Owned
 public import Kernel.Laws.State.Owners
 public import Kernel.Laws.State.OwnersKept
 public import Kernel.Laws.State.Parked

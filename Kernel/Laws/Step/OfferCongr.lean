@@ -215,7 +215,7 @@ theorem slotPosition_congr {ctx ctx' : Ctx} {s t : State} {slot : SlotKey} (agre
   | none => rfl
   | some w =>
     obtain ⟨parked, inScope⟩ := mem_slotCandidates_scope agree.tagged (leastBy_mem found)
-    simp only [Option.map_some, Option.getD_some, parkedPosition_def, State.occurrence?]
+    simp only [Option.map_some, Option.getD_some, parkedPosition_def, Laws.State.occurrence?_def]
     rw [agree.records _ inScope (by
       rw [Std.ExtTreeMap.contains_eq_isSome_getElem?, mem_parkedList.mp parked]; rfl)]
 

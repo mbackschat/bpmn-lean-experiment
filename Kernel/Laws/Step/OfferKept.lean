@@ -300,7 +300,7 @@ theorem markReported_covers {hooks : Hooks} (stable : OfferStable hooks) (facts 
       have named := occurrence_id foundS
       have records := agree.records w.occurrence wScope (contains_of_parked wParked)
       have foundT : after.occurrence? w.occurrence = some o := by
-        unfold State.occurrence? at foundS ⊢
+        simp only [Laws.State.occurrence?_def] at foundS ⊢
         rw [← records]
         exact foundS
       have inScope : o.scope = slot.scope := by
@@ -383,7 +383,8 @@ theorem offersCover_unreport {hooks : Hooks} (stable : OfferStable hooks) {ctx :
       obtain ⟨o, found⟩ := offerParked_found refused
       have named := occurrence_id found
       simp only [Option.elim]
-      exact offerParked_refused_congr stable rfl unbatched unbatched found found rfl ⟨rfl, rfl⟩
+      exact offerParked_refused_congr stable rfl unbatched unbatched found
+        (by simpa only [Laws.State.occurrence?_def] using found) rfl ⟨rfl, rfl⟩
         (named ▸ contains_of_parked wParked) (named ▸ contains_of_parked wParked) refused
   · obtain ⟨named, inside, placed⟩ := covered.placed slot p dirty
     refine ⟨named, inside, fun join unpending => ?_⟩

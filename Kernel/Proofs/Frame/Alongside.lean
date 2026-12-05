@@ -541,7 +541,7 @@ theorem FrameAlongside.openItem {program : Program} (side : FrameAlongside progr
   refine side.frame s _ ?_ kept
   rw [Laws.State.openItem_eq, Laws.State.putItem_eq]
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
-    (reachStep := .shift _ _ rfl rfl rfl)
+    (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
 
 /-- A subscription is a reservation of a reservable element, an issue and an added item. -/
 theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongside program rel)
@@ -555,7 +555,7 @@ theorem FrameAlongside.openSubscription {program : Program} (side : FrameAlongsi
   rw [Laws.State.openSubscription_eq, Laws.State.putItem_eq]
   have fresh := Laws.State.reserve_reserves s element scope |>.issuer formed.issuer
   exact .same (table := Laws.State.TableGrows.insert_insert fresh rfl) (idle := .unmark rfl rfl fun _ inside => inside)
-    (reachStep := .shift _ _ rfl rfl rfl)
+    (reachStep := .shift _ _ rfl rfl (by simp only [Laws.State.reachReported_def]))
 
 /-- Closing an item moves nothing `rel` reads. -/
 theorem FrameAlongside.closeItem {program : Program} (side : FrameAlongside program rel) {s : State} (kept : rel s)

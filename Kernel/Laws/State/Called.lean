@@ -55,7 +55,7 @@ theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (
           leftInstances := leftRecord state.leftInstances
             ((state.scopeMap[call.scope.child call.element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.calledInstance)) },
         call.scope.child call.element (.fresh state.issuing state.issueNext)) := by
-  simp only [State.enterCalled, enterScope_eq, Keyed.modify_insert_self, State.calledAt]
+  simp only [State.enterCalled, enterScope_eq, Keyed.modify_insert_self, calledAt_def]
 
 /-- A Call's called root calls an instance and has the instance entry recording the definition the Call bound, whatever
 identifiers stood before. -/

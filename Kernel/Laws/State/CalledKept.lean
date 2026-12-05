@@ -61,7 +61,7 @@ theorem enterScope_called {s : State} (indexed : CalledIndexed s) (keyed : Scope
     CalledIndexed (s.enterScope element parent locals occurrence).1 := by
   rw [enterScope_eq]
   refine indexed.shift [] _ rfl fun x => ?_
-  simp only [State.calledAt]
+  simp only [calledAt_def]
   have := count_flatMap_insert (key := ScopeOccurrence.id) keyed (k := parent.child element (.fresh s.issuing s.issueNext))
     (new := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element,
               position := .fresh s.issuing (s.issueNext + 1), occurrence }) rfl (·.calledInstance.toList) x
@@ -136,7 +136,7 @@ theorem leaveScope_called {s : State} (indexed : CalledIndexed s) (ready : Range
   have made := (leaveScope_eq (le := le) s scope).1
   have keyed := clearInside_keyed (le := le) ready.scopes scope []
   refine cleared.shift [] (((s.clearInside le scope).scopes.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap
-    (·.calledInstance)) (by rw [made, scopes_eq, scopeList_eq, Keyed.values_filter_key (key := ScopeOccurrence.id) keyed]; rfl)
+    (·.calledInstance)) (by rw [made, calledAt_def, scopes_eq, scopeList_eq, Keyed.values_filter_key (key := ScopeOccurrence.id) keyed]; rfl)
     fun x => ?_
   have split := count_flatMap_filter (s.clearInside le scope).scopes (·.id == scope) (·.calledInstance.toList) x
   rw [leaveScope_scopes ready.scopes, filterMap_calledInstance]

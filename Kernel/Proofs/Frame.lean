@@ -179,7 +179,7 @@ theorem countersFrom_closure : ClosureAlongside program (Laws.State.CountersFrom
           (fun _ => Nat.le_of_eq (by rw [begins.occurrenceOrdinals]))
           (fun _ => by rw [erased]; exact Laws.State.getD_erase_le _ _ _)
           (Nat.le_of_eq ((Laws.State.orders_kept s).2.1 request role sourceType))
-          (fun _ => Nat.le_of_eq (by simp only [State.activationCount, begins.activations]))
+          (fun _ => Nat.le_of_eq (by simp only [Laws.State.activationCount_def, begins.activations]))
     cancel := fun le _ id _ held => Laws.State.cancelOccurrence_countersFrom held id
     journal := fun _ _ _ _ held _ _ _ => held.same rfl rfl rfl
     queueBatch := fun _ _ _ _ _ held => by rw [Laws.State.queueBatch_grouped_eq]; exact held.same rfl rfl rfl }
@@ -400,9 +400,9 @@ theorem beginOccurrence_idle (state : State) (request : BeginRequest) (role : Ac
   obtain ⟨issueNext, draft, based, made⟩ := placed
   rw [made]
   rcases based with rfl | ⟨id, rfl⟩
-  · exact ⟨rfl, rfl, .unmark rfl rfl fun _ inside => inside⟩
+  · exact ⟨rfl, rfl, .unmark (Laws.State.busyPut_def _ _) (Laws.State.idlePut_def _ _) fun _ inside => inside⟩
   · exact ⟨rfl, rfl, (Laws.State.IdleStep.unmark (marked := []) rfl rfl fun _ inside => inside).trans
-      (.unmark rfl rfl fun _ inside => inside) rfl⟩
+      (.unmark (Laws.State.busyPut_def _ _) (Laws.State.idlePut_def _ _) fun _ inside => inside) rfl⟩
 
 /-- A start of a reservation keeps the scope occurrences and the issuer, and reports what it unmarks. -/
 theorem startReserved_idle (state : State) (occurrence : Occurrence) (sourceType : String) :
@@ -412,7 +412,7 @@ theorem startReserved_idle (state : State) (occurrence : Occurrence) (sourceType
   cases begun : occurrence.begun
   · obtain ⟨draft, made⟩ := Laws.State.startReserved_placed state occurrence sourceType begun
     rw [made]
-    exact ⟨rfl, rfl, .unmark rfl rfl fun _ inside => inside⟩
+    exact ⟨rfl, rfl, .unmark (Laws.State.busyPut_def _ _) (Laws.State.idlePut_def _ _) fun _ inside => inside⟩
   · rw [Laws.State.startReserved_begun state sourceType begun]
     exact ⟨rfl, rfl, .same rfl rfl⟩
 

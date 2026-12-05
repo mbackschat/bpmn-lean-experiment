@@ -1,6 +1,7 @@
 module
 
 public import Kernel.Laws.Step.Commit
+import Kernel.Laws.State
 
 /-! # Laws of the step function: the commit's prune of the counters the closure left
 
@@ -91,7 +92,7 @@ theorem pruneLeft_live {state : State} {slot : ActivationSlot} (live : instanceL
 /-- The prune lowers no counter: each it keeps, it keeps unchanged. -/
 theorem pruneLeft_activationCount (state : State) (slot : ActivationSlot) :
     (pruneLeft state).getD slot 0 ≤ state.activationCount slot := by
-  simp only [State.activationCount, Std.ExtTreeMap.getD_eq_getD_getElem?]
+  simp only [Laws.State.activationCount_def, Std.ExtTreeMap.getD_eq_getD_getElem?]
   cases found : (pruneLeft state)[slot]? with
   | none => simp
   | some n => rw [pruneLeft_sub found]; simp

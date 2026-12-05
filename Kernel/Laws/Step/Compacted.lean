@@ -882,7 +882,8 @@ theorem ordered_facts {program : Program} {start state : State} (log : RunLog) (
   have quiet : allSignals (ordered log state) = [] ∧ allQueuedTokens (ordered log state) = [] := by
     simp [allSignals, allQueuedTokens, batches.1, batches.2.1]
   refine ⟨⟨counted.1, counted.2, counted.3, counted.4,
-      fun slot => Nat.le_trans (pruneLeft_activationCount _ slot) (counted.5 slot)⟩, ⟨formed.issued.1, formed.issued.2, formed.issued.3, formed.issued.4, formed.issued.5,
+      fun slot => Nat.le_trans (by rw [Laws.State.activationCount_def]; exact pruneLeft_activationCount state slot)
+        (counted.5 slot)⟩, ⟨formed.issued.1, formed.issued.2, formed.issued.3, formed.issued.4, formed.issued.5,
       formed.issued.namesKept (fun _ member => member) (.of_eq rfl), formed.issued.slotsKept rfl⟩,
     { formed.owned with tokenScopes := fun _ member => by rw [quiet.2] at member; cases member },
     ⟨formed.rooted.1, formed.rooted.2.1,

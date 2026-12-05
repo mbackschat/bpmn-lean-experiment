@@ -210,11 +210,10 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
             (s.subtree le scope).contains) } :=
   ⟨_, by
     simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, insideHas_fun s le scope,
-      contains_filter_ne,
+      contains_filter_ne, reachReported_def,
       Range.eraseRange_eq_filter _ (RangeScopes.below_interval scope), foldl_eraseCounters, Range.foldl_erase_eq_filter,
       Range.foldl_erase_map_eq_filter]
-    rw [dropScopes_eq]
-    rfl⟩
+    rw [dropScopes_eq]⟩
 
 /-- **`State.clearInside` drops what lies inside the scope occurrence** (`State.subtree`), its own record kept, and journals
 the cancellations in `draft`, its key-range reads and cuts read as the filters they replace (`RangeKeyed`). -/
@@ -696,7 +695,7 @@ theorem leaveScope_reports (u : State) (scope : ScopeOccurrenceId) (reports : Li
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def,
     parkedWithin_def, heldWithin_def, itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def,
-    State.clearedReach, keyOf_eq, State.calledAt, State.calledBelow]
+    State.clearedReach, keyOf_eq, calledAt_def, State.calledBelow]
 
 /-- Leaving a scope occurrence from reports in another order leaves its reports in another order. -/
 theorem leaveScope_reporting_perm (u : State) (scope : ScopeOccurrenceId) {reports : List ScopeOccurrenceId}
@@ -709,7 +708,7 @@ theorem leaveScope_reporting_perm (u : State) (scope : ScopeOccurrenceId) {repor
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
   simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def,
     parkedWithin_def, heldWithin_def, itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def,
-    State.clearedReach, keyOf_eq, State.calledAt, State.calledBelow, State.reachReported]
+    State.clearedReach, keyOf_eq, calledAt_def, State.calledBelow, reachReported_def]
   split <;> split <;> (try simp only [List.perm_append_left_iff]) <;> exact perm
 
 theorem withoutRecord_reporting (s : State) (id : OccurrenceId) : (s.withoutRecord id).reporting = id.scope :: s.reporting := by
@@ -770,7 +769,7 @@ theorem removeOccurrence_def (s : State) (id : OccurrenceId) :
     s.removeOccurrence le id =
       ((s.ownedBy id).mergeSort fun a b => le a.position b.position).foldl
         (fun t entry => t.leaveScope le entry.id) (State.withoutRecord s id) := by
-  simp [State.removeOccurrence, withoutRecord_eq, State.ownedBy]
+  simp [State.removeOccurrence, withoutRecord_eq, ownedBy_def]
 
 /-- `State.removeOccurrence` leaves the scope occurrences the occurrence owns after removing its record, wherever the
 owner index indexes them (`ownedBy_eq`). -/
@@ -784,8 +783,7 @@ theorem clearInside_reporting (s : State) (scope : ScopeOccurrenceId) (keep : Li
     (s.clearInside le scope keep).reporting = s.reachReported
       ((s.clearedReach scope (s.clearedItems scope keep) (tokensTake s.tokensIn (s.subtree le scope)).2.1).map (·.1) ++
         s.slots.compensation.dropReach (s.subtree le scope)) ((s.clearedOccurrences le scope keep).map (·.id)) := by
-  simp only [State.clearInside, State.recordCancelled, State.reachReported]
-  rfl
+  simp only [State.clearInside, State.recordCancelled, reachReported_def]
 
 theorem leaveScope_reporting (s : State) (scope : ScopeOccurrenceId) :
     (s.leaveScope le scope).reporting = (s.clearInside le scope).reachReported
@@ -854,7 +852,7 @@ theorem leaveScope_withoutRecord_stripped (s : State) (id : OccurrenceId) (scope
   have items := clearedItems_congr (s := s) (t := State.withoutRecord s id) (by rw [withoutRecord_eq])
     (by rw [withoutRecord_eq]) scope []
   simp only [State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, tree, keyOf, cleared, items,
-    foldl_eraseCounters, eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter, State.calledAt,
+    foldl_eraseCounters, eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter, calledAt_def,
     State.calledBelow, insideHas_def, parkedWithin_def, heldWithin_def]
   simp only [withoutRecord_eq, filter_erase_comm, scopesBelow_def]
 
@@ -874,7 +872,7 @@ theorem withdrawInside_eq (s : State) (scope : ScopeOccurrenceId) :
 the state. -/
 theorem withdrawOccurrence_def (s : State) (id : OccurrenceId) :
     s.withdrawOccurrence id = (s.ownedBy id).foldl (fun t entry => t.withdrawInside entry.id) ((s.closeOwnItems id).disarm id) := by
-  simp only [State.withdrawOccurrence, disarm_def, closeOwnItems_def, State.ownedBy]
+  simp only [State.withdrawOccurrence, disarm_def, closeOwnItems_def, ownedBy_def]
 
 /-- `State.withdrawOccurrence` withdraws inside the scope occurrences the occurrence owns, wherever the owner index
 indexes them (`ownedBy_eq`). -/
