@@ -37,6 +37,7 @@ import {
   itemList,
   openItemsOf,
   occurrenceList,
+  IterationTag,
   occurrenceIdScope,
   occurrenceMapOf,
   orderedEntries,
@@ -347,6 +348,13 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
     rangeKeyed("openItems", wire.openItems.every((item) => occurrenceIdScope(item.id.occurrence) === item.scope));
     rangeKeyed("slots.multiInstances", wire.slots.multiInstances.every((run) => scopeParent(run.scope) === occurrenceIdScope(run.occurrence)));
     rangeKeyed("slots.held", wire.slots.held.every((held) => held.scope === occurrenceIdScope(held.occurrence)));
+    // `runIndexes` rebuilds a run's indexes from its instances, so they meet `Laws.State.Coherent` only if every running
+    // instance runs in a child of the body's scope occurrence (`under`, which `instanceRunning`'s key range reads) and the
+    // waiting instances are the last ones (`waiting`, where the next begin starts).
+    rangeKeyed("slots.multiInstances.instances", wire.slots.multiInstances.every((run) =>
+      run.instances.every((iteration, index) =>
+        (iteration.tag !== IterationTag.Active || scopeParent(iteration.scope) === run.scope)
+        && (iteration.tag === IterationTag.Waiting || index === 0 || run.instances[index - 1]!.tag !== IterationTag.Waiting))));
     const compensation = {
       ...wire.slots.compensation, retained: wire.slots.compensation.retained.map(stateRecord),
       runs: keyed("slots.compensation.runs", runMapOf(wire.slots.compensation.runs.map(stateRun))), holders: null, resumes: null,

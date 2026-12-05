@@ -50,7 +50,7 @@ export type {
   Value, Work,
 } from "./il/types.js";
 export {
-  DeliveryTriggerTag, EffectOutcomeTag, FailureTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
+  DeliveryTriggerTag, EffectOutcomeTag, FailureTag, InputTag, IterationTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
   itemKeyText, leaveFlows, insertOccurrence, occurrenceList, occurrenceMapOf, orderedFilter, orderedFind, orderedValues, parkedList, parkedMapOf, recorded,
   heldList, heldMapOf, multiInstanceList, multiInstanceMapOf, iterationList, runIndexes, runList, runMapOf, itemOrdinalsOf, slotOrdinalsOf, orderedEntries,
   insertScope, scopeList, scopeMapOf, insertItem, itemList, openItemsOf, variablesList, variablesMapOf, orderedInsert, variableList, variableSetOf,

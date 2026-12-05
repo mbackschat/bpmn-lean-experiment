@@ -175,7 +175,7 @@ test("a state whose entry carries a scope occurrence its key disagrees with is r
   type Ref = unknown;
   type WireBody = {
     occurrences: { scope: Ref }[]; openItems: { scope: Ref }[];
-    slots: { multiInstances: { scope: Ref; occurrence: Ref; instances: { scope: Ref }[] }[]; held: { occurrence: Ref; scope: Ref }[] };
+    slots: { multiInstances: { scope: Ref; occurrence: Ref; instances: { tag?: string; scope?: Ref }[] }[]; held: { occurrence: Ref; scope: Ref }[] };
   };
   const tampered = (edit: (body: WireBody) => void): never => {
     const copy = JSON.parse(JSON.stringify(encoded)) as { body: WireBody };
@@ -183,8 +183,8 @@ test("a state whose entry carries a scope occurrence its key disagrees with is r
     return copy as never;
   };
   const run = encoded.body.slots.multiInstances[0];
-  assert.ok(run !== undefined && run.instances.length > 0 && encoded.body.occurrences.length > 0 && encoded.body.openItems.length > 0,
-    "the witness state holds a run with an instance, an occurrence and an item");
+  assert.ok(run !== undefined && run.instances.length > 1 && encoded.body.occurrences.length > 0 && encoded.body.openItems.length > 0,
+    "the witness state holds a run with two instances, an occurrence and an item");
   const instanceScope = run.instances[0]!.scope;
   assert.deepEqual(encoded.body.slots.held, [], "the witness state holds nothing held");
   kernelPort.decodeState(program, tampered(() => undefined));
@@ -197,6 +197,14 @@ test("a state whose entry carries a scope occurrence its key disagrees with is r
   assert.throws(() => kernelPort.decodeState(program, tampered((body) => {
     body.slots.held = [{ occurrence: run.occurrence, scope: instanceScope }];
   })), /state-decode-range-keyed: slots\.held/u);
+  // A run's indexes are rebuilt from its instances, so the decode holds the instances to `Laws.State.Coherent`'s `under`
+  // and `waiting`, which `instanceRunning`'s key range and the next begin rely on.
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => {
+    body.slots.multiInstances[0]!.instances[0]!.scope = run.scope;
+  })), /state-decode-range-keyed: slots\.multiInstances\.instances/u);
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => {
+    body.slots.multiInstances[0]!.instances[0] = { tag: "waiting" };
+  })), /state-decode-range-keyed: slots\.multiInstances\.instances/u);
 });
 
 // CIB-LIM-0053: an input the host makes states no ranking of competing Conditional items, so a contest its closure
