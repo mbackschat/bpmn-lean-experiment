@@ -1,0 +1,122 @@
+/**
+ * The cost witnesses and their mutants as data (`cost-witness.test.ts`), read by the test, the probe program
+ * (`cost-witness-run.ts`) and the loader (`cost-witness.ts`): no import of the kernel, so every reader may load it first.
+ */
+
+/** A witness: the mechanisms its probe exercises, the family sizes it asserts before its probe, and what its count is divided by. */
+export type Witness = Readonly<{
+  /** The mechanisms of DC21 (`docs/REWRITE-2-PROPOSAL.md`, the decision's text) whose work the probe's closure exercises. */
+  mechanisms: readonly string[];
+  /** The family sizes read from the state before the probe, each of which must hold at least N. */
+  families: readonly string[];
+  /**
+   * What the count is divided by before the ratio is taken: nothing for a probe that creates and removes O(1) entries, and
+   * the probe's committed micro-steps for the one whose closure creates N entries, where DC21's O((created + removed) ·
+   * log S) is per entry and the whole count grows as N.
+   */
+  per: "probe" | "microStep";
+  /** The family size N; the probe also runs at 2N. */
+  n: number;
+}>;
+
+export const witnesses = {
+  subtree: {
+    mechanisms: [
+      "range removal of scopes", "range removal of occurrences", "range removal of open items", "range removal of ordinals", "removal of variables",
+      "idleness through busyCount",
+    ],
+    families: ["scopes", "occurrences", "openItems", "variables", "occurrenceOrdinals", "busyCount"],
+    per: "probe", n: 1024,
+  },
+  held: { mechanisms: ["held index"], families: ["held", "scopes"], per: "probe", n: 2048 },
+  parked: { mechanisms: ["range removal of parked arrivals"], families: ["parked", "scopes"], per: "probe", n: 1024 },
+  record: { mechanisms: ["Multi-Instance record index"], families: ["multiInstances", "scopes"], per: "probe", n: 1024 },
+  queue: { mechanisms: ["token queue"], families: [], per: "microStep", n: 1024 },
+  called: { mechanisms: ["called-instance index", "activation index"], families: ["calledIn", "activations", "scopes"], per: "probe", n: 2048 },
+  attached: { mechanisms: ["item index"], families: ["attached", "openItems"], per: "probe", n: 1024 },
+} as const satisfies Record<string, Witness>;
+
+export type WitnessId = keyof typeof witnesses;
+
+/** One stretch of a built kernel module replaced, which must occur exactly once so a kernel change that moves it fails the load. */
+export type Edit = Readonly<{ module: RegExp; from: string; to: string }>;
+
+/** A mutant: the mechanism it breaks, the witness that must see it, and its edits of built kernel modules. */
+export type Mutant = Readonly<{ mechanism: string; witness: WitnessId; edits: readonly Edit[] }>;
+
+const dist = (path: string): RegExp => new RegExp(`/packages/kernel/dist/${path.replaceAll(".", "\\.")}$`, "u");
+
+/** `from`, an expression of the built module, answered by `mutant` while the probe program has switched mutant `name` on. */
+const answered = (name: string, module: string, from: string, mutant: string): Edit => (
+  { module: dist(module), from, to: `(__cw.on(${JSON.stringify(name)}) ? (${mutant}) : (${from}))` });
+
+/** The head of a `range.js` function followed by a guard that answers by a pass over the whole map when `__cw.rangeScan` selects the caller's key order. */
+const rangeHead = (name: string, guard: string): Edit => (
+  { module: dist("state/range.js"), from: `export function ${name}(map, anchor, inside, cmp) {`, to: `export function ${name}(map, anchor, inside, cmp) { if (__cw.rangeScan(cmp)) ${guard}` });
+const wholeRange = [rangeHead("eraseRange", "return __cw.eraseWhole(map, inside);"), rangeHead("rangeKeys", "return __cw.keysWhole(map, inside);")];
+
+const scopeRange = "inside.reduce((held, scope) => eraseRange(held, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.held)";
+const keyedWithin = (family: string): string =>
+  `rangeValues(state.slots.${family}, occurrenceAnchor(scope), (key) => atOrBelow(scope, occurrenceIdParts(key).scope), compareOccurrenceId)`;
+const keyedWithinWhole = (family: string): string => `__cw.valuesWhere(state.slots.${family}, (key) => atOrBelow(scope, occurrenceIdParts(key).scope))`;
+
+export const mutants: Readonly<Record<string, Mutant>> = {
+  range: { mechanism: "range removal of scopes, occurrences, open items and ordinals", witness: "subtree", edits: wholeRange },
+  "range-scopes": { mechanism: "range removal of scopes", witness: "subtree", edits: wholeRange },
+  "range-occurrences": { mechanism: "range removal of occurrences", witness: "subtree", edits: wholeRange },
+  "range-items": { mechanism: "range removal of open items", witness: "subtree", edits: wholeRange },
+  "range-ordinals": { mechanism: "range removal of ordinals", witness: "subtree", edits: wholeRange },
+  "range-activations": { mechanism: "range removal of activation counters", witness: "called", edits: wholeRange },
+  variables: {
+    mechanism: "removal of variables", witness: "subtree",
+    edits: [
+      answered("variables", "state/removal.js", "nested.reduce((variables, within) => orderedErase(variables, within, compareScopeOccurrenceId), journalled.variables)",
+        "__cw.filterKeys(journalled.variables, nested)"),
+      answered("variables", "state/removal.js", "orderedErase(cleared.variables, scope, compareScopeOccurrenceId)", "__cw.filterKeys(cleared.variables, [scope])"),
+    ],
+  },
+  busy: {
+    mechanism: "idleness through busyCount", witness: "subtree",
+    edits: [answered("busy", "state.js", "(orderedGet(state.busyCount, scope, compareScopeOccurrenceId) ?? 0) === 0", "(__cw.scanGet(state.busyCount, scope, compareScopeOccurrenceId) ?? 0) === 0")],
+  },
+  parked: {
+    mechanism: "range removal of parked arrivals", witness: "parked",
+    edits: [
+      answered("parked", "state/slots.js", scopeRange.replaceAll("held", "parked"), "__cw.filterByScope(slots.parked, inside)"),
+      answered("parked", "state/tree.js", keyedWithin("parked"), keyedWithinWhole("parked")),
+    ],
+  },
+  held: {
+    mechanism: "held index", witness: "held",
+    edits: [
+      answered("held", "state/slots.js", scopeRange, "__cw.filterByScope(slots.held, inside)"),
+      answered("held", "state/tree.js", keyedWithin("held"), keyedWithinWhole("held")),
+    ],
+  },
+  "multi-instance-records": {
+    mechanism: "Multi-Instance record index", witness: "record",
+    edits: [answered("multi-instance-records", "state/slots.js", "rangeKeys(runs, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId)",
+      "__cw.keysWhere(runs, (key) => occurrenceIdParts(key).scope === scope)")],
+  },
+  queue: {
+    mechanism: "token queue", witness: "queue",
+    edits: [answered("queue", "step/order.js", "newest ? orderedMaxKey(places) : orderedMinKey(places)", "__cw.scanEnd(places, newest)")],
+  },
+  called: {
+    mechanism: "called-instance index", witness: "called",
+    edits: [
+      answered("called", "step/commit.js", "sameInstanceName(name, state.instanceId) || orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0",
+        "sameInstanceName(name, state.instanceId) || __cw.scanGetD(state.calledIn, name, compareInstanceName, 0) !== 0"),
+      answered("called", "step/commit.js", "orderedGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound",
+        "__cw.scanGetD(state.calledIn, name, compareInstanceName, 0) !== 0 && utf8ByteSize(instanceText(name)) > bound"),
+    ],
+  },
+  activations: {
+    mechanism: "activation index", witness: "called",
+    edits: [answered("activations", "state.js", "orderedGet(state.activations, slot, compareActivationSlot) ?? 0", "__cw.scanGet(state.activations, slot, compareActivationSlot) ?? 0")],
+  },
+  attached: {
+    mechanism: "item index", witness: "attached",
+    edits: [answered("attached", "state/busy.js", "orderedEntries(orderedGet(index, key, cmp) ?? null)", "orderedEntries(__cw.scanGet(index, key, cmp) ?? null)")],
+  },
+};
