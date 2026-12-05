@@ -1,6 +1,5 @@
 module
 
-public import Kernel.State.Map
 public import Kernel.State.Items
 public import Kernel.State.Occurrence
 
