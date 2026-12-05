@@ -219,7 +219,15 @@ Disclosed costly items, priced in the K0.12 ledger:
 - `hostView`'s climb to the instance root (9.9–14.1% of a commit), and TypeScript key comparison by parsing (a spike first).
 - F5 and F6, the retained and called-instance filters, below 5% on every witness.
 
-Next action: K0.13, the firing units: DC22 (DC16 landed in K0.12); then K0.14.
+K0.13 is complete (2026-12-05, `581719b14`, hosted Verify 47548244546 and every Product 2 lane green; guard 15's mean clean build 188.0 s of 200 s). DC22 landed as `Step.offerFiring`: under `orderInvariant` an offered join firing's lone completion runs as a unit of its own, so every firing has one unit shape. As V1 predicted, three standards-profile journals and one replay case gain one transition, and nothing else changes in any of the 165 scenarios. The rule reads the unit key's last step; `UnitKey.offerBase?` also maps a compensation readiness root to its trigger, and the compensation readiness tests caught that first form. About 1.5 agent hours, against 0.4–1.0 h raw (K13a). Moving the join offer's unit key to DC14's `fire` root is retired: the offer unit's key reads only the slot's content (K13a), so neither DC14 nor DC22 needs it.
+
+K0.14's calibration (K14a, 2026-12-05):
+- **Already realized:** T66's scope-entry diamond (`Laws.Step.scope_entries_commute`) and T67's token laws.
+- **Open:** T56's closure diamond and T57's join diamond.
+- **The axiom check:** a standing scan, which also closes the guard 6 gap for `native_decide` outside the engine.
+- **Disclosed as costly:** P8's re-run (5.5–10 h raw plus hosted fix rounds, beyond an agent-day, **unmeasured**) and T57's join diamond (2–5 h raw, up to about an agent-day, crossing Flow, `microStep` and the offer congruence, **unmeasured**). T57 is calibrated first.
+
+Next action: K0.14, the T57 calibration spike, then the done-criteria audit.
 
 Owner items: six proposed promise restatements and K0.10b's failure-code item (P13 F4), blocking nothing, and three conditional items ([owner-blocked work](#owner-blocked-work)); O-T65 and V1 were decided by the root under the owner's delegation on 2026-11-18, and the owner installed pnpm 12.18.0 on 2026-11-19.
 
