@@ -37,6 +37,7 @@ import {
   itemList,
   openItemsOf,
   occurrenceList,
+  occurrenceIdScope,
   occurrenceMapOf,
   orderedEntries,
   parkedList,
@@ -45,6 +46,7 @@ import {
   runMapOf,
   scopeList,
   scopeMapOf,
+  scopeParent,
   slotOrdinalsOf,
   variablesList,
   variablesMapOf,
@@ -239,6 +241,17 @@ function keyed<M>(family: string, map: M | undefined): M {
   return map;
 }
 
+/**
+ * Fails closed, naming the family, when an entry of a decoded list carries a scope occurrence its key disagrees with. The
+ * clearing's key-range reads find an entry under the scope occurrence its key leads with (`Laws.State.RangeKeyed`, DC21),
+ * where a committed state's every entry stands (`WellFormed`); such an entry would sit where those reads miss it, as an
+ * unsorted list's would sit where a search misses it. Checked here rather than dropped from the wire: a run's body scope
+ * occurrence is a child of its key's, which no key alone carries.
+ */
+function rangeKeyed(family: string, agrees: boolean): void {
+  if (!agrees) throw new Error(`state-decode-range-keyed: ${family}`);
+}
+
 export const kernelPort: KernelPort<Program, State, HostInput> = {
   decodeProgram: (json) => decoded(decodeProgram(json), "program"),
   admit,
@@ -330,6 +343,10 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // one does.
   decodeState: (program, json): State => {
     const wire = fromWire(expandStrings(json)) as WireState;
+    rangeKeyed("occurrences", wire.occurrences.every((occurrence) => occurrenceIdScope(occurrence.id) === occurrence.scope));
+    rangeKeyed("openItems", wire.openItems.every((item) => occurrenceIdScope(item.id.occurrence) === item.scope));
+    rangeKeyed("slots.multiInstances", wire.slots.multiInstances.every((run) => scopeParent(run.scope) === occurrenceIdScope(run.occurrence)));
+    rangeKeyed("slots.held", wire.slots.held.every((held) => held.scope === occurrenceIdScope(held.occurrence)));
     const compensation = {
       ...wire.slots.compensation, retained: wire.slots.compensation.retained.map(stateRecord),
       runs: keyed("slots.compensation.runs", runMapOf(wire.slots.compensation.runs.map(stateRun))), holders: null, resumes: null,

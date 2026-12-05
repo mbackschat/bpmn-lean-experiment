@@ -61,8 +61,8 @@ const projectRoot = new URL("../../../", import.meta.url);
 // from the state the next Run decodes. The memory host never rolls over, so the replacement is the codec round trip
 // itself; the witness is terminate-called-child `terminate-one-call-sibling-survives`, whose retained CIB answer
 // rejects the same late inputs without a replacement.
-test("work a Terminate removed stays rejected, state unchanged, once the state crossed the continuation codec", async () => {
-  const scenarioPath = "scenarios/open-rows/terminate-called-child/terminate-one-call-sibling-survives.scenario.json";
+/** The program of the corpus scenario at `scenarioPath` under its profile, and its stimuli's kernel inputs by command id. */
+async function scenarioProgram(scenarioPath: string) {
   const scenario = JSON.parse(await readFile(new URL(scenarioPath, projectRoot), "utf8")) as {
     profile: string; bpmn: { relativePath: string; sha256: string }; stimuli: Array<{ commandId: string }>;
   };
@@ -76,10 +76,16 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
     limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
   }, kernelProfileOptions(profile.bpmn?.relationships ?? []));
   assert.equal(read.kind, "read");
-  if (read.kind !== "read") return;
+  if (read.kind !== "read") throw new Error(`${scenarioPath} is not read`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)));
   const stimulus = (commandId: string) =>
     kernelPort.decodeStimulus(scenario.stimuli.find((entry) => entry.commandId === commandId)! as never).input;
+  return { program, stimulus };
+}
+
+test("work a Terminate removed stays rejected, state unchanged, once the state crossed the continuation codec", async () => {
+  const { program, stimulus } = await scenarioProgram(
+    "scenarios/open-rows/terminate-called-child/terminate-one-call-sibling-survives.scenario.json");
   let state = null as Parameters<typeof kernelPort.encodeState>[0] | null;
   for (const commandId of ["s01-start", "s02-finish-north"]) {
     const result = kernelPort.step(program, state, stimulus(commandId));
@@ -142,6 +148,43 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
   assert.deepEqual(kernelPort.encodeState(kernelPort.decodeState(program, withSets(bindings, bindings) as never)), withSets(bindings, bindings));
   assert.throws(() => kernelPort.decodeState(program, withSets([...bindings].reverse(), bindings) as never), /state-decode-unsorted: variables/u);
   assert.throws(() => kernelPort.decodeState(program, withSets(bindings, [...bindings].reverse()) as never), /state-decode-unsorted: slots\.compensation\.snapshot/u);
+});
+
+// The clearing's key-range reads find an entry under its key's scope occurrence (`Laws.State.RangeKeyed`, DC21), so a
+// scope occurrence an entry also carries that disagrees with its key would leave the entry where those reads miss it:
+// the decode refuses it, as it refuses a list out of key order. Each tampering swaps one carried scope occurrence for
+// another one the witness holds (wire strings are interned, `{ $: n }`).
+test("a state whose entry carries a scope occurrence its key disagrees with is refused at decode", async () => {
+  const { program, stimulus } = await scenarioProgram("scenarios/parallel-multi-instance/all.scenario.json");
+  const started = kernelPort.step(program, null, stimulus("start-parallel-risk-review-all"));
+  assert.ok(started.committed, "the start commits");
+  if (!started.committed) return;
+  const encoded = kernelPort.encodeState(started.state) as { body: WireBody };
+  type Ref = unknown;
+  type WireBody = {
+    occurrences: { scope: Ref }[]; openItems: { scope: Ref }[];
+    slots: { multiInstances: { scope: Ref; occurrence: Ref; instances: { scope: Ref }[] }[]; held: { occurrence: Ref; scope: Ref }[] };
+  };
+  const tampered = (edit: (body: WireBody) => void): never => {
+    const copy = JSON.parse(JSON.stringify(encoded)) as { body: WireBody };
+    edit(copy.body);
+    return copy as never;
+  };
+  const run = encoded.body.slots.multiInstances[0];
+  assert.ok(run !== undefined && run.instances.length > 0 && encoded.body.occurrences.length > 0 && encoded.body.openItems.length > 0,
+    "the witness state holds a run with an instance, an occurrence and an item");
+  const instanceScope = run.instances[0]!.scope;
+  assert.deepEqual(encoded.body.slots.held, [], "the witness state holds nothing held");
+  kernelPort.decodeState(program, tampered(() => undefined));
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => { body.occurrences[0]!.scope = instanceScope; })),
+    /state-decode-range-keyed: occurrences/u);
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => { body.openItems[0]!.scope = instanceScope; })),
+    /state-decode-range-keyed: openItems/u);
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => { body.slots.multiInstances[0]!.scope = ""; })),
+    /state-decode-range-keyed: slots\.multiInstances/u);
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => {
+    body.slots.held = [{ occurrence: run.occurrence, scope: instanceScope }];
+  })), /state-decode-range-keyed: slots\.held/u);
 });
 
 // CIB-LIM-0053: an input the host makes states no ranking of competing Conditional items, so a contest its closure
