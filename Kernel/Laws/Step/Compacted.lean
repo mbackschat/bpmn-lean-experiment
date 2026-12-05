@@ -560,6 +560,9 @@ theorem compact_owned (ran : compactSpec schedule start log s = .ok t) (apart : 
     have id := mapped.id
     have scope := mapped.scope
     rw [id, scope, renameId_eq, owned.occurrenceKeys old inside]
+  occurrenceElements occurrence member := by
+    obtain ⟨old, inside, mapped⟩ := compact_occurrence_of ran member
+    rw [mapped.id, mapped.element, renameId_eq, owned.occurrenceElements old inside]
   parkedScopes waiting member := by
     obtain ⟨old, inside, rfl⟩ := compact_parked_of ran member
     change _ ∈ standingKeys t

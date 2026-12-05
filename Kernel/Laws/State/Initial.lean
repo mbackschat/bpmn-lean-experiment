@@ -80,7 +80,8 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
             scopeIds, scopes_eq, List.mem_map, mem_scopeList_single, exists_eq_left, imp_self, implies_true], by simp only [allQueuedTokens,
                 initial_eq, Keyed.toList_empty, List.map_nil, List.append_nil, List.not_mem_nil, false_implies,
                 implies_true], by simp only [initial_eq, occurrences_eq, occurrenceList_empty, List.not_mem_nil,
-                    false_implies, implies_true], by simp only [initial_eq, parked_mk, parkedList_empty,
+                    false_implies, implies_true], by simp only [initial_eq, occurrences_eq, occurrenceList_empty,
+                    List.not_mem_nil, false_implies, implies_true], by simp only [initial_eq, parked_mk, parkedList_empty,
                         List.not_mem_nil, false_implies, implies_true]⟩
   rooted := ⟨by simp only [scopeIds, initial_eq, scopes_eq, List.mem_map, mem_scopeList_single, exists_eq_left], by simp only [initial_eq,
       root_eq, scopes_eq, mem_scopeList_single, ScopeOccurrence.parent_eq, forall_eq, ScopeOccurrenceId.parent?_nil], by

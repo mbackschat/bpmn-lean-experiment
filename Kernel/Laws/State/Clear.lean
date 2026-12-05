@@ -217,6 +217,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
       obtain ⟨old, outside⟩ := (cleared.tokens token).mp member
       exact stays _ (formed.owned.tokenScopes token old) (notStrict _ outside)
     · exact fun occurrence member => formed.owned.occurrenceKeys occurrence (cleared.occurrencesSublist.subset member)
+    · exact fun occurrence member => formed.owned.occurrenceElements occurrence (cleared.occurrencesSublist.subset member)
     · exact fun waiting member => stays _ (formed.owned.parkedScopes waiting (cleared.slots.parked waiting member))
         (notStrict _ (cleared.parkedOutside waiting member))
   · obtain ⟨rootPresent, parentless, reach⟩ := formed.rooted
@@ -377,7 +378,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
     exact formed.reservations occurrence (kept member) unbegun fact (sameStarts ▸ started)
   case owned =>
     refine ⟨housed, fun item member => ?_, fun item member => ?_, fun item member host attached => ?_,
-      fun entry member owner owned => ?_, ?_, ?_, ?_, ?_⟩
+      fun entry member owner owned => ?_, ?_, ?_, ?_, ?_, ?_⟩
     · simpa only [scopeIds, prunes.scopes, List.mem_map] using formed.owned.itemScopes item (items member)
     · obtain ⟨occurrence, inside, named, rest⟩ := formed.owned.itemOccurrences item (items member)
       exact ⟨occurrence, prunes.waited item member occurrence inside (.inl named), named, rest⟩
@@ -389,6 +390,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
     · simpa only [prunes.variables, scopeIds, prunes.scopes, List.mem_map] using formed.owned.variableScopes
     · simpa only [prunes.tokens, scopeIds, prunes.scopes, List.mem_map] using formed.owned.tokenScopes
     · exact fun occurrence member => formed.owned.occurrenceKeys occurrence (prunes.occurrences.subset member)
+    · exact fun occurrence member => formed.owned.occurrenceElements occurrence (prunes.occurrences.subset member)
     · simpa only [prunes.slots, scopeIds, prunes.scopes, List.mem_map] using formed.owned.parkedScopes
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted
@@ -585,6 +587,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
     refine ⟨housed, fun item member => ?_, fun item member => ?_, fun item member host attached => ?_,
       fun entry member owner owned => ?_, fun variables member => ?_, fun token member => ?_,
       fun occurrence member => formed.owned.occurrenceKeys occurrence (left.occurrencesSublist.subset member),
+      fun occurrence member => formed.owned.occurrenceElements occurrence (left.occurrencesSublist.subset member),
       fun waiting member => stays _ (formed.owned.parkedScopes waiting (left.slots.parked waiting member))
         (left.parkedOutside waiting member)⟩
     · obtain ⟨old, outside⟩ := (left.items item).mp member

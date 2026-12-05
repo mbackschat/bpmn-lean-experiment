@@ -956,7 +956,7 @@ theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOcc
       draft := by rfl,
       status := by rfl,
       failure := by rfl,
-      slots := by rfl, continued := rfl, keyed := by rw [id] }
+      slots := by rfl, continued := rfl, keyed := by rw [id], elementKeyed := by rw [id] }
   have numbered : (state.reserve element scope).2.activation = .fresh state.issuing (state.issueNext + 1) := by
     simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
   rw [numbered]
@@ -1049,7 +1049,8 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
           slotsFrom := fun _ _ _ _ held => .inl (by simpa [State.recordStart] using held),
           issuer := fun fresh => fresh.same (by rfl) (by rfl)
             (by rfl) (by rfl),
-          keyed := placed, positioned := fun _ _ _ => .inl ⟨reserved, member, rfl⟩,
+          keyed := placed, elementKeyed := fun keyed => keyed reserved member,
+          positioned := fun _ _ _ => .inl ⟨reserved, member, rfl⟩,
           committed := fun _ => ⟨reserved, member, rfl, rfl, rfl, named⟩ }
     · rename_i moved
       have moved : reserved.id.scope ≠ request.scope := fun same => moved (beq_iff_eq.mpr same)
@@ -1070,7 +1071,8 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
               rw [kept, unnamed, Bool.or_true],
           started := by rw [recordStart_started]; simp [State.recordStart, State.issueOccurrence, State.issue],
           scope := rfl, isBegun := rfl, scopeMap := keeps.1, instances := instances, variables := keeps.2.1,
-          continued := rfl, keyed := rfl, positioned := fun _ _ _ => .inl ⟨reserved, member, rfl⟩,
+          continued := rfl, keyed := rfl, elementKeyed := fun _ => rfl,
+          positioned := fun _ _ _ => .inl ⟨reserved, member, rfl⟩,
           committed := fun committed => by simp [State.issueOccurrence, State.issue] at committed,
           source := .inr (.inl ⟨reserved, member, named, moved, fun fresh _ => ?unissued, fun fresh within => ?reissued,
             ?grown, rfl, rfl, rfl, ?_, ?_⟩),
@@ -1140,7 +1142,7 @@ theorem beginOccurrence_begins {state : State} (request : BeginRequest)
             subst same
             exact (instanceOf_tabled below request.scope).grow (.insert_insert (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) fresh (by rfl)),
         issuer := fun fresh => fresh.issue_issue (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) (by rfl) (by rfl) (by rfl)
-          (by rfl), keyed := rfl,
+          (by rfl), keyed := rfl, elementKeyed := fun _ => rfl,
         positioned := fun unit index same => .inr ⟨{ parent := request.scope, element := request.element }, by
           simp only [State.issueOccurrence, State.issue] at same
           cases same

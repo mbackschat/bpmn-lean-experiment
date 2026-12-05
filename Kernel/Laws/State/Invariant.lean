@@ -338,6 +338,10 @@ structure Owned (s : State) : Prop where
   /-- Every occurrence is keyed in the scope occurrence it stands in (DC26's occurrence clause): a reservation in the one
   it is made in, a begun occurrence in the one it begins in, a reservation begun elsewhere re-keyed there. -/
   occurrenceKeys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope
+  /-- Every occurrence is keyed under its own element: a key is issued for the element it numbers
+  (`State.issueOccurrence`), and a begun reservation, re-keyed or not, keeps its element. So the element a join parks
+  an arrival at, its key's, is the one its hook ran (`ParkedTargets`). -/
+  occurrenceElements : ∀ occurrence ∈ s.occurrences, occurrence.id.element = occurrence.element
   /-- Every parked arrival's scope occurrence, its key's, stands (DC14): a scope occurrence's removal takes the arrivals
   parked in it, so a parked map is cut by its scope's key range. -/
   parkedScopes : ∀ waiting ∈ s.slots.parked, waiting.occurrence.scope ∈ scopeIds s

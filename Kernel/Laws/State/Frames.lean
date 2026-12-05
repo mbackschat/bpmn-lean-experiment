@@ -924,6 +924,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
     tokenScopes := fun token member => by
       simpa only [scopeIds, narrows.scopes, List.mem_map] using formed.owned.tokenScopes token (narrows.tokens.subset member)
     occurrenceKeys := by simpa only [narrows.occurrences] using formed.owned.occurrenceKeys
+    occurrenceElements := by simpa only [narrows.occurrences] using formed.owned.occurrenceElements
     parkedScopes := fun waiting member => by
       simpa only [scopeIds, narrows.scopes, List.mem_map] using formed.owned.parkedScopes waiting (narrows.slots.parked waiting member) }
   exact {

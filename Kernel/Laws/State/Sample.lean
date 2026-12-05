@@ -78,6 +78,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       rintro _ (rfl | rfl) <;> simp
     tokenScopes := by simp [sample]
     occurrenceKeys := by simp [sample, subProcess, innerTask, outerTask]
+    occurrenceElements := by simp [sample, subProcess, innerTask, outerTask]
     parkedScopes := by simp [sample] }
   rooted := ⟨by simp [scopeIds, sample, rootScope, processRoot, root_eq],
     by simp [sample, rootScope, childScope, processRoot, subScope, root_eq], by

@@ -59,6 +59,8 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   freshKey : reserved.id.ordinal.isFresh = true
   /-- A reservation is keyed in the scope occurrence it is made in (DC26). -/
   keyed : reserved.id.scope = scope
+  /-- A reservation is keyed under its own element. -/
+  elementKeyed : reserved.id.element = element
   /-- The issue table only grows under a well-formed issuer, and a well-formed issuer stays one (DC12). -/
   table : IssuerFresh before → TableGrows before after
   /-- The one activation it issues names the reservation's process instance, which is tabled (KD5). -/
@@ -283,6 +285,10 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
         rcases members occurrence member with rfl | old
         · rw [reserves.keyed, reserves.placed]
         · exact formed.owned.occurrenceKeys occurrence old
+      occurrenceElements := fun occurrence member => by
+        rcases members occurrence member with rfl | old
+        · rw [reserves.elementKeyed, reserves.kind]
+        · exact formed.owned.occurrenceElements occurrence old
       parkedScopes := by simpa only [reserves.slots, scopeIds, reserves.scopes, List.mem_map] using formed.owned.parkedScopes }
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted
@@ -656,6 +662,10 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
         rcases members found inside with rfl | ⟨old, _⟩
         · exact formed.owned.occurrenceKeys occurrence member
         · exact formed.owned.occurrenceKeys found old
+      occurrenceElements := fun found inside => by
+        rcases members found inside with rfl | ⟨old, _⟩
+        · exact formed.owned.occurrenceElements occurrence member
+        · exact formed.owned.occurrenceElements found old
       parkedScopes := by simpa only [starts_.slots, scopeIds, starts_.scopes, List.mem_map] using formed.owned.parkedScopes }
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted

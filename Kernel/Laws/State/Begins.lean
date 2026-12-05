@@ -287,6 +287,8 @@ structure Begins (before after : State) (request : BeginRequest) (role : Activat
   calledIndex : after.calledIn = before.calledIn := by rfl
   /-- Every begun occurrence is keyed in the scope occurrence it begins in (DC26). -/
   keyed : begun.id.scope = request.scope
+  /-- The begun occurrence is keyed under its element, as a standing reservation it begins is. -/
+  elementKeyed : (∀ o ∈ before.occurrences, o.id.element = o.element) → begun.id.element = begun.element
   /-- A fresh order position of the begun occurrence is a standing reservation's, or its identity's issue, which the
   issue table records (DC25). -/
   positioned : ∀ unit index, begun.position = .fresh unit index →
@@ -659,6 +661,10 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
         rcases members occurrence member with rfl | ⟨old, _, _⟩
         · rw [begins.keyed, begins.scope]
         · exact formed.owned.occurrenceKeys occurrence old
+      occurrenceElements := fun occurrence member => by
+        rcases members occurrence member with rfl | ⟨old, _, _⟩
+        · exact begins.elementKeyed formed.owned.occurrenceElements
+        · exact formed.owned.occurrenceElements occurrence old
       parkedScopes := by simpa only [begins.slots, scopeIds, begins.scopes, List.mem_map] using formed.owned.parkedScopes }
   case rooted =>
     obtain ⟨present, parentless, reach⟩ := formed.rooted

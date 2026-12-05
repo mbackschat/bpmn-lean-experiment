@@ -207,6 +207,9 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     fun occurrence member => by
       rw [hOcc] at member
       exact formed.owned.occurrenceKeys occurrence member,
+    fun occurrence member => by
+      rw [hOcc] at member
+      exact formed.owned.occurrenceElements occurrence member,
     fun waiting member => idsGrow _ (formed.owned.parkedScopes waiting (enters.slots.parked waiting member))⟩
   have rooted : Rooted after := ⟨idsGrow _ formed.rooted.1, fun found member => by
       rcases members found member with old | rfl
@@ -708,7 +711,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   owned := ⟨formed.owned.occurrenceScopes, (fun item member => formed.owned.itemScopes item (items_same member rfl)), (fun item member => formed.owned.itemOccurrences item (items_same member rfl)),
     (fun item member => formed.owned.attachments item (items_same member rfl)), formed.owned.scopeOwners, formed.owned.variableScopes, fun token member =>
       (List.mem_append.mp (tokens ▸ member)).elim (formed.owned.tokenScopes token) (housed token),
-    formed.owned.occurrenceKeys, formed.owned.parkedScopes⟩
+    formed.owned.occurrenceKeys, formed.owned.occurrenceElements, formed.owned.parkedScopes⟩
   rooted := ⟨formed.rooted.1, formed.rooted.2.1, fun scope member =>
     Within.congr (s := s) (by rfl) (formed.rooted.2.2 scope member)⟩
   failure := formed.failure
