@@ -118,13 +118,17 @@ test("keeps concurrent local Lean processes below the brake and the brake within
   assert.ok(brakeMib <= Math.floor(5e9 / 2 ** 20));
 });
 
-// The local brakes protect the owner's host and change only by owner decision (docs/kernel/ENGINEERING-POLICY.md, the Lean
+// The brakes and thread pins, local and CI, change only by owner decision (docs/kernel/ENGINEERING-POLICY.md, the Lean
 // and Node bullets). The figures are restated here, as `pipeline-budget.test.ts` restates its budget, so that a change shows
 // as a guard edit in review and never as a silent manifest edit; the environment can only lower them (`memory-brake.test.ts`).
-test("pins the local Node and Lean memory-brake figures, which only an owner decision changes", async () => {
+test("pins the Node and Lean memory-brake figures and the Lean thread pins, which only an owner decision changes", async () => {
   const pins = await ownerPins();
+  assert.equal(pins.leanThreads, "2", "config.leanBuildThreads changed: a different local thread pin is an owner decision, edited here only with that approval");
+  assert.equal(pins.leanCiThreads, "3", "config.leanCiBuildThreads changed: a different CI thread pin is an owner decision, edited here only with that approval");
+  assert.equal(pins.leanCiMemoryBrakeMib, "12288", "config.leanCiMemoryBrakeMiB changed: a different CI Lean brake is an owner decision, edited here only with that approval");
   assert.equal(pins.nodeMemoryBrakeMib, "2048", "config.nodeMemoryBrakeMiB changed: a different Node brake is an owner decision, edited here only with that approval");
   assert.equal(pins.leanMemoryBrakeMib, "4768", "config.leanMemoryBrakeMiB changed: a different Lean brake is an owner decision, edited here only with that approval");
+  assert.equal(pins.nodeCiMemoryBrakeMib, "12288", "config.nodeCiMemoryBrakeMiB changed: a different CI Node brake is an owner decision, edited here only with that approval");
 });
 
 test("derives the pins in every wrapper, doctor, and CI consumer", async () => {
