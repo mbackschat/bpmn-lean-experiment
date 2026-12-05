@@ -1126,10 +1126,11 @@ theorem scopeRole_handler {state : State} {scope : ScopeOccurrenceId} :
   · split <;> simp_all
 
 /-- `Step` calls a scope occurrence a Multi-Instance instance's (`Step.scopeRole`) exactly as the list reader the
-running-scope index replaced did, written out below, for a state whose runs are coherent, as `WellFormed` holds them
-(`SlotsSettled.coherent`): the index lists exactly the running instances (`Laws.State.Coherent.contains_eq`). -/
+running-scope index replaced did, written out below, for a state whose runs are coherent and owned, as `WellFormed` holds
+them (`SlotsSettled.coherent`, `Laws.State.WellFormed.bodiesOwned`): the index lists exactly the running instances
+(`Laws.State.Coherent.contains_eq`), and the owner of an instance's parent keys its run (`Laws.State.instanceRunning_eq`). -/
 theorem scopeRole_eq {state : State} (coherent : ∀ run ∈ state.slots.multiInstances, Laws.State.Coherent run)
-    (keyed : Laws.State.RunsKeyed state.slots.multiInstanceMap)
+    (owned : Laws.State.BodiesOwned (fun body => (state.scopeOf? body).bind (·.occurrence)) state.slots.multiInstanceMap)
     (scope : ScopeOccurrenceId) :
     Step.scopeRole state scope =
       let ownedByInstance := (((state.scopeOf? scope).bind (·.occurrence)).bind state.occurrence?).any fun owner =>
@@ -1140,12 +1141,13 @@ theorem scopeRole_eq {state : State} (coherent : ∀ run ∈ state.slots.multiIn
           | .waiting => false
           | .completed _ => false) then .multiInstanceInstance
       else .ordinary := by
-  have same : Kernel.instanceRunning state.slots.multiInstanceMap scope =
+  have same : Kernel.instanceRunning (fun body => (state.scopeOf? body).bind (·.occurrence))
+      state.slots.multiInstanceMap scope =
       state.slots.multiInstances.any (fun run => run.instances.any fun
         | .active held => held == scope
         | .waiting => false
         | .completed _ => false) := by
-    rw [Laws.State.instanceRunning_eq coherent keyed scope, Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
+    rw [Laws.State.instanceRunning_eq coherent owned scope, Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
     exact exists_congr fun run => and_congr_right fun member => by
       rw [(coherent run member).contains_eq scope]; exact Iff.rfl
   unfold Step.scopeRole

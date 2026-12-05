@@ -523,30 +523,29 @@ abbrev MultiInstanceMap := TreeMap OccurrenceId MultiInstanceRecord compare
 def multiInstanceList (runs : MultiInstanceMap) : List MultiInstanceRun :=
   runs.toList.map fun (occurrence, record) => record.toRun occurrence
 
-/-- The body occurrences of the runs entered in the scope occurrence `scope`, in key order: one key range, since a run's
-key is its body occurrence, whose key leads with the scope occurrence it stands in (DC21). -/
-def runsUnder (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) : List OccurrenceId :=
-  rangeKeys runs (OccurrenceId.anchor scope) (·.scope == scope)
-
-/-- Whether some run lists `scope` as a running instance's, read off the runs entered in `scope`'s grandparent only. It
-asks what a pass over every run would (`Laws.State.instanceRunning_eq`) while each instance runs in a child of its
-body's scope occurrence (`Laws.State.Coherent.under`) and each body's scope occurrence is a child of the one its key
-leads with (`RenameCovered.bodies`, read as `Laws.State.RangeKeyed.runs`). -/
-def instanceRunning (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) : Bool :=
-  match scope.parent?.bind (·.parent?) with
+/-- Whether some run lists `scope` as a running instance's. An instance runs in a child of its body's scope occurrence
+(`Laws.State.Coherent.under`), and the run of a body's scope occurrence is keyed by the occurrence that owns it
+(`owner`, `RenameCovered.bodies`), so it is one owner lookup and one run lookup (DC21) that asks what a pass over every
+run would (`Laws.State.instanceRunning_eq`). -/
+def instanceRunning (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap)
+    (scope : ScopeOccurrenceId) : Bool :=
+  match scope.parent?.bind owner with
   | none => false
-  | some entered => (runsUnder runs entered).any fun key => (runs[key]?).any (·.active.contains scope)
+  | some body => (runs[body]?).any (·.active.contains scope)
 
-/-- `runs` without the runs whose body scope occurrence is `scope`, read off its parent's key range (DC21): the filter
-of every run only for runs keyed as `Laws.State.RangeKeyed.runs` holds (`Laws.State.clearRun_eq`). -/
-def clearRun (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) : MultiInstanceMap :=
-  match scope.parent? with
+/-- `runs` without the runs whose body scope occurrence is `scope`: the run keyed by the occurrence that owns `scope`
+(`owner`), if its body scope occurrence is `scope` (DC21). It is the filter of every run for runs keyed by their body
+scope occurrence's owner (`Laws.State.clearRun_eq`). -/
+def clearRun (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) :
+    MultiInstanceMap :=
+  match owner scope with
   | none => runs
-  | some entered => ((runsUnder runs entered).filter fun key => (runs[key]?).any (·.scope == scope)).foldl (·.erase ·) runs
+  | some body => if (runs[body]?).any (·.scope == scope) then runs.erase body else runs
 
 /-- `runs` without the runs whose body scope occurrence is one of `inside`, each through `clearRun`. -/
-def clearRuns (runs : MultiInstanceMap) (inside : List ScopeOccurrenceId) : MultiInstanceMap :=
-  inside.foldl clearRun runs
+def clearRuns (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap)
+    (inside : List ScopeOccurrenceId) : MultiInstanceMap :=
+  inside.foldl (clearRun owner) runs
 
 /-- A process instance's own facts: its root scope occurrence, its business key and, for a called instance, the
 definition its Call bound, kept per instance so recovery never re-resolves it (PC-SCOPE-03, PC-MESSAGE-08). -/
@@ -590,17 +589,18 @@ def FeatureSlots.keptAlive (slots : FeatureSlots) : List ScopeOccurrenceId :=
 
 /-- The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
 arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
-occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs off each one's parent's key range
-(`clearRuns`); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a
+occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs by the owner of each (`owner`,
+`clearRuns`); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a
 pass over the list. One of the three places that enumerate the slots. -/
-def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurrenceId) : FeatureSlots :=
+def FeatureSlots.clear (slots : FeatureSlots) (owner : ScopeOccurrenceId → Option OccurrenceId)
+    (inside nested : List ScopeOccurrenceId) : FeatureSlots :=
   let children := scopeSet nested
   { parkedMap := inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope))
       slots.parkedMap
     parkedIndex := inside.foldl ParkedIndex.clearScope slots.parkedIndex
     parkedBy := slots.parkedBy
     heldMap := inside.foldl (fun held scope => eraseRange held (OccurrenceId.anchor scope) (·.scope == scope)) slots.heldMap
-    multiInstanceMap := clearRuns slots.multiInstanceMap inside
+    multiInstanceMap := clearRuns owner slots.multiInstanceMap inside
     touchedBodies := slots.touchedBodies
     compensation := { slots.compensation.dropScopes inside with
       retained := slots.compensation.retained.filter (!children.contains ·.scope) }

@@ -244,7 +244,7 @@ theorem body_standing (rooted : Rooted u) (covered : RenameCovered u) {k : Occur
     (found : u.slots.multiInstanceMap[k]? = some v) : k.scope ∈ standingKeys u := by
   obtain ⟨standing, link⟩ := covered.bodies k v found
   obtain ⟨entry, member, named⟩ := List.mem_map.mp standing
-  exact parent_standing rooted member (link entry member named)
+  exact parent_standing rooted member (link entry member named).1
 
 /-- A record's running scope occurrence was issued (`SlotsSettled.placed`), through its coherent instances. -/
 theorem active_issued (settled : SlotsSettled u) {k : OccurrenceId} {v : MultiInstanceRecord}
@@ -917,7 +917,8 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
       rw [touchedScopes_empty (Std.ExtTreeMap.isEmpty_iff.mpr empty)] at listed
       cases listed
   have bodies : ∀ (k : OccurrenceId) v, t.slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys t ∧
-      ∀ entry ∈ t.scopes, entry.id = v.scope → entry.parent = some k.scope := fun k v found => by
+      ∀ entry ∈ t.scopes, entry.id = v.scope → entry.parent = some k.scope ∧ entry.occurrence = some k :=
+      fun k v found => by
     have run : v.toRun k ∈ t.slots.multiInstances := by
       rw [multiInstances_eq, mem_multiInstanceList]; simpa only [run_occurrence, record_run] using found
     obtain ⟨old, held, same⟩ := compact_bodies ran run
@@ -937,8 +938,13 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     rw [recorded] at standing link
     obtain ⟨entry, member, named⟩ := List.mem_map.mp standing
     have xi : ScopeIssued u old.scope := named ▸ issued.scopes entry member
-    rw [scope, key, renameId_eq]
-    exact ⟨compact_scopes ran |>.mpr (List.mem_map_of_mem standing), (compact_parented ran counted rooted xi link).2⟩
+    rw [scope, key]
+    refine ⟨compact_scopes ran |>.mpr (List.mem_map_of_mem standing), fun body bodyIn bodyNamed =>
+      ⟨by rw [renameId_eq]; exact (compact_parented ran counted rooted xi fun e m n => (link e m n).1).2 body bodyIn bodyNamed, ?_⟩⟩
+    obtain ⟨was, wasIn, mapped⟩ := compact_scope_of ran bodyIn
+    rw [mapped.id] at bodyNamed
+    have apart := renameScope_apart counted rooted xi (List.mem_map_of_mem wasIn) bodyNamed.symm
+    rw [mapped.occurrence, (link was wasIn apart.symm).2, Option.map_some]
   have standing : RunsStanding t := fun run' member => by
     obtain ⟨run, runIn, rfl⟩ := compact_runs_of ran moved member
     rw [scopeIds, ← standingKeys, compact_scopes ran]

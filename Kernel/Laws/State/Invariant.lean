@@ -664,8 +664,8 @@ theorem ResumesIssued.grow {s t : State} (issued : ResumesIssued s) (grows : Sco
 
 /-- **The commit's renaming fixes every entry it does not touch** (DC12, DC21, `State.renameTouched`): an entry under a
 committed key holds no fresh issue the renaming would move, a held occurrence stands under an issued key in its standing
-scope occurrence, a Multi-Instance record's scope occurrence stands below its body's (`Feature.MultiInstance` enters it
-there), a record the closure did not mark (`FeatureSlots.touchedBodies`) holds no fresh scope occurrence, and the
+scope occurrence, a Multi-Instance record's scope occurrence stands below its body's and is owned by it
+(`Feature.MultiInstance` enters it there; `WellFormed.bodiesOwned` reads a body scope occurrence's run by its owner), a record the closure did not mark (`FeatureSlots.touchedBodies`) holds no fresh scope occurrence, and the
 compensation runs stand, resume where an issued scope occurrence holds them and throw under counted triggers
 (`RunsStanding`, `ResumesIssued`, `RunTriggersCounted`), their records are tabled (`RecordsTabled`) and what the
 closure did not write holds no fresh issue (`TouchedCommitted`; root decision 2026-12-02: a fact a kernel-wide operation
@@ -692,7 +692,7 @@ structure RenameCovered (s : State) : Prop where
   held : ∀ (k : OccurrenceId) v, s.slots.heldMap[k]? = some v → v = k.scope ∧ k.scope ∈ standingKeys s ∧
     OccurrenceIssued s k
   bodies : ∀ (k : OccurrenceId) v, s.slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys s ∧
-    ∀ entry ∈ s.scopes, entry.id = v.scope → entry.parent = some k.scope
+    ∀ entry ∈ s.scopes, entry.id = v.scope → entry.parent = some k.scope ∧ entry.occurrence = some k
   touched : ∀ (k : OccurrenceId) v, s.slots.multiInstanceMap[k]? = some v → k.ordinal.isFresh = false →
     s.slots.touchedBodies.contains k = false → v.scope.fresh = false ∧ ∀ x, x ∈ v.active → x.fresh = false
   begins : ∀ request, Queued s request → BeginCovered s request

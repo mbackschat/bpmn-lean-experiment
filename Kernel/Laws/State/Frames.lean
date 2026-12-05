@@ -176,7 +176,7 @@ structure SlotsCovered (s : State) (slots : FeatureSlots) : Prop where
   held : ∀ (k : OccurrenceId) v, slots.heldMap[k]? = some v → v = k.scope ∧ k.scope ∈ standingKeys s ∧
     OccurrenceIssued s k
   bodies : ∀ (k : OccurrenceId) v, slots.multiInstanceMap[k]? = some v → v.scope ∈ standingKeys s ∧
-    ∀ entry ∈ s.scopes, entry.id = v.scope → entry.parent = some k.scope
+    ∀ entry ∈ s.scopes, entry.id = v.scope → entry.parent = some k.scope ∧ entry.occurrence = some k
   touched : ∀ (k : OccurrenceId) v, slots.multiInstanceMap[k]? = some v → k.ordinal.isFresh = false →
     slots.touchedBodies.contains k = false → v.scope.fresh = false ∧ ∀ x, x ∈ v.active → x.fresh = false
   runsStanding : ∀ run ∈ slots.compensation.runs, run.scope ∈ scopeIds s
@@ -328,11 +328,11 @@ theorem SlotsCovered.hold {s : State} {slots : FeatureSlots} (covered : SlotsCov
     exact ⟨rfl, standing, issued⟩
   · exact covered.held key v found
 
-/-- Setting a marked record whose scope occurrence stands below its body's keeps what `RenameCovered` asks of the
-slots (`Feature.MultiInstance.setRun`). -/
+/-- Setting a marked record whose scope occurrence stands below its body's, owned by it, keeps what `RenameCovered`
+asks of the slots (`Feature.MultiInstance.setRun`). -/
 theorem SlotsCovered.record {s : State} {slots : FeatureSlots} (covered : SlotsCovered s slots) {k : OccurrenceId}
     {record : MultiInstanceRecord} (standing : record.scope ∈ standingKeys s)
-    (parent : ∀ entry ∈ s.scopes, entry.id = record.scope → entry.parent = some k.scope) :
+    (parent : ∀ entry ∈ s.scopes, entry.id = record.scope → entry.parent = some k.scope ∧ entry.occurrence = some k) :
     SlotsCovered s { slots with multiInstanceMap := slots.multiInstanceMap.insert k record
                                 touchedBodies := slots.touchedBodies.insert k () } := by
   refine ⟨covered.held, fun key v found => ?_, fun key v found committed unmarked => ?_, covered.runsStanding,

@@ -320,20 +320,22 @@ theorem enterBody_wellFormed {state : State} {occurrence : Occurrence} (formed :
   ⟨Laws.State.enterScope_wellFormed formed element (formed.owned.occurrenceScopes occurrence member) locals
     fun _ same => ⟨occurrence, member, Option.some.inj same, begun, rfl⟩, fun _ settled => settled.enter formed.historic formed.issuer _ (formed.owned.occurrenceScopes occurrence member) _ _⟩
 
-/-- A held body's scope occurrence stands below its occurrence's in a well-formed state. -/
+/-- A held body's scope occurrence stands below its occurrence's, which owns it, in a well-formed state. -/
 private theorem bodyLinked {state : State} (formed : Laws.State.WellFormed program state) {run : MultiInstanceRun}
     (member : run ∈ state.slots.multiInstances) :
-    ∃ entry ∈ state.scopes, entry.id = run.scope ∧ entry.parent = some run.occurrence.scope := by
+    ∃ entry ∈ state.scopes, entry.id = run.scope ∧ entry.parent = some run.occurrence.scope ∧
+      entry.occurrence = some run.occurrence := by
   rw [Laws.State.multiInstances_eq, Laws.State.mem_multiInstanceList] at member
   obtain ⟨standing, parent⟩ := formed.covered.bodies run.occurrence run.toRecord member
   rw [Laws.State.record_scope] at standing parent
   obtain ⟨entry, inside, named⟩ := List.mem_map.mp standing
   exact ⟨entry, inside, named, parent entry inside named⟩
 
-/-- Setting the slot record of a body whose scope occurrence stands below its occurrence's keeps what `RenameCovered`
-asks of the slots. -/
+/-- Setting the slot record of a body whose scope occurrence stands below its occurrence's, which owns it, keeps what
+`RenameCovered` asks of the slots. -/
 private theorem setRun_slots {state : State} (formed : Laws.State.WellFormed program state) {next : MultiInstanceRun}
-    (parented : ∃ entry ∈ state.scopes, entry.id = next.scope ∧ entry.parent = some next.occurrence.scope) :
+    (parented : ∃ entry ∈ state.scopes, entry.id = next.scope ∧ entry.parent = some next.occurrence.scope ∧
+      entry.occurrence = some next.occurrence) :
     Laws.State.SlotsCovered state { state.slots with
       multiInstanceMap := (Feature.MultiInstance.setRun state next).slots.multiInstanceMap
       touchedBodies := (Feature.MultiInstance.setRun state next).slots.touchedBodies } := by
@@ -396,7 +398,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
       left.settled body placed (Laws.MultiInstance.coherent_recorded filled results)
     have parented : ∃ body ∈ (state.leaveScope le entry.id).scopes,
         body.id = (Laws.MultiInstance.recorded run index output results).scope ∧
-        body.parent = some (Laws.MultiInstance.recorded run index output results).occurrence.scope := by
+        body.parent = some (Laws.MultiInstance.recorded run index output results).occurrence.scope ∧
+          body.occurrence = some (Laws.MultiInstance.recorded run index output results).occurrence := by
       obtain ⟨old, oldIn, oldNamed, oldParent⟩ := bodyLinked formed member
       obtain ⟨body, bodyIn, bodyNamed⟩ := List.mem_map.mp standing
       refine ⟨body, bodyIn, bodyNamed, ?_⟩

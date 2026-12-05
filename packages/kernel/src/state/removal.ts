@@ -6,7 +6,7 @@
  */
 import {
   busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
-  occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, scopeOccurrenceParent, type State, orderedErase, orderedGet,
+  occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
   parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope,
 } from "../state.js";
@@ -152,7 +152,7 @@ export function clearInside(state: State, le: PositionLe, scope: ScopeOccurrence
     occurrenceOrdinals: nested.reduce(eraseCounters, journalled.occurrenceOrdinals),
     variables: nested.reduce((variables, within) => orderedErase(variables, within, compareScopeOccurrenceId), journalled.variables),
     slots: {
-      ...featureSlotsClear(journalled.slots, inside, nested),
+      ...featureSlotsClear(journalled.slots, (body) => scopeOf(state, body)?.occurrence ?? null, inside, nested),
       parkedBy: parkedReport(journalled.slots.parkedBy, issuerUnit(journalled),
         parkedWithin(state, scope).filter((waiting) => insideHas(state, scope, waiting.scope))),
     },

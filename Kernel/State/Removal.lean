@@ -126,7 +126,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
       scopeOrdinals := nested.foldl eraseCounters journalled.scopeOrdinals
       occurrenceOrdinals := nested.foldl eraseCounters journalled.occurrenceOrdinals
       variables := nested.foldl (·.erase ·) journalled.variables
-      slots := { journalled.slots.clear inside nested with
+      slots := { journalled.slots.clear (fun body => (state.scopeOf? body).bind (·.occurrence)) inside nested with
         parkedBy := parkedReport journalled.slots.parkedBy journalled.issuing
           ((state.parkedWithin scope).filter (state.insideHas scope ·.occurrence.scope)) }
       busyCount := busyUnmark journalled.busyCount gone

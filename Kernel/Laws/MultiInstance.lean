@@ -275,9 +275,10 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
     occurrence.scope ∈ Laws.State.scopeIds state
   /-- Every occurrence sits under a key of its own scope occurrence. -/
   keys : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.id.scope = occurrence.scope
-  /-- A held body's scope occurrence stands below its occurrence's. -/
+  /-- A held body's scope occurrence stands below its occurrence's, which owns it. -/
   linked : ∀ state run, inv state → run ∈ state.slots.multiInstances →
-    ∃ entry ∈ state.scopes, entry.id = run.scope ∧ entry.parent = some run.occurrence.scope
+    ∃ entry ∈ state.scopes, entry.id = run.scope ∧ entry.parent = some run.occurrence.scope ∧
+      entry.occurrence = some run.occurrence
   /-- Every scope occurrence was issued, so one entered later is new. -/
   issued : ∀ state, inv state → ∀ entry ∈ state.scopes, Laws.State.ScopeIssued state entry.id
   /-- Every scope occurrence sits under its own key, so one entered under a new key leaves the others standing. -/
@@ -319,7 +320,8 @@ structure MultiInstanceOps (program : Program) (inv : State → Prop) (settled :
   runs : ∀ state base next loop, inv state → settled state next.occurrence → Laws.State.Placed state next →
     Laws.State.Coherent next → Opens state base next loop → Laws.Flow.Anchored inv program state next.element next.scope →
     ((∃ slot ∈ base.instances, slot ≠ .waiting) → base ∈ state.slots.multiInstances ∧ LoopOf program base.element loop) →
-    (∃ entry ∈ state.scopes, entry.id = next.scope ∧ entry.parent = some next.occurrence.scope) →
+    (∃ entry ∈ state.scopes, entry.id = next.scope ∧ entry.parent = some next.occurrence.scope ∧
+      entry.occurrence = some next.occurrence) →
     inv (Feature.MultiInstance.setRun state next) ∧
       ∀ id, settled state id → settled (Feature.MultiInstance.setRun state next) id
   write : ∀ state scope writes rule, inv state → inv (state.signal (.write scope writes rule)) ∧

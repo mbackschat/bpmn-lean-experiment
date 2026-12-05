@@ -35,7 +35,8 @@ theorem foldl_prefix {α β : Type} (P : List β → α → Prop) (f : α → β
 /-- What a body keeps while it enters and queues its instances, `instances` its slots so far: `inv`, that its
 occurrence has settled, its scope occurrence, its instances' placement, the scope occurrences the queued begins name,
 each entered for the begin's element and calling no instance, the begins continuing the body, and where its element
-lies: it is held, or its scope occurrence was entered for its element below its occurrence's and calls no instance. -/
+lies: it is held, or its scope occurrence was entered for its element below its occurrence's, owned by it, and calls no
+instance. -/
 def Entering (inv : State → Prop) (settled : State → OccurrenceId → Prop) (run : MultiInstanceRun) (state : State)
     (instances : List Iteration) (requests : List BeginRequest) : Prop :=
   inv state ∧ settled state run.occurrence ∧ run.scope ∈ Laws.State.scopeIds state ∧
@@ -45,7 +46,8 @@ def Entering (inv : State → Prop) (settled : State → OccurrenceId → Prop) 
       ∃ entry ∈ state.scopes, entry.id = request.scope ∧
         entry.element = some request.element ∧ entry.calledInstance = none) ∧
     (run ∈ state.slots.multiInstances ∨ ∃ entry ∈ state.scopes, entry.id = run.scope ∧
-      entry.element = some run.element ∧ entry.calledInstance = none ∧ entry.parent = some run.occurrence.scope)
+      entry.element = some run.element ∧ entry.calledInstance = none ∧ entry.parent = some run.occurrence.scope ∧
+      entry.occurrence = some run.occurrence)
 
 /-- A change that keeps the scope occurrences, issues no fewer scope keys and keeps the bodies' slot records keeps what
 a body keeps while it enters. -/

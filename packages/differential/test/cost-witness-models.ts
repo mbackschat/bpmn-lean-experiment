@@ -85,34 +85,27 @@ const killing = `<bpmn:userTask id="CKill" />
       ${flow("ck1", "CKill", "CTerm")}`;
 
 /**
- * The process around a family: `Add`, inside the Sub-Process `Hall`, grows it by `n` members through `Spawn`, `Cell` is the
- * probe's, and `Warm` does nothing. Every Multi-Instance run the members make is entered in `Hall`, not in the process root
- * where `Cell` stands: clearing a scope reads every run entered in its parent (`clearRun`, `instanceRunning`), so with the
- * runs in the root each probe would read all of them.
+ * The process around a family: `Add` grows it by `n` members through `Spawn`, `Cell` is the probe's, and `Warm` does
+ * nothing. Every one of them stands in the process root, so each `Add` enters one more Multi-Instance run there, beside
+ * the cell's.
  */
 const growing = (id: string, spawn: string, cell: string, more = ""): string => bpmn(id, `  <bpmn:process id="Process_${id}" isExecutable="true">
     <bpmn:property id="Property_Ctx" />
     <bpmn:startEvent id="Start" />
     <bpmn:parallelGateway id="Split" />
-    <bpmn:subProcess id="Hall">
-      <bpmn:startEvent id="HaStart" />
-      <bpmn:userTask id="Add" />
-      <bpmn:parallelGateway id="Fork" />
-      ${spawn}
-      <bpmn:endEvent id="SpawnEnd" />
-      ${flow("a0", "HaStart", "Add")}
-      ${flow("a1", "Add", "Fork")}
-      ${flow("a2", "Fork", "Add")}
-      ${flow("a3", "Fork", "Spawn")}
-      ${flow("a4", "Spawn", "SpawnEnd")}
-    </bpmn:subProcess>
-    <bpmn:endEvent id="HallEnd" />
+    <bpmn:userTask id="Add" />
+    <bpmn:parallelGateway id="Fork" />
+    ${spawn}
+    <bpmn:endEvent id="SpawnEnd" />
+    ${flow("a1", "Add", "Fork")}
+    ${flow("a2", "Fork", "Add")}
+    ${flow("a3", "Fork", "Spawn")}
+    ${flow("a4", "Spawn", "SpawnEnd")}
     ${cell}
     <bpmn:endEvent id="CellEnd" />
     <bpmn:userTask id="Warm" />
     ${flow("g0", "Start", "Split")}
-    ${flow("g1", "Split", "Hall")}
-    ${flow("g2", "Hall", "HallEnd")}
+    ${flow("g1", "Split", "Add")}
     ${flow("g3", "Split", "Cell")}
     ${flow("g4", "Cell", "CellEnd")}
     ${flow("g5", "Split", "Warm")}

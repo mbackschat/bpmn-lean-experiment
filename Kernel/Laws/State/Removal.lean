@@ -198,7 +198,8 @@ theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Occu
         parkedIndex := s.slots.parkedIndex.filter fun place _ => !(s.subtree le scope).contains place.scope
         parkedBy := parkedReport s.slots.parkedBy s.issuing ((s.parkedWithin scope).filter ((s.subtree le scope).contains ·.occurrence.scope))
         heldMap := s.slots.heldMap.filter fun occurrence _ => !(s.subtree le scope).contains occurrence.scope
-        multiInstanceMap := clearRuns s.slots.multiInstanceMap (s.subtree le scope)
+        multiInstanceMap := clearRuns (fun body => (s.scopeOf? body).bind (·.occurrence)) s.slots.multiInstanceMap
+          (s.subtree le scope)
         touchedBodies := s.slots.touchedBodies
         compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
           retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope) }
@@ -262,7 +263,7 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
         parkedIndex := s.slots.parkedIndex.filter fun place _ => !(s.subtree le scope).contains place.scope
         parkedBy := parkedReport s.slots.parkedBy s.issuing ((s.parkedWithin scope).filter ((s.subtree le scope).contains ·.occurrence.scope))
         heldMap := s.slots.heldMap.filter fun _ held => !(s.subtree le scope).contains held
-        multiInstanceMap := s.slots.multiInstanceMap.filter fun _ record => !(s.subtree le scope).contains record.scope
+        multiInstanceMap := clearRuns (fun body => (s.scopeOf? body).bind (·.occurrence)) s.slots.multiInstanceMap (s.subtree le scope)
         compensation := { s.slots.compensation.dropScopes (s.subtree le scope) with
           retained := s.slots.compensation.retained.filter (!((s.subtree le scope).filter (· != scope)).contains ·.scope) }
         instances := s.slots.instances.filter (!((s.subtree le scope).filter (· != scope)).contains ·.root) }
@@ -290,7 +291,7 @@ theorem clearInside_eq_of {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
   obtain ⟨draft, made⟩ := clearInside_eq (le := le) s scope keep
   refine ⟨draft, ?_⟩
   rw [made, cleared_gone_eq ready, clearedItems_eq ready, clearedItems_cut_eq ready, clearedOccurrences_eq ready,
-    clearedOccurrences_cut_eq ready, clearRuns_eq _ ready.runs, keptAlive_subtree ready.held le scope,
+    clearedOccurrences_cut_eq ready, keptAlive_subtree ready.held le scope,
     heldFilter_eq ready.held fun held => !(s.subtree le scope).contains held]
 
 /-- Clearing keeps a state `RangeKeyed`: it only cuts. -/
@@ -298,9 +299,7 @@ theorem clearInside_rangeKeyed {s : State} (ready : RangeKeyed s) (scope : Scope
     RangeKeyed (s.clearInside le scope keep) := by
   obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
   rw [made]
-  exact ready.sub (ScopesSub.filter _ _) (OccurrencesSub.filter _ _) (ItemsSub.filter _ _) (fun k v found => by
-    rw [clearRuns_eq _ ready.runs, Std.ExtTreeMap.getElem?_filter'] at found; exact (Option.filter_eq_some_iff.mp found).1)
-    fun k v found => by rw [Std.ExtTreeMap.getElem?_filter'] at found; exact (Option.filter_eq_some_iff.mp found).1
+  exact ready.sub (ScopesSub.filter _ _) (OccurrencesSub.filter _ _) (ItemsSub.filter _ _) fun k v found => by rw [Std.ExtTreeMap.getElem?_filter'] at found; exact (Option.filter_eq_some_iff.mp found).1
 
 /-- The scope occurrences a clearing keeps, by key: those whose keys lie outside the key range strictly below the cleared
 one, whatever the state (`clearInside_eq`). -/
@@ -368,6 +367,17 @@ theorem clearInside_queues (s : State) (scope : ScopeOccurrenceId) (keep : List 
       · cases found
       · exact found⟩
 
+/-- A well-formed state's runs are each keyed by the occurrence that owns its body's scope occurrence
+(`RenameCovered.bodies`), so a clearing and `Step.scopeRole` read a body scope occurrence's run by its owner
+(`clearRuns_eq`, `instanceRunning_eq`). -/
+theorem WellFormed.bodiesOwned {s : State} (formed : WellFormed program s) :
+    BodiesOwned (fun body => (s.scopeOf? body).bind (·.occurrence)) s.slots.multiInstanceMap := fun k v found => by
+  obtain ⟨standing, link⟩ := formed.covered.bodies k v found
+  obtain ⟨entry, member, named⟩ := List.mem_map.mp standing
+  show (s.scopeOf? v.scope).bind (·.occurrence) = some k
+  rw [← named, scopeOf?_of_mem formed.distinct.scopesKeyed member]
+  exact (link entry member named).2
+
 /-- `State.clearInside` of a present scope occurrence of a well-formed state is `Cleared`. -/
 theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} (present : scope ∈ scopeIds s)
     (keep : List OccurrenceId) : Cleared s (s.clearInside le scope keep) scope keep := by
@@ -419,9 +429,9 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
       instances := fun x member => ?_, activations := rfl, counters := clearInside_counters formed.distinct.scopesKeyed scope keep,
       signals := rfl, queues := clearInside_queues s scope keep, status := rfl, failure := rfl, journal := rfl,
       transitions := rfl, started := rfl,
-      slots := ⟨fun _ member => ?_, fun _ member => ?_, fun _ member => ?_, fun indexed => clear_indexed indexed _ _,
+      slots := ⟨fun _ member => ?_, fun _ member => ?_, fun _ member => ?_, fun indexed => clear_indexed indexed _ _ _,
         fun k v found => by
-          simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.rangeKeyed.runs, -Std.ExtTreeMap.getElem?_filter,
+          simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, -Std.ExtTreeMap.getElem?_filter,
             Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
           exact found.1⟩,
       marks := fun k mark => by simpa [State.clearInside, State.recordCancelled, featureSlotsClear_eq] using mark,
@@ -429,25 +439,25 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
         simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq]
         exact ⟨List.filter_sublist, fun _ mark => mark, Nat.min_le_right _ _⟩,
       parkedOutside := fun waiting member within => by
-        simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.rangeKeyed.runs, parked_eq, parkedList_filter_outside,
+        simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, parked_eq, parkedList_filter_outside,
           List.mem_filter] at member
         simp at member
         exact member.2 ((mem waiting.occurrence.scope).mpr within),
       heldOutside := fun k v found within => by
-        simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.rangeKeyed.runs, -Std.ExtTreeMap.getElem?_filter,
+        simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, -Std.ExtTreeMap.getElem?_filter,
           Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
         exact found.2 ((formed.rangeKeyed.held k v found.1) ▸ (mem v).mpr within),
       recordsOutside := fun k v found within => by
-        simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.rangeKeyed.runs, -Std.ExtTreeMap.getElem?_filter,
+        simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, -Std.ExtTreeMap.getElem?_filter,
           Std.ExtTreeMap.getElem?_filter', Option.filter_eq_some_iff] at found
         exact found.2 ((mem v.scope).mpr within),
       runsOutside := fun run member within => by
-        simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.rangeKeyed.runs, Compensations.runs] at member
+        simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, Compensations.runs] at member
         have kept := (mem_filter_scope (p := fun x => !(s.subtree le scope).contains x)).mp member
         have inside := (mem run.scope).mpr within
         simp [inside] at kept,
       bodies := by
-        simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.rangeKeyed.runs, mem_subtree_inside, multiInstances_eq,
+        simp [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, mem_subtree_inside, multiInstances_eq,
           multiInstanceList_filter_map, record_scope],
       issued := rfl, issuing := rfl, issueNext := rfl }
   rotate_left 3
@@ -464,7 +474,7 @@ theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope :
     rw [same] at within
     exact Within.antisymm formed (List.mem_map.mpr ⟨above, upper, rfl⟩) inner within
   iterate 3
-    · simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.rangeKeyed.runs, multiInstances_eq,
+    · simp only [State.clearInside, State.recordCancelled, featureSlotsClear_eq, clearRuns_eq _ formed.bodiesOwned, multiInstances_eq,
         multiInstanceList_filter_map, record_scope, runs_eq, runList_filter, parked_eq, parkedList_filter_outside] at member
       exact (List.mem_filter.mp member).1
   all_goals simp [↓cutList, ↓cutItems, State.clearInside, State.recordCancelled, insideHas_fun s le scope, mem,
@@ -588,7 +598,7 @@ theorem leaveScope_rangeKeyed {s : State} (ready : RangeKeyed s) (scope : ScopeO
     RangeKeyed (s.leaveScope le scope) := by
   have cleared := clearInside_rangeKeyed (le := le) ready scope []
   rw [(leaveScope_eq s scope).1]
-  exact cleared.sub (ScopesSub.erase _ _) (fun _ _ h => h) (ItemsSub.refl _) (fun _ _ h => h) fun _ _ h => h
+  exact cleared.sub (ScopesSub.erase _ _) (fun _ _ h => h) (ItemsSub.refl _) fun _ _ h => h
 
 theorem leaveScope_tokensIn {s : State} (indexed : TokensIndexed s) (scope : ScopeOccurrenceId) :
     TokensIndexed (s.leaveScope le scope) := by
@@ -699,7 +709,8 @@ theorem clearInside_reports (u : State) (scope : ScopeOccurrenceId) (keep : List
   have inside : ({ u with reporting := reports } : State).insideHas = u.insideHas :=
     funext fun scope => funext fun x => by simp only [insideHas_def]
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
-  simp only [State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def, parkedWithin_def, heldWithin_def,
+  have scopes : ({ u with reporting := reports } : State).scopeOf? = u.scopeOf? := funext (scopeOf?_congr rfl)
+  simp only [scopes, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def, parkedWithin_def, heldWithin_def,
     itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def, State.clearedReach, keyOf_eq, State.calledBelow]
 
 /-- Leaving a scope occurrence reads the reach reports only to add to them. -/
@@ -711,7 +722,8 @@ theorem leaveScope_reports (u : State) (scope : ScopeOccurrenceId) (reports : Li
   have inside : ({ u with reporting := reports } : State).insideHas = u.insideHas :=
     funext fun scope => funext fun x => by simp only [insideHas_def]
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
-  simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def,
+  have scopes : ({ u with reporting := reports } : State).scopeOf? = u.scopeOf? := funext (scopeOf?_congr rfl)
+  simp only [scopes, State.leaveScope, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def,
     parkedWithin_def, heldWithin_def, itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def,
     State.clearedReach, keyOf_eq, calledAt_def, State.calledBelow]
 
@@ -724,7 +736,8 @@ theorem leaveScope_reporting_perm (u : State) (scope : ScopeOccurrenceId) {repor
   have inside : ({ u with reporting := reports } : State).insideHas = u.insideHas :=
     funext fun scope => funext fun x => by simp only [insideHas_def]
   have keyed : key { u with reporting := reports } = key u := funext fun _ => key_congr (by apply instanceOf_congr <;> rfl)
-  simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def,
+  have scopes : ({ u with reporting := reports } : State).scopeOf? = u.scopeOf? := funext (scopeOf?_congr rfl)
+  simp only [scopes, State.leaveScope, State.clearInside, State.recordCancelled, tree, inside, keyed, occurrencesWithin_def,
     parkedWithin_def, heldWithin_def, itemsWithin_def, scopesBelow_def, clearedOccurrences_def, clearedItems_def, occurrencesAt_def,
     State.clearedReach, keyOf_eq, calledAt_def, State.calledBelow, reachReported_def]
   split <;> split <;> (try simp only [List.perm_append_left_iff]) <;> exact perm
@@ -779,7 +792,7 @@ theorem leaveAll_occurrencesKeyed : ∀ (scopes : List ScopeOccurrence) (t : Sta
 /-- Removing a record keeps a state `RangeKeyed`: it only cuts. -/
 theorem withoutRecord_rangeKeyed {s : State} (ready : RangeKeyed s) (id : OccurrenceId) : RangeKeyed (s.withoutRecord id) := by
   rw [withoutRecord_eq]
-  exact ready.sub (fun _ _ h => h) (Keyed.Sub.erase _ _) (ItemsSub.refl _) (fun _ _ h => h) fun _ _ h => h
+  exact ready.sub (fun _ _ h => h) (Keyed.Sub.erase _ _) (ItemsSub.refl _) fun _ _ h => h
 
 /-- `State.removeOccurrence` leaves the scope occurrences the owner index lists for the occurrence after removing its
 record, whatever the state. -/
@@ -869,7 +882,8 @@ theorem leaveScope_withoutRecord_stripped (s : State) (id : OccurrenceId) (scope
   have cleared := withoutRecord_clearedOccurrences (le := le) s id scope apart ready
   have items := clearedItems_congr (s := s) (t := State.withoutRecord s id) (by rw [withoutRecord_eq])
     (by rw [withoutRecord_eq]) scope []
-  simp only [State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, tree, keyOf, cleared, items,
+  have scopes : (State.withoutRecord s id).scopeOf? = s.scopeOf? := funext (scopeOf?_congr (by rw [withoutRecord_eq]))
+  simp only [scopes, State.leaveScope, State.clearInside, State.clearedReach, State.recordCancelled, tree, keyOf, cleared, items,
     foldl_eraseCounters, eraseCounters_eq, Range.foldl_erase_eq_filter, Range.foldl_erase_map_eq_filter, calledAt_def,
     State.calledBelow, insideHas_def, parkedWithin_def, heldWithin_def]
   simp only [withoutRecord_eq, filter_erase_comm, scopesBelow_def]

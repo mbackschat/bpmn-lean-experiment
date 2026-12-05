@@ -77,11 +77,6 @@ export function filterKeys<K, V>(entries: RealMap.OrderedMap<K, V>, gone: readon
   return map.orderedFilter(entries, (_value, key) => !gone.includes(key));
 }
 
-/** The keys `inside` selects, in key order, read off the whole list view: `rangeKeys`' answer. */
-export function keysWhere<K, V>(entries: RealMap.OrderedMap<K, V>, inside: (key: K) => boolean): K[] {
-  return map.orderedEntries(entries).filter(([key]) => inside(key)).map(([key]) => key);
-}
-
 /** The values whose keys `inside` selects, in key order, read off the whole list view: `rangeValues`' answer. */
 export function valuesWhere<K, V>(entries: RealMap.OrderedMap<K, V>, inside: (key: K) => boolean): V[] {
   return map.orderedEntries(entries).filter(([key]) => inside(key)).map(([, value]) => value);

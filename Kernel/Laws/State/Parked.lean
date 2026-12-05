@@ -198,8 +198,9 @@ theorem clear_covers {index : ParkedIndex} {parked : ParkedMap} (covers : Covers
       · cases xf
 
 /-- Clearing scope occurrences keeps the parking order index indexing the arrivals (`clear_covers`). -/
-theorem clear_indexed {slots : FeatureSlots} (covers : Covers slots.parkedIndex slots.parkedMap) (inside nested : List ScopeOccurrenceId) :
-    Covers (slots.clear inside nested).parkedIndex (slots.clear inside nested).parkedMap := by
+theorem clear_indexed {slots : FeatureSlots} (covers : Covers slots.parkedIndex slots.parkedMap)
+    (owner : ScopeOccurrenceId → Option OccurrenceId) (inside nested : List ScopeOccurrenceId) :
+    Covers (slots.clear owner inside nested).parkedIndex (slots.clear owner inside nested).parkedMap := by
   rw [featureSlotsClear_eq]; exact clear_covers covers inside
 
 /-! ## The parked arrivals a body reports (DC21) -/

@@ -21,10 +21,13 @@
  * built module, so a kernel change that moves it fails the load instead of leaving a mutant that changes nothing.
  *
  * N is 1,024 or 2,048, the smaller at which each witness's mutants pass 1.6 to 1.8 (2026-12-05), against 1.1 to 1.3 for the
- * kernel. A mutant that reads the family a few times adds work in proportion to N against a probe whose own count grows as
- * log N, so a mechanism read few times needs N in the thousands. The kernel's own count has one linear term, which only the
- * witnesses with an open item per member (`subtree`, `attached`) show: a command finds its open item by listing and sorting
- * every open item (`itemDetailOf`, `hooks.ts`), so their kernel ratios sit at 1.2 to 1.3 where the others' sit at 1.1.
+ * kernel; `record` takes 2,048 because only there did the kernel that read every run entered in a cleared scope's parent
+ * fail on its own (1.61, against 1.40 at 1,024; 2026-12-05). A mutant that reads the family a few times adds work in
+ * proportion to N against a probe whose own count grows as log N, so a mechanism read few times needs N in the thousands.
+ * The members stand in the process root beside the cell (`cost-witness-models.ts`), so a read of every entry under the
+ * cell's parent is a read of every member. The kernel's own count has one known linear term, which only the witnesses with
+ * an open item per member (`subtree`, `attached`) show: a command finds its open item by listing and sorting every open
+ * item (`itemDetailOf`, `hooks.ts`), so their kernel ratios sit at 1.2 to 1.3 where the others' sit at 1.1.
  *
  * Not witnessed: the Multi-Instance run lookup (`lookupRun`), whose mutant stays at 1.2 at N = 1,024 because the probe
  * looks one run up. The `elements` index is only maintained: no reader of the kernel consults it.

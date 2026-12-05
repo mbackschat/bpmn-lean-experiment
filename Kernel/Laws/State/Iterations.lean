@@ -800,13 +800,13 @@ theorem Coherent.activeIndex_eq {run : MultiInstanceRun} (coherent : Coherent ru
     have := Nat.isLE_compare.mp (below j ((coherent.running scope j).mp other))
     omega
 
-/-- **Reading the runs entered in a scope's grandparent is the pass over every run** (`Step.scopeRole`), for coherent
-runs (`Coherent.under`: an instance's scope occurrence is a child of its body's) keyed by where they were entered
-(`RunsKeyed`: a body's scope occurrence is a child of the one its key leads with). -/
-theorem instanceRunning_eq {runs : MultiInstanceMap} (coherent : ∀ run ∈ multiInstanceList runs, Coherent run)
-    (keyed : RunsKeyed runs)
+/-- **Reading the run of a scope's parent by its owner is the pass over every run** (`Step.scopeRole`), for coherent
+runs (`Coherent.under`: an instance's scope occurrence is a child of its body's) each keyed by the occurrence that owns
+its body's scope occurrence (`BodiesOwned`). -/
+theorem instanceRunning_eq {owner : ScopeOccurrenceId → Option OccurrenceId} {runs : MultiInstanceMap}
+    (coherent : ∀ run ∈ multiInstanceList runs, Coherent run) (owned : BodiesOwned owner runs)
     (scope : ScopeOccurrenceId) :
-    instanceRunning runs scope = (multiInstanceList runs).any (·.active.contains scope) := by
+    instanceRunning owner runs scope = (multiInstanceList runs).any (·.active.contains scope) := by
   apply Bool.eq_iff_iff.mpr
   rw [List.any_eq_true]
   rw [instanceRunning_def]
@@ -814,27 +814,25 @@ theorem instanceRunning_eq {runs : MultiInstanceMap} (coherent : ∀ run ∈ mul
   · intro running
     split at running
     · cases running
-    · obtain ⟨key, _, holds⟩ := List.any_eq_true.mp running
+    · rename_i key _
       cases found : runs[key]? with
-      | none => rw [found] at holds; cases holds
+      | none => rw [found] at running; cases running
       | some v =>
-        rw [found] at holds
+        rw [found] at running
         refine ⟨v.toRun key, mem_multiInstanceList.mpr (by simp [found]), ?_⟩
-        simpa using holds
+        simpa using running
   · rintro ⟨run, member, holds⟩
     have formed := coherent run member
     obtain ⟨item, listed⟩ := formed.compact scope (Std.ExtTreeMap.contains_iff_mem.mp holds)
     have parent := formed.under scope item listed
     have found := mem_multiInstanceList.mp member
-    have grand : run.scope.parent? = some run.occurrence.scope := by
-      have := keyed _ _ found; rwa [record_scope] at this
-    rw [parent, Option.bind_some, grand]
-    refine List.any_eq_true.mpr ⟨run.occurrence, mem_runsUnder.mpr ⟨Std.ExtTreeMap.isSome_getElem?_iff_mem.mp
-      (by simp [found]), rfl⟩, ?_⟩
+    have up : owner run.scope = some run.occurrence := by
+      have := owned _ _ found; rwa [record_scope] at this
+    rw [parent, Option.bind_some, up]
     have same : run.toRecord.active = run.active := by
       conv => rhs; rw [← run_record run]
       rw [toRun_active]
-    rw [found]
+    simp only [found, Option.any_some]
     simpa [same] using holds
 
 end Kernel.Laws.State

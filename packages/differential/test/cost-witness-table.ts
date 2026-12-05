@@ -30,7 +30,7 @@ export const witnesses = {
   },
   held: { mechanisms: ["held index"], families: ["held", "scopes"], per: "probe", n: 2048 },
   parked: { mechanisms: ["range removal of parked arrivals"], families: ["parked", "scopes"], per: "probe", n: 1024 },
-  record: { mechanisms: ["Multi-Instance record index"], families: ["multiInstances", "scopes"], per: "probe", n: 1024 },
+  record: { mechanisms: ["Multi-Instance record index"], families: ["multiInstances", "scopes"], per: "probe", n: 2048 },
   queue: { mechanisms: ["token queue"], families: [], per: "microStep", n: 1024 },
   called: { mechanisms: ["called-instance index", "activation index"], families: ["calledIn", "activations", "scopes"], per: "probe", n: 2048 },
   attached: { mechanisms: ["item index"], families: ["attached", "openItems"], per: "probe", n: 1024 },
@@ -95,8 +95,12 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   },
   "multi-instance-records": {
     mechanism: "Multi-Instance record index", witness: "record",
-    edits: [answered("multi-instance-records", "state/slots.js", "rangeKeys(runs, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId)",
-      "__cw.keysWhere(runs, (key) => occurrenceIdParts(key).scope === scope)")],
+    edits: [
+      answered("multi-instance-records", "state/slots.js", "orderedGet(runs, body, compareOccurrenceId)?.scope === scope",
+        "__cw.scanGet(runs, body, compareOccurrenceId)?.scope === scope"),
+      answered("multi-instance-records", "state/slots.js", "orderedGet(runs, body, compareOccurrenceId)?.active",
+        "__cw.scanGet(runs, body, compareOccurrenceId)?.active"),
+    ],
   },
   queue: {
     mechanism: "token queue", witness: "queue",

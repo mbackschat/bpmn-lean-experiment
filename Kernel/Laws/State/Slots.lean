@@ -267,66 +267,59 @@ theorem dropScopes_eq (compensation : Compensations) (inside : List ScopeOccurre
   subst retained runs marks marked
   rfl
 
-/-- Runs whose body scope occurrence is a child of the one their key leads with: what reading a scope occurrence's runs
-off its parent's key range needs (`clearRun_eq`, `instanceRunning_eq`), which `RenameCovered.bodies` gives
-(`RangeKeyed.runs`). -/
-def RunsKeyed (runs : MultiInstanceMap) : Prop :=
-  ∀ (k : OccurrenceId) (v : MultiInstanceRecord), runs[k]? = some v → v.scope.parent? = some k.scope
+/-- Runs each keyed by the occurrence `owner` names for its body's scope occurrence: what reading a scope occurrence's
+run by its owner needs (`clearRun_eq`, `instanceRunning_eq`), which `RenameCovered.bodies` gives for the owners the
+scope occurrences record (`WellFormed.bodiesOwned`). -/
+def BodiesOwned (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap) : Prop :=
+  ∀ (k : OccurrenceId) (v : MultiInstanceRecord), runs[k]? = some v → owner v.scope = some k
 
-/-- A body occurrence is among the runs entered in the scope occurrence its key leads with. -/
-theorem mem_runsUnder {runs : MultiInstanceMap} {scope : ScopeOccurrenceId} {key : OccurrenceId} :
-    key ∈ runsUnder runs scope ↔ key ∈ runs ∧ key.scope = scope := by
-  unfold runsUnder
-  rw [Range.rangeKeys_eq_filter _ (occurrenceAt_interval scope), List.mem_filter, beq_iff_eq]
-  simp only [List.mem_map, Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some, Prod.exists, exists_and_right,
-    exists_eq_right]
-  exact and_congr_left fun _ => ⟨fun ⟨_, found⟩ => Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp [found]),
-    fun member => ⟨_, Std.ExtTreeMap.getElem?_eq_some_getElem member⟩⟩
+/-- Runs owned as `owner` says stay owned when some are erased. -/
+theorem BodiesOwned.filter {owner : ScopeOccurrenceId → Option OccurrenceId} {runs : MultiInstanceMap}
+    (owned : BodiesOwned owner runs) (p : OccurrenceId → MultiInstanceRecord → Bool) :
+    BodiesOwned owner (runs.filter p) := fun k v found => by
+  rw [Std.ExtTreeMap.getElem?_filter'] at found; exact owned k v (Option.filter_eq_some_iff.mp found).1
 
-/-- **Clearing one scope occurrence's runs off its parent's key range is filtering them**, for keyed runs: a run whose
-body scope occurrence is `scope` is keyed in `scope`'s parent. -/
-theorem clearRun_eq {runs : MultiInstanceMap} (keyed : RunsKeyed runs)
-    (scope : ScopeOccurrenceId) :
-    clearRun runs scope = runs.filter fun _ record => !(record.scope == scope) := by
+/-- **Clearing one scope occurrence's run by its owner is filtering the runs**, for owned runs: every run whose body
+scope occurrence is `scope` is keyed by `scope`'s owner, so it is that one run. -/
+theorem clearRun_eq {owner : ScopeOccurrenceId → Option OccurrenceId} {runs : MultiInstanceMap}
+    (owned : BodiesOwned owner runs) (scope : ScopeOccurrenceId) :
+    clearRun owner runs scope = runs.filter fun _ record => !(record.scope == scope) := by
   refine Std.ExtTreeMap.ext_getElem? fun k => ?_
   rw [Std.ExtTreeMap.getElem?_filter']
   unfold clearRun
   cases found : runs[k]? with
-  | none => split <;> simp only [Range.foldl_erase_getElem?, List.mem_filter, found, Option.any_none, Bool.false_eq_true, and_false,
-    ↓reduceIte, Option.filter_none]
+  | none => split <;> (try split) <;> simp [Std.ExtTreeMap.getElem?_erase, found]
   | some v =>
-    have up := keyed k v found
-    split
-    · rename_i orphan
-      have apart : (v.scope == scope) = false := by
-        rw [beq_eq_false_iff_ne]; rintro rfl; rw [up] at orphan; cases orphan
-      simp only [found, Option.filter_some, apart, Bool.not_false, ↓reduceIte]
-    · rename_i entered up'
-      rw [Range.foldl_erase_getElem?]
-      by_cases same : v.scope = scope
-      · subst same
-        rw [up] at up'
-        have member : k ∈ (runsUnder runs entered).filter fun key => (runs[key]?).any fun (record : MultiInstanceRecord) => record.scope == v.scope :=
-          List.mem_filter.mpr ⟨mem_runsUnder.mpr ⟨Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp only [found, Option.isSome_some]),
-            Option.some.inj up'⟩, by simp only [found, Option.any_some, BEq.rfl]⟩
-        simp only [member, ↓reduceIte, Option.filter_some, BEq.rfl, Bool.not_true, Bool.false_eq_true]
-      · have outside : k ∉ (runsUnder runs entered).filter fun key => (runs[key]?).any fun (record : MultiInstanceRecord) => record.scope == scope :=
-          fun member => by have := (List.mem_filter.mp member).2; simp only [found, Option.any_some, beq_iff_eq, same] at this
-        simp only [outside, ↓reduceIte, found, Option.filter_some, Bool.not_eq_eq_eq_not, Bool.not_true,
-          beq_eq_false_iff_ne, ne_eq, same, not_false_eq_true]
+    by_cases same : v.scope = scope
+    · have up := owned k v found
+      rw [same] at up
+      simp only [up, found, Option.any_some, same, BEq.rfl, ↓reduceIte, Std.ExtTreeMap.getElem?_erase_self,
+        Option.filter_some, Bool.not_true, Bool.false_eq_true]
+    · have apart : (v.scope == scope) = false := beq_eq_false_iff_ne.mpr same
+      simp only [Option.filter_some, apart, Bool.not_false, ↓reduceIte]
+      split
+      · exact found
+      · rename_i body _
+        split
+        · rename_i erased
+          have other : body ≠ k := by rintro rfl; rw [found] at erased; simp [apart] at erased
+          rw [Std.ExtTreeMap.getElem?_erase]
+          have : ¬ compare body k = .eq := fun h => other (Std.LawfulEqCmp.eq_of_compare h)
+          simp [this, found]
+        · exact found
 
-/-- `clearRuns` is the filter of the runs by the scope occurrences cleared, for keyed runs (`clearRun_eq`). -/
-theorem clearRuns_eq : ∀ (inside : List ScopeOccurrenceId) {runs : MultiInstanceMap}, RunsKeyed runs →
-    clearRuns runs inside = runs.filter fun _ record => !inside.contains record.scope
+/-- `clearRuns` is the filter of the runs by the scope occurrences cleared, for owned runs (`clearRun_eq`). -/
+theorem clearRuns_eq {owner : ScopeOccurrenceId → Option OccurrenceId} :
+    ∀ (inside : List ScopeOccurrenceId) {runs : MultiInstanceMap}, BodiesOwned owner runs →
+    clearRuns owner runs inside = runs.filter fun _ record => !inside.contains record.scope
   | [], runs, _ => by
     refine Std.ExtTreeMap.ext_getElem? fun k => ?_
     rw [Std.ExtTreeMap.getElem?_filter']
     show runs[k]? = _
     cases runs[k]? <;> rfl
-  | scope :: rest, runs, keyed => by
-    rw [show clearRuns runs (scope :: rest) = clearRuns (clearRun runs scope) rest from rfl, clearRun_eq keyed scope]
-    rw [clearRuns_eq rest fun k v found => keyed k v (by
-      rw [Std.ExtTreeMap.getElem?_filter'] at found; exact (Option.filter_eq_some_iff.mp found).1)]
+  | scope :: rest, runs, owned => by
+    rw [show clearRuns owner runs (scope :: rest) = clearRuns owner (clearRun owner runs scope) rest from rfl,
+      clearRun_eq owned scope, clearRuns_eq rest (owned.filter _)]
     refine Std.ExtTreeMap.ext_getElem? fun k => ?_
     simp only [Std.ExtTreeMap.getElem?_filter']
     cases runs[k]? with
@@ -338,30 +331,34 @@ theorem clearRuns_eq : ∀ (inside : List ScopeOccurrenceId) {runs : MultiInstan
         simp only [same, later, Bool.not_true, Bool.not_false, Bool.false_and, Bool.and_false, Bool.true_and,
           Bool.false_eq_true, ↓reduceIte]
 
-/-- `clearRuns` only erases: a run it keeps is one of the runs it was given, whatever their keys. -/
-theorem clearRuns_sub : ∀ (inside : List ScopeOccurrenceId) {runs : MultiInstanceMap} {k : OccurrenceId}
-    {v : MultiInstanceRecord}, (clearRuns runs inside)[k]? = some v → runs[k]? = some v
+/-- `clearRuns` only erases: a run it keeps is one of the runs it was given, whatever their owners. -/
+theorem clearRuns_sub {owner : ScopeOccurrenceId → Option OccurrenceId} :
+    ∀ (inside : List ScopeOccurrenceId) {runs : MultiInstanceMap} {k : OccurrenceId}
+    {v : MultiInstanceRecord}, (clearRuns owner runs inside)[k]? = some v → runs[k]? = some v
   | [], _, _, _, found => found
   | scope :: rest, runs, k, v, found => by
-    have kept := clearRuns_sub rest (runs := clearRun runs scope) found
+    have kept := clearRuns_sub rest (runs := clearRun owner runs scope) found
     unfold clearRun at kept
     split at kept
     · exact kept
-    · rw [Range.foldl_erase_getElem?] at kept
-      split at kept
-      · cases kept
+    · split at kept
+      · rw [Std.ExtTreeMap.getElem?_erase] at kept
+        split at kept
+        · cases kept
+        · exact kept
       · exact kept
 
 /-- `FeatureSlots.clear` filters each slot by the scope occurrences it removes, the Multi-Instance runs by key range
 (`clearRuns`, read as the filter it replaces by `featureSlotsClear_eq_of`): what `Kernel.Laws.State.Removal` reads of
 the slots when it clears a scope occurrence. -/
-theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeOccurrenceId) :
-    slots.clear inside nested = {
+theorem featureSlotsClear_eq (slots : FeatureSlots) (owner : ScopeOccurrenceId → Option OccurrenceId)
+    (inside nested : List ScopeOccurrenceId) :
+    slots.clear owner inside nested = {
       parkedMap := slots.parkedMap.filter fun occurrence _ => !inside.contains occurrence.scope
       parkedIndex := slots.parkedIndex.filter fun place _ => !inside.contains place.scope
       parkedBy := slots.parkedBy
       heldMap := slots.heldMap.filter fun occurrence _ => !inside.contains occurrence.scope
-      multiInstanceMap := clearRuns slots.multiInstanceMap inside
+      multiInstanceMap := clearRuns owner slots.multiInstanceMap inside
       touchedBodies := slots.touchedBodies
       compensation := {
         retained := slots.compensation.retained.filter (!nested.contains ·.scope)
@@ -388,14 +385,15 @@ theorem heldFilter_eq {m : HeldMap} (keyed : HeldKeyed m) (p : ScopeOccurrenceId
   | none => rfl
   | some v => rw [keyed k v found]; rfl
 
-/-- `featureSlotsClear_eq` with the runs' and the held occurrences' key ranges read as the filters they replace, for
-keyed runs and held occurrences (`clearRuns_eq`, `heldFilter_eq`). -/
-theorem featureSlotsClear_eq_of {slots : FeatureSlots} (keyed : RunsKeyed slots.multiInstanceMap)
-    (heldKeyed : HeldKeyed slots.heldMap) (inside nested : List ScopeOccurrenceId) :
-    slots.clear inside nested = { slots.clear inside nested with
+/-- `featureSlotsClear_eq` with the runs read by owner and the held occurrences' key ranges read as the filters they
+replace, for owned runs and keyed held occurrences (`clearRuns_eq`, `heldFilter_eq`). -/
+theorem featureSlotsClear_eq_of {slots : FeatureSlots} {owner : ScopeOccurrenceId → Option OccurrenceId}
+    (owned : BodiesOwned owner slots.multiInstanceMap) (heldKeyed : HeldKeyed slots.heldMap)
+    (inside nested : List ScopeOccurrenceId) :
+    slots.clear owner inside nested = { slots.clear owner inside nested with
       heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
       multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope } := by
-  rw [featureSlotsClear_eq, clearRuns_eq inside keyed, heldFilter_eq heldKeyed fun scope => !inside.contains scope]
+  rw [featureSlotsClear_eq, clearRuns_eq inside owned, heldFilter_eq heldKeyed fun scope => !inside.contains scope]
 
 /-- The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`Feature.Flow.positions`,
 CIB-INT-0016): each held occurrence, which leaves by its outgoing flows once its InputSet is available, and each
@@ -859,10 +857,11 @@ theorem fill_def (run : MultiInstanceRun) (index : Nat) (output : Option Value) 
                    | some .waiting | some (.completed _) | none => run.active } := by
   unfold MultiInstanceRun.fill; rfl
 
-theorem instanceRunning_def (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) :
-    instanceRunning runs scope = match scope.parent?.bind (·.parent?) with
+theorem instanceRunning_def (owner : ScopeOccurrenceId → Option OccurrenceId) (runs : MultiInstanceMap)
+    (scope : ScopeOccurrenceId) :
+    instanceRunning owner runs scope = match scope.parent?.bind owner with
       | none => false
-      | some entered => (runsUnder runs entered).any fun key => (runs[key]?).any (·.active.contains scope) := by
+      | some body => (runs[body]?).any (·.active.contains scope) := by
   unfold instanceRunning; rfl
 
 /-- A record's run, field by field. -/

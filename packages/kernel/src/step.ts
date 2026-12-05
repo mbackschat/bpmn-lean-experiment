@@ -552,7 +552,7 @@ function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
   const owner = owned === null ? null : occurrenceOf(state, owned);
   const ownedByInstance = owner !== null && continuationBody(owner.continuation) !== null;
   if (compensationsHeld(state.slots.compensation, scope)) return ScopeRole.CompensationHandler;
-  if (ownedByInstance || instanceRunning(state.slots.multiInstances, scope)) {
+  if (ownedByInstance || instanceRunning((body) => scopeOf(state, body)?.occurrence ?? null, state.slots.multiInstances, scope)) {
     return ScopeRole.MultiInstanceInstance;
   }
   return ScopeRole.Ordinary;

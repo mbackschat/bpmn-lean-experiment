@@ -135,13 +135,13 @@ theorem enterBody_entering (ops : MultiInstanceOps program inv settled) {occurre
       rw [Laws.State.signal_eq]
     · exact List.mem_map_of_mem Laws.State.mem_scopeList_insert_self
     · exact .inr ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, by
-      simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented⟩
+      simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented, rfl⟩
     · simp only [Bool.false_eq_true, ↓reduceIte]
     · simp only [Bool.false_eq_true, ↓reduceIte]
       exact Nat.le_refl _
   · exact ⟨⟨entered, carried, List.mem_map_of_mem Laws.State.mem_scopeList_insert_self, none _ _,
       fun _ none => (by cases none), .inr ⟨_, Laws.State.mem_scopeList_insert_self, rfl, rfl, rfl, by
-      simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented⟩⟩, rfl,
+      simpa only [Laws.State.ScopeOccurrence.parent_eq, Laws.State.ScopeOccurrenceId.parent?_child] using parented, rfl⟩⟩, rfl,
       Nat.le_refl _⟩
 
 /-- Entering the body's scope occurrence below a begun occurrence's own, which it owns, arming its boundaries or not, and
