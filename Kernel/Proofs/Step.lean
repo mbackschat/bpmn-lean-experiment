@@ -376,7 +376,8 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
         (fun _ present _ => .inl (frame.occurrencesSublist.subset present))
         (fun _ queued => queued.shrink (fun _ member => frame.signals ▸ member) (fun _ member => frame.tokensSublist.subset member))
     have view : (Laws.MultiInstance.recorded run index output results).instances =
-        run.instances.set index (.completed output) := Laws.State.fill_instances_of slot output
+        run.instances.set index (.completed output) :=
+      (Laws.MultiInstance.recorded_instances run index output results).trans (Laws.State.fill_instances_of slot output)
     have placed : Laws.State.Placed (state.leaveScope le entry.id) (Laws.MultiInstance.recorded run index output results) :=
       fun inner active => (formed.settled.placed run member).transport (Laws.State.leaveScope_grows formed.distinct.scopesKeyed entry.id)
         (fun _ present => .inl (frame.scopesSubset present)) inner
@@ -384,8 +385,7 @@ theorem multiInstanceOps : Laws.MultiInstance.MultiInstanceOps program (Laws.Sta
     have coherent := formed.settled.coherent run member
     have filled := Laws.State.fill_coherent coherent (by rw [← coherent.getElem?]; exact slot) output
     have kept := Proofs.MultiInstance.settled_setRun (next := Laws.MultiInstance.recorded run index output results)
-      left.settled body placed
-      ⟨filled.dense, filled.waiting, filled.running, filled.compact, filled.counted, filled.begun, filled.under⟩
+      left.settled body placed (Laws.MultiInstance.coherent_recorded filled results)
     have parented : ∃ body ∈ (state.leaveScope le entry.id).scopes,
         body.id = (Laws.MultiInstance.recorded run index output results).scope ∧
         body.parent = some (Laws.MultiInstance.recorded run index output results).occurrence.scope := by

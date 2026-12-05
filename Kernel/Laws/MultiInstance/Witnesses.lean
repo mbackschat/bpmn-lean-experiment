@@ -33,6 +33,10 @@ def running : MultiInstanceRun :=
   { scope := bodyScope, element := review, occurrence := bodyKey, members := #[.string "x", .string "x"]
     strings := true, iterations := Iteration.slotsOf [.active firstScope, .active secondScope] }
 
+/-- `running`'s list view: its two instances, both running. -/
+theorem running_instances : running.instances = [.active firstScope, .active secondScope] :=
+  Laws.State.instances_mk_slotsOf
+
 def bodyOccurrence : Occurrence := { id := bodyKey, element := review, scope := root, activation := 1, position := 1, role := .multiInstanceBody }
 def firstInstance : Occurrence :=
   { id := firstKey, element := review, scope := firstScope, activation := 1, position := 2, continuation := .multiInstance bodyKey }
@@ -100,7 +104,7 @@ theorem entered_first : entered.variables[firstScope]? = some (Variables.ofBindi
   simp only [entered]
   rw [Std.ExtTreeMap.getElem?_insert, ite_eq_right apart, Std.ExtTreeMap.getElem?_insert_self]
 
-theorem two_generated : Generated running 2 := ⟨rfl, by omega⟩
+theorem two_generated : Generated running 2 := ⟨(by rw [running_instances]; rfl), by omega⟩
 
 theorem empty_run_rejected : ¬ Generated { running with iterations := Iteration.slotsOf [] } 0 := fun ⟨_, positive⟩ => by
   simp at positive
@@ -276,7 +280,8 @@ def bodyLocals : List (String × Value) :=
 def reviews (mode : MultiInstanceMode) : MultiInstance := { mode, count := .cardinality (.literal (.int 2)) }
 
 theorem counters_held : CountersHeld firstLocals bodyLocals running (reviews .parallel) 0 :=
-  ⟨rfl, rfl, rfl, rfl⟩
+  ⟨rfl, (by rw [running_instances]; rfl), (by unfold activeCount filledCount; rw [running_instances]; rfl),
+    (by unfold filledCount; rw [running_instances]; rfl)⟩
 
 /-- A sequential body counts one active instance, so two break `CountersHeld`. -/
 theorem sequential_active_rejected : ¬ CountersHeld firstLocals bodyLocals running (reviews .sequential) 0 :=
@@ -302,7 +307,7 @@ theorem later_item_first_rejected : ¬ BeginsInOrder [startOf 2, startOf 1] (.na
 
 theorem sequential_shape :
     SequentialSlots { running with iterations := Iteration.slotsOf [.completed (some (.string "a")), .active secondScope, .waiting] } :=
-  ⟨[.completed (some (.string "a"))], [.active secondScope], [.waiting], rfl, by simp, by simp, by simp, by simp⟩
+  ⟨[.completed (some (.string "a"))], [.active secondScope], [.waiting], Laws.State.instances_slotsOf _ _, by simp, by simp, by simp, by simp⟩
 
 /-- Two running instances break the sequential shape. -/
 theorem two_running_rejected : ¬ SequentialSlots running := by
@@ -350,7 +355,8 @@ theorem foreign_output_rejected :
 
 theorem collects_in_order :
     Collects { running with iterations := Iteration.slotsOf [.completed (some (.string "b")), .completed (some (.string "a")),
-      .completed (some (.string "b"))] } (some [.string "b", .string "a", .string "b"]) := rfl
+      .completed (some (.string "b"))] } (some [.string "b", .string "a", .string "b"]) :=
+  Laws.State.instances_slotsOf _ _
 
 /-- A collection with the duplicate dropped, or reordered, is not the output collection. -/
 theorem dropped_duplicate_rejected :
@@ -388,7 +394,7 @@ def secondBegin : BeginRequest := { element := review, scope := secondScope, con
 def queuing : State :=
   { entered with occurrenceMap := Laws.State.ofOccurrences [firstInstance], batchSignals := [.begin secondBegin] }
 
-theorem queuing_queued : QueuedFor running 1 secondBegin := ⟨rfl, rfl⟩
+theorem queuing_queued : QueuedFor running 1 secondBegin := ⟨rfl, (by rw [running_instances]; rfl)⟩
 
 /-- Under any program whose `Review` loops. -/
 theorem begins_queued {program : Program} {loop : MultiInstance} (looping : LoopOf program review loop) :
@@ -494,7 +500,7 @@ theorem reversed_begins_rejected {program : Program} :
       { entered with occurrenceMap := ∅, batchSignals := [.begin secondBegin, .begin { secondBegin with scope := firstScope }] } :=
     fun queued => by
   have := (queued.ordered running (by simp [entered])).signals secondBegin { secondBegin with scope := firstScope } 1 0
-    (List.Sublist.refl _) ⟨rfl, rfl⟩ ⟨rfl, rfl⟩
+    (List.Sublist.refl _) ⟨rfl, (by rw [running_instances]; rfl)⟩ ⟨rfl, (by rw [running_instances]; rfl)⟩
   omega
 
 /-- A begin queued below an instance that has begun breaks `BeginsQueued`. -/
@@ -503,7 +509,7 @@ theorem begun_above_rejected {program : Program} :
       { entered with occurrenceMap := Laws.State.ofOccurrences [secondInstance], batchSignals := [.begin { secondBegin with scope := firstScope }] } :=
     fun queued => by
   have := queued.above running (by simp [entered]) { secondBegin with scope := firstScope } 1 0 secondScope
-    (.inl (by simp [Laws.State.allSignals, entered])) ⟨rfl, rfl⟩ rfl ⟨secondInstance, by simp, rfl, rfl⟩
+    (.inl (by simp [Laws.State.allSignals, entered])) ⟨rfl, (by rw [running_instances]; rfl)⟩ (by rw [running_instances]; rfl) ⟨secondInstance, by simp, rfl, rfl⟩
   omega
 
 end Kernel.Laws.MultiInstance

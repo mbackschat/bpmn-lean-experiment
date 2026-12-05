@@ -262,7 +262,7 @@ theorem recorded_shaped {program : Program} {run : MultiInstanceRun} {loop : Mul
     (looped : LoopOf program run.element loop) :
     SlotsShaped (Laws.MultiInstance.recorded run index output results) loop := by
   have view : (Laws.MultiInstance.recorded run index output results).instances =
-      run.instances.set index (.completed output) := Laws.State.fill_instances_of slot output
+      run.instances.set index (.completed output) := ((Laws.MultiInstance.recorded_instances run index output results).trans (Laws.State.fill_instances_of slot output))
   refine ⟨fun mode => ?_, fun mode slot member same => ?_, recorded_fits shaped.2.2 fresh looped view⟩
   · obtain ⟨filled, waiting, ⟨split, at_, ⟨done, waits⟩⟩⟩ := sequential_split (shaped.1 mode) slot
     refine ⟨filled ++ [.completed output], [], waiting, ?_, fun slot inside => ?_, by simp, by simp, waits⟩
@@ -316,12 +316,12 @@ theorem leftWith_framed {program : Program} {s : State} {run : MultiInstanceRun}
       other ≠ index ∧ run.instances[other]? = some (.active found) := fun other found active => by
     have differs : other ≠ index := fun same => by
       rw [same, show (Laws.MultiInstance.recorded run index output results).instances =
-        run.instances.set index (.completed output) from Laws.State.fill_instances_of slot output,
+        run.instances.set index (.completed output) from ((Laws.MultiInstance.recorded_instances run index output results).trans (Laws.State.fill_instances_of slot output)),
         List.getElem?_set_self (List.getElem?_eq_some_iff.mp slot).1] at active
       cases active
     exact ⟨differs, by
       rw [show (Laws.MultiInstance.recorded run index output results).instances =
-        run.instances.set index (.completed output) from Laws.State.fill_instances_of slot output, List.getElem?_set_ne (Ne.symm differs)] at active
+        run.instances.set index (.completed output) from ((Laws.MultiInstance.recorded_instances run index output results).trans (Laws.State.fill_instances_of slot output)), List.getElem?_set_ne (Ne.symm differs)] at active
       exact active⟩
   have activeOf : ∀ found, Iteration.active found ∈ (Laws.MultiInstance.recorded run index output results).instances →
       Iteration.active found ∈ run.instances := fun found active => by

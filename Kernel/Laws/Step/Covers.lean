@@ -474,8 +474,7 @@ theorem mem_mergeFold {f : ScopeOccurrenceId → ScopeOccurrenceId} {y : ScopeOc
     simp only [List.foldl_cons]
     rw [sets, keys, mem_activeMerge]
     have inserted : y ∈ activeMerge acc (f entry.1) entry.2 ↔ f entry.1 = y ∨ y ∈ acc := by
-      unfold activeMerge
-      rw [Std.ExtTreeMap.mem_insert, Std.LawfulEqCmp.compare_eq_iff_eq]
+      rw [Laws.State.activeMerge_def, Std.ExtTreeMap.mem_insert, Std.LawfulEqCmp.compare_eq_iff_eq]
     rw [inserted]
     simp only [List.mem_cons, exists_eq_or_imp]
     constructor

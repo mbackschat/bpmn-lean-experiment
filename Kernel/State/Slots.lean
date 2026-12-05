@@ -52,17 +52,17 @@ set. -/
 abbrev ActiveIndex := TreeMap ScopeOccurrenceId (TreeMap Nat Unit compare) compare
 
 /-- `index` with item `item` running in `scope`. -/
-@[expose] def activeAdd (index : ActiveIndex) (scope : ScopeOccurrenceId) (item : Nat) : ActiveIndex :=
+def activeAdd (index : ActiveIndex) (scope : ScopeOccurrenceId) (item : Nat) : ActiveIndex :=
   index.insert scope ((index.getD scope ∅).insert item ())
 
 /-- `index` without item `item` running in `scope`, a scope occurrence left with no item erased. -/
-@[expose] def activeDrop (index : ActiveIndex) (scope : ScopeOccurrenceId) (item : Nat) : ActiveIndex :=
+def activeDrop (index : ActiveIndex) (scope : ScopeOccurrenceId) (item : Nat) : ActiveIndex :=
   let rest := (index.getD scope ∅).erase item
   if rest.isEmpty then index.erase scope else index.insert scope rest
 
 /-- `index` with the items `items` also running in `scope`: the commit's renaming of the index, where two scope
 occurrences the renaming merges keep the items of both. -/
-@[expose] def activeMerge (index : ActiveIndex) (scope : ScopeOccurrenceId) (items : TreeMap Nat Unit compare) : ActiveIndex :=
+def activeMerge (index : ActiveIndex) (scope : ScopeOccurrenceId) (items : TreeMap Nat Unit compare) : ActiveIndex :=
   index.insert scope (index.getD scope ∅ ∪ items)
 
 /-- A running Multi-Instance Activity (`Kernel.Feature.MultiInstance`): the scope occurrence it holds its instances
@@ -117,20 +117,20 @@ structure MultiInstanceRecord where
   results : List String := []
 
 /-- The instances in item order, the list view of `iterations`: the body's output collection reads its outputs in it. -/
-@[expose] def MultiInstanceRun.instances (run : MultiInstanceRun) : List Iteration :=
+def MultiInstanceRun.instances (run : MultiInstanceRun) : List Iteration :=
   (List.range run.iterations.size).map fun index => run.iterations[index]?.getD .waiting
 
 /-- A record's instances in item order (`MultiInstanceRun.instances`). -/
-@[expose] def MultiInstanceRecord.instances (record : MultiInstanceRecord) : List Iteration :=
+def MultiInstanceRecord.instances (record : MultiInstanceRecord) : List Iteration :=
   (List.range record.iterations.size).map fun index => record.iterations[index]?.getD .waiting
 
 /-- `count` instances, every one waiting: a run's instances when its body is entered. -/
-@[expose] def Iteration.waitingFor (count : Nat) : TreeMap Nat Iteration compare :=
+def Iteration.waitingFor (count : Nat) : TreeMap Nat Iteration compare :=
   (List.range count).foldl (fun iterations index => iterations.insert index .waiting) ∅
 
 /-- The run with its instance `index`, the next in item order, begun in the scope occurrence `scope`, counted, which the
 running-scope index then lists under `scope`. -/
-@[expose] def MultiInstanceRun.beginAt (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) :
+def MultiInstanceRun.beginAt (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) :
     MultiInstanceRun :=
   { run with
     iterations := run.iterations.insert index (.active scope), begun := run.begun + 1
@@ -138,7 +138,7 @@ running-scope index then lists under `scope`. -/
 
 /-- The run with its instance `index` completed with `output`, counted, and no longer listed by the
 running-scope index under the scope occurrence it ran in. -/
-@[expose] def MultiInstanceRun.fill (run : MultiInstanceRun) (index : Nat) (output : Option Value) :
+def MultiInstanceRun.fill (run : MultiInstanceRun) (index : Nat) (output : Option Value) :
     MultiInstanceRun :=
   { run with
     iterations := run.iterations.insert index (.completed output), completed := run.completed + 1
@@ -148,7 +148,7 @@ running-scope index under the scope occurrence it ran in. -/
 
 /-- The first item in item order running in the scope occurrence `scope`, the least of the index's set there: what
 `Laws.State.activeIndex_eq` reads as the first instance of the list view running there. -/
-@[expose] def MultiInstanceRun.activeIndex (run : MultiInstanceRun) (scope : ScopeOccurrenceId) : Option Nat :=
+def MultiInstanceRun.activeIndex (run : MultiInstanceRun) (scope : ScopeOccurrenceId) : Option Nat :=
   (run.active.getD scope ∅).minKey?
 
 /-- The run of the body occurrence `occurrence` whose record is `record`. -/
@@ -409,13 +409,13 @@ runs one key range (`RunKey.scopeAnchor`) (DC21). -/
 
 /-- The scope occurrences `scopes` as a keyed set, built once, so that asking whether a scope occurrence is one of them
 is one lookup, never a pass over the list (DC21). -/
-@[expose] def scopeSet (scopes : List ScopeOccurrenceId) : TreeMap ScopeOccurrenceId Unit compare :=
+def scopeSet (scopes : List ScopeOccurrenceId) : TreeMap ScopeOccurrenceId Unit compare :=
   scopes.foldl (fun set scope => set.insert scope ()) ∅
 
 /-- The runs whose scope occurrence lies in `inside` gone, each through `removeRun`, so every index shifts at the runs
 it drops alone: a scope occurrence's runs are one key range (`RunKey.scopeAnchor`), read in O((runs + 1) · log size)
 (DC21). -/
-@[expose] def Compensations.dropScopes (compensation : Compensations) (inside : List ScopeOccurrenceId) : Compensations :=
+def Compensations.dropScopes (compensation : Compensations) (inside : List ScopeOccurrenceId) : Compensations :=
   inside.foldl (fun compensation scope =>
     (rangeKeys compensation.runMap (RunKey.scopeAnchor scope) (·.scope == scope)).foldl Compensations.removeRun
       compensation)
@@ -525,27 +525,27 @@ def multiInstanceList (runs : MultiInstanceMap) : List MultiInstanceRun :=
 
 /-- The body occurrences of the runs entered in the scope occurrence `scope`, in key order: one key range, since a run's
 key is its body occurrence, whose key leads with the scope occurrence it stands in (DC21). -/
-@[expose] def runsUnder (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) : List OccurrenceId :=
+def runsUnder (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) : List OccurrenceId :=
   rangeKeys runs (OccurrenceId.anchor scope) (·.scope == scope)
 
 /-- Whether some run lists `scope` as a running instance's, read off the runs entered in `scope`'s grandparent only. It
 asks what a pass over every run would (`Laws.State.instanceRunning_eq`) while each instance runs in a child of its
 body's scope occurrence (`Laws.State.Coherent.under`) and each body's scope occurrence is a child of the one its key
 leads with (`RenameCovered.bodies`, read as `Laws.State.RangeKeyed.runs`). -/
-@[expose] def instanceRunning (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) : Bool :=
+def instanceRunning (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) : Bool :=
   match scope.parent?.bind (·.parent?) with
   | none => false
   | some entered => (runsUnder runs entered).any fun key => (runs[key]?).any (·.active.contains scope)
 
 /-- `runs` without the runs whose body scope occurrence is `scope`, read off its parent's key range (DC21): the filter
 of every run only for runs keyed as `Laws.State.RangeKeyed.runs` holds (`Laws.State.clearRun_eq`). -/
-@[expose] def clearRun (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) : MultiInstanceMap :=
+def clearRun (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) : MultiInstanceMap :=
   match scope.parent? with
   | none => runs
   | some entered => ((runsUnder runs entered).filter fun key => (runs[key]?).any (·.scope == scope)).foldl (·.erase ·) runs
 
 /-- `runs` without the runs whose body scope occurrence is one of `inside`, each through `clearRun`. -/
-@[expose] def clearRuns (runs : MultiInstanceMap) (inside : List ScopeOccurrenceId) : MultiInstanceMap :=
+def clearRuns (runs : MultiInstanceMap) (inside : List ScopeOccurrenceId) : MultiInstanceMap :=
   inside.foldl clearRun runs
 
 /-- A process instance's own facts: its root scope occurrence, its business key and, for a called instance, the

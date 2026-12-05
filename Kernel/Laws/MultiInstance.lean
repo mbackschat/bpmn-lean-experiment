@@ -179,10 +179,10 @@ theorem enterFold_sim (enter : State → Nat → State × ScopeOccurrenceId) (re
     have below := bounded index (List.mem_cons_self ..)
     have step := ih (enter s index).1 (l.set index (.active (enter s index).2)) (b.beginAt index (enter s index).2)
       (request (enter s index).2 :: requests)
-      (by rw [← slotsOf_insert below, ← slots]; rfl)
+      (by rw [← slotsOf_insert below, ← slots, Laws.State.beginAt_def])
       (fun other inside => by rw [List.length_set]; exact bounded other (List.mem_cons_of_mem _ inside))
     rw [List.reverse_cons] at step
-    exact ⟨step.1, step.2.1.trans rfl, step.2.2⟩
+    exact ⟨step.1, step.2.1.trans (by rw [Laws.State.beginAt_def]), step.2.2⟩
 
 /-- Beginning a run's instances, whose instances are keyed from their list view, sets a run whose instances are keyed
 from the list fold's list and queues the list fold's begins. -/
@@ -232,11 +232,11 @@ theorem beginFold_coherent (enter : State → Nat → State × ScopeOccurrenceId
     have stepped := Laws.State.beginAt_coherent coherent rfl (by omega) (enter s run.begun).2
       (by rw [entered]; exact parent s run.begun)
     have kept : (run.beginAt run.begun (enter s run.begun).2).iterations.size = run.iterations.size := by
-      unfold MultiInstanceRun.beginAt
-      rw [Std.ExtTreeMap.size_insert,
+      rw [Laws.State.beginAt_def, Std.ExtTreeMap.size_insert,
         ite_eq_left (Std.ExtTreeMap.contains_iff_mem.mpr ((coherent.dense _).mpr (by omega)))]
     have ih := beginFold_coherent enter request parent k _ (enter s run.begun).1 (request (enter s run.begun).2 :: requests)
-      stepped (by unfold MultiInstanceRun.beginAt; exact entered) (by rw [kept]; exact (show run.begun + 1 + k ≤ run.iterations.size by omega))
+      stepped (by rw [Laws.State.beginAt_def]; exact entered) (by rw [kept, Laws.State.beginAt_begun]; exact (show run.begun + 1 + k ≤ run.iterations.size by omega))
+    rw [Laws.State.beginAt_begun] at ih
     simp only [List.range'_succ, List.foldl_cons]
     exact ih
 
@@ -887,6 +887,7 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
   refine ⟨run, loop, index, output, found, looped, indexed, submitted_fits looped submittedOk,
     Bool.and_eq_true _ _ ▸ passed.2, ?ends, fun filled => ?exhausts⟩
   case ends =>
+    simp only [recorded_eq]
     repeat' split at ran
     -- The split's hypothesis on the body's counter locals says which `Counted` case holds: a wrong guess fails only
     -- after unfolding both outcomes, about 0.3 s a goal (2026-12-02, profiled).
@@ -899,6 +900,7 @@ theorem instanceCompleted_spec {ctx : Ctx} {body : OccurrenceId} {occurrence : O
       | (cases ran
          first | exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, .inl rfl⟩ | exact ⟨_, _, .inr ⟨_, _, _, rfl⟩, .inr ⟨_, rfl⟩⟩)
   case exhausts =>
+    simp only [recorded_eq]
     repeat' split at ran
     all_goals first
       | (cases ran; done)
@@ -935,15 +937,25 @@ theorem Completes.recorded_instances {ctx : Ctx} {body : OccurrenceId} {scope : 
   have held := coherent.held_of done.named
   have below : index < run.iterations.size :=
     (coherent.dense index).mp (Std.ExtTreeMap.isSome_getElem?_iff_mem.mp (by simp only [held, Option.isSome_some]))
-  exact Laws.State.fill_instances coherent below output
+  exact (Laws.State.instances_congr (run := recorded run index output results) (other := run.fill index output) rfl).trans
+    (Laws.State.fill_instances coherent below output)
+
+/-- A run `fill` leaves coherent is coherent with any result names recorded. -/
+theorem coherent_recorded {run : MultiInstanceRun} {index : Nat} {output : Option Value}
+    (filled : Laws.State.Coherent (run.fill index output)) (results : List String) :
+    Laws.State.Coherent (recorded run index output results) := by
+  rw [recorded_eq]
+  have view : ({ run.fill index output with results } : MultiInstanceRun).instances = (run.fill index output).instances :=
+    Laws.State.instances_congr rfl
+  exact ⟨filled.dense, filled.waiting, filled.running, filled.compact, view ▸ filled.counted, view ▸ filled.begun,
+    filled.under⟩
 
 /-- The run a completing instance of a coherent body's run records is coherent. -/
 theorem Completes.recorded_coherent {ctx : Ctx} {body : OccurrenceId} {scope : ScopeOccurrenceId} {state after : State}
     {run : MultiInstanceRun} {loop : MultiInstance} {index : Nat} {output : Option Value}
     (done : Completes ctx body scope state after run loop index output) (coherent : Laws.State.Coherent run)
     (results : List String) : Laws.State.Coherent (recorded run index output results) := by
-  have filled := Laws.State.fill_coherent coherent (coherent.held_of done.named) output
-  exact ⟨filled.dense, filled.waiting, filled.running, filled.compact, filled.counted, filled.begun, filled.under⟩
+  exact coherent_recorded (Laws.State.fill_coherent coherent (coherent.held_of done.named) output) results
 
 /-! ## The output collection
 

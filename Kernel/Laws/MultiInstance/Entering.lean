@@ -86,7 +86,20 @@ theorem Entering.begins {program : Program} {run : MultiInstanceRun} {state : St
 completion sets (`MultiInstance.instanceCompleted`). -/
 def recorded (run : MultiInstanceRun) (index : Nat) (output : Option Value) (results : List String) :
     MultiInstanceRun :=
-  { run.fill index output with results }
+  { run with iterations := (run.fill index output).iterations, completed := (run.fill index output).completed,
+             active := (run.fill index output).active, results }
+
+/-- `recorded` is `fill`'s run with the result names `results`, which `fill` keeps apart from the fields it sets: stated
+over the run's own fields so that its scope, element and occurrence are the run's by definition, `fill` having its body
+hidden (guard 5). -/
+theorem recorded_eq (run : MultiInstanceRun) (index : Nat) (output : Option Value) (results : List String) :
+    recorded run index output results = { run.fill index output with results } := by
+  rw [recorded, Laws.State.fill_def]
+
+/-- `recorded` lists the instances `fill` does. -/
+theorem recorded_instances (run : MultiInstanceRun) (index : Nat) (output : Option Value) (results : List String) :
+    (recorded run index output results).instances = (run.fill index output).instances :=
+  Laws.State.instances_congr rfl
 
 /-- What an instance's completion fills its slot with fits the loop of the body's element and the input collection:
 an output when the loop names an output data item, a String in a String List body (`MultiInstance.submitted`). -/

@@ -715,6 +715,70 @@ theorem multiInstances_eq (slots : FeatureSlots) : slots.multiInstances = multiI
 theorem record_instances (run : MultiInstanceRun) : run.toRecord.instances = run.instances := by
   simp only [MultiInstanceRecord.instances, MultiInstanceRun.instances, toRecord_iterations]
 
+/-! ## A Multi-Instance run's operations
+
+The bodies `Kernel.State.Slots` hides (guard 5), stated once for the laws and proofs that read them: the running-scope
+index's writers and reader, the list view and the two owner primitives. -/
+
+theorem activeAdd_def (index : ActiveIndex) (scope : ScopeOccurrenceId) (item : Nat) :
+    activeAdd index scope item = index.insert scope ((index.getD scope ∅).insert item ()) := by
+  unfold activeAdd; rfl
+
+theorem activeDrop_def (index : ActiveIndex) (scope : ScopeOccurrenceId) (item : Nat) :
+    activeDrop index scope item =
+      let rest := (index.getD scope ∅).erase item
+      if rest.isEmpty then index.erase scope else index.insert scope rest := by
+  unfold activeDrop; rfl
+
+theorem activeMerge_def (index : ActiveIndex) (scope : ScopeOccurrenceId) (items : TreeMap Nat Unit compare) :
+    activeMerge index scope items = index.insert scope (index.getD scope ∅ ∪ items) := by
+  unfold activeMerge; rfl
+
+theorem activeIndex_def (run : MultiInstanceRun) (scope : ScopeOccurrenceId) :
+    run.activeIndex scope = (run.active.getD scope ∅).minKey? := by
+  unfold MultiInstanceRun.activeIndex; rfl
+
+theorem instances_def (run : MultiInstanceRun) :
+    run.instances = (List.range run.iterations.size).map fun index => run.iterations[index]?.getD .waiting := by
+  unfold MultiInstanceRun.instances; rfl
+
+theorem recordInstances_def (record : MultiInstanceRecord) :
+    record.instances = (List.range record.iterations.size).map fun index => record.iterations[index]?.getD .waiting := by
+  unfold MultiInstanceRecord.instances; rfl
+
+/-- The list view reads the instances alone: two runs with the same instances list the same. -/
+theorem instances_congr {run other : MultiInstanceRun} (same : run.iterations = other.iterations) :
+    run.instances = other.instances := by
+  rw [instances_def, instances_def, same]
+
+theorem waitingFor_def (count : Nat) :
+    Iteration.waitingFor count = (List.range count).foldl (fun iterations index => iterations.insert index .waiting) ∅ := by
+  unfold Iteration.waitingFor; rfl
+
+theorem beginAt_def (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) :
+    run.beginAt index scope =
+      { run with iterations := run.iterations.insert index (.active scope), begun := run.begun + 1,
+                 active := activeAdd run.active scope index } := by
+  unfold MultiInstanceRun.beginAt; rfl
+
+theorem beginAt_begun (run : MultiInstanceRun) (index : Nat) (scope : ScopeOccurrenceId) :
+    (run.beginAt index scope).begun = run.begun + 1 := by
+  rw [beginAt_def]
+
+theorem fill_def (run : MultiInstanceRun) (index : Nat) (output : Option Value) :
+    run.fill index output =
+      { run with iterations := run.iterations.insert index (.completed output), completed := run.completed + 1,
+                 active := match run.iterations[index]? with
+                   | some (.active scope) => activeDrop run.active scope index
+                   | some .waiting | some (.completed _) | none => run.active } := by
+  unfold MultiInstanceRun.fill; rfl
+
+theorem instanceRunning_def (runs : MultiInstanceMap) (scope : ScopeOccurrenceId) :
+    instanceRunning runs scope = match scope.parent?.bind (·.parent?) with
+      | none => false
+      | some entered => (runsUnder runs entered).any fun key => (runs[key]?).any (·.active.contains scope) := by
+  unfold instanceRunning; rfl
+
 /-- A record's run, field by field. -/
 theorem run_eq (record : MultiInstanceRecord) (occurrence : OccurrenceId) : record.toRun occurrence =
     { scope := record.scope, element := record.element, occurrence, members := record.members, strings := record.strings
