@@ -120,6 +120,7 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
   reparked := ops.reparked
   unparked := ops.unparked
   keyed s occurrence holds member := ops.keyed s occurrence holds.1 member
+  elementKeyed s occurrence holds member := ops.elementKeyed s occurrence holds.1 member
   complete s id leave writes rule holds settled offered :=
     ⟨ops.complete s id leave writes rule holds.1 settled (offered.mono fun _ held => held.1),
       side.complete s id leave writes rule (.inl offered) holds.2⟩

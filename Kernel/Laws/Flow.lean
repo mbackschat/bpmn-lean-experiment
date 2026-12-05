@@ -318,7 +318,7 @@ structure JoinOps (program : Program) (inv : State → Prop) (settled : State �
   /-- A begun occurrence that stands parked at a join in its own scope occurrence, on the flow it arrived by. -/
   park : ∀ state waiting, inv state → (∃ occurrence ∈ state.occurrences, occurrence.id = waiting.occurrence ∧
     occurrence.begun = true ∧ occurrence.scope = waiting.occurrence.scope ∧ occurrence.incoming = some waiting.flow) →
-      program.target? waiting.flow = some waiting.occurrence.element → inv (state.park waiting)
+      Laws.State.ParkedAt program waiting → inv (state.park waiting)
   /-- Some join waits taken off. -/
   unpark : ∀ state (consumed : List Parked), inv state → inv (state.unpark consumed)
   parked : ∀ state waiting, inv state → waiting ∈ state.slots.parked → settled state waiting.occurrence
@@ -335,6 +335,8 @@ structure JoinOps (program : Program) (inv : State → Prop) (settled : State �
     settled (state.signal (.complete other leave writes rule)) id
   /-- An occurrence that stands is keyed in its scope occurrence (DC26), so a join parks it there (DC14). -/
   keyed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.id.scope = occurrence.scope
+  /-- An occurrence that stands is keyed under its element, so a join parks it at the gateway its hook ran. -/
+  elementKeyed : ∀ state occurrence, inv state → occurrence ∈ state.occurrences → occurrence.id.element = occurrence.element
   /-- A begun occurrence that stands arms its Event-Based Gateway in its own scope occurrence. -/
   armGateway : ∀ state occurrence header payload, inv state → occurrence ∈ state.occurrences →
     occurrence.begun = true → GatewayOf program state occurrence header payload →
@@ -428,13 +430,14 @@ theorem gateway_offered {program : Program} {state held : State} {occurrence : O
   · exact .inr (.inr ⟨waiting, waits waiting parked, named, element, target, listed⟩)
 
 /-- A join keeps `inv` for a begun occurrence that stands: it parks it, and a firing completes occurrences parked,
-the one that leaves by flows the gateway `element` lists. -/
+the one that leaves by flows the gateway `element` lists, whose incoming flows are the join's `incoming`. -/
 theorem join_keeps {inv : State → Prop} {settled : State → OccurrenceId → Prop} {ctx : Ctx}
     (ops : JoinOps ctx.program inv settled) {occurrence : Occurrence} {incoming : List FlowId} {state after : State}
     {ready : State → Bool} {flows : State → Except Failure (List FlowId)} {element : Element} (holds : inv state)
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true)
     (gateway : ctx.program.element? occurrence.element = some element ∨ ∃ waiting ∈ state.slots.parked,
       waiting.occurrence = occurrence.id ∧ (ctx.program.target? waiting.flow).bind ctx.program.element? = some element)
+    (joined : ∃ header payload, element.gateway? = some (header, payload) ∧ payload.incoming = incoming)
     (listed : ∀ current selected, flows current = .ok selected → ∀ flow ∈ selected, Listed element flow)
     (ran : Feature.Flow.join ctx occurrence incoming state ready flows = .ok after) :
     inv after := by
@@ -468,7 +471,15 @@ theorem join_keeps {inv : State → Prop} {settled : State → OccurrenceId → 
     · exact ⟨holds, own, rfl, fun _ waiting => waiting⟩
     · rename_i fresh
       have target : ctx.program.target? flow = some occurrence.id.element := by simpa [fresh] using onTarget
-      refine ⟨ops.park _ _ holds ⟨occurrence, member, rfl, begun, (ops.keyed _ _ holds member).symm, arrived⟩ target,
+      -- The arrival parks at the gateway its hook ran: no arrival of it is parked yet, so `gateway` names the
+      -- occurrence's own element, which its key names.
+      have found : ctx.program.element? occurrence.id.element = some element := by
+        rcases gateway with found | ⟨waiting, parked, named, _⟩
+        · rw [ops.elementKeyed _ _ holds member]; exact found
+        · exact absurd (Laws.State.parkedMap_contains.mpr ⟨waiting, parked, named⟩) fresh
+      obtain ⟨header, payload, isGateway, rfl⟩ := joined
+      refine ⟨ops.park _ _ holds ⟨occurrence, member, rfl, begun, (ops.keyed _ _ holds member).symm, arrived⟩
+          ⟨target, element, header, payload, found, isGateway, by omega⟩,
         ops.reparked _ _ _ own, by rw [Laws.State.park_eq], fun _ waiting => ?_⟩
       rw [Laws.State.park_eq]
       exact (Laws.State.mem_parkedList_insert_fresh (Bool.eq_false_iff.mpr fresh)).mpr (.inr waiting)
@@ -558,11 +569,11 @@ theorem arriveGateway_keeps {inv : State → Prop} {settled : State → Occurren
           gateway_offered gateway member (fun _ waiting => waiting)
           (listing _ (.inr ⟨candidates, default, .inl kind, takes flow picked⟩))⟩⟩
       · cases ran
-  · exact join_keeps ops holds member begun gateway (fun _ _ taken flow inside => by
+  · exact join_keeps ops holds member begun gateway ⟨header, payload, isGateway, rfl⟩ (fun _ _ taken flow inside => by
       cases taken
       exact listing flow (.inl inside)) ran
   · rename_i candidates default kind
-    exact join_keeps ops holds member begun gateway (fun _ _ taken flow inside => by
+    exact join_keeps ops holds member begun gateway ⟨header, payload, isGateway, rfl⟩ (fun _ _ taken flow inside => by
       rcases inclusiveFlows_mem taken flow inside with candidate | fallback | outgoing
       · exact listing flow (.inr ⟨candidates, default, .inr kind, .inl candidate⟩)
       · exact listing flow (.inr ⟨candidates, default, .inr kind, .inr fallback⟩)

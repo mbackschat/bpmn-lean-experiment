@@ -292,6 +292,7 @@ theorem joinOps : Laws.Flow.JoinOps program (Laws.State.WellFormed program) Laws
   reparked _ _ _ settled := by rw [Laws.State.park_eq]; exact settled
   unparked _ _ _ settled := by rw [Laws.State.unpark_eq]; exact settled
   keyed _ occurrence formed member := formed.owned.occurrenceKeys occurrence member
+  elementKeyed _ occurrence formed member := formed.owned.occurrenceElements occurrence member
   complete _ _ leave writes rule formed settled _ := settled_wellFormed formed settled leave writes rule
   completed _ _ _ _ _ _ settled := settled.signal fun _ same => by simp at same
   armGateway state occurrence _ _ formed member begun _ :=

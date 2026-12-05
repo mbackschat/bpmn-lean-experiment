@@ -117,19 +117,27 @@ theorem parkedList_nodup (m : ParkedMap) : (parkedList m).Nodup :=
   (parkedList_sorted m).imp fun {a b} lt same => by
     subst same; rw [Std.ReflCmp.compare_self (cmp := compare) (a := a.occurrence)] at lt; cases lt
 
-/-- Every arrival of `m` waits on the join its flow leads to, the element its occurrence's key names
-(`Feature.Flow.join` checks it before parking), so a join slot is one key range of the parked arrivals. -/
+/-- Where `Feature.Flow.join` parks an arrival (DC23's `joins`): on the join its flow leads to, the element its
+occurrence's key names, which `join` checks before parking, and a gateway of at least two incoming flows, since `join`
+passes a gateway of one on (`Hooks.arriveGateway` hands it the gateway's own incoming flows). -/
+structure ParkedAt (program : Program) (waiting : Parked) : Prop where
+  target : program.target? waiting.flow = some waiting.occurrence.element
+  join : ∃ element header payload, program.element? waiting.occurrence.element = some element ∧
+    element.gateway? = some (header, payload) ∧ 2 ≤ payload.incoming.length
+
+/-- Every arrival of `m` waits on the join its flow leads to (`ParkedAt`), so a join slot is one key range of the
+parked arrivals. -/
 def ParkedTargets (program : Program) (m : ParkedMap) : Prop :=
-  ∀ waiting ∈ parkedList m, program.target? waiting.flow = some waiting.occurrence.element
+  ∀ waiting ∈ parkedList m, ParkedAt program waiting
 
 /-- A map whose arrivals were all parked in `m` keeps its arrivals' targets. -/
 theorem ParkedTargets.sub {program : Program} {m m' : ParkedMap} (targets : ParkedTargets program m)
     (sub : ∀ waiting ∈ parkedList m', waiting ∈ parkedList m) : ParkedTargets program m' :=
   fun waiting member => targets waiting (sub waiting member)
 
-/-- Parking an arrival on its flow's target keeps the targets. -/
+/-- Parking an arrival at a join on its flow's target keeps the targets. -/
 theorem ParkedTargets.insert {program : Program} {m : ParkedMap} (targets : ParkedTargets program m) {k : OccurrenceId}
-    {flow : FlowId} (target : program.target? flow = some k.element) : ParkedTargets program (m.insert k flow) :=
+    {flow : FlowId} (target : ParkedAt program { occurrence := k, flow }) : ParkedTargets program (m.insert k flow) :=
   fun waiting member => by
     rcases mem_parkedList_insert.mp member with rfl | ⟨old, _⟩
     · exact target

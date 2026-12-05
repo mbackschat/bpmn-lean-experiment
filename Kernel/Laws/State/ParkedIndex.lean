@@ -239,7 +239,7 @@ private theorem filter_bucket {program : Program} {s : State} (targets : ParkedT
     y ∈ s.slots.parked ∧ InBucket (y.placeAt 0) scope element flow := by
   obtain ⟨listed, test⟩ := List.mem_filter.mp inside
   simp only [Bool.and_eq_true, beq_iff_eq] at test
-  have aimed := targets y listed
+  have aimed := (targets y listed).target
   rw [test.1, target] at aimed
   exact ⟨listed, by simpa only [Laws.State.ofArrival_scope] using test.2,
     by simpa only [Laws.State.ofArrival_element] using (Option.some.inj aimed).symm, by simpa only [Laws.State.ofArrival_flow] using test.1⟩
