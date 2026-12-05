@@ -345,7 +345,7 @@ theorem committedParked_or {program : Program} {s : State} (indexed : ParkedInde
       obtain ⟨n, committed⟩ : ∃ n, w.occurrence.ordinal = .committed n := by
         cases h : w.occurrence.ordinal with
         | committed n => exact ⟨n, rfl⟩
-        | fresh u i => simp [Parked.placeAt, Laws.State.ofArrival_def, Laws.State.parkedTie_committed, Laws.State.parkedTie_fresh, h] at tag
+        | fresh u i => simp [Parked.placeAt, Laws.State.ofArrival_def, Laws.State.parkedTie_fresh, h] at tag
       simp only [Option.map_some]
       have before : ∀ y ∈ L, (∃ m, y.occurrence.ordinal = .committed m ∧ n ≤ m) ∨ ∃ u i, y.occurrence.ordinal = .fresh u i :=
         fun y yL => by
@@ -356,7 +356,7 @@ theorem committedParked_or {program : Program} {s : State} (indexed : ParkedInde
           | fresh u i => exact .inr ⟨u, i, rfl⟩
           | committed m =>
             refine .inl ⟨m, rfl, ?_⟩
-            simp only [Parked.placeAt, Laws.State.ofArrival_def, committed, h, Laws.State.parkedTie_committed, Laws.State.parkedTie_fresh, Laws.State.compareTies_def, compareLex,
+            simp only [Parked.placeAt, Laws.State.ofArrival_def, committed, h, Laws.State.parkedTie_committed, Laws.State.compareTies_def, compareLex,
               compareOn, Std.ReflCmp.compare_self, Ordering.eq_then] at le
             refine Nat.le_of_not_lt fun gt => le ?_
             rw [Nat.compare_eq_gt.mpr gt]

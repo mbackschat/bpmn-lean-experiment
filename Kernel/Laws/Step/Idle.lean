@@ -213,7 +213,7 @@ theorem place_le {schedule : BranchSchedule} {log : RunLog}
   | committed a =>
     cases opos with
     | committed b =>
-      simp only [Laws.Step.issueRank_committed, Laws.Step.issueRank_fresh_declarationDepthFirst, Laws.Step.issueRank_fresh_orderInvariant, idleTie, Std.ReflCmp.compare_self, Ordering.then, Nat.lt_irrefl, decide_false,
+      simp only [Laws.Step.issueRank_committed, idleTie, Std.ReflCmp.compare_self, Ordering.then, Nat.lt_irrefl, decide_false,
         Bool.false_or, beq_self_eq_true, Bool.true_and, notAfter_committed, decide_eq_true_eq] at le ⊢
       exact last a b le (fun _ => trivial) fun same => tie (same ▸ rfl)
     | fresh v j =>
@@ -229,16 +229,16 @@ theorem place_le {schedule : BranchSchedule} {log : RunLog}
             UnitKey.breadth.val u v = .lt ∨ u = v ∧ i ≤ j := fun ranks tied => by
         cases schedule with
         | orderInvariant =>
-          simp only [Laws.Step.tieOrder_declarationDepthFirst, Laws.Step.tieOrder_orderInvariant] at tied; rw [notAfter_fresh] at tied
+          simp only [Laws.Step.tieOrder_orderInvariant] at tied; rw [notAfter_fresh] at tied
           revert tied
           cases breadthUV : UnitKey.breadth.val u v
           · exact fun _ => .inl rfl
           · exact fun le' => .inr ⟨Laws.State.breadth_tied breadthUV, by simpa using le'⟩
           · simp
         | declarationDepthFirst =>
-          simp only [Laws.Step.issueRank_committed, Laws.Step.issueRank_fresh_declarationDepthFirst, Laws.Step.issueRank_fresh_orderInvariant, orderKey_fst] at ranks
+          simp only [Laws.Step.issueRank_fresh_declarationDepthFirst, orderKey_fst] at ranks
           obtain rfl := distinct u (loggedH u i rfl) v (loggedO v j rfl) (by simpa using ranks)
-          simp only [Laws.Step.tieOrder_declarationDepthFirst, Laws.Step.tieOrder_orderInvariant, notAfter_fresh, Std.ReflCmp.compare_self] at tied
+          simp only [Laws.Step.tieOrder_declarationDepthFirst, notAfter_fresh, Std.ReflCmp.compare_self] at tied
           exact .inr ⟨rfl, by simpa using tied⟩
       rcases Nat.lt_or_ge (issueRank schedule log (.fresh u i)) (issueRank schedule log (.fresh v j)) with lt | ge
       · simp [Nat.compare_eq_lt.mpr lt, Ordering.then]
@@ -477,11 +477,11 @@ theorem idlePlace_record {schedule : BranchSchedule} {log : RunLog} {unit : Unit
   simp only [idlePlace]
   congr 1
   cases position : entry.position with
-  | committed => simp [Laws.Step.issueRank_committed, Laws.Step.issueRank_fresh_declarationDepthFirst, Laws.Step.issueRank_fresh_orderInvariant]
+  | committed => simp [Laws.Step.issueRank_committed]
   | fresh u i =>
     have inside := logged u i position
     have apart : u ≠ unit := fun same => unlogged (same ▸ inside)
-    cases schedule <;> simp only [Laws.Step.issueRank_committed, Laws.Step.issueRank_fresh_declarationDepthFirst, Laws.Step.issueRank_fresh_orderInvariant, orderKey_fst, runPosition_record log unit u (.inr inside), apart,
+    cases schedule <;> simp only [Laws.Step.issueRank_fresh_declarationDepthFirst, Laws.Step.issueRank_fresh_orderInvariant, orderKey_fst, runPosition_record log unit u (.inr inside), apart,
       ↓reduceIte]
 
 end Kernel.Laws.Step

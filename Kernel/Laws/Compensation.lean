@@ -1191,7 +1191,7 @@ theorem runs_keep {inv : State → Prop} {settled : State → OccurrenceId → P
                 · rw [new]
                   refine .inr ⟨⟨fun _ _ same => ?_, fun _ same => ?_, fun _ running => ?_⟩,
                     ⟨List.mem_map.mpr ⟨_, (scopes _).mpr (.inr rfl), rfl⟩, fun _ held => by
-                      simp [Laws.State.suspended?_complete, Laws.State.suspended?_occur, Laws.State.suspended?_group] at held,
+                      simp [Laws.State.suspended?_group] at held,
                       triggered ▸ (ops.stands entered owner enter.1 (slotsEq ▸ owned)).2.2⟩⟩
                   · cases same
                   · cases same

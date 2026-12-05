@@ -57,9 +57,9 @@ theorem mem_itemsGetD_erase {index : ItemIndex κ} {k k' : κ} {key : ItemKey} :
 theorem mem_itemsPut {index : ItemIndex κ} {key key' : ItemKey} {k : Option κ} {k' : κ} :
     key' ∈ (itemsPut index key k).getD k' ∅ ↔ (k = some k' ∧ key' = key) ∨ key' ∈ index.getD k' ∅ := by
   cases k with
-  | none => simp [Laws.State.itemsPut_some, Laws.State.itemsPut_none]
+  | none => simp [Laws.State.itemsPut_none]
   | some k =>
-    simp only [Laws.State.itemsPut_some, Laws.State.itemsPut_none, Option.some.injEq]
+    simp only [Laws.State.itemsPut_some, Option.some.injEq]
     rw [mem_itemsGetD_insert, Std.ExtTreeMap.mem_insert]
     by_cases same : k = k'
     · subst same
@@ -76,9 +76,9 @@ theorem mem_itemsPut {index : ItemIndex κ} {key key' : ItemKey} {k : Option κ}
 theorem mem_itemsDrop {index : ItemIndex κ} {key key' : ItemKey} {k : Option κ} {k' : κ} :
     key' ∈ (itemsDrop index key k).getD k' ∅ ↔ ¬ (k = some k' ∧ key' = key) ∧ key' ∈ index.getD k' ∅ := by
   cases k with
-  | none => simp [Laws.State.itemsDrop_some, Laws.State.itemsDrop_none]
+  | none => simp [Laws.State.itemsDrop_none]
   | some k =>
-    simp only [Laws.State.itemsDrop_some, Laws.State.itemsDrop_none, Option.some.injEq]
+    simp only [Laws.State.itemsDrop_some, Option.some.injEq]
     split
     · next empty =>
       rw [mem_itemsGetD_erase]
@@ -112,7 +112,7 @@ theorem ItemsCompact.put {index : ItemIndex κ} (compact : ItemsCompact index) (
     by_cases same : k = k'
     · subst same; exact ⟨key, mem_itemsPut.mpr (.inl ⟨rfl, rfl⟩)⟩
     · have kept : k' ∈ index := by
-        simp only [Laws.State.itemsPut_some, Laws.State.itemsPut_none, Std.ExtTreeMap.mem_insert] at member
+        simp only [Laws.State.itemsPut_some, Std.ExtTreeMap.mem_insert] at member
         exact member.resolve_left fun h => same (Std.LawfulEqCmp.eq_of_compare h)
       obtain ⟨inside, held⟩ := compact k' kept
       exact ⟨inside, mem_itemsPut.mpr (.inr held)⟩
@@ -123,7 +123,7 @@ theorem ItemsCompact.drop {index : ItemIndex κ} (compact : ItemsCompact index) 
   | none => rw [Laws.State.itemsDrop_none]; exact compact
   | some k =>
     intro k' member
-    simp only [Laws.State.itemsDrop_some, Laws.State.itemsDrop_none] at member ⊢
+    simp only [Laws.State.itemsDrop_some] at member ⊢
     split at member
     · next empty =>
       simp only [empty, ↓reduceIte]

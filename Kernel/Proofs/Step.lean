@@ -486,7 +486,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     cases same
     refine ⟨fun _ _ same => by cases same; exact begun_settled formed member begun, fun _ same => by simp at same,
       fun waiting held => ?_⟩
-    simp only [Option.bind_some, Laws.State.suspended?_complete, Laws.State.suspended?_occur, Laws.State.suspended?_group, Option.some.injEq] at held
+    simp only [Option.bind_some, Laws.State.suspended?_complete, Option.some.injEq] at held
     subst held
     exact (formed.issued.occurrences _ member).scope, by
       subst named
@@ -511,7 +511,7 @@ theorem propagationOps : Laws.Propagation.PropagationOps program (Laws.State.Wel
     (Laws.State.clearAll_wellFormed formed (List.mem_map.mpr stands)) ⟨fun _ same => by
       cases same
       refine ⟨fun _ _ wrong => (by cases wrong), fun _ wrong => (by cases wrong), fun waiting held => ?_⟩
-      simp only [Option.bind_some, Laws.State.suspended?_complete, Laws.State.suspended?_occur, Laws.State.suspended?_group, Option.some.injEq] at held
+      simp only [Option.bind_some, Laws.State.suspended?_occur, Option.some.injEq] at held
       subst held
       obtain ⟨entry, inside, link, -⟩ := host
       rw [Laws.State.ScopeOccurrence.parent_eq] at link

@@ -678,7 +678,7 @@ theorem clear_reachStep (le : Issue → Issue → Bool) (s : State) (scope : Sco
     ReachStep s (s.clearInside le scope keep) := by
   obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s scope keep
   rw [made]
-  exact .moveOff [] _ (by simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) (fun _ outside => Laws.State.filter_cleared_getElem? _ _ outside) rfl
+  exact .moveOff [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) (fun _ outside => Laws.State.filter_cleared_getElem? _ _ outside) rfl
     (fun _ member => List.mem_append_left _ (List.mem_map_of_mem member))
     fun x out => Laws.State.dropScopes_resumes_off _ _ x fun member => out (List.mem_append_right _ member)
 
@@ -692,7 +692,7 @@ theorem parkedReported_queueBatch {b s : State} {unit : UnitKey} {grouped : Nat 
 theorem reported_queueBatch {b s : State} {unit : UnitKey} {grouped : Nat → Option UnitKey}
     (held : Reported b s) : Reported b (s.queueBatch unit grouped) := by
   rw [Laws.State.queueBatch_grouped_eq]
-  exact held.kept rfl (.same rfl rfl) (.shift [] _ (by simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) rfl rfl)
+  exact held.kept rfl (.same rfl rfl) (.shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)
 
 variable {b} in
 theorem reported_clear {s : State} (le : Issue → Issue → Bool) (held : Reported b s) (scope : ScopeOccurrenceId)
@@ -705,7 +705,7 @@ theorem reported_leave {s : State} (le : Issue → Issue → Bool) (held : Repor
   (reported_clear le held scope []).kept
     (by rw [Laws.State.leaveScope_issuing, Laws.State.clearInside_issuing])
     (.same (by rw [Laws.State.leaveScope_slots_eq]) (by rw [Laws.State.leaveScope_slots_eq]))
-    (by rw [(Laws.State.leaveScope_eq (le := le) s scope).1]; exact .shift [] _ (by simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) rfl rfl)
+    (by rw [(Laws.State.leaveScope_eq (le := le) s scope).1]; exact .shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)
 
 variable {b} in
 theorem reported_withoutRecord {t : State} (id : OccurrenceId) (held : Reported b t) :
@@ -717,7 +717,7 @@ theorem reported_frame : FrameAlongside program (Reported b) where
   frame _ _ moved held := held.kept moved.issuing moved.parkedStep moved.reachStep
   emit _ _ _ _ _ _ held := by
     rw [Laws.State.emit_eq]
-    exact held.kept rfl (.same rfl rfl) (.move _ [] (by simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) (fun _ _ => rfl) rfl fun _ member =>
+    exact held.kept rfl (.same rfl rfl) (.move _ [] (by simp only [Laws.State.reachUnmark_nil] <;> rfl) (fun _ _ => rfl) rfl fun _ member =>
       List.mem_map_of_mem (by simpa using member))
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
   park s waiting _ _ held := held.kept (by rw [Laws.State.park_eq]) (park_parkedStep s waiting)
@@ -738,7 +738,7 @@ theorem reported_frame : FrameAlongside program (Reported b) where
   clearInside le _ scope keep _ _ _ held := reported_clear le held scope keep
   disarm s host _ held := by
     rw [Laws.State.disarm_def]
-    exact held.kept rfl (.same rfl rfl) (.move [] _ (by simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) (fun _ outside => Laws.State.foldl_erase_getElem? _ _ outside) rfl
+    exact held.kept rfl (.same rfl rfl) (.move [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) (fun _ outside => Laws.State.foldl_erase_getElem? _ _ outside) rfl
       fun _ member => List.mem_map_of_mem member)
   setVariable s target name value _ held :=
     have same := Laws.State.setVariable_same s target name value
@@ -784,7 +784,7 @@ theorem reported_body : BodyAlongside program (Reported b) :=
     unqueue := fun _ _ _ held => held.kept rfl (.same rfl rfl) (.same rfl rfl rfl)
     untoken := fun s unit issuer _ held => by
       rw [Laws.State.takeToken_eq]
-      exact held.kept rfl (.same rfl rfl) (.shift [] _ (by simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) rfl rfl)
+      exact held.kept rfl (.same rfl rfl) (.shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)
     begin := fun s request role sourceType _ _ _ _ _ held =>
       have kept := beginOccurrence_parked s request role sourceType
       held.kept kept.1 kept.2 (beginOccurrence_reachStep s request role sourceType)
@@ -800,7 +800,7 @@ theorem reported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFormed)
     have kept := startReserved_parked s occurrence sourceType
     have started := holds.2.kept kept.1 kept.2 (startReserved_reachStep s occurrence sourceType)
     rw [Laws.State.closeOwnItems_def]
-    exact started.kept rfl (.same rfl rfl) (.shift [] _ (by simp only [Laws.State.reachMark_nil, Laws.State.reachUnmark_nil] <;> rfl) rfl rfl)
+    exact started.kept rfl (.same rfl rfl) (.shift [] _ (by simp only [Laws.State.reachMark_nil] <;> rfl) rfl rfl)
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
     ⟨⟨removed.1, (reported_frame b _).removeOccurrence le

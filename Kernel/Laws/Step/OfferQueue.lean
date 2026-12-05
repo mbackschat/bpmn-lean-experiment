@@ -266,15 +266,15 @@ theorem place_lt_ddf {log : RunLog} {p q : Issue} {k k' : SlotKey}
   | committed a =>
     cases q with
     | committed b =>
-      simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh, decide_eq_true_eq] at le tie
+      simp only [Laws.State.notAfter_committed, decide_eq_true_eq] at le tie
       simp only [offerOrder, compareLex, compareOn, Std.ReflCmp.compare_self]
       exact nat_then_lt le tie
     | fresh v j => rfl
   | fresh u i =>
     cases q with
-    | committed b => simp [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh] at le
+    | committed b => simp [Laws.State.notAfter_fresh_committed] at le
     | fresh v j =>
-      simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh, Laws.Step.issuerOrder_orderInvariant, Laws.Step.issuerOrder_declarationDepthFirst, compareLex, compareOn, orderKey_fst] at le tie
+      simp only [Laws.State.notAfter_fresh_fresh, Laws.Step.issuerOrder_declarationDepthFirst, compareLex, compareOn, orderKey_fst] at le tie
       simp only [offerOrder, compareLex, compareOn, Std.ReflCmp.compare_self]
       cases ranks : compare (log.runPosition u) (log.runPosition v) with
       | lt => rfl

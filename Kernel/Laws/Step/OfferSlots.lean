@@ -18,8 +18,8 @@ namespace Kernel.Laws.Step
 open Kernel Kernel.Step Kernel.Laws.State
 
 theorem mem_keepRuns {α : Type} [BEq α] [LawfulBEq α] : ∀ {l : List α} {x : α}, x ∈ keepRuns l ↔ x ∈ l
-  | [], _ => by simp [Laws.State.keepRuns_nil, Laws.State.keepRuns_single, Laws.State.keepRuns_cons_cons]
-  | [_], _ => by simp [Laws.State.keepRuns_nil, Laws.State.keepRuns_single, Laws.State.keepRuns_cons_cons]
+  | [], _ => by simp [Laws.State.keepRuns_nil]
+  | [_], _ => by simp [Laws.State.keepRuns_single]
   | a :: b :: rest, x => by
     rw [Laws.State.keepRuns_cons_cons]
     split
@@ -32,8 +32,8 @@ theorem mem_keepRuns {α : Type} [BEq α] [LawfulBEq α] : ∀ {l : List α} {x 
 /-- Keeping each run once of a list in order leaves it in strict order. -/
 theorem keepRuns_sorted {α : Type} [Ord α] [Std.TransOrd α] [Std.LawfulEqOrd α] [BEq α] [LawfulBEq α] :
     ∀ {l : List α}, l.Pairwise (fun a b => compare a b ≠ .gt) → (keepRuns l).Pairwise (fun a b => compare a b = .lt)
-  | [], _ => by simp [Laws.State.keepRuns_nil, Laws.State.keepRuns_single, Laws.State.keepRuns_cons_cons]
-  | [_], _ => by simp [Laws.State.keepRuns_nil, Laws.State.keepRuns_single, Laws.State.keepRuns_cons_cons]
+  | [], _ => by simp [Laws.State.keepRuns_nil]
+  | [_], _ => by simp [Laws.State.keepRuns_single]
   | a :: b :: rest, sorted => by
     have tail := sorted.of_cons
     rw [Laws.State.keepRuns_cons_cons]
@@ -171,7 +171,7 @@ where
       ∀ {n : Nat} {c p : ParkedPlace}, p ∈ m.bucketsAbove inside n c → inside p = true
     | 0, _, _, member => by rw [Laws.State.bucketsAbove_zero] at member; cases member
     | n + 1, c, p, member => by
-      simp only [Laws.State.bucketsAbove_zero, Laws.State.bucketsAbove_succ] at member
+      simp only [Laws.State.bucketsAbove_succ] at member
       split at member
       · split at member
         · rcases List.mem_cons.mp member with rfl | rest

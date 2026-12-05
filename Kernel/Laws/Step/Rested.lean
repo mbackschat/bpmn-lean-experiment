@@ -398,7 +398,7 @@ theorem runs_agree {ctx ctx' : Ctx} (program : ctx'.program = ctx.program) {log 
   cases ctx.program.options.branchSchedule with
   | orderInvariant => simp only [Laws.Step.scheduledRuns_orderInvariant]
   | declarationDepthFirst =>
-    simp only [Laws.Step.scheduledRuns_orderInvariant, Laws.Step.scheduledRuns_declarationDepthFirst]
+    simp only [Laws.Step.scheduledRuns_declarationDepthFirst]
     rw [mem_runsOf, mem_runsOf]
     constructor
     · rintro ⟨w, member, fresh, rfl⟩

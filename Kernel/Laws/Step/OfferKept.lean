@@ -164,7 +164,7 @@ theorem notAfter_record {schedule : BranchSchedule} {log : RunLog} {unit : UnitK
       cases q with
       | committed b => simp only [Laws.State.notAfter_fresh_committed]
       | fresh v j =>
-        simp only [Laws.State.notAfter_committed, Laws.State.notAfter_committed_fresh, Laws.State.notAfter_fresh_committed, Laws.State.notAfter_fresh_fresh, Laws.Step.issuerOrder_orderInvariant, Laws.Step.issuerOrder_declarationDepthFirst, compareLex, compareOn, orderKey_fst,
+        simp only [Laws.State.notAfter_fresh_fresh, Laws.Step.issuerOrder_declarationDepthFirst, compareLex, compareOn, orderKey_fst,
           runPosition_kept unlogged (lp u i rfl), runPosition_kept unlogged (lq v j rfl)]
 
 /-- Between micro-steps every fresh position of an occurrence record of a well-formed state is a unit's the log
@@ -225,7 +225,7 @@ theorem slotsAgree_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after
     cases ctx.program.options.branchSchedule with
     | orderInvariant => simp only [Laws.Step.scheduledRuns_orderInvariant]
     | declarationDepthFirst =>
-      simp only [Laws.Step.scheduledRuns_orderInvariant, Laws.Step.scheduledRuns_declarationDepthFirst]
+      simp only [Laws.Step.scheduledRuns_declarationDepthFirst]
       rw [mem_runsOf, mem_runsOf]
       constructor
       · rintro ⟨w, member, fresh, rfl⟩

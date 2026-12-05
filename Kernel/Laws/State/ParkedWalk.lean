@@ -91,7 +91,7 @@ theorem bucketsAbove_fuel {m : ParkedIndex} {inside : ParkedPlace → Bool} (tag
       have none := getKeyGT?_none_of_placesAbove (Nat.le_zero.mp size')
       simp only [Laws.State.bucketsAbove_zero, Laws.State.bucketsAbove_succ, none]
     | succ n' =>
-      simp only [Laws.State.bucketsAbove_zero, Laws.State.bucketsAbove_succ]
+      simp only [Laws.State.bucketsAbove_succ]
       cases got : m.getKeyGT? c with
       | none => rfl
       | some k =>
@@ -108,11 +108,11 @@ theorem bucketsAbove_sorted {m : ParkedIndex} {inside : ParkedPlace → Bool} (t
       ∀ p ∈ m.bucketsAbove inside n c, (m[p]?).isSome = true ∧ compare c p = .lt ∧ inside p = true := by
   intro n
   induction n with
-  | zero => intro c; simp only [Laws.State.bucketsAbove_zero, Laws.State.bucketsAbove_succ, List.Pairwise.nil, List.not_mem_nil,
+  | zero => intro c; simp only [Laws.State.bucketsAbove_zero, List.Pairwise.nil, List.not_mem_nil,
       Std.ExtTreeMap.isSome_getElem?_eq_contains, Std.ExtTreeMap.contains_iff_mem, false_implies, implies_true, and_self]
   | succ n ih =>
     intro c
-    simp only [Laws.State.bucketsAbove_zero, Laws.State.bucketsAbove_succ]
+    simp only [Laws.State.bucketsAbove_succ]
     cases got : m.getKeyGT? c with
     | none => simp only [List.Pairwise.nil, List.not_mem_nil, Std.ExtTreeMap.isSome_getElem?_eq_contains,
         Std.ExtTreeMap.contains_iff_mem, false_implies, implies_true, and_self]
@@ -145,7 +145,7 @@ theorem bucketsAbove_complete {m : ParkedIndex} {inside : ParkedPlace → Bool} 
     exact absurd (Range.getKeyGT?_none none k member) (by simp only [above, ne_eq, not_true_eq_false, not_false_eq_true])
   | succ n ih =>
     intro c size k member above admits
-    simp only [Laws.State.bucketsAbove_zero, Laws.State.bucketsAbove_succ]
+    simp only [Laws.State.bucketsAbove_succ]
     cases got : m.getKeyGT? c with
     | none => exact absurd (Range.getKeyGT?_none got k member) (by simp only [above, ne_eq, not_true_eq_false,
         not_false_eq_true])
@@ -270,7 +270,7 @@ theorem bucketsAbove_congr {m m' : ParkedIndex} {scope : ScopeOccurrenceId}
       (fun k k' ck kk' admitted => by
         simpa only [beq_iff_eq] using scope_between inScope (by simpa only [beq_iff_eq] using admitted) (by simp only [ck,
             ne_eq, reduceCtorEq, not_false_eq_true]) kk')
-    simp only [Laws.State.bucketsAbove_zero, Laws.State.bucketsAbove_succ]
+    simp only [Laws.State.bucketsAbove_succ]
     cases got : m.getKeyGT? c with
     | none =>
       cases got' : m'.getKeyGT? c with

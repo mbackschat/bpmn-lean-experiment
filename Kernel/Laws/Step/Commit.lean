@@ -566,15 +566,15 @@ theorem advance_step (r : Issue → Issue) (renamed state : State) (slot : Claim
         else state) := by
   cases slot <;> dsimp only <;> try split
   case scope.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def]⟩
   case occurrence.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp [Laws.State.activationCount_def], fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def]⟩
   case item.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun key => raiseCounter_ge _ _ key _, fun _ => by simp [Laws.State.activationCount_def]⟩
   case activation.isTrue =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun key => activation_raise_ge _ _ key _⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun key => activation_raise_ge _ _ key _⟩
   case position =>
-    exact ⟨rfl, rfl, rfl, fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def], fun _ => by simp [Laws.State.activationCount_def]⟩
+    exact ⟨rfl, rfl, rfl, fun _ => by simp, fun _ => by simp, fun _ => by simp, fun _ => by simp [Laws.State.activationCount_def]⟩
   all_goals exact .refl state
 
 theorem advance_raised (r : Issue → Issue) (next : TreeMap ClaimSlot Nat compare) (renamed : State) :

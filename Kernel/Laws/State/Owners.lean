@@ -55,9 +55,9 @@ theorem mem_ownersPut {index : OwnerIndex} {scope scope' : ScopeOccurrenceId} {o
     {owner' : OccurrenceId} :
     scope' ∈ (ownersPut index scope owner).getD owner' ∅ ↔ (owner = some owner' ∧ scope' = scope) ∨ scope' ∈ index.getD owner' ∅ := by
   cases owner with
-  | none => simp [Laws.State.ownersPut_some, Laws.State.ownersPut_none]
+  | none => simp [Laws.State.ownersPut_none]
   | some owner =>
-    simp only [Laws.State.ownersPut_some, Laws.State.ownersPut_none, Option.some.injEq]
+    simp only [Laws.State.ownersPut_some, Option.some.injEq]
     rw [mem_ownersGetD_insert, Std.ExtTreeMap.mem_insert]
     by_cases same : owner = owner'
     · subst same
@@ -75,9 +75,9 @@ theorem mem_ownersDrop {index : OwnerIndex} {scope scope' : ScopeOccurrenceId} {
     {owner' : OccurrenceId} :
     scope' ∈ (ownersDrop index scope owner).getD owner' ∅ ↔ ¬ (owner = some owner' ∧ scope' = scope) ∧ scope' ∈ index.getD owner' ∅ := by
   cases owner with
-  | none => simp [Laws.State.ownersDrop_some, Laws.State.ownersDrop_none]
+  | none => simp [Laws.State.ownersDrop_none]
   | some owner =>
-    simp only [Laws.State.ownersDrop_some, Laws.State.ownersDrop_none, Option.some.injEq]
+    simp only [Laws.State.ownersDrop_some, Option.some.injEq]
     split
     · next empty =>
       rw [mem_ownersGetD_erase]
@@ -110,7 +110,7 @@ theorem OwnersCompact.put {index : OwnerIndex} (compact : OwnersCompact index) (
     by_cases same : owner = owner'
     · subst same; exact ⟨scope, mem_ownersPut.mpr (.inl ⟨rfl, rfl⟩)⟩
     · have kept : owner' ∈ index := by
-        simp only [Laws.State.ownersPut_some, Laws.State.ownersPut_none, Std.ExtTreeMap.mem_insert] at member
+        simp only [Laws.State.ownersPut_some, Std.ExtTreeMap.mem_insert] at member
         exact member.resolve_left fun h => same (owner_eq_of_compare h)
       obtain ⟨inside, held⟩ := compact owner' kept
       exact ⟨inside, mem_ownersPut.mpr (.inr held)⟩
@@ -121,7 +121,7 @@ theorem OwnersCompact.drop {index : OwnerIndex} (compact : OwnersCompact index) 
   | none => rw [Laws.State.ownersDrop_none]; exact compact
   | some owner =>
     intro owner' member
-    simp only [Laws.State.ownersDrop_some, Laws.State.ownersDrop_none] at member ⊢
+    simp only [Laws.State.ownersDrop_some] at member ⊢
     split at member
     · next empty =>
       simp only [empty, ↓reduceIte]
