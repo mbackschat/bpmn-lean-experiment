@@ -326,16 +326,16 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   });
   /** The emit a committed non-population input leaves, `null` when it threw no Signal or the chain has no population. */
   const emitOf = (commandId: string, state: S): UnsettledEmit | null => {
+    if (scope === null) return null;
     const intents = populationPort.intentsOf(program, state);
-    return scope === null || intents.length === 0 ? null
-      : { commandId, held: { instanceId: populationPort.instanceIdOf(state), intents }, accepted: false };
+    return intents.length === 0 ? null : { commandId, held: { instanceId: populationPort.instanceIdOf(state), intents }, accepted: false };
   };
   /** One input through the kernel, judged against the chain's bounds; nothing is committed. */
   const judge = (commandId: string, input: I): Judged<S> => {
     const applied = applyInput(port, program, instance?.state ?? null, input);
     if (!applied.committed) return { ...applied, capacity: false };
     const emit = emitOf(commandId, applied.state);
-    return judgeCommitted(frame, log, commandId, applied.state, (view) => carryOf(view, null, emit));
+    return judgeCommitted(frame, log, commandId, applied.state, applied.view, (view) => carryOf(view, null, emit));
   };
   const commitJudged = (judged: Extract<Judged<S>, { committed: true }>): void => {
     instance = { state: judged.state, view: judged.view };
@@ -363,7 +363,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (step.kind !== "committed") return step;
     const intents = populationPort.intentsOf(program, step.state);
     const outcome: ReachOutcome = { kind: "committed", instanceId: populationPort.instanceIdOf(step.state), intents };
-    const judged = judgeCommitted(frame, log, commandId, step.state,
+    const judged = judgeCommitted(frame, log, commandId, step.state, port.hostView(program, step.state),
       (view) => carryOf(view, entry === null ? null : [entry, outcome], null));
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
@@ -424,7 +424,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const started = commit(decoded.commandId, decoded.input);
     if (!started.committed) return startFailed(started.capacity ? "rejected" : started.outcome, started.code);
   } else {
-    const state = port.decodeState(args.state);
+    const state = port.decodeState(program, args.state);
     instance = { state, view: port.hostView(program, state) };
   }
 

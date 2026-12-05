@@ -6,23 +6,34 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 
-import { buildFindings, inflateLayer, moduleTimes, worstModule } from "./kernel-build-budget.ts";
+import {
+  budgetSeconds, buildFindings, buildHost, calibration, childCpuTicks, cleanBoundFindings, cleanBuildBound, copyFindings, inflateLayer, moduleTimes, referenceCpuVariable, runnerScale,
+  stageBudgetFindings, stageBudgets, stealTicks, worstModule,
+} from "./kernel-build-budget.ts";
 import { branchCommits, ilRecordCommits, reportLines } from "./kernel-guard-report.ts";
-import { loadTree, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
+import { loadTree, repositoryRoot, structureInputFindings, tokenizeLean, tokenizeTypeScript, type KernelTree } from "./kernel-guard-scan.ts";
 import {
   closedDispatchFindings,
   commitScopeFindings,
   fanOutFindings,
+  guardedTypes,
   mirrorEnumerationFindings,
   noCatchAllFindings,
   tsMatchSiteCounts,
 } from "./kernel-guards-dispatch.ts";
-import { effectWriterFindings, fieldLivenessFindings } from "./kernel-guards-effects.ts";
+import { boundAgreementFindings, boundCopies, strayBoundLiteralFindings } from "./kernel-guards-bounds.ts";
+import {
+  effectWriterFindings,
+  fieldLivenessFindings,
+  hookDefaultFindings,
+  runLogFindings,
+  unitKeyFindings,
+} from "./kernel-guards-effects.ts";
 import {
   boundedNumberFindings,
   discoveryFindings,
@@ -35,6 +46,8 @@ import {
 } from "./kernel-guards-placement.ts";
 import {
   coverageRows,
+  orderClassFindings,
+  orderTableFiles,
   refusalParityFindings,
   refusalTestFindings,
   rowFixtureFindings,
@@ -50,9 +63,11 @@ after(() => { for (const root of roots) rmSync(root, { recursive: true, force: t
 const dispatchTable = `def owners : List (Name × List Name) := [
   (\`Kernel.Element, [\`Kernel.Step]),
   (\`Kernel.Work, [\`Kernel.Feature.Work, \`Kernel.Admission.Work])]
+
+def unowned : List Name := [\`Kernel.Value]
 `;
 
-const stateTs = `export function emit(state, flows) { return { ...state, tokens: flows }; }
+const stateTs = `export function emit(state, flows) { return { ...state, batchTokens: flows }; }
 export function setVariable(state, name) { return { ...state, variables: [name] }; }
 export function beginOccurrence(state) { return { ...state, occurrences: [1] }; }
 export function removeOccurrence(state) { return { ...state, occurrences: [] }; }
@@ -90,6 +105,7 @@ def work (value : Nat) : Option String := if value == 0 then some "work.user.ass
 `,
   "packages/kernel/src/il/types.ts": `export enum ElementTag { Task = "task", Gateway = "gateway" }
 export enum WorkTag { None = "none", User = "user" }
+export enum ValueTag { Null = "null", Bool = "bool" }
 export function assertNever(value: never): never { throw new Error(String(value)); }
 export interface Payload { readonly assignee: string; }
 export type Work = { readonly tag: WorkTag };
@@ -222,6 +238,16 @@ export const isUser = (work) => work.tag === WorkTag.User;
 `,
 }, /switch over WorkTag has a default arm[\s\S]*does not end in assertNever[\s\S]*equality test on guarded WorkTag member inside its owner/u);
 
+test("guard 2 rejects an equality test on an unowned type's member in any module, and an unreadable unowned list", () => {
+  seeded(noCatchAllFindings, { "packages/kernel/src/feature/data.ts": `import { ValueTag } from "../il/types.js";
+export const isNull = (value) => value.tag === ValueTag.Null;
+` }, /G2 packages\/kernel\/src\/feature\/data\.ts:2: equality test on ValueTag member/u);
+  assert.deepEqual(noCatchAllFindings(fixture({ "packages/kernel/src/il/codec.ts": `import { ValueTag } from "./types.js";
+export const isNull = (value) => value.tag === ValueTag.Null;
+` })), []);
+  seeded(noCatchAllFindings, { "scripts/kernel-dispatch.lean": dispatchTable.replace(/def unowned[^\n]*\n/u, "") }, /no readable `unowned` list/u);
+});
+
 holdsItsGround("guard 3 (mirror enumerations)", mirrorEnumerationFindings, {
   "packages/kernel/src/feature/flow.ts": `import { ElementTag } from "../il/types.js";
 import { emit } from "../state.js";
@@ -238,6 +264,21 @@ def Kernel.Feature.Mirror.isGate (x : Element) : Bool := true
 def allow : List Element := [.task, .gateway]
 `,
 }, /allowlist of 2 ElementTag members[\s\S]*classifier isTask[\s\S]*inductive MyWork mirrors guarded Work[\s\S]*classifier Kernel\.Feature\.Mirror\.isGate|allowlist of 2 ElementTag members/u);
+
+test("guard 1 reads a guarded type nested in a namespace by its own name and reports an entry it cannot read", () => {
+  const nested = `def owners : List (Name × List Name) := [
+  (\`Kernel.Element, [\`Kernel.Step]),
+  (\`Kernel.Feature.Data.Juel.JVal, [\`Kernel.Feature.Data, \`Kernel.Laws.Data])]
+`;
+  const read = guardedTypes(fixture({ "scripts/kernel-dispatch.lean": nested }));
+  assert.deepEqual(read.findings, []);
+  assert.deepEqual(read.types.map((type) => [type.lean, type.leanOwners]), [
+    ["Element", ["Kernel.Step"]],
+    ["JVal", ["Kernel.Feature.Data", "Kernel.Laws.Data"]],
+  ]);
+  const broken = guardedTypes(fixture({ "scripts/kernel-dispatch.lean": nested.replace("JVal, [", "JVal [") }));
+  assert.deepEqual(broken.findings, ["G1: 1 owners-table entries in kernel-dispatch.lean are unreadable"]);
+});
 
 test("guard 3 reports each of its second-enumeration shapes", () => {
   const findings = mirrorEnumerationFindings(fixture({
@@ -413,6 +454,19 @@ test("guard 15 puts the registry's Laws module and the proofs importing it or La
     /G15 Lean: editing Kernel\.Feature\.Flow rebuilds Kernel\.Proofs\.Later, outside its cone/u);
 });
 
+test("guard 15 puts an admission's own laws and the admission registry's laws in its cone, and no other admission's laws", () => {
+  const laws = {
+    "Kernel/Admission/Profile.lean": "module\npublic import Kernel.IL.Types\n",
+    "Kernel/Admission/Flow.lean": "module\npublic import Kernel.IL.Types\n",
+    "Kernel/AdmissionRegistry.lean": "module\npublic import Kernel.Admission.Profile\npublic import Kernel.Admission.Flow\n",
+    "Kernel/Laws/Admission/Profile.lean": "module\npublic import Kernel.Admission.Profile\nimport all Kernel.Admission.Profile\n",
+    "Kernel/Laws/AdmissionRegistry.lean": "module\npublic import Kernel.AdmissionRegistry\nimport all Kernel.AdmissionRegistry\n",
+  };
+  assert.deepEqual(rebuildFindings(fixture(laws)), []);
+  seeded(rebuildFindings, { ...laws, "Kernel/Laws/Admission/Flow.lean": "module\npublic import Kernel.Laws.Admission.Profile\n" },
+    /G15 Lean: editing Kernel\.Admission\.Profile rebuilds Kernel\.Laws\.Admission\.Flow, outside its cone/u);
+});
+
 test("guard 15 puts a feature's namesake laws submodule in its cone, and no other laws submodule", () => {
   const laws = {
     "Kernel/Feature/Flow/Gates.lean": "module\npublic import Kernel.Hooks\n",
@@ -432,6 +486,30 @@ test("guard 15 rejects a sixth direct importer and allows the three hubs", () =>
   assert.deepEqual(rebuildFindings(fixture(hub)), []);
 });
 
+test("guard 15 lets a hub's laws module pass five direct importers only while it stays in the hub layer", () => {
+  const users = (target: string) => Object.fromEntries(["A", "B", "C", "D", "E", "F"].map((name) => [`Kernel/Laws/Step/${name}.lean`, `module\npublic import ${target}\n`]));
+  const lawsState = "module\npublic import Kernel.State\nimport all Kernel.State\n";
+  assert.deepEqual(rebuildFindings(fixture({ ...users("Kernel.Laws.State"), "Kernel/Laws/State.lean": lawsState })), []);
+  seeded(rebuildFindings, { ...users("Kernel.Laws.State"), "Kernel/Laws/State.lean": `${lawsState}public import Kernel.Step\n` },
+    /G15 Lean: Kernel\.Laws\.State, a hub's laws module, reaches Kernel\.Step, outside the hub layer/u);
+  seeded(rebuildFindings, { ...users("Kernel.Laws.Flow"), "Kernel/Laws/Flow.lean": "module\npublic import Kernel.Feature.Flow\nimport all Kernel.Feature.Flow\n" },
+    /G15 Lean: Kernel\.Laws\.Flow has 6 direct importers, above 5/u);
+});
+
+test("guard 9 reports an edit to a hub's laws module as a shape edit", () => {
+  const report = shapeEditReport([{ sha: "d".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State.lean"] }]).join("\n");
+  assert.match(report, /shape edits on this branch: 1/u);
+  assert.equal(shapeEditReport([{ sha: "e".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State/Tree.lean"] }])[0], "shape edits on this branch: 0");
+});
+
+// Verify run 47531521624 read one commit at 201.7 s and 185.3 s: one reference build per job carries about 3% noise.
+test("guard 15 holds the run's mean calibrated clean build to the stage bound, never a single reading", () => {
+  assert.deepEqual(cleanBoundFindings([201.7, 185.3], 200), []);
+  assert.deepEqual(cleanBoundFindings([205, 201], 200), ["G15 kernel clean build: the mean of 2 calibrated readings, 203.0 s, is above the 200 s bound"]);
+  assert.match(cleanBoundFindings([], 200).join("\n"), /G23 kernel clean build: no calibrated reading/u);
+  assert.match(cleanBoundFindings([Number.NaN, 190], 200).join("\n"), /G23 kernel clean build: a reading is not a finite number of seconds/u);
+});
+
 test("the measured lane parses module timings, enforces its bounds and rejects an unread timing", () => {
   const output = "✔ [2/108] Built Kernel.IL.Types (1.6s)\n✔ [3/108] Built Kernel.IL.Query (341ms)\n✔ [4/108] Built Kernel.IL.Types:c.o (2.1s)\n";
   assert.deepEqual(moduleTimes(output), [{ module: "Kernel.IL.Types", seconds: 1.6 }, { module: "Kernel.IL.Query", seconds: 0.341 }]);
@@ -440,6 +518,78 @@ test("the measured lane parses module timings, enforces its bounds and rejects a
     "G15 clean: Kernel.Step took 45.0 s, above 30 s",
   ]);
   assert.match(buildFindings("clean", 1, 180, [])[0] ?? "", /read no module timings/u);
+});
+
+test("the growth probe holds the copies' build to its bound per copy and its modules to guard 15's", () => {
+  // 86afaddc5's copies cost (211.7 - 181.3) / 3 = 10.1 s each on the reference runner (hosted run 46871279475).
+  const timings = [{ module: "Kernel.FeatureCopy2.Flow", seconds: 4 }];
+  assert.deepEqual(copyFindings(30.4, 3, timings), []);
+  assert.deepEqual(copyFindings(30.4, 3, timings, 1.5), [
+    "G22 fourfold kernel: each of the 3 copies built in 15.2 s on the reference runner (10.1 s here), above the 15 s bound",
+  ]);
+  assert.match(copyFindings(30.4, 3, [{ module: "Kernel.FeatureCopy2.Flow", seconds: 31 }]).join("\n"), /FeatureCopy2\.Flow took 31\.0 s, above 30 s/u);
+  assert.match(copyFindings(30.4, 3, []).join("\n"), /read no module timings/u);
+});
+
+test("guard 15's clean-build bound is the open stage's baseline plus its approved budget, from a well-formed table", () => {
+  assert.deepEqual(stageBudgetFindings(stageBudgets), []);
+  // K0's row restates the 200 s the owner set on 2026-12-02 (run 46871279475 measured 181.3 s).
+  assert.equal(cleanBuildBound(), 200);
+  const [open] = stageBudgets;
+  assert.ok(open !== undefined);
+  const next = { ...open, stage: "K1", approved: "2026-12-20", baselineRun: 1, baselineSeconds: 190.4, budgetSeconds: 21.3 };
+  assert.equal(cleanBuildBound([open, next]), 211.7);
+  assert.match(stageBudgetFindings([]).join("\n"), /names no stage/u);
+  assert.match(stageBudgetFindings([open, { ...next, stage: open.stage }]).join("\n"), /K0 has two rows/u);
+  assert.match(stageBudgetFindings([open, { ...next, approved: "2026-12-01" }]).join("\n"), /K1 was approved before K0/u);
+  assert.match(stageBudgetFindings([{ ...open, approved: "2 December" }]).join("\n"), /approval date 2 December/u);
+  assert.match(stageBudgetFindings([{ ...open, budgetSeconds: 3.9 }]).join("\n"), /below the 4 s noise allowance/u);
+  assert.match(stageBudgetFindings([{ ...open, baselineRun: 0 }]).join("\n"), /no hosted baseline run/u);
+  assert.match(stageBudgetFindings([{ ...open, baselineSeconds: 0 }]).join("\n"), /no baseline seconds/u);
+  assert.match(stageBudgetFindings([{ ...open, baselineSeconds: Number.POSITIVE_INFINITY }]).join("\n"), /no baseline seconds/u);
+  assert.match(stageBudgetFindings([{ ...open, budgetSeconds: Number.POSITIVE_INFINITY }]).join("\n"), /not a finite number of seconds/u);
+  assert.match(stageBudgetFindings([{ ...open, approved: "2026-13-45" }]).join("\n"), /approval date 2026-13-45/u);
+});
+
+test("the measured lane holds its Lean timings to the bounds in seconds on the reference runner", () => {
+  const timings = [{ module: "Kernel.Step", seconds: 4 }];
+  const at = (referenceCpu: number): number => runnerScale({ [referenceCpuVariable]: String(referenceCpu) }).factor;
+  assert.equal(at(calibration.referenceCpuSeconds), 1);
+  // A runner twice as fast as the reference: 120 s here is 240 s there, so it fails a bound its own seconds pass.
+  assert.deepEqual(buildFindings("kernel clean build", 120, cleanBuildBound(), timings, at(calibration.referenceCpuSeconds / 2)), [
+    "G15 kernel clean build: 240.0 s on the reference runner (120.0 s here), above the 200 s bound",
+  ]);
+  // A slower runner: 210 s here is about 193 s there, within the bound its own seconds breach.
+  assert.deepEqual(buildFindings("kernel clean build", 210, cleanBuildBound(), timings, at(60)), []);
+  assert.match(buildFindings("edit", 20, budgetSeconds.edit, [{ module: "Kernel.Step", seconds: 20 }], 2).join("\n"), /Kernel\.Step took 40\.0 s on the reference runner/u);
+});
+
+test("the hosted lane fails uncalibrated, while a run without /proc stays in its own seconds", () => {
+  assert.equal(runnerScale({ GITHUB_ACTIONS: "true" }).findings.length, 1);
+  assert.match(runnerScale({ GITHUB_ACTIONS: "true", [referenceCpuVariable]: "" }).findings.join("\n"), /no reference build CPU time/u);
+  assert.deepEqual(runnerScale({}), { factor: 1, findings: [] });
+  assert.deepEqual(runnerScale({ [referenceCpuVariable]: "garbage" }), { factor: 1, findings: [] });
+});
+
+test("the calibration reference is a commit of the checked-out history, so the lane's clone of HEAD holds it", () => {
+  execFileSync("git", ["merge-base", "--is-ancestor", calibration.commit, "HEAD"], { cwd: repositoryRoot });
+});
+
+test("the measured lane names the CPU it timed on, so a hosted bound breach can be attributed to the runner", () => {
+  const host = buildHost();
+  assert.ok(host.cpuModel.length > 0);
+  assert.ok(Number.isInteger(host.nproc) && host.nproc > 0 && host.nproc <= host.cpus);
+  assert.equal(host.loadAverage.length, 3);
+});
+
+test("the measured lane reads its builds' CPU time and the host's steal time, so a slow timing names its cause", () => {
+  // `/proc/self/stat` counts from its command name, which may hold spaces and parentheses: the waited-for children's
+  // cutime and cstime are fields 16 and 17; `/proc/stat`'s `cpu` line holds steal eighth.
+  const stat = "4242 (node (x) y) S 1 2 3 4 5 6 7 8 9 10 11 12 3000 500 7 8 9";
+  assert.equal(childCpuTicks(stat), 3500);
+  assert.equal(stealTicks("cpu  10 20 30 40 50 60 70 1234 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\n"), 1234);
+  assert.equal(childCpuTicks("garbage"), null);
+  assert.equal(stealTicks("intr 1 2 3\n"), null);
 });
 
 test("the growth probe copies each module under renamed namespaces and picks the largest module to edit", () => {
@@ -464,7 +614,7 @@ export function leak(state) { return emit(state, []); }
 }, /spread update writes State\.occurrences[\s\S]*pipeline hook outflow[\s\S]*emit called outside its writer|emit called outside its writer/u);
 
 test("guard 17 gives each Token case one writer: deferred begins are stacked only by MultiInstance", () => {
-  const deferring = `${stateTs}export function deferBegins(state, requests) { return { ...state, tokens: requests }; }\n`;
+  const deferring = `${stateTs}export function deferBegins(state, requests) { return { ...state, batchTokens: requests }; }\n`;
   assert.deepEqual(effectWriterFindings(fixture({
     "packages/kernel/src/state.ts": deferring,
     "packages/kernel/src/feature/multi-instance.ts": `import { deferBegins } from "../state.js";\nexport function begin(state) { return deferBegins(state, []); }\n`,
@@ -473,6 +623,40 @@ test("guard 17 gives each Token case one writer: deferred begins are stacked onl
     "packages/kernel/src/state.ts": deferring,
     "packages/kernel/src/feature/flow.ts": `import { emit, deferBegins } from "../state.js";\nexport function gateway(state, flows) { return deferBegins(emit(state, flows), []); }\n`,
   }, /deferBegins called outside its writer \(deferred begins are stacked only by MultiInstance\)/u);
+});
+
+test("guard 17 spells a called instance's identifier only at commit, in publication and in readers of committed names", () => seeded(
+  effectWriterFindings, {
+    "packages/kernel/src/state/key.ts": "export function instanceText(name) { return name; }\n",
+    "packages/kernel/src/feature/work.ts": `import { instanceText } from "../state.js";\nexport function id(name) { return instanceText(name); }\n`,
+  }, /instanceText called outside its writer \(a called instance's identifier is spelled only at commit/u));
+
+test("guard 17 lets a body read a pending activation's number only through the Call's identity bound and the receiver order", () => seeded(
+  effectWriterFindings, {
+    "packages/kernel/src/state/key.ts": "export function instanceText(name) { return name; }\n",
+    "packages/kernel/src/feature/work.ts": `import { ctxNameText } from "../hooks.js";\nexport function id(ctx, state, name) { return ctxNameText(ctx, state, name); }\n`,
+  }, /ctxNameText called outside its writer \(a pending activation's number is read only/u));
+
+test("guard 17 gives each summarized field one writer owner, the State layer with step (DC29)", () => {
+  const park = "export function park(state, waiting) { return { ...state, slots: { ...state.slots, parked: [waiting] } }; }\n";
+  assert.deepEqual(effectWriterFindings(fixture({
+    "packages/kernel/src/state/summarized.ts": park,
+    "packages/kernel/src/feature/multi-instance.ts": "export function enter(state, run) { return { ...state, slots: { ...state.slots, multiInstances: [run] } }; }\n",
+  })), []);
+  seeded(effectWriterFindings, { "packages/kernel/src/feature/flow.ts": park },
+    /feature\/flow\.ts:1: spread update writes FeatureSlots\.parked, a summarized field, outside its owner/u);
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/work.ts": "export function rekind(state, openItems) { return { ...state, openItems }; }\n",
+  }, /spread update writes State\.openItems, a summarized field/u);
+  // Replacing a record that holds summarized fields, other than by a spread of it, writes every one below it.
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/compensation.ts": "export function store(state, compensation) { return { ...state, slots: { ...state.slots, compensation } }; }\n",
+  }, /spread update writes Compensations\.runs, a summarized field/u);
+  seeded(effectWriterFindings, {
+    "packages/kernel/src/feature/scopes.ts": "export function reset(state, slots) { return { ...state, slots }; }\n",
+  }, /spread update writes FeatureSlots\.parked, FeatureSlots\.held, Compensations\.runs, a summarized field/u);
+  seeded(effectWriterFindings, { "packages/kernel/src/state.ts": "export function emit(state) { return state; }\n" },
+    /no State or step module writes a summarized field, so the summarized-field rule read nothing/u);
 });
 
 // The Lean twin admits a writer's sub-modules by name prefix (`allowedFor` in scripts/kernel-effects.lean), so a State
@@ -490,6 +674,72 @@ export function cancelOccurrence(state, id) { return removeOccurrence(state, id)
     "packages/kernel/src/state/removal.ts": removal,
     "packages/kernel/src/feature/scopes.ts": `import { cancelOccurrence } from "../state/removal.js";\nexport function leave(state) { return cancelOccurrence(state, 1); }\n`,
   }, /cancelOccurrence called outside its writer/u);
+});
+
+const hookFiles = (leanRegistry: string, tsRegistry: string): Readonly<Record<string, string>> => ({
+  "Kernel/Hooks.lean": `module
+public import Kernel.State
+def refuse (code : String) : Nat → Nat := fun _ => 0
+structure Hooks where
+  /-- A transition hook. -/
+  arriveGateway : Nat → Nat := fun _ => refuse "gateway"
+  select : Nat → Except String Nat := fun _ => .error (.semanticFailure .invariant "select")
+  -- A notification and a query keep their own defaults.
+  cancelled : Nat → Nat := fun state => state
+  catches : Nat → Option Nat := fun _ => none
+`,
+  "Kernel/Registry.lean": `module\npublic import Kernel.Feature.Flow\nnamespace Kernel.Registry\ndef hooks : Hooks :=\n  { ${leanRegistry} }\nend Kernel.Registry\n`,
+  "packages/kernel/src/hooks.ts": `function refuse(code) { return code; }
+export const defaultHooks: Hooks = {
+  arriveGateway: () => refuse("gateway"),
+  select: () => semanticFailure(SemanticCause.Invariant, "select"),
+  cancelled: (_ctx, state) => state,
+  catches: () => null,
+};
+`,
+  "packages/kernel/src/registry.ts": `import { gateway } from "./feature/flow.js";\nexport const hooks: Hooks = {\n  ...defaultHooks,\n  ${tsRegistry}\n};\n`,
+});
+
+test("the hook-defaults guard (KD7) needs every failing default filled, in both languages, and fails on an empty tree", () => {
+  const lean = "arriveGateway := Feature.Flow.gateway\n    select := fun state => .ok state";
+  const typeScript = "arriveGateway: gateway,\n  select: (state) => state,";
+  assert.deepEqual(hookDefaultFindings(fixture(hookFiles(lean, typeScript))), []);
+  assert.deepEqual(hookDefaultFindings(fixture(hookFiles("arriveGateway := Feature.Flow.gateway", "select: (state) => state,"))), [
+    "KD7 hook defaults Kernel/Registry.lean: the registry leaves select to its failing default, which would run in production",
+    "KD7 hook defaults packages/kernel/src/registry.ts: the registry leaves arriveGateway to its failing default, which would run in production",
+  ]);
+  assert.equal(hookDefaultFindings(emptyFixture()).length, 2, "an empty tree must fail in both languages");
+});
+
+test("the unit-key guard (KD7) holds a node to its two builders and each comparator to its cached reads, and fails on an empty tree", () => {
+  const file = "packages/kernel/src/state/key.ts";
+  const keys = readFileSync(path.join(tree.root, file), "utf8");
+  assert.deepEqual(unitKeyFindings(fixture({ [file]: keys })), []);
+  seeded(unitKeyFindings, { [file]: keys, "packages/kernel/src/step/forge.ts": "export const forge = (key) => ({ ...key, fingerprint: 0n });\n" },
+    /KD7 unit keys packages\/kernel\/src\/step\/forge\.ts:1: builds a unit key node outside unitRoot and pushUnit/u);
+  const header = "export function compareUnitKey(left: UnitKey, right: UnitKey): number {\n";
+  assert.ok(keys.includes(header));
+  seeded(unitKeyFindings, { [file]: keys.replace(header, `${header}  const roots = compareUnitRoot(left.root, right.root);\n  if (roots !== 0) return roots;\n`) },
+    /KD7 unit keys compareUnitKey: reads compareUnitRoot, depth, fingerprint, comparePath, not its cached fields depth, fingerprint first/u);
+  assert.notDeepEqual(unitKeyFindings(emptyFixture()), [], "an empty tree must fail");
+});
+
+test("the run-log guard (KD7) holds the log to its one reader and a unit-keyed map's order to its owners, and fails on an empty tree", () => {
+  const owners = ["packages/kernel/src/step/order.ts", "packages/kernel/src/step/commit.ts", "packages/kernel/src/state.ts"];
+  const real: Record<string, string> = Object.fromEntries(owners.map((file) => [file, readFileSync(path.join(tree.root, file), "utf8")]));
+  assert.deepEqual(runLogFindings(fixture({ ...real, "packages/kernel/src/step/issues.ts": "export const issues = (state) => orderedEntries(state.issued);\n" })), [], "the issue table is keyed by issue");
+  for (const [module, text, pattern] of [
+    ["feature/work", "export function peek(log, key) { return runPosition(log, key); }", /KD7 run log packages\/kernel\/src\/feature\/work\.ts:1: reads the run log through runPosition outside orderKey and runPositions/u],
+    ["feature/flow", "export function peek(log, key) { return runPositions(log)(key); }", /KD7 run log packages\/kernel\/src\/feature\/flow\.ts:1: reads the run log through runPositions outside compact and orderJournal/u],
+    ["step/peek", "export function size(log) { return log.positions; }", /KD7 run log packages\/kernel\/src\/step\/peek\.ts:1: reads the run log's positions outside runRecord and runPosition/u],
+    ["step/first", "export function first(state) { return orderedEntries(state.queuedSignals)[0]; }", /KD7 run log packages\/kernel\/src\/step\/first\.ts:1: reads the iteration order of a unit-keyed map/u],
+    ["step/last", "export const last = (q: OrderedMap<UnitKey, T>) => orderedEntries(q);", /last\.ts:1: reads the iteration order of a unit-keyed map/u],
+    ["step/values", "export function all(state) { return orderedValues(state.queuedSignals); }", /values\.ts:1: reads the iteration order of a unit-keyed map/u],
+    ["step/select", "export function some(state) { return orderedSelect(state.queuedTokens, () => true); }", /select\.ts:1: reads the iteration order of a unit-keyed map/u],
+    ["step/find", "export function first(state) { return orderedFind(state.transitions, () => true); }", /find\.ts:1: reads the iteration order of a unit-keyed map/u],
+    ["step/alias", "type Queue = OrderedMap<UnitKey, T>;\ntype Keyed<K, V> = OrderedMap<K, V>;", /alias\.ts:1: aliases a map keyed by unit \(Queue\)[^]*alias\.ts:2: aliases a map keyed by unit \(Keyed\)/u],
+  ] as const) seeded(runLogFindings, { ...real, [`packages/kernel/src/${module}.ts`]: `${text}\n` }, pattern);
+  assert.notDeepEqual(runLogFindings(emptyFixture()), [], "an empty tree must fail");
 });
 
 holdsItsGround("guard 19 (field liveness)", fieldLivenessFindings, {
@@ -631,12 +881,14 @@ test("the structural guards of kernel-structure.ts reject seeded violations and 
   const seededTree = fixture({
     "Kernel/Hooks.lean": `module\nimport all Kernel.Step\n-- "bpmn-2.0.2-private"\ndef p := "bpmn-2.0.2-private"\n`,
     "Kernel/Step.lean": `module\n${"def x := 1\n".repeat(650)}`,
-    "Kernel/Feature/Huge.lean": `module\n${"def y := 1\n".repeat(1300)}`,
+    "Kernel/Feature/Huge.lean": `module\n${"def y := 1\n".repeat(1600)}`,
+    "Kernel/Feature/Marked.lean": `module\n-- guard-exception(10): a split would cycle through the owning feature\n${"def z := 1\n".repeat(1600)}`,
     "packages/kernel/src/index.ts": `export * from "./run.js";\n`,
   });
   const shape = shapeFindings(seededTree.root).join("\n");
   assert.match(shape, /Kernel\/Step\.lean: \d+ nonblank lines, above Step's 600/u);
   assert.match(shape, /Kernel\/Feature\/Huge\.lean: \d+ nonblank lines, above 1,200/u);
+  assert.doesNotMatch(shape, /Marked\.lean/u, "a file above the ceiling with a size-exception mark passes guard 10");
   assert.match(shape, /Kernel\/Hooks\.lean: import all outside Laws/u);
   assert.match(shape, /index\.ts: export \*/u);
   assert.match(profileLiteralFindings(seededTree.root).join("\n"), /profile identifier bpmn-2\.0\.2-private/u);
@@ -659,15 +911,64 @@ for (const [name, guard] of [
   ["guard 15 (options)", kernelOptionFindings],
   ["guard 15 (rebuild model)", rebuildFindings],
   ["guard 17", effectWriterFindings],
+  ["the hook-defaults guard (KD7)", hookDefaultFindings],
+  ["the unit-key guard (KD7)", unitKeyFindings],
+  ["the run-log guard (KD7)", runLogFindings],
   ["guard 19", fieldLivenessFindings],
   ["guard 20", refusalParityFindings],
+  ["the run-order table guard (DC28)", orderClassFindings],
   ["guard 23 (structural inputs)", structureInputFindings],
   ["guard 11 (bounded wire numbers)", boundedNumberFindings],
   ["guard 24", justifiedRuleFindings],
+  ["the bound-agreement guard (HD7)", boundAgreementFindings],
+  ["the stray-bound-literal guard (HD7)", strayBoundLiteralFindings],
   ["guard 16 (unit cases through the Lean-paired helper)", unitPairingFindings],
 ] as const) {
   test(`the tree passes ${name}`, () => assert.deepEqual(guard(tree), []));
 }
+
+test("the bound guards fail a copy that disagrees with Lean's Bounds defaults and a bound's figure written in the kernel", () => {
+  const real = (file: string): string => readFileSync(path.join(tree.root, file), "utf8");
+  const owners = ["Kernel/IL/Types/Options.lean", "packages/kernel/src/il/types/options.ts", ...boundCopies.map((copy) => copy.file)];
+  const copies: Record<string, string> = Object.fromEntries(owners.map((file) => [file, real(file)]));
+  assert.deepEqual(boundAgreementFindings(fixture(copies)), []);
+  const decoder = "platform/contracts/src/work-task-form-decoders.ts";
+  seeded(boundAgreementFindings, { ...copies, [decoder]: (copies[decoder] ?? "").replace(/maximumTaggedValueBytes = [\d_]+/u, "maximumTaggedValueBytes = 20_000") },
+    /work-task-form-decoders\.ts: canonicalBytes is 20000, Lean's Bounds default is 16384/u);
+  const lean = "Kernel/IL/Types/Options.lean";
+  seeded(boundAgreementFindings, { ...copies, [lean]: (copies[lean] ?? "").replace("textBytes : Nat := 1024", "textBytes : Nat := 2048") },
+    /options\.ts: textBytes is 1024, Lean's Bounds default is 2048/u);
+  assert.notDeepEqual(boundAgreementFindings(emptyFixture()), [], "an empty tree must fail");
+  const owner = { [lean]: copies[lean] ?? "" };
+  assert.deepEqual(strayBoundLiteralFindings(fixture(owner)), []);
+  seeded(strayBoundLiteralFindings, { ...owner, "packages/kernel/src/feature/data.ts": "export const limit = 16_384;\n",
+    "Kernel/Feature/Flow.lean": "module\ndef limit : Nat := 1024 -- 256 in a comment is no literal\n" },
+    /G8 Kernel\/Feature\/Flow\.lean:2: literal 1024 restates the textBytes or instanceIdentityBytes bound[\s\S]*G8 packages\/kernel\/src\/feature\/data\.ts:1: literal 16_384 restates the canonicalBytes bound/u);
+  assert.notDeepEqual(strayBoundLiteralFindings(emptyFixture()), [], "an empty tree must fail");
+});
+
+test("the run-order table guard (DC28) needs every non-default option value classified once, in both kernels alike", () => {
+  const real = (file: string): string => readFileSync(path.join(tree.root, file), "utf8");
+  const owners = ["Kernel/IL/Types/Options.lean", ...orderTableFiles, "packages/kernel/src/il/types/options.ts"];
+  const copies: Record<string, string> = Object.fromEntries(owners.map((file) => [file, real(file)]));
+  assert.deepEqual(orderClassFindings(fixture(copies)), []);
+  const [options = "", lean = "", typeScript = ""] = owners;
+  const edit = (file: string, from: string, to: string): Record<string, string> => {
+    assert.ok((copies[file] ?? "").includes(from), `${file} holds ${from}`);
+    return { ...copies, [file]: (copies[file] ?? "").replace(from, to) };
+  };
+  seeded(orderClassFindings, edit(options, "  | eachWrite\n", "  | eachWrite\n  | eachRead\n"),
+    /ProfileOptions\.conditionalRetrigger value eachRead is not classified by run-order dependence/u);
+  seeded(orderClassFindings, edit(lean, "  ⟨(·.signalPayload == .variables), none⟩,\n", ""),
+    /signalPayload value variables is not classified[\s\S]*entry 42 is signalPayload\.variables order-free, Lean's is signalDelivery/u);
+  seeded(orderClassFindings, edit(lean, "(·.scopeStart == .required)", "(·.scopeStart == .implicit)"),
+    /classifies scopeStart\.implicit, the standards reading/u);
+  seeded(orderClassFindings, edit(lean, "\"profile.signalNames.addresses.orderInvariant\"", "\"profile.signalNames.addresses\""),
+    /refuses signalNames\.addresses as profile\.signalNames\.addresses, not profile\.signalNames\.addresses\.orderInvariant/u);
+  seeded(orderClassFindings, edit(typeScript, "needs: { schedule: BranchSchedule.DeclarationDepthFirst, code: \"profile.messageNames.addresses.orderInvariant\" }", "needs: null"),
+    /entry 39 is messageNames\.addresses order-free, Lean's is messageNames\.addresses profile\.messageNames\.addresses\.orderInvariant/u);
+  assert.notDeepEqual(orderClassFindings(emptyFixture()), [], "an empty tree must fail");
+});
 
 test("the tree stays within the guard 18 site budgets and the commit-scope rule", () => {
   assert.deepEqual([...fanOutFindings(tsMatchSiteCounts(tree)), ...commitScopeFindings(branchCommits())], []);

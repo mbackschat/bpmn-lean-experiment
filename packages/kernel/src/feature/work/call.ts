@@ -19,6 +19,7 @@ import {
   programCallsRoot,
   programElement,
   programProcessChildren,
+  programPublicId,
   workCall,
   type ActivityPayload,
   type CallWork,
@@ -27,14 +28,15 @@ import {
   type Mapping,
 } from "../../il/types.js";
 import {
+  scopeOccurrenceParent,
   FailureTag,
   SignalTag,
   WriteRule,
   beginRequest,
   committed,
   completeSignal,
-  enterCalled,
   failed,
+  instanceOf, calledBy,
   instanceRoot,
   leaveOutgoing,
   signal,
@@ -48,8 +50,10 @@ import {
   type State,
   SemanticCause,
   semanticFailure,
+  scopeOf,
 } from "../../state.js";
-import { ctxEvaluateMappings, evalContext, type Ctx } from "../../hooks.js";
+import { enterCalled } from "../../state/called.js";
+import { ctxEvaluateMappings, ctxNameFits, evalContext, type Ctx } from "../../hooks.js";
 
 /**
  * Evaluate a Call's mappings against `variables`, each by its dialect (`ctxEvaluateMappings`). A Data Association's
@@ -89,9 +93,17 @@ function calledProcess(ctx: Ctx, header: Header, work: CallWork): Result<CalledP
 
 /**
  * Start the called instance: enter its root, arm the Call's boundaries and the called process's Event Sub-Process
- * starts (`Signal.armScope`, as `Scopes.enter` arms a Sub-Process), and begin its none start.
+ * starts (`Signal.armScope`, as `Scopes.enter` arms a Sub-Process), and begin its none start. A called instance's
+ * identifier embeds its caller's and the Call's activation (`calledInstanceId`), so a deep enough chain of Calls
+ * outgrows `Bounds.instanceIdentityBytes` (OD14) and is refused before anything is evaluated, by the identifier its
+ * activation's provisional number gives (`ctxNameText`, measured by `ctxNameFits`): exact under `declarationDepthFirst`;
+ * under `orderInvariant` the commit refuses what a higher number adds (`boundIdentities`).
  */
 export function invoke(ctx: Ctx, header: Header, payload: ActivityPayload, work: CallWork, occurrence: Occurrence, state: State): Outcome {
+  const called = calledBy(instanceOf(state, occurrence.scope), programPublicId(ctx.program, occurrence.element), occurrence.activation);
+  if (!ctxNameFits(ctx, state, called, ctx.program.options.bounds.instanceIdentityBytes)) {
+    return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only: an identifier grows with its chain of Calls
+  }
   const process = calledProcess(ctx, header, work);
   if (!process.ok) return process;
   const children = programProcessChildren(ctx.program, process.value);
@@ -135,10 +147,11 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
   const activity = element === null ? null : elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);
   if (work === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-call");
-  if (root.parent === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-caller");
+  const caller = scopeOccurrenceParent(root);
+  if (caller === null) return semanticFailure(SemanticCause.Invariant, "called-root-without-caller");
   const outputs = copy(ctx, "call-output-unavailable", evalContext(state, ctx.program, root.id), work.outputs);
   if (!outputs.ok) return outputs;
-  return committed([root.parent, outputs.value] as const);
+  return committed([caller, outputs.value] as const);
 }
 
 /**
@@ -148,7 +161,8 @@ export function raisedOutputs(ctx: Ctx, root: ScopeOccurrence, state: State): Re
  */
 export function submissionNames(ctx: Ctx, state: State, scope: ScopeOccurrenceId): readonly string[] {
   const top = instanceRoot(state, scope);
-  const occurrence = state.scopes.find((candidate) => candidate.id === top && candidate.calledInstance !== null);
+  const found = scopeOf(state, top);
+  const occurrence = found !== null && found.calledInstance !== null ? found : undefined;
   const element = occurrence?.element == null ? null : programElement(ctx.program, occurrence.element);
   const activity = element === null ? null : elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);

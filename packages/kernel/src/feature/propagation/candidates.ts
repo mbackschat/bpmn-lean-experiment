@@ -22,6 +22,7 @@ import {
   type Trigger,
 } from "../../il/types.js";
 import {
+  scopeOccurrenceParent,
   FailureTag,
   RaisedTag,
   calledRoot,
@@ -36,6 +37,9 @@ import {
   type ScopeOccurrence,
   type ScopeOccurrenceId,
   type State,
+  scopeOf,
+  stands,
+  orderedAny, orderedSize,
 } from "../../state.js";
 import { type Ctx } from "../../hooks.js";
 
@@ -103,12 +107,12 @@ function passesHandlerAtAnyDepth(raised: Raised): boolean {
 /** The scope occurrence held directly in `visited` that the chain from `start` outward passes through, if any. */
 function heldOnChain(state: State, visited: ScopeOccurrenceId, start: ScopeOccurrenceId): ScopeOccurrence | null {
   let current: ScopeOccurrenceId | null = start;
-  for (let fuel = state.scopes.length + 1; fuel > 0 && current !== null; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
-    const occurrence = state.scopes.find((scope) => scope.id === at);
+    const occurrence = scopeOf(state, at) ?? undefined;
     if (occurrence === undefined) return null;
-    if (occurrence.parent === visited) return occurrence;
-    current = occurrence.parent;
+    if (scopeOccurrenceParent(occurrence) === visited) return occurrence;
+    current = scopeOccurrenceParent(occurrence);
   }
   return null;
 }
@@ -170,7 +174,7 @@ function contextCandidates(ctx: Ctx, state: State, record: Compensable, raising:
   const encloses = raising !== null && within(ctx, record.subject, raising);
   const subject = programElement(ctx.program, record.subject);
   const looping = ((subject === null ? null : elementEnvelope(subject))?.multiInstance ?? null) !== null;
-  const perInstance = state.scopes.find((scope) => scope.id === record.scope)?.element === record.subject;
+  const perInstance = scopeOf(state, record.scope)?.element === record.subject;
   const handlers = encloses && (!looping || perInstance)
     ? startsOf(ctx, programChildren(ctx.program, record.subject))
       .filter(([element]) => !(raising !== null && within(ctx, element, raising)))
@@ -200,7 +204,7 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
   if (writes.length > 0) {
     return failed(FailureTag.Unsupported, "compensation-context-catch-variables"); // dynamic-only: what a running handler raises
   }
-  if (!(state.scopes.some((scope) => scope.id === record.scope) &&
+  if (!(stands(state, record.scope) &&
     childrenOf(state, ctx.program, record.scope).some((child) => child.header.id === record.subject))) {
     return failed(FailureTag.Unsupported, "compensation-context-boundary-unplaced"); // dynamic-only: where the record was retained
   }
@@ -218,7 +222,7 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
 function jumpCandidates(ctx: Ctx, raised: Raised, state: State, occurrence: ScopeOccurrence): Result<readonly Handler[]> {
   const handlers = eventSubProcesses(ctx, state, occurrence);
   const interrupted = handlers.some(([element, , interrupting]) =>
-    interrupting && state.scopes.some((entry) => entry.parent === occurrence.id && entry.element === element));
+    interrupting && orderedAny(state.scopes, (_, entry) => scopeOccurrenceParent(entry) === occurrence.id && entry.element === element));
   if (interrupted && best(ctx, raised, ([, subscription]) => subscription.trigger, handlers) !== null) {
     return failed(FailureTag.Unsupported, "compensation-raise-in-interrupted-scope"); // dynamic-only: what a running handler raises
   }

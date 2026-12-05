@@ -27,35 +27,35 @@ namespace Kernel
 
 structure ElementId where
   value : String
-  deriving DecidableEq, Hashable, Repr, Inhabited
+  deriving DecidableEq, Hashable, Inhabited
 
 structure FlowId where
   value : String
-  deriving DecidableEq, Hashable, Repr, Inhabited
+  deriving DecidableEq, Hashable, Inhabited
 
 /-! ## Subscriptions -/
 
 inductive CycleDialect where
   | iso8601
   | cron
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive TimerSchedule where
   | duration (value : ValueSource)
   | date (value : ValueSource)
   | cycle (value : ValueSource) (dialect : CycleDialect)
-  deriving Repr
 
+/-- `exclusive` is the definition's `camunda:exclusive`, `none` when absent (`BpmnParse.java:3602`); admission refuses
+it (`job.exclusive`). -/
 structure TimerTrigger where
   schedule : TimerSchedule
-  deriving Repr
+  exclusive : Option Bool := none
 
 /-- `signalRef` is the Signal the event references, `none` when the model names none; `name` is that Signal's `name`
 (BPMN 2.0.2 Table 10.100), `none` when it has none. -/
 structure SignalTrigger where
   signalRef : Option QName := none
   name : Option ValueSource := none
-  deriving Repr
 
 /-- A variable write a Conditional Event's `camunda:variableEvents` filter can name (`ConditionalEventDefinition.java:91-113`):
 the kind of every write the kernel logs. -/
@@ -63,7 +63,7 @@ inductive VariableEvent where
   | create
   | update
   | delete
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The `camunda:variableEvents` name of an event. -/
 def VariableEvent.name : VariableEvent → String
@@ -79,20 +79,17 @@ structure ConditionTrigger where
   condition : Expression
   variableName : Option String := none
   variableEvents : List String := []
-  deriving Repr
 
 /-- `code = none` catches every Error. -/
 structure ErrorTrigger where
   code : Option String
   codeVariable : Option String := none
   messageVariable : Option String := none
-  deriving Repr
 
 /-- `code = none` catches every Escalation. -/
 structure EscalationTrigger where
   code : Option String
   codeVariable : Option String := none
-  deriving Repr
 
 /-- Guarded type: `Kernel.Feature.Subscriptions` owns matching on it. -/
 inductive Trigger where
@@ -104,16 +101,18 @@ inductive Trigger where
   | escalation (payload : EscalationTrigger)
   | compensation
   | cancel
-  deriving Repr
 
 /-- `alternatives` are a Multiple Event's definitions after the first, in document order, and `parallelMultiple` its
-Parallel Multiple mark (BPMN 2.0.2 §10.5.1); admission refuses both (CIB-LIM-0008). -/
+Parallel Multiple mark (BPMN 2.0.2 §10.5.1); admission refuses both (CIB-LIM-0008). `dataOutputs` are the catching
+Event's Data Outputs, which `outputs` read (#114), and `retryCycle` the text of its `camunda:failedJobRetryTimeCycle`
+(`DefaultFailedJobParseListener.java:49-80`), which admission refuses (`job.retryCycle`). -/
 structure Subscription where
   trigger : Trigger
   outputs : List Mapping := []
   alternatives : List Trigger := []
   parallelMultiple : Bool := false
-  deriving Repr
+  dataOutputs : List DataOutputDecl := []
+  retryCycle : Option String := none
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows; `id` is unique in the program, as
 `Header.id` is. -/
@@ -123,7 +122,6 @@ structure Boundary where
   subscription : Subscription
   interrupting : Bool
   outgoing : List FlowId
-  deriving Repr
 
 /-! ## Throws -/
 
@@ -132,7 +130,6 @@ structure MessageThrow where
   binding : Option EffectBinding := none
   handlerKey : Option String := none
   payload : List Mapping := []
-  deriving Repr
 
 /-- `signalRef` and `name` as `SignalTrigger`'s; `propagateAll` is the position among `payload` at which
 `camunda:in variables="all"` copies every visible variable (PC-SIGNAL-01). -/
@@ -144,21 +141,17 @@ structure SignalThrow where
   localOnly : Bool := false
   businessKey : Option Expression := none
   asynchronous : Bool := false
-  deriving Repr
 
 structure ErrorThrow where
   code : String
   message : Option ValueSource := none
-  deriving Repr
 
 structure EscalationThrow where
   code : String
-  deriving Repr
 
 structure CompensationThrow where
   activity : Option ElementId
   waitForCompletion : Bool
-  deriving Repr
 
 /-- Guarded type: `Kernel.Feature.Propagation` owns matching on it. -/
 inductive Throw where
@@ -170,7 +163,6 @@ inductive Throw where
   | compensation (payload : CompensationThrow)
   | cancel
   | terminate
-  deriving Repr
 
 /-! ## The shared activity envelope -/
 
@@ -191,14 +183,20 @@ structure Envelope where
   /-- A transaction boundary before the element begins and after it completes (CIB-EXT-0027). -/
   asyncBefore : Bool := false
   asyncAfter : Bool := false
-  deriving Repr
+  /-- The `camunda:exclusive` of the element's jobs, `none` when absent (`BpmnParse.java:4750-4752`), and the text of its
+  `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`); admission refuses both
+  (`job.exclusive`, `job.retryCycle`). -/
+  exclusive : Option Bool := none
+  retryCycle : Option String := none
+  /-- The parameters of `camunda:inputOutput` with a structured value, which `inputs` and `outputs` cannot hold. -/
+  structuredInputs : List StructuredParameter := []
+  structuredOutputs : List StructuredParameter := []
 
 /-! ## Elements -/
 
 structure ActivityPayload where
   work : Work
   envelope : Envelope := {}
-  deriving Repr
 
 /-- BPMN `transactionMethod`. CIB reads no such attribute (`BpmnParse#parseTransaction`). -/
 inductive TransactionMethod where
@@ -206,18 +204,16 @@ inductive TransactionMethod where
   | store
   | image
   | other (uri : String)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 structure TransactionScope where
   method : TransactionMethod := .compensate
-  deriving Repr
 
 /-- Guarded type: `Kernel.Feature.Scopes` owns matching on it. -/
 inductive ScopeKind where
   | embedded
   | transaction (payload : TransactionScope)
   | eventSubProcess (start : Subscription) (interrupting : Bool)
-  deriving Repr
 
 structure ScopePayload where
   kind : ScopeKind
@@ -227,19 +223,17 @@ structure ScopePayload where
   Objects, read and written in the declaring occurrence (`Program.itemScope?`). -/
   items : List String := []
   envelope : Envelope := {}
-  deriving Repr
 
 inductive Placement where
   | intermediate
   | finish
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 inductive EventRole where
   | catch (subscription : Subscription)
   | throw (record : Throw)
   | linkCatch (name : String)
   | linkThrow (name : String)
-  deriving Repr
 
 /-- `alternativeThrows` are a Multiple throw Event's definitions after the first, in document order (BPMN 2.0.2
 §10.5.1). -/
@@ -249,7 +243,6 @@ structure EventPayload where
   incoming : List FlowId := []
   outgoing : List FlowId := []
   alternativeThrows : List Throw := []
-  deriving Repr
 
 /-- How an Event-Based Gateway begins (BPMN 2.0.2 §10.6.6): `instantiate="false"` is `none`; `instantiate="true"` is
 `exclusive`, or `parallel` with `eventGatewayType="Parallel"`, which also reads `parallel` without `instantiate`. -/
@@ -257,7 +250,6 @@ inductive EventGatewayInstantiation where
   | none
   | exclusive
   | parallel
-  deriving Repr
 
 /-- Guarded type: `Kernel.Feature.Flow` owns matching on it. Conditional candidates keep document order; a Sequence
 Flow's condition lives on the `Flow`. An Event-Based Gateway's arms are the targets of its outgoing flows. -/
@@ -266,32 +258,31 @@ inductive GatewayKind where
   | parallel
   | inclusive (candidates : List FlowId) (default : Option FlowId)
   | eventBased (instantiation : EventGatewayInstantiation)
-  deriving Repr
 
 structure GatewayPayload where
   kind : GatewayKind
   incoming : List FlowId := []
   outgoing : List FlowId := []
-  deriving Repr
 
+/-- `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`) and `formRef` the start form's
+reference (`BpmnParse.java:1050-1075`); admission refuses both (`start.initiator`, `start.formRef`). -/
 structure StartPayload where
   subscription : Option Subscription
   outgoing : List FlowId := []
-  deriving Repr
+  initiator : Option String := none
+  formRef : Option FormRef := none
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows. `Header.id` is unique in the
 program, so that two versions of one called definition can coexist. -/
 structure ElementOrigin where
   definition : Option DefinitionRef := none
   sourceId : String
-  deriving Repr
 
 structure Header where
   id : ElementId
   origin : ElementOrigin
   sourceType : String
   parent : Option ElementId
-  deriving Repr
 
 /-- Guarded type: `Kernel.Step` owns matching on it. -/
 inductive Element where
@@ -300,14 +291,12 @@ inductive Element where
   | event (header : Header) (payload : EventPayload)
   | gateway (header : Header) (payload : GatewayPayload)
   | start (header : Header) (payload : StartPayload)
-  deriving Repr
 
 structure Flow where
   id : FlowId
   source : ElementId
   target : ElementId
   condition : Option Expression := none
-  deriving Repr
 
 /-- A process the program carries besides its root process, for a Call Activity to call: its bound definition and
 its process-level elements, which have no parent. -/
@@ -320,7 +309,18 @@ structure CalledProcess where
   variables : List String := []
   /-- Table 10.1 `isExecutable`, absent read as `false`. -/
   executable : Bool := true
-  deriving Repr
+
+/-- An extension attribute the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
+`elementType` it sits on, the source identifier of that `element` (a process's own included) and its `value` text. Only
+an item whose register entry finds it without effect at the observation boundary may ever pass; the profile's
+inert table (`ProfileOptions.inertExtensions`) decides per element type and name, and admission refuses every other
+(`extension.retained`). -/
+structure RetainedExtension where
+  name : QName
+  elementType : String
+  element : String
+  -- guard-exception(19): only an inert extension passes admission, and an inert one's text has no effect.
+  value : String
 
 /-- `processes` lists the called processes; every other parentless element belongs to the root process, whose
 declared item names are `variables` (as `CalledProcess.variables`). -/
@@ -335,6 +335,7 @@ structure Program where
   executable : Bool := true
   /-- The DMN resources deployed with the source, which a Business Rule Task's `decisionRef` names. -/
   decisionResources : List DecisionResource := []
+  retainedExtensions : List RetainedExtension := []
 
 /-! ## Queries
 
@@ -518,6 +519,15 @@ def Element.beginsImplicitly (element : Element) : Bool :=
   let eventSubProcess := ((element.scope?).bind fun (_, payload) => payload.kind.start?).isSome
   element.incoming.isEmpty && element.start?.isNone && !element.isCompensationActivity && !eventSubProcess
 
+/-- Whether `element` waits for an input before it completes, so a token that reaches it stops in its closure: a User,
+Service or Receive Task, a Script or Business Rule Task whose result an external worker delivers, or a catching Event.
+An Event-Based Gateway passes on, since each element it leads to waits. -/
+def Element.waitsForInput (element : Element) : Bool :=
+  (element.activity?.any fun (_, payload) =>
+    payload.work.isUser || payload.work.isService || payload.work.receive?.isSome ||
+      payload.work.reader?.any (·.isLeft)) ||
+  element.event?.any fun (_, payload) => payload.catch?.isSome
+
 namespace Program
 
 def element? (program : Program) (id : ElementId) : Option Element :=
@@ -619,5 +629,12 @@ def publicId (program : Program) (id : ElementId) : ElementId :=
   | none => ((program.boundary? id).map fun (_, boundary) => ⟨boundary.sourceId⟩).getD id
 
 end Program
+
+/-- Whether the element's occurrences are published: a Link Event, throw or catch, publishes none, since its token
+passes on as if the Sequence Flow connected the elements around it (`onward`), the observation contract's Link exception
+([publication](../../docs/kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#flow-node-occurrences),
+CIB-AGR-0018). -/
+def Program.publishesOccurrences (program : Program) (id : ElementId) : Bool :=
+  ((program.element? id).bind (·.event?)).all fun (_, payload) => payload.linkThrow?.isNone && payload.linkCatch?.isNone
 
 end Kernel

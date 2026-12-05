@@ -43,6 +43,7 @@ import {
   type ElementId,
 } from "../il/types.js";
 import {
+  scopeOccurrenceParent,
   FailureTag,
   InstanceStatus,
   RaisedTag,
@@ -53,7 +54,6 @@ import {
   calledRoot,
   committed,
   completeSignal,
-  disarm,
   failed,
   failedWith,
   idle,
@@ -72,10 +72,14 @@ import {
   type State,
   SemanticCause,
   semanticFailure,
+  ownVariables,
+  occurrenceOf,
+  scopeOf, orderedAny,
+  orderedSize,
 } from "../state.js";
 import {
-  ScopeRole, boundaryFire, clearInside, ctxOutputReads, ctxRequireMappingsWith, ctxRunsAsInstance, idleWithout, lastWrites,
-  ownVariables, type Ctx,
+  ScopeRole, boundaryFire, clearInside, disarm, ctxOutputReads, ctxPositionLe, ctxRequireMappingsWith, ctxRunsAsInstance, idleWithout, lastWrites,
+  tokensBusy, type Ctx,
 } from "../hooks.js";
 import { best, boundariesOf, contextCatcher, levelCandidates } from "./propagation/candidates.js";
 import { throwLeave, throwerRef } from "./propagation/throws.js";
@@ -89,8 +93,7 @@ export { arriveThrow } from "./propagation/throws.js";
  * `arriveThrow` leaves an Error or a Cancel throw before raising it.
  */
 function throwerLeaves(ctx: Ctx, origin: Origin, state: State): State {
-  const standing = state.occurrences.find((occurrence) =>
-    occurrence.element === origin.element && occurrence.scope === origin.scope && occurrence.activation === origin.activation);
+  const standing = occurrenceOf(state, origin.thrower) ?? undefined;
   const element = programElement(ctx.program, origin.element);
   const event = element === null ? null : elementEvent(element);
   return standing === undefined || event === null
@@ -154,7 +157,7 @@ function hostLeaves(hooks: PropagationHooks, ctx: Ctx, origin: Origin, state: St
 function endsInstanceWithOutputs(ctx: Ctx, origin: Origin, state: State): boolean {
   const thrower = programElement(ctx.program, origin.element);
   const outputs = (thrower === null ? null : elementEnvelope(thrower))?.outputs ?? [];
-  const left = origin.host === null ? idle(state, origin.scope) : idleWithout(state, origin.scope, origin.host);
+  const left = origin.host === null ? idle(state, origin.scope) : idleWithout(state, ctxPositionLe(ctx, state), origin.scope, origin.host);
   return outputs.length > 0 && instanceRoot(state, origin.scope) === origin.scope && left;
 }
 
@@ -167,7 +170,7 @@ function endsInstanceWithOutputs(ctx: Ctx, origin: Origin, state: State): boolea
  */
 function enclosingInstances(ctx: Ctx, state: State, start: ScopeOccurrenceId): Outcome {
   let current: ScopeOccurrenceId | null = start;
-  for (let fuel = state.scopes.length + 1; fuel > 0 && current !== null; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
     // The path ends at its process instance's root: a called root is the scope of its Call's occurrence, a
     // Multi-Instance instance's under a Multi-Instance Call, but that instance and all above it lie in the caller.
     if (calledRoot(state, current)) break;
@@ -175,7 +178,7 @@ function enclosingInstances(ctx: Ctx, state: State, start: ScopeOccurrenceId): O
       return failed(FailureTag.Unsupported, "unhandled-error-leaves-multi-instance-instance"); // dynamic-only: where its thrower runs
     }
     const id: ScopeOccurrenceId = current;
-    current = state.scopes.find((scope) => scope.id === id)?.parent ?? null;
+    current = scopeOccurrenceParent(scopeOf(state, id));
   }
   return committed(state);
 }
@@ -266,7 +269,8 @@ function interruptedOutputs(ctx: Ctx, occurrence: ScopeOccurrence, parent: Scope
   switch (selected) {
     case ErrorPathOutputs.Mapped: {
       if (mappings.length === 0) return committed(state);
-      const outer = occurrence.parent === null ? [] : visible(state, ctx.program, occurrence.parent);
+      const above = scopeOccurrenceParent(occurrence);
+      const outer = above === null ? [] : visible(state, ctx.program, above);
       const reads = ctxOutputReads(ctx, state.logicalTimeMs, ownVariables(state, occurrence.id), [], outer);
       const outputs = ctxRequireMappingsWith(ctx, reads, mappings);
       if (!outputs.ok) return outputs;
@@ -287,12 +291,12 @@ function interruptedOutputs(ctx: Ctx, occurrence: ScopeOccurrence, parent: Scope
  */
 function cancelledScope(origin: Origin, occurrence: ScopeOccurrence, state: State): ScopeOccurrenceId {
   let current: ScopeOccurrenceId | null = origin.scope;
-  for (let fuel = state.scopes.length + 1; fuel > 0 && current !== null; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes) + 1; fuel > 0 && current !== null; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
-    const entry = state.scopes.find((scope) => scope.id === at);
+    const entry = scopeOf(state, at) ?? undefined;
     if (entry === undefined) return occurrence.id;
     if (entry.element === occurrence.element) return entry.id;
-    current = entry.parent;
+    current = scopeOccurrenceParent(entry);
   }
   return occurrence.id;
 }
@@ -328,7 +332,7 @@ function leaveOccurrence(
   if (raisedIsCancel(raised)) {
     const rolledBack = cancelledScope(origin, occurrence, state);
     const terminating = occurrence.occurrence !== null && rolledBack === occurrence.id ? disarm(state, occurrence.occurrence) : state;
-    return committed(signal(clearInside(terminating, rolledBack), {
+    return committed(signal(clearInside(terminating, ctxPositionLe(ctx, terminating), rolledBack), {
       tag: SignalTag.Compensate,
       scope: rolledBack,
       activity: null,
@@ -368,9 +372,8 @@ function busyCalledRoot(ctx: Ctx, origin: Origin, occurrence: ScopeOccurrence, s
   const activity = element === null ? null : elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);
   const mapsOutputs = work !== null && (work.outputs.length > 0 || work.propagateAllOutputs);
-  const otherPath = state.occurrences.some((standing) => standing.scope === occurrence.id &&
-    !(standing.element === origin.element && standing.activation === origin.activation)) ||
-    state.tokens.some((token) => token.scope === occurrence.id);
+  const otherPath = orderedAny(state.occurrences, (_, standing) => standing.scope === occurrence.id && standing.id !== origin.thrower) ||
+    tokensBusy(state, occurrence.id);
   return origin.scope === occurrence.id && mapsOutputs && otherPath;
 }
 
@@ -457,7 +460,7 @@ function searchScopes(
   let carried: ElementId | null = null;
   for (let fuel = bound; fuel > 0 && current !== null; fuel -= 1) {
     const at = current;
-    const occurrence = state.scopes.find((scope) => scope.id === at);
+    const occurrence = scopeOf(state, at) ?? undefined;
     if (occurrence === undefined) return semanticFailure(SemanticCause.Invariant, "raise-from-missing-scope");
     const role = ctx.scopeRole(state, occurrence.id);
     if (role === ScopeRole.CompensationHandler) {
@@ -476,7 +479,7 @@ function searchScopes(
     const handlers = levelCandidates(ctx, raised, origin, state, occurrence, jumped);
     if (!handlers.ok) return failedWith(handlers.failure);
     const handled = best(ctx, raised, ([, subscription]) => subscription.trigger, handlers.value);
-    const attached = occurrence.element === null || occurrence.parent === null || role === ScopeRole.MultiInstanceInstance
+    const attached = occurrence.element === null || scopeOccurrenceParent(occurrence) === null || role === ScopeRole.MultiInstanceInstance
       ? []
       : boundariesOf(ctx, occurrence.element);
     const caught = best(ctx, raised, (boundary) => boundary.subscription.trigger, attached);
@@ -491,11 +494,12 @@ function searchScopes(
       const begun = signal(decided.value, { tag: SignalTag.Begin, request: beginRequest({ element, scope: occurrence.id }) });
       return committed(interrupting ? begun : throwerLeaves(ctx, origin, begun));
     }
-    if (caught !== null && occurrence.parent !== null) {
-      return leaveOccurrence(hooks, ctx, raised, origin, occurrence, occurrence.parent, caught[0], caught[1], state);
+    const parent = scopeOccurrenceParent(occurrence);
+    if (caught !== null && parent !== null) {
+      return leaveOccurrence(hooks, ctx, raised, origin, occurrence, parent, caught[0], caught[1], state);
     }
     jumped = false;
-    current = occurrence.parent;
+    current = scopeOccurrenceParent(occurrence);
   }
   return exhausted(hooks, ctx, raised, origin, null, state);
 }
@@ -514,5 +518,5 @@ export function raise(hooks: PropagationHooks, ctx: Ctx, raised: Raised, origin:
     const left = hooks.mappedErrorOutputs(ctx, origin, lastWrites(caught[1]), state);
     return left.ok ? committed(boundaryFire(caught[0], null, null, origin.scope, [], left.value)) : left;
   }
-  return searchScopes(hooks, ctx, raised, origin, state, state.scopes.length + 1, origin.scope);
+  return searchScopes(hooks, ctx, raised, origin, state, orderedSize(state.scopes) + 1, origin.scope);
 }

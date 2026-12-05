@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 import {
@@ -17,7 +17,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const cib = { unhandledError: "endsThrowingPath", errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot" };
+const cib = { unhandledError: "endsThrowingPath", branchSchedule: "declarationDepthFirst", errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot" };
 
 const stimulus = (json: Json) => {
   const decoded = stimulusFromJson({ commandId: "c", ...json });
@@ -42,7 +42,7 @@ function failEach(json: Json, element: string, instances: readonly string[]): st
     assert.ok(outcome.ok, JSON.stringify(outcome));
     state = outcome.value;
   }
-  return state.openItems.map((item) => item.element).sort();
+  return valuesOf(state.openItems).map((item) => item.element).sort();
 }
 
 const looping = loop({ mode: "parallel", outputDataItem: null });

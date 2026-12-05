@@ -3,19 +3,24 @@ module
 public import Kernel.Laws.State.Reserve
 public import Kernel.Laws.State.Transitions
 public import Kernel.State.Removal
+public import Kernel.State.Called
+public import Kernel.State.Variables
+public import Kernel.Laws.State.Slots
+public import Kernel.Laws.State.Tree
+public import Kernel.Laws.State.Subtree
 import all Kernel.State
+import all Kernel.State.Variables
 import all Kernel.State.Raise
-import all Kernel.State.Removal
-import all Kernel.State.Slots
 import all Kernel.State.Wait
 
 /-! # Laws of the kernel state: the operations
 
 The lemmas about `Kernel.State`'s operations that the proof wave composes: what each does to the fields the invariant
 (`Kernel.Laws.State.Invariant`) reads, as the frames of `Kernel.Laws.State.Frames`, `Kernel.Laws.State.Clear` and
-`Kernel.Laws.State.Issue` state it; `Kernel.Laws.State.Keeps` composes them into what each keeps of `WellFormed`. This is
-the one module that sees their bodies ([module table](../../docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape)),
-so `State.root`'s value is stated here (`root_eq`), and `Kernel.Laws.State.Sample`'s witness that the sample instance
+`Kernel.Laws.State.Begins` state it; `Kernel.Laws.State.Keeps` composes them into what each keeps of `WellFormed`. This is
+the one module that sees their bodies ([module table](../../docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape))
+except `Kernel.State.Removal`'s, `Kernel.State.Slots`', `Kernel.State.Tree`'s and `Kernel.State.Called`'s, which
+`Kernel.Laws.State.Removal`, `Kernel.Laws.State.Slots`, `Kernel.Laws.State.Tree` and `Kernel.Laws.State.Called` open, so `State.root`'s value is stated here (`root_eq`), and `Kernel.Laws.State.Sample`'s witness that the sample instance
 is well-formed reads it through that lemma. What follows from its equations without a body is proved outside it, in
 `Kernel.Laws.State.Derived` or, for the scope chain's searches, `Kernel.Laws.State.Chain`. Nothing executable imports
 this module.
@@ -25,7 +30,305 @@ this module.
 
 namespace Kernel.Laws.State
 
+variable {program : Program}
+
 open Kernel
+
+/-! ## The readers' bodies
+
+`Kernel.State`'s readers keep their bodies hidden from every importer; these are their equations, and what follows from
+them is proved here or above this module. -/
+
+theorem reachReported_def (state : State) (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) :
+    state.reachReported scopes ids =
+      if state.slots.parkedMap.isEmpty then state.reporting else scopes ++ ids.map (·.scope) ++ state.reporting := by
+  unfold State.reachReported; rfl
+
+/-- The reports read only the parked map and the reports before. -/
+theorem reachReported_congr {s t : State} (parked : t.slots.parkedMap = s.slots.parkedMap) (reporting : t.reporting = s.reporting)
+    (scopes : List ScopeOccurrenceId) (ids : List OccurrenceId) : t.reachReported scopes ids = s.reachReported scopes ids := by
+  rw [reachReported_def, reachReported_def, parked, reporting]
+
+theorem scopeOf?_def (state : State) (id : ScopeOccurrenceId) :
+    state.scopeOf? id = (state.scopeMap[id]?).filter (·.id == id) := by
+  unfold State.scopeOf?; rfl
+
+/-- The lookup reads only the scope map. -/
+theorem scopeOf?_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (id : ScopeOccurrenceId) :
+    t.scopeOf? id = s.scopeOf? id := by
+  rw [scopeOf?_def, scopeOf?_def, scopes]
+
+theorem calledAt_def (state : State) (id : ScopeOccurrenceId) :
+    state.calledAt id = (state.scopeMap[id]?).toList.filterMap (·.calledInstance) := by
+  unfold State.calledAt; rfl
+
+theorem ownedBy_def (state : State) (owner : OccurrenceId) :
+    state.ownedBy owner = ownedIn state.owners state.scopeMap owner := by
+  unfold State.ownedBy; rfl
+
+theorem reachEntries_def (state : State) : state.reachEntries =
+    state.allTokens.flatMap Token.flowReach ++ (itemList state.openItems).flatMap OpenItem.elementReach ++
+      state.scopes.flatMap ScopeOccurrence.elementReach ++ state.slots.parked.flatMap Parked.reach ++
+      state.slots.held.flatMap Held.reach := by
+  unfold State.reachEntries; rfl
+
+theorem idle_def (state : State) (scope : ScopeOccurrenceId) : state.idle scope = (state.busyCount.getD scope 0 == 0) := by
+  unfold State.idle; rfl
+
+/-- Idleness reads only the busy index. -/
+theorem idle_congr {s t : State} (count : t.busyCount = s.busyCount) : t.idle = s.idle := by
+  funext scope; rw [idle_def, idle_def, count]
+
+theorem activationCount_def (state : State) (slot : ActivationSlot) :
+    state.activationCount slot = state.activations.getD slot 0 := by
+  unfold State.activationCount; rfl
+
+/-- The counter read reads only the activation counters. -/
+theorem activationCount_congr {s t : State} (same : t.activations = s.activations) (slot : ActivationSlot) :
+    t.activationCount slot = s.activationCount slot := by
+  rw [activationCount_def, activationCount_def, same]
+
+theorem occurrence?_def (state : State) (id : OccurrenceId) :
+    state.occurrence? id = (state.occurrenceMap[id]?).filter (·.id == id) := by
+  unfold State.occurrence?; rfl
+
+theorem busyPut_def (state : State) (occurrence : Occurrence) : state.busyPut occurrence =
+    busyUnmark (busyMark state.busyCount occurrence.busy) ((state.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy) := by
+  unfold State.busyPut; rfl
+
+theorem idlePut_def (state : State) (occurrence : Occurrence) : state.idlePut occurrence =
+    idleReport state.idled state.issuing ((state.occurrenceMap[occurrence.id]?).toList.flatMap Occurrence.busy) := by
+  unfold State.idlePut; rfl
+
+theorem root_eq : State.root = ScopeOccurrenceId.ofSegments [] := by
+  unfold State.root; rfl
+
+theorem mem_idleReport {reports : IdleReports} {at_ : UnitKey} {scopes : List ScopeOccurrenceId} {count : UnitKey}
+    {x : ScopeOccurrenceId} :
+    x ∈ (idleReport reports at_ scopes).getD count ∅ ↔
+      x ∈ reports.getD count ∅ ∨ count = at_ ∧ x ∈ scopes ∧ x ≠ State.root := by
+  rw [Laws.State.idleReport_def, mem_idleInsert, List.mem_filter, bne_iff_ne, ← root_eq]
+
+/-- What a micro-step's body and the hooks its conclusion run keep of the idle scope occurrences of the state `b` the
+body started from (DC21, DC29): the issuer, every report, and every scope occurrence other than the root that `s` holds
+idle is one `b` held idle, entry for entry, or `s` reports it under the issuer. The closure's idle index reads it
+(`Laws.Step.IdleIndexed`). -/
+def IdleReported (b s : State) : Prop :=
+  s.issuing = b.issuing ∧ (∀ issuer x, x ∈ b.idled.getD issuer ∅ → x ∈ s.idled.getD issuer ∅) ∧
+    ∀ entry ∈ s.scopes, entry.id ≠ State.root → s.idle entry.id = true →
+      (entry ∈ b.scopes ∧ b.idle entry.id = true) ∨ entry.id ∈ s.idled.getD b.issuing ∅
+
+/-- What a writer of the busy index keeps of idleness from `s` to `t`: every report of `s`, and every scope occurrence
+`t` holds idle `s` held idle or `t` reports under its issuer. -/
+def IdleStep (s t : State) : Prop :=
+  (∀ issuer x, x ∈ s.idled.getD issuer ∅ → x ∈ t.idled.getD issuer ∅) ∧
+    ∀ x, x ≠ State.root → t.idle x = true → s.idle x = true ∨ x ∈ t.idled.getD t.issuing ∅
+
+theorem IdleStep.same {s t : State} (count : t.busyCount = s.busyCount) (idled : t.idled = s.idled) : IdleStep s t :=
+  ⟨fun _ _ inside => idled ▸ inside, fun x _ idle => .inl (by unfold State.idle at idle ⊢; rw [count] at idle; exact idle)⟩
+
+/-- A writer that marks `marked`, unmarks `unmarked` and reports `reported` under its issuer, which holds every scope
+occurrence it unmarks, keeps `IdleStep`. -/
+theorem IdleStep.unmark {s t : State} {marked unmarked reported : List ScopeOccurrenceId}
+    (count : t.busyCount = busyUnmark (busyMark s.busyCount marked) unmarked)
+    (idled : t.idled = idleReport s.idled t.issuing reported) (covers : ∀ x ∈ unmarked, x ∈ reported) : IdleStep s t := by
+  refine ⟨fun u x inside => ?_, fun x root idle => ?_⟩
+  · rw [idled, mem_idleReport]
+    exact .inl inside
+  · unfold State.idle at idle ⊢
+    rw [count, beq_iff_eq] at idle
+    rcases busyUnmark_idle idle with zero | unmarked
+    · exact .inl (by rw [zero]; rfl)
+    · exact .inr (by rw [idled, mem_idleReport]; exact .inr ⟨rfl, covers _ unmarked, root⟩)
+
+theorem IdleStep.trans {s t u : State} (first : IdleStep s t) (second : IdleStep t u) (issuing : u.issuing = t.issuing) :
+    IdleStep s u :=
+  ⟨fun _ x inside => second.1 _ x (first.1 _ x inside), fun x root idle => by
+    rcases second.2 x root idle with idleT | reported
+    · rcases first.2 x root idleT with idleS | reportedT
+      · exact .inl idleS
+      · exact .inr (second.1 _ x (issuing ▸ reportedT))
+    · exact .inr reported⟩
+
+/-- A writer that keeps the issuer and `IdleStep`, and whose scope occurrences are old ones or reported under the
+issuer, keeps `IdleReported`. -/
+theorem IdleReported.step {b s t : State} (held : IdleReported b s) (issuing : t.issuing = s.issuing) (step : IdleStep s t)
+    (scopes : ∀ entry ∈ t.scopes, entry.id ≠ State.root → entry ∈ s.scopes ∨ entry.id ∈ t.idled.getD t.issuing ∅) :
+    IdleReported b t := by
+  obtain ⟨issuer, grows, local_⟩ := held
+  have toB : t.issuing = b.issuing := issuing.trans issuer
+  refine ⟨toB, fun u x inside => step.1 u x (grows u x inside), fun entry member root idle => ?_⟩
+  rcases scopes entry member root with old | new
+  · rcases step.2 _ root idle with idleBefore | new
+    · rcases local_ entry old root idleBefore with kept | reportedBefore
+      · exact .inl kept
+      · exact .inr (step.1 _ _ reportedBefore)
+    · exact .inr (toB ▸ new)
+  · exact .inr (toB ▸ new)
+
+/-- `IdleReported` reads of its base only the issuer, the reports, the scope occurrences and the busy index. -/
+theorem IdleReported.of_base {b b' s : State} (held : IdleReported b' s) (issuing : b'.issuing = b.issuing)
+    (idled : b'.idled = b.idled) (scopes : b'.scopeMap = b.scopeMap) (count : b'.busyCount = b.busyCount) : IdleReported b s := by
+  obtain ⟨issuer, grows, local_⟩ := held
+  refine ⟨issuer.trans issuing, fun u x inside => grows u x (idled ▸ inside), fun entry member root idle => ?_⟩
+  rcases local_ entry member root idle with ⟨old, idleB⟩ | reported
+  · exact .inl ⟨by simpa only [State.scopes, scopes] using old, by rwa [idle_congr count] at idleB⟩
+  · exact .inr (issuing ▸ reported)
+
+theorem IdleReported.refl (b : State) : IdleReported b b :=
+  ⟨rfl, fun _ _ inside => inside, fun _ member _ idle => .inl ⟨member, idle⟩⟩
+
+/-- `IdleReported` composes: what `s` reports is reported in `t`, under the one issuer. -/
+theorem IdleReported.trans {b s t : State} (first : IdleReported b s) (second : IdleReported s t) : IdleReported b t := by
+  obtain ⟨issuer, grows, local_⟩ := first
+  obtain ⟨issuer', grows', local'⟩ := second
+  refine ⟨issuer'.trans issuer, fun u x inside => grows' u x (grows u x inside), fun entry member root idle => ?_⟩
+  rcases local' entry member root idle with ⟨old, idleS⟩ | reported
+  · rcases local_ entry old root idleS with kept | reportedS
+    · exact .inl kept
+    · exact .inr (grows' _ _ reportedS)
+  · exact .inr (issuer ▸ reported)
+
+/-- A writer that keeps the scope occurrences, the issuer and `IdleStep` keeps `IdleReported`. -/
+theorem IdleReported.kept {b s t : State} (held : IdleReported b s) (scopes : t.scopes = s.scopes)
+    (issuing : t.issuing = s.issuing) (step : IdleStep s t) : IdleReported b t :=
+  held.step issuing step fun _ member _ => .inl (scopes ▸ member)
+
+/-! ### The checked lookups
+
+`State.scopeOf?` and `State.occurrence?` find one record by one lookup in its map (DC21). -/
+
+theorem occurrence?_some {state : State} {id : OccurrenceId} {occurrence : Occurrence}
+    (found : state.occurrence? id = some occurrence) : occurrence ∈ state.occurrences ∧ occurrence.id = id := by
+  unfold State.occurrence? at found
+  rw [occurrences_eq, occurrenceList_eq]; exact Keyed.checked_some found
+
+/-- The occurrence lookup is the list view's search by key wherever every occurrence sits under its own key. -/
+theorem occurrence?_find {state : State} (keyed : OccurrencesKeyed state.occurrenceMap) (id : OccurrenceId) :
+    state.occurrence? id = state.occurrences.find? (·.id == id) := by
+  unfold State.occurrence?; rw [occurrences_eq, occurrenceList_eq]; exact Keyed.checked_find keyed id
+
+theorem occurrence?_none {state : State} {id : OccurrenceId} (keyed : OccurrencesKeyed state.occurrenceMap)
+    (absent : state.occurrence? id = none) : ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id :=
+  fun occurrence member same => by
+    rw [occurrence?_find keyed] at absent
+    simpa [same] using List.find?_eq_none.mp absent occurrence member
+
+/-- What the scope occurrence lookup finds stands under the key it was asked for. -/
+theorem scopeOf?_some {state : State} {id : ScopeOccurrenceId} {scope : ScopeOccurrence}
+    (found : state.scopeOf? id = some scope) : scope ∈ state.scopes ∧ scope.id = id := by
+  unfold State.scopeOf? at found
+  rw [scopes_eq, scopeList_eq]; exact Keyed.checked_some found
+
+/-- The scope occurrence lookup is the list view's search by key wherever every scope occurrence sits under its own
+key. -/
+theorem scopeOf?_find {state : State} (keyed : ScopesKeyed state.scopeMap) (id : ScopeOccurrenceId) :
+    state.scopeOf? id = state.scopes.find? (·.id == id) := by
+  unfold State.scopeOf?; rw [scopes_eq, scopeList_eq]; exact Keyed.checked_find keyed id
+
+/-- A keyed map's lookup finds each of its scope occurrences under its own key. -/
+theorem scopeOf?_of_mem {state : State} (keyed : ScopesKeyed state.scopeMap) {scope : ScopeOccurrence}
+    (member : scope ∈ state.scopes) : state.scopeOf? scope.id = some scope := by
+  unfold State.scopeOf?; rw [scopes_eq, scopeList_eq] at member; exact Keyed.checked_of_mem keyed member
+
+/-- The lookup finds nothing where no scope occurrence carries the key. -/
+theorem scopeOf?_none_of {state : State} {id : ScopeOccurrenceId} (absent : ∀ scope ∈ state.scopes, scope.id ≠ id) :
+    state.scopeOf? id = none := by
+  unfold State.scopeOf?; rw [scopes_eq, scopeList_eq] at absent; exact Keyed.checked_none_of absent
+
+/-- A scope occurrence stands exactly when the lookup finds one. -/
+theorem stands_eq (state : State) (id : ScopeOccurrenceId) : state.stands id = (state.scopeOf? id).isSome := by
+  unfold State.stands; rfl
+
+/-- What stands is a scope occurrence under its key. -/
+theorem mem_of_stands {state : State} {id : ScopeOccurrenceId} (stands : state.stands id = true) :
+    ∃ scope ∈ state.scopes, scope.id = id := by
+  obtain ⟨scope, found⟩ := Option.isSome_iff_exists.mp stands
+  exact ⟨scope, scopeOf?_some found⟩
+
+/-- A key no scope occurrence of the list view carries does not stand. -/
+theorem stands_false_of {state : State} {id : ScopeOccurrenceId} (absent : state.scopes.any (·.id == id) = false) :
+    state.stands id = false := by
+  rw [stands_eq, scopeOf?_none_of fun scope member same => by simp at absent; exact absent scope member same]; rfl
+
+/-- A scope occurrence of a keyed map stands. -/
+theorem stands_of_mem {state : State} (keyed : ScopesKeyed state.scopeMap) {scope : ScopeOccurrence}
+    (member : scope ∈ state.scopes) : state.stands scope.id = true := by
+  rw [stands_eq, scopeOf?_of_mem keyed member]; rfl
+
+/-- In a keyed map a scope occurrence stands exactly when the list view holds one under its key. -/
+theorem stands_any {state : State} (keyed : ScopesKeyed state.scopeMap) (id : ScopeOccurrenceId) :
+    state.stands id = state.scopes.any (·.id == id) := by
+  rw [stands_eq, scopeOf?_find keyed]
+  cases search : state.scopes.find? (·.id == id) with
+  | none => simpa using List.find?_eq_none.mp search
+  | some scope =>
+    simp only [Option.isSome_some]
+    exact (List.any_eq_true.mpr ⟨scope, List.mem_of_find?_eq_some search, List.find?_some search⟩).symm
+
+/-- A keyed map's lookup finds each of its occurrences under its own key. -/
+theorem occurrence?_of_mem {state : State} (keyed : OccurrencesKeyed state.occurrenceMap) {occurrence : Occurrence}
+    (member : occurrence ∈ state.occurrences) : state.occurrence? occurrence.id = some occurrence := by
+  unfold State.occurrence?; rw [occurrences_eq, occurrenceList_eq] at member; exact Keyed.checked_of_mem keyed member
+
+/-- The occurrence lookup finds nothing where no occurrence carries the key. -/
+theorem occurrence?_none_of {state : State} {id : OccurrenceId} (absent : ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id) :
+    state.occurrence? id = none := by
+  unfold State.occurrence?; rw [occurrences_eq, occurrenceList_eq] at absent; exact Keyed.checked_none_of absent
+
+/-! ### An owner's scope occurrences
+
+What `State.ownedBy` reads off the owner index (DC21): scope occurrences that stand and name the owner, whatever the
+state (`mem_ownedBy`), and, wherever the index indexes the scope occurrences, exactly the filter of `State.scopes` by
+owner in its order (`ownedBy_eq`), so a reader that replaced that filter, or a first match in it, reads what it read
+(`ownedBy_find?`, `ownedBy_head?`). -/
+
+/-- `State.ownedBy` reads what it finds standing and naming the owner, whatever the state. -/
+theorem mem_ownedBy {s : State} {owner : OccurrenceId} {entry : ScopeOccurrence} (member : entry ∈ s.ownedBy owner) :
+    entry ∈ s.scopes ∧ entry.occurrence = some owner := by
+  obtain ⟨⟨scope, found⟩, named⟩ := mem_ownedIn member
+  exact ⟨mem_scopeList.mpr ⟨scope, found⟩, named⟩
+
+/-- **`State.ownedBy` is the filter of the scope occurrences by owner**, in the same order, wherever the owner index
+indexes them (`OwnersIndexedBy`). -/
+theorem ownedBy_eq {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (owner : OccurrenceId) :
+    s.ownedBy owner = s.scopes.filter (·.occurrence == some owner) := by
+  rw [State.ownedBy, ownedIn_eq indexed, scopes_eq, scopeList_eq]
+  rfl
+
+/-- The first owned scope occurrence `p` selects is the first scope occurrence of the owner that `p` selects. -/
+theorem ownedBy_find? {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (owner : OccurrenceId)
+    (p : ScopeOccurrence → Bool) :
+    (s.ownedBy owner).find? p = s.scopes.find? fun entry => entry.occurrence == some owner && p entry := by
+  rw [ownedBy_eq indexed, List.find?_filter]
+  congr 1
+  funext entry
+  rw [Bool.beq_eq_decide_eq]
+  simp
+
+/-- The first owned scope occurrence is the first scope occurrence of the owner. -/
+theorem ownedBy_head? {s : State} (indexed : OwnersIndexedBy s.owners s.scopeMap) (owner : OccurrenceId) :
+    (s.ownedBy owner).head? = s.scopes.find? (·.occurrence == some owner) := by
+  rw [ownedBy_eq indexed, List.head?_filter]
+
+/-- A committed count's activation stands at or below its slot's `activationCount`, the counters keyed: `find?` meets
+the one entry of the slot. -/
+theorem le_activationCount {u : State} {count : ActivationCount} (member : count ∈ u.counts) :
+    count.count ≤ u.activationCount { processInstance := count.processInstance, element := count.element, role := count.role } := by
+  simp [activationCount_def, Std.ExtTreeMap.getD_eq_getD_getElem?, mem_counts.mp member]
+
+/-- Pruning counters lowers every slot's count. -/
+theorem filter_activationCount {u : State} (p : ActivationSlot → Nat → Bool) (slot : ActivationSlot) :
+    ({ u with activations := u.activations.filter p } : State).activationCount slot ≤ u.activationCount slot := by
+  simp only [activationCount_def, Std.ExtTreeMap.getD_eq_getD_getElem?, Std.ExtTreeMap.getElem?_filter']
+  cases u.activations[slot]? with
+  | none => simp
+  | some n => simp only [Option.filter]; split <;> simp
+
+/-- `State.subtree` reads only the scope occurrences. -/
+theorem subtree_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) :
+    t.subtree le scope = s.subtree le scope :=
+  subtree_congr_of scopes (scopeOf?_congr scopes) le scope
 
 /-! ## Operations
 
@@ -48,15 +351,36 @@ theorem beginOccurrence_incoming (state : State) (request : BeginRequest) (role 
 
 /-- A reservation arrives on no flow. -/
 theorem reserve_incoming (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
-    (state.reserve element scope).2.incoming = none := by simp [State.reserve, State.activate, State.issue]
+    (state.reserve element scope).2.incoming = none := by rfl
+
+/-- `beginOccurrence` places the begun occurrence over its state, without the reservation's record in DC26. -/
+theorem beginOccurrence_placed (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
+    ∃ (base : State) (issued : TreeMap Issue ClaimSlot compare) (issueNext : Nat) (draft : Draft),
+      (base = state ∨ ∃ id, base = { state with
+        occurrenceMap := state.occurrenceMap.erase id, itemOrdinals := state.itemOrdinals.erase id
+        busyCount := busyUnmark state.busyCount ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy)
+        idled := idleReport state.idled state.issuing ((state.occurrenceMap[id]?).toList.flatMap Occurrence.busy), reporting := id.scope :: state.reporting }) ∧
+      (state.beginOccurrence request role sourceType).1 = { base with
+        issued, issueNext, draft, busyCount := base.busyPut (state.beginOccurrence request role sourceType).2, idled := base.idlePut (state.beginOccurrence request role sourceType).2
+        occurrenceMap := base.occurrenceMap.insert (state.beginOccurrence request role sourceType).2.id
+          (state.beginOccurrence request role sourceType).2, reporting := base.reachReported [] [(state.beginOccurrence request role sourceType).2.id] } := by
+  simp only [State.beginOccurrence, State.recordStart]
+  (split <;> try split) <;> first | exact ⟨state, _, _, _, .inl rfl, rfl⟩ | exact ⟨_, _, _, _, .inr ⟨_, rfl⟩, rfl⟩
+
+theorem startReserved_placed (state : State) (occurrence : Occurrence) (sourceType : String) (unbegun : occurrence.begun = false) :
+    ∃ draft, (state.startReserved occurrence sourceType).1 =
+      { state with
+        draft, busyCount := state.busyPut { occurrence with begun := true }, idled := state.idlePut { occurrence with begun := true }
+        occurrenceMap := state.occurrenceMap.insert occurrence.id { occurrence with begun := true }, reporting := state.reachReported [] [occurrence.id] } := by
+  simp only [State.startReserved, unbegun, State.recordStart]; exact ⟨_, rfl⟩
 
 /-- `beginOccurrence` keeps the scope occurrences, the variable sets and the logical time. -/
 theorem beginOccurrence_keeps (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
-    (state.beginOccurrence request role sourceType).1.scopes = state.scopes ∧
+    (state.beginOccurrence request role sourceType).1.scopeMap = state.scopeMap ∧
       (state.beginOccurrence request role sourceType).1.variables = state.variables ∧
       (state.beginOccurrence request role sourceType).1.logicalTimeMs = state.logicalTimeMs := by
   simp only [State.beginOccurrence, State.recordStart]
-  split <;> simp [State.activate, State.issue]
+  (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue]
 
 /-- An Error raise is no Cancel raise (`Raised.isCancel`), so it queues no trigger. -/
 theorem isCancel_error (code : String) (message : Option String) : (Raised.error code message).isCancel = false := by
@@ -67,124 +391,71 @@ theorem isCancel_cancel : Raised.cancel.isCancel = true := by
   simp [Raised.isCancel]
 
 /-- `State.instanceOf` reads only the scope occurrences and the instance identifier. -/
-theorem instanceOf_congr {s t : State} (scopes : t.scopes = s.scopes) (named : t.instanceId = s.instanceId)
+theorem instanceOf_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (named : t.instanceId = s.instanceId)
     (x : ScopeOccurrenceId) : t.instanceOf x = s.instanceOf x := by
-  have called : t.calledRoot = s.calledRoot := by funext id; simp [State.calledRoot, scopes]
-  have go : ∀ fuel x, State.instanceRoot.go t fuel x = State.instanceRoot.go s fuel x := by
-    intro fuel
-    induction fuel with
-    | zero => intro x; simp [State.instanceRoot.go]
-    | succ fuel ih => intro x; simp [State.instanceRoot.go, called, scopes, ih]
-  simp [State.instanceOf, State.instanceRoot, go, scopes, named]
+  have found : t.scopeOf? = s.scopeOf? := by funext id; simp [State.scopeOf?, scopes]
+  have called : t.calledRoot = s.calledRoot := by funext id; simp [State.calledRoot, found]
+  have go : ∀ segments, State.instanceRoot.go t segments = State.instanceRoot.go s segments := by
+    intro segments
+    induction segments with
+    | nil => simp [State.instanceRoot.go]
+    | cons segment rest ih => simp [State.instanceRoot.go, called, State.stands, found, ih]
+  simp [State.instanceOf, State.instanceRoot, go, found, named]
 
 /-- `setVariable` changes only the variable sets and the write log. -/
 theorem setVariable_same (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
     SameButVariables state (state.setVariable target name value) := by
   unfold State.setVariable
   dsimp only
-  split <;> split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => by apply instanceOf_congr <;> rfl,
-    rfl, rfl⟩
+  split <;> exact {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, items := rfl, ordinals := rfl, tokens := rfl, activations := rfl,
+      occurrenceOrdinals := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl, signals := rfl,
+      queues := .of_eq rfl rfl rfl rfl, instances := fun _ => by apply instanceOf_congr <;> rfl, instanceId := rfl,
+      slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, busyCount := rfl }
 
-/-- The variable sets after `setVariable`: the target's set rebinds or appends the name, or a new set holds it. -/
+/-- The variable sets after `setVariable`: the target's set, empty if it held none, binds the name to the value. -/
 theorem setVariable_variables (state : State) (target : ScopeOccurrenceId) (name : String) (value : Value) :
     (state.setVariable target name value).variables =
-      if state.variables.any (·.scope == target) then
-        state.variables.map fun vars => if vars.scope == target then
-          { vars with entries := if vars.entries.any (·.1 == name) then
-              vars.entries.map fun entry => if entry.1 == name then (name, value) else entry
-            else vars.entries ++ [(name, value)] } else vars
-      else state.variables ++ [{ scope := target, entries := [(name, value)] }] := by
+      state.variables.insert target ((state.variables.getD target ∅).insert name value) := by
   unfold State.setVariable
-  dsimp only
-  split <;> split <;> rfl
+  rfl
+
+/-- A scope occurrence's own variables are its set's list view, in name order. -/
+theorem ownVariables_eq (state : State) (scope : ScopeOccurrenceId) :
+    state.ownVariables scope = (state.variables.getD scope ∅).toList := by
+  simp only [State.ownVariables]
 
 /-- `removeVariable` changes only the variable sets and the write log. -/
 theorem removeVariable_same (state : State) (target : ScopeOccurrenceId) (name : String) :
     SameButVariables state (state.removeVariable target name) :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => by apply instanceOf_congr <;> rfl, rfl, rfl⟩
+  {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, items := rfl, ordinals := rfl, tokens := rfl, activations := rfl,
+      occurrenceOrdinals := rfl, journal := rfl, transitions := rfl, draft := rfl, status := rfl, failure := rfl, signals := rfl,
+      queues := .of_eq rfl rfl rfl rfl, instances := fun _ => by apply instanceOf_congr <;> rfl, instanceId := rfl,
+      slots := rfl, issued := rfl, issuing := rfl, issueNext := rfl, busyCount := rfl }
 
 /-- `keyed` keeps the last binding of each name: a binding enters unless a binding after it has its name. -/
 theorem keyed_eq : keyed [] = [] ∧ ∀ (binding : String × Value) (rest : List (String × Value)),
     keyed (binding :: rest) = if (keyed rest).any (·.1 == binding.1) then keyed rest else binding :: keyed rest :=
   ⟨rfl, fun _ _ => rfl⟩
 
-/-! ### Cancellation facts -/
-
-private theorem recordCancelled_cancels (state : State) (occurrences : List Occurrence) :
-    CancelsWithEnds state (State.recordCancelled state occurrences) := by
-  refine ⟨occurrences.filter (·.begun), (occurrences.filter (·.begun)).map state.keyOf, ?_, ?_, by simp, ?_⟩
-  · simp [State.recordCancelled]
-  · simp [State.recordCancelled, List.map_map, Function.comp_def]
-  · intro occurrence member
-    simpa using (List.mem_filter.mp member).2
-
-private theorem clearInside_cancels (state : State) (scope : ScopeOccurrenceId) (keep : List Nat) :
-    CancelsWithEnds state (state.clearInside scope keep) := by
-  obtain ⟨begun, keys, facts⟩ := recordCancelled_cancels state
-    ((state.subtree scope).reverse.flatMap fun current =>
-      state.occurrences.filter fun occurrence => occurrence.scope == current && !keep.contains occurrence.id)
-  obtain ⟨cancelled, ended, length, flagged⟩ := facts
-  exact ⟨begun, keys, by simpa [State.clearInside] using cancelled, by simpa [State.clearInside] using ended, length,
-    flagged⟩
-
-private theorem removeOccurrence_cancels (state : State) (id : Nat) :
-    CancelsWithEnds state (state.removeOccurrence id) := by
-  have fold : ∀ (scopes : List ScopeOccurrence) (current : State), CancelsWithEnds state current →
-      CancelsWithEnds state (scopes.foldl (fun state scope => state.leaveScope scope.id) current) := by
-    intro scopes
-    induction scopes with
-    | nil => intro current reached; exact reached
-    | cons scope rest ih =>
-      intro current reached
-      refine ih _ (reached.trans ?_)
-      obtain ⟨begun, keys, facts⟩ := clearInside_cancels current scope.id []
-      obtain ⟨cancelled, ended, length, flagged⟩ := facts
-      exact ⟨begun, keys, by simpa [State.leaveScope] using cancelled, by simpa [State.leaveScope] using ended, length,
-        flagged⟩
-  exact fold _ _ (.ofDraft rfl)
-
-private theorem withdrawOccurrence_draft (state : State) (id : Nat) :
-    (state.withdrawOccurrence id).draft = state.draft := by
-  have fold : ∀ (scopes : List ScopeOccurrence) (current : State), current.draft = state.draft →
-      (scopes.foldl (fun state scope => state.withdrawInside scope.id) current).draft = state.draft := by
-    intro scopes
-    induction scopes with
-    | nil => intro current same; exact same
-    | cons scope rest ih => intro current same; exact ih _ (by simpa [State.withdrawInside] using same)
-  exact fold _ _ (by simp [State.closeOwnItems, State.disarm])
-
-/-- Clearing a scope occurrence and cancelling an occurrence journal their cancelled facts with their end facts
-(`CancelsWithEnds`): `State.Removal`'s one cancelled-fact writer pairs every cancelled fact with its end, so P3's notice
-is given exactly when the end is journalled. -/
-theorem removal_cancels_with_ends (state : State) :
-    (∀ scope keep, CancelsWithEnds state (state.clearInside scope keep)) ∧
-      ∀ id, CancelsWithEnds state (state.cancelOccurrence id) := by
-  refine ⟨clearInside_cancels state, fun id => ?_⟩
-  unfold State.cancelOccurrence
-  split
-  · exact .ofDraft rfl
-  · rename_i occurrence _
-    exact ((CancelsWithEnds.ofDraft (withdrawOccurrence_draft state id)).trans
-      (removeOccurrence_cancels _ id)).trans (recordCancelled_cancels _ [occurrence])
-
 /-! ### What `Step` reads of the operations it applies -/
 
-theorem occurrence?_some {state : State} {id : Nat} {occurrence : Occurrence}
-    (found : state.occurrence? id = some occurrence) : occurrence ∈ state.occurrences ∧ occurrence.id = id := by
-  unfold State.occurrence? at found
-  exact ⟨List.mem_of_find?_eq_some found, by simpa using List.find?_some found⟩
-
-theorem occurrence?_none {state : State} {id : Nat} (absent : state.occurrence? id = none) :
-    ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id := fun occurrence member same => by
-  unfold State.occurrence? at absent
-  simpa [same] using List.find?_eq_none.mp absent occurrence member
+/-- A fresh begin issues its occurrence's key, then its activation, as the running unit's next two issues (KD5): what it
+begins and what it tables read the issuer and the request alone (`Laws.Step.begins_commute`). -/
+theorem beginOccurrence_issues {s : State} {request : BeginRequest} (fresh : request.reserved = none) (role : ActivationRole)
+    (sourceType : String) : (s.beginOccurrence request role sourceType).2 = ⟨⟨request.scope, request.element, .fresh s.issuing s.issueNext⟩,
+      request.element, request.scope, .fresh s.issuing (s.issueNext + 1), .fresh s.issuing s.issueNext, role, request.continuation, request.incoming, true⟩ ∧
+    (s.beginOccurrence request role sourceType).1.issued = (s.issued.insert (.fresh s.issuing s.issueNext) (.occurrence ⟨request.scope, request.element⟩)).insert
+      (.fresh s.issuing (s.issueNext + 1)) (.activation ⟨s.instanceOf request.scope, request.element, role⟩) := by
+  simp [State.beginOccurrence, fresh, State.activate, State.issueOccurrence, State.issue, State.recordStart]
 
 /-- `beginOccurrence` holds the occurrence it begins, begun. -/
 theorem beginOccurrence_mem (state : State) (request : BeginRequest) (role : ActivationRole) (sourceType : String) :
     (state.beginOccurrence request role sourceType).2 ∈ (state.beginOccurrence request role sourceType).1.occurrences ∧
       (state.beginOccurrence request role sourceType).2.begun = true := by
   simp only [State.beginOccurrence, State.recordStart]
-  split <;> simp [State.activate, State.issue]
+  (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue, occurrences_eq, mem_occurrenceList_insert_self]
 
 /-- `startReserved` holds the occurrence it starts, begun, under its identity and in its scope occurrence, and keeps
 the scope occurrences. -/
@@ -194,271 +465,368 @@ theorem startReserved_facts {state : State} {occurrence : Occurrence} (sourceTyp
       (state.startReserved occurrence sourceType).2.begun = true ∧
       (state.startReserved occurrence sourceType).2.id = occurrence.id ∧
       (state.startReserved occurrence sourceType).2.scope = occurrence.scope ∧
-      (state.startReserved occurrence sourceType).1.scopes = state.scopes ∧
+      (state.startReserved occurrence sourceType).1.scopeMap = state.scopeMap ∧
       (state.startReserved occurrence sourceType).2.element = occurrence.element ∧
       (state.startReserved occurrence sourceType).1.slots = state.slots := by
   unfold State.startReserved
   split
   · rename_i begun
     exact ⟨member, begun, rfl, rfl, rfl, rfl, rfl⟩
-  · refine ⟨?_, by simp, by simp, by simp, by simp [State.recordStart], by simp, by simp [State.recordStart]⟩
-    simp only [State.recordStart]
-    exact List.mem_map.mpr ⟨occurrence, member, by simp⟩
-
-/-- A queued cancellation of an occurrence that is gone changes nothing. -/
-theorem cancelOccurrence_absent {state : State} {id : Nat} (absent : state.occurrence? id = none) :
-    state.cancelOccurrence id = state := by
-  simp [State.cancelOccurrence, absent]
+  · refine ⟨?_, by rfl, by rfl, by rfl, by rfl, by rfl, by rfl⟩
+    simp only [State.recordStart, occurrences_eq]
+    exact mem_occurrenceList_insert_self
 
 theorem recordEnd_scopes (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     (state.recordEnd key terminal).scopes = state.scopes := by
+  simp only [State.recordEnd, State.scopes]
+
+theorem recordEnd_scopeMap (state : State) (key : OccurrenceKey) (terminal : Terminal) :
+    (state.recordEnd key terminal).scopeMap = state.scopeMap := by
   simp only [State.recordEnd]
 
 /-- The operations that only append to or filter one field. -/
-theorem root_eq : State.root = ⟨0⟩ := by
-  simp only [State.root]
-
-theorem signal_eq (state : State) (signal : Signal) : state.signal signal = { state with signals := state.signals ++ [signal] } := by
+theorem signal_eq (state : State) (signal : Signal) : state.signal signal = { state with batchSignals := state.batchSignals ++ [signal] } := by
   simp only [State.signal]
 
-theorem issue_eq (state : State) : state.issue = ({ state with nextIssue := state.nextIssue + 1 }, state.nextIssue) := by
+theorem takeCompletion_eq (state : State) :
+    state.takeCompletion = ({ state with nextCompletion := state.nextCompletion + 1 }, state.nextCompletion) := by
+  simp only [State.takeCompletion]
+
+theorem issue_eq (state : State) (slot : ClaimSlot) : state.issue slot =
+    ({ state with issueNext := state.issueNext + 1
+                  issued := state.issued.insert (.fresh state.issuing state.issueNext) slot },
+      .fresh state.issuing state.issueNext) := by
   simp only [State.issue]
 
+theorem issuePosition_eq (state : State) : state.issuePosition =
+    ({ state with issueNext := state.issueNext + 1
+                  issued := state.issued.insert (.fresh state.issuing state.issueNext) .position },
+      .fresh state.issuing state.issueNext) := by
+  simp only [State.issuePosition, State.issue]
+
+/-- An item takes its position, the running unit's next issue, then its key, the issue after it (DC13, DC12), and is
+put under its key (`State.putItem`). -/
 theorem openItem_eq (state : State) (kind : OpenKind) (occurrence : Occurrence) : state.openItem kind occurrence =
-    { state with
-        nextIssue := state.nextIssue + 1
-        openItems := state.openItems ++
-          [{ id := state.nextIssue, kind, element := occurrence.element, scope := occurrence.scope, occurrence := occurrence.id }] } := by
-  simp only [State.openItem, State.issue]
+    State.putItem { state with
+        issueNext := state.issueNext + 2
+        issued := (state.issued.insert (.fresh state.issuing state.issueNext) .position).insert
+          (.fresh state.issuing (state.issueNext + 1)) (.item occurrence.id) }
+      { id := ⟨occurrence.id, .wait, .fresh state.issuing (state.issueNext + 1)⟩,
+        position := .fresh state.issuing state.issueNext, kind, element := occurrence.element, scope := occurrence.scope } := by
+  simp only [State.openItem, State.openItemKey, State.issuePosition, State.issueItem, State.issue]
 
-/-- A subscription reserves its occurrence, then issues its item. -/
+/-- `State.openItemKey`'s state is `State.openItem`'s. -/
+theorem openItemKey_fst (state : State) (kind : OpenKind) (occurrence : Occurrence) :
+    (state.openItemKey kind occurrence).1 = state.openItem kind occurrence := by
+  simp only [State.openItem]
+
+/-- A subscription reserves its occurrence, then issues its item's position and then its key, and puts the item under it
+(`State.putItem`). -/
 theorem openSubscription_eq (state : State) (kind : OpenKind) (element : ElementId) (scope : ScopeOccurrenceId)
-    (host : Option Nat) (passive : Bool) :
+    (host : Option OccurrenceId) (passive : Bool) :
     (state.openSubscription kind element scope host passive).1 =
-      { (state.reserve element scope).1 with
-          nextIssue := (state.reserve element scope).1.nextIssue + 1
-          openItems := (state.reserve element scope).1.openItems ++
-            [{ id := (state.reserve element scope).1.nextIssue, kind, element, scope
-               occurrence := (state.reserve element scope).2.id, attachedTo := host, passive }] } := by
-  simp only [State.openSubscription, State.issue]
+      State.putItem { (state.reserve element scope).1 with
+          issueNext := (state.reserve element scope).1.issueNext + 2
+          issued := ((state.reserve element scope).1.issued.insert
+            (.fresh (state.reserve element scope).1.issuing (state.reserve element scope).1.issueNext) .position).insert
+            (.fresh (state.reserve element scope).1.issuing ((state.reserve element scope).1.issueNext + 1))
+            (.item (state.reserve element scope).2.id) }
+        { id := ⟨(state.reserve element scope).2.id, .subscription,
+            .fresh (state.reserve element scope).1.issuing ((state.reserve element scope).1.issueNext + 1)⟩,
+          position := .fresh (state.reserve element scope).1.issuing (state.reserve element scope).1.issueNext, kind,
+          element, scope, attachedTo := host, passive } := by
+  simp only [State.openSubscription, State.issuePosition, State.issueItem, State.issue]
 
-/-- A scope occurrence is entered at the counter, below its parent, with its locals keyed. -/
+/-- A scope occurrence is entered below its parent as the running unit's next issue, which the issue table records
+under its slot, then takes the unit's following issue as its order position (DC25), with its locals as one variable set. -/
 theorem enterScope_eq (state : State) (element : ElementId) (parent : ScopeOccurrenceId)
-    (locals : List (String × Value)) (occurrence : Option Nat) :
+    (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
     state.enterScope element parent locals occurrence =
       ({ state with
-          nextIssue := state.nextIssue + 1
-          scopes := state.scopes ++ [{ id := ⟨state.nextIssue⟩, element := some element, parent := some parent, occurrence }]
-          variables := state.variables ++ [{ scope := ⟨state.nextIssue⟩, entries := keyed locals }] }, ⟨state.nextIssue⟩) := by
-  simp only [State.enterScope, State.issue]
-
-/-- A Call enters its called root at the counter, below its own scope occurrence, recording the instance it names and
-the definition it bound; the other scope occurrences, issued before, stay as they were. -/
-theorem enterCalled_eq (state : State) (program : Program) (call : Occurrence) (variables : List (String × Value))
-    (definition : DefinitionRef) (fresh : ∀ entry ∈ state.scopes, entry.id ≠ ⟨state.nextIssue⟩) :
-    state.enterCalled program call variables definition =
-      ({ state with
-          nextIssue := state.nextIssue + 1
-          scopes := state.scopes ++ [{ id := ⟨state.nextIssue⟩, element := some call.element, parent := some call.scope
-                                       occurrence := some call.id
-                                       calledInstance := some (State.calledInstanceId (state.instanceOf call.scope)
-                                         (program.publicId call.element) call.activation) }]
-          variables := state.variables ++ [{ scope := ⟨state.nextIssue⟩, entries := keyed variables }]
-          slots := { state.slots with
-            instances := state.slots.instances ++ [{ root := ⟨state.nextIssue⟩, definition := some definition }] } },
-        ⟨state.nextIssue⟩) := by
-  simp only [State.enterCalled, State.enterScope, State.issue, List.map_append, List.map_cons, List.map_nil,
-    beq_self_eq_true, ite_true]
-  have same : ∀ named : ScopeOccurrence → ScopeOccurrence, (∀ entry ∈ state.scopes, named entry = entry) →
-      state.scopes.map named = state.scopes := fun _ kept => (List.map_congr_left kept).trans (List.map_id _)
-  rw [same]
-  intro entry member
-  simp [fresh entry member]
-
-/-- A Call's called root calls an instance and has the instance entry recording the definition the Call bound, whatever
-identifiers stood before. -/
-theorem enterCalled_root (state : State) (program : Program) (call : Occurrence) (variables : List (String × Value))
-    (definition : DefinitionRef) :
-    (∃ root ∈ (state.enterCalled program call variables definition).1.scopes,
-      root.id = (state.enterCalled program call variables definition).2 ∧ root.calledInstance.isSome) ∧
-    { root := (state.enterCalled program call variables definition).2, definition := some definition } ∈
-      (state.enterCalled program call variables definition).1.slots.instances := by
-  simp only [State.enterCalled, State.enterScope, State.issue]
-  refine ⟨⟨_, List.mem_map.mpr ⟨_, List.mem_append_right _ (List.mem_singleton_self _), rfl⟩, ?_, ?_⟩, by simp⟩ <;>
-    simp
-
-/-- A called instance's identifier spells its caller's instance, then the Call's authored identifier, each after its
-UTF-8 byte length, then the activation. -/
-theorem calledInstanceId_eq (caller : String) (call : ElementId) (activation : Nat) :
-    State.calledInstanceId caller call activation =
-      s!"call:{caller.utf8ByteSize}:{caller}:{call.value.utf8ByteSize}:{call.value}:{activation}" := by
-  simp only [State.calledInstanceId]
+          issueNext := state.issueNext + 1 + 1
+          issued := (state.issued.insert (.fresh state.issuing state.issueNext) (.scope { parent, element })).insert
+            (.fresh state.issuing (state.issueNext + 1)) .position
+          scopeMap := state.scopeMap.insert (parent.child element (.fresh state.issuing state.issueNext))
+            { id := parent.child element (.fresh state.issuing state.issueNext), element := some element,
+               position := .fresh state.issuing (state.issueNext + 1), occurrence }
+          owners := ownersPut (ownersDrop state.owners (parent.child element (.fresh state.issuing state.issueNext))
+            (ownerIn state.scopeMap (parent.child element (.fresh state.issuing state.issueNext))))
+            (parent.child element (.fresh state.issuing state.issueNext)) occurrence
+          variables := state.variables.insert (parent.child element (.fresh state.issuing state.issueNext)) (Variables.ofBindings locals),
+          busyCount := busyUnmark (busyMark state.busyCount (parent.child element (.fresh state.issuing state.issueNext)).parent?.toList) ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
+          idled := idleReport state.idled state.issuing (parent.child element (.fresh state.issuing state.issueNext) :: (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.filterMap (·.parent)),
+          reachIn := reachUnmark (reachMark state.reachIn ({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach)
+            ((state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach), reporting := state.reachReported ((({ id := parent.child element (.fresh state.issuing state.issueNext), element := some element, position := .fresh state.issuing (state.issueNext + 1), occurrence } : ScopeOccurrence).elementReach ++ (state.scopeMap[parent.child element (.fresh state.issuing state.issueNext)]?).toList.flatMap ScopeOccurrence.elementReach).map (·.1)),
+          calledIn := countUnmark state.calledIn (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))), leftInstances := leftRecord state.leftInstances (state.calledAt (parent.child element (.fresh state.issuing state.issueNext))) },
+        parent.child element (.fresh state.issuing state.issueNext)) := by
+  simp only [State.enterScope, State.issuePosition, State.issue, ownerIn, State.calledAt, State.reachReported] <;> rfl
 
 theorem recordEnd_eq (state : State) (key : OccurrenceKey) (terminal : Terminal) :
     state.recordEnd key terminal = { state with draft := { state.draft with ended := state.draft.ended ++ [(key, terminal)] } } := by
   simp only [State.recordEnd]
 
-/-- A flow token keeps its own scope occurrence busy. -/
-theorem busyScope_flow (flow : FlowId) (scope : ScopeOccurrenceId) : (Token.flow flow scope).busyScope = scope := by
-  simp only [Token.busyScope]
+/-- Every queued token: the closure's queued content and the running micro-step's batch, a membership view (DC4). -/
+theorem allTokens_eq (state : State) : state.allTokens = allQueuedTokens state := by
+  simp only [State.allTokens, allQueuedTokens]
 
-/-- A deferred begin keeps the scope occurrence it begins in busy. -/
-theorem busyScope_begin (request : BeginRequest) : (Token.begin request).busyScope = request.scope := by
-  simp only [Token.busyScope]
+/-- A micro-step's batches move under its unit key, each entry keyed by its index in the batch (DC4), a signal at an
+index `grouped` keys under that key (DC30). -/
+theorem queueBatch_grouped_eq (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKey) :
+    state.queueBatch unit grouped = { state with
+    queuedSignals := state.batchSignals.zipIdx.foldl
+      (fun queued (signal, index) => queued.insert ((grouped index).getD (unit.signalUnit index)) signal) state.queuedSignals
+    queuedTokens := state.batchTokens.zipIdx.foldl (fun queued (token, index) => queued.insert (unit.tokenUnit index) token) state.queuedTokens
+    busyCount := busyUnmark state.busyCount (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
+    idled := idleReport state.idled state.issuing (state.batchTokens.zipIdx.filterMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope))
+    tokensIn := state.batchTokens.zipIdx.foldl (fun tokens (token, index) => tokensAdd (tokensReplaced tokens ((state.queuedTokens[unit.tokenUnit index]?).map (·.busyScope)) (unit.tokenUnit index)) token.busyScope (unit.tokenUnit index)) state.tokensIn
+    reachIn := reachUnmark state.reachIn (state.batchTokens.zipIdx.flatMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).toList.flatMap Token.flowReach), reporting := state.reachReported ((state.batchTokens.zipIdx.flatMap fun (_, index) => (state.queuedTokens[unit.tokenUnit index]?).toList.flatMap Token.flowReach).map (·.1))
+    outboxes := if state.batchIntents.isEmpty then state.outboxes else state.outboxes.insert unit state.batchIntents
+    batchSignals := [], batchTokens := [], batchIntents := [] } := by
+  simp only [State.queueBatch]
 
-/-- The busy scope occurrences: each token's, each live open item's, each begun occurrence's, each parent and each one
-a feature slot keeps alive. -/
-theorem busyScopes_eq (state : State) : state.busyScopes = state.tokens.map (·.busyScope) ++
-    (state.openItems.filter fun item => !item.passive).map (·.scope) ++ (state.occurrences.filter (·.begun)).map (·.scope) ++
+/-- `State.queueBatch` leaves no running batch (`Laws.Step.Unbatched`). -/
+theorem queueBatch_unbatched (state : State) (unit : UnitKey) (grouped : Nat → Option UnitKey := fun _ => none) :
+    (state.queueBatch unit grouped).batchSignals = [] ∧ (state.queueBatch unit grouped).batchTokens = [] ∧
+      (state.queueBatch unit grouped).batchIntents = [] := by
+  simp [queueBatch_grouped_eq]
+
+/-- The busy scope occurrences: each queued token's, each live open item's, each begun occurrence's, each parent and
+each one a feature slot keeps alive. -/
+theorem busyScopes_eq (state : State) : state.busyScopes = (allQueuedTokens state).map (·.busyScope) ++
+    ((itemList state.openItems).filter fun item => !item.passive).map (·.scope) ++ (state.occurrences.filter (·.begun)).map (·.scope) ++
       state.scopes.filterMap (·.parent) ++ state.slots.keptAlive := by
-  simp only [State.busyScopes]
+  simp only [State.busyScopes, State.allTokens, allQueuedTokens]
 
-theorem deferBegins_eq (state : State) (requests : List BeginRequest) :
-    state.deferBegins requests = { state with tokens := state.tokens ++ (requests.map Token.begin).reverse } := by
+theorem deferBegins_eq (state : State) (requests : List BeginRequest) : state.deferBegins requests = { state with
+      batchTokens := state.batchTokens ++ (requests.map Token.begin).reverse
+      busyCount := busyMark state.busyCount (((requests.map Token.begin).reverse).map (·.busyScope)) } := by
   simp only [State.deferBegins]
 
-theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) :
-    state.emit flows scope = { state with tokens := state.tokens ++ flows.map (Token.flow · scope) } := by
+theorem emit_eq (state : State) (flows : List FlowId) (scope : ScopeOccurrenceId) : state.emit flows scope = { state with
+      batchTokens := state.batchTokens ++ flows.map (Token.flow · scope)
+      busyCount := busyMark state.busyCount ((flows.map (Token.flow · scope)).map (·.busyScope)), reachIn := reachMark state.reachIn ((flows.map (Token.flow · scope)).flatMap Token.flowReach), reporting := state.reachReported (((flows.map (Token.flow · scope)).flatMap Token.flowReach).map (·.1)) } := by
   simp only [State.emit]
 
-theorem closeItem_eq (state : State) (id : Nat) :
-    state.closeItem id = { state with openItems := state.openItems.filter (·.id != id) } := by simp only [State.closeItem]
+theorem putItem_eq (state : State) (item : OpenItem) : state.putItem item = { state with
+      openItems := state.openItems.insert item.id item
+      attached := itemsPut (itemsDrop state.attached item.id ((state.openItems[item.id]?).bind (·.attachedTo))) item.id
+        item.attachedTo
+      elements := itemsPut (itemsDrop state.elements item.id ((state.openItems[item.id]?).bind (·.byElement))) item.id
+        item.byElement
+      busyCount := busyUnmark (busyMark state.busyCount item.busy) ((state.openItems[item.id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[item.id]?).toList.flatMap OpenItem.busy)
+      reachIn := reachUnmark (reachMark state.reachIn item.elementReach) ((state.openItems[item.id]?).toList.flatMap OpenItem.elementReach), reporting := state.reachReported ((item.elementReach ++ (state.openItems[item.id]?).toList.flatMap OpenItem.elementReach).map (·.1)) } := by
+  simp only [State.putItem]
+
+theorem closeItem_eq (state : State) (id : ItemKey) : state.closeItem id = { state with
+      openItems := state.openItems.erase id
+      attached := itemsDrop state.attached id ((state.openItems[id]?).bind (·.attachedTo))
+      elements := itemsDrop state.elements id ((state.openItems[id]?).bind (·.byElement))
+      busyCount := busyUnmark state.busyCount ((state.openItems[id]?).toList.flatMap OpenItem.busy), idled := idleReport state.idled state.issuing ((state.openItems[id]?).toList.flatMap OpenItem.busy)
+      reachIn := reachUnmark state.reachIn ((state.openItems[id]?).toList.flatMap OpenItem.elementReach), reporting := state.reachReported (((state.openItems[id]?).toList.flatMap OpenItem.elementReach).map (·.1)) } := by
+  simp only [State.closeItem]
+
+/-- `startReserved` keeps the open items, so a premise on them carries to the state it begins. -/
+theorem startReserved_openItems (state : State) (occurrence : Occurrence) (sourceType : String) :
+    (state.startReserved occurrence sourceType).1.openItems = state.openItems := by
+  cases begun : occurrence.begun <;> simp only [State.startReserved, begun, State.recordStart] <;> rfl
 
 /-- A subscription's item waits for a trigger: no effect result or incident command closes it. -/
 theorem triggers_await : (∀ detail, AwaitsTrigger (.timer detail)) ∧ (∀ detail, AwaitsTrigger (.message detail)) ∧
     (∀ detail, AwaitsTrigger (.signal detail)) ∧ ∀ detail, AwaitsTrigger (.conditional detail) :=
-  ⟨fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩⟩
-
-theorem closeOwnItems_eq (state : State) (id : Nat) :
-    state.closeOwnItems id = { state with openItems := state.openItems.filter (·.occurrence != id) } := by
-  simp only [State.closeOwnItems]
+  ⟨fun _ => ⟨rfl, rfl, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩, fun _ => ⟨rfl, rfl, rfl⟩⟩
 
 theorem removeVariable_variables (state : State) (target : ScopeOccurrenceId) (name : String) :
-    (state.removeVariable target name).variables = state.variables.map fun vars =>
-      if vars.scope == target then { vars with entries := vars.entries.filter (·.1 != name) } else vars := by
+    (state.removeVariable target name).variables = state.variables.modify target (·.erase name) := by
   simp only [State.removeVariable]
 
 /-! ### What the hooks read of the operations they apply
 
 `State.visible`, `State.owner?`, `State.declaring?` and `State.instanceRoot` search the scope chain by auxiliary
-functions of the fuel that only this module can name. Each equation states its search as some function of the fuel,
-run from `scopes.length` and given one step at a time, so `Kernel.Laws.State.Chain` derives what they find without
-opening a body. -/
+functions of the key that only this module can name. Each equation states its search as some function of fuel, run
+from one step per segment of the key and one more, and given one step at a time, so `Kernel.Laws.State.Chain` derives
+what they find without opening a body. -/
 
 /-- Whether a scope occurrence is a called instance's root reads its own record alone. -/
 theorem calledRoot_eq (state : State) (scope : ScopeOccurrenceId) :
-    state.calledRoot scope = ((state.scopes.find? (·.id == scope)).bind (·.calledInstance)).isSome := by
+    state.calledRoot scope = ((state.scopeOf? scope).bind (·.calledInstance)).isSome := by
   simp only [State.calledRoot]
 
 /-- The scope occurrence an occurrence owns stands. -/
-theorem localScope?_stands {state : State} {host : Nat} {scope : ScopeOccurrenceId}
+theorem localScope?_stands {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId}
     (found : state.localScope? host = some scope) : ∃ entry ∈ state.scopes, entry.id = scope := by
   obtain ⟨entry, member, same⟩ := Option.map_eq_some_iff.mp (by simpa only [State.localScope?] using found)
-  exact ⟨entry, List.mem_of_find?_eq_some member, same⟩
+  exact ⟨entry, (mem_ownedBy (List.mem_of_find?_eq_some member)).1, same⟩
+
+/-- An occurrence's own scope is the first scope occurrence it owns that no called instance roots, else `scope`. -/
+theorem ownScope_eq (state : State) (host : OccurrenceId) (scope : ScopeOccurrenceId) :
+    state.ownScope host scope = (((state.ownedBy host).find? (·.calledInstance.isNone)).map (·.id)).getD scope := by
+  simp only [State.ownScope, State.localScope?]
 
 /-- A frame shows every name but an item of a Scope other than its own element. -/
 theorem shows_eq (state : State) (program : Program) (scope : ScopeOccurrenceId) (name : String) :
     state.shows program scope name =
-      (program.itemScope? name).all fun declaring => ((state.scopes.find? (·.id == scope)).bind (·.element)) == some declaring := by
+      (program.itemScope? name).all fun declaring => ((state.scopeOf? scope).bind (·.element)) == some declaring := by
   unfold State.shows
   cases program.itemScope? name <;> rfl
+
+/-- A search's parent step: the parent of the record it finds, which is its key's parent when the record stands. -/
+theorem find_parent (state : State) (x : ScopeOccurrenceId) :
+    (state.scopeOf? x).bind (·.parent) = if state.stands x then x.parent? else none := by
+  cases found : state.scopeOf? x with
+  | none => simp [State.stands, found]
+  | some entry =>
+    have same : entry.id = x := (scopeOf?_some found).2
+    simp [State.stands, found, ScopeOccurrence.parent, same]
+
+/-- A search by key, given fuel one step at a time: the shape `Kernel.Laws.State.Chain` reasons over. The executable
+searches climb the key itself, so each needs exactly one step per segment and one more; a run with that much fuel is
+the search (`visible_go`, `owner?_go`, `declaring?_go`, `instanceRoot_go`). -/
+private def visibleWalk (state : State) (program : Program) : Nat → Option ScopeOccurrenceId → List (String × Value)
+  | 0, _ => []
+  | _ + 1, none => []
+  | fuel + 1, some id => state.frame program id ++
+      if state.calledRoot id then [] else visibleWalk state program fuel ((state.scopeOf? id).bind (·.parent))
+
+private def ownerWalk (state : State) (name : String) : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId
+  | 0, _ => none
+  | fuel + 1, current =>
+    if state.bindsOwn current name then some current
+    else if state.calledRoot current then none
+    else ((state.scopeOf? current).bind (·.parent)).bind (ownerWalk state name fuel)
+
+private def declaringWalk (state : State) (element : ElementId) : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId
+  | 0, _ => none
+  | fuel + 1, current =>
+    if ((state.scopeOf? current).bind (·.element)) == some element then some current
+    else if state.calledRoot current then none
+    else ((state.scopeOf? current).bind (·.parent)).bind (declaringWalk state element fuel)
+
+private def rootWalk (state : State) : Nat → ScopeOccurrenceId → ScopeOccurrenceId
+  | 0, _ => State.root
+  | fuel + 1, current =>
+    if state.calledRoot current then current
+    else ((state.scopeOf? current).bind (·.parent)).elim State.root (rootWalk state fuel)
+
+private theorem visibleWalk_none (state : State) (program : Program) (fuel : Nat) : visibleWalk state program fuel none = [] := by
+  cases fuel <;> simp [visibleWalk]
+
+/-- A search's step at a key with no segment: the key is the root, which has no parent. -/
+private theorem root_of_nil {scope : ScopeOccurrenceId} (same : scope.segments = []) : scope = State.root :=
+  ScopeOccurrenceId.ext (by simp [same, State.root, ScopeOccurrenceId.ofSegments_segments])
+
+private theorem visible_walk (state : State) (program : Program) :
+    ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments) fuel, segments.length < fuel →
+      State.visible.go state program segments scope same = visibleWalk state program fuel (some scope)
+  | [], scope, same, fuel + 1, _ => by
+    cases root_of_nil same
+    simp [State.visible.go, visibleWalk, find_parent, visibleWalk_none, State.root]
+  | segment :: rest, scope, same, fuel + 1, enough => by
+    simp only [State.visible.go, visibleWalk, find_parent, ScopeOccurrenceId.parent?_up same]
+    by_cases stands : state.stands scope <;>
+      simp [stands, visible_walk state program rest (.ofSegments rest) (ScopeOccurrenceId.ofSegments_segments rest) fuel (by simp at enough; omega), visibleWalk_none]
+
+private theorem owner_walk (state : State) (name : String) :
+    ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments) fuel, segments.length < fuel →
+      State.owner?.go state name segments scope same = ownerWalk state name fuel scope
+  | [], scope, same, fuel + 1, _ => by
+    cases root_of_nil same
+    simp only [State.owner?.go, ownerWalk, find_parent, State.root, ScopeOccurrenceId.parent?_nil]
+    by_cases d : state.bindsOwn (.ofSegments []) name <;> by_cases c : state.calledRoot (.ofSegments []) <;> simp [d, c]
+  | segment :: rest, scope, same, fuel + 1, enough => by
+    simp only [State.owner?.go, ownerWalk, find_parent, ScopeOccurrenceId.parent?_up same]
+    by_cases stands : state.stands scope <;>
+      simp [stands, owner_walk state name rest (.ofSegments rest) (ScopeOccurrenceId.ofSegments_segments rest) fuel (by simp at enough; omega)]
+
+private theorem declaring_walk (state : State) (element : ElementId) :
+    ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments) fuel, segments.length < fuel →
+      State.declaring?.go state element segments scope same = declaringWalk state element fuel scope
+  | [], scope, same, fuel + 1, _ => by
+    cases root_of_nil same
+    simp only [State.declaring?.go, declaringWalk, find_parent, State.root, ScopeOccurrenceId.parent?_nil]
+    by_cases c : state.calledRoot (.ofSegments []) <;> simp [c]
+  | segment :: rest, scope, same, fuel + 1, enough => by
+    simp only [State.declaring?.go, declaringWalk, find_parent, ScopeOccurrenceId.parent?_up same]
+    by_cases stands : state.stands scope <;>
+      simp [stands, declaring_walk state element rest (.ofSegments rest) (ScopeOccurrenceId.ofSegments_segments rest) fuel (by simp at enough; omega)]
+
+private theorem root_walk (state : State) :
+    ∀ segments (scope : ScopeOccurrenceId) (same : scope.segments = segments) fuel, segments.length < fuel →
+      State.instanceRoot.go state segments scope same = rootWalk state fuel scope
+  | [], scope, same, fuel + 1, _ => by
+    cases root_of_nil same
+    simp only [State.instanceRoot.go, rootWalk, find_parent, State.root, ScopeOccurrenceId.parent?_nil]
+    cases fuel <;> by_cases stands : state.stands (.ofSegments []) <;> simp [stands, rootWalk]
+  | segment :: rest, scope, same, fuel + 1, enough => by
+    simp only [State.instanceRoot.go, rootWalk, find_parent, ScopeOccurrenceId.parent?_up same]
+    by_cases stands : state.stands scope <;>
+      simp [stands, root_walk state rest (.ofSegments rest) (ScopeOccurrenceId.ofSegments_segments rest) fuel (by simp at enough; omega)]
 
 /-- `State.visible`: each frame's shown bindings, innermost first, up to and including a called root. -/
 theorem visible_go (state : State) (program : Program) :
     ∃ go : Nat → Option ScopeOccurrenceId → List (String × Value),
-      (∀ scope, state.visible program scope = go state.scopes.length (some scope)) ∧ (∀ current, go 0 current = []) ∧
+      (∀ scope, state.visible program scope = go (scope.segments.length + 1) (some scope)) ∧ (∀ current, go 0 current = []) ∧
       (∀ fuel, go (fuel + 1) none = []) ∧ ∀ fuel id, go (fuel + 1) (some id) =
-        (((state.variables.find? (·.scope == id)).map (·.entries)).getD []).filter (state.shows program id ·.1) ++
-          if state.calledRoot id then [] else go fuel ((state.scopes.find? (·.id == id)).bind (·.parent)) := by
-  refine ⟨State.visible.go state program, fun _ => rfl, fun _ => by simp [State.visible.go], fun _ => rfl, fun _ _ => ?_⟩
-  simp only [State.visible.go]
-  split <;> simp
+        (state.ownVariables id).filter (state.shows program id ·.1) ++
+          if state.calledRoot id then [] else go fuel ((state.scopeOf? id).bind (·.parent)) :=
+  ⟨visibleWalk state program, fun scope => visible_walk state program scope.segments scope rfl _ (by omega),
+    fun _ => by rfl, fun _ => rfl, fun _ _ => by rfl⟩
 
 /-- `State.owner?`: the first scope occurrence whose frame binds the name, up to and including a called root. -/
 theorem owner?_go (state : State) (name : String) :
     ∃ go : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId,
-      (∀ scope, state.owner? scope name = go state.scopes.length scope) ∧ (∀ current, go 0 current = none) ∧
+      (∀ scope, state.owner? scope name = go (scope.segments.length + 1) scope) ∧ (∀ current, go 0 current = none) ∧
       ∀ fuel current, go (fuel + 1) current =
-        if ((state.variables.find? (·.scope == current)).map (·.entries.any (·.1 == name))).getD false then some current
+        if (state.variables.getD current ∅).contains name then some current
         else if state.calledRoot current then none
-        else ((state.scopes.find? (·.id == current)).bind (·.parent)).bind (go fuel) :=
-  ⟨State.owner?.go state _, fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
+        else ((state.scopeOf? current).bind (·.parent)).bind (go fuel) :=
+  ⟨ownerWalk state name, fun scope => owner_walk state name scope.segments scope rfl _ (by omega), fun _ => rfl,
+    fun _ _ => rfl⟩
 
 /-- `State.declaring?`: the first occurrence of the element, up to and including a called root. -/
 theorem declaring?_go (state : State) (element : ElementId) :
     ∃ go : Nat → ScopeOccurrenceId → Option ScopeOccurrenceId,
-      (∀ scope, state.declaring? scope element = go state.scopes.length scope) ∧ (∀ current, go 0 current = none) ∧
+      (∀ scope, state.declaring? scope element = go (scope.segments.length + 1) scope) ∧ (∀ current, go 0 current = none) ∧
       ∀ fuel current, go (fuel + 1) current =
-        if ((state.scopes.find? (·.id == current)).bind (·.element)) == some element then some current
+        if ((state.scopeOf? current).bind (·.element)) == some element then some current
         else if state.calledRoot current then none
-        else ((state.scopes.find? (·.id == current)).bind (·.parent)).bind (go fuel) :=
-  ⟨State.declaring?.go state element, fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
+        else ((state.scopeOf? current).bind (·.parent)).bind (go fuel) :=
+  ⟨declaringWalk state element, fun scope => declaring_walk state element scope.segments scope rfl _ (by omega), fun _ => rfl,
+    fun _ _ => rfl⟩
 
 /-- `State.instanceOf`: the identifier its instance root's record calls, else the instance's own. -/
 theorem instanceOf_root (state : State) (scope : ScopeOccurrenceId) : state.instanceOf scope =
-    ((state.scopes.find? (·.id == state.instanceRoot scope)).bind (·.calledInstance)).getD state.instanceId := by
+    ((state.scopeOf? (state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId) := by
   simp only [State.instanceOf]
+
+/-- A scope occurrence's process instance is tabled: it is the instance's own name or a called root's. -/
+theorem instanceOf_tabled {s : State} (issued : IssuedBelow s) (x : ScopeOccurrenceId) : NameTabled s (s.instanceOf x) := by
+  rw [instanceOf_root]
+  cases found : s.scopeOf? (s.instanceRoot x) with
+  | none => exact trivial
+  | some y =>
+    cases called : y.calledInstance with
+    | none => simp only [Option.bind_some, called, Option.getD_none]; exact trivial
+    | some name =>
+      simp only [Option.bind_some, called, Option.getD_some]
+      exact issued.names y (scopeOf?_some found).1 name called
 
 /-- `State.instanceRoot`: the first called root, else the process root. -/
 theorem instanceRoot_go (state : State) :
     ∃ go : Nat → ScopeOccurrenceId → ScopeOccurrenceId,
-      (∀ scope, state.instanceRoot scope = go state.scopes.length scope) ∧ (∀ current, go 0 current = State.root) ∧
+      (∀ scope, state.instanceRoot scope = go (scope.segments.length + 1) scope) ∧ (∀ current, go 0 current = State.root) ∧
       ∀ fuel current, go (fuel + 1) current =
         if state.calledRoot current then current
-        else ((state.scopes.find? (·.id == current)).bind (·.parent)).elim State.root (go fuel) := by
-  refine ⟨State.instanceRoot.go state, fun _ => rfl, fun _ => rfl, fun _ _ => ?_⟩
-  simp only [State.instanceRoot.go]
-  split
-  · rfl
-  · split <;> rename_i found <;> rw [found] <;> rfl
+        else ((state.scopeOf? current).bind (·.parent)).elim State.root (go fuel) :=
+  ⟨rootWalk state, fun scope => root_walk state scope.segments scope rfl _ (by omega), fun _ => rfl, fun _ _ => rfl⟩
 
 /-- A start's fresh instance, which `Kernel.Laws.State.Keeps` reads through this lemma alone. -/
 theorem initial_eq (instanceId : String) (variables : List (String × Value)) (businessKey : Option String) :
     State.initial instanceId variables businessKey =
       { instanceId
-        scopes := [{ id := State.root, element := none, parent := none }]
-        variables := [{ scope := State.root, entries := keyed variables }]
+        scopeMap := (∅ : ScopeMap).insert State.root { id := State.root, element := none, position := 0 }
+        variables := (∅ : TreeMap ScopeOccurrenceId Variables compare).insert State.root (Variables.ofBindings variables)
         slots := { instances := [{ root := State.root, businessKey }] } } := by
   simp only [State.initial]
-
-/-! ## The subtree of a scope occurrence -/
-
-/-- The search ends with everything it met, closed under children: its fuel outlasts the scope occurrences, since it
-meets each at most once. -/
-private theorem search_go {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} :
-    ∀ (fuel : Nat) (seen frontier : List ScopeOccurrenceId), Search s scope seen frontier →
-      s.scopes.length < fuel + seen.length →
-      (∀ x ∈ seen ++ frontier, x ∈ State.subtree.go s fuel frontier seen) ∧
-      (∀ x ∈ State.subtree.go s fuel frontier seen, Within s x scope) ∧
-      ∀ p ∈ State.subtree.go s fuel frontier seen, ∀ child ∈ s.scopes, child.parent = some p →
-        child.id ∈ State.subtree.go s fuel frontier seen
-  | 0, seen, frontier, search, bound => by
-    have nodup : seen.Nodup := (List.nodup_append.mp search.nodup).1
-    have : seen.length ≤ s.scopes.length := by
-      simpa [scopeIds] using nodup.length_le_of_subset fun x member => search.present x (List.mem_append_left _ member)
-    omega
-  | fuel + 1, seen, [], search, _ => by
-    simp only [State.subtree.go]
-    refine ⟨fun x member => by simpa using member, fun x member => search.within x (by simpa using member), ?_⟩
-    intro p member child inside linked
-    simpa using search.closed p member child inside linked
-  | fuel + 1, seen, next :: rest, search, bound => by
-    simp only [State.subtree.go]
-    obtain ⟨met, within, closed⟩ := search_go formed fuel _ _ (search_step formed search) (by simp; omega)
-    refine ⟨fun x member => met x ?_, within, closed⟩
-    rcases List.mem_append.mp member with old | here
-    · exact List.mem_append_left _ (List.mem_append_left _ old)
-    · rcases List.mem_cons.mp here with rfl | later
-      · exact List.mem_append_left _ (List.mem_append_right _ (List.mem_singleton.mpr rfl))
-      · exact List.mem_append_right _ (List.mem_append_left _ later)
-
-/-- In a well-formed state, the subtree of a present scope occurrence is exactly what lies within it. -/
-theorem subtree_iff {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} (present : scope ∈ scopeIds s)
-    (x : ScopeOccurrenceId) : x ∈ s.subtree scope ↔ Within s x scope := by
-  have initial : Search s scope [] [scope] :=
-    ⟨by simpa using present, by simp, by simpa using Within.refl scope, by simp, by simp⟩
-  obtain ⟨met, within, closed⟩ := search_go formed (s.scopes.length + 1) [] [scope] initial (by simp)
-  exact ⟨within x, fun inside => inside.closed_mem (met scope (by simp)) closed⟩
 
 /-! ## Process instances -/
 
@@ -466,115 +834,113 @@ theorem subtree_iff {s : State} (formed : WellFormed program s) {scope : ScopeOc
 theorem keyOf_eq (state : State) (occurrence : Occurrence) : state.keyOf occurrence = key state occurrence := by
   simp only [State.keyOf, key]
 
-private theorem find_entry {s : State} (nodup : (scopeIds s).Nodup) {entry : ScopeOccurrence} (member : entry ∈ s.scopes) :
-    s.scopes.find? (·.id == entry.id) = some entry := by
-  cases found : s.scopes.find? (·.id == entry.id) with
-  | none => have := List.find?_eq_none.mp found entry member; simp at this
-  | some other =>
-    have same : other.id = entry.id := by simpa using List.find?_some found
-    exact congrArg some (nodup_map_eq nodup (List.mem_of_find?_eq_some found) member same)
 
 /-- `State.instanceOf` reads the process instance `InstanceIn` states, in a state whose scope identifiers are distinct
-and whose parentless scope occurrences are the root: its search's fuel, one step per scope occurrence, outlasts the
-chain. -/
-theorem instanceOf_eq {s : State} (nodup : (scopeIds s).Nodup)
+and whose parentless scope occurrences are the root: its search takes one step per segment of the key and one more, and
+the chain climbs one segment per step. -/
+theorem instanceOf_eq {s : State} (keyed : ScopesKeyed s.scopeMap)
     (parentless : ∀ entry ∈ s.scopes, entry.parent = none → entry.id = State.root) {x : ScopeOccurrenceId}
-    {name : String} {chain : List ScopeOccurrence} (reading : InstanceIn s x name chain)
-    (distinct : (chain.map (·.id)).Nodup) : s.instanceOf x = name := by
-  have bound : chain.length ≤ s.scopes.length := by
-    have := distinct.length_le_of_subset (l₂ := scopeIds s) fun id member => by
-      obtain ⟨entry, inside, named⟩ := List.mem_map.mp member
-      exact List.mem_map.mpr ⟨entry, reading.mem entry inside, named⟩
-    simpa [scopeIds] using this
+    {name : InstanceName} {chain : List ScopeOccurrence} (reading : InstanceIn s x name chain)
+    (_distinct : (chain.map (·.id)).Nodup) : s.instanceOf x = name := by
+  have bound : ∀ {x name chain}, InstanceIn s x name chain → chain.length ≤ x.segments.length + 1 := by
+    intro x name chain reading
+    induction reading with
+    | called => simp
+    | up entry parent _ _ _ _ link _ ih =>
+      obtain ⟨_, keyed⟩ := ScopeOccurrenceId.parent?_eq_some.mp (by simpa only [ScopeOccurrence.parent] using link)
+      simp [keyed]; omega
+    | root => simp
   have go : ∀ fuel, chain.length ≤ fuel →
-      ((s.scopes.find? (·.id == State.instanceRoot.go s fuel x)).bind (·.calledInstance)).getD s.instanceId = name := by
-    clear bound distinct
+      ((s.scopeOf? (rootWalk s fuel x)).bind (·.calledInstance)).getD (.named s.instanceId) = name := by
+    clear _distinct
     induction reading with
     | called entry name member called =>
       intro fuel enough
       obtain ⟨fuel, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by simp at enough; omega⟩
-      simp [State.instanceRoot.go, State.calledRoot, find_entry nodup member, called]
+      simp [rootWalk, State.calledRoot, scopeOf?_of_mem keyed member, called]
     | up entry parent name chain member uncalled link _ ih =>
       intro fuel enough
       obtain ⟨fuel, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by simp at enough; omega⟩
-      simp only [State.instanceRoot.go, State.calledRoot, find_entry nodup member, Option.bind_some, uncalled,
+      simp only [rootWalk, State.calledRoot, scopeOf?_of_mem keyed member, Option.bind_some, uncalled,
         Option.isSome_none, Bool.false_eq_true, ite_false, link]
       exact ih fuel (by simp at enough; omega)
     | root entry member uncalled orphan =>
       intro fuel enough
       obtain ⟨fuel, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by simp at enough; omega⟩
       have named := parentless entry member orphan
-      simp only [State.instanceRoot.go, State.calledRoot, find_entry nodup member, Option.bind_some, uncalled,
+      simp only [rootWalk, State.calledRoot, scopeOf?_of_mem keyed member, Option.bind_some, uncalled,
         Option.isSome_none, Bool.false_eq_true, ite_false, orphan, ← named]
-      simp
-  exact go _ bound
-
-/-- A scope occurrence keeps its process instance through a change that keeps the instance identifier and the scope
-occurrences it lies within, into a state whose scope identifiers are distinct and whose parentless scope occurrences
-are the root. -/
-theorem instanceOf_kept {s t : State} (formed : WellFormed program s) (nodup : (scopeIds t).Nodup)
-    (parentless : ∀ entry ∈ t.scopes, entry.parent = none → entry.id = State.root) (same : t.instanceId = s.instanceId)
-    {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) (above : ∀ entry ∈ s.scopes, Within s x entry.id → entry ∈ t.scopes) :
-    t.instanceOf x = s.instanceOf x := by
-  obtain ⟨name, chain, reading, rest⟩ := instanceIn_exists formed present
-  obtain ⟨distinct, within⟩ := rest
-  have parentlessBefore : ∀ entry ∈ s.scopes, entry.parent = none → entry.id = State.root := fun entry member orphan =>
-    (formed.rooted.2.1 entry member).mp orphan
-  rw [instanceOf_eq formed.distinct.scopes parentlessBefore reading distinct,
-    instanceOf_eq nodup parentless (reading.transport (fun entry inside => above entry (reading.mem entry inside)
-      (within entry inside)) same) distinct]
+      simp [scopeOf?_of_mem keyed member, uncalled]
+  simp only [State.instanceOf]
+  rw [show State.instanceRoot s x = rootWalk s (x.segments.length + 1) x from root_walk s x.segments x rfl _ (by omega)]
+  exact go _ (bound reading)
 
 /-! ## Issuing and beginning occurrences -/
-
-/-- `State.activate` steps the counter of its key above every count that counter had. -/
-theorem activate_activated {state : State} (keyed : ActivationsKeyed state) (inst : String) (element : ElementId)
-    (role : ActivationRole) :
-    Activated state (state.activate inst element role).1 inst element role (state.activate inst element role).2 := by
-  refine ⟨by simp [State.activate], fun count member named same roled => ?_, by simp [State.activate]⟩
-  have found : state.activations.find?
-      (fun entry => entry.processInstance == inst && entry.element == element && entry.role == role) = some count := by
-    cases lookup : state.activations.find?
-        (fun entry => entry.processInstance == inst && entry.element == element && entry.role == role) with
-    | none =>
-      have := List.find?_eq_none.mp lookup count member
-      simp [named, same, roled] at this
-    | some other =>
-      have hit := List.find?_some lookup
-      simp only [Bool.and_eq_true, beq_iff_eq] at hit
-      refine congrArg some (nodup_map_eq keyed.keys (List.mem_of_find?_eq_some lookup) member ?_)
-      simp [hit.1.1, hit.1.2, hit.2, named, same, roled]
-  simp [State.activate, found]
 
 /-- A reservation keeps the feature slots. -/
 theorem reserve_slots (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
     (state.reserve element scope).1.slots = state.slots := by
-  simp [State.reserve, State.activate, State.issue]
+  simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
 
 /-- `State.reserve`. -/
 theorem reserve_reserves (state : State) (element : ElementId) (scope : ScopeOccurrenceId) :
     Reserves state (state.reserve element scope).1 element scope (state.reserve element scope).2 := by
   have instances : ∀ x, (state.reserve element scope).1.instanceOf x = state.instanceOf x :=
-    instanceOf_congr (by simp [State.reserve, State.activate, State.issue])
-      (by simp [State.reserve, State.activate, State.issue])
-  refine ⟨by simp [State.reserve, State.activate, State.issue], by simp [State.reserve, State.activate, State.issue],
-    by simp [State.reserve, State.activate, State.issue], by simp [State.reserve], by simp [State.reserve],
-    by simp [State.reserve], by simp [State.reserve], fun keyed => ?_, by simp [State.reserve, State.activate, State.issue],
-    instances, by simp [State.reserve, State.activate, State.issue],
-    by simp [State.reserve, State.activate, State.issue], by simp [State.reserve, State.activate, State.issue],
-    by simp [State.reserve, State.activate, State.issue], by simp [State.reserve, State.activate, State.issue],
-    by simp [State.reserve, State.activate, State.issue], by simp [State.reserve, State.activate, State.issue],
-    by simp [State.reserve, State.activate, State.issue], by simp [State.reserve, State.activate, State.issue],
-    by simp [State.reserve, State.activate, State.issue], rfl⟩
-  obtain ⟨activations, above, positive⟩ := activate_activated keyed (state.instanceOf scope) element .element
-  exact ⟨by simpa [State.reserve, State.issue] using activations, by simpa [State.reserve, State.issue] using above,
-    by simpa [State.reserve] using positive⟩
+    instanceOf_congr (by rfl)
+      (by rfl)
+  have id : (state.reserve element scope).2.id = { scope, element, ordinal := .fresh state.issuing state.issueNext } := by
+    simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
+  have issued : (state.reserve element scope).1.issued =
+      (state.issued.insert (.fresh state.issuing state.issueNext) (.occurrence { parent := scope, element })).insert
+        (.fresh state.issuing (state.issueNext + 1)) (.activation { processInstance := state.instanceOf scope, element, role := .element }) := by
+    simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
+  have next := occurrence_next₂ (before := state) (after := (state.reserve element scope).1) (scope := scope)
+    (element := element) (by rfl)
+    (by rfl) (by rfl) issued
+  refine {
+      occurrenceMap := by rfl,
+      fresh := fun fresh _ => id ▸ next.1 fresh,
+      issued := fun fresh within => id ▸ next.2.1 fresh (by simpa [State.reserve] using within),
+      occurrenceGrows := next.2.2, table := fun fresh => .insert_insert fresh issued,
+      slotsFrom := fun fresh below _ _ held => (slots_of_activate issued held).imp (fun held => held) fun same => by
+        subst same; exact (instanceOf_tabled below scope).grow (.insert_insert fresh issued),
+      issuer := fun fresh => fresh.issue_issue issued (by rfl) (by rfl) (by rfl),
+      scopeOrdinals := by rfl, kind := by rfl,
+      occurrenceOrdinals := by rfl,
+      placed := by rfl, role := by rfl, unbegun := by rfl, freshKey := by rw [id]; exact isFresh_fresh _ _,
+      positioned := fun unit index same => by
+        have taken : (state.reserve element scope).2.position = .fresh state.issuing state.issueNext := by
+          simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
+        rw [taken] at same; cases same; rw [issued]
+        exact ⟨_, double_first _ _ _ _ _⟩,
+      activated := fun keyed => ?_, scopeMap := by rfl,
+      instances := instances, instanceId := by rfl,
+      itemMap := by simp [State.reserve, State.activate, State.issueOccurrence, State.issue],
+      tokens := by rfl,
+      signals := by rfl,
+      queues := .of_eq (by rfl)
+        (by rfl)
+        (by rfl)
+        (by rfl),
+      variables := by rfl,
+      journal := by rfl, transitions := by rfl,
+      issuing := by rfl,
+      busyCount := by rfl, idled := by rfl, reporting := by rfl,
+      draft := by rfl,
+      status := by rfl,
+      failure := by rfl,
+      slots := by rfl, continued := rfl, keyed := by rw [id] }
+  have numbered : (state.reserve element scope).2.activation = .fresh state.issuing (state.issueNext + 1) := by
+    simp [State.reserve, State.activate, State.issueOccurrence, State.issue]
+  rw [numbered]
+  exact Activated.of_issue_issue issued (by rfl)
 
 /-- `State.recordStart` journals the start under the key its result reads. -/
 private theorem recordStart_started (state : State) (occurrence : Occurrence) (sourceType : String) :
     (State.recordStart state occurrence sourceType).draft.started = state.draft.started ++ [{
       occurrence := key (State.recordStart state occurrence sourceType) occurrence, owner := occurrence.scope, sourceType }] := by
   have same : key (State.recordStart state occurrence sourceType) occurrence = key state occurrence :=
-    key_congr (instanceOf_congr (by simp [State.recordStart]) (by simp [State.recordStart]) _)
+    key_congr (instanceOf_congr (by rfl) (by rfl) _)
   rw [same]
   simp only [State.recordStart, keyOf_eq]
 
@@ -588,10 +954,19 @@ theorem startReserved_starts (state : State) {occurrence : Occurrence} (sourceTy
   revert instances
   simp only [State.startReserved, unbegun, Bool.false_eq_true, ite_false]
   intro instances
-  refine ⟨by simp [State.recordStart], ?_, by simp [State.recordStart], instances, by simp [State.recordStart],
-    by simp [State.recordStart], by simp [State.recordStart], by simp [State.recordStart], by simp [State.recordStart],
-    by simp [State.recordStart], by simp [State.recordStart], by simp [State.recordStart], by simp [State.recordStart],
-    by simp [State.recordStart], by simp [State.recordStart], by simp [State.recordStart]⟩
+  refine {
+      occurrenceMap := by rfl, started := ?_,
+      scopeMap := by rfl, instances := instances, scopeOrdinals := by rfl,
+      instanceId := by rfl, activations := by rfl,
+      occurrenceOrdinals := by rfl, itemMap := by simp [State.recordStart],
+      tokens := by rfl, signals := by rfl,
+      queues := .of_eq (by rfl) (by rfl) (by rfl)
+        (by rfl),
+      variables := by rfl, journal := by rfl, transitions := by rfl,
+      ended := by rfl, status := by rfl,
+      failure := by rfl, slots := by rfl,
+      issued := by rfl, issuing := by rfl,
+      issueNext := by rfl }
   rw [recordStart_started]
   simp [key]
 
@@ -600,16 +975,16 @@ theorem startReserved_begun (state : State) {occurrence : Occurrence} (sourceTyp
     (begun : occurrence.begun = true) : state.startReserved occurrence sourceType = (state, occurrence) := by
   simp [State.startReserved, begun]
 
-/-- `State.beginOccurrence` in a state whose counters are keyed. -/
-theorem beginOccurrence_begins {state : State} (keyed : ActivationsKeyed state) (request : BeginRequest)
-    (role : ActivationRole) (sourceType : String) :
+/-- `State.beginOccurrence` in a state whose counters are keyed and whose occurrences sit under their keys, so a
+reservation its lookup misses is held nowhere. -/
+theorem beginOccurrence_begins {state : State} (request : BeginRequest)
+    (keyed : request.reserved.isSome → OccurrencesKeyed state.occurrenceMap) (role : ActivationRole) (sourceType : String) :
     Begins state (state.beginOccurrence request role sourceType).1 request role sourceType
       (state.beginOccurrence request role sourceType).2 := by
-  have activated := activate_activated keyed (state.instanceOf request.scope) request.element role
   have instances : ∀ x, (state.beginOccurrence request role sourceType).1.instanceOf x = state.instanceOf x :=
     instanceOf_congr (beginOccurrence_keeps state request role sourceType).1 (by
       simp only [State.beginOccurrence, State.recordStart]
-      split <;> simp [State.activate, State.issue])
+      (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue])
   have keeps := beginOccurrence_keeps state request role sourceType
   revert instances keeps
   simp only [State.beginOccurrence]
@@ -617,268 +992,191 @@ theorem beginOccurrence_begins {state : State} (keyed : ActivationsKeyed state) 
   · rename_i reserved found
     obtain ⟨id, named, lookup⟩ := Option.bind_eq_some_iff.mp found
     obtain ⟨member, same⟩ := occurrence?_some lookup
-    intro instances keeps
-    refine ⟨by simp [State.recordStart], by rw [recordStart_started], rfl, rfl,
-      .inl ⟨reserved, member, same ▸ named, rfl, rfl, rfl, rfl, by simp [State.recordStart], by simp [State.recordStart]⟩,
-      keeps.1, instances, by simp [State.recordStart], by simp [State.recordStart], by simp [State.recordStart],
-      by simp [State.recordStart], keeps.2.1, by simp [State.recordStart], by simp [State.recordStart],
-      by simp [State.recordStart], by simp [State.recordStart], by simp [State.recordStart], rfl⟩
+    subst same
+    split
+    · rename_i placed
+      have placed : reserved.id.scope = request.scope := beq_iff_eq.mp placed
+      intro instances keeps
+      refine {
+          occurrenceMap := by
+            simp only [State.recordStart]
+            rw [Keyed.filter_eq_self fun _ o _ => ?_]
+            by_cases h : o.id = reserved.id
+            · simp [h]
+            · simp [named, Ne.symm h],
+          started := by rw [recordStart_started], scope := rfl, isBegun := rfl,
+          source := .inl ⟨reserved, member, named, placed, rfl, rfl, rfl, rfl, by rfl,
+            by rfl⟩,
+          scopeMap := keeps.1, instances := instances, instanceId := by rfl,
+          scopeOrdinals := by rfl, occurrenceOrdinals := by rfl,
+          itemMap := ⟨by rfl, .inl (by rfl)⟩,
+          tokens := by rfl,
+          signals := by rfl, variables := keeps.2.1,
+          queues := .of_eq (by rfl) (by rfl) (by rfl)
+            (by rfl),
+          journal := by rfl, transitions := by rfl,
+          issuing := by rfl, ended := by rfl,
+          status := by rfl, failure := by rfl,
+          slots := by rfl, continued := rfl,
+          table := fun _ => .of_eq (by rfl),
+          slotsFrom := fun _ _ _ _ held => .inl (by simpa [State.recordStart] using held),
+          issuer := fun fresh => fresh.same (by rfl) (by rfl)
+            (by rfl) (by rfl),
+          keyed := placed, positioned := fun _ _ _ => .inl ⟨reserved, member, rfl⟩,
+          committed := fun _ => ⟨reserved, member, rfl, rfl, rfl, named⟩ }
+    · rename_i moved
+      have moved : reserved.id.scope ≠ request.scope := fun same => moved (beq_iff_eq.mpr same)
+      have dropped := Keyed.erase_eq_filter_val (keyed (by simp [named])) reserved.id
+      intro instances keeps
+      refine {
+          occurrenceMap := by
+            simp only [State.recordStart, State.issueOccurrence, State.issue, dropped]
+            congr 1
+            congr 1
+            funext _ o
+            rw [named]
+            by_cases h : o.id = reserved.id
+            · simp only [h, bne_self_eq_false, Bool.false_eq, Bool.or_false, ne_eq, beq_eq_false_iff_ne]
+              exact fun same => moved (by rw [same])
+            · have kept : (o.id != reserved.id) = true := bne_iff_ne.mpr h
+              have unnamed : (some reserved.id != some o.id) = true := bne_iff_ne.mpr fun same => h (Option.some.inj same).symm
+              rw [kept, unnamed, Bool.or_true],
+          started := by rw [recordStart_started]; simp [State.recordStart, State.issueOccurrence, State.issue],
+          scope := rfl, isBegun := rfl, scopeMap := keeps.1, instances := instances, variables := keeps.2.1,
+          continued := rfl, keyed := rfl, positioned := fun _ _ _ => .inl ⟨reserved, member, rfl⟩,
+          committed := fun committed => by simp [State.issueOccurrence, State.issue] at committed,
+          source := .inr (.inl ⟨reserved, member, named, moved, fun fresh _ => ?unissued, fun fresh within => ?reissued,
+            ?grown, rfl, rfl, rfl, ?_, ?_⟩),
+          itemMap := ⟨?_, .inr ⟨reserved.id, named, fun same => moved (congrArg OccurrenceId.scope same), ?_⟩⟩,
+          queues := .of_eq ?_ ?_ ?_ ?_,
+          table := fun fresh => .insert (slot := .occurrence { parent := request.scope, element := reserved.element })
+            fresh.next ?_,
+          slotsFrom := fun _ _ _ _ held => .inl (slots_of_insert (k := .fresh state.issuing state.issueNext) (v := .occurrence { parent := request.scope, element := reserved.element })
+            nofun (by rfl) held),
+          issuer := fun fresh => fresh.issue (slot := .occurrence { parent := request.scope, element := reserved.element })
+            ?_ ?_ ?_ ?_, scopeOrdinals := ?_,
+          occurrenceOrdinals := ?_, instanceId := ?_, tokens := ?_, signals := ?_, journal := ?_, transitions := ?_,
+          issuing := ?_, ended := ?_, status := ?_, failure := ?_, slots := ?_ }
+      case unissued =>
+        simpa [State.issueOccurrence, State.issue] using
+          occurrence_unissued (scope := request.scope) (element := reserved.element) fresh.next
+      case reissued =>
+        exact (occurrence_next (before := state) (scope := request.scope) (element := reserved.element)
+          (by rfl)
+          (by rfl)
+          (by rfl)
+          (by rfl)).2.1 fresh within
+      case grown =>
+        exact fun fresh => (occurrence_next (before := state) (scope := request.scope) (element := reserved.element)
+          (by rfl)
+          (by rfl)
+          (by rfl)
+          (by rfl)).2.2 fresh
+      all_goals simp [State.recordStart, State.issueOccurrence, State.issue, allQueuedTokens, allSignals]
   · rename_i found
-    have shape : (state.activate (state.instanceOf request.scope) request.element role).1 =
-        { state with activations := (state.activate (state.instanceOf request.scope) request.element role).1.activations } := by
-      simp [State.activate]
-    generalize state.activate (state.instanceOf request.scope) request.element role = counted at activated shape ⊢
-    obtain ⟨counter, activation⟩ := counted
-    simp only at shape activated
-    rw [shape]
     intro instances keeps
     have absent : ∀ id, request.reserved = some id → ∀ occurrence ∈ state.occurrences, occurrence.id ≠ id :=
       fun id named occurrence member same => by
-        have := Option.bind_eq_none_iff.mp found id named
-        have := List.find?_eq_none.mp this occurrence member
-        simp [same] at this
-    refine ⟨by simp [State.recordStart, State.issue], by rw [recordStart_started]; simp [State.recordStart, State.issue],
-      rfl, rfl, .inr ⟨absent, by simp [State.issue], by simp [State.recordStart, State.issue], rfl, rfl, ?_⟩,
-      keeps.1, instances, by simp [State.recordStart, State.issue], by simp [State.recordStart, State.issue],
-      by simp [State.recordStart, State.issue], by simp [State.recordStart, State.issue], keeps.2.1,
-      by simp [State.recordStart, State.issue], by simp [State.recordStart, State.issue],
-      by simp [State.recordStart, State.issue], by simp [State.recordStart, State.issue],
-      by simp [State.recordStart, State.issue], rfl⟩
-    exact ⟨by simpa [State.recordStart, State.issue] using activated.activations, activated.above, activated.positive⟩
+        exact occurrence?_none (keyed (by simp [named])) (Option.bind_eq_none_iff.mp found id named) occurrence member same
+    refine {
+        occurrenceMap := by
+          simp only [State.recordStart, State.issueOccurrence, State.issue, State.activate]
+          rw [Keyed.filter_eq_self fun _ o found => ?_]
+          cases named : request.reserved with
+          | none => simp
+          | some id =>
+            have member : o ∈ state.occurrences := mem_occurrenceList.mpr ⟨_, found⟩
+            simp [Ne.symm (absent id named o member)],
+        started := by rw [recordStart_started]; simp [State.recordStart, State.issueOccurrence, State.issue, State.activate], scope := rfl, isBegun := rfl,
+        source := .inr (.inr ⟨absent, fun fresh _ => ?fresh, fun fresh within => ?issued, ?grows, rfl, rfl, ?_⟩),
+        scopeMap := keeps.1, instances := instances, instanceId := by rfl,
+        scopeOrdinals := by rfl,
+        occurrenceOrdinals := by rfl,
+        itemMap := by simp [State.recordStart, State.issueOccurrence, State.issue, State.activate],
+        tokens := by rfl,
+        signals := by rfl, variables := keeps.2.1,
+        queues := .of_eq (by rfl)
+          (by rfl) (by rfl)
+          (by rfl),
+        journal := by rfl, transitions := by rfl,
+        issuing := by rfl,
+        ended := by rfl,
+        status := by rfl,
+        failure := by rfl,
+        slots := by rfl, continued := rfl,
+        table := fun fresh => .insert_insert (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) fresh (by rfl),
+        slotsFrom := fun fresh below _ _ held =>
+          (slots_of_activate (k := .fresh state.issuing state.issueNext) (k' := .fresh state.issuing (state.issueNext + 1))
+            (occurrence := { parent := request.scope, element := request.element })
+            (activation := { processInstance := state.instanceOf request.scope, element := request.element, role })
+            (by rfl) held).imp (fun held => held) fun same => by
+            subst same
+            exact (instanceOf_tabled below request.scope).grow (.insert_insert (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) fresh (by rfl)),
+        issuer := fun fresh => fresh.issue_issue (first := .occurrence { parent := request.scope, element := request.element }) (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role }) (by rfl) (by rfl) (by rfl)
+          (by rfl), keyed := rfl,
+        positioned := fun unit index same => .inr ⟨{ parent := request.scope, element := request.element }, by
+          simp only [State.issueOccurrence, State.issue] at same
+          cases same
+          simp only [State.recordStart, State.issueOccurrence, State.issue, State.activate]
+          exact double_first _ _ _ _ _⟩,
+        committed := fun committed => by simp [State.issueOccurrence, State.issue] at committed }
+    case fresh =>
+      simpa [State.issueOccurrence, State.issue] using
+        occurrence_unissued (scope := request.scope) (element := request.element) fresh.next
+    case issued => exact (occurrence_next₂ (before := state) (scope := request.scope) (element := request.element)
+        (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role })
+        (by rfl) (by rfl) (by rfl)
+        (by rfl)).2.1 fresh within
+    case grows => exact (occurrence_next₂ (before := state) (scope := request.scope) (element := request.element)
+        (second := .activation { processInstance := state.instanceOf request.scope, element := request.element, role })
+        (by rfl) (by rfl) (by rfl)
+        (by rfl)).2.2
+    simp only [State.recordStart, State.issueOccurrence, State.issue, State.activate]
+    exact Activated.of_issue_issue (first := .occurrence { parent := request.scope, element := request.element }) (by rfl) (by rfl)
 
-/-! ## Clearing a scope occurrence -/
+/-- The operations that take no position leave the position counter where it was: only `State.takeCompletion` advances it
+(items issue their positions, DC13). The one law of the run-order counter the compensation proofs read beside it. -/
+theorem positions_kept (state : State) :
+    (∀ element scope, (state.reserve element scope).1.nextCompletion = state.nextCompletion) ∧
+    (∀ request role sourceType, (state.beginOccurrence request role sourceType).1.nextCompletion = state.nextCompletion) ∧
+    (∀ occurrence sourceType, (state.startReserved occurrence sourceType).1.nextCompletion = state.nextCompletion) ∧
+    (∀ target name value, (state.setVariable target name value).nextCompletion = state.nextCompletion) ∧
+    ∀ target name, (state.removeVariable target name).nextCompletion = state.nextCompletion := by
+  refine ⟨fun _ _ => by rfl, fun request role sourceType => ?_,
+    fun occurrence _ => ?_, fun target name value => ?_, fun _ _ => rfl⟩
+  · simp only [State.beginOccurrence, State.recordStart]
+    (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue]
+  · unfold State.startReserved
+    split <;> simp [State.recordStart]
+  · unfold State.setVariable
+    dsimp only
 
-/-- `State.clearInside` of a present scope occurrence of a well-formed state is `Cleared`. -/
-theorem clearInside_cleared {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} (present : scope ∈ scopeIds s)
-    (keep : List Nat) : Cleared s (s.clearInside scope keep) scope keep := by
-  have mem := subtree_iff formed present
-  have scopes : ∀ entry, entry ∈ (s.clearInside scope keep).scopes ↔ entry ∈ s.scopes ∧ ¬ StrictlyWithin s entry.id scope := by
-    intro entry
-    simp [State.clearInside, State.recordCancelled, mem, StrictlyWithin]
-  have fewer : (s.clearInside scope keep).scopes.Sublist s.scopes := List.filter_sublist
-  refine ⟨scopes, fun occurrence => ?_, fun item => ?_, fun token => ?_, fun variables => ?_,
-    fewer, List.filter_sublist, List.filter_sublist, List.filter_sublist, List.filter_sublist, fun x member => ?_,
-    rfl, rfl, rfl, rfl, rfl, rfl, rfl, ⟨fun _ member => ?_, fun _ member => ?_, fun _ member => ?_⟩, rfl⟩
-  rotate_left 4
-  · obtain ⟨entry, inside, named⟩ := List.mem_map.mp member
-    obtain ⟨old, outside⟩ := (scopes entry).mp inside
-    refine named ▸ instanceOf_kept formed (formed.distinct.scopes.sublist (fewer.map _))
-      (fun entry member orphan => (formed.rooted.2.1 entry (fewer.subset member)).mp orphan) rfl
-      (List.mem_map.mpr ⟨entry, old, rfl⟩) fun above upper within => (scopes above).mpr ⟨upper, fun ⟨inner, other⟩ => ?_⟩
-    have entryInside : Within s entry.id scope := within.trans inner
-    refine outside ⟨entryInside, fun same => other ?_⟩
-    rw [same] at within
-    exact Within.antisymm formed (List.mem_map.mpr ⟨above, upper, rfl⟩) inner within
-  iterate 3
-    · simp only [State.clearInside, State.recordCancelled, FeatureSlots.clear] at member
-      exact (List.mem_filter.mp member).1
-  all_goals simp [State.clearInside, State.recordCancelled, mem, StrictlyWithin]
-
-/-- `State.subtree` meets each scope occurrence once. -/
-private theorem search_nodup {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId} :
-    ∀ (fuel : Nat) (seen frontier : List ScopeOccurrenceId), Search s scope seen frontier →
-      (State.subtree.go s fuel frontier seen).Nodup
-  | 0, seen, frontier, search => by
-    simp only [State.subtree.go]
-    exact (List.nodup_append.mp search.nodup).1
-  | _ + 1, seen, [], search => by
-    simp only [State.subtree.go]
-    simpa using search.nodup
-  | fuel + 1, seen, next :: rest, search => by
-    simp only [State.subtree.go]
-    exact search_nodup formed fuel _ _ (search_step formed search)
-
-/-- Clearing a present scope occurrence of a well-formed state journals each begun occurrence it removes once, under
-its key: those within the scope occurrence that it does not keep. -/
-theorem clearInside_ends {s : State} (formed : WellFormed program s) {scope : ScopeOccurrenceId}
-    (present : scope ∈ scopeIds s) (keep : List Nat) :
-    ∃ gone : List Occurrence,
-      (s.clearInside scope keep).draft.ended = s.draft.ended ++ gone.map (fun o => (key s o, Terminal.cancelled)) ∧
-      (gone.map (·.id)).Nodup ∧
-      ∀ o, o ∈ gone ↔ o ∈ s.occurrences ∧ o.begun = true ∧ Within s o.scope scope ∧ o.id ∉ keep := by
-  have tree : (s.subtree scope).Nodup :=
-    search_nodup formed _ [] [scope] ⟨by simpa using present, by simp, by simpa using Within.refl scope, by simp, by simp⟩
-  have mem := subtree_iff formed present
-  let removed := (s.subtree scope).reverse.flatMap fun current =>
-    s.occurrences.filter fun occurrence => occurrence.scope == current && !keep.contains occurrence.id
-  refine ⟨removed.filter (·.begun), ?_, ?_, fun o => ?_⟩
-  · simp [State.clearInside, State.recordCancelled, removed, keyOf_eq]
-  · refine (List.Sublist.map _ List.filter_sublist).nodup ?_
-    rw [List.map_flatMap]
-    refine List.pairwise_flatMap.mpr ⟨fun current _ =>
-      formed.distinct.occurrences.sublist (List.filter_sublist.map _), ?_⟩
-    refine (List.pairwise_reverse.mpr (tree.imp Ne.symm)).imp_of_mem fun inFirst inSecond apart => ?_
-    intro id one _ two equal
-    subst equal
-    obtain ⟨first, firstIn, rfl⟩ := List.mem_map.mp one
-    obtain ⟨second, secondIn, same⟩ := List.mem_map.mp two
-    obtain ⟨firstMember, firstAt⟩ := List.mem_filter.mp firstIn
-    obtain ⟨secondMember, secondAt⟩ := List.mem_filter.mp secondIn
-    obtain rfl := nodup_map_eq formed.distinct.occurrences secondMember firstMember same
-    simp only [Bool.and_eq_true, beq_iff_eq] at firstAt secondAt
-    exact apart (firstAt.1.symm.trans secondAt.1)
-  · simp only [List.mem_filter, removed, List.mem_flatMap, List.mem_reverse, Bool.and_eq_true, beq_iff_eq,
-      Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not, mem]
-    constructor
-    · rintro ⟨⟨_, inside, member, rfl, outside⟩, begun⟩
-      exact ⟨member, begun, inside, outside⟩
-    · rintro ⟨member, begun, inside, outside⟩
-      exact ⟨⟨_, inside, member, rfl, outside⟩, begun⟩
-
-/-- `State.clearInside` drops what lies inside the scope occurrence (`State.subtree`), its own record kept, and journals
-the cancellations in `draft`: the one equation of the clearing the laws above this module read. -/
-theorem clearInside_eq (s : State) (scope : ScopeOccurrenceId) (keep : List Nat) : ∃ draft, s.clearInside scope keep =
-    { s with
-      tokens := s.tokens.filter (!(s.subtree scope).contains ·.busyScope)
-      openItems := s.openItems.filter fun item => !(s.subtree scope).contains item.scope || keep.contains item.occurrence
-      occurrences := s.occurrences.filter fun occurrence =>
-        !(s.subtree scope).contains occurrence.scope || keep.contains occurrence.id
-      scopes := s.scopes.filter (!((s.subtree scope).filter (· != scope)).contains ·.id)
-      variables := s.variables.filter (!((s.subtree scope).filter (· != scope)).contains ·.scope)
-      slots := {
-        parked := s.slots.parked.filter (!(s.subtree scope).contains ·.scope)
-        held := s.slots.held.filter (!(s.subtree scope).contains ·.scope)
-        multiInstances := s.slots.multiInstances.filter (!(s.subtree scope).contains ·.scope)
-        compensation := {
-          retained := s.slots.compensation.retained.filter (!((s.subtree scope).filter (· != scope)).contains ·.scope)
-          runs := s.slots.compensation.runs.filter (!(s.subtree scope).contains ·.scope) }
-        instances := s.slots.instances.filter (!((s.subtree scope).filter (· != scope)).contains ·.root) }
-      draft } :=
-  ⟨_, rfl⟩
-
-/-- Leaving a scope occurrence keeps the slots its clearing leaves but the compensation records it retains. -/
-theorem leaveScope_slots_eq (s : State) (scope : ScopeOccurrenceId) :
-    (s.leaveScope scope).slots = { (s.clearInside scope).slots with compensation :=
-      { (s.clearInside scope).slots.compensation with
-        retained := (s.clearInside scope).slots.compensation.retained.filter (·.scope != scope) } } := by
-  simp only [State.leaveScope]
+/-- The same operations leave the issued positions' counter where it was: inside a closure only the commit raises it
+(`Step.advanceCounters`), which `CountersFrom.positions` reads. -/
+theorem orders_kept (state : State) :
+    (∀ element scope, (state.reserve element scope).1.nextOrder = state.nextOrder) ∧
+    (∀ request role sourceType, (state.beginOccurrence request role sourceType).1.nextOrder = state.nextOrder) ∧
+    (∀ occurrence sourceType, (state.startReserved occurrence sourceType).1.nextOrder = state.nextOrder) ∧
+    (∀ target name value, (state.setVariable target name value).nextOrder = state.nextOrder) ∧
+    ∀ target name, (state.removeVariable target name).nextOrder = state.nextOrder := by
+  refine ⟨fun _ _ => by rfl, fun request role sourceType => ?_,
+    fun occurrence _ => ?_, fun target name value => ?_, fun _ _ => rfl⟩
+  · simp only [State.beginOccurrence, State.recordStart]
+    (split <;> try split) <;> simp [State.activate, State.issueOccurrence, State.issue]
+  · unfold State.startReserved
+    split <;> simp [State.recordStart]
+  · unfold State.setVariable
+    dsimp only
 
 /-! ## Removing occurrences -/
 
-/-- `State.subtree` reads only the scope occurrences. -/
-theorem subtree_congr {s t : State} (scopes : t.scopes = s.scopes) (scope : ScopeOccurrenceId) :
-    t.subtree scope = s.subtree scope := by
-  have go : ∀ fuel frontier seen, State.subtree.go t fuel frontier seen = State.subtree.go s fuel frontier seen := by
-    intro fuel
-    induction fuel with
-    | zero => intro frontier seen; simp [State.subtree.go]
-    | succ fuel ih => intro frontier seen; cases frontier <;> simp [State.subtree.go, scopes, ih]
-  simp [State.subtree, go, scopes]
-
-/-- `State.leaveScope` clears the scope occurrence, then removes it and its variable set, and keeps the instance. -/
-theorem leaveScope_eq (s : State) (scope : ScopeOccurrenceId) :
-    s.leaveScope scope = { s.clearInside scope with
-      scopes := (s.clearInside scope).scopes.filter (·.id != scope)
-      variables := (s.clearInside scope).variables.filter (·.scope != scope)
-      slots := (s.leaveScope scope).slots } ∧
-    (s.leaveScope scope).instanceId = s.instanceId := by
-  simp [State.leaveScope, State.clearInside, State.recordCancelled]
-
-/-- `State.removeOccurrence` leaves the scope occurrences the occurrence owns after removing its record. -/
-theorem removeOccurrence_eq (s : State) (id : Nat) :
-    s.removeOccurrence id =
-      (s.scopes.filter (·.occurrence == some id)).foldl (fun t entry => t.leaveScope entry.id) (withoutRecord s id) := by
-  simp [State.removeOccurrence, withoutRecord]
-
-/-- Leaving a scope occurrence that holds no record `id` commutes with removing the record. -/
-theorem leaveScope_withoutRecord (s : State) (id : Nat) (scope : ScopeOccurrenceId)
-    (apart : ∀ occurrence ∈ s.occurrences, occurrence.id = id → occurrence.scope ∉ s.subtree scope) :
-    (withoutRecord s id).leaveScope scope = withoutRecord (s.leaveScope scope) id := by
-  have tree : (withoutRecord s id).subtree scope = s.subtree scope := subtree_congr (s := s) (t := withoutRecord s id) rfl scope
-  have same : ∀ current ∈ (s.subtree scope).reverse,
-      ((s.occurrences.filter (·.id != id)).filter fun occurrence =>
-        occurrence.scope == current && !([] : List Nat).contains occurrence.id) =
-      s.occurrences.filter fun occurrence => occurrence.scope == current && !([] : List Nat).contains occurrence.id := by
-    intro current inside
-    rw [List.filter_filter]
-    refine List.filter_congr fun occurrence member => ?_
-    by_cases named : occurrence.id = id
-    · have outside := apart occurrence member named
-      have : occurrence.scope ≠ current := fun equal => outside (equal ▸ List.mem_reverse.mp inside)
-      simp [this]
-    · simp [named]
-  have removed := congrArg List.flatten (List.map_congr_left same)
-  simp only [← List.flatMap_def] at removed
-  have keyOf : (withoutRecord s id).keyOf = s.keyOf := funext fun occurrence => by
-    rw [keyOf_eq, keyOf_eq]
-    exact key_congr (instanceOf_congr (s := s) (t := withoutRecord s id) rfl rfl _)
-  simp only [State.leaveScope, State.clearInside, State.recordCancelled, tree, keyOf]
-  simp only [withoutRecord]
-  rw [removed]
-  simp only [List.filter_filter, Bool.and_comm]
-
-/-- `State.disarm` closes the items attached to `host` and drops the reservations they hold. -/
-theorem disarm_eq (s : State) (host : Nat) : s.disarm host = { s with
-    openItems := s.openItems.filter (·.attachedTo != some host)
-    occurrences := s.occurrences.filter fun occurrence =>
-      occurrence.begun || !(s.openItems.filter (·.attachedTo == some host)).any (·.occurrence == occurrence.id) } := by
-  simp only [State.disarm]
-
-theorem withdrawInside_eq (s : State) (scope : ScopeOccurrenceId) :
-    s.withdrawInside scope = { s with openItems := s.openItems.filter (!(s.subtree scope).contains ·.scope) } := by
-  simp only [State.withdrawInside]
-
-theorem withdrawOccurrence_eq (s : State) (id : Nat) :
-    s.withdrawOccurrence id = (((s.closeOwnItems id).disarm id).scopes.filter (·.occurrence == some id)).foldl
-      (fun t entry => t.withdrawInside entry.id) ((s.closeOwnItems id).disarm id) := by
-  simp only [State.withdrawOccurrence]
-
-/-- `State.cancelOccurrence` of a standing occurrence withdraws its items, removes it and journals its end. -/
-theorem cancelOccurrence_some {s : State} {id : Nat} {occurrence : Occurrence} (found : s.occurrence? id = some occurrence) :
-    ∃ ended cancelled, s.cancelOccurrence id = { (s.withdrawOccurrence id).removeOccurrence id with
-      draft := { ((s.withdrawOccurrence id).removeOccurrence id).draft with ended, cancelled } } := by
-  simp only [State.cancelOccurrence, found, State.recordCancelled]
-  exact ⟨_, _, rfl⟩
-
-/-- Cancelling a standing occurrence journals, after what removing it journals, its own end if it was begun. -/
-theorem cancelOccurrence_ended {s : State} {id : Nat} {occurrence : Occurrence} (found : s.occurrence? id = some occurrence) :
-    (s.cancelOccurrence id).draft.ended = ((s.withdrawOccurrence id).removeOccurrence id).draft.ended ++
-      ([occurrence].filter (·.begun)).map fun o => (key ((s.withdrawOccurrence id).removeOccurrence id) o, .cancelled) := by
-  simp [State.cancelOccurrence, found, State.recordCancelled, keyOf_eq]
-
-/-- The elements a scope occurrence declares (`State.childrenOf`) are a called process's children or the children of
-an element of the program. -/
-theorem childrenOf_mem {s : State} {program : Program} {scope : ScopeOccurrenceId} {child : Element}
-    (member : child ∈ s.childrenOf program scope) :
-    (∃ process ∈ program.processes, child ∈ program.processChildren process) ∨ ∃ parent, child ∈ program.children parent := by
-  unfold State.childrenOf at member
-  dsimp only at member
-  split at member
-  · rename_i _ definition _ _
-    cases found : program.processes.find? (·.definition == definition) with
-    | none => simp [found] at member
-    | some process =>
-      rw [found] at member
-      exact .inl ⟨process, List.mem_of_find?_eq_some found, member⟩
-  · exact .inr ⟨_, member⟩
-
-/-- The elements a scope occurrence declares (`State.childrenOf`): for a called root whose first instance entry binds a
-definition, the top level of the first process of that definition, else the children of its first entry's element. -/
-theorem childrenOf_cases {s : State} {program : Program} {scope : ScopeOccurrenceId} {child : Element}
-    (member : child ∈ s.childrenOf program scope) :
-    (∃ entry, s.scopes.find? (·.id == scope) = some entry ∧ entry.calledInstance.isSome ∧
-      ∃ bound, s.slots.instances.find? (·.root == scope) = some bound ∧ ∃ definition, bound.definition = some definition ∧
-        ∃ process, program.processes.find? (·.definition == definition) = some process ∧
-          child ∈ program.processChildren process) ∨
-      (∀ entry, s.scopes.find? (·.id == scope) = some entry → entry.calledInstance.isSome →
-        ∀ bound, s.slots.instances.find? (·.root == scope) = some bound → bound.definition = none) ∧
-      child ∈ program.children ((s.scopes.find? (·.id == scope)).bind (·.element)) := by
-  unfold State.childrenOf at member
-  dsimp only at member
-  split at member
-  · rename_i _ definition called defined
-    obtain ⟨entry, found, named⟩ := Option.bind_eq_some_iff.mp called
-    obtain ⟨bound, boundFound, binds⟩ := Option.bind_eq_some_iff.mp defined
-    cases processOf : program.processes.find? (·.definition == definition) with
-    | none => simp [processOf] at member
-    | some process =>
-      rw [processOf] at member
-      exact .inl ⟨entry, found, by simp [named], bound, boundFound, definition, binds, process, processOf, member⟩
-  · rename_i unbound
-    refine .inr ⟨fun entry found called bound boundFound => ?_, member⟩
-    obtain ⟨name, named⟩ := Option.isSome_iff_exists.mp called
-    cases defined : bound.definition with
-    | none => rfl
-    | some definition => exact (unbound name definition (by simp [found, named]) (by simp [boundFound, defined])).elim
+/-- `State.childrenOf` restated: a called root that binds a definition declares that definition's first process's top
+level, any other scope occurrence the children of its element. -/
+theorem childrenOf_eq (s : State) (program : Program) (scope : ScopeOccurrenceId) : s.childrenOf program scope =
+    match (s.scopeOf? scope).bind (·.calledInstance),
+        (s.slots.instances.find? (·.root == scope)).bind (·.definition) with
+    | some _, some definition => ((program.processes.find? (·.definition == definition)).map program.processChildren).getD []
+    | _, _ => program.children ((s.scopeOf? scope).bind (·.element)) := by
+  unfold State.childrenOf; rfl
 
 end Kernel.Laws.State

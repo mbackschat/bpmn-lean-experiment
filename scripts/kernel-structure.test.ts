@@ -59,7 +59,7 @@ test("no profile identifier appears in the kernel", () => {
 });
 
 // The scans must reject what they exist to reject, so each is checked against a minimal violating module set.
-test("layering rejects a feature importing another feature, an admission importing state, a foreign import, and a dispatch module other than population importing step, and admits a dispatch module importing its own family", () => {
+test("layering rejects a feature importing another feature, an admission importing state, a foreign import other than the map alias's one, and a dispatch module other than population importing step, and admits a dispatch module importing its own family", () => {
   const module = (name: string, layer: Layer, family: string, imports: string[]): Module =>
     ({ name, layer, family, file: name, imports });
   const modules = [
@@ -73,12 +73,16 @@ test("layering rejects a feature importing another feature, an admission importi
     module("Kernel.Population", Layer.Dispatch, "population", ["Kernel.Step", "Kernel.Population.Deploy"]),
     module("Kernel.Population.Deploy", Layer.Dispatch, "population", ["Kernel.Hooks"]),
     module("Kernel.Publish", Layer.Dispatch, "publish", ["Kernel.Step"]),
+    { ...module("Kernel.State.Map", Layer.State, "", ["Std.Data.ExtTreeMap", "Std.Data.HashMap"]), file: "Kernel/State/Map.lean" },
+    module("Kernel.State.Items", Layer.State, "", ["Std.Data.ExtTreeMap"]),
   ];
   assert.deepEqual(layeringFindings(modules, (name) => name.startsWith("Kernel.")), [
     "Kernel.Feature.Work: feature module imports feature module Kernel.Feature.Data",
     "Kernel.Admission.Flow: admission module imports state module Kernel.State",
     "Kernel.Admission.Flow: imports Lean.Data.Json outside the kernel",
     "Kernel.Publish: dispatch module imports dispatch module Kernel.Step",
+    "Kernel/State/Map.lean: imports Std.Data.HashMap outside the kernel",
+    "Kernel.State.Items: imports Std.Data.ExtTreeMap outside the kernel",
   ]);
 });
 
@@ -98,6 +102,11 @@ test("a Laws module is classified apart, imports only its own feature or dispatc
     module("Kernel.Laws.State", Layer.Laws, "state", ["Kernel.State"]),
     module("Kernel.Laws.Flow", Layer.Laws, "flow", ["Kernel.Feature.Flow", "Kernel.Laws.State", "Kernel.Feature.Data"]),
     module("Kernel.Laws.Population", Layer.Laws, "population", ["Kernel.Population.Contract", "Kernel.Step"]),
+    module("Kernel.Admission.Profile", Layer.Admission, "profile", []),
+    module("Kernel.AdmissionRegistry", Layer.AdmissionRegistry, "", ["Kernel.Admission.Profile"]),
+    module("Kernel.Laws.Admission.Profile", Layer.Laws, "admission", ["Kernel.Admission.Profile"]),
+    module("Kernel.Laws.AdmissionRegistry", Layer.Laws, "admissionregistry", ["Kernel.AdmissionRegistry", "Kernel.Laws.Admission.Profile"]),
+    module("Kernel.Laws.Data", Layer.Laws, "data", ["Kernel.Admission.Profile", "Kernel.AdmissionRegistry"]),
   ];
   assert.deepEqual(layeringFindings(modules, (name) => name === "Kernel" || name.startsWith("Kernel.")), [
     "Kernel/Feature/Flow.lean: feature module imports laws module Kernel.Laws.Flow",
@@ -105,6 +114,8 @@ test("a Laws module is classified apart, imports only its own feature or dispatc
     "Kernel/Run.lean: run module imports laws module Kernel.Laws.State",
     "Kernel/Laws/Flow.lean: laws module imports feature module Kernel.Feature.Data",
     "Kernel/Laws/Population.lean: laws module imports dispatch module Kernel.Step",
+    "Kernel/Laws/Data.lean: laws module imports admission module Kernel.Admission.Profile",
+    "Kernel/Laws/Data.lean: laws module imports admissionRegistry module Kernel.AdmissionRegistry",
   ]);
   // The TypeScript kernel transcribes only executable modules, so it has no laws layer and its index exports none.
   const typeScript = [
@@ -204,6 +215,22 @@ test("a body its namesake Laws submodule opens is opened by no other Laws module
     "Kernel/Laws/State/Removal.lean": "module\npublic import Kernel.Laws.State\n",
   }), [
     "Kernel/Laws/Step.lean: import all Kernel.Step.Stale, whose body Kernel/Laws/Step/Stale.lean opens",
+  ]);
+});
+
+test("no executable module exposes a body, in any attribute list or on a section, while Laws and Proofs may", () => {
+  assert.deepEqual(shapeFindingsOf({
+    "Kernel/State/Slots.lean": "module\n/-- `@[expose] def quoted` -/\n@[expose] def activeAdd (index : Nat) := index\n" +
+      "-- @[expose] def commented := 1\n@[inline, expose] def reachReported := 1\n",
+    "Kernel/State/Reach.lean": "module\n@[expose] public section\nend\n",
+    "Kernel/Step/Commit.lean": "module\n@[expose]\ndef issueRank? : Nat := 0\ndef name := \"@[expose] def literal\"\n",
+    "Kernel/Laws/State/Slots.lean": "module\n@[expose] public section\n@[expose] def lawShape := 1\n",
+    "Kernel/Proofs/Step.lean": "module\n@[expose] def proofShape := 1\n",
+  }), [
+    "Kernel/State/Reach.lean:2: @[expose] in an executable module (section)",
+    "Kernel/State/Slots.lean:3: @[expose] in an executable module (activeAdd)",
+    "Kernel/State/Slots.lean:5: @[expose] in an executable module (reachReported)",
+    "Kernel/Step/Commit.lean:2: @[expose] in an executable module (issueRank?)",
   ]);
 });
 

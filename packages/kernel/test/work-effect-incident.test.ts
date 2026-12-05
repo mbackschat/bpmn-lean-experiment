@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import { activity, base, serviceWork, task, withOptions, wired } from "./admission-refusal-support.ts";
@@ -51,10 +51,10 @@ function runOn(on: Program, ...stimuli: Record<string, unknown>[]): State {
 
 /** The open item of `T`: an incident's generation and failure count, or an effect's failure count. */
 function itemOfT(state: State): Readonly<{ incident: number | null; failures: number | null }> {
-  const [item] = state.openItems.filter((entry) => entry.element === "T");
+  const [item] = valuesOf(state.openItems).filter((entry) => entry.element === "T");
   assert.ok(item !== undefined, "T has no open item");
   const { tag, detail } = item.kind as unknown as { tag: string; detail: Record<string, unknown> };
-  const effect = (tag === "incident" ? detail["effect"] : detail) as { failures: number };
+  const effect = (tag === "incident" ? (detail["subject"] as { detail: unknown }).detail : detail) as { failures: number };
   return { incident: tag === "incident" ? detail["generation"] as number : null, failures: effect.failures };
 }
 

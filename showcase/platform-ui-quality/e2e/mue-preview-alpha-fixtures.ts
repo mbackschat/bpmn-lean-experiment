@@ -90,7 +90,6 @@ function buildFixtures(base: MuePreviewAlphaFixtureBase) {
       role: { kind: "input", input: "timerFire" },
       element: timerId.elementId,
       sourceType: "boundaryEvent",
-      owner: 0,
     }],
   } as const;
   const interrupted = {
@@ -178,7 +177,6 @@ function completionBatch(
       role: { kind: "input", input: "command" },
       element,
       sourceType: "userTask",
-      owner: 0,
     }],
   } as const;
 }

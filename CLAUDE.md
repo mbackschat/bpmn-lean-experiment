@@ -102,7 +102,7 @@ The root is HIGH: it decides scope, meaning, design, bounds and acceptance, acce
 
 ### Code
 
-Follow the kernel architecture's [guardrails](docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation): one dispatch owner per guarded type, no catch-all over a guarded type, no mirror enumerations, layered imports, no profile identifier outside the catalog, Lean and TypeScript executable modules paired by name. Prefer enum-based pattern matching for semantic variants; keep the IL immutable and runtime state separate and serializable; perform no I/O in the kernel. Files target 800 nonblank lines with a ceiling of 1,200. Comments carry only non-obvious contracts and invariants, added in the change that introduces the fact. Use red/green TDD.
+Follow the kernel architecture's [guardrails](docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation): one dispatch owner per guarded type, no catch-all over a guarded type, no mirror enumerations, layered imports, no profile identifier outside the catalog, Lean and TypeScript executable modules paired by name. Prefer enum-based pattern matching for semantic variants; keep the IL immutable and runtime state separate and serializable; perform no I/O in the kernel. Files stay at or under 1,200 nonblank lines and split along an owned contract, never at a line count below that ceiling: a Lean split pays its import setup again and buys edit locality and parallelism (owner, 2026-12-02). Where the split causes issues (no owned contract boundary, a broken guardrail, or a measured build cost beyond the track's budget), the file grows past the ceiling under a `guard-exception(10): <reason>` mark instead (owner, 2026-12-04; [guard 10](docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation)). Comments carry only non-obvious contracts and invariants, added in the change that introduces the fact. Use red/green TDD.
 
 ### Pre-release evolution
 
@@ -127,6 +127,15 @@ Locally: the Lean build of touched modules, the kernel runner, TypeScript type c
 **Never invoke `lake` or `lean` directly; use [the Lean wrapper](scripts/lake.sh)** (`build`, `test`, `run`, `exe`, `env lean`). It owns build parallelism, holds one fail-closed project lock shared by every checkout of this repository, and refuses a full-library build unless `LEAN_FULL_GATE=<gate>` names its gate. The [memory brake](scripts/memory-brake.sh) exits `70` on a resource-ceiling breach; never raise it. Heavy lanes (full Lean, Docker, Temporal server, the complete pipeline, `verify.sh`) run one at a time across every checkout of this project, from the root only.
 
 In a managed sandbox, request host port-binding authorization before the first attempt to run `./scripts/verify.sh`, `./scripts/pnpm.sh run test:infrastructure`, `./scripts/pnpm.sh run test:temporal-host:hosted`, `./scripts/pnpm.sh run test:differential:hosted` or `./scripts/pnpm.sh run test:pipeline`; never probe inside the sandbox first. A loopback `EPERM` is a sandbox denial, not a port collision or test failure. Every helper process you start must terminate itself (bounded by `timeout`, a deadline or a fixed iteration count); capture each `$!` right after its own `&`.
+
+## Session scratch
+
+Scratch clones, builds and evidence live in the session scratchpad, which stays under 5 GB of real data, so APFS clones made with `cp -c` count only once written (owner, 2026-12-04; the limit 2026-11-30, raised from 3 GiB, itself raised from 2 GiB on 2026-11-29; 2026-11-19: about 160 scratch clones, each with its own Lean build, `node_modules`, pnpm store and caches, plus copied `kernelRun` binaries and replay outputs, reached about 200 GiB and filled the disk).
+
+- Delete a scratch clone as soon as its work is verified, after pushing its branches into one bare archive repository in the scratchpad and checking that every ref arrived; save its uncommitted work as a patch first.
+- Give a new clone its `node_modules` by APFS clone (`cp -c`) from one installed checkout instead of installing, so no clone keeps its own pnpm store.
+- Never copy `kernelRun` or other build outputs into evidence folders; record the commit and the command that rebuilds them. Delete replay, scan, pair and sample outputs once their results are in the report.
+- Do not start a heavy lane with less than 40 GiB of free disk, as macOS reports it available for important usage (`NSURLVolumeAvailableCapacityForImportantUsageKey`, which counts purgeable space such as local Time Machine snapshots); `df` and `diskutil` show only the non-purgeable part and understate it.
 
 ## Git and delivery
 

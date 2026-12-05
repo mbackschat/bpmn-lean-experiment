@@ -42,8 +42,7 @@ the scope that holds it: CIB starts the catcher's handler and only then leaves t
 does not interrupt (`ThrowEscalationEventActivityBehavior.java:44-48`). Only an Escalation's search calls this;
 `arriveThrow` leaves an Error or a Cancel throw before raising it. -/
 def throwerLeaves (ctx : Ctx) (origin : Origin) (state : State) : State :=
-  let standing := state.occurrences.find? fun occurrence =>
-    occurrence.element == origin.element && occurrence.scope == origin.scope && occurrence.activation == origin.activation
+  let standing := state.occurrence? origin.thrower
   match standing, (ctx.program.element? origin.element).bind (·.event?) with
   | some occurrence, some (_, payload) => state.signal (.complete occurrence.id (throwLeave payload) [] .outward)
   | _, _ => state
@@ -91,7 +90,7 @@ nothing but the thrower, whose leave is queued (`hostLeaves`), remains there. CI
 def endsInstanceWithOutputs (ctx : Ctx) (origin : Origin) (state : State) : Bool :=
   let outputs := (((ctx.program.element? origin.element).bind (·.envelope?)).map (·.outputs)).getD []
   let left := match origin.host with
-    | some host => state.idleWithout origin.scope host
+    | some host => state.idleWithout ctx.positionLe origin.scope host
     | none => state.idle origin.scope
   !outputs.isEmpty && state.instanceRoot origin.scope == origin.scope && left
 
@@ -108,7 +107,7 @@ def enclosingInstances (ctx : Ctx) (state : State) : Nat → ScopeOccurrenceId �
     if state.calledRoot current then .ok state
     else if ctx.scopeRole state current == .multiInstanceInstance then
       .error (.unsupported "unhandled-error-leaves-multi-instance-instance") -- dynamic-only: where its thrower runs
-    else match (state.scopes.find? (·.id == current)).bind (·.parent) with
+    else match (state.scopeOf? current).bind (·.parent) with
       | some parent => enclosingInstances ctx state fuel parent
       | none => .ok state
 
@@ -120,7 +119,7 @@ def unhandledError (ctx : Ctx) (code : String) (message : Option String) (origin
   match ctx.program.options.unhandledError with
   | .failsInstance => .ok (state.signal (.endInstance .failed (some { code, message, occurrence := throwerRef state origin })))
   | .endsThrowingPath => do
-    let state ← enclosingInstances ctx state (state.scopes.length + 1) origin.scope
+    let state ← enclosingInstances ctx state (state.scopeMap.size + 1) origin.scope
     if !endsInstanceWithOutputs ctx origin state then .ok state
     else .error (.unsupported "unhandled-error-ends-instance-with-outputs") -- dynamic-only: whether its path is the last
 
@@ -183,12 +182,12 @@ def cancelledScope (origin : Origin) (occurrence : ScopeOccurrence) (state : Sta
   let rec nearest : Nat → ScopeOccurrenceId → ScopeOccurrenceId
     | 0, _ => occurrence.id
     | fuel + 1, current =>
-      match state.scopes.find? (·.id == current) with
+      match state.scopeOf? current with
       | none => occurrence.id
       | some entry =>
         if entry.element == occurrence.element then entry.id
         else (entry.parent.map (nearest fuel)).getD occurrence.id
-  nearest (state.scopes.length + 1) origin.scope
+  nearest (state.scopeMap.size + 1) origin.scope
 
 /-- Leave `occurrence`, held in `parent`, through its caught boundary. A Cancel boundary on a Transaction first
 cancels the interior of the Transaction, or of its cancelling instance (`cancelledScope`), and runs the compensation
@@ -215,7 +214,7 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
     let terminating := match occurrence.occurrence with
       | some activity => if rolledBack == occurrence.id then state.disarm activity else state
       | none => state
-    .ok ((terminating.clearInside rolledBack).signal (.compensate rolledBack none thrown occurrence.occurrence
+    .ok ((terminating.clearInside ctx.positionLe rolledBack).signal (.compensate rolledBack none thrown occurrence.occurrence
       (some (.occur boundary.id parent (.flows boundary.outgoing)))))
   else if boundary.interrupting then
     let host := if state.calledRoot occurrence.id then parent else occurrence.id
@@ -238,10 +237,8 @@ still stand and are no other path. -/
 def busyCalledRoot (ctx : Ctx) (origin : Origin) (occurrence : ScopeOccurrence) (state : State) : Bool :=
   let mapsOutputs := (((occurrence.element.bind ctx.program.element?).bind (·.activity?)).bind (·.2.work.call?)).any
     fun work => !work.outputs.isEmpty || work.propagateAllOutputs
-  let thrower (standing : Occurrence) : Bool :=
-    standing.element == origin.element && standing.activation == origin.activation
-  let otherPath := state.occurrences.any (fun standing => standing.scope == occurrence.id && !thrower standing) ||
-    state.tokens.any (·.busyScope == occurrence.id)
+  let otherPath := state.occurrences.any (fun standing => standing.scope == occurrence.id && standing.id != origin.thrower) ||
+    state.tokensBusy occurrence.id
   origin.scope == occurrence.id && mapsOutputs && otherPath
 
 /-- Under `RaisedCallOutputs.atCalledRoot` (CIB-EXT-0034) a called root the search visits passes its Call's outputs.
@@ -292,7 +289,7 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
   | 0, _, _ => exhausted hooks ctx raised origin none state
   | _, _, none => exhausted hooks ctx raised origin none state
   | fuel + 1, jumped, some current =>
-    match state.scopes.find? (·.id == current) with
+    match state.scopeOf? current with
     | none => .error (.semanticFailure .invariant "raise-from-missing-scope")
     | some occurrence =>
       let role := ctx.scopeRole state occurrence.id
@@ -333,6 +330,6 @@ def raise (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origin : Ori
   match origin.host, best? ctx raised (·.subscription.trigger) hostBoundaries with
   | some _, some (boundary, writes) =>
     (hooks.mappedErrorOutputs ctx origin (lastWrites writes) state).map (boundary.fire none none origin.scope [])
-  | _, _ => searchScopes hooks ctx raised origin state (state.scopes.length + 1) none (some origin.scope)
+  | _, _ => searchScopes hooks ctx raised origin state (state.scopeMap.size + 1) none (some origin.scope)
 
 end Kernel.Feature.Propagation

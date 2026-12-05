@@ -68,9 +68,17 @@ test("pins the repository-local virtual store in ordinary and CI execution", asy
     "false",
   );
 
-  await runPnpm(
-    ["run", "check:source-hygiene"],
-    pnpmEnvironment(undefined),
+  // pnpm 12 installs missing dependencies before `run` and `exec` by default, so in a clone without node_modules this
+  // guard filled the workspace from the store (2026-11-30); a test never installs, so the call skips that check. The
+  // call resolves a dependency's binary through the local store and runs nothing more, because the bound above is one
+  // pnpm call's: `run check:source-hygiene`, a nested test suite, took up to 10.1 s inside the guard suite and timed out
+  // (2026-12-05), where `exec tsc --version` takes 0.35 s.
+  assert.match(
+    await runPnpm(
+      ["--config.verify-deps-before-run=false", "exec", "tsc", "--version"],
+      pnpmEnvironment(undefined),
+    ),
+    /^Version \d/u,
   );
 });
 

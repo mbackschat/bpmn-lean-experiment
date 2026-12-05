@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -78,7 +78,7 @@ const refused = (code: string) => ({ ok: false, failure: { tag: "unsupported", c
 const rejected = (code: string) => ({ ok: false, failure: { tag: "rejected", code } });
 const open = (outcome: Outcome): string[] => {
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  return outcome.value.openItems.map((item) => item.element).sort();
+  return valuesOf(outcome.value.openItems).map((item) => item.element).sort();
 };
 /** The elements the last input began, in order, among `among`. */
 const begun = (outcome: Outcome, among: readonly string[]): string[] => {

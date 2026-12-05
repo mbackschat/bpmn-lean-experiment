@@ -22,12 +22,9 @@ import {
   isJavaScriptSourcePath,
   isTypeScriptSourcePath,
   nonblankLines,
-  reviewTarget,
+  sizeExceptionReportLines,
+  sizeFindings,
 } from "./source-measure.ts";
-import {
-  assessSourceHygiene,
-  sizeExceptionReason,
-} from "./source-hygiene-policy.ts";
 import {
   erasableSyntaxDiagnostics,
   generatedOutputImports,
@@ -37,8 +34,7 @@ const leanUmbrellaModules = [
   "Kernel.lean",
 ] as const;
 
-test("the source-hygiene thresholds match the owner-approved limits", () => {
-  assert.equal(reviewTarget, 800);
+test("the source-size ceiling matches the owner-approved limit", () => {
   assert.equal(hardCeiling, 1_200);
 });
 
@@ -150,43 +146,36 @@ function separatorComposites(path: string, source: string): string[] {
     );
 }
 
-test("the source-hygiene policy rejects every regression class", () => {
-  const measurements = [
-    { path: "clean.ts", lines: reviewTarget },
-    { path: "review.ts", lines: reviewTarget + 1 },
-    { path: "ceiling.java", lines: hardCeiling },
-    { path: "over.lean", lines: hardCeiling + 1 },
-  ];
-  const assessment = assessSourceHygiene(
-    measurements,
-    new Map([
-      ["review.ts", "one cohesive boundary"],
-      ["ceiling.java", "one cohesive boundary"],
-      ["stale.ts", "obsolete"],
-      ["clean.ts", "obsolete"],
-      ["over.lean", "not permitted"],
+test("the headroom report names only files near the ceiling, with their room left", () => {
+  assert.deepEqual(
+    headroomReportLines([
+      { path: "far.ts", lines: 900 },
+      { path: "near.lean", lines: hardCeiling - 10 },
+      { path: "over.ts", lines: hardCeiling + 1 },
     ]),
+    [`SOURCE_HEADROOM near.lean ${hardCeiling - 10}/${hardCeiling} nonblank, 10 lines before the ceiling`],
   );
-
-  assert.deepEqual(assessment.hardViolations, [
-    { path: "over.lean", lines: hardCeiling + 1 },
-  ]);
-  assert.deepEqual(assessment.unreviewed, []);
-  assert.deepEqual(assessment.invalidReviews, [
-    "stale.ts: stale or untracked path",
-    "clean.ts: no longer exceeds the review target",
-    "over.lean: cannot exempt the hard ceiling",
-  ]);
 });
 
-test("a size exception is a reasoned comment at its own site, in any project comment syntax", () => {
-  assert.equal(sizeExceptionReason("// size-exception: one cohesive codec table\nexport {};\n"), "one cohesive codec table");
-  assert.equal(sizeExceptionReason("-- size-exception: one cohesive proof\n"), "one cohesive proof");
-  assert.equal(sizeExceptionReason("/* size-exception: generated vocabulary */\n"), "generated vocabulary");
-  assert.equal(sizeExceptionReason(" * size-exception: one record\n"), "one record");
-  assert.equal(sizeExceptionReason("// size-exception:\n"), null);
-  assert.equal(sizeExceptionReason('const text = "size-exception: in a string";\n'), null);
-  assert.equal(sizeExceptionReason("export {};\n"), null);
+test("a file above the ceiling passes only with a size-exception mark, and a mark below it is stale", () => {
+  const body = (lines: number): string => "x\n".repeat(lines);
+  const mark = "-- guard-exception(10): no owned contract boundary, the halves share private lemmas\n";
+  assert.deepEqual(sizeFindings("over.lean", body(hardCeiling + 1)), [
+    `over.lean: ${hardCeiling + 1} nonblank lines, above 1,200 without a guard-exception(10) mark`,
+  ]);
+  assert.deepEqual(sizeFindings("marked.lean", mark + body(hardCeiling + 5)), []);
+  assert.deepEqual(sizeFindings("stale.ts", "// guard-exception(10): an import cycle between the two halves\n" + body(10)), [
+    "stale.ts: guard-exception(10) on 11 nonblank lines, at or under 1,200; remove the mark",
+  ]);
+  assert.deepEqual(sizeFindings("bare.lean", "-- guard-exception(10): short\n" + body(hardCeiling)), [
+    `bare.lean: ${hardCeiling + 1} nonblank lines, above 1,200 without a guard-exception(10) mark`,
+  ]);
+  assert.deepEqual(sizeFindings("quoted.ts", 'const s = "guard-exception(10): inside a string literal";\n' + body(hardCeiling)), [
+    `quoted.ts: ${hardCeiling + 1} nonblank lines, above 1,200 without a guard-exception(10) mark`,
+  ]);
+  assert.deepEqual(sizeExceptionReportLines([{ path: "marked.lean", source: mark + body(hardCeiling + 5) }]), [
+    `SOURCE_EXCEPTION marked.lean ${hardCeiling + 6} nonblank: no owned contract boundary, the halves share private lemmas`,
+  ]);
 });
 
 test("source enumeration includes non-ignored files before commit", (context) => {
@@ -379,35 +368,19 @@ test("no shipped composite value is built with an unescaped separator", () => {
   );
 });
 
-test("hand-written source respects reviewed module-size boundaries", () => {
+test("hand-written source stays within the module-size ceiling", () => {
   const sourceFiles = worktreeSourceFiles();
   const sources = readWorktreeSources(sourceFiles);
   const measurements = sources.map(({ path, source }) => ({
     path,
     lines: nonblankLines(source),
   }));
-  const reviews = new Map(sources.flatMap(({ path, source }) => {
-    const reason = sizeExceptionReason(source);
-    return reason === null ? [] : [[path, reason] as const];
-  }));
-  const assessment = assessSourceHygiene(measurements, reviews);
-
   assert.deepEqual(
-    assessment.hardViolations,
+    sources.flatMap(({ path, source }) => sizeFindings(path, source)),
     [],
-    `hand-written source exceeds the ${hardCeiling}-nonblank-line hard ceiling`,
+    `hand-written source exceeds the ${hardCeiling}-nonblank-line ceiling without a size exception, or carries a stale one`,
   );
-  assert.deepEqual(
-    assessment.unreviewed,
-    [],
-    `source above the ${reviewTarget}-line review target needs a cohesive split or a narrow reviewed justification`,
-  );
-  assert.deepEqual(
-    assessment.invalidReviews,
-    [],
-    "a size-exception comment stands only in a file above the review target and below the hard ceiling",
-  );
-  for (const line of headroomReportLines(measurements)) {
+  for (const line of [...headroomReportLines(measurements), ...sizeExceptionReportLines(sources)]) {
     process.stdout.write(`${line}\n`);
   }
   const umbrellaViolations = leanUmbrellaModules.flatMap((path) => {

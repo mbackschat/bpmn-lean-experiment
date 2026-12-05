@@ -288,7 +288,7 @@ if test -n "$java_home" && test -x "$java_home/bin/java"; then
   java_major=$("$java_home/bin/java" -version 2>&1 | sed -n '1s/.*version "\([0-9][0-9]*\).*/\1/p')
 fi
 if test "$java_major" != "21"; then
-  echo "DOCTOR_FAIL Java 21 required, found major ${java_major:-unknown}" >&2
+  echo "DOCTOR_FAIL Java 21 required, found major ${java_major:-unknown}; run \`sdk env install\` for the .sdkmanrc pin" >&2
   doctor_failed=1
 fi
 

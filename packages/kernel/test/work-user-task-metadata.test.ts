@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 import { activity, base, task, text, userWork, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -21,7 +21,7 @@ function published(fields: Json): unknown {
   assert.ok(stimulus.ok);
   const started = step(decoded.value, null, stimulus.value[1]);
   assert.ok(started.ok, JSON.stringify(started));
-  const [item] = started.value.openItems;
+  const [item] = valuesOf(started.value.openItems);
   return (item!.kind as unknown as { detail: unknown }).detail;
 }
 
@@ -30,7 +30,7 @@ test("a User Task publishes its literal assignment and form metadata", () => {
     name: "Triage case", assignee: text("alice"), candidateUsers: [text("bob"), text("carol")],
     candidateGroups: [text("triagers"), text("leads")], formKey: "embedded:app:forms/triage.html",
     formFields: [["route", "string"], ["urgent", "boolean"]], dueDate: text("2026-12-31T00:00:00Z"),
-    followUpDate: text("2026-12-24T00:00:00Z"), priority: text("070"),
+    followUpDate: text("2026-12-24T00:00:00Z"), priority: text("070"), formRef: null,
   }), {
     name: "Triage case", assignee: "alice", candidateUsers: ["bob", "carol"], candidateGroups: ["triagers", "leads"],
     formKey: "embedded:app:forms/triage.html", formFields: [["route", "string"], ["urgent", "boolean"]],

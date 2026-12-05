@@ -35,27 +35,35 @@ export {
 export { admit, admitLocated, closureReach, type AdmissionRefusal } from "./admission-registry.js";
 export { VisitTag, conditionalCatches, type Closure, type Visit } from "./admission/flow/closure.js";
 export { hooks } from "./registry.js";
-export { integerBound, textBytes } from "./hooks.js";
+export { integerBound } from "./hooks.js";
+export { defaultBounds, type Bounds } from "./il/types/options.js";
 export { isJavascriptFormat } from "./admission/work.js";
 export { step } from "./step.js";
 export { definitionCapabilities, hostRequirements, hostView, refusesSignalVariables, rootStarts } from "./host.js";
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
   TimerScheduleTag, TriggerTag, WorkTag, assertNever, elementActivity, elementHeader, elementScope, programBoundary,
-  programElement, programTarget,
+  programElement, programTarget, utf8ByteSize,
 } from "./il/types.js";
 export type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,
   Value, Work,
 } from "./il/types.js";
 export {
-  DeliveryTriggerTag, EffectOutcomeTag, FailureTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
-  leaveFlows, recorded,
+  DeliveryTriggerTag, EffectOutcomeTag, FailureTag, InputTag, IterationTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
+  itemKeyText, leaveFlows, insertOccurrence, occurrenceList, occurrenceMapOf, orderedFilter, orderedFind, orderedValues, parkedList, parkedMapOf, recorded,
+  heldList, heldMapOf, multiInstanceList, multiInstanceMapOf, iterationList, runIndexes, runList, runMapOf, itemOrdinalsOf, slotOrdinalsOf, orderedEntries,
+  insertScope, scopeList, scopeMapOf, insertItem, itemList, openItemsOf, variablesList, variablesMapOf, orderedInsert, variableList, variableSetOf,
 } from "./state.js";
+export type { Compensable, CompensableChild, CompensationRun, Compensations, FeatureSlots, Held, Iteration, MultiInstanceRun, Occurrence, OpenItem, Parked, ScopeOccurrence, Variables } from "./state.js";
+export { compareScopeOccurrenceId, instanceText, occurrenceIdScope, rootScope, scopeParent } from "./state/key.js";
+export type { OccurrenceId, ScopeSlot } from "./state/key.js";
+export { activationsOf, type ActivationSlot } from "./state/issue.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
+export { recountBusy, restoreIndexes } from "./state/rename.js";
 export type {
   Binding, BroadcastIntent, ConditionChoice, CorrelationMatch, EffectOutcome, Failure, Input, Leave, MessageChannel, OccurrenceRef,
-  Outcome, RecordedFailure, SignalAddress, StartInput, StartTrigger, State,
+  Outcome, RecordedFailure, ScopeOccurrenceId, SignalAddress, StartInput, StartTrigger, State,
 } from "./state.js";
 export { leastRefusal, messageReceivers, messageStartCandidates } from "./population/messages.js";
 export {

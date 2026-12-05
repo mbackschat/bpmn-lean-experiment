@@ -34,7 +34,7 @@ inductive Kind where
   | duration
   | date
   | cycle
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- A refusal family: admission answers its static code (`Admission.Subscriptions.timerRefusal`), a run-time value its
 dynamic-only twin. -/
@@ -43,7 +43,7 @@ inductive Code where
   | date
   | cycle
   | cron
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 def Code.dynamic : Code → String
   | .duration => "timer-duration"
@@ -60,7 +60,7 @@ structure Duration where
   minutes : Nat := 0
   seconds : Nat := 0
   millis : Nat := 0
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- The allowed values of each Cron field in ascending order; a day field is `none` when it does not restrict. -/
 structure CronFields where
@@ -70,7 +70,7 @@ structure CronFields where
   daysOfMonth : Option (List Nat)
   months : List Nat
   daysOfWeek : Option (List Nat)
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- An admitted lexeme, independent of the arming instant. -/
 inductive Parsed where
@@ -79,13 +79,11 @@ inductive Parsed where
   /-- An undated ISO 8601 cycle with an exact period; `count = none` is unbounded. -/
   | cycle (periodMs : Nat) (count : Option Nat)
   | cron (text : String) (fields : CronFields)
-  deriving Repr
 
 inductive Classified where
   | admitted (parsed : Parsed)
   | outside (code : Code)
   | malformed (code : Code)
-  deriving Repr
 
 /-! ## Calendar -/
 
@@ -304,7 +302,6 @@ inductive CronField where
   | unspecified
   | outside
   | malformed
-  deriving Repr
 
 def cronItems (low high : Nat) (items : List (List Char)) : CronField :=
   let read : List Char → Option (Nat × Nat) := fun item =>
@@ -478,12 +475,10 @@ structure Repeat where
   periodMs : Option Nat := none
   cron : Option String := none
   remaining : Option Nat := none
-  deriving Repr
 
 structure Armed where
   deadlineMs : Nat
   recurrence : Option Repeat := none
-  deriving Repr
 
 def bounded (deadlineMs : Nat) : Option Nat := if deadlineMs ≤ maxDeadlineMs then some deadlineMs else none
 
@@ -522,7 +517,6 @@ inductive Resolved where
   | date (instantMs : Nat)
   | cycle (periodMs : Nat) (repetitions : Option Nat)
   | cron (text : String)
-  deriving Repr
 
 /-- The resolution `Kernel.Host.definitionCapabilities` offers for a Timer start: an exact literal duration (no years
 or months), a literal date, an undated ISO cycle or a literal Cron expression; every other form yields its dynamic-only
@@ -582,7 +576,7 @@ def cronMatches (fields : CronFields) : Nat → Nat → List Nat
 `originMs`, among those due at or after `fromMs`: exactly the instants `occurs originMs` accepts, so a host offers no
 occurrence a firing would refuse as `timer-occurrence-unknown`. A Cron schedule starts its matches after `fromMs - 1`,
 since every match strictly after the origin is one `successor` reaches. -/
-def occurrences (originMs fromMs limit : Nat) : Resolved → List Nat
+def dueInstants (originMs fromMs limit : Nat) : Resolved → List Nat
   | .duration ms => if limit > 0 && originMs + ms ≥ fromMs then [originMs + ms] else []
   | .date instantMs => if limit > 0 && instantMs ≥ fromMs then [instantMs] else []
   | .cycle periodMs repetitions =>

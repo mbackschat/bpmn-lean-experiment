@@ -20,31 +20,29 @@
  * Scope's may condition. A diverging gateway or an Activity that finds no outgoing flow rolls the command back.
  *
  * A parked Inclusive join also fires when no token arrives at it: Table 13.3 activates it by the state, and `settle`
- * offers the parked joins again once the closure is otherwise quiescent (`reoffer` in `step.ts`).
+ * offers the parked joins again once the closure is otherwise quiescent (`reoffer` in `step.ts`). Under
+ * `BranchSchedule.orderInvariant` every join, Parallel and Inclusive, fires only there, as the join slot's own unit
+ * (DC16): an arrival only parks, so which arrivals a firing consumes never depends on the order the closure ran them in.
  */
 import {
   BranchSchedule,
   ConditionOrder,
   GatewayKindTag,
-  InclusiveJoinReach,
   ValueTag,
   assertNever,
   elementEnvelope,
-  elementEvent,
   elementOutgoing,
-  eventPayloadLinkCatch,
   eventPayloadLinkThrow,
   programElement,
   programFlow,
-  programSiblings,
   programTarget,
+  compareStrings,
   type Element,
   type ElementId,
   type EventPayload,
   type FlowId,
   type GatewayPayload,
   type Header,
-  type Program,
 } from "../il/types.js";
 import {
   FailureTag,
@@ -58,9 +56,7 @@ import {
   failedWith,
   leaveFlows,
   leaveOutgoing,
-  parkedEquals,
   signal,
-  tokenArrivalFlow,
   type EvalContext,
   type Leave,
   type Occurrence,
@@ -70,11 +66,15 @@ import {
   type ScopeOccurrenceId,
   type State,
   SemanticCause,
-  semanticFailure,
+  semanticFailure, type OccurrenceId, parkedLeastBy, orderedHas, compareOccurrenceId,
+  occurrenceIdParts, ownedBy, orderedGet, compareScopeOccurrenceId, reachKey, ReachKeyTag,
 } from "../state.js";
-import { EvaluationTag, evalContext, type Ctx } from "../hooks.js";
+import { EvaluationTag, ctxPositionLe, evalContext, type Ctx } from "../hooks.js";
+import { park, unpark } from "../state/summarized.js";
+import { committedParked, freshParked, leastParked } from "../state/tree.js";
+import { linkCatches, positions, reaches } from "./flow/reach.js";
 
-function signalComplete(state: State, id: number, leave: Leave): State {
+function signalComplete(state: State, id: OccurrenceId, leave: Leave): State {
   return signal(state, completeSignal(id, leave, [], WriteRule.Outward));
 }
 
@@ -88,10 +88,26 @@ function condition(ctx: Ctx, context: EvalContext, candidate: FlowId): Result<bo
   if (flow.condition === null) return committed(true);
   const evaluation = ctx.evaluate(context, flow.condition);
   switch (evaluation.tag) {
-    case EvaluationTag.Value:
-      return evaluation.result.tag === ValueTag.Bool
-        ? committed(evaluation.result.value)
-        : failed(FailureTag.RolledBack, "condition-not-boolean");
+    case EvaluationTag.Value: {
+      const result = evaluation.result;
+      switch (result.tag) {
+        case ValueTag.Bool:
+          return committed(result.value);
+        case ValueTag.Double:
+        case ValueTag.Date:
+          // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+          return failed(FailureTag.Unsupported, "value-kind");
+        case ValueTag.Null:
+        case ValueTag.Int:
+        case ValueTag.Decimal:
+        case ValueTag.String:
+        case ValueTag.StringList:
+        case ValueTag.List:
+        case ValueTag.Map:
+          return failed(FailureTag.RolledBack, "condition-not-boolean");
+      }
+      return assertNever(result);
+    }
     case EvaluationTag.Failure:
       return failed(FailureTag.RolledBack, evaluation.code);
     case EvaluationTag.Unsupported:
@@ -226,7 +242,7 @@ function selectBeforeOutputs(ctx: Ctx, occurrence: Occurrence, leave: Leave, sta
     case LeaveTag.Outgoing: {
       const element = programElement(ctx.program, occurrence.element);
       if (element === null) return semanticFailure(SemanticCause.Invariant, "outflow-without-element");
-      const inside = state.scopes.find((scope) => scope.occurrence === occurrence.id)?.id ?? occurrence.scope;
+      const inside = ownedBy(state, occurrence.id)[0]?.id ?? occurrence.scope;
       const chosen = ownFlows(ctx, element, evalContext(state, ctx.program, inside));
       return chosen.ok ? committed(leaveFlows(chosen.value)) : failedWith(chosen.failure);
     }
@@ -234,114 +250,82 @@ function selectBeforeOutputs(ctx: Ctx, occurrence: Occurrence, leave: Leave, sta
   return assertNever(leave);
 }
 
-/**
- * The flows a position held by `element` continues on: its outgoing flows and, under the standards reach, its Boundary
- * Events' flows, since an attached Event can still fire (BPMN 2.0.2 §10.5.4); CIB's `isReachable` follows outgoing
- * transitions only (CIB-INT-0020).
- */
-function leaving(ctx: Ctx, element: Element): readonly FlowId[] {
-  const envelope = elementEnvelope(element);
-  if (envelope === null) return elementOutgoing(element);
-  switch (ctx.program.options.inclusiveJoinReach) {
-    case InclusiveJoinReach.WithBoundaries:
-      return [...envelope.outgoing, ...envelope.boundaries.flatMap((boundary) => boundary.outgoing)];
-    case InclusiveJoinReach.OutgoingOnly:
-      return envelope.outgoing;
-  }
-  return assertNever(ctx.program.options.inclusiveJoinReach);
-}
-
-/** The Link catch Events named `name` on the level of `header`'s element. */
-function linkCatches(program: Program, header: Header, name: string): readonly (readonly [Header, EventPayload])[] {
-  return programSiblings(program, header).flatMap((element) => {
-    const event = elementEvent(element);
-    return event !== null && eventPayloadLinkCatch(event[1]) === name ? [event] : [];
-  });
-}
-
-/** The flows a token continues on after reaching `element`; a throwing Link continues at its catching Links. */
-function successors(ctx: Ctx, element: Element): readonly FlowId[] {
-  const event = elementEvent(element);
-  const name = event === null ? null : eventPayloadLinkThrow(event[1]);
-  if (event === null || name === null) return leaving(ctx, element);
-  return linkCatches(ctx.program, event[0], name).flatMap(([, payload]) => payload.outgoing);
-}
-
-/** Whether a token on one of `start` can reach one of `targets` without passing through `gateway`. */
-function reaches(ctx: Ctx, gateway: ElementId, targets: readonly FlowId[], start: readonly FlowId[]): boolean {
-  const program = ctx.program;
-  let frontier = [...start];
-  const seen: FlowId[] = [];
-  // The fuel bounds every visit of every flow by every edge into it, so it is never exhausted; running out answers
-  // "reachable", which only keeps the join waiting.
-  for (let fuel = (program.flows.length + 1) * (program.flows.length + 1); ; fuel -= 1) {
-    const [flow, ...rest] = frontier;
-    if (flow === undefined) return false;
-    if (fuel === 0) return true;
-    if (targets.includes(flow)) return true;
-    if (seen.includes(flow)) {
-      frontier = rest;
-      continue;
-    }
-    const target = programTarget(program, flow);
-    const element = target === null || target === gateway ? null : programElement(program, target);
-    frontier = [...rest, ...(element === null ? [] : successors(ctx, element))];
-    seen.unshift(flow);
-  }
-}
-
-/**
- * The flows from which the remaining work of scope occurrence `scope` continues, excluding the tokens parked at
- * `gateway`: queued tokens, the elements of open items and child scope occurrences, and tokens parked at other joins.
- * A passive item keeps nothing alive and is no position; a boundary item is no element, and its host's position covers
- * the boundary's flows as far as `leaving` follows them.
- */
-function positions(ctx: Ctx, state: State, gateway: ElementId, scope: ScopeOccurrenceId): readonly FlowId[] {
-  const program = ctx.program;
-  const continuing = (element: ElementId): readonly FlowId[] => {
-    const found = programElement(program, element);
-    return found === null ? [] : successors(ctx, found);
-  };
-  const queued = state.tokens.filter((token) => token.scope === scope).flatMap((token) => tokenArrivalFlow(token) ?? []);
-  const items = state.openItems.filter((item) => item.scope === scope && !item.passive).flatMap((item) => continuing(item.element));
-  const children = state.scopes.filter((child) => child.parent === scope)
-    .flatMap((child) => (child.element === null ? [] : continuing(child.element)));
-  const parked = state.slots.parked
-    .filter((waiting) => waiting.scope === scope && programTarget(program, waiting.flow) !== gateway)
-    .flatMap((waiting) => {
-      const target = programTarget(program, waiting.flow);
-      return target === null ? [] : continuing(target);
-    });
-  return [...queued, ...items, ...children, ...parked];
-}
-
-function park(state: State, waiting: Parked): State {
-  return { ...state, slots: { ...state.slots, parked: [...state.slots.parked, waiting] } };
-}
-
+/** Lean's `filled`: the incoming flows holding an arrival parked in `scope`, read off the reach index (`Parked.reach`). */
 function filled(state: State, incoming: readonly FlowId[], scope: ScopeOccurrenceId): readonly FlowId[] {
-  return incoming.filter((flow) => state.slots.parked.some((waiting) => waiting.flow === flow && waiting.scope === scope));
-}
-
-/** The occurrences a firing join consumes: the first parked on each filled flow. */
-function consumedAt(state: State, incoming: readonly FlowId[], scope: ScopeOccurrenceId): readonly Parked[] {
-  return incoming.flatMap((flow) => {
-    const waiting = state.slots.parked.find((candidate) => candidate.flow === flow && candidate.scope === scope);
-    return waiting === undefined ? [] : [waiting];
-  });
-}
-
-function unpark(state: State, consumed: readonly Parked[]): State {
-  const parked = state.slots.parked.filter((waiting) => !consumed.some((entry) => parkedEquals(entry, waiting)));
-  return { ...state, slots: { ...state.slots, parked } };
+  const here = orderedGet(state.reachIn, scope, compareScopeOccurrenceId) ?? null;
+  return incoming.filter((flow) => orderedHas(here, reachKey(ReachKeyTag.Parked, flow), compareStrings));
 }
 
 /**
- * Park the occurrence at a join, unless `reoffer` in `step.ts` offers one already parked, and fire when `ready` holds; a gateway with
- * one incoming flow passes it on. When the join fires, the offered occurrence, if consumed, is the one that leaves with
- * the flows and the others end with none.
+ * Lean's `consumed`: the occurrences a firing join consumes, one on each filled flow: the one of least order position
+ * (DC14, DC15 (b)), which under `declarationDepthFirst`, whose order positions are the run order, is the first parked, as
+ * CIB takes them. An arrival waits at its flow's target, so each flow's arrivals are one bucket of the parking order index:
+ * under `orderInvariant` its least place (`leastParked`); under `declarationDepthFirst` its committed least, which
+ * precedes every fresh position, else the least fresh one by the run order, read off the settle record and the running
+ * unit's reports (`freshParked`).
+ */
+function consumedAt(ctx: Ctx, state: State, incoming: readonly FlowId[], scope: ScopeOccurrenceId): readonly Parked[] {
+  return incoming.flatMap((flow) => {
+    const element = programTarget(ctx.program, flow);
+    const waiting = element === null ? null : leastOn(ctx, state, scope, element, flow);
+    return waiting === null ? [] : [waiting];
+  });
+}
+
+/** `consumedAt`'s read of one flow's bucket under the program's schedule. */
+function leastOn(ctx: Ctx, state: State, scope: ScopeOccurrenceId, element: ElementId, flow: FlowId): Parked | null {
+  const schedule = ctx.program.options.branchSchedule;
+  switch (schedule) {
+    case BranchSchedule.OrderInvariant:
+      return leastParked(state, scope, element, flow);
+    case BranchSchedule.DeclarationDepthFirst:
+      return committedParked(state, scope, element, flow) ?? freshParked(state, ctx.parkedRuns, ctxPositionLe(ctx, state), scope, element, flow);
+  }
+  return assertNever(schedule);
+}
+
+/**
+ * Lean's `continuing`: the consumed occurrence a firing join continues with, the others ending with none: under
+ * `declarationDepthFirst` the offered `occurrence` when consumed, else the last consumed; under `orderInvariant` the
+ * consumed one of greatest order position (DC16), which no arrival order decides.
+ */
+function continuing(ctx: Ctx, state: State, occurrence: OccurrenceId, consumed: readonly Parked[]): OccurrenceId {
+  const schedule = ctx.program.options.branchSchedule;
+  switch (schedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return consumed.some((entry) => entry.occurrence === occurrence) ? occurrence : consumed.at(-1)?.occurrence ?? occurrence;
+    case BranchSchedule.OrderInvariant: {
+      const le = ctxPositionLe(ctx, state);
+      return parkedLeastBy((left, right) => le(right, left), consumed)?.occurrence ?? occurrence;
+    }
+  }
+  return assertNever(schedule);
+}
+
+/**
+ * Lean's `parksOnly`: whether an arrival at a join only parks (DC16): under `orderInvariant` every join fires as its
+ * slot's own unit, which `reoffer` in `step.ts` runs once the closure is otherwise quiescent; under
+ * `declarationDepthFirst` the arrival that makes the join ready fires it in place, as CIB continues the arriving
+ * execution in its own operation.
+ */
+function parksOnly(ctx: Ctx): boolean {
+  const schedule = ctx.program.options.branchSchedule;
+  switch (schedule) {
+    case BranchSchedule.OrderInvariant:
+      return true;
+    case BranchSchedule.DeclarationDepthFirst:
+      return false;
+  }
+  return assertNever(schedule);
+}
+
+/**
+ * Park the occurrence at a join, unless `reoffer` in `step.ts` offers one already parked, and fire when `ready` holds
+ * and the arrival may fire it (`parksOnly`); a gateway with one incoming flow passes it on. When the join fires, the
+ * continuing occurrence (`continuing`) leaves with the flows and the other consumed ones end with none.
  */
 function join(
+  ctx: Ctx,
   occurrence: Occurrence,
   incoming: readonly FlowId[],
   state: State,
@@ -354,17 +338,19 @@ function join(
     const selected = flows(state);
     return selected.ok ? committed(signalComplete(state, occurrence.id, leaveFlows(selected.value))) : failedWith(selected.failure);
   }
-  const parked = state.slots.parked.some((waiting) => waiting.occurrence === occurrence.id)
-    ? state
-    : park(state, { occurrence: occurrence.id, flow, scope: occurrence.scope });
-  if (!ready(parked)) return committed(parked);
-  const consumed = consumedAt(parked, incoming, occurrence.scope);
+  const offered = orderedHas(state.slots.parked, occurrence.id, compareOccurrenceId);
+  // An arrival parks on the join its flow leads to, which keys its occurrence, so a join slot is one key range of the
+  // parked arrivals (Lean's `ParkedTargets`).
+  if (!offered && programTarget(ctx.program, flow) !== occurrenceIdParts(occurrence.id).element) {
+    return semanticFailure(SemanticCause.Invariant, "join-arrival-off-target");
+  }
+  const parked = offered ? state : park(state, { occurrence: occurrence.id, flow, scope: occurrence.scope });
+  if ((!offered && parksOnly(ctx)) || !ready(parked)) return committed(parked);
+  const consumed = consumedAt(ctx, parked, incoming, occurrence.scope);
   const unparked = unpark(parked, consumed);
   const selected = flows(unparked);
   if (!selected.ok) return failedWith(selected.failure);
-  const firing = consumed.some((entry) => entry.occurrence === occurrence.id)
-    ? occurrence.id
-    : consumed.at(-1)?.occurrence ?? occurrence.id;
+  const firing = continuing(ctx, parked, occurrence.id, consumed);
   const others = consumed.map((entry) => entry.occurrence).filter((id) => id !== firing);
   const ended = others.reduce((current, id) => signalComplete(current, id, leaveFlows([])), unparked);
   return committed(signalComplete(ended, firing, leaveFlows(selected.value)));
@@ -377,11 +363,11 @@ export function arriveGateway(ctx: Ctx, header: Header, payload: GatewayPayload,
     case GatewayKindTag.Exclusive:
       return exclusive(ctx, kind.candidates, kind.default, occurrence, state);
     case GatewayKindTag.Parallel:
-      return join(occurrence, payload.incoming, state,
+      return join(ctx, occurrence, payload.incoming, state,
         (parked) => filled(parked, payload.incoming, scope).length === payload.incoming.length,
         () => committed(payload.outgoing));
     case GatewayKindTag.Inclusive:
-      return join(occurrence, payload.incoming, state,
+      return join(ctx, occurrence, payload.incoming, state,
         (parked) => {
           const full = filled(parked, payload.incoming, scope);
           const empty = payload.incoming.filter((flow) => !full.includes(flow));

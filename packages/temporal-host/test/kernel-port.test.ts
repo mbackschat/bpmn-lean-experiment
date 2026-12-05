@@ -17,6 +17,29 @@ const { EffectResultKind } = await import(new URL("../dist/port.js", import.meta
 
 const occurrence = { processInstanceId: "I", elementId: "T", activation: 1 };
 
+/**
+ * `value` with every keyed family's tree (`OrderedMap`) written as its entries in key order: a decode builds a balanced
+ * tree whose shape differs from the one inserts built, while the content is what the codec must keep.
+ */
+function entriesOf(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(entriesOf);
+  if (value === null || typeof value !== "object") return value;
+  const node = value as Record<string, unknown>;
+  if (["key", "value", "left", "right", "height", "size"].every((field) => field in node) && Object.keys(node).length === 6) {
+    const entries: unknown[] = [];
+    const walk = (at: unknown): void => {
+      if (at === null) return;
+      const tree = at as Record<string, unknown>;
+      walk(tree.left);
+      entries.push([entriesOf(tree.key), entriesOf(tree.value)]);
+      walk(tree.right);
+    };
+    walk(node);
+    return { entries };
+  }
+  return Object.fromEntries(Object.entries(node).map(([field, entry]) => [field, entriesOf(entry)]));
+}
+
 test("a stimulus's stated time reaches the kernel as its atMs", () => {
   const decoded = kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 1_700_000_000_000 });
   assert.equal(decoded.input.input.payload.atMs, 1_700_000_000_000);
@@ -38,8 +61,20 @@ const projectRoot = new URL("../../../", import.meta.url);
 // from the state the next Run decodes. The memory host never rolls over, so the replacement is the codec round trip
 // itself; the witness is terminate-called-child `terminate-one-call-sibling-survives`, whose retained CIB answer
 // rejects the same late inputs without a replacement.
-test("work a Terminate removed stays rejected, state unchanged, once the state crossed the continuation codec", async () => {
-  const scenarioPath = "scenarios/open-rows/terminate-called-child/terminate-one-call-sibling-survives.scenario.json";
+/** The wire program read from the inline BPMN `xml` under `profile` and `options`; fails the test if it is not read. */
+async function inlineProgramWire(
+  xml: string, profile: string, options: Parameters<typeof readKernelProgram>[1],
+): Promise<Parameters<typeof kernelPort.decodeProgram>[0]> {
+  const read = await readKernelProgram({
+    bytes: new TextEncoder().encode(xml), overlay: null, profile, limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+  }, options);
+  assert.equal(read.kind, "read", JSON.stringify(read));
+  if (read.kind !== "read") throw new Error("the inline program is not read");
+  return JSON.parse(JSON.stringify(read.program));
+}
+
+/** The program of the corpus scenario at `scenarioPath` under its profile, and its stimuli's kernel inputs by command id. */
+async function scenarioProgram(scenarioPath: string) {
   const scenario = JSON.parse(await readFile(new URL(scenarioPath, projectRoot), "utf8")) as {
     profile: string; bpmn: { relativePath: string; sha256: string }; stimuli: Array<{ commandId: string }>;
   };
@@ -53,10 +88,16 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
     limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
   }, kernelProfileOptions(profile.bpmn?.relationships ?? []));
   assert.equal(read.kind, "read");
-  if (read.kind !== "read") return;
+  if (read.kind !== "read") throw new Error(`${scenarioPath} is not read`);
   const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)));
   const stimulus = (commandId: string) =>
     kernelPort.decodeStimulus(scenario.stimuli.find((entry) => entry.commandId === commandId)! as never).input;
+  return { program, stimulus };
+}
+
+test("work a Terminate removed stays rejected, state unchanged, once the state crossed the continuation codec", async () => {
+  const { program, stimulus } = await scenarioProgram(
+    "scenarios/open-rows/terminate-called-child/terminate-one-call-sibling-survives.scenario.json");
   let state = null as Parameters<typeof kernelPort.encodeState>[0] | null;
   for (const commandId of ["s01-start", "s02-finish-north"]) {
     const result = kernelPort.step(program, state, stimulus(commandId));
@@ -64,13 +105,106 @@ test("work a Terminate removed stays rejected, state unchanged, once the state c
     state = result.state;
   }
   const encoded = kernelPort.encodeState(state!);
-  const carried = kernelPort.decodeState(JSON.parse(JSON.stringify(encoded)));
+  const carried = kernelPort.decodeState(program, JSON.parse(JSON.stringify(encoded)));
+  // The owner index travels as nothing and the decode rebuilds it (Lean `ownersOf_restores`); the surviving Call owns
+  // its called root, so the index rebuilt here is not empty.
+  assert.notEqual(state!.owners, null);
+  assert.deepEqual(entriesOf(carried.owners), entriesOf(state!.owners));
+  // So do the attachment and element indexes (Lean `itemsOf_restores`).
+  assert.deepEqual(entriesOf(carried.attached), entriesOf(state!.attached));
+  assert.deepEqual(entriesOf(carried.elements), entriesOf(state!.elements));
   for (const commandId of ["s03-late-count-north", "s04-late-notify-north"]) {
     const late = kernelPort.step(program, carried, stimulus(commandId));
     assert.equal(late.committed, false, `${commandId} is not committed`);
     if (!late.committed) assert.equal(late.rejected, true, `${commandId} is rejected`);
   }
   assert.deepEqual(kernelPort.encodeState(carried), encoded);
+  // The commit checks the identity bound only for the names its closure started in (`boundIdentities`), so the decode
+  // checks every name the state calls against the program's bound once: the surviving Call's instance outgrows one byte.
+  const tight = { ...program, options: { ...program.options, bounds: { ...program.options.bounds, instanceIdentityBytes: 1 } } };
+  assert.throws(() => kernelPort.decodeState(tight, JSON.parse(JSON.stringify(encoded))), /state-decode-instance-identity-bound/u);
+  // A keyed family travels as its list view in key order, and the decode builds its tree without comparing keys, so a
+  // list out of order would build a tree whose searches miss entries it holds: the decode refuses it instead.
+  const body = (encoded as { body: Record<string, unknown> }).body;
+  const reversed = (path: readonly string[]): unknown => {
+    const copy = JSON.parse(JSON.stringify(encoded)) as { body: Record<string, unknown> };
+    let at: Record<string, unknown> = copy.body;
+    for (const key of path.slice(0, -1)) at = at[key] as Record<string, unknown>;
+    at[path.at(-1)!] = [...(at[path.at(-1)!] as unknown[])].reverse();
+    return copy;
+  };
+  let refused = 0;
+  for (const path of [["scopes"], ["occurrences"], ["variables"], ["openItems"], ["itemOrdinals"], ["scopeOrdinals"], ["occurrenceOrdinals"], ["slots", "held"], ["slots", "multiInstances"],
+    ["slots", "compensation", "runs"]]) {
+    let list: unknown = body;
+    for (const key of path) list = (list as Record<string, unknown>)[key];
+    if (!Array.isArray(list) || list.length < 2) continue;
+    assert.throws(() => kernelPort.decodeState(program, reversed(path) as never), new RegExp(`state-decode-unsorted: ${path.join(".")}`, "u"));
+    refused += 1;
+  }
+  assert.ok(refused >= 1, `the witness state holds a keyed family with two entries (${String(refused)})`);
+  // A variable set travels as its bindings in name order too, in the variables map and in a retained compensation
+  // record's snapshot and its kept children's; the sets are spliced into the wire state, since the witness holds no
+  // two-binding set and retains no record.
+  const bindings = [["a", { tag: "string", value: "1" }], ["b", { tag: "string", value: "2" }]];
+  const withSets = (set: unknown[], snapshot: unknown[]): unknown => {
+    const copy = JSON.parse(JSON.stringify(encoded)) as { body: { variables: [unknown, unknown[]][]; slots: { compensation: { retained: unknown[] } } } };
+    copy.body.variables[0]![1] = set;
+    copy.body.slots.compensation.retained.push({
+      subject: "A", handler: "H", scope: "", occurrence: null, completion: 0, closure: 0, snapshot,
+      children: [{ subject: "B", handler: null, occurrence: null, completion: 1, closure: 0, snapshot, group: [] }],
+    });
+    return copy;
+  };
+  assert.ok((body.variables as unknown[]).length >= 1, "the witness state holds a variable set");
+  assert.deepEqual(kernelPort.encodeState(kernelPort.decodeState(program, withSets(bindings, bindings) as never)), withSets(bindings, bindings));
+  assert.throws(() => kernelPort.decodeState(program, withSets([...bindings].reverse(), bindings) as never), /state-decode-unsorted: variables/u);
+  assert.throws(() => kernelPort.decodeState(program, withSets(bindings, [...bindings].reverse()) as never), /state-decode-unsorted: slots\.compensation\.snapshot/u);
+});
+
+// The clearing's key-range reads find an entry under its key's scope occurrence (`Laws.State.RangeKeyed`, DC21), so a
+// scope occurrence an entry also carries that disagrees with its key would leave the entry where those reads miss it:
+// the decode refuses it, as it refuses a list out of key order. Each tampering swaps one carried scope occurrence for
+// another one the witness holds (wire strings are interned, `{ $: n }`).
+test("a state whose entry carries a scope occurrence its key disagrees with is refused at decode", async () => {
+  const { program, stimulus } = await scenarioProgram("scenarios/parallel-multi-instance/all.scenario.json");
+  const started = kernelPort.step(program, null, stimulus("start-parallel-risk-review-all"));
+  assert.ok(started.committed, "the start commits");
+  if (!started.committed) return;
+  const encoded = kernelPort.encodeState(started.state) as { body: WireBody };
+  type Ref = unknown;
+  type WireBody = {
+    occurrences: { scope: Ref }[]; openItems: { scope: Ref }[];
+    slots: { multiInstances: { scope: Ref; occurrence: Ref; instances: { tag?: string; scope?: Ref }[] }[]; held: { occurrence: Ref; scope: Ref }[] };
+  };
+  const tampered = (edit: (body: WireBody) => void): never => {
+    const copy = JSON.parse(JSON.stringify(encoded)) as { body: WireBody };
+    edit(copy.body);
+    return copy as never;
+  };
+  const run = encoded.body.slots.multiInstances[0];
+  assert.ok(run !== undefined && run.instances.length > 1 && encoded.body.occurrences.length > 0 && encoded.body.openItems.length > 0,
+    "the witness state holds a run with two instances, an occurrence and an item");
+  const instanceScope = run.instances[0]!.scope;
+  assert.deepEqual(encoded.body.slots.held, [], "the witness state holds nothing held");
+  kernelPort.decodeState(program, tampered(() => undefined));
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => { body.occurrences[0]!.scope = instanceScope; })),
+    /state-decode-range-keyed: occurrences/u);
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => { body.openItems[0]!.scope = instanceScope; })),
+    /state-decode-range-keyed: openItems/u);
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => { body.slots.multiInstances[0]!.scope = ""; })),
+    /state-decode-range-keyed: slots\.multiInstances/u);
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => {
+    body.slots.held = [{ occurrence: run.occurrence, scope: instanceScope }];
+  })), /state-decode-range-keyed: slots\.held/u);
+  // A run's indexes are rebuilt from its instances, so the decode holds the instances to `Laws.State.Coherent`'s `under`
+  // and `waiting`, which `instanceRunning`'s key range and the next begin rely on.
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => {
+    body.slots.multiInstances[0]!.instances[0]!.scope = run.scope;
+  })), /state-decode-range-keyed: slots\.multiInstances\.instances/u);
+  assert.throws(() => kernelPort.decodeState(program, tampered((body) => {
+    body.slots.multiInstances[0]!.instances[0] = { tag: "waiting" };
+  })), /state-decode-range-keyed: slots\.multiInstances\.instances/u);
 });
 
 // CIB-LIM-0053: an input the host makes states no ranking of competing Conditional items, so a contest its closure
@@ -92,12 +226,7 @@ test("a durable timer arrival that raises a Conditional contest is unsupported, 
     <bpmn:sequenceFlow id="f5" sourceRef="B2" targetRef="E2"/><bpmn:endEvent id="E2"/>
   </bpmn:process>
 </bpmn:definitions>`;
-  const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
-  }, kernelProfileOptions([]));
-  assert.equal(read.kind, "read", JSON.stringify(read));
-  if (read.kind !== "read") return;
-  const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)));
+  const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
   assert.equal(kernelPort.admit(program), null);
   const started = kernelPort.step(program, null,
     kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0 }).input);
@@ -118,12 +247,7 @@ test("a wait's Script Task is the one of the called definition the wait runs in"
     <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Compute"/><bpmn:sequenceFlow id="f2" sourceRef="Compute" targetRef="E"/>
   </bpmn:process>
 </bpmn:definitions>`;
-  const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
-  }, { ...kernelProfileOptions([]), scriptTask: "javascript" });
-  assert.equal(read.kind, "read");
-  if (read.kind !== "read") return;
-  const wire = JSON.parse(JSON.stringify(read.program)) as { elements: Array<Record<string, { header: { id: string; origin: { sourceId: string } } }>> };
+  const wire = await inlineProgramWire(xml, "cibseven-2.2.0", { ...kernelProfileOptions([]), scriptTask: "javascript" }) as { elements: Array<Record<string, { header: { id: string; origin: { sourceId: string } } }>> };
   const version = (deployment: number) =>
     ({ key: "A", namespace: "urn:t", version: deployment, versionTag: null, deployment, tenant: null, sourceSha256: null });
   const scripts = wire.elements.flatMap((element) => {
@@ -140,4 +264,37 @@ test("a wait's Script Task is the one of the called definition the wait runs in"
   assert.equal(kernelPort.scriptOf(carried, wait(version(2)))?.source, "2");
   assert.equal(kernelPort.scriptOf(carried, wait(version(1)))?.source, "1");
   assert.equal(kernelPort.scriptOf(carried, wait(null))?.source, "0");
+});
+
+// The reference marker `{"$": i}` must be unreachable from business data: a state names object members only from its
+// fixed field set, and a business Map is `{tag, entries}` with its keys as Strings inside entry tuples.
+test("a business Map keyed `$` round-trips through the interned continuation codec byte-identically", async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="T"/><bpmn:userTask id="T"/>
+    <bpmn:sequenceFlow id="f2" sourceRef="T" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`;
+  const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
+  const text = (value: string) => ({ kind: "string", value });
+  const entry = (name: string, value: unknown) => ({ name, value });
+  const maps = [
+    { kind: "map", value: [entry("$", text("repeated-business-text"))] },
+    { kind: "map", value: [entry("$", text("repeated-business-text")), entry("repeated-business-text", text("$"))] },
+    { kind: "map", value: [entry("$", { kind: "map", value: [entry("$", text("repeated-business-text"))] }), entry("a", text("$"))] },
+  ];
+  for (const [index, value] of maps.entries()) {
+    const started = kernelPort.step(program, null, kernelPort.decodeStimulus({
+      kind: "start", commandId: "start", instanceId: "I", variables: [entry("m", value), entry("n", text("repeated-business-text"))], at: 0,
+    } as never).input);
+    assert.ok(started.committed, `map ${String(index)} commits`);
+    const encoded = kernelPort.encodeState(started.state);
+    const carried = kernelPort.decodeState(program, JSON.parse(JSON.stringify(encoded)));
+    assert.equal(JSON.stringify(kernelPort.encodeState(carried)), JSON.stringify(encoded), `map ${String(index)} re-encodes byte-identically`);
+    assert.deepEqual(entriesOf(carried), entriesOf({ ...started.state, journal: [], intents: [] }));
+    assert.doesNotMatch(JSON.stringify(encoded), /batchTokens|batchSignals|batchIntents/u, "a committed state's running batches, always empty, are not encoded");
+    assert.throws(() => kernelPort.encodeState({ ...started.state, batchSignals: [{}] } as never), /running batch/u);
+    assert.ok((encoded as { strings: string[] }).strings.includes("repeated-business-text"), "the text is interned");
+  }
 });

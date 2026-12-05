@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -48,7 +48,7 @@ test("a Message catch whose output parameter fails over the payload rolls the de
     trigger: { kind: "message", channel: { kind: "directMessage", messageId: "M" } }, payload: { kind: "string", value: "p" },
   });
   assert.deepEqual(delivered, { ok: false, failure: { tag: "rolledBack", code: "unknown-variable" } });
-  assert.ok(started.value.openItems.some((item) => item.element === "T"));
+  assert.ok(valuesOf(started.value.openItems).some((item) => item.element === "T"));
 });
 
 test("a Receive Task cannot carry the failing parameter: its outputs only read its Data Output", () => {

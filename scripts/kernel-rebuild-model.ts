@@ -1,8 +1,9 @@
 /**
  * The static rebuild-set model of guard 15 over both languages' import graphs
  * (docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation): a feature or admission edit rebuilds only the
- * cone the proposal's module table states, and only `IL.Types`, `State` and `Hooks` have more than five direct
- * importers. It builds its own graph because `kernel-structure.ts` classifies only the executable layers and the model
+ * cone the proposal's module table states, and only the hubs have more than five direct importers: `IL.Types`, `State`
+ * and `Hooks`, and the laws modules of `State` and `Hooks`, the only modules that may open those hubs' hidden bodies
+ * (guard 5), which must stay in the hub layer. It builds its own graph because `kernel-structure.ts` classifies only the executable layers and the model
  * must also see `Laws` and `Proofs`.
  *
  * Also guard 9's report of shape-file edits per branch: no record file exists, and a commit scoped `kernel-shape` is the
@@ -61,15 +62,16 @@ function reverse(graph: ImportGraph): Map<string, Set<string>> {
   return importers;
 }
 
-function reverseClosure(importers: ReadonlyMap<string, ReadonlySet<string>>, start: string): Set<string> {
+/** The modules `start` reaches along `edges`: its importers over the reversed graph, its imports over the graph. */
+function reachable(edges: ReadonlyMap<string, Iterable<string>>, start: string): Set<string> {
   const seen = new Set([start]);
   const queue = [start];
   while (queue.length > 0) {
     const module = queue.pop() ?? "";
-    for (const importer of importers.get(module) ?? []) {
-      if (!seen.has(importer)) {
-        seen.add(importer);
-        queue.push(importer);
+    for (const next of edges.get(module) ?? []) {
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
       }
     }
   }
@@ -84,6 +86,12 @@ export type Language = Readonly<{
   inCone: (layer: "feature" | "admission", family: string, module: string, graph: ImportGraph) => boolean;
   /** The modules allowed above five direct importers. */
   hubs: ReadonlySet<string>;
+  /**
+   * The hubs that are a hub's laws module: hiding the hub's bodies (guard 5) routes every proof that reads them through
+   * it. Each may import only modules `inHubLayer` accepts, so no edit above the hubs rebuilds it and its importers.
+   */
+  hubLaws: ReadonlySet<string>;
+  inHubLayer: (module: string) => boolean;
   /** Generated aggregators: an import of one costs nothing, so it does not count as an importer. */
   aggregators: ReadonlySet<string>;
 }>;
@@ -97,7 +105,11 @@ const leanLanguage: Language = {
   inCone: (layer, family, module, graph) => {
     const own = layer === "feature" ? `Kernel.Feature.${family}` : `Kernel.Admission.${family}`;
     if (module === own || module.startsWith(`${own}.`) || module === "Kernel.Run" || module === "Kernel") return true;
-    if (layer === "admission") return module === "Kernel.AdmissionRegistry";
+    // `Laws.Admission.F` opens `Admission.F` and `Laws.AdmissionRegistry` the admission registry (module table).
+    if (layer === "admission") {
+      return module === "Kernel.AdmissionRegistry" || module === "Kernel.Laws.AdmissionRegistry" ||
+        module === `Kernel.Laws.Admission.${family}` || module.startsWith(`Kernel.Laws.Admission.${family}.`);
+    }
     // `Kernel.Laws.Registry` opens the registry, which imports every feature; the proofs that import it or `Laws.F`
     // compose the feature's lemmas (proposal, module table).
     if (module === "Kernel.Registry" || module === "Kernel.Laws.Registry" || module === `Kernel.Laws.${family}`) return true;
@@ -108,7 +120,9 @@ const leanLanguage: Language = {
     if (layer === "feature" && sub !== null && imports.includes(`Kernel.Feature.${family}.${sub}`)) return true;
     return module.startsWith("Kernel.Proofs.") && (imports.includes(`Kernel.Laws.${family}`) || imports.includes("Kernel.Laws.Registry"));
   },
-  hubs: new Set(["Kernel.IL.Types", "Kernel.State", "Kernel.Hooks"]),
+  hubs: new Set(["Kernel.IL.Types", "Kernel.State", "Kernel.Hooks", "Kernel.Laws.State", "Kernel.Laws.Hooks"]),
+  hubLaws: new Set(["Kernel.Laws.State", "Kernel.Laws.Hooks"]),
+  inHubLayer: (module) => /^Kernel\.(?:Laws\.)?(?:IL|State|Hooks|Data)(?:\.|$)/u.test(module),
   aggregators: new Set(["Kernel"]),
 };
 
@@ -125,6 +139,8 @@ const typeScriptLanguage: Language = {
     return layer === "feature" ? module === "registry" : module === "admission-registry";
   },
   hubs: new Set(["il/types", "state", "hooks"]),
+  hubLaws: new Set(),
+  inHubLayer: () => true,
   aggregators: new Set(["index"]),
 };
 
@@ -137,7 +153,7 @@ export function rebuildModelFindings(graph: ImportGraph, language: Language): st
   for (const module of features.sort()) {
     const family = language.family(module);
     if (family === null) continue;
-    for (const rebuilt of [...reverseClosure(importers, module)].sort()) {
+    for (const rebuilt of [...reachable(importers, module)].sort()) {
       if (rebuilt !== module && !language.inCone(family[0], family[1], rebuilt, graph)) {
         findings.push(`G15 ${language.label}: editing ${module} rebuilds ${rebuilt}, outside its cone`);
       }
@@ -145,7 +161,12 @@ export function rebuildModelFindings(graph: ImportGraph, language: Language): st
   }
   for (const [module, direct] of [...importers].sort(([left], [right]) => (left < right ? -1 : 1))) {
     const count = [...direct].filter((importer) => !language.aggregators.has(importer)).length;
-    if (count > 5 && !language.hubs.has(module)) findings.push(`G15 ${language.label}: ${module} has ${count} direct importers, above 5; only the three hubs may`);
+    if (count > 5 && !language.hubs.has(module)) findings.push(`G15 ${language.label}: ${module} has ${count} direct importers, above 5; only the hubs may`);
+  }
+  for (const laws of [...language.hubLaws].filter((module) => graph.has(module)).sort()) {
+    for (const reached of [...reachable(graph, laws)].sort()) {
+      if (!language.inHubLayer(reached)) findings.push(`G15 ${language.label}: ${laws}, a hub's laws module, reaches ${reached}, outside the hub layer`);
+    }
   }
   return findings;
 }
@@ -160,7 +181,7 @@ export function rebuildFindings(tree: KernelTree): string[] {
 export { leanLanguage, typeScriptLanguage };
 
 const shapeFiles = new Set([
-  "Kernel/IL/Types.lean", "Kernel/State.lean", "Kernel/Hooks.lean",
+  "Kernel/IL/Types.lean", "Kernel/State.lean", "Kernel/Hooks.lean", "Kernel/Laws/State.lean", "Kernel/Laws/Hooks.lean",
   "packages/kernel/src/il/types.ts", "packages/kernel/src/state.ts", "packages/kernel/src/hooks.ts",
 ]);
 

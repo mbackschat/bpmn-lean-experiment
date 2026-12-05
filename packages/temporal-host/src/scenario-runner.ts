@@ -102,7 +102,7 @@ export async function runScenarioThroughHost<P, S, I>(
     }
     if (result.outcome !== "rejected" || result.code !== workflowClosed) return result;
     const final = await host.client.state(instance);
-    return final === null ? result : judged(port.decodeState(final), input);
+    return final === null ? result : judged(port.decodeState(program, final), input);
   };
 
   const observation = async (): Promise<JsonValue[]> => {

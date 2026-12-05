@@ -51,12 +51,12 @@ def chainRoot (chain : List ScopeOccurrence) : ScopeOccurrenceId :=
   | none => State.root
 
 /-- A chain is never empty. -/
-theorem chain_ne_nil {s : State} {x : ScopeOccurrenceId} {name : String} {chain : List ScopeOccurrence}
+theorem chain_ne_nil {s : State} {x : ScopeOccurrenceId} {name : InstanceName} {chain : List ScopeOccurrence}
     (reading : InstanceIn s x name chain) : chain ≠ [] := by
   cases reading <;> simp
 
 /-- A record below a chain ends where the chain does. -/
-theorem chainRoot_cons {s : State} {x : ScopeOccurrenceId} {name : String} {chain : List ScopeOccurrence}
+theorem chainRoot_cons {s : State} {x : ScopeOccurrenceId} {name : InstanceName} {chain : List ScopeOccurrence}
     (reading : InstanceIn s x name chain) (entry : ScopeOccurrence) : chainRoot (entry :: chain) = chainRoot chain := by
   obtain ⟨last, rest, rfl⟩ : ∃ last rest, chain = last :: rest := by
     cases chain with
@@ -64,27 +64,36 @@ theorem chainRoot_cons {s : State} {x : ScopeOccurrenceId} {name : String} {chai
     | cons last rest => exact ⟨last, rest, rfl⟩
   simp only [chainRoot, List.getLast?_cons_cons]
 
+/-- An instance chain is at most one record longer than the key it starts at has segments: each record but the last
+lies directly in the next. -/
+theorem chain_length_le {s : State} {x : ScopeOccurrenceId} {name : InstanceName} {chain : List ScopeOccurrence}
+    (reading : InstanceIn s x name chain) : chain.length ≤ x.segments.length + 1 := by
+  induction reading with
+  | called => simp
+  | root => simp
+  | up entry parent _ chain _ _ link _ ih =>
+    obtain ⟨_, keyed⟩ := Laws.State.ScopeOccurrenceId.parent?_eq_some.mp
+      (by simpa only [Laws.State.ScopeOccurrence.parent_eq] using link)
+    simp only [List.length_cons, keyed]
+    omega
+
 /-- `State.instanceRoot` of any state holding a chain, with distinct scope identifiers, is where the chain ends: the
 search follows the chain's records, since a search by an identifier finds its own record. -/
-theorem instanceRoot_chain {s : State} {x : ScopeOccurrenceId} {name : String} {chain : List ScopeOccurrence}
-    (reading : InstanceIn s x name chain) (distinct : (chain.map (·.id)).Nodup) {u : State}
-    (nodup : (scopeIds u).Nodup) (held : ∀ entry ∈ chain, entry ∈ u.scopes) : u.instanceRoot x = chainRoot chain := by
+theorem instanceRoot_chain {s : State} {x : ScopeOccurrenceId} {name : InstanceName} {chain : List ScopeOccurrence}
+    (reading : InstanceIn s x name chain) {u : State} (keyed : Laws.State.ScopesKeyed u.scopeMap)
+    (held : ∀ entry ∈ chain, entry ∈ u.scopes) : u.instanceRoot x = chainRoot chain := by
   obtain ⟨go, start, _, step⟩ := Laws.State.instanceRoot_go u
-  have bound : chain.length ≤ u.scopes.length := by
-    have := distinct.length_le_of_subset (l₂ := scopeIds u) fun id member => by
-      obtain ⟨entry, inside, named⟩ := List.mem_map.mp member
-      exact List.mem_map.mpr ⟨entry, held entry inside, named⟩
-    simpa [scopeIds] using this
+  have bound := chain_length_le reading
   have uncalled : ∀ entry ∈ u.scopes, entry.calledInstance = none → u.calledRoot entry.id = false := by
     intro entry member called
     cases found : u.calledRoot entry.id with
     | false => rfl
     | true =>
-      obtain ⟨other, inside, named, isCalled⟩ := (Laws.State.calledRoot_iff nodup _).mp found
-      obtain rfl := Laws.State.nodup_map_eq nodup inside member named
+      obtain ⟨other, inside, named, isCalled⟩ := (Laws.State.calledRoot_iff keyed _).mp found
+      obtain rfl := Laws.State.nodup_map_eq (Laws.State.scopeList_nodup keyed) inside member named
       simp [called] at isCalled
   rw [start]
-  clear start distinct
+  clear start
   suffices walk : ∀ fuel, chain.length ≤ fuel → (∀ entry ∈ chain, entry ∈ u.scopes) → go fuel x = chainRoot chain from
     walk _ bound held
   clear bound held
@@ -93,7 +102,7 @@ theorem instanceRoot_chain {s : State} {x : ScopeOccurrenceId} {name : String} {
     intro fuel enough held
     obtain ⟨fuel, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by simp at enough; omega⟩
     have isCalled : u.calledRoot entry.id = true :=
-      (Laws.State.calledRoot_iff nodup _).mpr ⟨entry, held entry (by simp), rfl, by simp [called]⟩
+      (Laws.State.calledRoot_iff keyed _).mpr ⟨entry, held entry (by simp), rfl, by simp [called]⟩
     rw [step]
     simp only [isCalled, ↓reduceIte]
     simp [chainRoot, called]
@@ -101,31 +110,31 @@ theorem instanceRoot_chain {s : State} {x : ScopeOccurrenceId} {name : String} {
     intro fuel enough held
     obtain ⟨fuel, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by simp at enough; omega⟩
     have present := held entry (by simp)
-    rw [step, uncalled entry present called, Laws.State.parent_found nodup present, link, chainRoot_cons reading]
+    rw [step, uncalled entry present called, Laws.State.parent_found keyed present, link, chainRoot_cons reading]
     simp only [Bool.false_eq_true, ↓reduceIte, Option.elim]
     exact ih fuel (by simp at enough; omega) fun other inside => held other (by simp [inside])
   | root entry member called orphan =>
     intro fuel enough held
     obtain ⟨fuel, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by simp at enough; omega⟩
     have present := held entry (by simp)
-    rw [step, uncalled entry present called, Laws.State.parent_found nodup present, orphan]
+    rw [step, uncalled entry present called, Laws.State.parent_found keyed present, orphan]
     simp [chainRoot, called]
 
 /-- A present scope occurrence of a well-formed state has its root in every state with distinct scope identifiers that
 holds the scope occurrences it lies within. -/
 theorem instanceRoot_transport {program : Program} {s u : State} (formed : WellFormed program s)
-    {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) (nodup : (scopeIds u).Nodup)
+    {x : ScopeOccurrenceId} (present : x ∈ scopeIds s) (keyed : Laws.State.ScopesKeyed u.scopeMap)
     (above : ∀ entry ∈ s.scopes, Within s x entry.id → entry ∈ u.scopes) : u.instanceRoot x = s.instanceRoot x := by
   obtain ⟨name, chain, reading, rest⟩ := Laws.State.instanceIn_exists formed present
-  obtain ⟨distinct, within⟩ := rest
-  rw [instanceRoot_chain reading distinct nodup fun entry inside => above entry (reading.mem entry inside)
-      (within entry inside), instanceRoot_chain reading distinct formed.distinct.scopes reading.mem]
+  obtain ⟨-, within⟩ := rest
+  rw [instanceRoot_chain reading keyed fun entry inside => above entry (reading.mem entry inside)
+      (within entry inside), instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem]
 
 /-- A scope occurrence of a well-formed state keeps its root in a state that holds all of its scope occurrences. -/
 theorem instanceRoot_wider {program : Program} {s u : State} (formed : WellFormed program s) {x : ScopeOccurrenceId}
-    (present : x ∈ scopeIds s) (nodup : (scopeIds u).Nodup) (scopes : ∀ entry ∈ s.scopes, entry ∈ u.scopes) :
+    (present : x ∈ scopeIds s) (keyed : Laws.State.ScopesKeyed u.scopeMap) (scopes : ∀ entry ∈ s.scopes, entry ∈ u.scopes) :
     u.instanceRoot x = s.instanceRoot x :=
-  instanceRoot_transport formed present nodup fun entry member _ => scopes entry member
+  instanceRoot_transport formed present keyed fun entry member _ => scopes entry member
 
 /-- A scope occurrence that calls no instance has its parent's root. -/
 theorem instanceRoot_child {program : Program} {s : State} (formed : WellFormed program s) {entry : ScopeOccurrence}
@@ -142,26 +151,27 @@ theorem instanceRoot_child {program : Program} {s : State} (formed : WellFormed 
     obtain ⟨found, inChain, named⟩ := List.mem_map.mp inside
     exact Laws.State.parent_not_within formed member link (named ▸ within found inChain)
   have reading' := InstanceIn.up entry parent name chain member called link reading
-  rw [instanceRoot_chain reading' (List.nodup_cons.mpr ⟨fresh, distinct⟩) formed.distinct.scopes reading'.mem,
-    instanceRoot_chain reading distinct formed.distinct.scopes reading.mem, chainRoot_cons reading]
+  rw [instanceRoot_chain reading' formed.distinct.scopesKeyed reading'.mem,
+    instanceRoot_chain reading formed.distinct.scopesKeyed reading.mem, chainRoot_cons reading]
 
 /-- The instance root reads only the scope occurrences. -/
-theorem instanceRoot_congr {s t : State} (scopes : t.scopes = s.scopes) (x : ScopeOccurrenceId) :
+theorem instanceRoot_congr {s t : State} (scopes : t.scopeMap = s.scopeMap) (x : ScopeOccurrenceId) :
     t.instanceRoot x = s.instanceRoot x := by
+  have found : t.scopeOf? = s.scopeOf? := funext (Laws.State.scopeOf?_congr scopes)
   obtain ⟨goT, startT, zeroT, stepT⟩ := Laws.State.instanceRoot_go t
   obtain ⟨goS, startS, zeroS, stepS⟩ := Laws.State.instanceRoot_go s
   have called : ∀ y, t.calledRoot y = s.calledRoot y := fun y => by
-    rw [Laws.State.calledRoot_eq, Laws.State.calledRoot_eq, scopes]
+    rw [Laws.State.calledRoot_eq, Laws.State.calledRoot_eq, found]
   have same : ∀ fuel, goT fuel = goS fuel := by
     intro fuel
     induction fuel with
     | zero => funext y; rw [zeroT, zeroS]
-    | succ fuel ih => funext y; rw [stepT, stepS, called, scopes, ih]
-  rw [startT, startS, scopes, same]
+    | succ fuel ih => funext y; rw [stepT, stepS, called, found, ih]
+  rw [startT, startS, same]
 
 /-- Placement moves to a state with the same scope occurrences whose instance entries are among the state's. -/
 theorem PlacedIn.same {program : Program} {s t : State} {element : ElementId} {scope : ScopeOccurrenceId}
-    (placed : PlacedIn program s element scope) (scopes : t.scopes = s.scopes)
+    (placed : PlacedIn program s element scope) (scopes : t.scopeMap = s.scopeMap)
     (instances : ∀ entry ∈ t.slots.instances, entry ∈ s.slots.instances) : PlacedIn program t element scope :=
   placed.transport instances (instanceRoot_congr scopes scope)
 

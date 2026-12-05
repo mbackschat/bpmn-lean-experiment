@@ -10,6 +10,7 @@
  */
 import { distinctCount } from "../../il/types.js";
 import {
+  scopeOccurrenceParent,
   FailureTag,
   committed,
   failed,
@@ -17,7 +18,9 @@ import {
   type Binding,
   type Result,
   type ScopeOccurrenceId,
-  type State,
+  type State, ownVariables,
+  scopeOf,
+  orderedSize,
 } from "../../state.js";
 import { arrayBytes, entriesBytes, type Ctx } from "../../hooks.js";
 import { submissionNames } from "./call.js";
@@ -27,10 +30,10 @@ function declared(state: State, scope: ScopeOccurrenceId): readonly string[] {
   const top = instanceRoot(state, scope);
   const names: string[] = [];
   let current: ScopeOccurrenceId | null = scope;
-  for (let fuel = state.scopes.length; fuel > 0 && current !== null && current !== top; fuel -= 1) {
+  for (let fuel = orderedSize(state.scopes); fuel > 0 && current !== null && current !== top; fuel -= 1) {
     const at: ScopeOccurrenceId = current;
-    names.push(...(state.variables.find((entry) => entry.scope === at)?.entries ?? []).map(([name]) => name));
-    current = state.scopes.find((candidate) => candidate.id === at)?.parent ?? null;
+    names.push(...ownVariables(state, at).map(([name]) => name));
+    current = scopeOccurrenceParent(scopeOf(state, at));
   }
   return names;
 }

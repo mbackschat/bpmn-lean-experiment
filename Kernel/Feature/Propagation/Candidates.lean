@@ -63,7 +63,7 @@ def passesHandlerAtAnyDepth : Raised → Bool
 def heldOnChain (state : State) (visited : ScopeOccurrenceId) : Nat → ScopeOccurrenceId → Option ScopeOccurrence
   | 0, _ => none
   | fuel + 1, current =>
-    (state.scopes.find? (·.id == current)).bind fun occurrence =>
+    (state.scopeOf? current).bind fun occurrence =>
       if occurrence.parent == some visited then some occurrence
       else occurrence.parent.bind (heldOnChain state visited fuel)
 
@@ -90,7 +90,7 @@ is Failing or Terminating, so both raises would go on outward. A scope occurrenc
 offers none (`wrapsOwnScope`). -/
 def handlerCandidates (ctx : Ctx) (raised : Raised) (origin : Origin) (state : State) (occurrence : ScopeOccurrence) :
     Except Failure (List (ElementId × Subscription × Bool)) :=
-  let held := heldOnChain state occurrence.id (state.scopes.length + 1) origin.scope
+  let held := heldOnChain state occurrence.id (state.scopeMap.size + 1) origin.scope
   if wrapsOwnScope state occurrence held then .ok [] else
   let handlers := eventSubProcesses ctx state occurrence
   match held.bind fun held => (handlers.find? (some ·.1 == held.element)).map (held, ·) with
@@ -115,7 +115,7 @@ def contextCandidates (ctx : Ctx) (state : State) (record : Compensable) (raisin
   let fuel := ctx.program.elements.length + 1
   let encloses := raising.any (within ctx record.subject fuel)
   let looping := ((ctx.program.element? record.subject).bind (·.envelope?)).any (·.multiInstance.isSome)
-  let perInstance := (state.scopes.find? (·.id == record.scope)).any (·.element == some record.subject)
+  let perInstance := (state.scopeOf? record.scope).any (·.element == some record.subject)
   (if encloses && (!looping || perInstance) then
       (startsOf ctx (ctx.program.children (some record.subject))).filter fun (element, _, _) =>
         !raising.any (within ctx element fuel)
@@ -140,7 +140,7 @@ def contextCatcher (ctx : Ctx) (raised : Raised) (state : State) (record : Compe
         .error (.unsupported "compensation-context-interrupting-boundary") -- dynamic-only: what a running handler raises
       else if !writes.isEmpty then
         .error (.unsupported "compensation-context-catch-variables") -- dynamic-only: what a running handler raises
-      else if !(state.scopes.any (·.id == record.scope) &&
+      else if !(state.stands record.scope &&
           (state.childrenOf ctx.program record.scope).any (·.header.id == record.subject)) then
         .error (.unsupported "compensation-context-boundary-unplaced") -- dynamic-only: where the record was retained
       else .ok (some boundary)

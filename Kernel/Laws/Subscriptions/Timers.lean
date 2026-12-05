@@ -49,7 +49,8 @@ theorem loose_seconds_outside : LooseSeconds ['P', 'T', '1', '.', 'S'] (.outside
   fun _ _ _ _ _ _ => rfl
 
 theorem loose_seconds_malformed_rejected : ¬ LooseSeconds ['P', 'T', '1', '.', 'S'] (.malformed .duration) :=
-  fun law => nomatch law ['1'] [] rfl (by decide +kernel) (.inr rfl) (by simp)
+  fun law => nomatch law ['1'] [] rfl (by decide +kernel) (.inr rfl) (by simp only [↓Char.isValue, List.append_nil,
+      ne_eq, List.cons_ne_self, not_false_eq_true])
 
 theorem cron_letter_malformed :
     CronSecondsVerdict [['5', 'x'], ['*'], ['*'], ['*'], ['*'], ['?']] (.malformed .cron) :=
@@ -57,12 +58,16 @@ theorem cron_letter_malformed :
 
 theorem cron_letter_outside_rejected :
     ¬ CronSecondsVerdict [['5', 'x'], ['*'], ['*'], ['*'], ['*'], ['?']] (.outside .cron) :=
-  fun law => nomatch law ['5', 'x'] _ rfl rfl (.inr (.inl ⟨'x', by simp, by decide +kernel⟩))
+  fun law => nomatch law ['5', 'x'] _ rfl rfl (.inr (.inl ⟨'x', by simp only [↓Char.isValue, List.mem_cons,
+      Char.reduceEq, List.not_mem_nil, or_false, or_true], by decide +kernel⟩))
 
 theorem cron_zero_step_malformed : CertifiedSecondsRule ['*', '/', '0'] :=
-  .inr (.inr (.inr (.inl ⟨['*'], ['0'], rfl, by simp, by simp, by simp⟩)))
+  .inr (.inr (.inr (.inl ⟨['*'], ['0'], rfl, by simp only [↓Char.isValue, List.mem_cons, Char.reduceEq,
+      List.not_mem_nil, or_self, not_false_eq_true], by simp only [↓Char.isValue, ne_eq, List.cons_ne_self,
+          not_false_eq_true], by simp only [↓Char.isValue, List.mem_cons, List.not_mem_nil, or_false, imp_self,
+              implies_true]⟩)))
 
 theorem cron_open_range_malformed : CertifiedSecondsRule ['5', '-'] :=
-  .inr (.inr (.inr (.inr ⟨[], ['5'], [], rfl, by simp, by decide +kernel, .inl rfl, .inl rfl⟩)))
+  .inr (.inr (.inr (.inr ⟨[], ['5'], [], rfl, by simp only [↓Char.isValue, ne_eq, List.cons_ne_self, not_false_eq_true], by decide +kernel, .inl rfl, .inl rfl⟩)))
 
 end Kernel.Laws.Subscriptions

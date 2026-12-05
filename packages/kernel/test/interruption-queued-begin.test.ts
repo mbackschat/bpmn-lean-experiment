@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -59,7 +59,7 @@ const ranked = (...elements: string[]): Json => ({ conditionChoices: elements.ma
 const interrupted = { ok: false, failure: { tag: "unsupported", code: "interrupted-before-wait" } };
 const open = (outcome: Outcome): string[] => {
   assert.ok(outcome.ok, JSON.stringify(outcome));
-  return outcome.value.openItems.map((item) => item.element).sort();
+  return valuesOf(outcome.value.openItems).map((item) => item.element).sort();
 };
 
 /** `S -> T -> E` with the non-interrupting Event Sub-Process `HN` (`${a}`) and the interrupting `HI` (`${b}`). */
@@ -136,7 +136,7 @@ test("the standards schedule refuses the fork whose Event Sub-Process may throw 
 test("an interruption never commits without the Signal an earlier-ordered handler throws before its first wait", () => {
   const caught = run(thrower(false), [begin, write("W", ["a"])]);
   assert.deepEqual(open(caught), ["BO", "SN", "T2", "W", "WC"], "the handler alone throws, and the catch takes it");
-  assert.ok(caught.ok && caught.value.outbox.length === 1, "the throw is published");
+  assert.ok(caught.ok && caught.value.intents.length === 1, "the throw is published");
   assert.deepEqual(run(thrower(false), [begin, write("W", ["a", "b"])]), interrupted, "the write order");
   assert.deepEqual(run(thrower(true), [begin, write("W", ["a"], ranked("SN", "BO"))]), interrupted, "the ranking");
   assert.deepEqual(open(run(thrower(true), [begin, write("W", ["a"], ranked("BO"))])), ["C", "HO", "W"], "the interruption first");

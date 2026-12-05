@@ -29,7 +29,7 @@
 import {
   CompensationHandlerFailureTag,
   ImplicitCompensation,
-  SubmissionRule,
+  BranchSchedule,
   assertNever,
   elementActivity,
   elementEnvelope,
@@ -37,16 +37,13 @@ import {
   elementScope,
   mergeSort,
   programElement,
-  workCall,
-  workIsService,
-  workIsUser,
-  workReceive,
-  type Element,
   type ElementId,
+  type Program,
 } from "../il/types.js";
-import { catchWrites, footprint, joined, meets, noNames, union, writes, type Footprint } from "../il/footprint.js";
-import { flowReaches } from "../il/paths.js";
+import { meets, subjectData } from "../il/footprint.js";
+import { flowReaches, structurallyBefore } from "../il/paths.js";
 import {
+  scopeOccurrenceParent,
   ContinuationTag,
   FailureTag,
   InstanceStatus,
@@ -55,40 +52,47 @@ import {
   WriteRule,
   beginRequest,
   committed,
+  compensationsHeld,
+  compensationsHolder,
+  compensationsRestoredIn,
   completeSignal,
   enterScope,
   failed,
   instanceOf,
-  issue,
+  keyOf,
+  takeCompletion,
   signal,
-  subtree,
   type Compensable,
   type CompensationRun,
-  type Compensations,
   type InstanceFailure,
   type Occurrence,
-  type OccurrenceRef,
+  type OccurrenceName,
   type Origin,
   type Outcome,
   type Result,
   type Resume,
+  type Signal,
   type ScopeOccurrence,
   type ScopeOccurrenceId,
   type State,
   SemanticCause,
-  semanticFailure,
+  semanticFailure, type OccurrenceId, ownVariableSet, insertVariableIfNew, variableList,
+  ActivationRole,
+  compareOccurrenceName,
+  scopeSegments,
+  scopeOf,
+  compensationsGet, orderedFind,
+  orderedSize, ownedBy,
 } from "../state.js";
-import { ScopeRole, ctxRunsAsInstance, leaveScope, type Ctx } from "../hooks.js";
-
-function store(state: State, compensation: Compensations): State {
-  return { ...state, slots: { ...state.slots, compensation } };
-}
+import { ScopeRole, ctxPositionLe, ctxRunsAsInstance, inside, leaveScope, type Ctx } from "../hooks.js";
+import { dropRuns, eraseRun, retain, startRun, storeRun, unholdRun } from "../state/summarized.js";
+import { begunChildren, keptRecords } from "./compensation/kept.js";
 
 /** The scope occurrence of the Scope element `occurrence` is; a Call's or Activity's owned scope holds no records that outlive it. */
 function ownedScope(ctx: Ctx, occurrence: Occurrence, state: State): ScopeOccurrence | null {
   const element = programElement(ctx.program, occurrence.element);
   if (element === null || elementScope(element) === null) return null;
-  return state.scopes.find((scope) => scope.occurrence === occurrence.id) ?? null;
+  return ownedBy(state, occurrence.id)[0] ?? null;
 }
 
 /**
@@ -116,7 +120,7 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
   const isScope = element !== null && elementScope(element) !== null;
   if (isInstance(ctx, occurrence, state)) {
     if (!isScope) return null;
-    return [handler, state.scopes.find((scope) => scope.id === occurrence.scope)?.parent ?? occurrence.scope];
+    return [handler, scopeOccurrenceParent(scopeOf(state, occurrence.scope)) ?? occurrence.scope];
   }
   if (looping && isScope) return [null, occurrence.scope];
   return [handler, occurrence.scope];
@@ -132,6 +136,20 @@ function placement(ctx: Ctx, occurrence: Occurrence, state: State): readonly [El
  * (§13.5.5: "for each instance the dedicated snapshot is restored"; §10.3.8 assigns both to each inner instance); a
  * boundary handler restores none (§13.5.5: it "can only perform black-box compensation"), so it reads the item live.
  */
+/** Lean's `retainedBefore`: the order the readers of the retained records take them in, never their storage order. */
+function retainedBefore(ctx: Ctx): (record: Compensable, other: Compensable) => boolean {
+  switch (ctx.program.options.branchSchedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return (record, other) => record.completion <= other.completion;
+    case BranchSchedule.OrderInvariant:
+      return (record, other) => {
+        const order = compareOccurrenceName(record.occurrence, other.occurrence);
+        return order < 0 || (order === 0 && (record.occurrence.role === ActivationRole.Element || other.occurrence.role === ActivationRole.MultiInstanceBody));
+      };
+  }
+  return assertNever(ctx.program.options.branchSchedule);
+}
+
 export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
   const placed = placement(ctx, occurrence, state);
   if (placed === null) return committed(state);
@@ -139,83 +157,62 @@ export function completed(ctx: Ctx, occurrence: Occurrence, state: State): Outco
   const owned = ownedScope(ctx, occurrence, state);
   const compensation = state.slots.compensation;
   const isInner = (record: Compensable): boolean => owned !== null && owned.id === record.scope;
-  const inner = compensation.retained.filter(isInner);
+  const inner = mergeSort(compensation.retained.filter(isInner), retainedBefore(ctx));
+  // Moving no record leaves the retained list unwritten, so the commit renames none of it (`retain`'s mark).
+  if (handler === null && inner.length === 0) return committed(state);
   const outer = compensation.retained.filter((record) => !isInner(record));
   const element = programElement(ctx.program, occurrence.element);
   const body = ((element === null ? null : elementEnvelope(element))?.multiInstance ?? null) !== null;
   const grouped = (ctx.program.options.implicitCompensation === ImplicitCompensation.EverySubProcess || body) && inner.length > 0;
   if (handler === null && !grouped) {
-    return committed(store(state, { ...compensation, retained: [...outer, ...inner.map((record) => ({ ...record, scope: target }))] }));
+    return committed(retain(state, outer, inner.map((record) => ({ ...record, scope: target }))));
   }
-  const [issued, completion] = issue(state);
+  const [issued, completion] = takeCompletion(state);
   const handlerElement = handler === null ? null : programElement(ctx.program, handler);
   const inside = handler === null || (handlerElement !== null && elementHeader(handlerElement).parent === occurrence.element);
-  const locals = (scope: ScopeOccurrenceId): Compensable["snapshot"] =>
-    issued.variables.find((scoped) => scoped.scope === scope)?.entries ?? [];
-  const own = owned === null ? [] : locals(owned.id);
-  const iteration = isInstance(ctx, occurrence, issued) ? locals(occurrence.scope) : [];
-  const snapshot = !inside ? [] : [...own, ...iteration.filter(([name]) => !own.some(([held]) => held === name))];
-  const reference: OccurrenceRef = {
-    processInstanceId: instanceOf(issued, occurrence.scope),
-    element: occurrence.element,
-    activation: occurrence.activation,
+  const locals = (scope: ScopeOccurrenceId): Compensable["snapshot"] => ownVariableSet(issued, scope);
+  const own = owned === null ? null : locals(owned.id);
+  const iteration = isInstance(ctx, occurrence, issued) ? variableList(locals(occurrence.scope)) : [];
+  const snapshot = !inside ? null : iteration.reduce((kept, [name, value]) => insertVariableIfNew(kept, name, value), own);
+  const record: Compensable = {
+    subject: occurrence.element, handler, scope: target, occurrence: keyOf(issued, occurrence), completion, closure: issued.completionBase, snapshot,
+    children: inner.flatMap(keptRecords),
   };
-  const record: Compensable = { subject: occurrence.element, handler, scope: target, occurrence: reference, completion, snapshot, children: inner };
-  return committed(store(issued, { ...compensation, retained: [...outer, record] }));
-}
-
-/** Every element declared inside `element`, at any depth. */
-function interior(ctx: Ctx, element: Element): Element[] {
-  const go = (fuel: number, ids: readonly ElementId[]): Element[] =>
-    fuel === 0 ? [] : ids.flatMap((id) => {
-      const inner = programElement(ctx.program, id);
-      return inner === null ? [] : [inner, ...go(fuel - 1, elementScope(inner)?.[1].children ?? [])];
-    });
-  return go(ctx.program.elements.length, elementScope(element)?.[1].children ?? []);
+  return committed(retain(issued, outer, [record]));
 }
 
 /**
- * What `element` itself reads and writes over its whole run, over-approximated: its envelope and outgoing conditions
- * (`footprint`), what it writes when it runs (`writes`) and what its boundaries write when they fire (`catchWrites`), a
- * Multi-Instance element's output data item, every name a User Task installs under `SubmissionRule.InstallsVariables`,
- * and every name for a task kind this feature cannot inspect (none of User, Service, Call or Receive work).
+ * Whether `record` completed before `other` in the order §13.5.5 reads: under `BranchSchedule.OrderInvariant` a record of
+ * an earlier closure first, and of one closure the one whose subject the other's structurally follows
+ * (`structurallyBefore`, DC15 (c), candidate (iii)), so no schedule changes it, and two records the structural order
+ * leaves unordered, one subject's included, have no order (I1 (d)); under `DeclarationDepthFirst` in the order they
+ * completed, as CIB numbers them.
  */
-function ownData(ctx: Ctx, element: Element): Footprint {
-  const boundaries = (elementEnvelope(element)?.boundaries ?? []).flatMap((boundary) => catchWrites(boundary.subscription));
-  const item = elementEnvelope(element)?.multiInstance?.outputDataItem ?? null;
-  const caught: Footprint = { reads: noNames, writes: union(writes(element), { names: [...boundaries, ...(item === null ? [] : [item])], all: false }) };
-  const activity = elementActivity(element);
-  let work: Footprint = { reads: noNames, writes: noNames };
-  if (activity !== null) {
-    const kind = activity[1].work;
-    const uninspected = !(workIsUser(kind) || workIsService(kind) || workCall(kind) !== null || workReceive(kind) !== null);
-    const installs = workIsUser(kind) && ctx.program.options.submission === SubmissionRule.InstallsVariables;
-    work = { reads: { names: [], all: uninspected }, writes: { names: [], all: uninspected || installs } };
+function completedBefore(program: Program, record: Compensable, other: Compensable): boolean {
+  switch (program.options.branchSchedule) {
+    case BranchSchedule.OrderInvariant:
+      return record.closure < other.closure ||
+        (record.closure === other.closure && structurallyBefore(program, record.subject, other.subject));
+    case BranchSchedule.DeclarationDepthFirst:
+      return record.completion < other.completion;
   }
-  return joined(joined(footprint(ctx.program, element), caught), work);
-}
-
-/** What a run of `subject` reads and writes: its own and, for a Scope, its interior's. */
-function data(ctx: Ctx, subject: ElementId): Footprint {
-  const element = programElement(ctx.program, subject);
-  return element === null ? { reads: noNames, writes: noNames }
-    : [element, ...interior(ctx, element)].reduce((found, inner) => joined(found, ownData(ctx, inner)), { reads: noNames, writes: noNames });
+  return assertNever(program.options.branchSchedule);
 }
 
 /**
  * `record`'s subject ran before `other`'s in a way §13.5.5 orders, so `other`'s handler completes before `record`'s
  * starts: (b) a Sequence Flow path (`flowReaches`) leads from a boundary Event attached to `record`'s subject to
- * `other`'s, a different one, whose record may complete while the subject still runs; or `record` completed first and
- * (a) a Sequence Flow path leads from its subject to `other`'s, (c) `other`'s subject reads a name `record`'s can write
- * (`data`), or (d) both are records of one subject, run in reverse completion order.
+ * `other`'s, a different one, whose record may complete while the subject still runs; or `record` completed first
+ * (`completedBefore`) and (a) a Sequence Flow path leads from its subject to `other`'s, (c) `other`'s subject reads a
+ * name `record`'s can write (`subjectData`), or (d) both are records of one subject.
  */
 function precedes(ctx: Ctx, record: Compensable, other: Compensable): boolean {
   const subject = programElement(ctx.program, record.subject);
   const boundaries = ((subject === null ? null : elementEnvelope(subject))?.boundaries ?? []).map((boundary) => boundary.id);
   return (record.subject !== other.subject && flowReaches(ctx.program, boundaries, other.subject)) ||
-    (record.completion < other.completion &&
+    (completedBefore(ctx.program, record, other) &&
       (record.subject === other.subject || flowReaches(ctx.program, [record.subject], other.subject) ||
-        meets(data(ctx, other.subject).reads, data(ctx, record.subject).writes)));
+        meets(subjectData(ctx.program, other.subject).reads, subjectData(ctx.program, record.subject).writes)));
 }
 
 function position(ctx: Ctx, element: ElementId): number {
@@ -224,20 +221,97 @@ function position(ctx: Ctx, element: ElementId): number {
 }
 
 /**
- * The recursion bound of `advance`: a nested run starts at most once per element nesting level, and a run's end resumes
- * at most every run in progress.
+ * The recursion bound of `advance` for a unit of the run in, or holding a context in, `scope`: a nested run starts at
+ * most once per element nesting level, and a run's end resumes at most the runs whose contexts hold it, each in the
+ * parent of the scope occurrence of the one it resumes from, so at most `scope`'s depth of them. It reads that run's own
+ * key, never the other runs, so no compensation unit's footprint meets every other's (K0.12).
  */
-function runBound(ctx: Ctx, state: State): number {
-  return 2 * (ctx.program.elements.length + state.slots.compensation.runs.length) + 2;
+function runBound(ctx: Ctx, scope: ScopeOccurrenceId): number {
+  return 2 * (ctx.program.elements.length + scopeSegments(scope).length) + 2;
 }
 
 /**
  * Whether `run` is the one `trigger` started in `scope`. Two runs may share a scope occurrence (#103), never a trigger
  * there: a nested group run has a context of its own.
  */
-function isRun(scope: ScopeOccurrenceId, trigger: OccurrenceRef): (run: CompensationRun) => boolean {
-  return (run) => run.scope === scope && run.trigger.processInstanceId === trigger.processInstanceId &&
-    run.trigger.element === trigger.element && run.trigger.activation === trigger.activation;
+function isRun(scope: ScopeOccurrenceId, trigger: OccurrenceName): (run: CompensationRun) => boolean {
+  return (run) => run.scope === scope && compareOccurrenceName(run.trigger, trigger) === 0;
+}
+
+/**
+ * Lean's `joinsOf`: the completion numbers of `records` whose handler waits for two or more of the others (`precedes`),
+ * whose start is readiness work under `orderInvariant` (DC30, `CompensationRun.joins`).
+ */
+function joinsOf(ctx: Ctx, records: readonly Compensable[]): readonly number[] {
+  return records.filter((record) => records.filter((other) => precedes(ctx, record, other)).length >= 2)
+    .map((record) => record.completion);
+}
+
+/** Lean's `unhold`: `state` with the handler context `context` no longer running in `owner`. */
+function unhold(context: ScopeOccurrenceId, owner: CompensationRun, state: State): State {
+  return unholdRun(state, owner.scope, owner.trigger, context);
+}
+
+/** Lean's `leaveContext`: `state` with the handler context `context` left and no longer running in `owner`. */
+function leaveContext(ctx: Ctx, context: ScopeOccurrenceId, owner: CompensationRun, state: State): State {
+  return unhold(context, owner, leaveScope(state, ctxPositionLe(ctx, state), context));
+}
+
+/**
+ * Lean's `newlyReady`: the joins of `run` that may start and whose readiness is not yet queued, under `orderInvariant`
+ * (DC30): each starts in a readiness unit of its own, keyed by its index in the joins, never in whichever handler's
+ * completion the closure ran last; none under `declarationDepthFirst`, where CIB starts it in the operation that ends its
+ * last predecessor.
+ */
+function newlyReady(ctx: Ctx, run: CompensationRun): readonly number[] {
+  switch (ctx.program.options.branchSchedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return [];
+    case BranchSchedule.OrderInvariant: {
+      const remaining = [...run.pending, ...run.running.map(([, record]) => record)];
+      return run.pending.filter((record) => run.joins.includes(record.completion) && !run.readied.includes(record.completion) &&
+        !remaining.some((other) => precedes(ctx, record, other))).map((record) => record.completion);
+    }
+  }
+  return assertNever(ctx.program.options.branchSchedule);
+}
+
+/** Lean's `marked`: `run` with the joins that may now start marked readied (`newlyReady`). */
+function marked(ctx: Ctx, run: CompensationRun): CompensationRun {
+  return { ...run, readied: [...run.readied, ...newlyReady(ctx, run)] };
+}
+
+/** Lean's `joinReady`: the readiness signal of the join of completion number `completion` in `run` (`newlyReady`). */
+function joinReady(run: CompensationRun, completion: number): Signal {
+  return { tag: SignalTag.CompensationReady, scope: run.scope, trigger: run.trigger, ordinal: run.joins.indexOf(completion) };
+}
+
+/**
+ * Lean's `ending?`: under `orderInvariant`, the run holding the handler or group context `context` that leaving it ends:
+ * nothing else of it is pending or running, so its end, which lands in whichever of its handlers the closure completed
+ * last (probe P17 W2), runs as a readiness unit of its own, at the joins' length (`Signal.compensationReady`); the run
+ * holds the left context as running until then, so between the two it is neither settled nor ended. `null` under
+ * `declarationDepthFirst`, where CIB goes on in the operation that ends the last handler: it signals the waiting thrower
+ * there (`PvmExecutionImpl.java:415-426`), which leaves once no compensating execution remains
+ * (`CompensationEventActivityBehavior.java:66-77`).
+ */
+function ending(ctx: Ctx, context: ScopeOccurrenceId, state: State): CompensationRun | null {
+  switch (ctx.program.options.branchSchedule) {
+    case BranchSchedule.DeclarationDepthFirst:
+      return null;
+    case BranchSchedule.OrderInvariant: {
+      const owner = compensationsHolder(state.slots.compensation, context);
+      return owner !== null && owner.pending.length === 0 && owner.running.every(([running]) => running === context)
+        ? owner : null;
+    }
+  }
+  return assertNever(ctx.program.options.branchSchedule);
+}
+
+/** Lean's `holdEnd`: `context` left and its run's end queued as readiness work, the context held until then (`ending`). */
+function holdEnd(ctx: Ctx, context: ScopeOccurrenceId, owner: CompensationRun, state: State): State {
+  return signal(leaveScope(state, ctxPositionLe(ctx, state), context),
+    { tag: SignalTag.CompensationReady, scope: owner.scope, trigger: owner.trigger, ordinal: owner.joins.length });
 }
 
 /**
@@ -246,18 +320,18 @@ function isRun(scope: ScopeOccurrenceId, trigger: OccurrenceRef): (run: Compensa
  * context, which resumes the run in `scope` once they all completed (`Resume.group`).
  */
 function beginHandler(
-  ctx: Ctx, trigger: OccurrenceRef, scope: ScopeOccurrenceId, state: State, record: Compensable, fuel: number,
+  ctx: Ctx, trigger: OccurrenceName, scope: ScopeOccurrenceId, state: State, record: Compensable, fuel: number,
 ): Result<readonly [State, ScopeOccurrenceId]> {
   if (fuel === 0) return semanticFailure(SemanticCause.Invariant, "compensation-run-depth");
   const handler = record.handler;
   if (handler === null) {
-    const [entered, context] = enterScope(state, record.subject, scope, record.snapshot, null);
-    const pending = record.children.map((child) => ({ ...child, scope: context }));
-    const compensation = entered.slots.compensation;
+    const [entered, context] = enterScope(state, record.subject, scope, variableList(record.snapshot), null);
+    const pending = begunChildren(record, context);
     const nested: CompensationRun = {
-      trigger, scope: context, pending, running: [], leave: null, resume: { tag: ResumeTag.Group, outer: scope, context },
+      trigger, scope: context, pending, running: [], leave: null, resume: { tag: ResumeTag.Group, context },
+      joins: joinsOf(ctx, pending), readied: [],
     };
-    const advanced = advance(ctx, context, trigger, store(entered, { ...compensation, runs: [...compensation.runs, nested] }), fuel - 1);
+    const advanced = advance(ctx, context, trigger, storeRun(entered, nested), fuel - 1);
     return advanced.ok ? committed([advanced.value, context]) : advanced;
   }
   const element = programElement(ctx.program, handler);
@@ -265,10 +339,9 @@ function beginHandler(
   if (elementActivity(element) === null && elementScope(element) === null) {
     return semanticFailure(SemanticCause.Invariant, "compensation-handler-not-activity");
   }
-  const [entered, context] = enterScope(state, handler, scope, record.snapshot, null);
-  const compensation = entered.slots.compensation;
-  const children = record.children.map((child) => ({ ...child, scope: context }));
-  const stored = store(entered, { ...compensation, retained: [...compensation.retained, ...children] });
+  const [entered, context] = enterScope(state, handler, scope, variableList(record.snapshot), null);
+  const children = begunChildren(record, context);
+  const stored = retain(entered, entered.slots.compensation.retained, children);
   return committed([signal(stored, {
     tag: SignalTag.Begin,
     request: beginRequest({ element: handler, scope: context, continuation: { tag: ContinuationTag.Compensation, run: scope } }),
@@ -289,34 +362,40 @@ function resumeRun(ctx: Ctx, state: State, resume: Resume | null, fuel: number):
         writes: [],
         rule: WriteRule.Outward,
       }));
-    case ResumeTag.Group:
-      return release(ctx, resume.context, state, fuel);
+    case ResumeTag.Group: {
+      const owner = ending(ctx, resume.context, state);
+      return owner === null ? release(ctx, resume.context, state, fuel) : committed(holdEnd(ctx, resume.context, owner, state));
+    }
   }
   return assertNever(resume);
 }
 
 /**
  * Start every pending handler of the run `trigger` started in `scope` that no pending or running handler of that run
- * succeeds; once none is pending or running, end the run: cancel the occurrence it leaves, if any, then complete its
- * `resume`. Another run in the same scope neither delays nor ends it.
+ * succeeds, but a join whose readiness is queued, and queue the readiness of every join that may now start
+ * (`newlyReady`); once none is pending or running, end the run: cancel the occurrence it leaves, if any, then complete
+ * its `resume`, a group's through its own context (`ending`). Another run in the same scope neither delays nor ends it.
  */
-function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceRef, state: State, fuel: number): Outcome {
+function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, state: State, fuel: number): Outcome {
   if (fuel === 0) return semanticFailure(SemanticCause.Invariant, "compensation-run-depth");
   const compensation = state.slots.compensation;
-  const matches = isRun(scope, trigger);
-  const run = compensation.runs.find(matches);
-  if (run === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
+  const found = compensationsGet(compensation, { scope, trigger });
+  if (found === null) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
+  const run = marked(ctx, found);
+  // Lean's `newlyReady ctx found`, which `marked` appended.
+  const newly = run.readied.slice(found.readied.length);
   const remaining = [...run.pending, ...run.running.map(([, record]) => record)];
-  const isReady = (record: Compensable): boolean => !remaining.some((other) => precedes(ctx, record, other));
+  const isReady = (record: Compensable): boolean =>
+    !run.readied.includes(record.completion) && !remaining.some((other) => precedes(ctx, record, other));
   const ready = run.pending.filter(isReady);
   const waiting = run.pending.filter((record) => !isReady(record));
   if (run.pending.length === 0 && run.running.length === 0) {
-    const ended = store(state, { ...compensation, runs: compensation.runs.filter((candidate) => !matches(candidate)) });
+    const ended = eraseRun(state, scope, trigger);
     const left = run.leave === null ? ended : signal(ended, { tag: SignalTag.Cancel, occurrence: run.leave });
     return resumeRun(ctx, left, run.resume, fuel - 1);
   }
   // Dynamic-only: a dependency cycle needs the retained set, which depends on the run.
-  if (ready.length === 0 && run.running.length === 0) return failed(FailureTag.Unsupported, "compensation-dependency-cycle");
+  if (ready.length === 0 && run.running.length === 0 && run.readied.length === 0) return failed(FailureTag.Unsupported, "compensation-dependency-cycle");
   const ordered = mergeSort(ready, (left, right) =>
     position(ctx, left.subject) < position(ctx, right.subject) ||
     (position(ctx, left.subject) === position(ctx, right.subject) && right.completion <= left.completion));
@@ -330,8 +409,8 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceRef, sta
   }
   // A group's nested run joined the runs while its handlers began.
   const updated: CompensationRun = { ...run, pending: waiting, running: [...run.running, ...started] };
-  const runs = current.slots.compensation.runs.filter((candidate) => !matches(candidate));
-  return committed(store(current, { ...current.slots.compensation, runs: [...runs, updated] }));
+  const stored = storeRun(current, updated);
+  return committed(newly.reduce((queued, completion) => signal(queued, joinReady(run, completion)), stored));
 }
 
 /**
@@ -340,15 +419,9 @@ function advance(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceRef, sta
  */
 function release(ctx: Ctx, context: ScopeOccurrenceId, state: State, fuel: number): Outcome {
   if (fuel === 0) return semanticFailure(SemanticCause.Invariant, "compensation-run-depth");
-  const owner = state.slots.compensation.runs.find((candidate) => candidate.running.some(([running]) => running === context));
-  if (owner === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
-  const left = leaveScope(state, context);
-  const compensation = left.slots.compensation;
-  const matches = isRun(owner.scope, owner.trigger);
-  const runs = compensation.runs.map((candidate) => matches(candidate)
-    ? { ...candidate, running: candidate.running.filter(([running]) => running !== context) }
-    : candidate);
-  return advance(ctx, owner.scope, owner.trigger, store(left, { ...compensation, runs }), fuel - 1);
+  const owner = compensationsHolder(state.slots.compensation, context);
+  if (owner === null) return semanticFailure(SemanticCause.Invariant, "compensation-run-missing");
+  return advance(ctx, owner.scope, owner.trigger, leaveContext(ctx, context, owner, state), fuel - 1);
 }
 
 /**
@@ -361,15 +434,15 @@ function release(ctx: Ctx, context: ScopeOccurrenceId, state: State, fuel: numbe
 function visibleScopes(ctx: Ctx, state: State, scope: ScopeOccurrenceId): ScopeOccurrenceId[] {
   const go = (fuel: number, id: ScopeOccurrenceId): ScopeOccurrenceId[] => {
     if (fuel === 0) return [];
-    const entry = state.scopes.find((candidate) => candidate.id === id) ?? null;
+    const entry = scopeOf(state, id);
     const element = entry?.element == null ? null : programElement(ctx.program, entry.element);
     const payload = element === null ? null : elementScope(element);
     const eventSubProcess = payload !== null && ctx.eventStart(payload[1]) !== null;
-    const parent = entry?.parent ?? null;
+    const parent = scopeOccurrenceParent(entry);
     if (parent === null) return [id];
     return ctx.scopeRole(state, id) !== ScopeRole.CompensationHandler && eventSubProcess ? [id, ...go(fuel - 1, parent)] : [id];
   };
-  return go(state.scopes.length + 1, scope);
+  return go(orderedSize(state.scopes) + 1, scope);
 }
 
 /**
@@ -382,28 +455,67 @@ export function compensate(
   ctx: Ctx,
   scope: ScopeOccurrenceId,
   activity: ElementId | null,
-  trigger: OccurrenceRef,
-  leave: number | null,
+  trigger: OccurrenceName,
+  leave: OccurrenceId | null,
   resume: Resume | null,
   state: State,
 ): Outcome {
   const compensation = state.slots.compensation;
   const covered = visibleScopes(ctx, state, scope);
   const selects = (record: Compensable): boolean => covered.includes(record.scope) && (activity === null || activity === record.subject);
-  const selected = compensation.retained.filter(selects);
+  const selected = mergeSort(compensation.retained.filter(selects), retainedBefore(ctx));
   const kept = compensation.retained.filter((record) => !selects(record));
-  return advance(ctx, scope, trigger, store(state, {
-    retained: kept,
-    runs: [...compensation.runs, { trigger, scope, pending: selected, running: [], leave, resume }],
-  }), runBound(ctx, state));
+  return advance(ctx, scope, trigger,
+    startRun(state, kept, { trigger, scope, pending: selected, running: [], leave, resume, joins: joinsOf(ctx, selected), readied: [] }),
+    runBound(ctx, scope));
 }
 
 /**
  * `Hooks.handlerCompleted`: the handler's context, the scope occurrence it began in, is left and the run holding that
- * context starts what that releases; the run's scope `_run` cannot tell two runs of one scope apart.
+ * context starts what that releases; the context, not a run's scope, names the run, since two runs of one scope share it.
+ * A run that leaving it ends queues its end as readiness work instead (`ending`).
  */
-export function handlerCompleted(ctx: Ctx, _run: ScopeOccurrenceId, occurrence: Occurrence, state: State): Outcome {
-  return release(ctx, occurrence.scope, state, runBound(ctx, state));
+export function handlerCompleted(ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
+  const owner = ending(ctx, occurrence.scope, state);
+  return owner === null
+    ? release(ctx, occurrence.scope, state, runBound(ctx, occurrence.scope))
+    : committed(holdEnd(ctx, occurrence.scope, owner, state));
+}
+
+/**
+ * `Signal.compensationReady`: the readiness work at `ordinal` of the run `trigger` started in `scope` (DC30). Below the
+ * joins' length it begins the join there, which waited for two or more of the run's handlers, all done; at it the run
+ * ends, releasing the context it held (`ending`). A join some pending or running handler of the run still blocks is an
+ * invariant failure: none starts after the join was readied. A run that went meanwhile, dropped by a catcher that
+ * interrupts `scope` (`dropWithin`), begins nothing.
+ */
+export function ready(ctx: Ctx, scope: ScopeOccurrenceId, trigger: OccurrenceName, ordinal: number, state: State): Outcome {
+  const owner = compensationsGet(state.slots.compensation, { scope, trigger });
+  if (owner === null) return committed(state);
+  const completion = owner.joins[ordinal];
+  if (completion === undefined) {
+    const [held, ...others] = owner.running;
+    if (held === undefined || others.length > 0) return semanticFailure(SemanticCause.Invariant, "compensation-end-unheld");
+    return advance(ctx, scope, trigger, unhold(held[0], owner, state), runBound(ctx, scope));
+  }
+  const record = owner.pending.find((candidate) => candidate.completion === completion);
+  if (record === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-join-missing");
+  if (!owner.readied.includes(completion)) return semanticFailure(SemanticCause.Invariant, "compensation-join-unreadied");
+  // No handler joins a run once it began, so a readied join stays unblocked; the order law rests on this check.
+  const remaining = [...owner.pending, ...owner.running.map(([, held]) => held)];
+  if (remaining.some((other) => precedes(ctx, record, other))) {
+    return semanticFailure(SemanticCause.Invariant, "compensation-join-blocked");
+  }
+  const begun = beginHandler(ctx, owner.trigger, scope, state, record, runBound(ctx, scope));
+  if (!begun.ok) return begun;
+  const [current, context] = begun.value;
+  const updated: CompensationRun = {
+    ...owner,
+    pending: owner.pending.filter((candidate) => candidate.completion !== completion),
+    running: [...owner.running, [context, record]],
+    readied: owner.readied.filter((other) => other !== completion),
+  };
+  return committed(storeRun(current, updated));
 }
 
 /**
@@ -412,9 +524,7 @@ export function handlerCompleted(ctx: Ctx, _run: ScopeOccurrenceId, occurrence: 
  * then.
  */
 export function dropWithin(_ctx: Ctx, scope: ScopeOccurrenceId, state: State): State {
-  const inside = subtree(state, scope);
-  const compensation = state.slots.compensation;
-  return store(state, { ...compensation, runs: compensation.runs.filter((run) => !inside.includes(run.scope)) });
+  return dropRuns(state, inside(state, scope));
 }
 
 /**
@@ -423,11 +533,7 @@ export function dropWithin(_ctx: Ctx, scope: ScopeOccurrenceId, state: State): S
  * as the group's context.
  */
 export function runningRecord(_ctx: Ctx, context: ScopeOccurrenceId, state: State): Compensable | null {
-  for (const run of state.slots.compensation.runs) {
-    const running = run.running.find(([held]) => held === context);
-    if (running !== undefined) return running[1];
-  }
-  return null;
+  return compensationsRestoredIn(state.slots.compensation, context);
 }
 
 /**
@@ -437,12 +543,12 @@ export function runningRecord(_ctx: Ctx, context: ScopeOccurrenceId, state: Stat
  * does not interrupt, the run goes on. Under `FailsInstance` the failure that follows ends the instance, so nothing
  * changes.
  */
-export function handlerEnded(ctx: Ctx, run: ScopeOccurrenceId, occurrence: Occurrence, state: State): Outcome {
+export function handlerEnded(ctx: Ctx, occurrence: Occurrence, state: State): Outcome {
   const failure = ctx.program.options.compensationHandlerFailure;
   switch (failure.tag) {
     case CompensationHandlerFailureTag.PropagatesFromHandler:
-      return state.slots.compensation.runs.some((candidate) => candidate.running.some(([context]) => context === occurrence.scope))
-        ? handlerCompleted(ctx, run, occurrence, state)
+      return compensationsHeld(state.slots.compensation, occurrence.scope)
+        ? handlerCompleted(ctx, occurrence, state)
         : committed(state);
     case CompensationHandlerFailureTag.FailsInstance:
     case CompensationHandlerFailureTag.Selected:
@@ -464,15 +570,15 @@ export function failCompensation(
   origin: Origin,
   state: State,
 ): Outcome {
-  const context = state.scopes.find((scope) => scope.id === handler);
+  const context = scopeOf(state, handler) ?? undefined;
   if (context === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-gone");
-  const run = state.slots.compensation.runs.find((candidate) => candidate.running.some(([held]) => held === handler));
-  if (run === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-run");
+  const run = compensationsHolder(state.slots.compensation, handler);
+  if (run === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-run");
   const element = context.element;
   if (element === null) return semanticFailure(SemanticCause.Invariant, "compensation-handler-without-element");
   let handlerActivation = origin.activation;
   if (origin.element !== element) {
-    const started = state.occurrences.find((candidate) => candidate.scope === handler && candidate.element === element);
+    const started = orderedFind(state.occurrences, (candidate) => candidate.scope === handler && candidate.element === element);
     if (started === undefined) return semanticFailure(SemanticCause.Invariant, "compensation-handler-not-started");
     handlerActivation = started.activation;
   }

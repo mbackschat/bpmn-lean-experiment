@@ -25,8 +25,13 @@ def homeScope (state : State) (item : OpenItem) : ScopeOccurrenceId :=
 included (`:51`), and any other failure roll the input back. -/
 def predicateHolds (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (condition : Expression) : Except Failure Bool :=
   match ctx.evaluate (state.evalContext ctx.program scope) condition with
-  | .value (.bool value) => .ok value
-  | .value _ => .error (.rolledBack "condition-not-boolean")
+  | .value result =>
+    match result with
+    | .bool value => .ok value
+    -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+    | .double _ | .date _ => .error (.unsupported "value-kind")
+    | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
+      .error (.rolledBack "condition-not-boolean")
   | .failure code =>
     if code == "unknown-variable" || code == "juel.propertyNotFound" then .ok false else .error (.rolledBack code)
   | .unsupported code => .error (.unsupported code)
@@ -41,8 +46,7 @@ def evaluateItem (ctx : Ctx) (item : OpenItem) (trigger : ConditionTrigger) (sta
   match ctx.program.options.conditionalRetrigger with
   | .eachWrite => .ok (state, value)
   | .edge =>
-    let recorded := { state with openItems := state.openItems.map fun open_ =>
-      if open_.id == item.id then { open_ with kind := .conditional { detail with lastValue := some value } } else open_ }
+    let recorded := state.rekindItem item.id (.conditional { detail with lastValue := some value })
     .ok (recorded, value && detail.lastValue != some true)
 
 /-- What an item does once open: a Conditional one is evaluated at once, where no filter applies
@@ -62,9 +66,9 @@ def fireAll (write : Option WriteEvent) (items : List OpenItem) (state : State) 
 inductive Withdrawal where
   /-- An interrupting boundary: whatever its host occurrence's cancellation removes, the host's other boundaries and
   everything inside the host. -/
-  | host (occurrence : Nat)
+  | host (occurrence : OccurrenceId)
   /-- An Event-Based Gateway arm: its gateway's arms. -/
-  | arms (gateway : Nat)
+  | arms (gateway : OccurrenceId)
   /-- An interrupting Event Sub-Process start: everything inside its scope occurrence. -/
   | inside (scope : ScopeOccurrenceId)
 
@@ -83,9 +87,9 @@ def Withdrawal.disarms : Withdrawal → Bool
 host occurrence owns and everything inside them, or the scope occurrence an Event Sub-Process start interrupts and
 everything inside it, its own tokens included; disarming removes none. -/
 def Withdrawal.region (state : State) : Withdrawal → List ScopeOccurrenceId
-  | .host occurrence => (state.scopes.filter (·.occurrence == some occurrence)).flatMap fun scope => state.subtree scope.id
+  | .host occurrence => (state.ownedBy occurrence).flatMap fun scope => state.inside scope.id
   | .arms _ => []
-  | .inside scope => state.subtree scope
+  | .inside scope => state.inside scope
 
 /-- What firing `item` withdraws; `none` for an item whose firing withdraws nothing else: a non-interrupting boundary or
 start, or a catch Event. -/
@@ -100,12 +104,12 @@ def withdrawal (ctx : Ctx) (item : OpenItem) : Option Withdrawal :=
     if item.passive && interrupting == some true then some (.inside item.scope) else none
 
 /-- The open items other than `item` that firing `item` would withdraw from `state`, by identity. -/
-def withdrawnBy (ctx : Ctx) (state : State) (item : OpenItem) : List Nat :=
+def withdrawnBy (ctx : Ctx) (state : State) (item : OpenItem) : List ItemKey :=
   match withdrawal ctx item with
   | none => []
   | some withdraw =>
-    let kept := (withdraw.withdrawFrom state).openItems.map (·.id)
-    (state.openItems.filter fun open_ => open_.id != item.id && !kept.contains open_.id).map (·.id)
+    let kept := (withdraw.withdrawFrom state).openItems
+    ((itemsInOrder ctx.positionLe state.openItems).filter fun open_ => open_.id != item.id && !kept.contains open_.id).map (·.id)
 
 /-- The refusal of a contest the ranking leaves undecided: the Event-Based Gateway code when it holds an arm. -/
 def contestCode (ctx : Ctx) (contest : List OpenItem) : String :=
@@ -166,7 +170,7 @@ def resolveContests (ctx : Ctx) (state : State) (earlier fired : List OpenItem) 
       match contestOf (fun a b => withdraws a b || withdraws b a) fired fired.length [item] with
       | [only] => pure (firings ++ [only], handled ++ [only.id])
       | contest => pure (firings ++ (← walk ctx withdraws pending contest), handled ++ contest.map (·.id)))
-    (([] : List OpenItem), ([] : List Nat))
+    (([] : List OpenItem), ([] : List ItemKey))
   -- dynamic-only: which Conditions hold at one evaluation is the run's data
   if overtakes ctx state (earlier ++ firings) then throw (.unsupported "interrupted-before-wait")
   pure firings
@@ -191,28 +195,63 @@ def passes (trigger : ConditionTrigger) (write : WriteEvent) : Bool :=
   trigger.variableName.all (· == write.name) &&
     (trigger.variableEvents.isEmpty || trigger.variableEvents.contains write.kind.name)
 
+/-- Whether `current` climbs to `owner` by parent links within `fuel` steps, no called instance's root on the way
+(`inSubtree`'s walk). -/
+def climbsTo (state : State) (owner : ScopeOccurrenceId) : Nat → ScopeOccurrenceId → Bool
+  | 0, _ => false
+  | fuel + 1, current =>
+    if current == owner then true
+    else if state.calledRoot current then false
+    else match (state.scopeOf? current).bind (·.parent) with
+      | some parent => climbsTo state owner fuel parent
+      | none => false
+
 /-- Whether `scope` lies in `owner`'s subtree, no called instance's root between them: CIB offers a write to the
 subscriptions under the scope that owns the variable (`VariableListenerInvocationListener.java:75-80`), whatever
 shadows it there, and a called instance has its own variables. -/
 def inSubtree (state : State) (owner scope : ScopeOccurrenceId) : Bool :=
-  let rec go (fuel : Nat) (current : ScopeOccurrenceId) : Bool :=
-    match fuel with
-    | 0 => false
-    | fuel + 1 =>
-      if current == owner then true
-      else if state.calledRoot current then false
-      else match (state.scopes.find? (·.id == current)).bind (·.parent) with
-        | some parent => go fuel parent
-        | none => false
-  go (state.scopes.length + 1) scope
+  climbsTo state owner (state.scopeMap.size + 1) scope
 
 /-- How deep an item's subscription sits: an Event Sub-Process start on its scope, any other item one level below. -/
 def depth (state : State) (item : OpenItem) : Nat :=
   let rec go (fuel : Nat) (current : ScopeOccurrenceId) (levels : Nat) : Nat :=
-    match fuel, (state.scopes.find? (·.id == current)).bind (·.parent) with
+    match fuel, (state.scopeOf? current).bind (·.parent) with
     | 0, _ | _, none => levels
     | fuel + 1, some parent => go fuel parent (levels + 1)
-  go state.scopes.length item.scope (if item.passive then 0 else 1)
+  go state.scopeMap.size item.scope (if item.passive then 0 else 1)
+
+/-- The trigger of an open Conditional item a write is offered to: its filters pass the write and its home scope
+(`homeScope`) lies in the subtree of the scope occurrence that owns the variable (`inSubtree`). -/
+def offer (ctx : Ctx) (state : State) (write : WriteEvent) (item : OpenItem) : Option (OpenItem × ConditionTrigger) :=
+  (itemCondition? ctx item).bind fun trigger =>
+    if passes trigger write && inSubtree state write.scope (homeScope state item) then some (item, trigger) else none
+
+/-- The keys of the open items of each element whose Conditional trigger passes `write`, keyed within the write's scope
+occurrence: one key range of the element index (DC21) per such element. -/
+def conditionalWithin (ctx : Ctx) (state : State) (write : WriteEvent) : TreeMap ItemKey Unit compare :=
+  state.elements.foldl (fun (keys : TreeMap ItemKey Unit compare) element items =>
+    match conditionOf? ctx ⟨element⟩ with
+    | some trigger =>
+      if passes trigger write then
+        (rangeKeys items ⟨OccurrenceId.anchor write.scope, .wait, default⟩ (State.atOrBelow write.scope ·.occurrence.scope)).foldl
+          (fun (keys : TreeMap ItemKey Unit compare) key => keys.insert key ()) keys
+      else keys
+    | none => keys) ∅
+
+/-- `conditionalWithin` with the keys of the items attached to the owner of the write's scope occurrence, whose home
+scope it may be (`homeScope`). -/
+def candidateKeys (ctx : Ctx) (state : State) (write : WriteEvent) : TreeMap ItemKey Unit compare :=
+  match (state.scopeOf? write.scope).bind (·.occurrence) with
+  | some host =>
+    (state.attachedItems host).foldl (fun (keys : TreeMap ItemKey Unit compare) (item : OpenItem) => keys.insert item.id ())
+      (conditionalWithin ctx state write)
+  | none => conditionalWithin ctx state write
+
+/-- The open items a write is offered to (`offer`), in key order, read off the element and attachment indexes
+(`candidateKeys`, DC21) without a pass over the open items: `Laws.Subscriptions.offered_eq`. A called instance's keys lie
+within its Call's range, so its items of an element the caller's range reads are read too, and `offer` drops them. -/
+def writeCandidates (ctx : Ctx) (state : State) (write : WriteEvent) : List (OpenItem × ConditionTrigger) :=
+  (candidateKeys ctx state write).keys.filterMap fun key => (state.openItems[key]?).bind (offer ctx state write)
 
 /-- `Hooks.written`: offer each write, in order, to the open Conditional items in the subtree of the scope that owns
 the variable whose filters it passes, outermost first and then in opening order, CIB's top-down walk
@@ -221,11 +260,9 @@ before they are offered, so a later write can find true again an item whose inte
 enqueued: that firing runs first and decides the later write's contest, as the explicit write order makes it do. -/
 def offerWrites (ctx : Ctx) (writes : List WriteEvent) (state : State) : Outcome := do
   let (state, _) ← writes.foldlM (fun (state, earlier) write => do
-    let offered := state.openItems.filterMap fun item =>
-      (itemCondition? ctx item).bind fun trigger =>
-        if passes trigger write && inSubtree state write.scope (homeScope state item) then some (item, trigger) else none
+    let offered := writeCandidates ctx state write
     let ordered := offered.mergeSort fun (left, _) (right, _) =>
-      depth state left < depth state right || (depth state left == depth state right && left.id ≤ right.id)
+      depth state left < depth state right || (depth state left == depth state right && ctx.positionLe left.position right.position)
     let (state, fired) ← ordered.foldlM (fun (state, fired) (item, trigger) => do
       let (state, fires) ← evaluateItem ctx item trigger state
       pure (state, if fires then fired ++ [item] else fired)) (state, [])

@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -68,14 +68,14 @@ function committed(outcome: Outcome): State {
 
 /** The value each frame binds to `name`, by the element of the scope occurrence holding it (`root` for the process). */
 function bindings(state: State, name: string): Record<string, unknown> {
-  return Object.fromEntries(state.variables.flatMap((frame) => {
-    const value = frame.entries.find(([key]) => key === name)?.[1];
-    const element = state.scopes.find((entry) => entry.id === frame.scope)?.element ?? "root";
+  return Object.fromEntries(variablesOf(state.variables).flatMap(([scope, entries]) => {
+    const value = entries.find(([key]) => key === name)?.[1];
+    const element = valuesOf(state.scopes).find((entry) => entry.id === scope)?.element ?? "root";
     return value === undefined ? [] : [[element, value]];
   }));
 }
 
-const open = (state: State): string[] => state.openItems.map((item) => item.element).sort();
+const open = (state: State): string[] => valuesOf(state.openItems).map((item) => item.element).sort();
 
 test("a write of an item lands in its declaring occurrence, past a nearer frame binding its identifier", () => {
   const state = committed(run(nested(local, writesP, readsP), [begin, complete("A", [["y", str("written")]])]));
@@ -95,7 +95,7 @@ test("an item leaves with its declaring occurrence", () => {
 test("an unset item holds an Activity a token began, even where a nearer frame binds its identifier", () => {
   const state = committed(run(nested(local, {}, readsP), [begin, complete("A")]));
   assert.deepEqual(open(state), []);
-  assert.deepEqual(state.slots.held.length, 1);
+  assert.deepEqual(valuesOf(state.slots.held).length, 1);
 });
 
 test("an unset item read by a Scope's input fails the entry as mapping-source-unavailable", () => {
@@ -122,7 +122,7 @@ test("each Multi-Instance instance of the declaring Scope holds its own item", (
       start("TS", null, [], "T"), activity("A", userWork(), writesP, "T"), activity("B", userWork(), {}, "T"), end("TE", "none", "T")),
     flow("t1", "TS", "A"), flow("t2", "A", "B"), flow("t3", "B", "TE")));
   const state = committed(run(program, [begin, complete("A", [["y", str("first")]], 1), complete("A", [["y", str("second")]], 2)]));
-  const held = state.variables.flatMap((frame) => frame.entries.filter(([key]) => key === "P").map(([, value]) => value));
+  const held = variablesOf(state.variables).flatMap(([, entries]) => entries.filter(([key]) => key === "P").map(([, value]) => value));
   assert.deepEqual(held, [{ tag: "string", value: "first" }, { tag: "string", value: "second" }]);
   assert.deepEqual(open(state), ["B", "B"]);
 });
@@ -144,6 +144,6 @@ test("a variable command naming an item from outside its declaring Scope acts by
   const created = committed(run(program("atInstanceRoot"), [begin, set, complete("W")]));
   assert.deepEqual(bindings(created, "P"), { root: { tag: "string", value: "outside" } });
   assert.deepEqual(open(created), [], "the root binding never stands in for `T`'s unset item, so `B` is held");
-  assert.deepEqual(created.slots.held.length, 1);
+  assert.deepEqual(valuesOf(created.slots.held).length, 1);
   assert.deepEqual(run(program("refused"), [begin, set]), { ok: false, failure: { tag: "semanticFailure", code: "undeclared-write", cause: "model" } });
 });

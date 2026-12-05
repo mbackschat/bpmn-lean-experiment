@@ -4,8 +4,10 @@ import {
 } from "node:child_process";
 import {
   existsSync,
+  readFileSync,
   realpathSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,6 +21,7 @@ export type ResolveJavaHomeOptions = Readonly<{
   javaMajorVersion?: JavaMajorVersion;
   resolveMacJavaHome?: () => string | undefined;
   resolvePathJava?: () => string | undefined;
+  sdkmanJavaHome?: () => string | undefined;
 }>;
 
 export function resolveJavaHome(
@@ -33,6 +36,8 @@ export function resolveJavaHome(
     options.resolveMacJavaHome ?? defaultMacJavaHome;
   const resolvePathJava =
     options.resolvePathJava ?? defaultPathJava;
+  const sdkmanJavaHome =
+    options.sdkmanJavaHome ?? (() => defaultSdkmanJavaHome(environment));
 
   const configured = environment.BPMN_JAVA_HOME;
   if (configured !== undefined && configured.length > 0) {
@@ -43,6 +48,15 @@ export function resolveJavaHome(
       javaMajorVersion,
     );
     return configured;
+  }
+
+  // The project's `.sdkmanrc` pin is read here, not through SDKMAN's `sdkman_auto_env`, which switches Java only when an
+  // interactive shell changes directory: scripts, agents and IDE tasks never see it. An installed pin that is not Java 21
+  // is a broken pin and fails; an uninstalled one falls through to the host's Java 21, as on runners without SDKMAN.
+  const pinned = sdkmanJavaHome();
+  if (pinned !== undefined && exists(path.join(pinned, "bin", "java"))) {
+    requireJavaHome(pinned, ".sdkmanrc", exists, javaMajorVersion);
+    return pinned;
   }
 
   const hostJavaHome = environment.JAVA_HOME;
@@ -90,7 +104,7 @@ export function resolveJavaHome(
   }
 
   throw new Error(
-    "Java 21 home was not found; set BPMN_JAVA_HOME or JAVA_HOME",
+    "Java 21 home was not found; run `sdk env install` for the .sdkmanrc pin, or set BPMN_JAVA_HOME or JAVA_HOME",
   );
 }
 
@@ -120,6 +134,29 @@ function isJava21Home(
     exists(path.join(home, "bin", "java")) &&
     javaMajorVersion(home) === 21
   );
+}
+
+/** The Java candidate a `.sdkmanrc` text pins (`java=<identifier>`), if it pins one. */
+export function sdkmanrcJava(text: string): string | undefined {
+  const line = text
+    .split("\n")
+    .map((entry) => entry.trim())
+    .find((entry) => entry.startsWith("java="));
+  const identifier = line?.slice("java=".length).trim();
+  return identifier === undefined || identifier.length === 0 ? undefined : identifier;
+}
+
+/** The SDKMAN home of the repository's `.sdkmanrc` Java pin, installed or not; `undefined` without a pin. */
+function defaultSdkmanJavaHome(environment: NodeJS.ProcessEnv): string | undefined {
+  let text: string;
+  try {
+    text = readFileSync(new URL("../.sdkmanrc", import.meta.url), "utf8");
+  } catch {
+    return undefined;
+  }
+  const identifier = sdkmanrcJava(text);
+  const root = environment.SDKMAN_DIR ?? path.join(homedir(), ".sdkman");
+  return identifier === undefined ? undefined : path.join(root, "candidates", "java", identifier);
 }
 
 function defaultMacJavaHome(): string | undefined {

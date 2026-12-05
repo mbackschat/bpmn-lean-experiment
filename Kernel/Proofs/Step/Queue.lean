@@ -15,32 +15,46 @@ them apart. The helpers here queue the signals of the phases and of the register
 
 namespace Kernel.Proofs.Step
 
+variable {program : Program}
+
 open Kernel
 
 /-- What queuing `signal` asks of a well-formed state `s`: an arming names issued identities and a host begun in the
 scope occurrence it names, a begin names no reservation and a scope occurrence that stands (one that names a reservation
-goes through `Laws.State.signal_named_wellFormed`), a completion completes an issued occurrence, no reservation a
+goes through `Laws.State.signal_named_wellFormed`) and continues as issued, a completion completes an issued occurrence, no reservation a
 queued begin names and none a start Event's item of `program` waits on, an instance end records a failure exactly when
 it fails, a compensation may end as it asks, and a raise names an origin it finds (`Laws.State.Raisable`) and a
 settled host. -/
 def Queueable (program : Program) (s : State) : Signal → Prop
-  | .arm host _ scope => host < s.nextIssue ∧ scope.value < s.nextIssue ∧
+  | .arm host _ scope => Laws.State.OccurrenceIssued s host ∧ Laws.State.ScopeIssued s scope ∧
     ∀ occurrence ∈ s.occurrences, occurrence.id = host → occurrence.begun = true ∧ occurrence.scope = scope
-  | .armScope scope => scope.value < s.nextIssue
-  | .armGateway occurrence _ scope => occurrence < s.nextIssue ∧ scope.value < s.nextIssue ∧
+  | .armScope scope => Laws.State.ScopeIssued s scope
+  | .armGateway occurrence _ scope => Laws.State.OccurrenceIssued s occurrence ∧ Laws.State.ScopeIssued s scope ∧
     ∀ found ∈ s.occurrences, found.id = occurrence → found.begun = true ∧ found.scope = scope
-  | .begin request => Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds s
-  | .complete id _ _ _ => (∀ request, Laws.State.Queued s request → id ∉ Laws.State.names request) ∧ id < s.nextIssue ∧
-    ∀ item ∈ s.openItems, ((program.element? item.element).bind (·.start?)).isSome = true → item.occurrence ≠ id
+  | .begin request => Laws.State.names request = [] ∧ request.scope ∈ Laws.State.scopeIds s ∧
+    Laws.State.ContinuationIssued s request.continuation
+  | .complete id _ _ _ => (∀ request, Laws.State.Queued s request → id ∉ Laws.State.names request) ∧ Laws.State.OccurrenceIssued s id ∧
+    ∀ item ∈ itemList s.openItems, ((program.element? item.element).bind (·.start?)).isSome = true → item.id.occurrence ≠ id
   | .endInstance status failure => failure.isSome = true ↔ status = .failed
-  | .compensate scope _ _ _ resume => ∀ next, resume = some next → Laws.State.Resumable s scope next
-  | .raise _ origin => Laws.State.Raisable program s origin ∧ ∀ host, origin.host = some host → Laws.State.Settled s host
+  | .compensate scope _ trigger leave resume => (∀ next, resume = some next → Laws.State.Resumable s scope next) ∧
+      Laws.State.Counted s (Laws.State.triggerKey trigger) ∧ Laws.State.LeaveIssued s leave
+  | .raise raised origin => Laws.State.Raisable program s origin ∧
+      (∀ host, origin.host = some host → Laws.State.Settled s host) ∧ Laws.State.CancelCounted s raised origin
   | .write _ _ _ => True
   | .remove _ _ => True
   | .occur _ _ _ _ _ => True
   | .cancel _ => True
   | .fire _ _ => True
   | .compensationFailed _ _ _ _ => True
+  | .compensationReady _ _ _ => True
+
+/-- A compensation that may end as it asks resumes where an issued scope occurrence holds it. -/
+theorem resumeIssued_of {s : State} {scope : ScopeOccurrenceId} {resume : Option Resume}
+    (ready : ∀ next, resume = some next → Laws.State.Resumable s scope next) : Laws.State.ResumeIssued s resume :=
+  fun waiting held => by
+    cases resumed : resume with
+    | none => simp [resumed] at held
+    | some next => rw [resumed] at held; exact (ready next resumed).2.2 waiting held
 
 /-- Queuing a signal a well-formed state is ready for keeps it well-formed. -/
 theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {signal : Signal}
@@ -49,21 +63,28 @@ theorem queue_wellFormed {state : State} (formed : Laws.State.WellFormed program
   case begin request =>
     exact Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same)
         (fun _ same => by simp at same) (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same)
-        (fun _ _ _ _ same => by simp at same))
-      (Laws.State.signal_claimed_begin formed ready.1 ready.2 fun _ _ _ _ same => by simp at same)
+        (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same))
+      (Laws.State.signal_claimed_begin formed ready.1 ready.2.1 fun _ _ _ _ same => by simp at same)
       (Laws.State.signal_settled_begin formed ready.1 (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by
         simp at same)
-      (fun _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
+      (fun _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same) fun _ same => by
+        cases same
+        refine ⟨ready.2.2, fun reserved => ?_⟩
+        have unnamed : Laws.State.names request = [] := ready.1
+        simp only [Laws.State.names, List.append_eq_nil_iff, Option.toList_eq_nil_iff] at unnamed
+        simp [unnamed.1] at reserved
   all_goals
     refine Laws.State.signal_wellFormed formed (Laws.State.signal_queueSound formed (fun _ _ _ same => ?_)
-        (fun _ same => ?_) (fun _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ _ _ _ same => ?_))
+        (fun _ same => ?_) (fun _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ _ _ _ same => ?_) (fun _ _ _ _ _ same => ?_)
+        (fun _ _ same => ?_))
       (Laws.State.signal_claimed formed (fun _ same => by simp at same) fun _ _ _ _ same => ?_)
       (Laws.State.signal_settled formed (fun _ same => by simp at same) (fun _ _ _ _ _ same => ?_)
         fun _ _ _ same named => ?_)
-      (fun _ _ _ _ same => ?_) (fun _ _ same => ?_) <;>
+      (fun _ _ _ _ same => ?_) (fun _ _ same => ?_) (fun _ same => ?_) <;>
     first | (simp at same; done) | (cases same; exact ready) | (cases same; exact ready _ rfl) |
       (cases same; exact ready.1) | (cases same; exact ready.2.1) | (cases same; exact ready.2.2) |
-      (cases same; exact ready.2 _ named)
+      (cases same; exact ready.1 _ rfl) | (cases same; exact ⟨resumeIssued_of ready.1, ready.2.1, ready.2.2⟩) |
+      (cases same; exact ready.2.1 _ named)
 
 /-- A variable command queues its write (`Laws.Step.Phases.queueWrite`). -/
 theorem queueWrite_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (scope : ScopeOccurrenceId)
@@ -77,16 +98,16 @@ theorem queueRemove_wellFormed {state : State} (formed : Laws.State.WellFormed p
   queue_wellFormed formed trivial
 
 /-- No start Event's item waits on a settled occurrence: each holds an unbegun reservation, which stands. -/
-theorem settled_unstarted {state : State} (formed : Laws.State.WellFormed program state) {id : Nat}
-    (settled : Laws.State.Settled state id) : ∀ item ∈ state.openItems,
-      ((program.element? item.element).bind (·.start?)).isSome = true → item.occurrence ≠ id := fun item inside start same => by
+theorem settled_unstarted {state : State} (formed : Laws.State.WellFormed program state) {id : OccurrenceId}
+    (settled : Laws.State.Settled state id) : ∀ item ∈ itemList state.openItems,
+      ((program.element? item.element).bind (·.start?)).isSome = true → item.id.occurrence ≠ id := fun item inside start same => by
   obtain ⟨occurrence, present, named, _⟩ := formed.owned.itemOccurrences item inside
   have unbegun := (formed.typed item inside start).1 occurrence present named
   rw [settled.2.1 occurrence present (named.trans same)] at unbegun
   cases unbegun
 
 /-- A settled occurrence's completion, queued, keeps `WellFormed`. -/
-theorem settled_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {id : Nat}
+theorem settled_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {id : OccurrenceId}
     (settled : Laws.State.Settled state id) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) :
     Laws.State.WellFormed program (state.signal (.complete id leave writes rule)) :=
   queue_wellFormed formed ⟨settled.2.2, settled.1, settled_unstarted formed settled⟩
@@ -101,9 +122,9 @@ theorem complete_wellFormed {state : State} (formed : Laws.State.WellFormed prog
 /-- The completion of what an item of no start Event waits on, queued, keeps `WellFormed`: a start Event's item waits
 alone. -/
 theorem waited_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
-    (member : item ∈ state.openItems) (unstarted : (program.element? item.element).bind (·.start?) = none)
+    (member : item ∈ itemList state.openItems) (unstarted : (program.element? item.element).bind (·.start?) = none)
     (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) :
-    Laws.State.WellFormed program (state.signal (.complete item.occurrence leave writes rule)) :=
+    Laws.State.WellFormed program (state.signal (.complete item.id.occurrence leave writes rule)) :=
   have ⟨occurrence, present, named, _⟩ := formed.owned.itemOccurrences item member
   queue_wellFormed formed ⟨Laws.State.waited_unnamed formed member, named ▸ formed.issued.occurrences occurrence present,
     fun other inside start same => by
@@ -114,7 +135,7 @@ theorem waited_wellFormed {state : State} (formed : Laws.State.WellFormed progra
 theorem queueArm_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
     (member : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (element : ElementId) :
     Laws.State.WellFormed program (state.signal (.arm occurrence.id element occurrence.scope)) :=
-  have scopeBelow : occurrence.scope.value < state.nextIssue := by
+  have scopeBelow : Laws.State.ScopeIssued state occurrence.scope := by
     obtain ⟨entry, inside, named⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence member)
     exact named ▸ formed.issued.scopes entry inside
   queue_wellFormed formed ⟨formed.issued.occurrences occurrence member, scopeBelow, fun found inside named => by
@@ -129,60 +150,73 @@ theorem armScope_wellFormed {state : State} (formed : Laws.State.WellFormed prog
 
 /-- A begin naming no reservation, queued in a scope occurrence that stands, keeps `WellFormed`. -/
 theorem bareBegin_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {request : BeginRequest}
-    (bare : Laws.State.names request = []) (stands : request.scope ∈ Laws.State.scopeIds state) :
+    (bare : Laws.State.names request = []) (stands : request.scope ∈ Laws.State.scopeIds state)
+    (continued : Laws.State.ContinuationIssued state request.continuation) :
     Laws.State.WellFormed program (state.signal (.begin request)) :=
-  queue_wellFormed formed ⟨bare, stands⟩
+  queue_wellFormed formed ⟨bare, stands, continued⟩
 
-/-- A raise from a begun occurrence that stands, at its element, scope occurrence and activation, hosted, if at all, by
-the occurrence itself, queued, keeps `WellFormed`: the occurrence is the settled host, and an Event's occurrences of one
-scope occurrence and activation share a key (`Laws.State.EventRoles`), so it is the only one the origin names. -/
+/-- An occurrence numbered under its element's own counter is counted under the key a compensation trigger or a
+raise's thrower names. -/
+theorem thrower_counted {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
+    (member : occurrence ∈ state.occurrences) (role : occurrence.role = .element) :
+    Laws.State.Counted state
+      { processInstanceId := state.instanceOf occurrence.scope, element := occurrence.element,
+        activation := occurrence.activation } := by
+  have counted := formed.occurrencesCounted occurrence member
+  unfold Laws.State.key at counted
+  rw [role] at counted
+  exact counted
+
+/-- A raise from a begun occurrence that stands, at its element, scope occurrence and activation, thrown by and hosted,
+if at all, by the occurrence itself, queued, keeps `WellFormed`: the occurrence is the settled host, and the origin names
+it by its key, which it issued and no other occurrence holds. -/
 theorem raiseFrom_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
-    (present : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (event : Raised) {host : Option Nat}
-    (hosted : ∀ id, host = some id → id = occurrence.id) (patch : List (String × Value)) :
+    (present : occurrence ∈ state.occurrences) (begun : occurrence.begun = true) (event : Raised) {host : Option OccurrenceId}
+    (hosted : ∀ id, host = some id → id = occurrence.id) (patch : List (String × Value))
+    (role : event.isCancel = true → occurrence.role = .element) :
     Laws.State.WellFormed program (state.signal (.raise event
-      { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation, host, patch })) := by
-  refine queue_wellFormed formed ⟨fun isEvent => ?_, fun id same => ?_⟩
-  · have role := formed.roles occurrence present isEvent
-    obtain ⟨entry, inside, entryNamed⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence present)
-    refine ⟨entryNamed ▸ formed.issued.scopes entry inside, fun _ => ?_, fun other inside otherElement otherScope
-      otherActivation => ?_⟩
-    · have counted := formed.occurrencesCounted occurrence present
-      simp only [Laws.State.key, role] at counted
-      exact counted
-    · have otherRole := formed.roles other inside (by rw [otherElement]; exact isEvent)
-      have same : Laws.State.key state other = Laws.State.key state occurrence := by
-        simp only [Laws.State.key, otherElement, otherScope, otherActivation, otherRole, role]
-      rw [Laws.State.nodup_map_eq formed.distinct.keys inside present same]
-      exact begun
+      { element := occurrence.element, scope := occurrence.scope, activation := occurrence.activation,
+        thrower := occurrence.id, host, patch })) := by
+  refine queue_wellFormed formed ⟨fun _ => ?_, fun id same => ?_, fun cancel => ?_⟩
+  · obtain ⟨entry, inside, entryNamed⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence present)
+    refine ⟨entryNamed ▸ formed.issued.scopes entry inside, formed.issued.occurrences occurrence present,
+      fun other inside named => ?_⟩
+    rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside present named]
+    exact begun
   · rw [hosted id same]
     exact Laws.State.begun_settled formed present begun
+  · obtain ⟨entry, inside, entryNamed⟩ := List.mem_map.mp (formed.owned.occurrenceScopes occurrence present)
+    exact ⟨entryNamed ▸ formed.issued.scopes entry inside, fun _ => thrower_counted formed present (role cancel)⟩
 
 /-- A business Error raised from an effect item's occurrence, queued, keeps `WellFormed`: the item waits for work, so its
 occurrence has begun (`Laws.State.Worked`), and the item lies in its occurrence's scope occurrence. -/
 theorem effectRaise_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
-    (member : item ∈ state.openItems) (effect : item.kind.view.effect.isSome = true) (event : Raised)
-    (patch : List (String × Value)) : Laws.State.WellFormed program (state.signal (.raise event
-      { element := item.element, scope := item.scope, host := some item.occurrence, patch := patch,
-        activation := ((state.occurrence? item.occurrence).map (·.activation)).getD 0 })) := by
+    (member : item ∈ itemList state.openItems) (effect : item.kind.view.effect.isSome = true) (event : Raised)
+    (uncancelled : event.isCancel = false)
+    (patch : List (String × Value)) {owner : Occurrence} (found : state.occurrence? item.id.occurrence = some owner) :
+    Laws.State.WellFormed program (state.signal (.raise event
+      { element := item.element, scope := item.scope, thrower := item.id.occurrence, host := some item.id.occurrence,
+        patch := patch, activation := owner.activation })) := by
   obtain ⟨occurrence, present, named, placed⟩ := formed.owned.itemOccurrences item member
   have begun := formed.worked item member (fun waits => by rw [waits.1] at effect; cases effect) occurrence present named
-  have activation : ((state.occurrence? item.occurrence).map (·.activation)).getD 0 = occurrence.activation := by
-    cases found : state.occurrence? item.occurrence with
-    | none => exact absurd named (Laws.State.occurrence?_none found occurrence present)
-    | some other =>
-      obtain ⟨inside, same⟩ := Laws.State.occurrence?_some found
-      rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside present (same.trans named.symm)]
-      rfl
-  rw [activation, ← placed.1, ← placed.2]
-  exact raiseFrom_wellFormed formed present begun event (fun _ same => by cases same; exact named.symm) patch
+  have activation : owner.activation = occurrence.activation := by
+    obtain ⟨inside, same⟩ := Laws.State.occurrence?_some found
+    rw [Laws.State.nodup_map_eq formed.distinct.occurrences inside present (same.trans named.symm)]
+  rw [activation, ← placed.1, ← placed.2, ← named]
+  exact raiseFrom_wellFormed formed present begun event (fun _ same => (Option.some.inj same).symm) patch
+    fun cancel => by rw [uncancelled] at cancel; cases cancel
 
-/-- Holding an occurrence keeps `WellFormed`: no clause reads the held occurrences. -/
-theorem hold_wellFormed {state : State} (formed : Laws.State.WellFormed program state) (held : Held) :
-    Laws.State.WellFormed program (state.hold held) := by
-  rw [Laws.Hooks.hold_eq]
-  exact Laws.State.slots_wellFormed formed
-    ⟨formed.settled.parked, formed.settled.bodies, formed.settled.resumed, formed.settled.queued, formed.settled.placed,
-      formed.settled.runsPlaced, formed.settled.grouped, formed.settled.raised⟩
+/-- Holding an occurrence keeps `WellFormed`: no clause reads the held occurrences or the Ready list. -/
+theorem hold_wellFormed {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
+    (member : occurrence ∈ state.occurrences) : Laws.State.WellFormed program (state.hold occurrence) := by
+  have draft : (state.putHeld occurrence).draft = state.draft := by rw [Laws.State.putHeld_eq]
+  rw [Laws.Hooks.hold_eq, ← draft]
+  have slotted := Laws.State.putHeld_wellFormed formed member
+  exact slotted.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
+      instances := fun _ => by apply Laws.State.instanceOf_congr <;> rfl, recorded := id, items := .refl _,
+      tokens := .refl _, signals := .refl _, starts := fun _ => id, slots := .same rfl, issued := rfl, issuing := rfl, issueNext := rfl } rfl slotted.startedOnce
+    (slotted.busy.frame rfl (Laws.State.busyScopes_congr rfl rfl rfl rfl rfl)) (slotted.reach.kept rfl rfl rfl rfl rfl rfl)
 
 /-- The scope occurrence an occurrence runs in stands. -/
 theorem housed_of {state : State} (formed : Laws.State.WellFormed program state) {occurrence : Occurrence}
@@ -208,7 +242,7 @@ theorem begun_settled {state : State} (formed : Laws.State.WellFormed program st
 /-- What a fired item waited on, completed, keeps `WellFormed` (`Laws.State.Fired`). -/
 theorem fired_complete {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
     (fired : Laws.State.Fired program state item) (leave : Leave) (writes : List (String × Value)) (rule : WriteRule) :
-    Laws.State.WellFormed program (state.signal (.complete item.occurrence leave writes rule)) :=
+    Laws.State.WellFormed program (state.signal (.complete item.id.occurrence leave writes rule)) :=
   queue_wellFormed formed ⟨fired.2.2.1, fired.2.1, fired.2.2.2.1⟩
 
 /-- A fired start Event's Event Sub-Process, begun with its reservation in the item's scope occurrence, keeps
@@ -216,7 +250,7 @@ theorem fired_complete {state : State} (formed : Laws.State.WellFormed program s
 theorem fired_begin {state : State} (formed : Laws.State.WellFormed program state) {item : OpenItem}
     (fired : Laws.State.Fired program state item) (start : ((program.element? item.element).bind (·.start?)).isSome = true)
     (element : ElementId) (writes : List (String × Value)) : Laws.State.WellFormed program
-      (state.signal (.begin { element, scope := item.scope, writes, inner := some item.occurrence })) :=
+      (state.signal (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence })) :=
   have ⟨beginnable, unclaimed, placed⟩ := fired.2.2.2.2 start
   Laws.State.signal_named_wellFormed formed fired.1 (by simp [Laws.State.names])
     (fun id named => by
@@ -225,9 +259,10 @@ theorem fired_begin {state : State} (formed : Laws.State.WellFormed program stat
       exact ⟨beginnable, unclaimed⟩)
     (fun id named found inside same => by
       simp only [Option.toList, List.mem_singleton] at named
-      exact placed found inside (same.trans named))
+      exact placed found inside (same.trans named)) ⟨.flow, fun _ => .flow⟩
     (Laws.State.signal_queueSound formed (fun _ _ _ same => by simp at same) (fun _ same => by simp at same)
-      (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same))
+      (fun _ _ _ same => by simp at same) (fun _ _ same => by simp at same) (fun _ _ _ _ same => by simp at same)
+      (fun _ _ _ _ _ same => by simp at same) (fun _ _ same => by simp at same))
     (fun _ _ _ _ same => by simp at same) (fun _ _ _ _ _ same => by simp at same) fun _ _ same => by simp at same
 
 end Kernel.Proofs.Step

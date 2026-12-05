@@ -1,11 +1,13 @@
 module
 
+public import Kernel.State.Key
 public import Kernel.State.Wait
 
 /-! # Kernel inputs
 
-The inputs a host submits, the occurrence identities they name and the start triggers and deliveries they carry.
-Part of `Kernel.State`, which re-exports it.
+The inputs a host submits, the occurrence identities they name and the start triggers and deliveries they carry, and
+the Signal broadcasts an instance hands the host to deliver to the population. Part of `Kernel.State`, which re-exports
+it.
 -/
 
 public section
@@ -17,7 +19,15 @@ structure OccurrenceRef where
   processInstanceId : String
   element : ElementId
   activation : Nat
-  deriving DecidableEq, Repr
+  deriving DecidableEq
+
+/-- The public identity of the occurrence `name` names in a committed state, whose names are its identifiers. -/
+def OccurrenceName.toRef (name : OccurrenceName) : OccurrenceRef :=
+  { processInstanceId := name.processInstanceId.text, element := name.element, activation := name.activation.number }
+
+/-- The name of the occurrence a public identity names in a committed state. -/
+def OccurrenceRef.toName (ref : OccurrenceRef) : OccurrenceName :=
+  { processInstanceId := .named ref.processInstanceId, element := ref.element, activation := .committed ref.activation }
 
 inductive StartTrigger where
   -- guard-exception(3): the start input's own statement of how it fired, not a second dispatch over `Trigger`.
@@ -26,7 +36,6 @@ inductive StartTrigger where
   | message (channel : MessageChannel) (payload : Option Value)
   | signal (address : SignalAddress) (variables : List (String × Value))
   | condition
-  deriving Repr
 
 /-- How a Signal delivery reached its occurrence. Only the population's fan-out builds `broadcast`; the scenario wire and
 every external ingress decode to `targeted`, so no caller can set it (PC-SIGNAL-04). -/
@@ -35,32 +44,30 @@ inductive SignalReach where
   | targeted
   /-- One receiver of a broadcast or of a thrown Signal's intent, taken from the population's snapshot. -/
   | broadcast
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- What a delivery delivers. An addressless Receive stays a delivery on the unspecified channel (CIB-INT-0004). -/
 inductive DeliveryTrigger where
   | message (channel : MessageChannel)
   | signal (address : SignalAddress) (reach : SignalReach)
-  deriving Repr
 
 inductive CriterionTarget where
   | processVariable (name : String)
   | localVariable (name : String)
   | businessKey
   | processInstance
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- One entry of an input's ranking of the Conditional items its closure finds true at one evaluation: a public
 element identity, as an occurrence names it. Every payload carries the ranking as `conditionChoices` (`Input`). -/
 structure ConditionChoice where
   element : ElementId
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 /-- A present null matches only a present null; an absent name matches nothing (PC-MESSAGE-08). -/
 structure CorrelationMatch where
   target : CriterionTarget
   expected : Value
-  deriving Repr
 
 /-- A Message or Signal delivered to the subscription `occurrence` names. `variables` are the delivery's own variables
 beside its payload, which CIB installs in the receiving scope (CIB-EXT-0025); `Kernel.Step` rejects a non-empty list
@@ -75,7 +82,14 @@ structure DeliveryInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
-  deriving Repr
+
+/-- What a Signal firing hands the item it fires: the delivery's trigger, payload and variables. The item is the
+firing's own (`Signal.fire`), so the firing names no occurrence, and a throw within a closure stores no number its commit
+may still change (KD5). -/
+structure SignalFiring where
+  trigger : DeliveryTrigger
+  payload : Option Value := none
+  variables : List (String × Value) := []
 
 /-! ## Inputs -/
 
@@ -89,7 +103,6 @@ structure StartInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
-  deriving Repr
 
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
@@ -100,7 +113,6 @@ inductive CommandAction where
   | cancelIncidentProcess (generation : Nat)
   | setVariables (values : List (String × Value))
   | removeVariables (names : List String)
-  deriving Repr
 
 structure CommandInput where
   occurrence : OccurrenceRef
@@ -109,7 +121,6 @@ structure CommandInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
-  deriving Repr
 
 structure TimerInput where
   occurrence : OccurrenceRef
@@ -118,7 +129,6 @@ structure TimerInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
-  deriving Repr
 
 /-- An effect's result as its host reports it. `unsupported` reports a value or behavior the effect produced or needed that
 the portable domain cannot represent, such as a result outside the value domain; the kernel ends the input as the
@@ -129,7 +139,6 @@ inductive EffectOutcome where
   | businessFailure (code : String) (message : Option String) (outputs : List (String × Value))
   | technicalFailure
   | unsupported (code : String)
-  deriving Repr
 
 structure EffectInput where
   occurrence : OccurrenceRef
@@ -138,7 +147,16 @@ structure EffectInput where
   atMs : Option Nat := none
   /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
   conditionChoices : List ConditionChoice := []
-  deriving Repr
+
+/-- General cancellation of the process instance `processInstanceId` names (HD4): an input of its own, since an
+instance holding no published wait has no occurrence a command could address. `Kernel.Step` refuses it until the
+cancellation's stage fills it. -/
+structure CancelInstanceInput where
+  processInstanceId : String
+  /-- The input's logical time (`Input.atMs`). -/
+  atMs : Option Nat := none
+  /-- The input's ranking of competing Conditional items (`Input.conditionChoices`). -/
+  conditionChoices : List ConditionChoice := []
 
 /-- Guarded type: `Kernel.Step` owns matching on it. Every payload carries `atMs`, the input's logical time in
 milliseconds: the clock advances to it before the input's transition, so a timer armed by the input counts from it, and
@@ -154,14 +172,23 @@ inductive Input where
   | deliver (payload : DeliveryInput)
   | timerFire (payload : TimerInput)
   | effectResult (payload : EffectInput)
-  deriving Repr
+  | cancelInstance (payload : CancelInstanceInput)
 
 /-- What an expression reads: the variables in view and the logical time, never a wall clock. -/
 structure EvalContext where
   variables : List (String × Value)
   nowMs : Nat
+  /-- The program's value bounds (`ProfileOptions.bounds`), which a JUEL result's portable-domain check reads. -/
+  bounds : Bounds
   /-- Whether a JUEL result passes the portable-domain check before the site sees it; the Multi-Instance count and
   collection sites read it first (EXPRESSION-SEMANTICS-SPEC "Multi-Instance level", Results). -/
   domainChecked : Bool := true
+
+/-- A Signal thrown to the population, which the host publishes after the input commits (PC-SIGNAL-01, PC-SIGNAL-04). -/
+structure BroadcastIntent where
+  address : SignalAddress
+  variables : List (String × Value) := []
+  businessKey : Option String := none
+  origin : OccurrenceName
 
 end Kernel

@@ -151,7 +151,7 @@ This graphic shows how the different checks build confidence together. Its sourc
 
 ## Prepare a contributor environment
 
-The full verification environment needs Node `26.10.0`, pnpm `12.18.0`, Git, `curl`, `jq`, `xmllint`, `unzip`, Lean through `elan`, and Java 21:
+The full verification environment needs Node `26.10.0`, pnpm `12.18.0`, Git, `curl`, `jq`, `xmllint`, `unzip`, Lean through `elan`, and Java 21, pinned by [`.sdkmanrc`](.sdkmanrc) (`sdk env install` with [SDKMAN](https://sdkman.io)):
 
 ```sh
 nvm install

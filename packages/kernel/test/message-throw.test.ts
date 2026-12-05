@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
@@ -67,17 +67,17 @@ const success = (elementId: string, outputs: Json[] = []): Json => answer(elemen
 
 /** Each open item as its element and kind tag. */
 const items = (state: State): string[] =>
-  state.openItems.map((item) => `${item.element}:${(item.kind as unknown as { tag: string }).tag}`);
+  valuesOf(state.openItems).map((item) => `${item.element}:${(item.kind as unknown as { tag: string }).tag}`);
 
 test("a bound throw waits for one effect with no arguments and a success passes the token on", () => {
   const program = flat(bound);
   const opened = run(program);
-  assert.deepEqual(opened.openItems.map((item) => item.kind),
+  assert.deepEqual(valuesOf(opened.openItems).map((item) => item.kind),
     [{ tag: "effect", detail: { protocol: "urn:p", operation: "urn:send", arguments: [], failures: 0, send: null } }]);
   assert.deepEqual(items(opened), ["T:effect"]);
   assert.deepEqual(items(run(program, success("T"))), ["E:effect"]);
   const ended = run(program, success("T"), success("E"));
-  assert.deepEqual([ended.status, ended.openItems.length], ["completed", 0]);
+  assert.deepEqual([ended.status, valuesOf(ended.openItems).length], ["completed", 0]);
 });
 
 test("a throw's success carrying a value is rejected, since a throw Event has no output mappings", () => {
@@ -96,7 +96,7 @@ test("a technical failure opens an incident whose retry reopens the same send oc
   assert.deepEqual(items(failed), ["T:incident"]);
   const retried = run(program, answer("T", { kind: "technicalFailure" }),
     { kind: "command", occurrence: at("T"), action: { kind: "retryIncident", generation: 1 } });
-  assert.deepEqual(retried.openItems.map((item) => [item.element, item.occurrence]), failed.openItems.map((item) => [item.element, item.occurrence]));
+  assert.deepEqual(valuesOf(retried.openItems).map((item) => [item.element, item.id.occurrence]), valuesOf(failed.openItems).map((item) => [item.element, item.id.occurrence]));
   assert.deepEqual(items(retried), ["T:effect"]);
   const ended = run(program, answer("T", { kind: "technicalFailure" }),
     { kind: "command", occurrence: at("T"), action: { kind: "retryIncident", generation: 1 } }, success("T"), success("E"));
@@ -105,5 +105,5 @@ test("a technical failure opens an incident whose retry reopens the same send oc
 
 test("unbound throws pass the token on and open nothing", () => {
   const ended = run(flat(unbound));
-  assert.deepEqual([ended.status, ended.openItems.length], ["completed", 0]);
+  assert.deepEqual([ended.status, valuesOf(ended.openItems).length], ["completed", 0]);
 });

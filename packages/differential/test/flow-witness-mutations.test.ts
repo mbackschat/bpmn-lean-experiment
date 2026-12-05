@@ -24,10 +24,10 @@ import {
   foldSynchronousEffects,
 } from "@bpmn-lean/differential";
 import {
-  FailureTag, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson,
-  programElement, step, stimulusFromJson,
+  FailureTag, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson, occurrenceList,
+  itemList, orderedEntries, programElement, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
-import type { Program, State } from "@bpmn-lean/kernel";
+import type { Failure, Program, State } from "@bpmn-lean/kernel";
 
 import { projectRoot } from "./pipeline-target-support.ts";
 import { readSourceFor } from "./scenario-discovery.ts";
@@ -74,18 +74,25 @@ async function witness(directory: string, name: string): Promise<Witness> {
 function run(subject: Witness, mutant: Hooks): CanonicalResult {
   const trace: Json[] = [{ kind: "deployment", outcome: "committed" }];
   let state: State | null = null;
+  let shown: Json[] = [];
   let outcome = "committed";
   for (const [index, [commandId, input]] of subject.stimuli.entries()) {
     const stepped = step(mutant, subject.program, state, input as Parameters<typeof step>[3]);
+    let failure: Failure;
     if (stepped.ok) {
-      state = stepped.value;
-      trace.push({ kind: "command", commandId, outcome: "committed" }, observationJson(subject.program, state) as Json);
-      continue;
-    }
-    trace.push({ kind: "command", commandId, outcome: failureName(stepped.failure), code: failureCode(stepped.failure) });
-    if (state !== null) trace.push(observationJson(subject.program, state) as Json);
-    if (stepped.failure.tag !== FailureTag.Rejected || index === subject.stimuli.length - 1) {
-      outcome = failureName(stepped.failure);
+      // As the runner does, a committed state whose observation fails fails its input.
+      const observed = observationJson(subject.program, stepped.value);
+      if (observed.ok) {
+        state = stepped.value;
+        shown = [observed.value as Json];
+        trace.push({ kind: "command", commandId, outcome: "committed" }, ...shown);
+        continue;
+      }
+      failure = observed.failure;
+    } else failure = stepped.failure;
+    trace.push({ kind: "command", commandId, outcome: failureName(failure), code: failureCode(failure) }, ...shown);
+    if (failure.tag !== FailureTag.Rejected || index === subject.stimuli.length - 1) {
+      outcome = failureName(failure);
       break;
     }
   }
@@ -131,14 +138,21 @@ test("PC-CF-03: a Parallel join that fires before every incoming flow holds a to
 });
 
 test("PC-CF-03: a join that loses the tokens beyond its arity is noticed", async () => {
-  // A join that takes at most one arrival per incoming flow in its scope and drops every later one, so the excess token
-  // of a flow that delivered twice never waits at the join.
+  // A join that takes at most one arrival per incoming flow and drops every later one, so the excess token of a flow
+  // that delivered twice never waits at the join. An arrival's number is its activation's: one begun in the closure is
+  // pending until the commit numbers it after the counter (KD5), so it counts as the counter and the join's pending
+  // arrivals standing, the witnesses running one process instance.
   const lostMultiplicity: Hooks = {
     ...hooks,
-    arriveGateway: (ctx, header, payload, occurrence, state) =>
-      payload.incoming.length > 1 && occurrence.activation > payload.incoming.length
+    arriveGateway: (ctx, header, payload, occurrence, state) => {
+      const committed = orderedEntries(state.activations).find(([slot]) => slot.processInstance === state.instanceId &&
+        slot.element === occurrence.element && slot.role === occurrence.role)?.[1] ?? 0;
+      const pending = occurrenceList(state.occurrences).filter((other) => other.element === occurrence.element && typeof other.activation !== "number");
+      const arrival = typeof occurrence.activation === "number" ? occurrence.activation : committed + pending.length;
+      return payload.incoming.length > 1 && arrival > payload.incoming.length
         ? hooks.arriveGateway(ctx, header, { ...payload, incoming: [], outgoing: [] }, occurrence, state)
-        : hooks.arriveGateway(ctx, header, payload, occurrence, state),
+        : hooks.arriveGateway(ctx, header, payload, occurrence, state);
+    },
   };
   await noticed([["parallel-region-compositions", "duplicate-arrival-join-right-first"]], lostMultiplicity);
 });
@@ -175,7 +189,7 @@ test("PC-CF-07: an Activity that absorbs an arrival while it is already open is 
   const deduplicated: Hooks = {
     ...hooks,
     arriveActivity: (ctx, header, payload, occurrence, state) =>
-      state.openItems.some((item) => item.element === header.id && item.scope === occurrence.scope)
+      itemList(state.openItems).some((item) => item.element === header.id && item.scope === occurrence.scope)
         ? hooks.outflow(ctx, occurrence, leaveFlows([]), state)
         : hooks.arriveActivity(ctx, header, payload, occurrence, state),
   };
@@ -228,9 +242,10 @@ test("PC-CF-08: a delivery to an earlier region's race that settles the current 
     delivered: (ctx, data, state) => {
       const found = hooks.delivered(ctx, data, state);
       if (found.ok) return found;
-      const activations = state.openItems.filter((item) => item.element === data.occurrence.element)
-        .flatMap((item) => state.occurrences.filter((occurrence) => occurrence.id === item.occurrence))
-        .map((occurrence) => occurrence.activation);
+      // A delivery runs against the committed state, whose activations are all numbered.
+      const activations = itemList(state.openItems).filter((item) => item.element === data.occurrence.element)
+        .flatMap((item) => occurrenceList(state.occurrences).filter((occurrence) => occurrence.id === item.id.occurrence))
+        .flatMap((occurrence) => typeof occurrence.activation === "number" ? [occurrence.activation] : []);
       if (activations.length === 0) return found;
       return hooks.delivered(ctx, { ...data, occurrence: { ...data.occurrence, activation: Math.max(...activations) } }, state);
     },

@@ -1,19 +1,19 @@
 /**
- * Module-size measurement shared by the hygiene gate and the change-planning enumerator.
+ * Module-size measurement shared by the source-hygiene gate and guard 10 of the kernel architecture.
  *
- * The counting rule and the two boundaries are one fact with two consumers: the gate that fails on a
- * violation and the enumerator that reports remaining capacity before an edit begins. Keeping them in
- * one owner prevents a planning report from measuring a file differently than the gate that will
- * judge it.
+ * The ceiling is the only size rule (owner, 2026-12-02): a file that would pass it splits along an owned contract, never
+ * at a line count. A split is a trade, not a free tidy-up: each Lean module is compiled in its own process that first
+ * builds an environment from its whole import closure (`finalizeImport` in Lean's `Environment.lean`), paid again
+ * whenever it rebuilds, against the edit locality and parallel build that two modules buy. Where the split causes
+ * issues, the file grows past the ceiling instead (owner, 2026-12-04) under a `guard-exception(10): <reason>` comment
+ * naming the issue and its evidence; the rule's text, with what counts as an issue, is guard 10 of the kernel
+ * architecture.
  */
 
-/** Nonblank lines above which a hand-written source file needs a recorded narrow justification. */
-export const reviewTarget = 800;
-
-/** Nonblank lines no hand-written source file may exceed under any justification. */
+/** Nonblank lines no hand-written source file may exceed. */
 export const hardCeiling = 1_200;
 
-/** Files this close to the review target are effectively full for planning purposes. */
+/** Files this close to the ceiling are effectively full for planning purposes. */
 export const headroomWarningLines = 40;
 
 const handWrittenSourceExtensions = new Set([
@@ -58,13 +58,13 @@ export function nonblankLines(source: string): number {
     .filter((line) => line.trim().length > 0).length;
 }
 
-/** Remaining lines before the review target; negative once a file is already above it. */
+/** Remaining lines before the ceiling; negative once a file is already above it. */
 export function headroom(lines: number): number {
-  return reviewTarget - lines;
+  return hardCeiling - lines;
 }
 
 export function headroomDescription(lines: number): string {
-  return `${lines}/${reviewTarget} nonblank, ${headroom(lines)} lines before the review target`;
+  return `${lines}/${hardCeiling} nonblank, ${headroom(lines)} lines before the ceiling`;
 }
 
 /**
@@ -72,7 +72,7 @@ export function headroomDescription(lines: number): string {
  *
  * A passing size gate says nothing about remaining capacity, so an implementation plan can name a
  * module as a change site while that module has no room left, and the constraint surfaces only after
- * editing begins. Being near the target is not a defect, so this returns lines to print and never
+ * editing begins. Being near the ceiling is not a defect, so this returns lines to print and never
  * decides an outcome.
  */
 export function headroomReportLines(
@@ -80,11 +80,42 @@ export function headroomReportLines(
 ): ReadonlyArray<string> {
   return measurements
     .filter(({ lines }) =>
-      lines <= reviewTarget && headroom(lines) <= headroomWarningLines
+      lines <= hardCeiling && headroom(lines) <= headroomWarningLines
     )
     .slice()
     .sort((left, right) => left.lines - right.lines)
     .map(({ path, lines }) =>
       `SOURCE_HEADROOM ${path} ${headroomDescription(lines)}`
     );
+}
+
+/**
+ * The size exception's reason: a comment line `guard-exception(10): <reason>` (Lean `--` or `/-`, or a JavaScript or
+ * Java `//` or `*` line), the reason at least ten characters so that a bare tag cannot pass; text inside a string
+ * literal never counts.
+ */
+export function sizeExceptionReason(source: string): string | null {
+  const marked = /^\s*(?:--|\/-|\/\/|\*)\s*guard-exception\(10\):\s*(.{10,}?)\s*(?:-\/|\*\/)?\s*$/mu.exec(source);
+  return marked?.[1] ?? null;
+}
+
+/**
+ * The ceiling's findings for one file: above it without a size exception, or a size exception on a file at or under it,
+ * whose mark would otherwise outlive the reason it records.
+ */
+export function sizeFindings(path: string, source: string): string[] {
+  const lines = nonblankLines(source);
+  const marked = sizeExceptionReason(source) !== null;
+  const ceiling = hardCeiling.toLocaleString("en-US");
+  if (lines > hardCeiling && !marked) return [`${path}: ${lines} nonblank lines, above ${ceiling} without a guard-exception(10) mark`];
+  if (lines <= hardCeiling && marked) return [`${path}: guard-exception(10) on ${lines} nonblank lines, at or under ${ceiling}; remove the mark`];
+  return [];
+}
+
+/** The files grown past the ceiling under a size exception, with their reasons, for review at each milestone closure. */
+export function sizeExceptionReportLines(sources: ReadonlyArray<Readonly<{ path: string; source: string }>>): ReadonlyArray<string> {
+  return sources.flatMap(({ path, source }) => {
+    const reason = sizeExceptionReason(source);
+    return reason === null ? [] : [`SOURCE_EXCEPTION ${path} ${nonblankLines(source)} nonblank: ${reason}`];
+  });
 }

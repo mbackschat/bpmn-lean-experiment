@@ -26,17 +26,45 @@ verify_lean_library() {
   ./scripts/lake.sh build Kernel kernelRun
   # Guards 1 and 2 of the kernel rewrite proposal read the built kernel's environment.
   ./scripts/lake.sh run scripts/kernel-dispatch.lean
-  # Guards 17, 18 and 19 read it too; the self-test first shows the scan rejects its seeded violations (guard 23).
+  # Guards 17, 18 and 19 read it too; each self-test first shows its scan rejects its seeded violations (guard 23).
   ./scripts/lake.sh run scripts/kernel-effects.lean --self-test
   ./scripts/lake.sh run scripts/kernel-effects.lean
+  ./scripts/lake.sh run scripts/kernel-liveness.lean --self-test
+  ./scripts/lake.sh run scripts/kernel-liveness.lean
+  # DC29's field table against the state's structures, after its self-test.
+  ./scripts/lake.sh run scripts/kernel-fields.lean --self-test
+  ./scripts/lake.sh run scripts/kernel-fields.lean
 }
 
 # The integration lane restores this stage's output, so it builds every native driver a package test runs.
 verify_lean_checks() {
   ./scripts/lake.sh build kernelRun
-  # Guards 15 and 22: each builds a fresh clone of HEAD, so neither touches this checkout.
+  # Guard 15 builds a fresh clone of HEAD, so it never touches this checkout. A reference build timed first on the same
+  # runner turns its timings into seconds on the reference runner.
+  KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
+  export KERNEL_BUILD_REFERENCE_CPU
   node scripts/kernel-build-budget.ts lean
+}
+
+# Guard 22's growth probe has a job of its own: beside guard 15's builds it held the Lean checks job within 90 s of its
+# 10 minutes on the slowest runner (2026-11-30), where the job's limit would fail before the guards' bounds. It builds a
+# fresh clone, so it needs no library output, and it calibrates on its own runner.
+verify_lean_growth() {
+  KERNEL_BUILD_REFERENCE_CPU=$(node scripts/kernel-build-budget.ts calibrate)
+  export KERNEL_BUILD_REFERENCE_CPU
   node scripts/kernel-build-budget.ts growth
+}
+
+# Guard 15 bounds the mean of the two lanes' calibrated clean builds, as hosted `verify_lean_bound` does; each lane run
+# alone bounds its own reading.
+verify_lean_measured() {
+  KERNEL_BUILD_CLEAN_RECORD=$(mktemp)
+  export KERNEL_BUILD_CLEAN_RECORD
+  verify_lean_checks
+  verify_lean_growth
+  node scripts/kernel-build-budget.ts bound $(cat "$KERNEL_BUILD_CLEAN_RECORD")
+  rm -f "$KERNEL_BUILD_CLEAN_RECORD"
+  unset KERNEL_BUILD_CLEAN_RECORD
 }
 
 verify_runtime() {
@@ -71,15 +99,16 @@ case "${1:-all}" in
   all)
     verify_common
     verify_lean_library
-    verify_lean_checks
+    verify_lean_measured
     verify_runtime
     verify_temporal
     verify_pipeline
     ;;
   lean-library) verify_lean_library ;;
   lean-checks) verify_lean_checks ;;
+  lean-growth) verify_lean_growth ;;
   runtime) verify_common; verify_runtime ;;
   temporal) verify_temporal ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|runtime|temporal|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-growth|runtime|temporal|pipeline]" >&2; exit 2 ;;
 esac

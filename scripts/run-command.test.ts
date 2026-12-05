@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,11 +12,14 @@ import { CommandTimeoutError, runCommand } from "./run-command.ts";
 async function waitForPathBefore(
   targetPath: string,
   boundary: Promise<unknown>,
-  boundaryMessage: string,
+  boundaryMessage: () => string,
 ): Promise<void> {
   const boundaryFailure = boundary.then(() => {
-    throw new Error(boundaryMessage);
+    throw new Error(boundaryMessage());
   });
+  // Observed at once: when the path exists at the first check the loop never races the boundary, whose later settling
+  // then rejected unobserved and failed the caller long after this returned (Verify 46562822578, 2026-12-01).
+  boundaryFailure.catch(() => undefined);
   for (;;) {
     try {
       await access(targetPath);
@@ -31,6 +34,21 @@ async function waitForPathBefore(
     await Promise.race([delay(25), boundaryFailure]);
   }
 }
+
+test("waiting for a path that exists at once leaves no failure for its boundary to raise unobserved", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "bpmn-run-command-wait-test-"));
+  try {
+    const readyPath = path.join(directory, "ready");
+    await writeFile(readyPath, "1");
+    const boundary = delay(25);
+    await waitForPathBefore(readyPath, boundary, () => "boundary reached");
+    // An unobserved rejection raised once the boundary settles fails this test, as it failed the witness below.
+    await boundary;
+    await delay(25);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 function isAlive(pid: number): boolean {
   try {
@@ -54,19 +72,19 @@ function killIfAlive(pid: number | undefined): void {
   if (pid !== undefined && isAlive(pid)) process.kill(pid, "SIGKILL");
 }
 
-/** The descendant outlives the test unless its process group is signalled; it ends itself as a safety bound. */
-const descendantSource = "setTimeout(() => process.exit(0), 30_000);";
-
-/** A parent that reports its descendant's process id in `readyPath`, then lives for `lifetimeMs` unless signalled. */
-function parentSource(readyPath: string, lifetimeMs: number, ignoresSigterm: boolean): string {
+/**
+ * A shell parent that starts a descendant (`sleep`, which keeps the default SIGTERM action), reports its process id in
+ * `readyPath` through a rename, so the test never reads a partial id, then lives for `lifetimeSeconds` unless signalled;
+ * with `ignoresSigterm` the parent and its foreground wait ignore SIGTERM, so only the group's SIGKILL ends them. A shell
+ * and `sleep` start in milliseconds: two Node processes took over the command's 2.5 s deadline at load 86 (2026-11-30).
+ */
+function parentScript(lifetimeSeconds: number, ignoresSigterm: boolean): string {
   return [
-    'const { spawn } = require("node:child_process");',
-    'const { writeFileSync } = require("node:fs");',
-    `const descendant = spawn(process.execPath, ["-e", ${JSON.stringify(descendantSource)}], { stdio: "ignore" });`,
-    `writeFileSync(${JSON.stringify(readyPath)}, String(descendant.pid));`,
-    ignoresSigterm ? 'process.on("SIGTERM", () => {});' : "",
-    `setTimeout(() => process.exit(0), ${lifetimeMs});`,
-  ].join("");
+    `sleep ${lifetimeSeconds} &`,
+    'echo "$!" > "$1.partial" && mv "$1.partial" "$1"',
+    ignoresSigterm ? "trap '' TERM" : "",
+    `sleep ${lifetimeSeconds}`,
+  ].filter((line) => line !== "").join("\n");
 }
 
 test(
@@ -78,10 +96,12 @@ test(
     );
     const readyPath = path.join(directory, "ready");
     let descendant: number | undefined;
+    // The command's own output, which names a failed fork when the shell could not start its descendant.
+    let timedOut = "";
 
     try {
       const rejected = assert.rejects(
-        runCommand(process.execPath, ["-e", parentSource(readyPath, 30_000, true)], {
+        runCommand("/bin/sh", ["-c", parentScript(30, true), "parent", readyPath], {
           cwd: directory,
           env: process.env,
           timeoutMs: 2_500,
@@ -89,6 +109,7 @@ test(
         }),
         (error: unknown) => {
           assert.ok(error instanceof CommandTimeoutError);
+          timedOut = error.message;
           assert.equal(error.timeoutMs, 2_500);
           assert.match(error.message, /exceeded 2500ms/u);
           return true;
@@ -97,7 +118,7 @@ test(
       await waitForPathBefore(
         readyPath,
         rejected,
-        "command timed out before establishing its descendant process",
+        () => `command timed out before establishing its descendant process: ${timedOut}`,
       );
       descendant = Number(await readFile(readyPath, "utf8"));
       await rejected;
@@ -109,10 +130,14 @@ test(
   },
 );
 
+// Only the interrupt phase is timed: the controller's cold start and TypeScript import took 0.3–1.0 s at 48 parallel
+// copies on 8 cores and over 3 s in a guard run beside Lean builds (2026-12-05), so a test-wide 3 s bound failed on load
+// rather than on an escape. The outer bound only catches a controller that never starts; the parent and the runner's
+// deadline (30 s) outlive both bounds, so only the interrupt can end the group in time.
 test(
   "terminates the owned process group when the command runner is interrupted",
-  { timeout: 3_000 },
-  async () => {
+  { timeout: 20_000 },
+  async (t) => {
     const directory = await mkdtemp(
       path.join(tmpdir(), "bpmn-run-command-interrupt-test-"),
     );
@@ -120,10 +145,9 @@ test(
     const runnerUrl = pathToFileURL(
       path.join(process.cwd(), "scripts/run-command.ts"),
     ).href;
-    // The parent and the runner's own deadline outlive the test, so only the interrupt can end the group in time.
     const controllerSource = [
       `import { runCommand } from ${JSON.stringify(runnerUrl)};`,
-      `await runCommand(process.execPath, ["-e", ${JSON.stringify(parentSource(readyPath, 30_000, false))}], {`,
+      `await runCommand("/bin/sh", ["-c", ${JSON.stringify(parentScript(30, false))}, "parent", ${JSON.stringify(readyPath)}], {`,
       `  cwd: ${JSON.stringify(directory)},`,
       "  env: process.env,",
       "  timeoutMs: 30_000,",
@@ -145,12 +169,15 @@ test(
       await waitForPathBefore(
         readyPath,
         controllerClosed,
-        "controller exited before establishing its process group",
+        () => "controller exited before establishing its process group",
       );
-      descendant = Number(await readFile(readyPath, "utf8"));
-      controller.kill("SIGTERM");
-      await controllerClosed;
-      await waitForExit(descendant);
+      const established = Number(await readFile(readyPath, "utf8"));
+      descendant = established;
+      await t.test("the interrupt ends the group", { timeout: 3_000 }, async () => {
+        controller.kill("SIGTERM");
+        await controllerClosed;
+        await waitForExit(established);
+      });
     } finally {
       controller.kill("SIGKILL");
       killIfAlive(descendant);

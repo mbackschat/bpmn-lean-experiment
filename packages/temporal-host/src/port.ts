@@ -72,7 +72,6 @@ export interface CauseView {
 
 export interface StartedView {
   readonly occurrence: OccurrenceKey;
-  readonly owner: number;
   readonly sourceType: string;
 }
 
@@ -81,13 +80,16 @@ export interface EndedView {
   readonly terminal: string;
 }
 
-/** One micro-step's occurrence facts (`Kernel.Run.transitionJson`). */
+/**
+ * One micro-step's occurrence facts (`Kernel.Run.transitionJson`); `ready`, absent when empty, names the occurrences the
+ * micro-step leaves in BPMN's Ready state (held, PD2).
+ */
 export interface TransitionView {
   readonly cause: CauseView;
   readonly element: string | null;
-  readonly owner: number;
   readonly started: readonly StartedView[];
   readonly ended: readonly EndedView[];
+  readonly ready?: readonly OccurrenceKey[];
 }
 
 /** One open wait's address (`Kernel.Run.addressJson`): its Message channel and literal name, or its Signal address. */
@@ -188,7 +190,8 @@ export interface KernelPort<P, S, I> {
   /** The canonical state observation (`Kernel.Run.observationJson`). */
   readonly observation: (program: P, state: S) => JsonValue;
   readonly encodeState: (state: S) => JsonValue;
-  readonly decodeState: (json: JsonValue) => S;
+  /** A state `encodeState` wrote for `program`, which the decode checks against that program's identity bound. */
+  readonly decodeState: (program: P, json: JsonValue) => S;
   /** The Script Task an effect wait runs, `null` for any other effect. */
   readonly scriptOf: (program: P, wait: WaitView) => ScriptSource | null;
 }

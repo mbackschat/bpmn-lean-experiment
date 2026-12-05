@@ -2,6 +2,8 @@ module
 
 public import Kernel.Hooks
 public import Kernel.Laws.Data.Values
+public import Kernel.Laws.State.Items
+public import Kernel.Laws.State.Summarized
 import all Kernel.Hooks
 
 /-! # Laws of the hooks module
@@ -17,23 +19,40 @@ namespace Kernel.Laws.Hooks
 
 open Kernel
 
+/-- `Ctx.positionLe` restated: `Issue.notAfter` under the context's order of units. -/
+theorem positionLe_eq (ctx : Ctx) : ctx.positionLe = Issue.notAfter ctx.issuerOrder := by
+  simp only [Ctx.positionLe]
+
 /-- An expression evaluated from `scope` reads the variables visible from it and the logical time. -/
 theorem evalContext_eq (state : State) (program : Program) (scope : ScopeOccurrenceId) :
-    state.evalContext program scope = { variables := state.visible program scope, nowMs := state.logicalTimeMs } := by
+    state.evalContext program scope =
+      { variables := state.visible program scope, nowMs := state.logicalTimeMs, bounds := program.options.bounds } := by
   simp only [State.evalContext]
 
-/-- A held occurrence joins `FeatureSlots.held`; nothing else changes. -/
-theorem hold_eq (state : State) (held : Held) :
-    state.hold held = { state with slots := { state.slots with held := state.slots.held ++ [held] } } := by
+/-- A held occurrence joins `FeatureSlots.held` (`State.putHeld`) and the micro-step's Ready list under its key; nothing
+else changes. -/
+theorem hold_eq (state : State) (occurrence : Occurrence) :
+    state.hold occurrence =
+      { state.putHeld occurrence with draft := { state.draft with ready := state.draft.ready ++ [state.keyOf occurrence] } } := by
   simp only [State.hold]
+
+/-- PD2's Ready list grows in lockstep with `FeatureSlots.held`: holding an occurrence puts its held entry under its
+key and appends, to the micro-step's Ready list, its key, and nothing else, so the Ready list a micro-step journals
+(`Laws.Step.conclude_ok`), empty when it began (`Laws.Step.microStep_ready`), names exactly the occurrences that
+micro-step holds. -/
+theorem hold_ready (state : State) (occurrence : Occurrence) :
+    (state.hold occurrence).slots.heldMap = state.slots.heldMap.insert occurrence.id occurrence.scope ∧
+      (state.hold occurrence).draft.ready = state.draft.ready ++ [state.keyOf occurrence] := by
+  rw [hold_eq, Laws.State.putHeld_eq]
+  exact ⟨rfl, rfl⟩
 
 /-- The item an input addresses is one of the state's open items, and its element, its occurrence's activation and
 its instance are the ones the input's reference names. -/
 theorem itemDetail?_some {α : Type} {ctx : Ctx} {state : State} {ref : OccurrenceRef} {detail : WaitView → Option α}
     {item : OpenItem} {value : α} (found : itemDetail? ctx state ref detail = some (item, value)) :
-    item ∈ state.openItems ∧ ctx.program.publicId item.element = ref.element ∧
-      (state.occurrence? item.occurrence).map (·.activation) = some ref.activation ∧
-      state.instanceOf item.scope = ref.processInstanceId := by
+    item ∈ itemList state.openItems ∧ ctx.program.publicId item.element = ref.element ∧
+      (state.occurrence? item.id.occurrence).map (·.activation) = some (.committed ref.activation) ∧
+      (state.instanceOf item.scope).text = ref.processInstanceId := by
   unfold itemDetail? at found
   obtain ⟨candidate, member, made⟩ := List.exists_of_findSome?_eq_some found
   split at made
@@ -41,16 +60,16 @@ theorem itemDetail?_some {α : Type} {ctx : Ctx} {state : State} {ref : Occurren
     obtain ⟨_, _, same⟩ := Option.map_eq_some_iff.mp made
     obtain ⟨rfl, _⟩ := Prod.mk.inj same
     simp only [Bool.and_eq_true, beq_iff_eq] at matches_
-    exact ⟨member, matches_.1.1, matches_.1.2, matches_.2⟩
+    exact ⟨Laws.State.mem_itemsInOrder.mp member, matches_.1.1, matches_.1.2, matches_.2⟩
   · simp at made
 
 theorem itemDetail?_mem {α : Type} {ctx : Ctx} {state : State} {occurrence : OccurrenceRef}
     {detail : WaitView → Option α} {item : OpenItem} {value : α}
-    (found : itemDetail? ctx state occurrence detail = some (item, value)) : item ∈ state.openItems :=
+    (found : itemDetail? ctx state occurrence detail = some (item, value)) : item ∈ itemList state.openItems :=
   (itemDetail?_some found).1
 
 theorem item?_mem {α : Type} {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} {detail : WaitView → Option α}
-    {item : OpenItem} (found : item? ctx state occurrence detail = some item) : item ∈ state.openItems := by
+    {item : OpenItem} (found : item? ctx state occurrence detail = some item) : item ∈ itemList state.openItems := by
   unfold item? at found
   obtain ⟨⟨_, value⟩, made, same⟩ := Option.map_eq_some_iff.mp found
   cases same
@@ -92,7 +111,7 @@ theorem item?_view {α : Type} {ctx : Ctx} {state : State} {occurrence : Occurre
 
 /-- How a boundary fires (`Boundary.fire`): an interrupting one cancels its host first, if it names one; then the
 reservation completes, or a fresh occurrence occurs. -/
-theorem fire_eq (boundary : Boundary) (host reserved : Option Nat) (scope : ScopeOccurrenceId)
+theorem fire_eq (boundary : Boundary) (host reserved : Option OccurrenceId) (scope : ScopeOccurrenceId)
     (writes : List (String × Value)) (state : State) : boundary.fire host reserved scope writes state =
       (if boundary.interrupting then host.elim state (state.signal <| .cancel ·) else state).signal
         (reserved.elim (.occur boundary.id scope (.flows boundary.outgoing) writes .outward)
@@ -106,7 +125,8 @@ theorem item?_none {α : Type} {ctx : Ctx} {state : State} {occurrence : Occurre
   simp [item?, none_]
 
 /-- Admitting command values fails only by rejecting a value outside the value domain. -/
-theorem admitValues_error {values : List Value} {failure : Failure} (refused : admitValues values = .error failure) :
+theorem admitValues_error {bounds : Bounds} {values : List Value} {failure : Failure}
+    (refused : admitValues bounds values = .error failure) :
     failure = .rejected "value-outside-domain" := by
   unfold admitValues at refused
   split at refused
@@ -228,8 +248,9 @@ private theorem canonicalDecimal_sound {coefficient : Int} {scale : Nat}
     simp at nonzero canonical
     omega
 
-private theorem keysInDomain_sound {entries : List (String × Value)} (keys : keysInDomain entries = true) :
-    entries.Pairwise (fun left right => left.1 < right.1) ∧ ∀ entry ∈ entries, entry.1.utf8ByteSize ≤ 1024 := by
+private theorem keysInDomain_sound {bounds : Bounds} {entries : List (String × Value)}
+    (keys : keysInDomain bounds entries = true) :
+    entries.Pairwise (fun left right => left.1 < right.1) ∧ ∀ entry ∈ entries, entry.1.utf8ByteSize ≤ bounds.textBytes := by
   unfold keysInDomain at keys
   simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at keys
   refine ⟨?_, keys.1⟩
@@ -349,9 +370,9 @@ end
 
 mutual
 /-- A value `domainNodes` counts is portable at its depth, with `Laws.Data.nodes` nodes. -/
-private theorem domainNodes_some : ∀ {depth : Nat} {value : Value} {count : Nat},
-    domainNodes depth value = some count →
-    Laws.Data.Portable depth value ∧ Laws.Data.nodes value = count
+private theorem domainNodes_some {bounds : Bounds} : ∀ {depth : Nat} {value : Value} {count : Nat},
+    domainNodes bounds depth value = some count →
+    Laws.Data.Portable bounds depth value ∧ Laws.Data.nodes value = count
   | depth, .null, _, made => by
     simp only [domainNodes, Option.some.injEq] at made
     exact ⟨.null depth, by rw [← made]; rfl⟩
@@ -377,7 +398,7 @@ private theorem domainNodes_some : ∀ {depth : Nat} {value : Value} {count : Na
     split at made
     · rename_i bounded
       simp only [Option.some.injEq] at made
-      exact ⟨.string depth text (by simpa [textBytes] using bounded), by rw [← made]; rfl⟩
+      exact ⟨.string depth text (by simpa using bounded), by rw [← made]; rfl⟩
     · cases made
   | _, .stringList _, _, made => by simp [domainNodes] at made
   | depth, .list items, _, made => by
@@ -385,7 +406,7 @@ private theorem domainNodes_some : ∀ {depth : Nat} {value : Value} {count : Na
     split at made
     · rename_i bounded
       simp only [Bool.and_eq_true, decide_eq_true_eq] at bounded
-      cases measured : memberNodes (depth + 1) items with
+      cases measured : memberNodes bounds (depth + 1) items with
       | none => simp [measured] at made
       | some inner =>
         simp only [measured, Option.map_some, Option.some.injEq] at made
@@ -400,7 +421,7 @@ private theorem domainNodes_some : ∀ {depth : Nat} {value : Value} {count : Na
       simp only [Bool.and_eq_true, decide_eq_true_eq] at bounded
       obtain ⟨⟨shallow, few⟩, keys⟩ := bounded
       obtain ⟨ordered, short⟩ := keysInDomain_sound keys
-      cases measured : entryNodes (depth + 1) entries with
+      cases measured : entryNodes bounds (depth + 1) entries with
       | none => simp [measured] at made
       | some inner =>
         simp only [measured, Option.map_some, Option.some.injEq] at made
@@ -409,18 +430,18 @@ private theorem domainNodes_some : ∀ {depth : Nat} {value : Value} {count : Na
           by rw [← made, ← counted, Laws.Data.nodes]; omega⟩
     · cases made
 
-private theorem memberNodes_some : ∀ {depth : Nat} {items : List Value} {count : Nat},
-    memberNodes depth items = some count →
-    (∀ item ∈ items, Laws.Data.Portable depth item) ∧ Laws.Data.itemNodes items = count
+private theorem memberNodes_some {bounds : Bounds} : ∀ {depth : Nat} {items : List Value} {count : Nat},
+    memberNodes bounds depth items = some count →
+    (∀ item ∈ items, Laws.Data.Portable bounds depth item) ∧ Laws.Data.itemNodes items = count
   | _, [], _, made => by
     simp only [memberNodes, Option.some.injEq] at made
     exact ⟨nofun, by rw [← made]; rfl⟩
   | depth, item :: items, _, made => by
     simp only [memberNodes] at made
-    cases measured : domainNodes depth item with
+    cases measured : domainNodes bounds depth item with
     | none => simp [measured] at made
     | some size =>
-      cases rest : memberNodes depth items with
+      cases rest : memberNodes bounds depth items with
       | none => simp [measured, rest] at made
       | some sizes =>
         simp [measured, rest] at made
@@ -431,18 +452,18 @@ private theorem memberNodes_some : ∀ {depth : Nat} {items : List Value} {count
         · exact portable
         · exact portables other mem
 
-private theorem entryNodes_some : ∀ {depth : Nat} {entries : List (String × Value)} {count : Nat},
-    entryNodes depth entries = some count →
-      (∀ entry ∈ entries, Laws.Data.Portable depth entry.2) ∧ Laws.Data.entryNodes entries = count
+private theorem entryNodes_some {bounds : Bounds} : ∀ {depth : Nat} {entries : List (String × Value)} {count : Nat},
+    entryNodes bounds depth entries = some count →
+      (∀ entry ∈ entries, Laws.Data.Portable bounds depth entry.2) ∧ Laws.Data.entryNodes entries = count
   | _, [], _, made => by
     simp only [entryNodes, Option.some.injEq] at made
     exact ⟨nofun, by rw [← made]; rfl⟩
   | depth, (name, value) :: entries, _, made => by
     simp only [entryNodes] at made
-    cases measured : domainNodes depth value with
+    cases measured : domainNodes bounds depth value with
     | none => simp [measured] at made
     | some size =>
-      cases rest : entryNodes depth entries with
+      cases rest : entryNodes bounds depth entries with
       | none => simp [measured, rest] at made
       | some sizes =>
         simp [measured, rest] at made
@@ -456,11 +477,12 @@ end
 
 /-- Whatever `inValueDomain` admits lies in the value domain the data semantics states (`Laws.Data.InDomain`): the
 executable node count, byte census and bounds are checked against the law's, constant by constant. -/
-theorem inValueDomain_sound {value : Value} (admitted : inValueDomain value = true) : Laws.Data.InDomain value := by
+theorem inValueDomain_sound {bounds : Bounds} {value : Value} (admitted : inValueDomain bounds value = true) :
+    Laws.Data.InDomain bounds value := by
   cases value with
   | stringList items =>
-    simp only [inValueDomain, textBytes, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at admitted
-    exact .inr ⟨admitted.1, fun text mem => of_decide_eq_true (admitted.2 text mem)⟩
+    simp only [inValueDomain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at admitted
+    exact .inr ⟨admitted.1, admitted.2⟩
   | _ =>
     simp only [inValueDomain] at admitted
     split at admitted
@@ -471,10 +493,11 @@ theorem inValueDomain_sound {value : Value} (admitted : inValueDomain value = tr
     · cases admitted
 
 /-- Admitting values rejects every list holding one value outside the value domain. -/
-theorem admitValues_rejects {values : List Value} (outside : ∃ value ∈ values, ¬ Laws.Data.InDomain value) :
-    admitValues values = .error (.rejected "value-outside-domain") := by
+theorem admitValues_rejects {bounds : Bounds} {values : List Value}
+    (outside : ∃ value ∈ values, ¬ Laws.Data.InDomain bounds value) :
+    admitValues bounds values = .error (.rejected "value-outside-domain") := by
   obtain ⟨value, mem, notIn⟩ := outside
-  have refused : values.all inValueDomain = false := Bool.eq_false_iff.mpr fun all =>
+  have refused : values.all (inValueDomain bounds) = false := Bool.eq_false_iff.mpr fun all =>
     notIn (inValueDomain_sound (List.all_eq_true.mp all value mem))
   simp [admitValues, refused]
 
@@ -512,12 +535,82 @@ theorem evaluateMappings_some {ctx : Ctx} {context : EvalContext} {mappings : Li
 /-- An element runs as an instance only in a scope occurrence of its own: the first one of its identifier. -/
 theorem runsAsInstance_entry {ctx : Ctx} {state : State} {element : ElementId} {scope : ScopeOccurrenceId}
     (runs : ctx.runsAsInstance state element scope = true) :
-    ∃ entry, state.scopes.find? (·.id == scope) = some entry ∧ entry.element = some element := by
+    ∃ entry, state.scopeOf? scope = some entry ∧ entry.element = some element := by
   unfold Ctx.runsAsInstance at runs
-  have found := beq_iff_eq.mp ((Bool.and_eq_true _ _).mp runs).2
-  cases entry : state.scopes.find? (·.id == scope) with
+  have found := beq_iff_eq.mp ((Bool.and_eq_true _ _).mp runs).1
+  cases entry : state.scopeOf? scope with
   | none => simp [entry] at found
   | some entry' =>
     exact ⟨entry', rfl, by simpa [entry] using found⟩
+
+/-! ## The size of a pending name
+
+`Ctx.nameFits` decides from the `State.numberCeiling` numbering when its identifier fits: a counted issue is one of
+the closure's (`provisional_le_ceiling`), and an identifier takes no fewer bytes when a number grows
+(`textWith_size_mono`), so the exact identifier then fits too (`nameFits_eq`). -/
+
+private theorem foldl_le_length {α : Type} (f : Nat → α → Nat) (step : ∀ count entry, f count entry ≤ count + 1) :
+    ∀ (entries : List α) (init : Nat), entries.foldl f init ≤ init + entries.length
+  | [], init => by simp
+  | entry :: rest, init => by
+    have later := foldl_le_length f step rest (f init entry)
+    have first := step init entry
+    simp only [List.foldl_cons, List.length_cons]
+    omega
+
+/-- `Ctx.provisional` numbers no activation above `State.numberCeiling`: it counts issues of the closure, at most all. -/
+theorem provisional_le_ceiling (ctx : Ctx) (state : State) (activation : Issue) :
+    ctx.provisional state activation ≤ state.numberCeiling activation := by
+  cases activation with
+  | committed ordinal => simp only [Ctx.provisional, State.numberCeiling, State.pendingNumber, Nat.le_refl]
+  | fresh unit index =>
+    simp only [Ctx.provisional, State.numberCeiling, State.pendingNumber]
+    split
+    · apply Nat.add_le_add_left
+      rw [Std.ExtTreeMap.foldl_eq_foldl_toList, ← Std.ExtTreeMap.length_toList]
+      refine Nat.le_trans (foldl_le_length _ (fun count entry => ?_) _ 0) (by omega)
+      split <;> omega
+    all_goals exact Nat.le_refl _
+
+/-- A number's decimal spelling takes one UTF-8 byte per digit. -/
+theorem toString_nat_size (value : Nat) : (toString value).utf8ByteSize = (Nat.toDigits 10 value).length := by
+  rw [Data.toString_nat_bytes, Data.digitBytes, Data.digitsWithin_eq (Nat.le_refl _)]
+  simp
+
+/-- A larger number has no fewer decimal digits. -/
+theorem digits_mono {low high : Nat} (le : low ≤ high) :
+    (Nat.toDigits 10 low).length ≤ (Nat.toDigits 10 high).length :=
+  (Nat.length_toDigits_le_iff (by decide +kernel) Nat.length_toDigits_pos).mpr
+    (Nat.lt_of_le_of_lt le ((Nat.length_toDigits_le_iff (by decide +kernel) Nat.length_toDigits_pos).mp (Nat.le_refl _)))
+
+/-- A called identifier's bytes: its literal `call:` and four separators, then each part after its byte length. -/
+theorem calledInstanceId_size (caller : String) (call : ElementId) (activation : Nat) :
+    (State.calledInstanceId caller call activation).utf8ByteSize =
+      9 + (Nat.toDigits 10 caller.utf8ByteSize).length + caller.utf8ByteSize +
+        (Nat.toDigits 10 call.value.utf8ByteSize).length + call.value.utf8ByteSize + (Nat.toDigits 10 activation).length := by
+  rw [Laws.State.calledInstanceId_eq]
+  simp only [String.utf8ByteSize_append, toString_nat_size, show "call:".utf8ByteSize = 5 by decide +kernel,
+    show ":".utf8ByteSize = 1 by decide +kernel, show ∀ text : String, toString text = text from fun _ => rfl]
+  omega
+
+/-- An identifier takes no fewer bytes when every pending activation's number grows. -/
+theorem textWith_size_mono {low high : Issue → Nat} (le : ∀ activation, low activation ≤ high activation) :
+    ∀ name : InstanceName, (name.textWith low).utf8ByteSize ≤ (name.textWith high).utf8ByteSize
+  | .named id => by simp only [Laws.State.textWith_named, Nat.le_refl]
+  | .called caller call activation => by
+    have inner := textWith_size_mono le caller
+    rw [Laws.State.textWith_called, Laws.State.textWith_called, calledInstanceId_size, calledInstanceId_size]
+    have prefixed := digits_mono inner
+    have numbered := digits_mono (le activation)
+    omega
+
+/-- **`Ctx.nameFits` is the exact measure**: whether the identifier `Ctx.nameText` gives takes at most `bound` bytes. -/
+theorem nameFits_eq (ctx : Ctx) (state : State) (name : InstanceName) (bound : Nat) :
+    ctx.nameFits state name bound = decide ((ctx.nameText state name).utf8ByteSize ≤ bound) := by
+  have le := textWith_size_mono (provisional_le_ceiling ctx state) name
+  simp only [Ctx.nameFits, Ctx.nameText] at le ⊢
+  by_cases fits : (name.textWith state.numberCeiling).utf8ByteSize ≤ bound
+  · simp [fits, Nat.le_trans le fits]
+  · simp [fits]
 
 end Kernel.Laws.Hooks

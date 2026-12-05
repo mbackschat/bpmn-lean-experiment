@@ -9,6 +9,7 @@ import { test } from "node:test";
 
 import { activity, boundary, duration, flow, loop, mapping, receiveWork, scope, start, userWork, variable } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { valuesOf } from "./lean-paired.ts";
 import {
   chain, compensateAll, committedState, complete, drive, instance, parts, throwing, userTask, waiting,
 } from "./compensation-support.ts";
@@ -31,8 +32,8 @@ test("a handler whose Data Input is unavailable is held, and its throw keeps wai
   const state = committedState(drive(program, complete("A")));
   assert.deepEqual(waiting(drive(program, complete("A"))), []);
   assert.equal(state.status, "running");
-  assert.equal(state.slots.held.length, 1);
-  assert.equal(state.slots.compensation.runs.length, 1, "the run waits for the held handler");
+  assert.equal(valuesOf(state.slots.held).length, 1);
+  assert.equal(valuesOf(state.slots.compensation.runs).length, 1, "the run waits for the held handler");
 });
 
 test("an interrupting Timer on the throw's Sub-Process clears a held handler and its run", () => {
@@ -48,8 +49,8 @@ test("an interrupting Timer on the throw's Sub-Process clears a held handler and
   const fire = { kind: "timerFire", logicalTimeMs: 30_000, occurrence: { processInstanceId: instance, elementId: "D", activation: 1 } };
   assert.deepEqual(waiting(drive(program, complete("A"))), ["D"]);
   const cleared = committedState(drive(program, complete("A"), fire));
-  assert.deepEqual(cleared.openItems.map((item) => item.element), ["Late"]);
-  assert.deepEqual([cleared.slots.held.length, cleared.slots.compensation.runs.length], [0, 0]);
+  assert.deepEqual(valuesOf(cleared.openItems).map((item) => item.element), ["Late"]);
+  assert.deepEqual([valuesOf(cleared.slots.held).length, valuesOf(cleared.slots.compensation.runs).length], [0, 0]);
 });
 
 test("an Activity a Scope's implicit start begins with its Data Input unavailable is held", () => {
@@ -59,8 +60,8 @@ test("an Activity a Scope's implicit start begins with its Data Input unavailabl
     flows: [],
   }));
   const state = committedState(drive(program));
-  assert.deepEqual(state.openItems, []);
-  assert.equal(state.slots.held.length, 1);
+  assert.deepEqual(valuesOf(state.openItems), []);
+  assert.equal(valuesOf(state.slots.held).length, 1);
 });
 
 test("a Multi-Instance Activity a Scope's implicit start begins with its collection unavailable is held", () => {
@@ -71,6 +72,6 @@ test("a Multi-Instance Activity a Scope's implicit start begins with its collect
     flows: [],
   }));
   const state = committedState(drive(program));
-  assert.deepEqual(state.openItems, []);
-  assert.equal(state.slots.held.length, 1);
+  assert.deepEqual(valuesOf(state.openItems), []);
+  assert.equal(valuesOf(state.slots.held).length, 1);
 });

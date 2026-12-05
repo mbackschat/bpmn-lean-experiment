@@ -7,6 +7,7 @@ import {
   DefaultLogger,
   Worker,
   bundleWorkflowCode,
+  type BundleOptions,
   type NativeConnection,
   type WorkflowBundleWithSourceMap,
 } from "@temporalio/worker";
@@ -35,8 +36,47 @@ let bundle: Promise<WorkflowBundleWithSourceMap> | undefined;
  */
 export function loadWorkflowBundle(): Promise<WorkflowBundleWithSourceMap> {
   // Successful Webpack progress is noise; compilation errors stay visible.
-  bundle ??= bundleWorkflowCode({ workflowsPath, logger: new DefaultLogger("ERROR") });
+  bundle ??= bundleWorkflowCode({ workflowsPath, logger: new DefaultLogger("ERROR"), webpackConfigHook: concatenateModules })
+    .then(bindBuiltIns);
   return bundle;
+}
+
+/** The Webpack configuration the SDK bundles with, as its bundler hook takes it (the host does not depend on Webpack). */
+type WebpackConfiguration = Parameters<NonNullable<BundleOptions["webpackConfigHook"]>>[0];
+
+/**
+ * The SDK's Webpack configuration with its modules hoisted into one scope. The SDK bundles in development mode, where
+ * each module's exports are getters, so every call between kernel modules ran one: hoisted, the first Workflow task of
+ * `automatic-loop-tail-at-closure-bound` took about 13% less CPU time in the sandbox (2026-11-30, four interleaved rounds
+ * of a local replay). Only the module layout changes, never the code that runs. The one bundler option the owner
+ * admitted past TD-007's no-option direction (2026-11-30).
+ */
+export function concatenateModules(config: WebpackConfiguration): WebpackConfiguration {
+  return { ...config, optimization: { ...config.optimization, concatenateModules: true } };
+}
+
+/**
+ * The built-ins `bindBuiltIns` binds, as the parameter list it writes into the bundle's source. The SDK runs the bundle
+ * in a `node:vm` context whose global Node contextifies with property interceptors, so every free read of a global
+ * calls into Node: about 115 ns against 1.5 ns outside the sandbox (Node 26.10.0, 2026-11-29), and the kernel reads
+ * `Math`, `BigInt`, `Number`, `Set` and their peers millions of times in one long closure, which made its step 2.3
+ * times as costly in the sandbox as in the memory host. Only built-ins the SDK never replaces belong here: it swaps
+ * `Date`, the timers, `WeakRef` and `FinalizationRegistry` per Workflow, and a bound copy would keep the original.
+ */
+export const boundBuiltIns = "Array, BigInt, Error, JSON, Map, Math, Number, Object, Reflect, Set, String, Symbol, TypeError";
+
+/**
+ * `built` with its code wrapped in a function whose parameters are `boundBuiltIns`, called once with them, so the code
+ * reads each as a closure variable. The SDK's global declaration on the first line and the trailing source map stay
+ * outside; the source map then misplaces only columns of the bundle's second line, Webpack's bootstrap. Any other shape
+ * is refused rather than run unbound.
+ */
+export function bindBuiltIns(built: WorkflowBundleWithSourceMap): WorkflowBundleWithSourceMap {
+  const head = "var __TEMPORAL__;\n";
+  const sourceMap = built.code.lastIndexOf("\n//# sourceMappingURL=");
+  if (!built.code.startsWith(head) || sourceMap < head.length) throw new Error("unexpected Workflow bundle shape");
+  const body = built.code.slice(head.length, sourceMap);
+  return { ...built, code: `${head}(function (${boundBuiltIns}) {${body}\n})(${boundBuiltIns});${built.code.slice(sourceMap)}` };
 }
 
 export interface HostWorkerOptions {

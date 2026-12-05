@@ -1,7 +1,6 @@
 module
 
 public import Kernel.Hooks
-public import Kernel.IL.Paths
 public import Kernel.IL.Timer
 
 /-! # Host interface
@@ -25,7 +24,6 @@ structure Requirements where
   userTasks : Bool
   calls : Bool
   maxConcurrentWaits : Option Nat
-  deriving Repr
 
 /-- Every subscription a program declares, with the element that declares it: catch Events, boundaries, starts and
 Event Sub-Process starts (declared by the Event Sub-Process). -/
@@ -67,7 +65,6 @@ structure StartCapability where
   signal : Bool := false
   condition : Bool := false
   schedule : Option Timer.Resolved := none
-  deriving Repr
 
 /-- A correlated Message subscription as its host routes to it: the public identifier of the element that declares it
 and its criteria, each a correlation key and the expression bound to its value, which the kernel evaluates in the
@@ -75,20 +72,17 @@ waiting instance when a delivery is matched (`Hooks.correlates`), never the host
 structure CorrelatedCatch where
   element : ElementId
   criteria : List CorrelationCriterion
-  deriving Repr
 
 /-- The correlated subscriptions on one Message channel. -/
 structure CorrelatedChannel where
   channel : MessageChannel
   catches : List CorrelatedCatch
-  deriving Repr
 
 /-- `relations` are the profile's register entries, as provenance a host can show. -/
 structure Capabilities where
   starts : List StartCapability
   correlatedChannels : List CorrelatedChannel
   relations : List String
-  deriving Repr
 
 /-- `catches` grouped by channel, each channel once, in the order of its first catch. -/
 def byChannel (catches : List (MessageChannel × CorrelatedCatch)) : List CorrelatedChannel :=
@@ -133,7 +127,6 @@ structure OpenWait where
   id : OccurrenceRef
   definition : Option DefinitionRef
   view : WaitView
-  deriving Repr
 
 /-- The address a population command reaches an open wait by: a Message wait's channel and literal name (`none` when
 the name is no literal), or a Signal wait's address. The population ingress registers each one
@@ -142,7 +135,6 @@ structure WaitAddress where
   occurrence : OccurrenceRef
   message : Option (MessageChannel × Option String) := none
   signal : Option SignalAddress := none
-  deriving Repr
 
 def addressesOf (waits : List OpenWait) : List WaitAddress :=
   waits.filterMap fun wait =>
@@ -151,7 +143,7 @@ def addressesOf (waits : List OpenWait) : List WaitAddress :=
     | none, some signal => some { occurrence := wait.id, signal := some signal.address }
     | none, none => none
 
-/-- `broadcasts` are the Signals the input threw to the population (`State.outbox`), which the host publishes once the
+/-- `broadcasts` are the Signals the input threw to the population (`State.intents`), which the host publishes once the
 input commits (PC-SIGNAL-01); `addresses` are the open waits' addresses (`addressesOf`). -/
 structure View where
   status : InstanceStatus
@@ -160,7 +152,6 @@ structure View where
   addresses : List WaitAddress
   journal : List Transition
   broadcasts : List BroadcastIntent := []
-  deriving Repr
 
 def publicRef (program : Program) (ref : OccurrenceRef) : OccurrenceRef :=
   { ref with element := program.publicId ref.element }
@@ -168,16 +159,20 @@ def publicRef (program : Program) (ref : OccurrenceRef) : OccurrenceRef :=
 def publicKey (program : Program) (key : OccurrenceKey) : OccurrenceKey :=
   { key with element := program.publicId key.element }
 
+def publicName (program : Program) (name : OccurrenceName) : OccurrenceName :=
+  { name with element := program.publicId name.element }
+
 def publicTransition (program : Program) (transition : Transition) : Transition :=
   { transition with
     element := transition.element.map program.publicId
     started := transition.started.map fun fact => { fact with occurrence := publicKey program fact.occurrence }
-    ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal) }
+    ended := transition.ended.map fun (key, terminal) => (publicKey program key, terminal)
+    ready := transition.ready.map (publicKey program) }
 
 def publicFailure (program : Program) (failure : InstanceFailure) : InstanceFailure :=
   { failure with
-    occurrence := publicRef program failure.occurrence
-    related := failure.related.map fun (name, ref) => (name, publicRef program ref) }
+    occurrence := publicName program failure.occurrence
+    related := failure.related.map fun (role, name) => (role, publicName program name) }
 
 /-- An open User Task's inputs are its occurrence's input-mapped locals as they stand now, which a variable command can
 rewrite or remove while it waits (CIB projects `RuntimeService#getVariablesLocal`); an effect's arguments stay the
@@ -186,13 +181,19 @@ def currentInputs (state : State) (item : OpenItem) (view : WaitView) : WaitView
   match view.userTask with
   | none => view
   | some task =>
-    let own := state.ownVariables (state.ownScope item.occurrence item.scope)
+    let own := state.ownVariables (state.ownScope item.id.occurrence item.scope)
     { view with userTask := some { task with inputs := task.inputs.flatMap fun (name, _) => own.filter (·.1 == name) } }
 
-def openWait (program : Program) (state : State) (item : OpenItem) : OpenWait :=
-  { id := publicRef program { processInstanceId := state.instanceOf item.scope, element := item.element
-                              activation := ((state.occurrence? item.occurrence).map (·.activation)).getD 0 }
-    definition := (state.slots.instances.find? (·.root == state.instanceRoot item.scope)).bind (·.definition)
+/-- The called definition of each process instance by its root scope occurrence, the first instance with a root winning
+as a search of `FeatureSlots.instances` would: built once per view, so an open wait looks its definition up by key. -/
+def definitionsByRoot (state : State) : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare :=
+  state.slots.instances.foldl (fun byRoot data => byRoot.insertIfNew data.root data.definition) ∅
+
+def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
+    (item : OpenItem) : OpenWait :=
+  { id := publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
+                              activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0 }
+    definition := (definitions.get? (state.instanceRoot item.scope)).join
     view := currentInputs state item item.kind.view }
 
 /-- The journal as published: no start or end of an occurrence its element does not publish (`Program.publishesOccurrences`,
@@ -201,15 +202,18 @@ def publicJournal (program : Program) (journal : List Transition) : List Transit
   journal.filterMap fun transition =>
     let started := transition.started.filter (program.publishesOccurrences ·.occurrence.element)
     let ended := transition.ended.filter (program.publishesOccurrences ·.1.element)
-    if transition.element.all program.publishesOccurrences || !started.isEmpty || !ended.isEmpty then
-      some (publicTransition program { transition with started, ended })
+    let ready := transition.ready.filter (program.publishesOccurrences ·.element)
+    if transition.element.all program.publishesOccurrences || !started.isEmpty || !ended.isEmpty || !ready.isEmpty then
+      some (publicTransition program { transition with started, ended, ready })
     else none
 
 def hostView (program : Program) (state : State) : View :=
-  let openWaits := state.openItems.map (openWait program state)
+  -- A committed state holds committed positions only, which every unit order orders alike.
+  let definitions := definitionsByRoot state
+  let openWaits := (itemsInOrder (Issue.notAfter UnitKey.breadth.val) state.openItems).map (openWait program state definitions)
   { status := state.status, failure := state.failure.map (publicFailure program), openWaits
     addresses := addressesOf openWaits
     journal := publicJournal program state.journal
-    broadcasts := state.outbox.map fun intent => { intent with origin := publicRef program intent.origin } }
+    broadcasts := state.intents.map fun intent => { intent with origin := publicName program intent.origin } }
 
 end Kernel.Host

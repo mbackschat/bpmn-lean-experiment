@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } from "./lean-paired.ts";
 import type { State } from "@bpmn-lean/kernel";
 
 import {
@@ -17,7 +17,7 @@ import {
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const cib = { unhandledError: "endsThrowingPath", errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot" };
+const cib = { unhandledError: "endsThrowingPath", branchSchedule: "declarationDepthFirst", errorPathOutputs: "mapped", undeclaredWrite: "atInstanceRoot" };
 
 /** `T` is a Service Task with a `CAUGHT` boundary `B` leading to `End`, and `outputs` as its output mappings. */
 const thrower = (outputs: Json[]) => (program: Json): Json =>
@@ -69,15 +69,15 @@ test("under the standards reading an uncaught Error fails the instance and names
 test("the standards reading also fails an instance whose other paths are still open", () => {
   const state = committed(failUnmatched(withSibling(thrower([])(base()))));
   assert.equal(state.status, "failed");
-  assert.deepEqual(state.openItems, []);
+  assert.deepEqual(valuesOf(state.openItems), []);
 });
 
 test("under CIB's reading an uncaught Error ends only its path, and the instance completes when nothing remains", () => {
   assert.equal(committed(failUnmatched(withOptions(thrower([])(base()), cib))).status, "completed");
   const forked = committed(failUnmatched(withOptions(withSibling(thrower(reservation)(base())), cib), result));
   assert.equal(forked.status, "running");
-  assert.deepEqual(forked.openItems.map((item) => item.element), ["W"]);
-  assert.deepEqual(forked.variables.flatMap((scope) => scope.entries), [["reservation", { tag: "string", value: "none" }]]);
+  assert.deepEqual(valuesOf(forked.openItems).map((item) => item.element), ["W"]);
+  assert.deepEqual(variablesOf(forked.variables).flatMap(([, entries]) => entries), [["reservation", { tag: "string", value: "none" }]]);
 });
 
 test("under CIB's reading the last path of the instance ending with the thrower's outputs is refused", () => {

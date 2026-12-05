@@ -13,6 +13,14 @@ public section
 
 namespace Kernel
 
+/-- A `camunda:formRef` and the `formRefBinding` and `formRefVersion` beside it, each the attribute's text
+(`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`). -/
+-- guard-exception(19): refused whole with its holder (`start.formRef`, `work.user.formRef`), so no field is read.
+structure FormRef where
+  key : String
+  binding : Option String := none
+  version : Option String := none
+
 structure UserWork where
   name : Option String := none
   assignee : Option ValueSource := none
@@ -23,7 +31,7 @@ structure UserWork where
   dueDate : Option ValueSource := none
   followUpDate : Option ValueSource := none
   priority : Option ValueSource := none
-  deriving Repr
+  formRef : Option FormRef := none
 
 /-- `instantiate` marks a Receive Task that instantiates its Process (BPMN 2.0.2 §10.3.3, Table 10.10).
 `dataOutputs` are the Data Outputs of its `ioSpecification` and `outputSets` counts its OutputSets; a Receive Task
@@ -33,7 +41,6 @@ structure ReceiveWork where
   instantiate : Bool := false
   dataOutputs : List DataOutputDecl := []
   outputSets : Nat := 0
-  deriving Repr
 
 /-- `handlerKey` is the root identifier of the `camunda:delegateExpression` the binding was read from, which CIB
 resolves against process variables before its beans (CIB-LIM-0017); admission compares it with the declared names.
@@ -44,8 +51,8 @@ structure ServiceWork where
   operation : String
   handlerKey : Option String := none
   taskDefinition : Bool := false
-  deriving Repr
 
+-- guard-exception(19): a Send Task is refused whole (`work.send`), so only admission's `handlerKey` check reads one.
 structure SendWork where
   binding : EffectBinding
   /-- As `ServiceWork.handlerKey`. -/
@@ -54,7 +61,6 @@ structure SendWork where
   correlation : List CorrelationCriterion := []
   messageRef : Option String := none
   operationRef : Option String := none
-  deriving Repr
 
 /-- `source` is the inline `script` element's text, `none` when the element is absent, which CIB refuses at deployment
 unless a resource is given (`ScriptUtil#getScript`); `resource` is the external script a `camunda:resource` names
@@ -65,14 +71,13 @@ structure ScriptWork where
   source : Option String := none
   resultVariable : Option String := none
   resource : Option String := none
-  deriving Repr
 
 inductive DecisionResultMapping where
   | singleEntry
   | singleResult
   | collectEntries
   | resultList
-  deriving DecidableEq, Repr
+  deriving DecidableEq
 
 structure RuleWork where
   decision : ValueSource
@@ -80,7 +85,6 @@ structure RuleWork where
   binding : CallBinding := .latest
   resultMapping : DecisionResultMapping := .resultList
   tenant : Option ValueSource := none
-  deriving Repr
 
 /-- Guarded type: `Kernel.Feature.Work` owns matching on it. -/
 inductive Work where
@@ -93,7 +97,6 @@ inductive Work where
   | script (payload : ScriptWork)
   | rule (payload : RuleWork)
   | call (payload : CallWork)
-  deriving Repr
 
 /-- The Call a work record names, if it is one. -/
 def Work.call? : Work → Option CallWork
@@ -154,6 +157,21 @@ def Work.receive? : Work → Option MessageTrigger
   | .send _ => Option.none
   | .script _ => Option.none
   | .rule _ => Option.none
+  | .call _ => Option.none
+
+/-- The Script or Business Rule work a record names: the two work kinds whose run reads the instance's variables
+beside their element's mappings, a Script Task every visible variable (its effect opens with all of them,
+`Kernel.Feature.Work.scriptSnapshot`) and a Business Rule Task its decision's inputs
+(`Kernel.Feature.Decision.readInput`). -/
+def Work.reader? : Work → Option (ScriptWork ⊕ RuleWork)
+  | .script work => some (.inl work)
+  | .rule work => some (.inr work)
+  | Work.none => Option.none
+  | .manual => Option.none
+  | .user _ => Option.none
+  | .receive _ => Option.none
+  | .service _ => Option.none
+  | .send _ => Option.none
   | .call _ => Option.none
 
 end Kernel
