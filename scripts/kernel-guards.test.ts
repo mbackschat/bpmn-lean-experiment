@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -899,7 +899,7 @@ test("guard 21 refuses a row fixture that does not carry the IL members its trac
 
 test("the structural guards of kernel-structure.ts reject seeded violations and fail on empty inputs", () => {
   const seededTree = fixture({
-    "Kernel/Hooks.lean": `module\nimport all Kernel.Step\n-- "bpmn-2.0.2-private"\ndef p := "bpmn-2.0.2-private"\n`,
+    "Kernel/Hooks.lean": `module\nimport all Kernel.Step\n`,
     "Kernel/Step.lean": `module\n${"def x := 1\n".repeat(650)}`,
     "Kernel/Feature/Huge.lean": `module\n${"def y := 1\n".repeat(1600)}`,
     "Kernel/Feature/Marked.lean": `module\n-- guard-exception(10): a split would cycle through the owning feature\n${"def z := 1\n".repeat(1600)}`,
@@ -911,10 +911,44 @@ test("the structural guards of kernel-structure.ts reject seeded violations and 
   assert.doesNotMatch(shape, /Marked\.lean/u, "a file above the ceiling with a size-exception mark passes guard 10");
   assert.match(shape, /Kernel\/Hooks\.lean: import all outside Laws/u);
   assert.match(shape, /index\.ts: export \*/u);
-  assert.match(profileLiteralFindings(seededTree.root).join("\n"), /profile identifier bpmn-2\.0\.2-private/u);
   assert.match(pairingFindings(fixture({ "packages/kernel/src/feature/orphan.ts": "export const o = 1;\n" }).root).join("\n"), /TypeScript module without a Lean pair: feature\/orphan/u);
   assert.notDeepEqual(structureInputFindings(emptyFixture()), [], "an empty tree must fail the structural input check");
   assert.deepEqual(structureInputFindings(clean), []);
+});
+
+/** A temporary kernel tree whose `profiles/` is the repository's own catalog, so a seed quotes an identifier that is live. */
+function treeWithLiveCatalog(overrides: Readonly<Record<string, string | null>>): string {
+  const { root } = fixture(overrides);
+  cpSync(path.join(repositoryRoot, "profiles"), path.join(root, "profiles"), { recursive: true });
+  return root;
+}
+
+test("guard 7 fails a quoted live profile identifier in either kernel language and reads the identifiers from the catalog", () => {
+  const live = readdirSync(path.join(repositoryRoot, "profiles"), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  for (const id of ["bpmn-2.0.2", "cibseven-2.2.0", "cibseven-2.2.0-scope-chain"]) assert.ok(live.includes(id), `${id} is a live profile`);
+  const seeds: Record<string, string> = {};
+  live.forEach((id, index) => {
+    seeds[`Kernel/Feature/Seed${index}.lean`] = `module\ndef p := "${id}"\n`;
+    seeds[`packages/kernel/src/feature/seed${index}.ts`] = `export const p = \`${id}\`;\nexport const q = '${id}';\n`;
+  });
+  const findings = profileLiteralFindings(treeWithLiveCatalog(seeds));
+  live.forEach((id, index) => {
+    assert.ok(findings.includes(`Kernel/Feature/Seed${index}.lean:2: profile identifier ${id}`), `${id} in Lean`);
+    assert.ok(findings.includes(`packages/kernel/src/feature/seed${index}.ts:1: profile identifier ${id}`), `${id} in a TypeScript template literal`);
+    assert.ok(findings.includes(`packages/kernel/src/feature/seed${index}.ts:2: profile identifier ${id}`), `${id} in a TypeScript string`);
+  });
+  const prose = treeWithLiveCatalog({
+    "Kernel/Feature/Prose.lean": 'module\n/-- Both are restrictions of the `bpmn-2.0.2` meaning, as "cibseven-2.2.0" differs. -/\n-- "cibseven-2.2.0-scope-chain"\ndef p := 1\n',
+    "packages/kernel/src/feature/prose.ts": "// the `cibseven-2.2.0` profile\nexport const p = 1;\n",
+  });
+  assert.deepEqual(profileLiteralFindings(prose), [], "a comment naming a profile is prose, not a literal");
+});
+
+test("guard 7 fails when the catalog yields no identifier", () => {
+  assert.match(profileLiteralFindings(fixture().root).join("\n"), /G7: read no profile identifier/u);
+  assert.match(profileLiteralFindings(emptyFixture().root).join("\n"), /G7: read no profile identifier/u);
+  const unreadable = fixture({ "profiles/broken/profile.json": '{"kind": "semanticProfile"}\n' }).root;
+  assert.match(profileLiteralFindings(unreadable).join("\n"), /profiles\/broken\/profile\.json: no string `id`/u);
 });
 
 const tree = loadTree();

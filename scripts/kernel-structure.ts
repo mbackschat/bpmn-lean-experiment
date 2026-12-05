@@ -4,10 +4,11 @@
  * ceilings (guards 9 and 10), the feature file limit and profiles as data (guard 7), over the Lean kernel and its TypeScript transcription.
  * Closed dispatch and no catch-all (guards 1 and 2) read the built environment instead (`kernel-dispatch.lean`).
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { emptyInputFinding, TokenKind, tokenizeLean, tokenizeTypeScript } from "./kernel-guard-scan.ts";
 import { analyzeLeanSource } from "./lean-source-analysis.ts";
 import { sizeFindings } from "./source-measure.ts";
 
@@ -338,12 +339,49 @@ export function duplicateNameFindings(root = projectRoot): string[] {
   }).sort();
 }
 
-/** Guard 7: no profile identifier literal in the kernel; profiles are data the catalog owns. */
+/**
+ * The profile catalog is `profiles/<id>/profile.json`, the reviewed artifacts `contracts/schemas/semantic-profile.schema.json`
+ * shapes; each document's `id` is an identifier. The catalog sits outside the two scanned trees, so nothing in them is exempt.
+ */
+function profileCatalog(root: string): Readonly<{ identifiers: ReadonlySet<string>; problems: readonly string[] }> {
+  const identifiers = new Set<string>();
+  const problems: string[] = [];
+  const directory = path.join(root, "profiles");
+  const names = existsSync(directory) ? readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : [];
+  // Code-unit order, never the host locale's (scripts/canonical-ordering.test.ts).
+  for (const name of names.sort()) {
+    const relative = `profiles/${name}/profile.json`;
+    let id: unknown;
+    try {
+      id = (JSON.parse(readFileSync(path.join(root, relative), "utf8")) as { id?: unknown }).id;
+    } catch {
+      problems.push(`${relative}: not a readable JSON profile document`);
+      continue;
+    }
+    if (typeof id === "string" && id !== "") identifiers.add(id);
+    else problems.push(`${relative}: no string \`id\``);
+  }
+  return { identifiers, problems };
+}
+
+/**
+ * Guard 7: no profile identifier literal in the kernel; profiles are data the catalog owns. A string literal in code
+ * (the tokenizers drop comments, so prose naming a profile is not one) that equals an identifier the catalog declares fails.
+ * A catalog that yields no identifier fails too (guard 23), so the guard cannot pass by matching nothing.
+ */
 export function profileLiteralFindings(root = projectRoot): string[] {
-  const scanned = [...files(path.join(root, "Kernel"), ".lean"), ...files(path.join(root, "packages", "kernel", "src"), ".ts")];
-  return scanned.flatMap((file) => {
-    const source = readFileSync(file, "utf8");
-    return [...source.matchAll(/["'`](bpmn-2\.0\.2-[a-z0-9-]+|cib[a-z0-9-]*-profile[a-z0-9-]*)["'`]/gu)]
-      .map((match) => `${path.relative(root, file)}: profile identifier ${match[1]}`);
-  });
+  const { identifiers, problems } = profileCatalog(root);
+  const catalogFindings = identifiers.size === 0
+    ? [emptyInputFinding(7, "profile identifier in profiles/*/profile.json"), ...problems]
+    : problems;
+  const within = (directory: string, extension: string): string[] => (existsSync(directory) ? files(directory, extension) : []);
+  const scanned: ReadonlyArray<readonly [string, typeof tokenizeLean]> = [
+    ...within(path.join(root, "Kernel"), ".lean").map((file) => [file, tokenizeLean] as const),
+    ...within(path.join(root, "packages", "kernel", "src"), ".ts").map((file) => [file, tokenizeTypeScript] as const),
+  ];
+  const literalFindings = scanned.flatMap(([file, tokenize]) =>
+    tokenize(readFileSync(file, "utf8")).tokens
+      .filter((token) => token.kind === TokenKind.String && identifiers.has(token.text))
+      .map((token) => `${path.relative(root, file).split(path.sep).join("/")}:${token.line}: profile identifier ${token.text}`));
+  return [...catalogFindings, ...literalFindings];
 }
