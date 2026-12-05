@@ -196,6 +196,9 @@ structure RangeKeyed (s : State) : Prop where
   /-- A Multi-Instance body's scope occurrence is a child of the one its key leads with (`RenameCovered.bodies`), so a
   clearing reads a scope occurrence's runs off its parent's key range (`clearRuns_eq`). -/
   runs : RunsKeyed s.slots.multiInstanceMap
+  /-- A held occurrence's scope occurrence is the one its key leads with (`RenameCovered.held`), so a clearing reads the
+  occurrences held within a scope occurrence off its key range (`heldWithin_subtree`). -/
+  held : HeldKeyed s.slots.heldMap
 
 theorem WellFormed.rangeKeyed {s : State} (formed : WellFormed program s) : RangeKeyed s :=
   ⟨formed.distinct.scopesKeyed, formed.distinct.occurrencesKeyed, formed.owned.occurrenceKeys, formed.distinct.items,
@@ -205,15 +208,18 @@ theorem WellFormed.rangeKeyed {s : State} (formed : WellFormed program s) : Rang
     fun k v found => by
       obtain ⟨standing, parent⟩ := formed.covered.bodies k v found
       obtain ⟨entry, member, same⟩ := List.mem_map.mp standing
-      exact same ▸ parent entry member same⟩
+      exact same ▸ parent entry member same,
+    fun k v found => (formed.covered.held k v found).1⟩
 
 /-- What only cuts the three maps keeps them `RangeKeyed`: every removal (`clearInside_rangeKeyed`, …). -/
 theorem RangeKeyed.sub {s t : State} (ready : RangeKeyed s) (scopes : ScopesSub t.scopeMap s.scopeMap)
     (occurrences : OccurrencesSub t.occurrenceMap s.occurrenceMap) (items : ItemsSub t.openItems s.openItems)
     (runs : ∀ (k : OccurrenceId) (v : MultiInstanceRecord), t.slots.multiInstanceMap[k]? = some v →
-      s.slots.multiInstanceMap[k]? = some v) :
+      s.slots.multiInstanceMap[k]? = some v)
+    (held : ∀ (k : OccurrenceId) (v : ScopeOccurrenceId), t.slots.heldMap[k]? = some v → s.slots.heldMap[k]? = some v) :
     RangeKeyed t where
   runs k v found := ready.runs k v (runs k v found)
+  held k v found := ready.held k v (held k v found)
   scopes := scopes.keyed ready.scopes
   occurrences := occurrences.keyed ready.occurrences
   occurrenceScopes o member := by
@@ -296,15 +302,54 @@ theorem parkedWithin_subtree (s : State) (le : Issue → Issue → Bool) (scope 
   · simp
   · simp [subtree_atOrBelow (List.contains_iff_mem.mp member)]
 
-/-- The scope occurrences in `scope`'s subtree that a slot keeps alive, the parked arrivals read within `scope` by key
-range: those of all the slots' (`FeatureSlots.keptAlive`). -/
-theorem keptAlive_subtree (s : State) (le : Issue → Issue → Bool) (scope : ScopeOccurrenceId) :
-    ((s.parkedWithin scope).map (·.occurrence.scope) ++ s.slots.held.map (·.scope)).filter (s.subtree le scope).contains =
+/-- **The occurrences held within a scope occurrence, read by key range** (`State.heldWithin`), are the filter of all
+held occurrences by the scope occurrence their keys lead with, whatever the state. -/
+theorem heldWithin_eq (s : State) (scope : ScopeOccurrenceId) :
+    s.heldWithin scope = (heldList s.slots.heldMap).filter (State.atOrBelow scope ·.occurrence.scope) := by
+  rw [heldWithin_def, Range.rangeKeys_eq_filter _ (occurrenceWithin_interval scope), heldList_toList]
+  suffices read : ∀ l : List (OccurrenceId × ScopeOccurrenceId), (∀ e ∈ l, e ∈ s.slots.heldMap.toList) →
+      ((l.map (·.1)).filter (State.atOrBelow scope ·.scope)).filterMap (fun occurrence =>
+        (s.slots.heldMap[occurrence]?).map fun held => ({ occurrence, scope := held } : Held)) =
+      (l.map fun (occurrence, held) => ({ occurrence, scope := held } : Held)).filter
+        (State.atOrBelow scope ·.occurrence.scope) from
+    read _ fun _ h => h
+  intro l
+  induction l with
+  | nil => intro _; rfl
+  | cons e rest ih =>
+    intro listed
+    have here : s.slots.heldMap[e.1]? = some e.2 :=
+      Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp (listed e (List.mem_cons_self ..))
+    rw [List.map_cons, List.map_cons, List.filter_cons, List.filter_cons]
+    cases within : State.atOrBelow scope e.1.scope <;>
+      simp [ih fun x hx => listed x (List.mem_cons_of_mem _ hx), here]
+
+/-- The occurrences held within `scope` that lie in its subtree are all the held occurrences that do, for keyed held
+occurrences (`HeldKeyed`): one in the subtree is keyed within `scope`. -/
+theorem heldWithin_subtree {s : State} (keyed : HeldKeyed s.slots.heldMap) (le : Issue → Issue → Bool)
+    (scope : ScopeOccurrenceId) :
+    (s.heldWithin scope).filter ((s.subtree le scope).contains ·.scope) =
+      s.slots.held.filter ((s.subtree le scope).contains ·.scope) := by
+  rw [heldWithin_eq, List.filter_filter, held_eq]
+  refine List.filter_congr fun held listed => ?_
+  cases member : (s.subtree le scope).contains held.scope
+  · simp
+  · rw [← keyed _ _ (mem_heldList.mp listed)]
+    simp [subtree_atOrBelow (List.contains_iff_mem.mp member)]
+
+/-- The scope occurrences in `scope`'s subtree that a slot keeps alive, the parked arrivals and the held occurrences read
+within `scope` by key range: those of all the slots' (`FeatureSlots.keptAlive`), for keyed held occurrences. -/
+theorem keptAlive_subtree {s : State} (keyed : HeldKeyed s.slots.heldMap) (le : Issue → Issue → Bool)
+    (scope : ScopeOccurrenceId) :
+    ((s.parkedWithin scope).map (·.occurrence.scope) ++ (s.heldWithin scope).map (·.scope)).filter
+        (s.subtree le scope).contains =
       s.slots.keptAlive.filter (s.subtree le scope).contains := by
   rw [keptAlive_eq, List.filter_append, List.filter_append]
   congr 1
-  rw [List.filter_map, List.filter_map, ← parked_eq]
-  exact congrArg (List.map _) (parkedWithin_subtree s le scope)
+  · rw [List.filter_map, List.filter_map, ← parked_eq]
+    exact congrArg (List.map _) (parkedWithin_subtree s le scope)
+  · rw [List.filter_map, List.filter_map, ← held_eq]
+    exact congrArg (List.map _) (heldWithin_subtree keyed le scope)
 
 /-- **The occurrences a clearing reads at a scope occurrence by key range** (`State.occurrencesAt`) are, under any
 filter that selects only occurrences standing there, that filter of all occurrences. -/

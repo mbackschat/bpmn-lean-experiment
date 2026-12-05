@@ -69,8 +69,9 @@ def disarm (state : State) (host : OccurrenceId) : State :=
 /-- The positions `clearInside` removes inside `scope`: the queued tokens under `taken` and the running batch's inside,
 the open items `items` it closes, the nested scope occurrences, and the arrivals parked and the occurrences held inside;
 the compensation runs' resumes go with the runs (`Compensations.dropScopes`), reported apart (`Compensations.dropReach`).
-Whether a scope occurrence lies inside is one lookup (`State.insideHas`), and the parked arrivals are read as the key
-range within `scope` (`parkedWithin`), so no pass tests an entry against the subtree's list (DC21). -/
+Whether a scope occurrence lies inside is one lookup (`State.insideHas`), and the parked arrivals and the held occurrences
+are read as the key range within `scope` (`parkedWithin`, `heldWithin`), so no pass tests an entry against the subtree's
+list (DC21). -/
 @[expose] def clearedReach (state : State) (scope : ScopeOccurrenceId) (items : List OpenItem) (taken : List UnitKey) :
     List (ScopeOccurrenceId × ReachKey) :=
   taken.flatMap (fun unit => (state.queuedTokens[unit]?).toList.flatMap Token.flowReach) ++
@@ -78,7 +79,7 @@ range within `scope` (`parkedWithin`), so no pass tests an entry against the sub
     ((state.scopesBelow scope).filter fun entry => entry.id != scope && state.insideHas scope entry.id).flatMap
       ScopeOccurrence.elementReach ++
     ((state.parkedWithin scope).filter (state.insideHas scope ·.occurrence.scope)).flatMap Parked.reach ++
-    (state.slots.held.filter (state.insideHas scope ·.scope)).flatMap Held.reach
+    ((state.heldWithin scope).filter (state.insideHas scope ·.scope)).flatMap Held.reach
 
 /-- The instances the scope occurrences below `scope` call: what clearing it unmarks from the called-instance index
 (`calledIn`), read off the one key range it cuts (`scopesBelow`, DC21), never by a membership test per entry. -/
@@ -109,7 +110,7 @@ def clearInside (state : State) (le : Issue → Issue → Bool) (scope : ScopeOc
     ((state.occurrencesWithin scope).filter fun occurrence =>
       state.insideHas scope occurrence.scope && !keep.contains occurrence.id).flatMap Occurrence.busy ++
     ((state.scopesBelow scope).filter fun entry => entry.id != scope && state.insideHas scope entry.id).filterMap (·.parent) ++
-    ((state.parkedWithin scope).map (·.occurrence.scope) ++ state.slots.held.map (·.scope)).filter (state.insideHas scope)
+    ((state.parkedWithin scope).map (·.occurrence.scope) ++ (state.heldWithin scope).map (·.scope)).filter (state.insideHas scope)
   { journalled with
       batchTokens := journalled.batchTokens.filter (!state.insideHas scope ·.busyScope)
       queuedTokens := taken.2.1.foldl (·.erase ·) journalled.queuedTokens

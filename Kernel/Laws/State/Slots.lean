@@ -36,9 +36,9 @@ theorem ofBindings_getElem?_last (earlier : List (String × Value)) {binding : S
     rw [List.foldl_cons, ih (fun o h => last o (List.mem_cons_of_mem _ h)) _, Std.ExtTreeMap.getElem?_insert,
       ite_eq_right (fun e => absurd (Std.LawfulEqCmp.eq_of_compare e) (last other List.mem_cons_self))]
 
-/-- Cutting the arrivals parked in each scope occurrence of `inside` as its key range is the filter by scope occurrence,
-whatever the map. -/
-theorem parked_eraseScopes (inside : List ScopeOccurrenceId) : ∀ m : ParkedMap,
+/-- Cutting the entries keyed in each scope occurrence of `inside` as its key range, the arrivals parked or the
+occurrences held there, is the filter by the scope occurrence their keys lead with, whatever the map. -/
+theorem keyed_eraseScopes {ν : Type} (inside : List ScopeOccurrenceId) : ∀ m : TreeMap OccurrenceId ν compare,
     inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope)) m =
       m.filter fun occurrence _ => !inside.contains occurrence.scope := by
   induction inside with
@@ -269,7 +269,7 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
       parkedMap := slots.parkedMap.filter fun occurrence _ => !inside.contains occurrence.scope
       parkedIndex := slots.parkedIndex.filter fun place _ => !inside.contains place.scope
       parkedBy := slots.parkedBy
-      heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
+      heldMap := slots.heldMap.filter fun occurrence _ => !inside.contains occurrence.scope
       multiInstanceMap := clearRuns slots.multiInstanceMap inside
       touchedBodies := slots.touchedBodies
       compensation := {
@@ -280,15 +280,31 @@ theorem featureSlotsClear_eq (slots : FeatureSlots) (inside nested : List ScopeO
         triggers := (slots.compensation.dropScopes inside).triggers
         touchedRuns := slots.compensation.touchedRuns, touchedRetained := slots.compensation.touchedRetained }
       instances := slots.instances.filter (!nested.contains ·.root) } := by
-  simp only [FeatureSlots.clear, parked_eraseScopes, index_eraseScopes, scopeSet_contains]
+  simp only [FeatureSlots.clear, keyed_eraseScopes, index_eraseScopes, scopeSet_contains]
   rw [dropScopes_eq]
 
-/-- `featureSlotsClear_eq` with the runs' key ranges read as the filter they replace, for keyed runs (`clearRuns_eq`). -/
+/-- Held occurrences whose scope occurrence is the one their key leads with (`RenameCovered.held`): what reading the
+held family by key range needs (`heldFilter_eq`, `heldWithin_eq`). -/
+def HeldKeyed (m : HeldMap) : Prop :=
+  ∀ (k : OccurrenceId) (v : ScopeOccurrenceId), m[k]? = some v → v = k.scope
+
+/-- Filtering keyed held occurrences by the scope occurrence their key leads with is filtering them by their own. -/
+theorem heldFilter_eq {m : HeldMap} (keyed : HeldKeyed m) (p : ScopeOccurrenceId → Bool) :
+    m.filter (fun occurrence _ => p occurrence.scope) = m.filter fun _ scope => p scope := by
+  refine Std.ExtTreeMap.ext_getElem? fun k => ?_
+  simp only [Std.ExtTreeMap.getElem?_filter']
+  cases found : m[k]? with
+  | none => rfl
+  | some v => rw [keyed k v found]; rfl
+
+/-- `featureSlotsClear_eq` with the runs' and the held occurrences' key ranges read as the filters they replace, for
+keyed runs and held occurrences (`clearRuns_eq`, `heldFilter_eq`). -/
 theorem featureSlotsClear_eq_of {slots : FeatureSlots} (keyed : RunsKeyed slots.multiInstanceMap)
-    (inside nested : List ScopeOccurrenceId) :
+    (heldKeyed : HeldKeyed slots.heldMap) (inside nested : List ScopeOccurrenceId) :
     slots.clear inside nested = { slots.clear inside nested with
+      heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
       multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope } := by
-  rw [featureSlotsClear_eq, clearRuns_eq inside keyed]
+  rw [featureSlotsClear_eq, clearRuns_eq inside keyed, heldFilter_eq heldKeyed fun scope => !inside.contains scope]
 
 /-- Clearing scope occurrences keeps the parking order index indexing the arrivals (`clear_covers`). -/
 theorem clear_indexed {slots : FeatureSlots} (covers : Covers slots.parkedIndex slots.parkedMap) (inside nested : List ScopeOccurrenceId) :

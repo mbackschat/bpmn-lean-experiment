@@ -501,9 +501,9 @@ theorem clearInside_items {s : State} (ready : RangeKeyed s) (scope : ScopeOccur
   obtain ⟨_, made⟩ := clearInside_eq_of (le := le) ready scope keep
   rw [made]; simp only [itemList_toList]; exact Keyed.values_filter_val _ _
 
-theorem clearInside_keptAlive (s : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
+theorem clearInside_keptAlive {s : State} (ready : RangeKeyed s) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) :
     (s.clearInside le scope keep).slots.keptAlive = s.slots.keptAlive.filter (!(s.subtree le scope).contains ·) := by
-  obtain ⟨_, made⟩ := clearInside_eq (le := le) s scope keep
+  obtain ⟨_, made⟩ := clearInside_eq_of (le := le) ready scope keep
   rw [made]; simp only [keptAlive_eq, heldList_filter, parkedList_filter_outside, List.filter_append, List.filter_map]; rfl
 
 /-- Clearing the subtree of `scope` moves the index by every busy entry inside it: its tokens, the items and
@@ -522,7 +522,7 @@ theorem clearInside_busy {s : State} (counted : BusyCounted s) (indexed : Tokens
   have kept := count_map_filter s.slots.keptAlive (s.subtree le scope).contains id x
   rw [busyScopes_count, busyScopes_count, clearInside_queued indexed, clearInside_items ready, clearInside_occurrences ready,
     clearInside_scopes ready.scopes,
-    clearInside_keptAlive]
+    clearInside_keptAlive ready]
   simp only [allQueuedTokens, List.filter_append, List.map_append, filterMap_parent, List.count_append, List.count_nil,
     List.map_id, Bool.not_and, Bool.not_not] at *
   omega

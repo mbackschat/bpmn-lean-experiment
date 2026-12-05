@@ -10,7 +10,7 @@
  */
 import {
   compareItemKey, compareOccurrenceId, compareScopeOccurrenceId, type Issue, type ItemKey, ItemRole, type Occurrence, type OccurrenceId,
-  occurrenceAnchor, occurrenceIdParts, type OpenItem, type Parked, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeEncloses,
+  occurrenceAnchor, occurrenceIdParts, type OpenItem, type Parked, type Held, root, type ScopeOccurrence, type ScopeOccurrenceId, scopeEncloses,
   scopeOf, scopeParent, type State, type OrderedMap, compareUnitKey, issuerUnit, orderedGet, orderedGetD, parkedPickStep,
 } from "../state.js";
 import { rangeKeys, rangeValues } from "./range.js";
@@ -111,6 +111,14 @@ export function occurrencesWithin(state: State, scope: ScopeOccurrenceId): Occur
  */
 export function parkedWithin(state: State, scope: ScopeOccurrenceId): Parked[] {
   return rangeValues(state.slots.parked, occurrenceAnchor(scope), (key) => atOrBelow(scope, occurrenceIdParts(key).scope), compareOccurrenceId);
+}
+
+/**
+ * Lean's `State.heldWithin`: the occurrences held within `scope`, its own and those below it, in key order: one key range,
+ * since a held key is its occurrence's (DC21).
+ */
+export function heldWithin(state: State, scope: ScopeOccurrenceId): Held[] {
+  return rangeValues(state.slots.held, occurrenceAnchor(scope), (key) => atOrBelow(scope, occurrenceIdParts(key).scope), compareOccurrenceId);
 }
 
 /**

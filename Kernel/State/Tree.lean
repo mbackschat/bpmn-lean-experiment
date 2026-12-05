@@ -82,6 +82,13 @@ def parkedWithin (state : State) (scope : ScopeOccurrenceId) : List Parked :=
   (rangeKeys state.slots.parkedMap (OccurrenceId.anchor scope) (atOrBelow scope ·.scope)).filterMap fun occurrence =>
     (state.slots.parkedMap[occurrence]?).map fun flow => { occurrence, flow }
 
+/-- The occurrences held within `scope`, its own and those below it, in key order: one key range, since a held key is
+its occurrence's (DC21). An entry's scope occurrence is the one its key leads with only while `RenameCovered.held` holds
+(`Laws.State.RangeKeyed.held`). -/
+def heldWithin (state : State) (scope : ScopeOccurrenceId) : List Held :=
+  (rangeKeys state.slots.heldMap (OccurrenceId.anchor scope) (atOrBelow scope ·.scope)).filterMap fun occurrence =>
+    (state.slots.heldMap[occurrence]?).map fun held => { occurrence, scope := held }
+
 /-- The arrival parked on `flow` at the join `element` in `scope` whose place comes first (`Kernel.State.ParkedOrder`):
 of least order position under `orderInvariant`, whose positions are the places' at rank 0; checked against the parked
 map, so an index that missed a removal finds none rather than a stale arrival. -/

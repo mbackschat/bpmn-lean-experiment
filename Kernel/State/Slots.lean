@@ -590,17 +590,16 @@ def FeatureSlots.keptAlive (slots : FeatureSlots) : List ScopeOccurrenceId :=
 
 /-- The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
 arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
-occurrence (DC21), and the Multi-Instance runs off each one's parent's key range (`clearRuns`); the other families ask
-each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a pass over the list. One of the three
-places that enumerate the slots. -/
+occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs off each one's parent's key range
+(`clearRuns`); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a
+pass over the list. One of the three places that enumerate the slots. -/
 def FeatureSlots.clear (slots : FeatureSlots) (inside nested : List ScopeOccurrenceId) : FeatureSlots :=
-  let gone := scopeSet inside
   let children := scopeSet nested
   { parkedMap := inside.foldl (fun parked scope => eraseRange parked (OccurrenceId.anchor scope) (·.scope == scope))
       slots.parkedMap
     parkedIndex := inside.foldl ParkedIndex.clearScope slots.parkedIndex
     parkedBy := slots.parkedBy
-    heldMap := slots.heldMap.filter fun _ scope => !gone.contains scope
+    heldMap := inside.foldl (fun held scope => eraseRange held (OccurrenceId.anchor scope) (·.scope == scope)) slots.heldMap
     multiInstanceMap := clearRuns slots.multiInstanceMap inside
     touchedBodies := slots.touchedBodies
     compensation := { slots.compensation.dropScopes inside with

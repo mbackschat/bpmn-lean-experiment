@@ -133,6 +133,12 @@ theorem occurrencesWithin_def (s : State) (scope : ScopeOccurrenceId) :
     s.occurrencesWithin scope = rangeValues s.occurrenceMap (OccurrenceId.anchor scope) (State.atOrBelow scope ·.scope) := by
   simp only [State.occurrencesWithin]
 
+theorem heldWithin_def (s : State) (scope : ScopeOccurrenceId) :
+    s.heldWithin scope =
+      (rangeKeys s.slots.heldMap (OccurrenceId.anchor scope) (State.atOrBelow scope ·.scope)).filterMap fun occurrence =>
+        (s.slots.heldMap[occurrence]?).map fun held => { occurrence, scope := held } := by
+  simp only [State.heldWithin]
+
 theorem parkedWithin_def (s : State) (scope : ScopeOccurrenceId) :
     s.parkedWithin scope =
       (rangeKeys s.slots.parkedMap (OccurrenceId.anchor scope) (State.atOrBelow scope ·.scope)).filterMap fun occurrence =>

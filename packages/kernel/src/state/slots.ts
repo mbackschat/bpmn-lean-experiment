@@ -15,7 +15,7 @@ import {
   ActivationRole, compareInstanceName, compareIssue, compareOccurrenceId, compareOccurrenceName, type InstanceName, type Issue, issueText,
   type OccurrenceId, occurrenceAnchor, occurrenceIdParts, type OccurrenceKey, type OccurrenceName, orientKeyOrder, type ScopeOccurrenceId,
   scopeParent, compareScopeOccurrenceId, compareUnitKey, countMark, countUnmark, type UnitKey,
-  type OrderedMap, orderedEntries, orderedErase, orderedFilter, orderedGet, orderedGetD, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
+  type OrderedMap, orderedEntries, orderedErase, orderedGet, orderedGetD, orderedHas, orderedInsert, orderedInsertIfNew, orderedMinKey, orderedModify,
   orderedOfSorted, orderedOfSortedChecked, orderedSize, orderedValues,
   reachKey, ReachKeyTag, type ReachEntry, type ReachIndex, reachMark, reachUnmark,
 } from "./reach.js";
@@ -627,23 +627,23 @@ export function featureSlotsKeptAlive(slots: FeatureSlots): readonly ScopeOccurr
 /**
  * The slot entries that survive removing the scope occurrences `inside`, of which `nested` are the children. The
  * arrivals parked in each are cut as its key range, since a parked key is its occurrence's, which leads with the scope
- * occurrence (DC21), and the Multi-Instance runs off each one's parent's key range (`clearRuns`); the other families ask
- * each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a pass over the list. One of the three
- * places that enumerate the slots.
+ * occurrence (DC21), and so are the occurrences held in each, the Multi-Instance runs off each one's parent's key range
+ * (`clearRuns`); the other families ask each entry's scope occurrence of a keyed set (`scopeSet`), one lookup, never a
+ * pass over the list. One of the three places that enumerate the slots.
  */
 export function featureSlotsClear(
   slots: FeatureSlots,
   inside: readonly ScopeOccurrenceId[],
   nested: readonly ScopeOccurrenceId[],
 ): FeatureSlots {
-  const gone = scopeSet(inside);
   const children = scopeSet(nested);
   return {
     parked: inside.reduce((parked, scope) =>
       eraseRange(parked, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.parked),
     parkedIndex: inside.reduce(parkedIndexClear, slots.parkedIndex),
     parkedBy: slots.parkedBy,
-    held: orderedFilter(slots.held, (entry) => !orderedHas(gone, entry.scope, compareScopeOccurrenceId)),
+    held: inside.reduce((held, scope) =>
+      eraseRange(held, occurrenceAnchor(scope), (key) => occurrenceIdParts(key).scope === scope, compareOccurrenceId), slots.held),
     multiInstances: clearRuns(slots.multiInstances, inside),
     touchedBodies: slots.touchedBodies,
     compensation: {

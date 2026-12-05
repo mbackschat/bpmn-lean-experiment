@@ -158,7 +158,7 @@ theorem leaveScope_withoutRecord (s : State) (id : OccurrenceId) (scope : ScopeO
     have own : (State.withoutRecord s id).reporting.Perm (id.scope :: s.reporting) := by rw [withoutRecord_reporting]
     have reachCleared : ∀ items taken, (State.withoutRecord s id).clearedReach scope items taken =
         s.clearedReach scope items taken := fun _ _ => by
-      simp only [State.clearedReach, insideHas_def, parkedWithin_def, scopesBelow_def, withoutRecord_eq]
+      simp only [State.clearedReach, insideHas_def, parkedWithin_def, heldWithin_def, scopesBelow_def, withoutRecord_eq]
     have tokens : (State.withoutRecord s id).tokensIn = s.tokensIn := by rw [withoutRecord_eq]
     have clearedParked : (State.withoutRecord s id |>.clearInside le scope).slots.parkedMap =
         (s.clearInside le scope).slots.parkedMap := by
