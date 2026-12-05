@@ -1000,6 +1000,17 @@ theorem WellFormed.parkedRecord {program : Program} {s : State} (formed : WellFo
     by rw [← formed.owned.occurrenceKeys occurrence present, named],
     by rw [← formed.owned.occurrenceElements occurrence present, named]; exact (formed.parkedTargets waiting parked).target⟩
 
+/-- A parked arrival's flow leads to a gateway joining at least two flows: the two lookups `Step.offerParked` reports
+`parked-without-gateway` for both succeed in a well-formed state. Its third arm, a missing record, is not excluded:
+`ParkedArrived` claims nothing of an arrival whose record has left. -/
+theorem WellFormed.parkedGateway {program : Program} {s : State} (formed : WellFormed program s) {waiting : Parked}
+    (parked : waiting ∈ s.slots.parked) : ∃ element header payload,
+      (program.target? waiting.flow).bind program.element? = some element ∧ element.gateway? = some (header, payload) ∧
+        2 ≤ payload.incoming.length := by
+  have at_ := formed.parkedTargets waiting parked
+  rw [at_.target]
+  exact at_.join
+
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
 stands (`Owned.itemOccurrences`). -/
 theorem WellFormed.itemBelow {program : Program} {s : State} (formed : WellFormed program s) {item : OpenItem}
