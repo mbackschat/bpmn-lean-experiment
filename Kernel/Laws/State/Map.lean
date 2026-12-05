@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State
+import all Kernel.State.Map
 
 /-! # Laws of the kernel state: the closure's keyed queues
 
@@ -16,6 +17,35 @@ imports this module.
 namespace Kernel.Laws.State
 
 open Kernel
+
+/-! ## The count maps' upkeep
+
+`countMark` and `countUnmark` as their folds, for the laws above this module (`Kernel.State.Map` keeps them hidden). -/
+
+theorem countMark_def {κ : Type} [Ord κ] [Std.TransOrd κ] (count : TreeMap κ Nat compare) (keys : List κ) :
+    countMark count keys = keys.foldl (fun count key => count.insert key (count.getD key 0 + 1)) count := by
+  unfold countMark; rfl
+
+theorem countUnmark_def {κ : Type} [Ord κ] [Std.TransOrd κ] (count : TreeMap κ Nat compare) (keys : List κ) :
+    countUnmark count keys = keys.foldl (fun count key =>
+      let n := count.getD key 0
+      if n ≤ 1 then count.erase key else count.insert key (n - 1)) count := by
+  unfold countUnmark; rfl
+
+theorem countMark_nil {κ : Type} [Ord κ] [Std.TransOrd κ] (count : TreeMap κ Nat compare) : countMark count [] = count := by
+  unfold countMark; rfl
+
+theorem countMark_cons {κ : Type} [Ord κ] [Std.TransOrd κ] (count : TreeMap κ Nat compare) (key : κ) (rest : List κ) :
+    countMark count (key :: rest) = countMark (count.insert key (count.getD key 0 + 1)) rest := by
+  unfold countMark; rfl
+
+theorem countUnmark_nil {κ : Type} [Ord κ] [Std.TransOrd κ] (count : TreeMap κ Nat compare) : countUnmark count [] = count := by
+  unfold countUnmark; rfl
+
+theorem countUnmark_cons {κ : Type} [Ord κ] [Std.TransOrd κ] (count : TreeMap κ Nat compare) (key : κ) (rest : List κ) :
+    countUnmark count (key :: rest) =
+      countUnmark (if count.getD key 0 ≤ 1 then count.erase key else count.insert key (count.getD key 0 - 1)) rest := by
+  unfold countUnmark; rfl
 
 /-- Every queued signal: the closure's queued signals, keyed by unit, then the running micro-step's batch. A membership
 view, read only as a set: its order is the map's key order, which is no order of entry. -/
@@ -521,7 +551,11 @@ theorem busyMark_swap (count : TreeMap ScopeOccurrenceId Nat compare) (first sec
     simp only [busyMark_getElem?, busyMark_getD]
     by_cases a : first.count x = 0 <;> by_cases b : second.count x = 0 <;> simp [a, b] <;> omega
 
-@[simp] theorem busyUnmark_nil (count : TreeMap ScopeOccurrenceId Nat compare) : busyUnmark count [] = count := rfl
+@[simp] theorem busyMark_nil (count : TreeMap ScopeOccurrenceId Nat compare) : busyMark count [] = count := by
+  unfold busyMark countMark; rfl
+
+@[simp] theorem busyUnmark_nil (count : TreeMap ScopeOccurrenceId Nat compare) : busyUnmark count [] = count := by
+  unfold busyUnmark countUnmark; rfl
 
 /-- Unmarking the same entries in any order leaves one index. -/
 theorem busyUnmark_perm (count : TreeMap ScopeOccurrenceId Nat compare) {first second : List ScopeOccurrenceId}

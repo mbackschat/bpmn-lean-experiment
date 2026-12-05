@@ -145,9 +145,9 @@ variable {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ] [DecidableE
 theorem countMark_getD (count : TreeMap κ Nat compare) (keys : List κ) (x : κ) :
     (countMark count keys).getD x 0 = count.getD x 0 + keys.count x := by
   induction keys generalizing count with
-  | nil => rfl
+  | nil => rw [countMark_nil] <;> rfl
   | cons y rest ih =>
-    show (countMark (count.insert y (count.getD y 0 + 1)) rest).getD x 0 = _
+    rw [countMark_cons]
     rw [ih, Std.ExtTreeMap.getD_insert, List.count_cons]
     by_cases same : y = x
     · subst same; simp; omega
@@ -157,9 +157,9 @@ theorem countMark_getD (count : TreeMap κ Nat compare) (keys : List κ) (x : κ
 theorem countUnmark_getD (count : TreeMap κ Nat compare) (keys : List κ) (x : κ) :
     (countUnmark count keys).getD x 0 = count.getD x 0 - keys.count x := by
   induction keys generalizing count with
-  | nil => rfl
+  | nil => rw [countUnmark_nil] <;> rfl
   | cons y rest ih =>
-    show (countUnmark (if count.getD y 0 ≤ 1 then count.erase y else count.insert y (count.getD y 0 - 1)) rest).getD x 0 = _
+    rw [countUnmark_cons]
     rw [ih, List.count_cons]
     by_cases same : y = x
     · subst same

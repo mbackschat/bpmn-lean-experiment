@@ -401,7 +401,7 @@ theorem beginOccurrence_idle (state : State) (request : BeginRequest) (role : Ac
   rw [made]
   rcases based with rfl | ⟨id, rfl⟩
   · exact ⟨rfl, rfl, .unmark (Laws.State.busyPut_def _ _) (Laws.State.idlePut_def _ _) fun _ inside => inside⟩
-  · exact ⟨rfl, rfl, (Laws.State.IdleStep.unmark (marked := []) rfl rfl fun _ inside => inside).trans
+  · exact ⟨rfl, rfl, (Laws.State.IdleStep.unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside).trans
       (.unmark (Laws.State.busyPut_def _ _) (Laws.State.idlePut_def _ _) fun _ inside => inside) rfl⟩
 
 /-- A start of a reservation keeps the scope occurrences and the issuer, and reports what it unmarks. -/
@@ -420,13 +420,13 @@ theorem startReserved_idle (state : State) (occurrence : Occurrence) (sourceType
 theorem idleReported_queueBatch {b s : State} {unit : UnitKey} {grouped : Nat → Option UnitKey}
     (held : Laws.State.IdleReported b s) : Laws.State.IdleReported b (s.queueBatch unit grouped) := by
   rw [Laws.State.queueBatch_grouped_eq]
-  exact held.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
+  exact held.kept rfl rfl (.unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
 
 variable {b} in
 theorem idleReported_clear {s : State} (le : Issue → Issue → Bool) (held : IdleReported b s) (scope : ScopeOccurrenceId)
     (keep : List OccurrenceId) : IdleReported b (s.clearInside le scope keep) :=
   held.step (Laws.State.clearInside_issuing s scope keep)
-    (.unmark (marked := []) (by obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s scope keep; rw [made]; rfl)
+    (.unmark (marked := []) (by obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s scope keep; rw [made, Laws.State.busyMark_nil] <;> rfl)
       (by obtain ⟨_, made⟩ := Laws.State.clearInside_eq (le := le) s scope keep; rw [made]) fun _ inside => inside)
     fun entry member _ => .inl ((Laws.State.clearInside_shrinks s scope keep).1.subset member)
 
@@ -435,7 +435,7 @@ theorem idleReported_leave {s : State} (le : Issue → Issue → Bool) (held : I
     IdleReported b (s.leaveScope le scope) :=
   (idleReported_clear le held scope []).step
     (by rw [Laws.State.leaveScope_issuing, Laws.State.clearInside_issuing])
-    (.unmark (marked := []) (by rw [(Laws.State.leaveScope_eq (le := le) s scope).1]; rfl)
+    (.unmark (marked := []) (by rw [(Laws.State.leaveScope_eq (le := le) s scope).1, Laws.State.busyMark_nil] <;> rfl)
       (by rw [(Laws.State.leaveScope_eq (le := le) s scope).1]) fun _ inside => inside)
     fun entry member _ => .inl ((Laws.State.leaveScope_scopes_sublist s scope).subset member)
 
@@ -443,7 +443,7 @@ variable {b} in
 theorem idleReported_withoutRecord {t : State} (id : OccurrenceId) (held : IdleReported b t) :
     IdleReported b (State.withoutRecord t id) := by
   rw [Laws.State.withoutRecord_eq]
-  exact held.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
+  exact held.kept rfl rfl (.unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
 
 variable {b} in
 theorem idleReported_entered {s t : State} {id : ScopeOccurrenceId} {entry : ScopeOccurrence} (held : IdleReported b s)
@@ -461,7 +461,7 @@ theorem idleReported_frame : FrameAlongside program (IdleReported b) where
   frame _ _ moved held := held.kept moved.scopes moved.issuing moved.idle
   emit _ _ _ _ _ _ held := by
     rw [Laws.State.emit_eq]
-    exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) rfl rfl fun _ none => none)
+    exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) (by rw [Laws.State.busyUnmark_nil] <;> rfl) rfl fun _ none => none)
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   park _ _ _ _ held := by
     rw [Laws.State.park_eq]
@@ -482,7 +482,7 @@ theorem idleReported_frame : FrameAlongside program (IdleReported b) where
   clearInside le _ scope keep _ _ _ held := idleReported_clear le held scope keep
   disarm s host _ held := by
     rw [Laws.State.disarm_def]
-    exact held.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
+    exact held.kept rfl rfl (.unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
   setVariable s target name value _ held :=
     have same := Laws.State.setVariable_same s target name value
     held.kept same.scopes same.issuing (.same same.busyCount same.idled)
@@ -498,7 +498,7 @@ theorem idleReported_alongside : Alongside program (IdleReported b) :=
     instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
     defer := fun _ _ _ _ held => by
       rw [Laws.State.deferBegins_eq]
-      exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) rfl rfl fun _ none => none)
+      exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) (by rw [Laws.State.busyUnmark_nil] <;> rfl) rfl fun _ none => none)
     leaveInstance := fun le _ _ scope _ _ _ _ held => idleReported_leave le held scope
     runs := fun _ _ _ _ _ held => held.kept rfl rfl (.same rfl rfl) }
 
@@ -521,7 +521,7 @@ theorem idleReported_body : BodyAlongside program (IdleReported b) :=
     unqueue := fun _ _ _ held => held.kept rfl rfl (.same rfl rfl)
     untoken := fun s unit issuer _ held => by
       rw [Laws.State.takeToken_eq]
-      exact held.kept rfl rfl (.unmark (marked := []) rfl (by rw [issuer]) fun _ inside => inside)
+      exact held.kept rfl rfl (.unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) (by rw [issuer]) fun _ inside => inside)
     begin := fun s request role sourceType _ _ _ _ _ held =>
       have kept := beginOccurrence_idle s request role sourceType
       held.kept kept.1 kept.2.1 kept.2.2
@@ -537,7 +537,7 @@ theorem idleReported_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellFor
     have kept := startReserved_idle s occurrence sourceType
     have started := holds.2.kept kept.1 kept.2.1 kept.2.2
     rw [Laws.State.closeOwnItems_def]
-    exact started.kept rfl rfl (.unmark (marked := []) rfl rfl fun _ inside => inside)
+    exact started.kept rfl rfl (.unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
   removeOccurrence _ le s occurrence holds member free :=
     have removed := pipeline.removeOccurrence _ le _ occurrence holds.1 member free
     ⟨⟨removed.1, (idleReported_frame b _).removeOccurrence le

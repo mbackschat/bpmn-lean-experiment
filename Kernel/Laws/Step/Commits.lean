@@ -47,7 +47,7 @@ theorem ordered_tracked {log : RunLog} {state : State} (keyed : Laws.State.Scope
   have candidate : entry.id ∈ idleCandidates state := by
     refine List.mem_filter.mpr ⟨?_, Std.ExtTreeMap.mem_iff_contains.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr
       (by rw [(Laws.State.mem_scopeList_keyed keyed).mp member]; rfl))⟩
-    rcases Laws.State.busyUnmark_idle (marked := []) (by exact unmarked) with before | dropped
+    rcases Laws.State.busyUnmark_idle (marked := []) (by rw [Laws.State.busyMark_nil]; exact unmarked) with before | dropped
     · obtain ⟨unit, reported⟩ := tracked entry member root (by simpa [Laws.State.idle_def] using before)
       exact List.mem_append_left _ (mem_idleReportedScopes reported)
     · exact List.mem_append_right _ dropped

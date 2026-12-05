@@ -446,7 +446,7 @@ theorem FrameAlongside.removeOccurrence (le : Issue → Issue → Bool) {rel : S
 theorem FrameAlongside.withdrawInside {rel : State → Prop} {program : Program} (side : FrameAlongside program rel) {s : State}
     (kept : rel s) (scope : ScopeOccurrenceId) : rel (s.withdrawInside scope) := by
   rw [Laws.State.withdrawInside_eq]
-  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)
+  exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
     (reachStep := .shift [] _ rfl rfl rfl)) kept
 
 /-- Withdrawing the items inside scope occurrences, one after another, moves nothing `rel` reads. -/
@@ -462,7 +462,7 @@ theorem FrameAlongside.withdrawOccurrence {rel : State → Prop} {program : Prog
   rw [Laws.State.withdrawOccurrence_eq formed.owners]
   refine side.withdrawAll _ _ (side.disarm _ id (Laws.State.closeOwnItems_wellFormed formed id) ?_)
   rw [Laws.State.closeOwnItems_def]
-  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)
+  exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
     (reachStep := .shift [] _ rfl rfl rfl)) kept
 
 /-- Cancelling an occurrence of a well-formed state withdraws its items (`FrameAlongside.withdrawOccurrence`), removes
@@ -562,7 +562,7 @@ theorem FrameAlongside.closeItem {program : Program} (side : FrameAlongside prog
     (id : ItemKey) :
     rel (s.closeItem id) := by
   rw [Laws.State.closeItem_eq]
-  exact side.frame s _ (.same (idle := .unmark (marked := []) rfl rfl fun _ inside => inside)
+  exact side.frame s _ (.same (idle := .unmark (marked := []) (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside)
     (reachStep := .shift [] _ rfl rfl rfl)) kept
 
 end Items

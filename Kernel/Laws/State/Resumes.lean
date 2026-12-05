@@ -97,8 +97,9 @@ theorem startRun_triggers {compensation : Compensations} (counted : TriggersCoun
 theorem removeRun_triggers {compensation : Compensations} (counted : TriggersCounted compensation) (key : RunKey) :
     TriggersCounted (compensation.removeRun key) := by
   intro name
-  show (countUnmark (countMark compensation.triggers []) ((compensation.runMap[key]?).toList.map fun _ =>
+  show (countUnmark compensation.triggers ((compensation.runMap[key]?).toList.map fun _ =>
     key.trigger.processInstanceId)).getD name 0 = ((compensation.runMap.erase key).keys.map (·.trigger.processInstanceId)).count name
+  rw [← countMark_nil compensation.triggers]
   refine countMark_shift counted _ _ (fun x => ?_) name
   have := count_flatMap_erase_pair compensation.runMap key (fun key _ => [key.trigger.processInstanceId]) x
   rw [count_keys, count_keys, ← flatMap_singleton_eq_map]

@@ -26,8 +26,10 @@ open Kernel.Laws.State.Keyed
 theorem busyUnmark_getD (count : TreeMap ScopeOccurrenceId Nat compare) (scopes : List ScopeOccurrenceId)
     (x : ScopeOccurrenceId) : (busyUnmark count scopes).getD x 0 = count.getD x 0 - scopes.count x := by
   induction scopes generalizing count with
-  | nil => rfl
+  | nil => simp [busyUnmark, countUnmark_nil]
   | cons y rest ih =>
+    show (countUnmark count (y :: rest)).getD x 0 = _
+    rw [countUnmark_cons]
     show (busyUnmark (if count.getD y 0 ≤ 1 then count.erase y else count.insert y (count.getD y 0 - 1)) rest).getD x 0 = _
     rw [ih, List.count_cons]
     by_cases same : y = x
@@ -105,21 +107,21 @@ theorem count_map_filter {α : Type} (l : List α) (p : α → Bool) (f : α →
 
 theorem emit_busy {s : State} (counted : BusyCounted s) (flows : List FlowId) (scope : ScopeOccurrenceId) :
     BusyCounted (s.emit flows scope) := by
-  refine counted.shift ((flows.map (Token.flow · scope)).map (·.busyScope)) [] (by rw [emit_eq]; rfl) fun x => ?_
+  refine counted.shift ((flows.map (Token.flow · scope)).map (·.busyScope)) [] (by rw [emit_eq, busyUnmark_nil]) fun x => ?_
   rw [busyScopes_count, busyScopes_count, emit_eq]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, List.map_append, List.count_append, List.count_nil]
   omega
 
 theorem deferBegins_busy {s : State} (counted : BusyCounted s) (requests : List BeginRequest) :
     BusyCounted (s.deferBegins requests) := by
-  refine counted.shift (((requests.map Token.begin).reverse).map (·.busyScope)) [] (by rw [deferBegins_eq]; rfl) fun x => ?_
+  refine counted.shift (((requests.map Token.begin).reverse).map (·.busyScope)) [] (by rw [deferBegins_eq, busyUnmark_nil]) fun x => ?_
   rw [busyScopes_count, busyScopes_count, deferBegins_eq]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, List.map_append, List.count_append, List.count_nil]
   omega
 
 theorem closeItem_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.openItems) (id : ItemKey) :
     BusyCounted (s.closeItem id) := by
-  refine counted.shift [] ((s.openItems[id]?).toList.flatMap OpenItem.busy) (by rw [closeItem_eq]; rfl) fun x => ?_
+  refine counted.shift [] ((s.openItems[id]?).toList.flatMap OpenItem.busy) (by rw [closeItem_eq, busyMark_nil]) fun x => ?_
   have := count_flatMap_erase (key := OpenItem.id) keyed id OpenItem.busy x
   rw [busyScopes_count, busyScopes_count, closeItem_eq]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, values, List.map_append,
@@ -129,7 +131,7 @@ theorem closeItem_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.
 theorem closeOwnItems_busy {s : State} (counted : BusyCounted s) (keyed : KeyedBy s.openItems) (id : OccurrenceId) :
     BusyCounted (s.closeOwnItems id) := by
   refine counted.shift [] (((itemList s.openItems).filter (·.id.occurrence == id)).flatMap OpenItem.busy)
-    (by rw [closeOwnItems_eq _ _ keyed]; rfl) fun x => ?_
+    (by rw [closeOwnItems_eq _ _ keyed, busyMark_nil]) fun x => ?_
   have kept := values_filter_val s.openItems fun item => item.id.occurrence != id
   have := count_flatMap_filter (itemList s.openItems) (·.id.occurrence == id) OpenItem.busy x
   rw [busyScopes_count, busyScopes_count, closeOwnItems_eq _ _ keyed]
@@ -182,7 +184,7 @@ theorem park_busy {s : State} (counted : BusyCounted s) (waiting : Parked) : Bus
   omega
 
 theorem unpark_busy {s : State} (counted : BusyCounted s) (consumed : List Parked) : BusyCounted (s.unpark consumed) := by
-  refine counted.shift [] ((State.unparkedOf s.slots.parkedMap consumed).map (·.occurrence.scope)) (by rw [unpark_eq]; rfl)
+  refine counted.shift [] ((State.unparkedOf s.slots.parkedMap consumed).map (·.occurrence.scope)) (by rw [unpark_eq, busyMark_nil])
     fun x => ?_
   have hp := unparkedOf_perm s.slots.parkedMap consumed
   have hc := (List.Perm.map (fun w : Parked => w.occurrence.scope) hp).count_eq x
@@ -211,7 +213,7 @@ theorem flatMap_busy_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey 
 /-- Changing an open item's kind keeps its scope occurrence and passivity, so the busy list and the index. -/
 theorem rekindItem_busy {s : State} (counted : BusyCounted s) (id : ItemKey) (kind : OpenKind) :
     BusyCounted (s.rekindItem id kind) := by
-  refine counted.shift [] [] (by rw [rekindItem_eq]; rfl) fun x => ?_
+  refine counted.shift [] [] (by rw [rekindItem_eq, busyMark_nil, busyUnmark_nil]) fun x => ?_
   have := congrArg (List.count x) (flatMap_busy_rekind id kind s.openItems.toList)
   rw [busyScopes_count, busyScopes_count, rekindItem_eq]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, List.map_append,
@@ -224,7 +226,7 @@ theorem take_busy {s : State} (counted : BusyCounted s) (unit : UnitKey) (report
     (reach : ReachIndex) (reached : List ScopeOccurrenceId) :
     BusyCounted { s with queuedTokens := s.queuedTokens.erase unit, idled := reports, tokensIn := index, reachIn := reach, reporting := reached
                          busyCount := busyUnmark s.busyCount ((s.queuedTokens[unit]?).toList.map (·.busyScope)) } := by
-  refine counted.shift [] ((s.queuedTokens[unit]?).toList.map (·.busyScope)) rfl fun x => ?_
+  refine counted.shift [] ((s.queuedTokens[unit]?).toList.map (·.busyScope)) (by rw [busyMark_nil]) fun x => ?_
   rw [busyScopes_count, busyScopes_count]
   cases found : s.queuedTokens[unit]? with
   | none =>
@@ -257,7 +259,7 @@ theorem unqueueAll_busy {s t : State} (counted : BusyCounted s) (queue : t.queue
   have queued : s.allTokens.take s.queuedTokens.size = s.queuedTokens.toList.map (·.2) := by
     rw [allTokens_eq, allQueuedTokens]
     exact List.take_left' (by rw [List.length_map, Std.ExtTreeMap.length_toList])
-  refine counted.shift [] (s.queuedTokens.toList.map (·.2.busyScope)) (by rw [index, queued, List.map_map]; rfl) fun x => ?_
+  refine counted.shift [] (s.queuedTokens.toList.map (·.2.busyScope)) (by rw [index, queued, List.map_map, busyMark_nil]; rfl) fun x => ?_
   rw [busyScopes_count, busyScopes_count]
   simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, itemList_toList, List.map_append,
     List.count_append, List.count_nil] at *
@@ -336,7 +338,7 @@ theorem putHeld_busy {s : State} (counted : BusyCounted s) (occurrence : Occurre
 theorem disarm_busy {s : State} (counted : BusyCounted s) (ready : RangeKeyed s) (indexed : AttachedIndexed s)
     (host : OccurrenceId) : BusyCounted (s.disarm host) := by
   refine counted.shift [] (((itemList s.openItems).filter (·.attachedTo == some host)).flatMap OpenItem.busy)
-    (by rw [disarm_eq ready indexed]; rfl) fun x => ?_
+    (by rw [disarm_eq ready indexed, busyMark_nil]) fun x => ?_
   have kept := values_filter_val s.openItems fun item => item.attachedTo != some host
   have items := count_flatMap_filter (itemList s.openItems) (·.attachedTo == some host) OpenItem.busy x
   have occurrences := count_flatMap_filter_nil (values s.occurrenceMap) (fun occurrence =>
@@ -357,7 +359,7 @@ theorem disarm_busy {s : State} (counted : BusyCounted s) (ready : RangeKeyed s)
 theorem withdrawInside_busy {s : State} (counted : BusyCounted s) (ready : RangeKeyed s) (scope : ScopeOccurrenceId) :
     BusyCounted (s.withdrawInside scope) := by
   refine counted.shift [] (((itemList s.openItems).filter fun item => (s.inside scope).contains item.scope).flatMap OpenItem.busy)
-    (by rw [withdrawInside_eq_of ready]; rfl) fun x => ?_
+    (by rw [withdrawInside_eq_of ready, busyMark_nil]) fun x => ?_
   have kept := values_filter_val s.openItems fun item => !(s.inside scope).contains item.scope
   have items := count_flatMap_filter (itemList s.openItems) (fun item => (s.inside scope).contains item.scope) OpenItem.busy x
   rw [busyScopes_count, busyScopes_count, withdrawInside_eq_of ready]
@@ -370,7 +372,7 @@ theorem withdrawInside_busy {s : State} (counted : BusyCounted s) (ready : Range
 theorem withoutRecord_busy {s : State} (counted : BusyCounted s) (keyed : OccurrencesKeyed s.occurrenceMap) (id : OccurrenceId) :
     BusyCounted (s.withoutRecord id) := by
   refine counted.shift [] ((s.occurrences.filter fun (other : Occurrence) => other.id == id).flatMap Occurrence.busy)
-    (by rw [withoutRecord_eq_filter keyed]; rfl) fun x => ?_
+    (by rw [withoutRecord_eq_filter keyed, busyMark_nil]) fun x => ?_
   have kept := values_filter_val s.occurrenceMap fun occurrence => occurrence.id != id
   have occurrences := count_flatMap_filter s.occurrences (fun (other : Occurrence) => other.id == id) Occurrence.busy x
   rw [busyScopes_count, busyScopes_count, withoutRecord_eq_filter keyed]
@@ -400,7 +402,7 @@ theorem queueBatch_busy {s : State} (counted : BusyCounted s) (unit : UnitKey) (
   have scopes : (s.queueBatch unit grouped).scopeMap = s.scopeMap := by rw [queueBatch_grouped_eq]
   have slots : (s.queueBatch unit grouped).slots = s.slots := by rw [queueBatch_grouped_eq]
   refine counted.shift [] ((s.batchTokens.zipIdx.filterMap fun (entry : Token × Nat) =>
-    s.queuedTokens[unit.tokenUnit entry.2]?).map (·.busyScope)) (by rw [queueBatch_grouped_eq, List.map_filterMap]; rfl) fun x => ?_
+    s.queuedTokens[unit.tokenUnit entry.2]?).map (·.busyScope)) (by rw [queueBatch_grouped_eq, List.map_filterMap, busyMark_nil]) fun x => ?_
   rw [busyScopes_count, busyScopes_count, occurrences_eq, occurrences_eq, scopes_eq, scopes_eq, items, occurrences, scopes,
     slots]
   have := (List.perm_iff_count.mp moved) x
@@ -457,7 +459,7 @@ theorem initial_busy (instanceId : String) (variables : List (String × Value)) 
 theorem Reserves.busy {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
     (counted : BusyCounted before) (keyed : OccurrencesKeyed before.occurrenceMap)
     (reserves : Reserves before after element scope reserved) : BusyCounted after := by
-  refine counted.shift [] [] (by rw [reserves.busyCount]; rfl) fun x => ?_
+  refine counted.shift [] [] (by rw [reserves.busyCount, busyMark_nil, busyUnmark_nil]) fun x => ?_
   have occurrences : ((values after.occurrenceMap).flatMap Occurrence.busy).count x =
       ((values before.occurrenceMap).flatMap Occurrence.busy).count x := by
     rw [reserves.occurrenceMap]
@@ -511,7 +513,7 @@ theorem clearInside_keptAlive {s : State} (ready : RangeKeyed s) (scope : ScopeO
 occurrences it does not keep, the parents of its nested scope occurrences, and the slots' waits there. -/
 theorem clearInside_busy {s : State} (counted : BusyCounted s) (indexed : TokensIndexed s) (ready : RangeKeyed s)
     (scope : ScopeOccurrenceId) (keep : List OccurrenceId) : BusyCounted (s.clearInside le scope keep) := by
-  refine counted.shift [] _ (clearInside_busyCount (le := le) ready scope keep) fun x => ?_
+  refine counted.shift [] _ ((clearInside_busyCount (le := le) ready scope keep).trans (by rw [busyMark_nil])) fun x => ?_
   have taken := indexed.taken_count (s.subtree le scope) x
   have queued := count_map_filter (s.queuedTokens.toList.map (·.2)) ((s.subtree le scope).contains ·.busyScope) (·.busyScope) x
   have batch := count_map_filter s.batchTokens ((s.subtree le scope).contains ·.busyScope) (·.busyScope) x
@@ -539,7 +541,7 @@ theorem leaveScope_busy {s : State} (counted : BusyCounted s) (indexed : TokensI
   have kept : (s.leaveScope le scope).slots.keptAlive = (s.clearInside le scope).slots.keptAlive := by
     rw [made]; simp only [keptAlive_eq]
   refine cleared.shift [] (((s.clearInside le scope).scopes.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap
-    (·.parent)) (leaveScope_busyCount ready.scopes scope) fun x => ?_
+    (·.parent)) ((leaveScope_busyCount ready.scopes scope).trans (by rw [busyMark_nil])) fun x => ?_
   have split := count_flatMap_filter (s.clearInside le scope).scopes (·.id == scope) (·.parent.toList) x
   rw [busyScopes_count, busyScopes_count, tokens, items, occurrences, kept, leaveScope_scopes ready.scopes]
   simp only [filterMap_parent, List.count_nil, bne] at *

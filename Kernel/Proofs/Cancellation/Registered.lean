@@ -112,7 +112,8 @@ theorem joinOps_alongside {program : Program} (side : FrameAlongside program rel
       have reported := unpark_parkedStep s consumed
       rw [Laws.State.unpark_eq] at reported ⊢
       exact .same (parked := fun _ kept => Laws.State.mem_parkedList_unconsumed kept)
-        (idle := .unmark (marked := []) rfl rfl fun _ inside => inside) (parkedStep := reported)
+        (idle := .unmark (marked := [])
+          (by rw [Laws.State.busyMark_nil] <;> rfl) rfl fun _ inside => inside) (parkedStep := reported)
           (reachStep := .shift [] _ rfl rfl rfl)) holds.2⟩
   parked s waiting holds member := ops.parked s waiting holds.1 member
   begun s occurrence holds member begun := ops.begun s occurrence holds.1 member begun

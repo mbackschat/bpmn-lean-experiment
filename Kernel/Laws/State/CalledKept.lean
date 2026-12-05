@@ -60,7 +60,7 @@ theorem enterScope_called {s : State} (indexed : CalledIndexed s) (keyed : Scope
     (parent : ScopeOccurrenceId) (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
     CalledIndexed (s.enterScope element parent locals occurrence).1 := by
   rw [enterScope_eq]
-  refine indexed.shift [] _ rfl fun x => ?_
+  refine indexed.shift [] _ (by rw [countMark_nil] <;> rfl) fun x => ?_
   simp only [calledAt_def]
   have := count_flatMap_insert (key := ScopeOccurrence.id) keyed (k := parent.child element (.fresh s.issuing s.issueNext))
     (new := { id := parent.child element (.fresh s.issuing s.issueNext), element := some element,
@@ -121,7 +121,7 @@ theorem clearInside_called {s : State} (indexed : CalledIndexed s) (ready : Rang
     have key : entry.id ∈ s.nestedKeys scope := (mem_nestedKeys s scope entry.id).mpr ⟨by simp [found], beneath⟩
     have other : entry.id ≠ scope := fun same => by have := below_length beneath; rw [same] at this; omega
     exact List.contains_iff_mem.mpr (List.mem_filter.mpr ⟨(mem_subtree s le scope entry.id).mpr (.inr key), by simpa using other⟩)
-  refine indexed.shift [] _ (by rw [made]; rfl) fun x => ?_
+  refine indexed.shift [] _ (by rw [made, countMark_nil] <;> rfl) fun x => ?_
   simp only [State.calledBelow]
   have scopes := count_flatMap_filter s.scopes (((s.subtree le scope).filter (· != scope)).contains ·.id)
     (·.calledInstance.toList) x
@@ -136,7 +136,8 @@ theorem leaveScope_called {s : State} (indexed : CalledIndexed s) (ready : Range
   have made := (leaveScope_eq (le := le) s scope).1
   have keyed := clearInside_keyed (le := le) ready.scopes scope []
   refine cleared.shift [] (((s.clearInside le scope).scopes.filter fun (entry : ScopeOccurrence) => entry.id == scope).filterMap
-    (·.calledInstance)) (by rw [made, calledAt_def, scopes_eq, scopeList_eq, Keyed.values_filter_key (key := ScopeOccurrence.id) keyed]; rfl)
+    (·.calledInstance)) (by rw [made, calledAt_def, countMark_nil, scopes_eq, scopeList_eq,
+      Keyed.values_filter_key (key := ScopeOccurrence.id) keyed] <;> rfl)
     fun x => ?_
   have split := count_flatMap_filter (s.clearInside le scope).scopes (·.id == scope) (·.calledInstance.toList) x
   rw [leaveScope_scopes ready.scopes, filterMap_calledInstance]
