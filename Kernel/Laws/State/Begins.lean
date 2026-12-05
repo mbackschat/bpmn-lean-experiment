@@ -432,7 +432,7 @@ private theorem Begins.idNew {before after : State} {request : BeginRequest} {ro
 
 /-- The begin of an admitted request in a scope occurrence that stands keeps a state well-formed, when a fresh
 occurrence of an Event numbers under the element role and a fresh body is of an element with a Multi-Instance
-envelope, and whose busy index counts it (`Kernel.Laws.State.Busy.beginOccurrence_busy`). -/
+envelope, and whose busy index counts it (`Kernel.Laws.State.beginOccurrence_busy`). -/
 theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role : ActivationRole}
     {sourceType : String} {begun : Occurrence} (formed : WellFormed program before)
     (begins : Begins before after request role sourceType begun) (stands : request.scope ∈ scopeIds before)

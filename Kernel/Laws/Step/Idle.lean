@@ -459,6 +459,7 @@ theorem mem_idleReportedScopes {reports : IdleReports} {unit : UnitKey} {x : Sco
     | none => rw [Std.ExtTreeMap.getD_eq_getD_getElem?, present] at reported; simp at reported
     | some bucket => exact ⟨bucket, rfl⟩
   rw [Std.ExtTreeMap.getD_eq_getD_getElem?, found] at reported
+  rw [Laws.State.idleReportedScopes_def]
   exact List.mem_flatMap.mpr ⟨(unit, bucket), Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mpr found,
     Std.ExtTreeMap.mem_keys.mpr reported⟩
 

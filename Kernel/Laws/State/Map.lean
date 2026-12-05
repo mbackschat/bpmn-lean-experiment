@@ -1,6 +1,7 @@
 module
 
 public import Kernel.State
+public import Kernel.Laws.State.Busy
 import all Kernel.State.Map
 
 /-! # Laws of the kernel state: the closure's keyed queues
@@ -583,7 +584,7 @@ theorem mem_foldl_insertUnit : ∀ (scopes : List ScopeOccurrenceId) (set : Tree
 theorem idleInsert_getElem? (reports : IdleReports) (at_ : UnitKey) (scopes : List ScopeOccurrenceId) (count : UnitKey) :
     (idleInsert reports at_ scopes)[count]? = if scopes ≠ [] ∧ count = at_ then
       some (scopes.foldl (fun set scope => set.insert scope ()) (reports.getD at_ ∅)) else reports[count]? := by
-  unfold idleInsert
+  simp only [Laws.State.idleInsert_def]
   cases scopes with
   | nil => simp
   | cons y rest =>
@@ -648,21 +649,23 @@ theorem idleInsert_perm (reports : IdleReports) (at_ : UnitKey) {first second : 
   idleReports_ext (fun _ => by simp only [mem_keys_idleInsert, ne_eq, empty])
     fun _ _ => by simp only [mem_idleInsert, same.mem_iff]
 
-@[simp] theorem idleInsert_nil (reports : IdleReports) (at_ : UnitKey) : idleInsert reports at_ [] = reports := rfl
+@[simp] theorem idleInsert_nil (reports : IdleReports) (at_ : UnitKey) : idleInsert reports at_ [] = reports := by
+  rw [Laws.State.idleInsert_def]; rfl
 
 theorem idleReport_comm (reports : IdleReports) (a b : UnitKey) (first second : List ScopeOccurrenceId) :
-    idleReport (idleReport reports a first) b second = idleReport (idleReport reports b second) a first :=
-  idleInsert_comm ..
+    idleReport (idleReport reports a first) b second = idleReport (idleReport reports b second) a first := by
+  simp only [Laws.State.idleReport_def]; exact idleInsert_comm ..
 
 theorem idleReport_append (reports : IdleReports) (at_ : UnitKey) (first second : List ScopeOccurrenceId) :
     idleReport (idleReport reports at_ first) at_ second = idleReport reports at_ (first ++ second) := by
-  rw [idleReport, idleReport, idleReport, idleInsert_append, List.filter_append]
+  rw [Laws.State.idleReport_def, Laws.State.idleReport_def, Laws.State.idleReport_def, idleInsert_append, List.filter_append]
 
 theorem idleReport_perm (reports : IdleReports) (at_ : UnitKey) {first second : List ScopeOccurrenceId}
-    (same : first.Perm second) : idleReport reports at_ first = idleReport reports at_ second :=
-  idleInsert_perm reports at_ (same.filter _)
+    (same : first.Perm second) : idleReport reports at_ first = idleReport reports at_ second := by
+  simp only [Laws.State.idleReport_def]; exact idleInsert_perm reports at_ (same.filter _)
 
-@[simp] theorem idleReport_nil (reports : IdleReports) (at_ : UnitKey) : idleReport reports at_ [] = reports := rfl
+@[simp] theorem idleReport_nil (reports : IdleReports) (at_ : UnitKey) : idleReport reports at_ [] = reports := by
+  rw [Laws.State.idleReport_def]; exact idleInsert_nil _ _
 
 theorem busyUnmark_idle {count : TreeMap ScopeOccurrenceId Nat compare} {marked unmarked : List ScopeOccurrenceId}
     {x : ScopeOccurrenceId} (idle : (busyUnmark (busyMark count marked) unmarked).getD x 0 = 0) :

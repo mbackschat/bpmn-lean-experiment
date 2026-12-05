@@ -125,7 +125,7 @@ theorem OwnersKeyed.enter {index : OwnerIndex} {m : ScopeMap} (keyed : OwnersKey
   have owner : ownerIn m e.1 = none := by simp [ownerIn, absent]
   refine ⟨?_, fun k v at_ => ?_⟩
   · have entered := keyed.1.enter e.1 e.2
-    rw [owner] at entered
+    rw [owner, Laws.State.ownersDrop_none] at entered
     rw [named]; exact entered
   · rw [Std.ExtTreeMap.getElem?_insert] at at_
     split at at_
@@ -154,7 +154,7 @@ theorem ItemsKeyed.enter {κ : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd
   have none_ : namedIn m named e.2.id = none := by simp [namedIn, key, absent]
   refine ⟨?_, fun k v at_ => ?_⟩
   · have entered := keyed.1.put e.2
-    rw [none_, key] at entered
+    rw [none_, key, Laws.State.itemsDrop_none] at entered
     rw [key]; exact entered
   · rw [Std.ExtTreeMap.getElem?_insert] at at_
     split at at_
@@ -313,6 +313,7 @@ theorem renameState_tracked (covers : RenameCovers r p c s) (keyed : ScopesKeyed
     obtain ⟨renamed, made⟩ := renameState_recounted r p c bulk
     rw [made]
     intro entry member notRoot idle
+    simp only [Laws.State.idleSeed_def]
     refine ⟨.ofRoot .seed, mem_idleReport.mpr (.inr ⟨rfl, List.mem_filter.mpr ⟨List.mem_map_of_mem member, ?_⟩, notRoot⟩)⟩
     simpa [Laws.State.idle_def] using idle
   obtain ⟨-, -, -, ⟨-, -, -, idled⟩⟩ := renameState_indexes r p c bulk

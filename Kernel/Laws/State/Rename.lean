@@ -7,6 +7,7 @@ public import Kernel.Laws.State.Iterations
 public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Touched
 import all Kernel.State.Rename
+import Kernel.Laws.State.Busy
 
 /-! # Laws of the state: renaming at commit (DC12)
 
@@ -1010,13 +1011,13 @@ theorem renameIdled_eq (r : Issue → Issue) (scopes : List ScopeOccurrenceId) (
 /-- An open item renamed keeps the scope occurrence busy it kept, renamed. -/
 theorem renameOpenItem_busy (r : Issue → Issue) (item : OpenItem) :
     OpenItem.busy (renameOpenItem r item) = (OpenItem.busy item).map (renameScope r) := by
-  unfold renameOpenItem OpenItem.busy
+  unfold renameOpenItem; simp only [Laws.State.openItem_busy_def]
   cases item.passive <;> rfl
 
 /-- An occurrence renamed keeps the scope occurrence busy it kept, renamed. -/
 theorem renameOccurrence_busy (r p : Issue → Issue) (c : Continuation → Continuation) (occurrence : Occurrence) :
     Occurrence.busy (renameOccurrence r p c occurrence) = (Occurrence.busy occurrence).map (renameScope r) := by
-  unfold renameOccurrence Occurrence.busy
+  unfold renameOccurrence; simp only [Laws.State.occurrence_busy_def]
   cases occurrence.begun <;> rfl
 
 theorem renameScopeOccurrence_eq (r : Issue → Issue) (scope : ScopeOccurrence) :

@@ -255,9 +255,9 @@ theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (cou
     rw [opened, itemList_values, itemList_values]
     refine count_renamed (r := commitRenaming schedule start log u) (perm_refold itemsKeyed (items_renamed_apart counted issued owned rooted keys itemsKeyed))
       (fun a _ => ?_) (fun a am e member => ?_) k
-    · simp only [OpenItem.elementReach]
+    · simp only [Laws.State.openItem_elementReach_def]
       split <;> simp
-    · simp only [OpenItem.elementReach] at member
+    · simp only [Laws.State.openItem_elementReach_def] at member
       split at member
       · cases member
       · rw [List.mem_singleton] at member
@@ -278,10 +278,10 @@ theorem compact_reachCount (ran : compactSpec schedule start log u = .ok t) (cou
         (List.mem_map_of_mem (mem a am)) b.id (List.mem_map_of_mem (mem b bm)) same
       exact Keyed.KeyedOn.eq_of_key scopesKeyed am bm ids
     · have parent := renamed_parent fixes (ScopeIssued.layered (s := u) (issued.scopes a (mem a am)))
-      simp only [ScopeOccurrence.elementReach, ScopeOccurrence.parent_eq] at parent ⊢
+      simp only [Laws.State.scopeOccurrence_elementReach_def, ScopeOccurrence.parent_eq] at parent ⊢
       rw [parent]
       cases a.id.parent? <;> cases a.element <;> simp
-    · simp only [ScopeOccurrence.elementReach, ScopeOccurrence.parent_eq] at member
+    · simp only [Laws.State.scopeOccurrence_elementReach_def, ScopeOccurrence.parent_eq] at member
       cases parentIs : a.id.parent? with
       | none => simp [parentIs] at member
       | some p =>

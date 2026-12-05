@@ -703,7 +703,7 @@ theorem mem_conditionalWithin {ctx : Ctx} {s : State} {write : WriteEvent} (read
     (passed : Feature.Subscriptions.passes trigger write = true) (within : State.atOrBelow write.scope item.scope = true) :
     k ∈ Feature.Subscriptions.conditionalWithin ctx s write := by
   have member : k ∈ s.elements.getD item.element.value ∅ :=
-    (indexed.members _ k).mpr (by simp [namedIn, found, OpenItem.byElement])
+    (indexed.members _ k).mpr (by simp [namedIn, found, Laws.State.byElement_def])
   rw [Std.ExtTreeMap.getD_eq_getD_getElem?] at member
   cases at_ : s.elements[item.element.value]? with
   | none => simp [at_] at member

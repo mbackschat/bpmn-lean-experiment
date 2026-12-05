@@ -461,7 +461,8 @@ theorem idleReported_frame : FrameAlongside program (IdleReported b) where
   frame _ _ moved held := held.kept moved.scopes moved.issuing moved.idle
   emit _ _ _ _ _ _ held := by
     rw [Laws.State.emit_eq]
-    exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) (by rw [Laws.State.busyUnmark_nil] <;> rfl) rfl fun _ none => none)
+    exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) (by rw [Laws.State.busyUnmark_nil] <;> rfl)
+      (by rw [Laws.State.idleReport_nil] <;> rfl) fun _ none => none)
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
   park _ _ _ _ held := by
     rw [Laws.State.park_eq]
@@ -498,7 +499,8 @@ theorem idleReported_alongside : Alongside program (IdleReported b) :=
     instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held.kept rfl rfl (.same rfl rfl)
     defer := fun _ _ _ _ held => by
       rw [Laws.State.deferBegins_eq]
-      exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) (by rw [Laws.State.busyUnmark_nil] <;> rfl) rfl fun _ none => none)
+      exact held.kept rfl rfl (.unmark (unmarked := []) (reported := []) (by rw [Laws.State.busyUnmark_nil] <;> rfl)
+      (by rw [Laws.State.idleReport_nil] <;> rfl) fun _ none => none)
     leaveInstance := fun le _ _ scope _ _ _ _ held => idleReported_leave le held scope
     runs := fun _ _ _ _ _ held => held.kept rfl rfl (.same rfl rfl) }
 

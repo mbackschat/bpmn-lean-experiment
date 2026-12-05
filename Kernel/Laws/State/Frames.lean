@@ -847,7 +847,7 @@ theorem Narrows.occurrences {before after : State} (narrows : Narrows before aft
 
 /-- A state that narrows a well-formed one is well-formed when it starts no occurrence key twice, its variable sets
 belong to scope occurrences that stand, and its busy index counts it: narrowing may drop tokens and items, which the
-writer that dropped them unmarks (`Kernel.Laws.State.Busy`, `Kernel.Laws.State.ReachKept`). -/
+writer that dropped them unmarks (`Kernel.Laws.State.BusyIndex`, `Kernel.Laws.State.ReachKept`). -/
 theorem WellFormed.reshape {before after : State} (formed : WellFormed program before) (narrows : Narrows before after)
     (once : StartedOnce after) (located : ∀ x ∈ after.variables, x ∈ scopeIds after) (busy : BusyCounted after)
     (reach : ReachCounted after) : WellFormed program after := by

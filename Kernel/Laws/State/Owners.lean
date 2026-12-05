@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Range
 public import Kernel.State
+import Kernel.Laws.State.Busy
 
 /-! # Laws of the kernel state: the owner index's upkeep
 
@@ -54,9 +55,9 @@ theorem mem_ownersPut {index : OwnerIndex} {scope scope' : ScopeOccurrenceId} {o
     {owner' : OccurrenceId} :
     scope' ∈ (ownersPut index scope owner).getD owner' ∅ ↔ (owner = some owner' ∧ scope' = scope) ∨ scope' ∈ index.getD owner' ∅ := by
   cases owner with
-  | none => simp [ownersPut]
+  | none => simp [Laws.State.ownersPut_some, Laws.State.ownersPut_none]
   | some owner =>
-    simp only [ownersPut, Option.some.injEq]
+    simp only [Laws.State.ownersPut_some, Laws.State.ownersPut_none, Option.some.injEq]
     rw [mem_ownersGetD_insert, Std.ExtTreeMap.mem_insert]
     by_cases same : owner = owner'
     · subst same
@@ -74,9 +75,9 @@ theorem mem_ownersDrop {index : OwnerIndex} {scope scope' : ScopeOccurrenceId} {
     {owner' : OccurrenceId} :
     scope' ∈ (ownersDrop index scope owner).getD owner' ∅ ↔ ¬ (owner = some owner' ∧ scope' = scope) ∧ scope' ∈ index.getD owner' ∅ := by
   cases owner with
-  | none => simp [ownersDrop]
+  | none => simp [Laws.State.ownersDrop_some, Laws.State.ownersDrop_none]
   | some owner =>
-    simp only [ownersDrop, Option.some.injEq]
+    simp only [Laws.State.ownersDrop_some, Laws.State.ownersDrop_none, Option.some.injEq]
     split
     · next empty =>
       rw [mem_ownersGetD_erase]
@@ -103,13 +104,13 @@ theorem OwnersCompact.empty : OwnersCompact ∅ := fun _ member => absurd member
 theorem OwnersCompact.put {index : OwnerIndex} (compact : OwnersCompact index) (scope : ScopeOccurrenceId)
     (owner : Option OccurrenceId) : OwnersCompact (ownersPut index scope owner) := by
   cases owner with
-  | none => exact compact
+  | none => rw [Laws.State.ownersPut_none]; exact compact
   | some owner =>
     intro owner' member
     by_cases same : owner = owner'
     · subst same; exact ⟨scope, mem_ownersPut.mpr (.inl ⟨rfl, rfl⟩)⟩
     · have kept : owner' ∈ index := by
-        simp only [ownersPut, Std.ExtTreeMap.mem_insert] at member
+        simp only [Laws.State.ownersPut_some, Laws.State.ownersPut_none, Std.ExtTreeMap.mem_insert] at member
         exact member.resolve_left fun h => same (owner_eq_of_compare h)
       obtain ⟨inside, held⟩ := compact owner' kept
       exact ⟨inside, mem_ownersPut.mpr (.inr held)⟩
@@ -117,10 +118,10 @@ theorem OwnersCompact.put {index : OwnerIndex} (compact : OwnersCompact index) (
 theorem OwnersCompact.drop {index : OwnerIndex} (compact : OwnersCompact index) (scope : ScopeOccurrenceId)
     (owner : Option OccurrenceId) : OwnersCompact (ownersDrop index scope owner) := by
   cases owner with
-  | none => exact compact
+  | none => rw [Laws.State.ownersDrop_none]; exact compact
   | some owner =>
     intro owner' member
-    simp only [ownersDrop] at member ⊢
+    simp only [Laws.State.ownersDrop_some, Laws.State.ownersDrop_none] at member ⊢
     split at member
     · next empty =>
       simp only [empty, ↓reduceIte]
@@ -296,8 +297,8 @@ theorem ownersOf_indexed (scopes : ScopeMap) : OwnersIndexedBy (ownersOf scopes)
       induction entries with
       | nil => exact fun _ compact => compact
       | cons entry rest ih => exact fun _ compact => ih _ (compact.put _ _)
-    refine ⟨fun owner scope => ?_, by rw [ownersOf, Std.ExtTreeMap.foldl_eq_foldl_toList]; exact compact _ _ .empty⟩
-    rw [ownersOf, Std.ExtTreeMap.foldl_eq_foldl_toList, built, ownerIn]
+    refine ⟨fun owner scope => ?_, by rw [Laws.State.ownersOf_def, Std.ExtTreeMap.foldl_eq_foldl_toList]; exact compact _ _ .empty⟩
+    rw [Laws.State.ownersOf_def, Std.ExtTreeMap.foldl_eq_foldl_toList, built, ownerIn]
     simp only [Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty, false_or]
     constructor
     · rintro ⟨⟨key, entry⟩, member, owner, named⟩
@@ -384,6 +385,7 @@ theorem keys_filterMap {κ ν : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOr
 theorem mem_ownedIn {index : OwnerIndex} {scopes : ScopeMap} {owner : OccurrenceId} {entry : ScopeOccurrence}
     (member : entry ∈ ownedIn index scopes owner) :
     (∃ scope : ScopeOccurrenceId, scopes[scope]? = some entry) ∧ entry.occurrence = some owner := by
+  rw [Laws.State.ownedIn_def] at member
   obtain ⟨scope, -, found⟩ := List.mem_filterMap.mp member
   cases at_ : scopes[scope]? with
   | none => simp [at_] at found
@@ -404,7 +406,7 @@ theorem ownedIn_eq {index : OwnerIndex} {scopes : ScopeMap} (indexed : OwnersInd
         (fun k => (scopes[k]?).filter (·.occurrence == some owner)) := by
     rw [keys_filterMap, List.filter_map]
     rfl
-  rw [rewrite, ownedIn]
+  rw [rewrite, Laws.State.ownedIn_def]
   congr 1
   apply eq_of_sorted_mem
   · exact Std.ExtTreeMap.ordered_keys

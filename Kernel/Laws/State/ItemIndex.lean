@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Owners
 public import Kernel.Laws.State.Items
+import Kernel.Laws.State.Busy
 
 /-! # Laws of the kernel state: the item indexes' upkeep
 
@@ -56,9 +57,9 @@ theorem mem_itemsGetD_erase {index : ItemIndex κ} {k k' : κ} {key : ItemKey} :
 theorem mem_itemsPut {index : ItemIndex κ} {key key' : ItemKey} {k : Option κ} {k' : κ} :
     key' ∈ (itemsPut index key k).getD k' ∅ ↔ (k = some k' ∧ key' = key) ∨ key' ∈ index.getD k' ∅ := by
   cases k with
-  | none => simp [itemsPut]
+  | none => simp [Laws.State.itemsPut_some, Laws.State.itemsPut_none]
   | some k =>
-    simp only [itemsPut, Option.some.injEq]
+    simp only [Laws.State.itemsPut_some, Laws.State.itemsPut_none, Option.some.injEq]
     rw [mem_itemsGetD_insert, Std.ExtTreeMap.mem_insert]
     by_cases same : k = k'
     · subst same
@@ -75,9 +76,9 @@ theorem mem_itemsPut {index : ItemIndex κ} {key key' : ItemKey} {k : Option κ}
 theorem mem_itemsDrop {index : ItemIndex κ} {key key' : ItemKey} {k : Option κ} {k' : κ} :
     key' ∈ (itemsDrop index key k).getD k' ∅ ↔ ¬ (k = some k' ∧ key' = key) ∧ key' ∈ index.getD k' ∅ := by
   cases k with
-  | none => simp [itemsDrop]
+  | none => simp [Laws.State.itemsDrop_some, Laws.State.itemsDrop_none]
   | some k =>
-    simp only [itemsDrop, Option.some.injEq]
+    simp only [Laws.State.itemsDrop_some, Laws.State.itemsDrop_none, Option.some.injEq]
     split
     · next empty =>
       rw [mem_itemsGetD_erase]
@@ -105,13 +106,13 @@ theorem ItemsCompact.empty : ItemsCompact (∅ : ItemIndex κ) := fun _ member =
 theorem ItemsCompact.put {index : ItemIndex κ} (compact : ItemsCompact index) (key : ItemKey) (k : Option κ) :
     ItemsCompact (itemsPut index key k) := by
   cases k with
-  | none => exact compact
+  | none => rw [Laws.State.itemsPut_none]; exact compact
   | some k =>
     intro k' member
     by_cases same : k = k'
     · subst same; exact ⟨key, mem_itemsPut.mpr (.inl ⟨rfl, rfl⟩)⟩
     · have kept : k' ∈ index := by
-        simp only [itemsPut, Std.ExtTreeMap.mem_insert] at member
+        simp only [Laws.State.itemsPut_some, Laws.State.itemsPut_none, Std.ExtTreeMap.mem_insert] at member
         exact member.resolve_left fun h => same (Std.LawfulEqCmp.eq_of_compare h)
       obtain ⟨inside, held⟩ := compact k' kept
       exact ⟨inside, mem_itemsPut.mpr (.inr held)⟩
@@ -119,10 +120,10 @@ theorem ItemsCompact.put {index : ItemIndex κ} (compact : ItemsCompact index) (
 theorem ItemsCompact.drop {index : ItemIndex κ} (compact : ItemsCompact index) (key : ItemKey) (k : Option κ) :
     ItemsCompact (itemsDrop index key k) := by
   cases k with
-  | none => exact compact
+  | none => rw [Laws.State.itemsDrop_none]; exact compact
   | some k =>
     intro k' member
-    simp only [itemsDrop] at member ⊢
+    simp only [Laws.State.itemsDrop_some, Laws.State.itemsDrop_none] at member ⊢
     split at member
     · next empty =>
       simp only [empty, ↓reduceIte]
@@ -269,8 +270,8 @@ theorem itemsOf_indexed (named : OpenItem → Option κ) (items : OpenItems) :
       induction entries with
       | nil => exact fun _ compact => compact
       | cons entry rest ih => exact fun _ compact => ih _ (compact.put _ _)
-    refine ⟨fun k key => ?_, by rw [itemsOf, Std.ExtTreeMap.foldl_eq_foldl_toList]; exact compact _ _ .empty⟩
-    rw [itemsOf, Std.ExtTreeMap.foldl_eq_foldl_toList, built, namedIn]
+    refine ⟨fun k key => ?_, by rw [Laws.State.itemsOf_def, Std.ExtTreeMap.foldl_eq_foldl_toList]; exact compact _ _ .empty⟩
+    rw [Laws.State.itemsOf_def, Std.ExtTreeMap.foldl_eq_foldl_toList, built, namedIn]
     simp only [Std.ExtTreeMap.getD_empty, Std.ExtTreeMap.not_mem_empty, false_or]
     constructor
     · rintro ⟨⟨id, item⟩, member, names, rfl⟩
@@ -317,7 +318,7 @@ theorem itemsIn_eq [DecidableEq κ] {index : ItemIndex κ} {items : OpenItems} {
         (fun key => (items[key]?).filter (named · == some k)) := by
     rw [keys_filterMap, itemList_toList, List.filter_map]
     rfl
-  rw [rewrite, itemsIn]
+  rw [rewrite, Laws.State.itemsIn_def]
   congr 1
   apply eq_of_sorted_mem
   · exact Std.ExtTreeMap.ordered_keys

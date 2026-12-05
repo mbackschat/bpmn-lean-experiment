@@ -6,7 +6,7 @@ public import Kernel.Laws.State.Map
 /-! # Laws of the kernel state: counting a family's entries through a map write
 
 How many entries a family of a keyed map yields, before and after a writer inserts, erases or filters it: the
-arithmetic every counted index (`BusyCounted`, `ReachCounted`) keeps per owner primitive (`Kernel.Laws.State.Busy`,
+arithmetic every counted index (`BusyCounted`, `ReachCounted`) keeps per owner primitive (`Kernel.Laws.State.BusyIndex`,
 `Kernel.Laws.State.ReachKept`). Nothing executable imports this module.
 -/
 

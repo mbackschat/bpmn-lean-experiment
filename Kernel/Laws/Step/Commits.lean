@@ -51,6 +51,8 @@ theorem ordered_tracked {log : RunLog} {state : State} (keyed : Laws.State.Scope
     · obtain ⟨unit, reported⟩ := tracked entry member root (by simpa [Laws.State.idle_def] using before)
       exact List.mem_append_left _ (mem_idleReportedScopes reported)
     · exact List.mem_append_right _ dropped
+  dsimp only [ordered]
+  rw [Laws.State.idleSeed_def]
   refine ⟨.ofRoot .seed, Laws.State.mem_idleReport.mpr (.inr ⟨rfl, List.mem_filter.mpr ⟨candidate, ?_⟩, root⟩)⟩
   simpa using unmarked
 
@@ -84,6 +86,8 @@ theorem orderJournal_committed {program : Program} {start settled : State} {log 
   have spec := orderJournal_spec formed counted batches ran
   have facts := ordered_facts log formed counted batches
   have seeded : ∀ unit y, y ∈ (ordered log settled).idled.getD unit ∅ → unit = .ofRoot .seed := fun unit y member => by
+    dsimp only [ordered] at member
+    rw [Laws.State.idleSeed_def] at member
     rcases Laws.State.mem_idleReport.mp member with held | ⟨rfl, -⟩
     · simp at held
     · rfl

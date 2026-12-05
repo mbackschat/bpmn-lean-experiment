@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.State.Busy
+public import Kernel.Laws.State.BusyIndex
 public import Kernel.Laws.State.Reach
 public import Kernel.Laws.State.Resumes
 
@@ -155,7 +155,7 @@ theorem flatMap_reach_rekind (id : ItemKey) (kind : OpenKind) (l : List (ItemKey
   | cons p rest ih =>
     simp only [List.map_cons, List.flatMap_cons, ih]
     congr 1
-    split <;> rfl
+    split <;> simp only [Laws.State.openItem_elementReach_def]
 
 /-- Changing an open item's kind keeps its scope occurrence, element and passivity, so its position. -/
 theorem rekindItem_reach {s : State} (counted : ReachCounted s) (id : ItemKey) (kind : OpenKind) :
@@ -252,7 +252,7 @@ theorem enterCalled_reach {s : State} (counted : ReachCounted s) (keyed : Scopes
     rfl ScopeOccurrence.elementReach x
   rw [reachEntries_count, reachEntries_count]
   simp only [allQueuedTokens, scopeList_toList, values] at *
-  simp only [ScopeOccurrence.elementReach] at *
+  simp only [Laws.State.scopeOccurrence_elementReach_def] at *
   omega
 
 /-- A fresh instance holds no position: no token, item, parked or held entry, and its root has no parent. -/
@@ -263,7 +263,7 @@ theorem initial_reach (instanceId : String) (variables : List (String × Value))
   have root := ((toList_insert_perm_erase (m := (∅ : ScopeMap)) (unit := State.root)
     (value := { id := State.root, element := none, position := 0 })).map (·.2)).flatMap_right ScopeOccurrence.elementReach
   rw [reachEntries_count, scopeList_toList, root.count_eq]
-  simp [allQueuedTokens, itemList_toList, parkedList_empty, heldList_empty, ScopeOccurrence.elementReach,
+  simp [allQueuedTokens, itemList_toList, parkedList_empty, heldList_empty, Laws.State.scopeOccurrence_elementReach_def,
     root_eq]
 
 /-! ## Writers of no position -/
@@ -345,24 +345,25 @@ theorem tokensTake_nodup : ∀ (scopes : List ScopeOccurrenceId) (acc : TokenInd
   | sc :: rest, acc, nodup, taken, apart => by
     simp only [List.foldl_cons]
     refine tokensTake_nodup rest _ ?_ ?_ ?_
-    · simp only [tokensTakeOne]
+    · simp only [Laws.State.tokensTakeOne_def]
       refine List.nodup_append.mpr ⟨Std.ExtTreeMap.nodup_keys, nodup, fun unit held unit' old same => ?_⟩
       subst same
       exact taken unit old sc (mem_keys_getD.mp held)
     · intro unit member scope
-      simp only [tokensTakeOne, List.mem_append] at member ⊢
+      simp only [Laws.State.tokensTakeOne_def, List.mem_append] at member ⊢
       rw [mem_getD_erase]
       rintro ⟨other, inside⟩
       rcases member with held | old
       · exact other (apart unit sc scope (mem_keys_getD.mp held) inside)
       · exact taken unit old scope inside
     · intro unit scope other inside inside'
-      simp only [tokensTakeOne, mem_getD_erase] at inside inside'
+      simp only [Laws.State.tokensTakeOne_def, mem_getD_erase] at inside inside'
       exact apart unit scope other inside.2 inside'.2
 
 theorem TokensIndexedBy.taken_nodup {index : TokenIndex} {queued : TreeMap UnitKey Token compare}
-    (indexed : TokensIndexedBy index queued) (scopes : List ScopeOccurrenceId) : (tokensTake index scopes).2.1.Nodup :=
-  tokensTake_nodup scopes _ List.nodup_nil (fun _ member => by cases member) fun unit scope other inside inside' => by
+    (indexed : TokensIndexedBy index queued) (scopes : List ScopeOccurrenceId) : (tokensTake index scopes).2.1.Nodup := by
+  rw [Laws.State.tokensTake_def]
+  exact tokensTake_nodup scopes _ List.nodup_nil (fun _ member => by cases member) fun unit scope other inside inside' => by
     obtain ⟨token, found, rfl⟩ := (indexed scope unit).mp inside
     obtain ⟨token', found', rfl⟩ := (indexed other unit).mp inside'
     rw [found] at found'; cases found'; rfl

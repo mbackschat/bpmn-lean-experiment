@@ -107,7 +107,7 @@ theorem mem_idleReport {reports : IdleReports} {at_ : UnitKey} {scopes : List Sc
     {x : ScopeOccurrenceId} :
     x ∈ (idleReport reports at_ scopes).getD count ∅ ↔
       x ∈ reports.getD count ∅ ∨ count = at_ ∧ x ∈ scopes ∧ x ≠ State.root := by
-  rw [idleReport, mem_idleInsert, List.mem_filter, bne_iff_ne, ← root_eq]
+  rw [Laws.State.idleReport_def, mem_idleInsert, List.mem_filter, bne_iff_ne, ← root_eq]
 
 /-- What a micro-step's body and the hooks its conclusion run keep of the idle scope occurrences of the state `b` the
 body started from (DC21, DC29): the issuer, every report, and every scope occurrence other than the root that `s` holds

@@ -3,6 +3,7 @@ module
 public import Kernel.Laws.State.Issue
 public import Kernel.Laws.State.Range
 public import Kernel.State
+import Kernel.Laws.State.Busy
 
 /-! # Laws of the kernel state: the token index's upkeep
 
@@ -47,7 +48,7 @@ theorem mem_getD_erase {index : TokenIndex} {scope scope' : ScopeOccurrenceId} {
 
 theorem mem_tokensAdd {index : TokenIndex} {scope scope' : ScopeOccurrenceId} {unit unit' : UnitKey} :
     unit' ∈ (tokensAdd index scope unit).getD scope' ∅ ↔ (scope = scope' ∧ unit' = unit) ∨ unit' ∈ index.getD scope' ∅ := by
-  unfold tokensAdd
+  simp only [Laws.State.tokensAdd_def]
   rw [mem_getD_insert, Std.ExtTreeMap.mem_insert]
   by_cases same : scope = scope'
   · subst same
@@ -63,8 +64,7 @@ theorem mem_tokensAdd {index : TokenIndex} {scope scope' : ScopeOccurrenceId} {u
 
 theorem mem_tokensDrop {index : TokenIndex} {scope scope' : ScopeOccurrenceId} {unit unit' : UnitKey} :
     unit' ∈ (tokensDrop index scope unit).getD scope' ∅ ↔ unit' ∈ index.getD scope' ∅ ∧ ¬ (scope = scope' ∧ unit' = unit) := by
-  unfold tokensDrop
-  dsimp only
+  simp only [Laws.State.tokensDrop_def]
   split
   · next empty =>
     rw [mem_getD_erase]
@@ -95,7 +95,8 @@ abbrev tokensUnqueue (index : TokenIndex) (queued : TreeMap UnitKey Token compar
 theorem mem_tokensUnqueue {index : TokenIndex} {queued : TreeMap UnitKey Token compare} {unit unit' : UnitKey}
     {scope : ScopeOccurrenceId} (indexed : TokensIndexedBy index queued) :
     unit' ∈ (tokensUnqueue index queued unit).getD scope ∅ ↔ unit' ≠ unit ∧ unit' ∈ index.getD scope ∅ := by
-  unfold tokensUnqueue tokensReplaced
+  unfold tokensUnqueue
+  rw [Laws.State.tokensReplaced_def]
   cases found : queued[unit]? with
   | none =>
     simp only [Option.map_none]
@@ -182,11 +183,11 @@ theorem tokensTake_fold : ∀ (scopes : List ScopeOccurrenceId) (acc : TokenInde
     obtain ⟨left, keys, counts⟩ := tokensTake_fold rest (tokensTakeOne acc sc)
     simp only [List.foldl_cons]
     refine ⟨fun scope unit => ?_, fun unit => ?_, fun x => ?_⟩
-    · rw [left, tokensTakeOne, mem_getD_erase, List.mem_cons]
+    · rw [left, Laws.State.tokensTakeOne_def, mem_getD_erase, List.mem_cons]
       constructor
       · rintro ⟨out, apart, inside⟩; exact ⟨fun h => h.elim (fun eq => apart eq.symm) out, inside⟩
       · rintro ⟨out, inside⟩; exact ⟨fun h => out (.inr h), fun eq => out (.inl eq.symm), inside⟩
-    · rw [keys, tokensTakeOne]
+    · rw [keys, Laws.State.tokensTakeOne_def]
       simp only [List.mem_append, mem_keys_getD, List.mem_cons, exists_eq_or_imp, mem_getD_erase]
       constructor
       · rintro ((held | old) | ⟨scope, member, -, inside⟩)
@@ -199,7 +200,7 @@ theorem tokensTake_fold : ∀ (scopes : List ScopeOccurrenceId) (acc : TokenInde
         · by_cases same : sc = scope
           · subst same; exact .inl (.inl inside)
           · exact .inr ⟨scope, member, same, inside⟩
-    · rw [counts, tokensTakeOne]
+    · rw [counts, Laws.State.tokensTakeOne_def]
       simp only [List.count_append, List.map_const', List.count_replicate, Std.ExtTreeMap.length_keys, List.mem_cons,
         Std.ExtTreeMap.getD_erase]
       by_cases same : sc = x
@@ -211,18 +212,18 @@ theorem tokensTake_fold : ∀ (scopes : List ScopeOccurrenceId) (acc : TokenInde
         simp [apart, same, other]
 
 theorem tokensTake_index {index : TokenIndex} {scopes : List ScopeOccurrenceId} {scope : ScopeOccurrenceId} {unit : UnitKey} :
-    unit ∈ (tokensTake index scopes).1.getD scope ∅ ↔ scope ∉ scopes ∧ unit ∈ index.getD scope ∅ :=
-  (tokensTake_fold scopes (index, [], [])).1 scope unit
+    unit ∈ (tokensTake index scopes).1.getD scope ∅ ↔ scope ∉ scopes ∧ unit ∈ index.getD scope ∅ := by
+  rw [Laws.State.tokensTake_def]; exact (tokensTake_fold scopes (index, [], [])).1 scope unit
 
 theorem tokensTake_keys {index : TokenIndex} {scopes : List ScopeOccurrenceId} {unit : UnitKey} :
     unit ∈ (tokensTake index scopes).2.1 ↔ ∃ scope ∈ scopes, unit ∈ index.getD scope ∅ := by
   have := (tokensTake_fold scopes (index, [], [])).2.1 unit
-  simpa [tokensTake] using this
+  simpa [Laws.State.tokensTake_def] using this
 
 theorem tokensTake_count {index : TokenIndex} {scopes : List ScopeOccurrenceId} (x : ScopeOccurrenceId) :
     (tokensTake index scopes).2.2.count x = if x ∈ scopes then (index.getD x ∅).size else 0 := by
   have := (tokensTake_fold scopes (index, [], [])).2.2 x
-  simpa [tokensTake] using this
+  simpa [Laws.State.tokensTake_def] using this
 
 /-- The keys the index holds under `scopes` are those of the queued tokens that keep one of them busy. -/
 theorem TokensIndexedBy.taken {index : TokenIndex} {queued : TreeMap UnitKey Token compare}

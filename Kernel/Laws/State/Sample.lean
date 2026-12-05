@@ -133,7 +133,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
       (List.perm_ext_iff_of_nodup (Keyed.nodup_of_map (scopeList_nodup (scopesKeyed_ofScopes _)))
         (by simp [rootScope, childScope, processRoot, subScope])).mpr fun _ => by simp
     rw [reachEntries_count, (items.flatMap_right _).count_eq, ← scopes_eq, (scopes.flatMap_right _).count_eq]
-    simp [sample, allQueuedTokens, OpenItem.elementReach, ScopeOccurrence.elementReach, innerItem, outerItem, rootScope, childScope,
+    simp [sample, allQueuedTokens, Laws.State.openItem_elementReach_def, Laws.State.scopeOccurrence_elementReach_def, innerItem, outerItem, rootScope, childScope,
       parkedList_empty, heldList_empty]
     rw [show subScope.parent? = some processRoot from ScopeOccurrenceId.parent?_cons _ _]
     simp only [List.count_cons, List.count_nil]
@@ -187,7 +187,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
         (by simp [rootScope, childScope, processRoot, subScope])).mpr fun _ => by simp
     rw [busyScopes_count, (items.flatMap_right _).count_eq, (scopes.filterMap _).count_eq, occurrences_eq,
       show (sample kind).occurrenceMap = sampleOccurrences from rfl, (sampleOccurrences_perm.flatMap_right _).count_eq]
-    simp [sample, allQueuedTokens, OpenItem.busy, Occurrence.busy, innerItem, outerItem, subProcess, innerTask, outerTask,
+    simp [sample, allQueuedTokens, Laws.State.openItem_busy_def, Laws.State.occurrence_busy_def, innerItem, outerItem, subProcess, innerTask, outerTask,
       rootScope, childScope, Std.ExtTreeMap.getD_insert, keptAlive_eq, heldList_empty]
     simp only [subScope, processRoot] at *
     by_cases sub : ScopeOccurrenceId.ofSegments [{ element := ⟨"Sub"⟩, ordinal := 0 }] = x

@@ -920,7 +920,7 @@ def ItemRoles (s : State) : Prop :=
 
 /-- The busy index counts `busyScopes` (DC21, DC29): each scope occurrence's count is its multiplicity there, zero when
 absent, so a reader may take the index for the list. Every writer of a family the list reads moves the index with it
-(`Kernel.Laws.State.Busy`). -/
+(`Kernel.Laws.State.BusyIndex`). -/
 def BusyCounted (s : State) : Prop := ∀ scope, s.busyCount.getD scope 0 = s.busyScopes.count scope
 
 /-- The called-instance index counts the instances the scope occurrences call (DC21, DC29): each name's count is how

@@ -278,11 +278,11 @@ theorem items_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : Scope
     obtain ⟨item, kept, leaves⟩ := List.mem_flatMap.mp held
     obtain ⟨member, keep⟩ := List.mem_filter.mp kept
     have keep : item.scope = scope ∧ item.passive = false := by simpa using keep
-    exact ⟨.element item.element, List.mem_flatMap.mpr ⟨item, member, by simp [OpenItem.elementReach, keep.1, keep.2]⟩,
+    exact ⟨.element item.element, List.mem_flatMap.mpr ⟨item, member, by simp [Laws.State.openItem_elementReach_def, keep.1, keep.2]⟩,
       by simpa [reachFlows] using leaves⟩
   · rintro ⟨key, entry, leaves⟩
     obtain ⟨item, member, keyed⟩ := List.mem_flatMap.mp entry
-    unfold OpenItem.elementReach at keyed
+    simp only [Laws.State.openItem_elementReach_def] at keyed
     split at keyed
     · simp at keyed
     · rename_i live
@@ -304,10 +304,10 @@ theorem children_reach {ctx : Ctx} {s : State} {gateway : ElementId} {scope : Sc
     | none => simp [e] at leaves
     | some element =>
       refine ⟨.element element, List.mem_flatMap.mpr ⟨child, member, ?_⟩, by simpa [e, reachFlows] using leaves⟩
-      simp [ScopeOccurrence.elementReach, parent, e]
+      simp [Laws.State.scopeOccurrence_elementReach_def, parent, e]
   · rintro ⟨key, entry, leaves⟩
     obtain ⟨child, member, keyed⟩ := List.mem_flatMap.mp entry
-    unfold ScopeOccurrence.elementReach at keyed
+    simp only [Laws.State.scopeOccurrence_elementReach_def] at keyed
     split at keyed
     · rename_i parent element hasParent hasElement
       simp only [List.mem_singleton, Prod.mk.injEq] at keyed

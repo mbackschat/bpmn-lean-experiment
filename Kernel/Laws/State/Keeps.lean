@@ -190,7 +190,7 @@ theorem rekind_wellFormed {s : State} (formed : WellFormed program s) {change : 
     formed.attached.same fun key => by
       simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [(keeps _).2.2.2],
     formed.elements.same fun key => by
-      simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [OpenItem.byElement, keeps],
+      simp only [namedIn, Std.ExtTreeMap.getElem?_map]; cases s.openItems[key]? <;> simp [Laws.State.byElement_def, keeps],
     formed.holders, formed.resumes, reach, formed.called, formed.triggers, formed.parkedTargets, formed.parkedIndexed, formed.rounds,
     formed.covered.reitem fun item member => by
       obtain ⟨old, inside, rfl⟩ := back item member

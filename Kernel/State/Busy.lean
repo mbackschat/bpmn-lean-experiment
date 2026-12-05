@@ -16,7 +16,7 @@ a host's attached items are one lookup, and `State.elements`, each open item's k
 one element within a scope occurrence are one key range. Its TypeScript pair is `state/busy.ts`.
 -/
 
-@[expose] public section
+public section
 
 namespace Kernel
 
