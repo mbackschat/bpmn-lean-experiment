@@ -6,7 +6,8 @@
  *
  * DC12's in-closure identities: an identity issued inside a closure is keyed by its issuing unit until the commit
  * compacts it, so a host view taken before the compaction would publish a pending activation, a pending position or a
- * unit key. The second half walks every published field of a run whose first closure begins five occurrences.
+ * unit key. The second half walks every published field of a run whose first closure begins five occurrences, by the
+ * shape in `in-closure-shape.ts`, which `flow-witness-mutations.test.ts` checks against an identity captured mid-closure.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -14,6 +15,7 @@ import { test } from "node:test";
 import { runHostView } from "./lean-paired.ts";
 
 import { activity, base, end, envelope, flow, gateway, model, serviceWork, start, userWork, wired } from "./admission-refusal-support.ts";
+import { assertPublishesNoInClosureIdentity, issueKeyText, sampleFreshIssue, sampleUnitKey } from "./in-closure-shape.ts";
 
 type Json = Record<string, any>;
 
@@ -78,50 +80,6 @@ const forkScenario = {
   ],
 };
 
-/*
- * No predicate over an in-closure identity is exported at the package boundary: `freshIssue`, `occurrenceFresh` and
- * `scopeFresh` (`packages/kernel/src/state/key.ts`, `state/issue.ts`) are reachable only past the package entry, which
- * guard 16 forbids a kernel unit test, and a host view is JSON, which Lean's answer shares. So the shape is read off the
- * published tree, from the forms `key.ts` documents: a fresh issue (a pending activation, ordinal or order position) is
- * an object of `FreshIssue`'s fields, a unit key (the spine of a unit's ancestors) one of `UnitKey`'s with a bigint
- * fingerprint no JSON holds, and the text of a key that names a fresh issue holds `~<index>.<length>:<issuer>` with the
- * issuer's `<depth>.<16 hexadecimal digits>.<run>.` lead (`issueText`, `issuerText`).
- */
-const freshIssueFields = ["depth", "high", "index", "issuer", "low", "middle", "run"];
-const unitKeyFields = ["depth", "fingerprint", "jump", "parent", "root", "step"];
-const pendingKeyText = /~\d+\.\d+:\d+\.[0-9a-f]{16}\.\d+\./u;
-
-const hasFields = (value: object, fields: readonly string[]): boolean => fields.every((field) => Object.hasOwn(value, field));
-
-/** Every in-closure identity `value` publishes, with its path, and every `activation` that is no committed number. */
-function inClosureLeaks(value: unknown, where = "$"): string[] {
-  if (typeof value === "bigint") return [`${where}: a bigint, the form of a unit key's fingerprint`];
-  if (typeof value === "string") return pendingKeyText.test(value) ? [`${where}: the text of a key naming a pending issue`] : [];
-  if (value === null || typeof value !== "object") return [];
-  if (Array.isArray(value)) return value.flatMap((entry, index) => inClosureLeaks(entry, `${where}[${String(index)}]`));
-  const found: string[] = [];
-  if (hasFields(value, freshIssueFields)) found.push(`${where}: a pending issue (activation, ordinal or position)`);
-  if (hasFields(value, unitKeyFields)) found.push(`${where}: a unit key, a spine node`);
-  for (const [name, entry] of Object.entries(value)) {
-    if (name === "activation" && !(Number.isInteger(entry) && (entry as number) >= 1)) found.push(`${where}.${name}: no committed activation number`);
-    found.push(...inClosureLeaks(entry, `${where}.${name}`));
-  }
-  return found;
-}
-
-/** How many `activation` fields `value` publishes: the walk has reached what it checks. */
-function activations(value: unknown): number {
-  if (value === null || typeof value !== "object") return 0;
-  if (Array.isArray(value)) return value.reduce<number>((sum, entry) => sum + activations(entry), 0);
-  return Object.entries(value).reduce((sum, [name, entry]) => sum + (name === "activation" ? 1 : 0) + activations(entry), 0);
-}
-
-/** The assertion: the run publishes no in-closure identity, after it has reached the activations the walk checks. */
-function assertPublishesNoInClosureIdentity(run: Json): void {
-  assert.ok(activations(run) > 0, "the walk reaches the activations it checks");
-  assert.deepEqual(inClosureLeaks(run), []);
-}
-
 test("a closure that begins several occurrences publishes no in-closure identity in any host view", () => {
   const run = runHostView(fork(), forkScenario) as Json;
   const views = run.hostViews as Json[];
@@ -146,19 +104,14 @@ function leakingFlow(run: Json, flow: string): Json {
   return copy;
 }
 
-// A fresh issue and its issuer as `key.ts` forms them (`freshIssueOf`, `issuerText`), the unit being the start input's.
-const issuer = "1.00112233445566ff.0.I";
-const pendingIssue = { issuer, index: 0, depth: 1, high: 0x001122, middle: 0x33445, low: 0x566ff, run: 0 };
-const unitKey = { root: { tag: "input" }, step: { tag: "token", index: 0 }, parent: null, jump: null, depth: 1, fingerprint: 0x1122334455n };
-
 test("a host view that exposes an in-closure identity fails the assertion", () => {
   const run = runHostView(fork(), forkScenario) as Json;
   assert.doesNotThrow(() => assertPublishesNoInClosureIdentity(run), "the control run publishes none");
   const leaks: ReadonlyArray<readonly [string, Json, RegExp]> = [
-    ["a pending activation", leakingActivation(run, pendingIssue), /hostViews\[0\]\.openWaits\[0\]\.id\.activation: a pending issue/u],
+    ["a pending activation", leakingActivation(run, sampleFreshIssue(0)), /hostViews\[0\]\.openWaits\[0\]\.id\.activation: a pending issue/u],
     ["an activation that is no number", leakingActivation(run, "pending"), /openWaits\[0\]\.id\.activation: no committed activation number/u],
-    ["a unit key", leakingActivation(run, unitKey), /openWaits\[0\]\.id\.activation: a unit key, a spine node/u],
-    ["the text of a key naming a pending issue", leakingFlow(run, `6:Review#~0.${String(issuer.length)}:${issuer}/`),
+    ["a unit key", leakingActivation(run, sampleUnitKey), /openWaits\[0\]\.id\.activation: a unit key, a spine node/u],
+    ["the text of a key naming a pending issue", leakingFlow(run, `6:Review#${issueKeyText(sampleFreshIssue(0))}/`),
       /journal\[0\]\.cause\.flow: the text of a key naming a pending issue/u],
   ];
   for (const [what, leaked, finding] of leaks) {

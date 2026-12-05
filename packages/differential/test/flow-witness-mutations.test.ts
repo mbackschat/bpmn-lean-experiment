@@ -13,7 +13,8 @@
  * `split-branch-order` (CIB-OP-0016), whose evidence fixes which write is left.
  *
  * One mutant is read by the state, not by the retained answer: the keyed-container form of lost multiplicity, whose
- * oracle is the register's size law per writer (`parkedGrowth` below).
+ * oracle is the register's size law per writer (`parkedGrowth` below). The last test is no mutation: it anchors the
+ * kernel unit tests' shape of an in-closure identity to one captured from the kernel mid-closure.
  */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -32,6 +33,7 @@ import {
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, State } from "@bpmn-lean/kernel";
 
+import { inClosureLeaks, issueKeyText, issuerLeadText, sampleFreshIssue, sampleUnitKey } from "../../kernel/test/in-closure-shape.ts";
 import { projectRoot } from "./pipeline-target-support.ts";
 import { readSourceFor } from "./scenario-discovery.ts";
 import type { CanonicalResult, ScenarioDocument } from "./scenario-discovery.ts";
@@ -313,4 +315,40 @@ test("PC-CF-08: a delivery to an earlier region's race that settles the current 
     ["event-race-compositions", "scoped-race-retry-then-delivered"],
     ["event-race-compositions", "reply-race-repeated-previous-race-identity"],
   ], staleOwner);
+});
+
+test("an in-closure identity captured mid-closure from the kernel is what the unit tests' shape predicate flags", async () => {
+  // `host-view-public-fields.test.ts` asserts that no host view publishes an in-closure identity, by a predicate and
+  // samples built from the forms `state/key.ts` documents, since a kernel unit test cannot reach a mid-closure state
+  // (guard 16). Here the start's closure of a fork into three User Tasks is stepped under a hook that records what each
+  // arrival holds, as `lostMultiplicity` reads a pending activation: the real pending issues, the real key text and the
+  // real unit key. The predicate must flag every one, and each sample must have the form of the real one, so the
+  // predicate and its samples cannot both drift from the kernel and keep the unit test green.
+  const subject = await witness("parallel-region-compositions", "three-way-join-reverse-order");
+  const captured: Json[] = [];
+  const capture: Hooks = {
+    ...hooks,
+    arriveActivity: (ctx, header, payload, occurrence, state) => {
+      captured.push({ id: occurrence.id, activation: occurrence.activation, position: occurrence.position, unit: state.issuing?.unit ?? null });
+      return hooks.arriveActivity(ctx, header, payload, occurrence, state);
+    },
+  };
+  const [first] = subject.stimuli;
+  assert.ok(first !== undefined);
+  const started = step(capture, subject.program, null, first[1] as Parameters<typeof step>[3]);
+  assert.ok(started.ok, JSON.stringify(started));
+  assert.equal(captured.length, 3, "the closure begins the fork's three User Tasks before its one commit");
+  const form = (value: Json): string[] => Object.entries(value).map(([name, entry]) => `${name}: ${typeof entry}`).sort();
+  for (const real of captured) {
+    assert.notEqual(typeof real["activation"], "number", "a begun occurrence's activation is pending in its closure");
+    assert.notEqual(typeof real["position"], "number", "and so is the order position its identity names");
+    assert.match(inClosureLeaks({ activation: real["activation"] }).join("\n"), /\$\.activation: a pending issue/u);
+    assert.match(inClosureLeaks(real["position"]).join("\n"), /a pending issue/u);
+    assert.match(inClosureLeaks(real["id"]).join("\n"), /the text of a key naming a pending issue/u);
+    assert.match(inClosureLeaks(real["unit"]).join("\n"), /a unit key, a spine node/u);
+    assert.deepEqual(form(real["activation"]), form(sampleFreshIssue(real["activation"].index)), "a sample issue has the real fields");
+    assert.ok(real["activation"].issuer.startsWith(issuerLeadText(real["activation"])), "the sample's issuer lead is the kernel's");
+    assert.ok(real["id"].includes(issueKeyText(real["position"])), "the sample's key text is the kernel's");
+    assert.deepEqual(form(real["unit"]), form(sampleUnitKey), "the sample unit key has the real fields");
+  }
 });
