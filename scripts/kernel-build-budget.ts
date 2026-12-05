@@ -59,7 +59,7 @@ export const noiseAllowanceSeconds = 4;
 export const stageBudgets: readonly StageBudget[] = [
   {
     stage: "K0", approved: "2026-12-02", baselineRun: 46871279475, baselineSeconds: 181.3, budgetSeconds: 18.7,
-    note: "DC21's indexes stop at +7.0 G Lean instructions paired against 8181b3fcb, and no unit starts past +5.0 G before the root has assessed this headroom (owner, 2026-12-05)",
+    note: "DC21's indexes are bounded by this row's calibrated seconds alone, which replaced their paired-instruction cap (owner, 2026-12-06): hosted readings put the cap's seconds per G 3-9x too high, and one whole-library pair's noise (about 3 G) matched a unit's cost",
   },
 ];
 
