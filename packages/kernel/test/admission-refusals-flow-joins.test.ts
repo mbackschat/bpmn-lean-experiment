@@ -13,7 +13,7 @@ import { test } from "node:test";
 
 import {
   activity, base, boundary, catchEvent, duration, end, eventSubProcess, flow, gateway, model, refusalOf, refusalTests, scope, signal,
-  signalThrow, simpleBoolean, start, throwing, userWork, withOptions, writer,
+  signalThrow, simpleBoolean, start, terminateThrow, throwing, userWork, withOptions, writer,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -156,7 +156,44 @@ const signalWakesJoin = shape([start("S"), parallel("F0"), parallel("F"), catchE
 [["S", "F0"], ["F0", "F"], ["F0", "TU"], ["F", "C1"], ["F", "C2"], ["C1", "J"], ["C2", "J"], ["J", "W"], ["W", "U"], ["U", "E"],
   ["TU", "X"], ["X", "XE"]]);
 
+/**
+ * Two joins ready in one closure, `J1` after `X1` and `Y1` and `J2` after `X2` and `Y2`, fed by the fork `F` or, `apart`,
+ * by the forks `F1` and `F2` that `F` begins, each continued by `tails` and `parts` along `after`. Join slots are offered
+ * in key order, which follows the gateways' identifiers, so these rows pin that work after two joins that the order
+ * would decide is refused, not ordered: a writer after either join is already held against itself (`fullJoin`), and a
+ * later widening of that restriction must keep the pair refused.
+ */
+const twoJoins = (apart: boolean, tails: Json[], parts: Part[], after: Array<[string, string]>) =>
+  shape([start("S"), parallel("F"), ...(apart ? [parallel("F1"), parallel("F2")] : []), task("X1"), task("Y1"), parallel("J1"),
+    task("X2"), task("Y2"), parallel("J2"), ...tails],
+  parts,
+  [["S", "F"],
+    ...(apart
+      ? [["F", "F1"], ["F", "F2"], ["F1", "X1"], ["F1", "Y1"], ["F2", "X2"], ["F2", "Y2"]] as Array<[string, string]>
+      : [["F", "X1"], ["F", "Y1"], ["F", "X2"], ["F", "Y2"]] as Array<[string, string]>),
+    ["X1", "J1"], ["Y1", "J1"], ["X2", "J2"], ["Y2", "J2"], ...after]);
+/** `twoJoins` whose continuations both write `outcome`. */
+const joinsWriting = (apart: boolean) => twoJoins(apart, [end("E1"), activity("U", userWork()), end("E")],
+  [writer("W1", "outcome", "first"), writer("W2", "outcome", "second")],
+  [["J1", "W1"], ["W1", "E1"], ["J2", "W2"], ["W2", "U"], ["U", "E"]]);
+/** `twoJoins` where `J1` ends at `first`, a Terminate End or a plain one, and `J2` opens the User Task `U`. */
+const joinsEnding = (apart: boolean, first: Json) => twoJoins(apart, [first, activity("U", userWork()), end("E")], [],
+  [["J1", "T1"], ["J2", "U"], ["U", "E"]]);
 const rows: Row[] = [
+  { code: "flow.concurrentWrite", description: "writers of one name after two joins one fork makes ready together", mutate: joinsWriting(false) },
+  { code: "flow.concurrentWrite", description: "the same with each join fed by its own fork", mutate: joinsWriting(true) },
+  {
+    code: "flow.concurrentInterference",
+    description: "a Terminate End after one of two joins ready together, beside a User Task after the other",
+    mutate: joinsEnding(false, end("T1", terminateThrow)),
+    control: joinsEnding(false, end("T1")),
+  },
+  {
+    code: "flow.concurrentInterference",
+    description: "the same with each join fed by its own fork",
+    mutate: joinsEnding(true, end("T1", terminateThrow)),
+    control: joinsEnding(true, end("T1")),
+  },
   {
     code: "flow.concurrentWrite",
     description: "a writer after a Parallel join two of three branches reach, beside the third branch writing the same name",

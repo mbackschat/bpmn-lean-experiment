@@ -23,8 +23,11 @@ const task = (id: string): Json => activity(id, "manual");
 /** How the elements are declared: as written, all reversed, or the second diamond first. */
 type Declaration = "written" | "reversed" | "secondFirst";
 
-/** The committed state after the start of the two-diamond model declared as `declaration`. */
-function started(feed: boolean, declaration: Declaration): State {
+/**
+ * The committed state after the start of the two-diamond model declared as `declaration`, its joins' identifiers
+ * exchanged when `swapped`.
+ */
+function started(feed: boolean, declaration: Declaration, swapped = false): State {
   const head = [start("S"), gateway("P", "parallel")];
   const first = [task("X1"), task("Y1"), gateway("J1", "parallel"), activity("U1", userWork()), end("E1")];
   const second = [task("X2"), task("Y2"), task("M"), gateway("J2", "parallel"), activity("U2", userWork()), end("E2")];
@@ -36,8 +39,9 @@ function started(feed: boolean, declaration: Declaration): State {
     flow("u2", "U2", "E2")];
   const elements = declaration === "secondFirst" ? [...head, ...second, ...first, ...feeder] : [...head, ...first, ...second, ...feeder];
   const flows = declaration === "secondFirst" ? [...fan, ...secondFlows, ...firstFlows] : [...fan, ...firstFlows, ...secondFlows];
-  const decoded = decodeProgram(wired(withOptions(model(declaration === "reversed" ? elements.reverse() : elements, flows)(base()),
-    { branchSchedule: "orderInvariant" })));
+  const program = wired(withOptions(model(declaration === "reversed" ? elements.reverse() : elements, flows)(base()),
+    { branchSchedule: "orderInvariant" }));
+  const decoded = decodeProgram(swapped ? JSON.parse(swapJoins(JSON.stringify(program))) as Json : program);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), null);
   const input = stimulusFromJson({ kind: "start", commandId: "start", instanceId: "I", variables: [] });
@@ -45,6 +49,23 @@ function started(feed: boolean, declaration: Declaration): State {
   const outcome = step(decoded.value, null, input.value[1]);
   assert.ok(outcome.ok, JSON.stringify(outcome));
   return outcome.value;
+}
+
+/** `text` with the quoted identifiers `"J1"` and `"J2"` exchanged, the only text that names the joins. */
+const swapJoins = (text: string): string => text.replace(/"J([12])"/gu, (_, digit: string) => `"J${digit === "1" ? "2" : "1"}"`);
+
+/**
+ * The committed journal's content with the join identifiers read through `rename`, as a sorted multiset: each transition's
+ * element and cause with the elements it starts and ends, without the order positions and activation numbers that the
+ * slot keys, and so the identifiers, decide.
+ */
+function journalContent(state: State, rename: (text: string) => string): string[] {
+  const named = (element: string | null): string => element === null ? "-" : JSON.parse(rename(JSON.stringify(element))) as string;
+  return state.journal.map((transition) => [
+    named(transition.element), transition.cause.tag,
+    transition.started.map((fact) => named(fact.occurrence.element)).sort().join(","),
+    transition.ended.map(([key]) => named(key.element)).sort().join(","),
+  ].join("|")).sort();
 }
 
 /** The joins in the order their slot units fired, each journalled with its scope occurrence's `idle` cause. */
@@ -60,5 +81,14 @@ for (const feed of [false, true]) {
       assert.deepEqual(firings(other), ["J1", "J2"], declaration);
       assert.equal(JSON.stringify(other), JSON.stringify(written), declaration);
     }
+  });
+}
+
+for (const feed of [false, true]) {
+  test(`exchanging the ready joins' identifiers changes only the order they fire in, not what commits${feed ? ", the first feeding the second" : ""}`, () => {
+    const written = started(feed, "written");
+    const swapped = started(feed, "written", true);
+    assert.deepEqual(firings(swapped), ["J1", "J2"]);
+    assert.deepEqual(journalContent(swapped, swapJoins), journalContent(written, (text) => text));
   });
 }
