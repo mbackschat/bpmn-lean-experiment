@@ -11,6 +11,9 @@
  * wrong branch order, wrong join population and stale region ownership across the composition matrix (PC-CF-08). The
  * matrix witnesses write no name two branches race on, so the branch-order cell is noticed by the composed splits of
  * `split-branch-order` (CIB-OP-0016), whose evidence fixes which write is left.
+ *
+ * One mutant is read by the state, not by the retained answer: the keyed-container form of lost multiplicity, whose
+ * oracle is the register's size law per writer (`parkedGrowth` below).
  */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -25,7 +28,7 @@ import {
 } from "@bpmn-lean/differential";
 import {
   FailureTag, LeaveTag, decodeProgram, elementActivity, failureCode, failureName, hooks, leaveFlows, observationJson, occurrenceList,
-  itemList, orderedEntries, programElement, step, stimulusFromJson,
+  itemList, orderedEntries, parkedList, programElement, step, stimulusFromJson,
 } from "@bpmn-lean/kernel";
 import type { Failure, Program, State } from "@bpmn-lean/kernel";
 
@@ -155,6 +158,62 @@ test("PC-CF-03: a join that loses the tokens beyond its arity is noticed", async
     },
   };
   await noticed([["parallel-region-compositions", "duplicate-arrival-join-right-first"]], lostMultiplicity);
+});
+
+/**
+ * The size of the parked map after each input of `subject`'s stimuli under `hooks`, as `run` steps them but reading the
+ * `State` itself: a parked arrival publishes no observation, so the canonical answer cannot show the map.
+ */
+function parkedSizes(subject: Witness, under: Hooks): ReadonlyMap<string, number> {
+  const sizes = new Map<string, number>();
+  let state: State | null = null;
+  for (const [commandId, input] of subject.stimuli) {
+    const stepped = step(under, subject.program, state, input as Parameters<typeof step>[3]);
+    assert.ok(stepped.ok, `${subject.label} ${commandId}: ${JSON.stringify(stepped)}`);
+    state = stepped.value;
+    sizes.set(commandId, parkedList(state.slots.parked).length);
+  }
+  return sizes;
+}
+
+/** How many entries the parked map gained at `commandId`, the input before it being the one named `before`. */
+function parkedGrowth(subject: Witness, under: Hooks, before: string, commandId: string): number {
+  const sizes = parkedSizes(subject, under);
+  return (sizes.get(commandId) ?? NaN) - (sizes.get(before) ?? NaN);
+}
+
+test("PC-CF-03: a join whose parking overwrites the arrival standing at its key breaks the parked map's size law", async () => {
+  // The keyed-container form of lost multiplicity, ported as the register's seeded witness for "Collections preserve
+  // multiplicity" (`docs/REWRITE-2-PROPOSAL.md:877`): the size law per writer, an insert at an issued key grows the map
+  // by exactly one. The witness is `left-pair-first`, the only retained one (a scan of every retained scenario,
+  // 2026-12-05) where an arrival comes on a flow that already has a parked arrival in its scope: ReviewB's arrival on
+  // `Flow_LeftJoin` while ReviewA's stands. It is the separating witness of CIB-DEV-0001, whose retained CIB answer
+  // disagrees with the kernel by classification, so `noticed` cannot serve (its first assertion needs the registered
+  // kernel to agree), and the two canonical answers are equal anyway, since a parked arrival is no open wait. The stimuli
+  // are the witness's answer-free inputs; the oracle is the `State`.
+  //
+  // The seam is identity reuse. `park` itself replaces the entry at a present key (`state/summarized.ts`), but its one
+  // caller, `join` in `feature/flow.ts`, skips it for an occurrence already parked (`offered`), so no public hook reaches
+  // that replace. Handing the join the standing arrival's identity makes it read the arrival as a reoffer and park
+  // nothing, which is the overwrite's effect on the map: the entry at the key is kept and no entry is added. A reoffer of
+  // a parked arrival has its key standing already and is left alone. The arrival's own occurrence record stays, as the
+  // kernel opened it before the hook ran.
+  const overwritten: Hooks = {
+    ...hooks,
+    arriveGateway: (ctx, header, payload, occurrence, state) => {
+      const standing = parkedList(state.slots.parked);
+      const collides = standing.find((entry) => entry.scope === occurrence.scope && entry.flow === occurrence.incoming);
+      return collides === undefined || standing.some((entry) => entry.occurrence === occurrence.id)
+        ? hooks.arriveGateway(ctx, header, payload, occurrence, state)
+        : hooks.arriveGateway(ctx, header, payload, { ...occurrence, id: collides.occurrence }, state);
+    },
+  };
+  const subject = await witness("parallel-region-compositions", "duplicate-arrival-join-left-pair-first");
+  const law = (under: Hooks): void =>
+    assert.equal(parkedGrowth(subject, under, "s02-complete-ReviewA-1", "s03-complete-ReviewB-1"), 1,
+      "the duplicate arrival's insert at its own key grows the parked map by one");
+  law(hooks);
+  assert.throws(() => law(overwritten), /0 !== 1/u);
 });
 
 test("PC-CF-04: an Inclusive join that fires while a selected branch can still reach it is noticed", async () => {
