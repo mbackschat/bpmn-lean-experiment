@@ -486,6 +486,22 @@ test("guard 15 rejects a sixth direct importer and allows the three hubs", () =>
   assert.deepEqual(rebuildFindings(fixture(hub)), []);
 });
 
+test("guard 15 lets a hub's laws module pass five direct importers only while it stays in the hub layer", () => {
+  const users = (target: string) => Object.fromEntries(["A", "B", "C", "D", "E", "F"].map((name) => [`Kernel/Laws/Step/${name}.lean`, `module\npublic import ${target}\n`]));
+  const lawsState = "module\npublic import Kernel.State\nimport all Kernel.State\n";
+  assert.deepEqual(rebuildFindings(fixture({ ...users("Kernel.Laws.State"), "Kernel/Laws/State.lean": lawsState })), []);
+  seeded(rebuildFindings, { ...users("Kernel.Laws.State"), "Kernel/Laws/State.lean": `${lawsState}public import Kernel.Step\n` },
+    /G15 Lean: Kernel\.Laws\.State, a hub's laws module, reaches Kernel\.Step, outside the hub layer/u);
+  seeded(rebuildFindings, { ...users("Kernel.Laws.Flow"), "Kernel/Laws/Flow.lean": "module\npublic import Kernel.Feature.Flow\nimport all Kernel.Feature.Flow\n" },
+    /G15 Lean: Kernel\.Laws\.Flow has 6 direct importers, above 5/u);
+});
+
+test("guard 9 reports an edit to a hub's laws module as a shape edit", () => {
+  const report = shapeEditReport([{ sha: "d".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State.lean"] }]).join("\n");
+  assert.match(report, /shape edits on this branch: 1/u);
+  assert.equal(shapeEditReport([{ sha: "e".repeat(40), subject: "feat(kernel): law", files: ["Kernel/Laws/State/Tree.lean"] }])[0], "shape edits on this branch: 0");
+});
+
 test("the measured lane parses module timings, enforces its bounds and rejects an unread timing", () => {
   const output = "✔ [2/108] Built Kernel.IL.Types (1.6s)\n✔ [3/108] Built Kernel.IL.Query (341ms)\n✔ [4/108] Built Kernel.IL.Types:c.o (2.1s)\n";
   assert.deepEqual(moduleTimes(output), [{ module: "Kernel.IL.Types", seconds: 1.6 }, { module: "Kernel.IL.Query", seconds: 0.341 }]);
