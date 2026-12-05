@@ -4,6 +4,7 @@ public import Kernel.State.Summarized
 import all Kernel.State.Summarized
 import Kernel.Laws.State
 public import Kernel.Laws.State.Parked
+public import Kernel.Laws.State.Rounds
 
 /-! # Laws of the kernel state: the owner primitives of the summarized fields
 
@@ -17,6 +18,18 @@ sees `Kernel.State.Summarized`'s bodies. Nothing executable imports this module.
 namespace Kernel.Laws.State
 
 open Kernel
+
+theorem offerCounted_def (state : State) (unit : UnitKey) : state.offerCounted unit = match unit.offerBase? with
+    | some base =>
+      if state.transitions.contains unit then state.offerRounds
+      else state.offerRounds.insert base (state.offerRounds.getD base 0 + 1)
+    | none => state.offerRounds := by
+  unfold State.offerCounted; cases unit.offerBase? <;> rfl
+
+/-- The offer index once a unit journals reads only the transitions and the offer index. -/
+theorem offerCounted_congr {s t : State} {unit : UnitKey} (transitions : t.transitions = s.transitions)
+    (rounds : t.offerRounds = s.offerRounds) : t.offerCounted unit = s.offerCounted unit := by
+  simp only [offerCounted_def, transitions, rounds]
 
 theorem takeToken_eq (state : State) (unit : UnitKey) :
     state.takeToken unit = { state with
@@ -170,5 +183,59 @@ theorem dropRuns_eq (state : State) (inside : List ScopeOccurrenceId) :
     state.dropRuns inside = { state with slots := { state.slots with compensation := state.slots.compensation.dropScopes inside }
                                          reporting := state.reachReported (state.slots.compensation.dropReach inside) } := by
   unfold State.dropRuns; rfl
+
+/-! ## The offer index's one writer (`Kernel.Laws.State.Rounds`) -/
+
+/-- The one writer keeps the offer index counted: a transition journalled under `unit` adds one offer under its round-0
+unit when it is new (`State.offerCounted`). -/
+theorem RoundsCounted.journal {s t : State} {unit : UnitKey} {transition : Transition} (counted : RoundsCounted s)
+    (transitions : t.transitions = s.transitions.insert unit transition) (index : t.offerRounds = s.offerCounted unit) :
+    RoundsCounted t := fun base => by
+  rw [index, transitions, size_filter_insert, ← counted base]
+  unfold State.offerCounted
+  cases offered : unit.offerBase? with
+  | none => simp
+  | some unitBase =>
+    cases present : s.transitions.contains unit with
+    | true => simp
+    | false =>
+      simp only [Bool.false_eq_true, ite_false, Bool.not_false, Bool.true_and, beq_iff_eq, Option.some.injEq]
+      rw [Std.ExtTreeMap.getD_insert]
+      by_cases same : unitBase = base
+      · subst same; simp
+      · have other : compare unitBase base ≠ .eq := fun eq => same (Std.LawfulEqOrd.eq_of_compare eq)
+        simp [other, same]
+
+/-- Two units journalled in either order count their offers alike: each new to the transitions the other left, the
+counts under their round-0 units commute (`Laws.Step.scope_entries_commute`). -/
+theorem offerCounted_comm {s a b x y : State} {u v : UnitKey} {tu tv : Transition} (distinct : u ≠ v)
+    (newU : s.transitions.contains u = false) (newV : s.transitions.contains v = false)
+    (xt : x.transitions = s.transitions) (xr : x.offerRounds = s.offerRounds) (yt : y.transitions = s.transitions)
+    (yr : y.offerRounds = s.offerRounds) (at_ : a.transitions = s.transitions.insert u tu)
+    (ar : a.offerRounds = x.offerCounted u) (bt : b.transitions = s.transitions.insert v tv)
+    (br : b.offerRounds = y.offerCounted v) :
+    a.offerCounted v = b.offerCounted u := by
+  have otherV : (s.transitions.insert u tu).contains v = false := by
+    rw [Std.ExtTreeMap.contains_insert]; simp [newV, distinct]
+  have otherU : (s.transitions.insert v tv).contains u = false := by
+    rw [Std.ExtTreeMap.contains_insert]; simp [newU, Ne.symm distinct]
+  unfold State.offerCounted
+  rw [at_, ar, bt, br, otherV, otherU]
+  unfold State.offerCounted
+  rw [xt, xr, yt, yr, newU, newV]
+  cases offeredU : u.offerBase? <;> cases offeredV : v.offerBase? <;> simp only [Bool.false_eq_true, ite_false]
+  rename_i bu bv
+  apply Std.ExtTreeMap.ext_getElem?
+  intro key
+  simp only [Std.ExtTreeMap.getElem?_insert, Std.ExtTreeMap.getD_insert]
+  by_cases su : compare bu key = .eq <;> by_cases sv : compare bv key = .eq
+  · obtain rfl := Std.LawfulEqOrd.eq_of_compare su
+    obtain rfl := Std.LawfulEqOrd.eq_of_compare sv
+    simp only [Std.ReflCmp.compare_self, ite_true]
+  · obtain rfl := Std.LawfulEqOrd.eq_of_compare su
+    simp [sv]
+  · obtain rfl := Std.LawfulEqOrd.eq_of_compare sv
+    simp [su]
+  · simp [su, sv]
 
 end Kernel.Laws.State

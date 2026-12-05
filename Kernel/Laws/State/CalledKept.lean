@@ -122,7 +122,7 @@ theorem clearInside_called {s : State} (indexed : CalledIndexed s) (ready : Rang
     have other : entry.id ≠ scope := fun same => by have := below_length beneath; rw [same] at this; omega
     exact List.contains_iff_mem.mpr (List.mem_filter.mpr ⟨(mem_subtree s le scope entry.id).mpr (.inr key), by simpa using other⟩)
   refine indexed.shift [] _ (by rw [made, countMark_nil] <;> rfl) fun x => ?_
-  simp only [State.calledBelow]
+  simp only [Laws.State.calledBelow_def]
   have scopes := count_flatMap_filter s.scopes (((s.subtree le scope).filter (· != scope)).contains ·.id)
     (·.calledInstance.toList) x
   rw [clearInside_scopes ready.scopes, ← whole, nested, filterMap_calledInstance]

@@ -60,8 +60,8 @@ theorem closeOwnItems_eq (state : State) (id : OccurrenceId) (keyed : KeyedBy st
 /-- The items attached to a host read off the attachment index (`State.attachedItems`) are the filter of the open items
 by host, in key order, wherever the index indexes them (`itemsIn_eq`). -/
 theorem attachedItems_eq {s : State} (indexed : AttachedIndexed s) (host : OccurrenceId) :
-    s.attachedItems host = (itemList s.openItems).filter (·.attachedTo == some host) :=
-  itemsIn_eq indexed host
+    s.attachedItems host = (itemList s.openItems).filter (·.attachedTo == some host) := by
+  rw [attachedItems_def]; exact itemsIn_eq indexed host
 
 /-- **`State.disarm` closes the items attached to `host` and drops the reservations they hold**: its reads off the
 attachment index and its cuts by key are the filters they replace, in every state whose items and occurrences sit under

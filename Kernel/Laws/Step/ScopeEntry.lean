@@ -101,7 +101,9 @@ theorem scope_entries_commute {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t,
   case e_scopeMap | e_variables => exact Keyed.insert_comm_ne _ _ _ keys
   case e_issued => exact Keyed.insert_pairs_comm _ _ _ _ _ (issues 0 0) (issues 0 1) (issues 1 0) (issues 1 1)
   case e_transitions => exact Keyed.insert_comm_ne _ _ _ distinct
-  case e_offerRounds => exact offerCounted_comm distinct newU newV rfl rfl rfl rfl rfl rfl rfl rfl
+  case e_offerRounds =>
+    exact offerCounted_comm distinct newU newV rfl rfl rfl rfl rfl (Laws.State.offerCounted_congr rfl rfl) rfl
+      (Laws.State.offerCounted_congr rfl rfl)
   case e_busyCount =>
     simp only [Std.ExtTreeMap.getElem?_insert, apart, apart', ite_false, freshU, freshV, Option.toList_none,
       List.filterMap_nil, busyUnmark_nil]

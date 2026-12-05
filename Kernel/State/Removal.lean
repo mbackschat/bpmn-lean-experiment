@@ -30,7 +30,7 @@ private def recordCancelled (state : State) (occurrences : List Occurrence) : St
 
 /-- The open items attached to the occurrence `host`, in key order, read off the attachment index (DC21) without a pass
 over the open items: the filter of the open items by host wherever the index indexes them (`Laws.State.attachedItems_eq`). -/
-@[expose] def attachedItems (state : State) (host : OccurrenceId) : List OpenItem :=
+def attachedItems (state : State) (host : OccurrenceId) : List OpenItem :=
   itemsIn state.attached state.openItems (·.attachedTo) host
 
 /-- Remove the items waiting for the occurrence `id`: one key range, since an item key leads with its occurrence's
@@ -72,7 +72,7 @@ the compensation runs' resumes go with the runs (`Compensations.dropScopes`), re
 Whether a scope occurrence lies inside is one lookup (`State.insideHas`), and the parked arrivals and the held occurrences
 are read as the key range within `scope` (`parkedWithin`, `heldWithin`), so no pass tests an entry against the subtree's
 list (DC21). -/
-@[expose] def clearedReach (state : State) (scope : ScopeOccurrenceId) (items : List OpenItem) (taken : List UnitKey) :
+def clearedReach (state : State) (scope : ScopeOccurrenceId) (items : List OpenItem) (taken : List UnitKey) :
     List (ScopeOccurrenceId × ReachKey) :=
   taken.flatMap (fun unit => (state.queuedTokens[unit]?).toList.flatMap Token.flowReach) ++
     (state.batchTokens.filter (state.insideHas scope ·.busyScope)).flatMap Token.flowReach ++ items.flatMap OpenItem.elementReach ++
@@ -83,7 +83,7 @@ list (DC21). -/
 
 /-- The instances the scope occurrences below `scope` call: what clearing it unmarks from the called-instance index
 (`calledIn`), read off the one key range it cuts (`scopesBelow`, DC21), never by a membership test per entry. -/
-@[expose] def calledBelow (state : State) (scope : ScopeOccurrenceId) : List InstanceName :=
+def calledBelow (state : State) (scope : ScopeOccurrenceId) : List InstanceName :=
   (state.scopesBelow scope).filterMap (·.calledInstance)
 
 /-- Remove every token, item, occurrence, slot entry, variable set and child scope occurrence inside `scope`, with the

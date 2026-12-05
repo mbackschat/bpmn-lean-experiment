@@ -414,7 +414,7 @@ theorem clearedReach_eq {s : State} (keyed : HeldKeyed s.slots.heldMap) (le : Is
           ScopeOccurrence.elementReach ++
         (s.slots.parked.filter ((s.subtree le scope).contains ·.occurrence.scope)).flatMap Parked.reach ++
         (s.slots.held.filter ((s.subtree le scope).contains ·.scope)).flatMap Held.reach := by
-  simp only [State.clearedReach, insideHas_fun s le scope, contains_filter_ne, parkedWithin_subtree s le scope,
+  simp only [Laws.State.clearedReach_def, insideHas_fun s le scope, contains_filter_ne, parkedWithin_subtree s le scope,
     heldWithin_subtree keyed le scope]
 
 /-- Clearing the subtree of `scope` moves the index by every position inside it: its tokens, the items it does not

@@ -21,7 +21,7 @@ namespace State
 
 /-- The offer index once the unit `unit` journals a transition (`State.offerRounds`): one more offer of the parked
 occurrence it offers (`UnitKey.offerBase?`), unless a transition holds its key already, which the insert replaces. -/
-@[expose] def offerCounted (state : State) (unit : UnitKey) : TreeMap UnitKey Nat compare :=
+def offerCounted (state : State) (unit : UnitKey) : TreeMap UnitKey Nat compare :=
   match unit.offerBase? with
   | some base =>
     if state.transitions.contains unit then state.offerRounds

@@ -29,6 +29,24 @@ open Kernel
 
 /-- `State.disarm` as it reads the host's items off the attachment index and cuts them, and the reservations they hold,
 by key, whatever the state; `disarm_eq` reads it as the filters it replaces. -/
+theorem attachedItems_def (state : State) (host : OccurrenceId) :
+    state.attachedItems host = itemsIn state.attached state.openItems (·.attachedTo) host := by
+  unfold State.attachedItems; rfl
+
+theorem clearedReach_def (state : State) (scope : ScopeOccurrenceId) (items : List OpenItem) (taken : List UnitKey) :
+    state.clearedReach scope items taken =
+      taken.flatMap (fun unit => (state.queuedTokens[unit]?).toList.flatMap Token.flowReach) ++
+        (state.batchTokens.filter (state.insideHas scope ·.busyScope)).flatMap Token.flowReach ++ items.flatMap OpenItem.elementReach ++
+        ((state.scopesBelow scope).filter fun entry => entry.id != scope && state.insideHas scope entry.id).flatMap
+          ScopeOccurrence.elementReach ++
+        ((state.parkedWithin scope).filter (state.insideHas scope ·.occurrence.scope)).flatMap Parked.reach ++
+        ((state.heldWithin scope).filter (state.insideHas scope ·.scope)).flatMap Held.reach := by
+  unfold State.clearedReach; rfl
+
+theorem calledBelow_def (state : State) (scope : ScopeOccurrenceId) :
+    state.calledBelow scope = (state.scopesBelow scope).filterMap (·.calledInstance) := by
+  unfold State.calledBelow; rfl
+
 theorem disarm_def (s : State) (host : OccurrenceId) : s.disarm host = { s with
     openItems := (s.attachedItems host).foldl (fun cut item => cut.erase item.id) s.openItems
     attached := (s.attachedItems host).foldl (fun index item => itemsDrop index item.id item.attachedTo) s.attached
