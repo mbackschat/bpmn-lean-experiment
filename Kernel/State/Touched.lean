@@ -1,6 +1,6 @@
 module
 
-public import Kernel.State.Map
+public import Kernel.State
 
 /-! # State: a map moved at its touched entries (DC12, DC21)
 
