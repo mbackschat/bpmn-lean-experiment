@@ -61,6 +61,18 @@ const projectRoot = new URL("../../../", import.meta.url);
 // from the state the next Run decodes. The memory host never rolls over, so the replacement is the codec round trip
 // itself; the witness is terminate-called-child `terminate-one-call-sibling-survives`, whose retained CIB answer
 // rejects the same late inputs without a replacement.
+/** The wire program read from the inline BPMN `xml` under `profile` and `options`; fails the test if it is not read. */
+async function inlineProgramWire(
+  xml: string, profile: string, options: Parameters<typeof readKernelProgram>[1],
+): Promise<Parameters<typeof kernelPort.decodeProgram>[0]> {
+  const read = await readKernelProgram({
+    bytes: new TextEncoder().encode(xml), overlay: null, profile, limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+  }, options);
+  assert.equal(read.kind, "read", JSON.stringify(read));
+  if (read.kind !== "read") throw new Error("the inline program is not read");
+  return JSON.parse(JSON.stringify(read.program));
+}
+
 /** The program of the corpus scenario at `scenarioPath` under its profile, and its stimuli's kernel inputs by command id. */
 async function scenarioProgram(scenarioPath: string) {
   const scenario = JSON.parse(await readFile(new URL(scenarioPath, projectRoot), "utf8")) as {
@@ -206,12 +218,7 @@ test("a durable timer arrival that raises a Conditional contest is unsupported, 
     <bpmn:sequenceFlow id="f5" sourceRef="B2" targetRef="E2"/><bpmn:endEvent id="E2"/>
   </bpmn:process>
 </bpmn:definitions>`;
-  const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
-  }, kernelProfileOptions([]));
-  assert.equal(read.kind, "read", JSON.stringify(read));
-  if (read.kind !== "read") return;
-  const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)));
+  const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
   assert.equal(kernelPort.admit(program), null);
   const started = kernelPort.step(program, null,
     kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0 }).input);
@@ -232,12 +239,7 @@ test("a wait's Script Task is the one of the called definition the wait runs in"
     <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Compute"/><bpmn:sequenceFlow id="f2" sourceRef="Compute" targetRef="E"/>
   </bpmn:process>
 </bpmn:definitions>`;
-  const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
-  }, { ...kernelProfileOptions([]), scriptTask: "javascript" });
-  assert.equal(read.kind, "read");
-  if (read.kind !== "read") return;
-  const wire = JSON.parse(JSON.stringify(read.program)) as { elements: Array<Record<string, { header: { id: string; origin: { sourceId: string } } }>> };
+  const wire = await inlineProgramWire(xml, "cibseven-2.2.0", { ...kernelProfileOptions([]), scriptTask: "javascript" }) as { elements: Array<Record<string, { header: { id: string; origin: { sourceId: string } } }>> };
   const version = (deployment: number) =>
     ({ key: "A", namespace: "urn:t", version: deployment, versionTag: null, deployment, tenant: null, sourceSha256: null });
   const scripts = wire.elements.flatMap((element) => {
@@ -266,12 +268,7 @@ test("a business Map keyed `$` round-trips through the interned continuation cod
     <bpmn:sequenceFlow id="f2" sourceRef="T" targetRef="E"/><bpmn:endEvent id="E"/>
   </bpmn:process>
 </bpmn:definitions>`;
-  const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "test-profile", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
-  }, kernelProfileOptions([]));
-  assert.equal(read.kind, "read", JSON.stringify(read));
-  if (read.kind !== "read") return;
-  const program = kernelPort.decodeProgram(JSON.parse(JSON.stringify(read.program)));
+  const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
   const text = (value: string) => ({ kind: "string", value });
   const entry = (name: string, value: unknown) => ({ name, value });
   const maps = [
