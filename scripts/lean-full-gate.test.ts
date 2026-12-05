@@ -1,12 +1,27 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const lakeWrapperPath = fileURLToPath(new URL("./lake.sh", import.meta.url));
+
+/**
+ * A scratch `PATH` whose `id` names a lock no real build holds and whose `lake` echoes its arguments. The wrapper's lock
+ * is the directory `/tmp/bpmn-lean-experiment-$(id -u).lake-build.lock`, so faking `id` keeps a test off the real one.
+ */
+async function fakeToolchain() {
+  const fakeBin = await mkdtemp(path.join(tmpdir(), "bpmn-lean-full-gate-"));
+  const lockOwner = path.basename(fakeBin);
+  const lockPath = `/tmp/bpmn-lean-experiment-${lockOwner}.lake-build.lock`;
+  await writeFile(path.join(fakeBin, "id"), `#!/bin/sh\nprintf '%s\\n' '${lockOwner}'\n`, { mode: 0o755 });
+  await writeFile(path.join(fakeBin, "lake"), "#!/bin/sh\nprintf '%s\\n' \"$*\"\n", { mode: 0o755 });
+  const { LEAN_FULL_GATE: _ambientGate, ...ambient } = process.env;
+  return { fakeBin, lockPath, undeclared: { ...ambient, PATH: `${fakeBin}:${process.env.PATH ?? ""}` } };
+}
 
 /**
  * A full-library build must be a declared gate, never a reflex.
@@ -21,13 +36,7 @@ const lakeWrapperPath = fileURLToPath(new URL("./lake.sh", import.meta.url));
  * The pass-through stays silent because retained memory receipts hash the build output.
  */
 test("the Lean wrapper requires a declared gate for every full-library build", async () => {
-  const fakeBin = await mkdtemp(path.join(tmpdir(), "bpmn-lean-full-gate-"));
-  const lockOwner = path.basename(fakeBin);
-  const lockPath = `/tmp/bpmn-lean-experiment-${lockOwner}.lake-build.lock`;
-  await writeFile(path.join(fakeBin, "id"), `#!/bin/sh\nprintf '%s\\n' '${lockOwner}'\n`, { mode: 0o755 });
-  await writeFile(path.join(fakeBin, "lake"), "#!/bin/sh\nprintf '%s\\n' \"$*\"\n", { mode: 0o755 });
-  const { LEAN_FULL_GATE: _ambientGate, ...ambient } = process.env;
-  const undeclared = { ...ambient, PATH: `${fakeBin}:${process.env.PATH ?? ""}` };
+  const { fakeBin, lockPath, undeclared } = await fakeToolchain();
   const run = (args: ReadonlyArray<string>, gate?: string) =>
     spawnSync(lakeWrapperPath, args, {
       encoding: "utf8",
@@ -77,6 +86,33 @@ test("the Lean wrapper requires a declared gate for every full-library build", a
       assert.equal(allowed.status, 0, `${args.length - 1} targets: ${allowed.stderr}`);
       assert.equal(allowed.stderr, "", "a permitted invocation must add no output");
     }
+  } finally {
+    await rm(lockPath, { recursive: true, force: true });
+    await rm(fakeBin, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Exit `75` is how a second Lean build learns that another holds the project lock (`ENGINEERING-POLICY.md`: `70` is a
+ * memory-brake breach and `75` a refused build). The refusal must also leave the holder's lock in place: the wrapper's
+ * cleanup trap is installed only after it takes the lock, so a refused build that released it would let a third build
+ * multiply the bounded memory peak.
+ */
+test("the Lean wrapper refuses a build with exit 75 while the project lock is held and leaves that lock alone", async () => {
+  const { fakeBin, lockPath, undeclared } = await fakeToolchain();
+  const run = () => spawnSync(lakeWrapperPath, ["build", "Kernel.Step"], { encoding: "utf8", timeout: 10_000, env: undeclared });
+  try {
+    await mkdir(lockPath);
+    const refused = run();
+    assert.equal(refused.status, 75, `${refused.stdout}${refused.stderr}`);
+    assert.equal(refused.stdout, "", "a refused build reached Lake");
+    assert.equal(refused.stderr, `LEAN_BUILD_REFUSED another Lean build is active, or the fail-closed lock remains at ${lockPath}\n`);
+    assert.ok(existsSync(lockPath), "a refused build released a lock it did not take");
+    await rm(lockPath, { recursive: true });
+    const free = run();
+    assert.equal(free.status, 0, `the same build without the lock: ${free.stderr}`);
+    assert.equal(free.stdout, "build Kernel.Step\n");
+    assert.ok(!existsSync(lockPath), "a finished build left its lock behind");
   } finally {
     await rm(lockPath, { recursive: true, force: true });
     await rm(fakeBin, { recursive: true, force: true });
