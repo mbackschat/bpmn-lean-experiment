@@ -699,22 +699,29 @@ export function cancelOccurrence(state, id) { return removeOccurrence(state, id)
 const hookFiles = (leanRegistry: string, tsRegistry: string): Readonly<Record<string, string>> => ({
   "Kernel/Hooks.lean": `module
 public import Kernel.State
-def refuse (code : String) : Nat → Nat := fun _ => 0
+def refuse (code : String) : Outcome := .error (.unsupported code)
 structure Hooks where
   /-- A transition hook. -/
-  arriveGateway : Nat → Nat := fun _ => refuse "gateway"
-  select : Nat → Except String Nat := fun _ => .error (.semanticFailure .invariant "select")
-  -- A notification and a query keep their own defaults.
-  cancelled : Nat → Nat := fun state => state
+  arriveGateway : Nat → State → Outcome := fun _ _ => refuse "gateway"
+  select : Nat → State → Except Failure Nat := fun _ _ => .error (.semanticFailure .invariant "select")
+  -- Notifications
+  cancelled : Nat → State → Outcome := fun _ state => .ok state
+  -- Queries and the evaluator
+  evaluate : Nat → Evaluation := fun _ => .failure "no-evaluator"
   catches : Nat → Option Nat := fun _ => none
+  competes : Nat → Bool := fun _ => false
+  startsFired : Nat → Except Failure (List Nat) := fun _ => .ok []
 `,
   "Kernel/Registry.lean": `module\npublic import Kernel.Feature.Flow\nnamespace Kernel.Registry\ndef hooks : Hooks :=\n  { ${leanRegistry} }\nend Kernel.Registry\n`,
   "packages/kernel/src/hooks.ts": `function refuse(code) { return code; }
 export const defaultHooks: Hooks = {
   arriveGateway: () => refuse("gateway"),
   select: () => semanticFailure(SemanticCause.Invariant, "select"),
-  cancelled: (_ctx, state) => state,
+  cancelled: (_ctx, _occurrence, state) => committed(state),
+  evaluate: () => ({ tag: EvaluationTag.Failure, code: "no-evaluator" }),
   catches: () => null,
+  competes: () => false,
+  startsFired: () => committed([]),
 };
 `,
   "packages/kernel/src/registry.ts": `import { gateway } from "./feature/flow.js";\nexport const hooks: Hooks = {\n  ...defaultHooks,\n  ${tsRegistry}\n};\n`,
@@ -729,6 +736,37 @@ test("the hook-defaults guard (KD7) needs every failing default filled, in both 
     "KD7 hook defaults packages/kernel/src/registry.ts: the registry leaves arriveGateway to its failing default, which would run in production",
   ]);
   assert.equal(hookDefaultFindings(emptyFixture()).length, 2, "an empty tree must fail in both languages");
+});
+
+/** The clean hook sources with each `[file, from, to]` applied, failing when a `from` is absent so a seed cannot silently do nothing. */
+function seededHooks(...edits: ReadonlyArray<readonly [string, string, string]>): Readonly<Record<string, string>> {
+  const files: Record<string, string> = { ...hookFiles("arriveGateway := Feature.Flow.gateway\n    select := fun state => .ok state", "arriveGateway: gateway,\n  select: (state) => state,") };
+  for (const [file, from, to] of edits) {
+    const text = files[file] ?? "";
+    assert.ok(text.includes(from), `${file} holds ${from}`);
+    files[file] = text.replace(from, to);
+  }
+  return files;
+}
+
+test("the hook-defaults guard (OD2 (1)) holds every transition default to a refusal, every notification to a no-op and every query to its absent answer", () => {
+  const lean = "Kernel/Hooks.lean";
+  const typeScript = "packages/kernel/src/hooks.ts";
+  assert.deepEqual(hookDefaultFindings(fixture(seededHooks())), []);
+  const failing = (edits: ReadonlyArray<readonly [string, string, string]>) => hookDefaultFindings(fixture(seededHooks(...edits))).join("\n");
+  assert.match(failing([[lean, 'fun _ state => .ok state', 'fun _ _ => refuse "cancelled"']]), /Kernel\/Hooks\.lean:\d+: notification cancelled does not default to a no-op/u);
+  assert.match(failing([[lean, 'fun _ state => .ok state', 'fun _ state => .error state']]), /notification cancelled does not default to a no-op/u);
+  assert.match(failing([[typeScript, "committed(state),\n  evaluate", "committed(initialState),\n  evaluate"]]), /packages\/kernel\/src\/hooks\.ts:\d+: notification cancelled does not default to a no-op/u);
+  assert.match(failing([[lean, "fun _ => none", "fun _ => some 0"]]), /Kernel\/Hooks\.lean:\d+: query catches does not default to its feature-absent answer/u);
+  assert.match(failing([[lean, "fun _ => false", "fun _ => true"]]), /query competes does not default to its feature-absent answer/u);
+  assert.match(failing([[typeScript, "startsFired: () => committed([])", "startsFired: () => committed([1])"]]), /hooks\.ts:\d+: query startsFired does not default to its feature-absent answer/u);
+  assert.match(failing([[typeScript, "tag: EvaluationTag.Failure", "tag: EvaluationTag.Success"]]), /query evaluate does not default to its feature-absent answer/u);
+  assert.match(failing([[lean, 'fun _ _ => .error (.semanticFailure .invariant "select")', "fun _ _ => .ok 0"]]), /query select does not default to its feature-absent answer/u);
+  assert.match(failing([[lean, 'fun _ _ => refuse "gateway"', "fun _ state => .ok state"]]), /Kernel\/Hooks\.lean:\d+: transition or input hook arriveGateway does not default to a refusal/u);
+  assert.match(failing([[typeScript, 'arriveGateway: () => refuse("gateway")', "arriveGateway: () => committed(0)"]]), /hooks\.ts:\d+: transition or input hook arriveGateway does not default to a refusal/u);
+  assert.match(failing([[lean, "  startsFired :", "  novel : Nat → Bool := fun _ => true\n  startsFired :"]]), /query novel has no declared feature-absent answer/u);
+  assert.match(failing([[typeScript, "  competes:", "  mystery: () => null,\n  competes:"]]), /hooks\.ts:\d+: mystery is no field of Kernel\/Hooks\.lean's structure Hooks/u);
+  assert.match(failing([[lean, "  -- Notifications\n", ""]]), /Kernel\/Hooks\.lean: structure Hooks has no `-- Notifications` section/u);
 });
 
 test("the unit-key guard (KD7) holds a node to its two builders and each comparator to its cached reads, and fails on an empty tree", () => {
