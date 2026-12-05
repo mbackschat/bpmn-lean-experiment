@@ -23,6 +23,10 @@ private theorem below_eq_true (outer inner : List ScopeSegment) :
   simp only [State.below, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.suffix_iff_eq_drop (l₁ := outer)]
   exact ⟨fun ⟨lt, tail⟩ => ⟨tail.symm, lt⟩, fun ⟨tail, lt⟩ => ⟨lt, tail.symm⟩⟩
 
+theorem placeArrival?_def (state : State) (place : ParkedPlace) : state.placeArrival? place =
+    if place.live state.slots.parkedMap then some { occurrence := place.occurrence, flow := place.flow } else none := by
+  unfold State.placeArrival?; rfl
+
 /-- A key lies strictly below a proper tail of itself only. -/
 theorem below_length {outer inner : List ScopeSegment} (below : State.below outer inner = true) :
     outer.length < inner.length :=

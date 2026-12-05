@@ -84,7 +84,7 @@ theorem filterMap_congr {α β : Type} {f g : α → Option β} : ∀ {l : List 
 /-- A place of the scope occurrence names the same arrival in both states. -/
 theorem placeArrival_congr {ctx ctx' : Ctx} {s t : State} {scope : ScopeOccurrenceId} (agree : PickAgree ctx ctx' s t scope)
     {p : ParkedPlace} (inScope : p.scope = scope) : t.placeArrival? p = s.placeArrival? p := by
-  unfold State.placeArrival? ParkedPlace.live
+  rw [Laws.State.placeArrival?_def, Laws.State.placeArrival?_def, Laws.State.live_def, Laws.State.live_def]
   by_cases here : p.occurrence.scope = scope
   · rw [agree.parked _ here]
   · have apart : (p.occurrence.scope == p.scope) = false := by simp [inScope, here]
@@ -93,28 +93,28 @@ theorem placeArrival_congr {ctx ctx' : Ctx} {s t : State} {scope : ScopeOccurren
 theorem first?_congr {m m' : ParkedIndex} {scope : ScopeOccurrenceId}
     (agree : ∀ p : ParkedPlace, p.scope = scope → ((m[p]?).isSome = true ↔ (m'[p]?).isSome = true))
     (element : ElementId) (flow : FlowId) : m'.first? scope element flow = m.first? scope element flow := by
-  unfold ParkedIndex.first?
+  simp only [Laws.State.first?_def]
   refine (getKeyGT?_filter_congr (fun k admitted => (agree k (inBucket_iff.mp admitted).1)) fun k k' ck kk' admitted =>
-    inBucket_iff.mpr (sandwich (a := ParkedPlace.bucketEdge 0 scope element flow) ⟨rfl, rfl, rfl⟩
+    inBucket_iff.mpr (sandwich (a := ParkedPlace.bucketEdge 0 scope element flow) (Laws.State.bucketEdge_inBucket ..)
       (inBucket_iff.mp admitted) (by simp [ck]) kk')).symm
 
 theorem last?_congr {m m' : ParkedIndex} {scope : ScopeOccurrenceId}
     (agree : ∀ p : ParkedPlace, p.scope = scope → ((m[p]?).isSome = true ↔ (m'[p]?).isSome = true))
     (element : ElementId) (flow : FlowId) : m'.last? scope element flow = m.last? scope element flow := by
-  unfold ParkedIndex.last?
+  simp only [Laws.State.last?_def]
   refine (getKeyLT?_filter_congr (fun k admitted => (agree k (inBucket_iff.mp admitted).1)) fun k k' ck k'k admitted =>
     inBucket_iff.mpr (sandwich (q := ParkedPlace.bucketEdge 3 scope element flow) (inBucket_iff.mp admitted)
-      ⟨rfl, rfl, rfl⟩ k'k ?_)).symm
+      (Laws.State.bucketEdge_inBucket ..) k'k ?_)).symm
   rw [Std.OrientedCmp.eq_swap (cmp := compare) (a := k), ck]
   simp [Ordering.swap]
 
 theorem lastCommitted?_congr {m m' : ParkedIndex} {scope : ScopeOccurrenceId}
     (agree : ∀ p : ParkedPlace, p.scope = scope → ((m[p]?).isSome = true ↔ (m'[p]?).isSome = true))
     (element : ElementId) (flow : FlowId) : m'.lastCommitted? scope element flow = m.lastCommitted? scope element flow := by
-  unfold ParkedIndex.lastCommitted?
+  simp only [Laws.State.lastCommitted?_def]
   refine (getKeyLT?_filter_congr (fun k admitted => (agree k (inBucket_iff.mp admitted).1)) fun k k' ck k'k admitted =>
     inBucket_iff.mpr (sandwich (q := ParkedPlace.freshEdge scope element flow) (inBucket_iff.mp admitted)
-      ⟨rfl, rfl, rfl⟩ k'k ?_)).symm
+      (Laws.State.freshEdge_inBucket ..) k'k ?_)).symm
   rw [Std.OrientedCmp.eq_swap (cmp := compare) (a := k), ck]
   simp [Ordering.swap]
 
@@ -143,7 +143,7 @@ theorem bucketCandidates_congr {ctx ctx' : Ctx} {s t : State} {scope : ScopeOccu
     simp only
     rw [last?_congr agree.index]
     refine filterMap_congr fun p member => placeArrival_congr agree ?_
-    unfold ParkedIndex.last? at member
+    rw [Laws.State.last?_def] at member
     exact mem_toList_filter member
   | declarationDepthFirst =>
     simp only
@@ -153,9 +153,9 @@ theorem bucketCandidates_congr {ctx ctx' : Ctx} {s t : State} {scope : ScopeOccu
     simp only [List.mem_cons, List.mem_append] at member
     rcases member with ((rfl | committed) | first) | last
     · rfl
-    · unfold ParkedIndex.lastCommitted? at committed; exact mem_toList_filter committed
-    · unfold ParkedIndex.first? at first; exact mem_toList_filter first
-    · unfold ParkedIndex.last? at last; exact mem_toList_filter last
+    · rw [Laws.State.lastCommitted?_def] at committed; exact mem_toList_filter committed
+    · rw [Laws.State.first?_def] at first; exact mem_toList_filter first
+    · rw [Laws.State.last?_def] at last; exact mem_toList_filter last
 
 /-- **A join slot's candidates read only its scope occurrence.** -/
 theorem slotCandidates_congr {ctx ctx' : Ctx} {s t : State} {slot : SlotKey}
@@ -177,18 +177,18 @@ theorem mem_slotCandidates_scope {ctx : Ctx} {s : State} {slot : SlotKey} {w : P
   have pScope : p.scope = slot.scope := by
     rw [← bScope]
     split at inside
-    · unfold ParkedIndex.last? at inside; exact mem_toList_filter inside
+    · rw [Laws.State.last?_def] at inside; exact mem_toList_filter inside
     · simp only [List.mem_cons, List.mem_append] at inside
       rcases inside with ((rfl | committed) | first) | last
       · rfl
-      · unfold ParkedIndex.lastCommitted? at committed; exact mem_toList_filter committed
-      · unfold ParkedIndex.first? at first; exact mem_toList_filter first
-      · unfold ParkedIndex.last? at last; exact mem_toList_filter last
-  unfold State.placeArrival? at found
+      · rw [Laws.State.lastCommitted?_def] at committed; exact mem_toList_filter committed
+      · rw [Laws.State.first?_def] at first; exact mem_toList_filter first
+      · rw [Laws.State.last?_def] at last; exact mem_toList_filter last
+  rw [Laws.State.placeArrival?_def] at found
   split at found
   · rename_i live
     cases found
-    simp only [ParkedPlace.live, Bool.and_eq_true, beq_iff_eq] at live
+    simp only [Laws.State.live_def, Bool.and_eq_true, beq_iff_eq] at live
     exact live.2.trans pScope
   · cases found
 

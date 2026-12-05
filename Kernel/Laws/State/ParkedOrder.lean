@@ -18,6 +18,141 @@ namespace Kernel.Laws.State
 
 open Kernel
 
+/-! ## The parking order's definitions as equations -/
+
+theorem compareTies_def (a b : ParkedTie) : ParkedTie.compareTies a b =
+    compareLex (compareOn (·.tag)) (compareLex (compareOn (·.rank))
+      (compareLex (fun a b : ParkedTie => UnitKey.breadth.val a.unit b.unit) (compareOn (·.number)))) a b := by
+  unfold ParkedTie.compareTies; rfl
+
+theorem parkedTie_committed (rank ordinal : Nat) : (Issue.committed ordinal).parkedTie rank = ⟨1, 0, .ofRoot .seed, ordinal⟩ := by
+  unfold Issue.parkedTie; rfl
+
+theorem parkedTie_fresh (rank : Nat) (unit : UnitKey) (index : Nat) : (Issue.fresh unit index).parkedTie rank = ⟨2, rank, unit, index⟩ := by
+  unfold Issue.parkedTie; rfl
+
+theorem ofArrival_def (rank : Nat) (occurrence : OccurrenceId) (flow : FlowId) :
+    ParkedPlace.ofArrival rank occurrence flow =
+      ⟨occurrence.scope, occurrence.element, flow, occurrence.ordinal.parkedTie rank, occurrence⟩ := by
+  unfold ParkedPlace.ofArrival; rfl
+
+@[simp] theorem ofArrival_scope (rank : Nat) (occurrence : OccurrenceId) (flow : FlowId) :
+    (ParkedPlace.ofArrival rank occurrence flow).scope = occurrence.scope := by
+  rw [ofArrival_def]
+
+@[simp] theorem ofArrival_element (rank : Nat) (occurrence : OccurrenceId) (flow : FlowId) :
+    (ParkedPlace.ofArrival rank occurrence flow).element = occurrence.element := by
+  rw [ofArrival_def]
+
+@[simp] theorem ofArrival_flow (rank : Nat) (occurrence : OccurrenceId) (flow : FlowId) :
+    (ParkedPlace.ofArrival rank occurrence flow).flow = flow := by
+  rw [ofArrival_def]
+
+@[simp] theorem ofArrival_tie (rank : Nat) (occurrence : OccurrenceId) (flow : FlowId) :
+    (ParkedPlace.ofArrival rank occurrence flow).tie = occurrence.ordinal.parkedTie rank := by
+  rw [ofArrival_def]
+
+@[simp] theorem ofArrival_occurrence (rank : Nat) (occurrence : OccurrenceId) (flow : FlowId) :
+    (ParkedPlace.ofArrival rank occurrence flow).occurrence = occurrence := by
+  rw [ofArrival_def]
+
+theorem bucketEdge_def (tag : Nat) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    ParkedPlace.bucketEdge tag scope element flow = ⟨scope, element, flow, ⟨tag, 0, .ofRoot .seed, 0⟩, OccurrenceId.anchor scope⟩ := by
+  unfold ParkedPlace.bucketEdge; rfl
+
+theorem live_def (parked : TreeMap OccurrenceId FlowId compare) (place : ParkedPlace) :
+    place.live parked = (parked[place.occurrence]? == some place.flow && place.occurrence.scope == place.scope) := by
+  unfold ParkedPlace.live; rfl
+
+theorem bucketsAbove_zero (index : ParkedIndex) (inside : ParkedPlace → Bool) (cursor : ParkedPlace) :
+    index.bucketsAbove inside 0 cursor = [] := by
+  unfold ParkedIndex.bucketsAbove; rfl
+
+theorem bucketsAbove_succ (index : ParkedIndex) (inside : ParkedPlace → Bool) (fuel : Nat) (cursor : ParkedPlace) :
+    index.bucketsAbove inside (fuel + 1) cursor = match index.getKeyGT? cursor with
+      | some place =>
+        if inside place then
+          place :: ParkedIndex.bucketsAbove index inside fuel (.bucketEdge 3 place.scope place.element place.flow)
+        else []
+      | none => [] := by
+  rw [ParkedIndex.bucketsAbove]; cases index.getKeyGT? cursor <;> rfl
+
+theorem buckets_def (index : ParkedIndex) : index.buckets = match index.minKey? with
+    | none => []
+    | some first =>
+      first :: index.bucketsAbove (fun _ => true) index.size (.bucketEdge 3 first.scope first.element first.flow) := by
+  unfold ParkedIndex.buckets; rfl
+
+theorem scopeBuckets_def (index : ParkedIndex) (scope : ScopeOccurrenceId) :
+    index.scopeBuckets scope = index.bucketsAbove (·.scope == scope) index.size (.bucketEdge 0 scope ⟨""⟩ ⟨""⟩) := by
+  unfold ParkedIndex.scopeBuckets; rfl
+
+theorem slot_def (place : ParkedPlace) : place.slot = ⟨place.scope, place.element⟩ := by
+  unfold ParkedPlace.slot; rfl
+
+@[simp] theorem slot_scope (place : ParkedPlace) : place.slot.scope = place.scope := by
+  rw [slot_def]
+
+@[simp] theorem slot_element (place : ParkedPlace) : place.slot.element = place.element := by
+  rw [slot_def]
+
+@[simp] theorem bucketEdge_scope (tag : Nat) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    (ParkedPlace.bucketEdge tag scope element flow).scope = scope := by
+  rw [bucketEdge_def]
+
+@[simp] theorem bucketEdge_element (tag : Nat) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    (ParkedPlace.bucketEdge tag scope element flow).element = element := by
+  rw [bucketEdge_def]
+
+@[simp] theorem bucketEdge_flow (tag : Nat) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    (ParkedPlace.bucketEdge tag scope element flow).flow = flow := by
+  rw [bucketEdge_def]
+
+theorem freshEdge_def (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    ParkedPlace.freshEdge scope element flow = ⟨scope, element, flow, ⟨1, 1, .ofRoot .seed, 0⟩, OccurrenceId.anchor scope⟩ := by
+  unfold ParkedPlace.freshEdge; rfl
+
+/-- A bucket's lower bound lies in it. -/
+theorem bucketEdge_inBucket (tag : Nat) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    (ParkedPlace.bucketEdge tag scope element flow).scope = scope ∧ (ParkedPlace.bucketEdge tag scope element flow).element = element ∧
+      (ParkedPlace.bucketEdge tag scope element flow).flow = flow := by
+  rw [bucketEdge_def]; exact ⟨rfl, rfl, rfl⟩
+
+/-- A bucket's fresh edge lies in it. -/
+theorem freshEdge_inBucket (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    (ParkedPlace.freshEdge scope element flow).scope = scope ∧ (ParkedPlace.freshEdge scope element flow).element = element ∧
+      (ParkedPlace.freshEdge scope element flow).flow = flow := by
+  rw [freshEdge_def]; exact ⟨rfl, rfl, rfl⟩
+
+theorem first?_def (index : ParkedIndex) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    index.first? scope element flow = (index.getKeyGT? (.bucketEdge 0 scope element flow)).filter (·.inBucket scope element flow) := by
+  unfold ParkedIndex.first?; rfl
+
+theorem last?_def (index : ParkedIndex) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    index.last? scope element flow = (index.getKeyLT? (.bucketEdge 3 scope element flow)).filter (·.inBucket scope element flow) := by
+  unfold ParkedIndex.last?; rfl
+
+theorem lastCommitted?_def (index : ParkedIndex) (scope : ScopeOccurrenceId) (element : ElementId) (flow : FlowId) :
+    index.lastCommitted? scope element flow =
+      (index.getKeyLT? (.freshEdge scope element flow)).filter (·.inBucket scope element flow) := by
+  unfold ParkedIndex.lastCommitted?; rfl
+
+/-- Join slots compare by scope occurrence, then element (`slotOrder`). -/
+theorem compare_slotKey (x y : SlotKey) :
+    compare x y = compareLex (compareOn (·.scope)) (compareOn (·.element.value)) x y := by
+  show slotOrder x y = _
+  unfold slotOrder; rfl
+
+theorem keepRuns_nil {α : Type} [BEq α] : keepRuns ([] : List α) = [] := by
+  unfold keepRuns; rfl
+
+theorem keepRuns_single {α : Type} [BEq α] (a : α) : keepRuns [a] = [a] := by
+  unfold keepRuns; rfl
+
+theorem keepRuns_cons_cons {α : Type} [BEq α] (a b : α) (rest : List α) :
+    keepRuns (a :: b :: rest) = if a == b then keepRuns (b :: rest) else a :: keepRuns (b :: rest) := by
+  rw [keepRuns]
+
 instance : Std.LawfulEqOrd ParkedPlace where
   eq_of_compare {a b} h := by
     have h : parkedOrder a b = .eq := h

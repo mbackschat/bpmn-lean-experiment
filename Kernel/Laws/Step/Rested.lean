@@ -380,9 +380,9 @@ theorem index_agree {s t : State} (covers : Laws.State.Covers s.slots.parkedInde
   rw [covers p, coversT p]
   constructor
   · rintro ⟨w, member, rfl⟩
-    exact ⟨w, mem_parkedList.mpr (by rw [← parked _ scope]; exact mem_parkedList.mp member), rfl⟩
+    exact ⟨w, mem_parkedList.mpr (by rw [← parked _ (by simpa only [Laws.State.ofArrival_scope] using scope)]; exact mem_parkedList.mp member), rfl⟩
   · rintro ⟨w, member, rfl⟩
-    exact ⟨w, mem_parkedList.mpr (by rw [parked _ scope]; exact mem_parkedList.mp member), rfl⟩
+    exact ⟨w, mem_parkedList.mpr (by rw [parked _ (by simpa only [Laws.State.ofArrival_scope] using scope)]; exact mem_parkedList.mp member), rfl⟩
 
 /-- Two settle records hold no place at `x` when neither state parks a fresh arrival there. -/
 theorem runs_agree {ctx ctx' : Ctx} (program : ctx'.program = ctx.program) {log log' : RunLog} {s t : State}
@@ -402,9 +402,9 @@ theorem runs_agree {ctx ctx' : Ctx} (program : ctx'.program = ctx.program) {log 
     rw [mem_runsOf, mem_runsOf]
     constructor
     · rintro ⟨w, member, fresh, rfl⟩
-      rw [committedS w member scope] at fresh; cases fresh
+      rw [committedS w member (by simpa only [Laws.State.ofArrival_scope] using scope)] at fresh; cases fresh
     · rintro ⟨w, member, fresh, rfl⟩
-      rw [committedT w member scope] at fresh; cases fresh
+      rw [committedT w member (by simpa only [Laws.State.ofArrival_scope] using scope)] at fresh; cases fresh
 
 /-- The order positions of committed issues read no run log. -/
 theorem positionLe_committed {ctx ctx' : Ctx} {a b : Issue} (ca : a.isFresh = false) (cb : b.isFresh = false) :
@@ -502,7 +502,7 @@ theorem orderJournal_rested {hooks : Hooks} (stable : OfferStable hooks) {progra
   obtain ⟨old, oldIn, rfl⟩ := compact_parked_of ran wIn
   have oldScope : renameScope (commitRenaming program.options.branchSchedule start log (ordered log settled))
       old.occurrence.scope = slot.scope := by
-    rw [← pScope]
+    rw [← pScope, Laws.State.ofArrival_scope]
     show _ = (renameId _ old.occurrence).scope
     rw [renameId_eq]
   have seedOut : ∀ y ∈ commitSeed settled,

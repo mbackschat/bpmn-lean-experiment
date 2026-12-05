@@ -217,9 +217,9 @@ theorem slotsAgree_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after
   · rw [formed.parkedIndexed p, formedAfter.parkedIndexed p]
     constructor
     · rintro ⟨w, member, rfl⟩
-      exact ⟨w, (same w scope).mpr member, rfl⟩
+      exact ⟨w, (same w (by simpa only [Laws.State.ofArrival_scope] using scope)).mpr member, rfl⟩
     · rintro ⟨w, member, rfl⟩
-      exact ⟨w, (same w scope).mp member, rfl⟩
+      exact ⟨w, (same w (by simpa only [Laws.State.ofArrival_scope] using scope)).mp member, rfl⟩
   · show ((scheduledRuns ctx.program.options.branchSchedule (runsOf log state))[p]?).isSome = true ↔
       ((scheduledRuns ctx.program.options.branchSchedule (runsOf (log.record unit) after))[p]?).isSome = true
     cases ctx.program.options.branchSchedule with
@@ -229,9 +229,9 @@ theorem slotsAgree_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {state after
       rw [mem_runsOf, mem_runsOf]
       constructor
       · rintro ⟨w, member, fresh, rfl⟩
-        exact ⟨w, (same w scope).mpr member, fresh, by rw [parkedRank_record unlogged (logged w member)]⟩
+        exact ⟨w, (same w (by simpa only [Laws.State.ofArrival_scope] using scope)).mpr member, fresh, by rw [parkedRank_record unlogged (logged w member)]⟩
       · rintro ⟨w, member, fresh, rfl⟩
-        have old := (same w scope).mp member
+        have old := (same w (by simpa only [Laws.State.ofArrival_scope] using scope)).mp member
         exact ⟨w, old, fresh, by rw [parkedRank_record unlogged (logged w old)]⟩
   · simp only [Laws.Hooks.positionLe_eq]
     exact notAfter_record unlogged (logged a aIn) (logged b bIn)

@@ -16,7 +16,7 @@ a join slot (scope occurrence, element) are each one key range; the bounds below
 bucket are tags 0 and 3, whatever the orientation of the occurrence key that breaks the last ties.
 -/
 
-@[expose] public section
+public section
 
 namespace Kernel
 

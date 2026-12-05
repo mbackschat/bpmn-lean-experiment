@@ -157,7 +157,7 @@ theorem clear_covers {index : ParkedIndex} {parked : ParkedMap} (covers : Covers
         obtain ⟨x, xIn, rfl⟩ := (covers p).mp (by simp [v])
         refine ⟨x, mem_parkedList.mpr ?_, rfl⟩
         rw [Std.ExtTreeMap.getElem?_filter', mem_parkedList.mp xIn]
-        simp_all [Option.filter, Parked.placeAt, ParkedPlace.ofArrival]
+        simp_all [Option.filter, Parked.placeAt, Laws.State.ofArrival_def]
       · cases member
   · rintro ⟨x, xIn, rfl⟩
     have xf := mem_parkedList.mp xIn
@@ -172,7 +172,7 @@ theorem clear_covers {index : ParkedIndex} {parked : ParkedMap} (covers : Covers
         cases xf
         obtain ⟨u, got⟩ := Option.isSome_iff_exists.mp ((covers _).mpr ⟨x, mem_parkedList.mpr v, rfl⟩)
         rw [got]
-        simp_all [Option.filter, Parked.placeAt, ParkedPlace.ofArrival]
+        simp_all [Option.filter, Parked.placeAt, Laws.State.ofArrival_def]
       · cases xf
 
 end Kernel.Laws.State

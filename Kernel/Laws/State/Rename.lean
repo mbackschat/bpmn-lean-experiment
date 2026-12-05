@@ -723,7 +723,8 @@ theorem renameParkedIndex_covers {r : Issue → Issue} {m : ParkedMap} {index : 
     fun found => Keyed.rekey_getElem?_of (g := fun flow => flow) apart found
   have placed : ∀ {o : OccurrenceId} {f : FlowId} {w : Parked}, Parked.placeAt 0 w = Parked.placeAt 0 { occurrence := o, flow := f } →
       w.occurrence = o ∧ w.flow = f := fun same =>
-    ⟨congrArg ParkedPlace.occurrence same, congrArg ParkedPlace.flow same⟩
+    ⟨by simpa only [Laws.State.ofArrival_occurrence] using congrArg ParkedPlace.occurrence same,
+      by simpa only [Laws.State.ofArrival_flow] using congrArg ParkedPlace.flow same⟩
   intro p
   unfold renameParkedIndex
   rw [renameParkedIndex_inserted, renameParkedIndex_erased]

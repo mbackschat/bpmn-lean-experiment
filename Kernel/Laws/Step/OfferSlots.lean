@@ -18,10 +18,10 @@ namespace Kernel.Laws.Step
 open Kernel Kernel.Step Kernel.Laws.State
 
 theorem mem_keepRuns {α : Type} [BEq α] [LawfulBEq α] : ∀ {l : List α} {x : α}, x ∈ keepRuns l ↔ x ∈ l
-  | [], _ => by simp [keepRuns]
-  | [_], _ => by simp [keepRuns]
+  | [], _ => by simp [Laws.State.keepRuns_nil, Laws.State.keepRuns_single, Laws.State.keepRuns_cons_cons]
+  | [_], _ => by simp [Laws.State.keepRuns_nil, Laws.State.keepRuns_single, Laws.State.keepRuns_cons_cons]
   | a :: b :: rest, x => by
-    rw [keepRuns]
+    rw [Laws.State.keepRuns_cons_cons]
     split
     · rename_i same
       obtain rfl := beq_iff_eq.mp same
@@ -32,11 +32,11 @@ theorem mem_keepRuns {α : Type} [BEq α] [LawfulBEq α] : ∀ {l : List α} {x 
 /-- Keeping each run once of a list in order leaves it in strict order. -/
 theorem keepRuns_sorted {α : Type} [Ord α] [Std.TransOrd α] [Std.LawfulEqOrd α] [BEq α] [LawfulBEq α] :
     ∀ {l : List α}, l.Pairwise (fun a b => compare a b ≠ .gt) → (keepRuns l).Pairwise (fun a b => compare a b = .lt)
-  | [], _ => by simp [keepRuns]
-  | [_], _ => by simp [keepRuns]
+  | [], _ => by simp [Laws.State.keepRuns_nil, Laws.State.keepRuns_single, Laws.State.keepRuns_cons_cons]
+  | [_], _ => by simp [Laws.State.keepRuns_nil, Laws.State.keepRuns_single, Laws.State.keepRuns_cons_cons]
   | a :: b :: rest, sorted => by
     have tail := sorted.of_cons
-    rw [keepRuns]
+    rw [Laws.State.keepRuns_cons_cons]
     split
     · exact keepRuns_sorted tail
     · rename_i apart
@@ -70,7 +70,7 @@ theorem placesAbove_le_size (m : ParkedIndex) (c : ParkedPlace) : placesAbove m 
 /-- The buckets of an index lie in it, in strictly increasing order. -/
 theorem buckets_sorted {m : ParkedIndex} (tagged : Tagged m) :
     m.buckets.Pairwise (fun a b => compare a b = .lt) ∧ ∀ p ∈ m.buckets, (m[p]?).isSome = true := by
-  unfold ParkedIndex.buckets
+  simp only [Laws.State.buckets_def]
   cases first : m.minKey? with
   | none => simp
   | some k =>
@@ -90,7 +90,7 @@ theorem buckets_sorted {m : ParkedIndex} (tagged : Tagged m) :
 /-- Every place of an index lies in the bucket of one of its buckets. -/
 theorem buckets_complete {m : ParkedIndex} (tagged : Tagged m) {k : ParkedPlace} (member : (m[k]?).isSome = true) :
     ∃ p ∈ m.buckets, InBucket k p.scope p.element p.flow := by
-  unfold ParkedIndex.buckets
+  simp only [Laws.State.buckets_def]
   have contains : m.contains k = true := by rw [Std.ExtTreeMap.contains_eq_isSome_getElem?]; exact member
   cases first : m.minKey? with
   | none =>
@@ -119,6 +119,7 @@ theorem buckets_complete {m : ParkedIndex} (tagged : Tagged m) {k : ParkedPlace}
 theorem scopeBuckets_sorted {m : ParkedIndex} (tagged : Tagged m) (scope : ScopeOccurrenceId) :
     (m.scopeBuckets scope).Pairwise (fun a b => compare a b = .lt) ∧
       ∀ p ∈ m.scopeBuckets scope, (m[p]?).isSome = true ∧ p.scope = scope := by
+  rw [Laws.State.scopeBuckets_def]
   obtain ⟨sorted, later⟩ := bucketsAbove_sorted (inside := (·.scope == scope)) tagged m.size
     (ParkedPlace.bucketEdge 0 scope ⟨""⟩ ⟨""⟩)
   exact ⟨sorted, fun p inside => ⟨(later p inside).1, by simpa using (later p inside).2.2⟩⟩
@@ -127,12 +128,12 @@ theorem scopeBuckets_sorted {m : ParkedIndex} (tagged : Tagged m) (scope : Scope
 theorem scopeBuckets_congr {m m' : ParkedIndex} (tagged : Tagged m) (tagged' : Tagged m') {scope : ScopeOccurrenceId}
     (agree : ∀ k : ParkedPlace, k.scope = scope → ((m[k]?).isSome = true ↔ (m'[k]?).isSome = true)) :
     m.scopeBuckets scope = m'.scopeBuckets scope := by
-  unfold ParkedIndex.scopeBuckets
+  simp only [Laws.State.scopeBuckets_def]
   rw [bucketsAbove_fuel tagged m.size (max m.size m'.size) _ (placesAbove_le_size m _)
       (Nat.le_trans (placesAbove_le_size m _) (Nat.le_max_left _ _)),
     bucketsAbove_fuel tagged' m'.size (max m.size m'.size) _ (placesAbove_le_size m' _)
       (Nat.le_trans (placesAbove_le_size m' _) (Nat.le_max_right _ _))]
-  exact bucketsAbove_congr agree _ _ rfl
+  exact bucketsAbove_congr agree _ _ (Laws.State.bucketEdge_scope ..)
 
 /-- The scope occurrences `joinSlots` reads are those holding a place. -/
 theorem mem_joinScopes {m : ParkedIndex} (tagged : Tagged m) {scope : ScopeOccurrenceId} :
@@ -163,14 +164,14 @@ theorem mem_joinSlots {s : State} {slot : SlotKey} :
 where
   scopeBuckets_scope {m : ParkedIndex} {scope : ScopeOccurrenceId} {p : ParkedPlace}
       (member : p ∈ m.scopeBuckets scope) : (ParkedPlace.slot p).scope = scope := by
-    unfold ParkedIndex.scopeBuckets at member
+    simp only [Laws.State.scopeBuckets_def] at member
     have := bucketsAbove_inside member
-    simpa [ParkedPlace.slot] using this
+    simpa [Laws.State.slot_def] using this
   bucketsAbove_inside {m : ParkedIndex} {inside : ParkedPlace → Bool} :
       ∀ {n : Nat} {c p : ParkedPlace}, p ∈ m.bucketsAbove inside n c → inside p = true
-    | 0, _, _, member => by cases member
+    | 0, _, _, member => by rw [Laws.State.bucketsAbove_zero] at member; cases member
     | n + 1, c, p, member => by
-      simp only [ParkedIndex.bucketsAbove] at member
+      simp only [Laws.State.bucketsAbove_zero, Laws.State.bucketsAbove_succ] at member
       split at member
       · split at member
         · rcases List.mem_cons.mp member with rfl | rest
@@ -196,7 +197,7 @@ theorem scopeSlots_sorted {s : State} (tagged : Tagged s.slots.parkedIndex) (sco
   rw [scopeSlots_def]
   refine ⟨keepRuns_sorted (List.pairwise_map.mpr (sorted.imp fun lt => slot_le (by simp [lt]))), fun slot inside => ?_⟩
   obtain ⟨p, member, rfl⟩ := List.mem_map.mp (mem_keepRuns.mp inside)
-  exact (members p member).2
+  rw [Laws.State.slot_scope]; exact (members p member).2
 
 /-- **`joinSlots` lists each join slot once, in key order.** -/
 theorem joinSlots_sorted {s : State} (tagged : Tagged s.slots.parkedIndex) :
@@ -206,7 +207,7 @@ theorem joinSlots_sorted {s : State} (tagged : Tagged s.slots.parkedIndex) :
     keepRuns_sorted (List.pairwise_map.mpr ((buckets_sorted tagged).1.imp fun lt => scope_le (by simp [lt])))
   refine List.pairwise_flatMap.mpr ⟨fun scope _ => (scopeSlots_sorted tagged scope).1, scopes.imp fun lt x xin y yin => ?_⟩
   rw [← (scopeSlots_sorted tagged _).2 x xin, ← (scopeSlots_sorted tagged _).2 y yin] at lt
-  show compareLex (compareOn (·.scope)) (compareOn (·.element.value)) x y = .lt
+  rw [Laws.State.compare_slotKey]
   simp only [compareLex, compareOn]
   rw [lt]; rfl
 
@@ -221,7 +222,7 @@ theorem slotPick_joinSlots {ctx : Ctx} {s : State} (tagged : Tagged s.slots.park
   obtain ⟨bMember, bScope⟩ := (scopeBuckets_sorted tagged slot.scope).2 b inside
   have named : b.slot = slot := by
     cases slot
-    simp only [ParkedPlace.slot, SlotKey.mk.injEq]
+    simp only [Laws.State.slot_def, SlotKey.mk.injEq]
     exact ⟨bScope, beq_iff_eq.mp element⟩
   refine mem_joinSlots.mpr ⟨(mem_joinScopes tagged).mpr ⟨b, bMember, bScope⟩, ?_⟩
   rw [scopeSlots_def]

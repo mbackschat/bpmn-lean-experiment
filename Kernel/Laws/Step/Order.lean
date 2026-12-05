@@ -714,14 +714,15 @@ theorem mem_runsOf {log : RunLog} {s : State} {p : ParkedPlace} :
 
 /-- An arrival's place names it. -/
 theorem placeAt_inj {v w : Parked} {r q : Nat} (same : v.placeAt r = w.placeAt q) : v = w := by
-  have occurrences : v.occurrence = w.occurrence := congrArg ParkedPlace.occurrence same
-  have flows : v.flow = w.flow := congrArg ParkedPlace.flow same
+  have occurrences : v.occurrence = w.occurrence := by
+    simpa only [Laws.State.ofArrival_occurrence] using congrArg ParkedPlace.occurrence same
+  have flows : v.flow = w.flow := by simpa only [Laws.State.ofArrival_flow] using congrArg ParkedPlace.flow same
   cases v; cases w; simp_all
 
 /-- A place names the arrival it is the place of. -/
 theorem placeAt_names {v : Parked} {r : Nat} {p : ParkedPlace} (placed : v.placeAt r = p) :
     v = ⟨p.occurrence, p.flow⟩ := by
-  subst placed; rfl
+  subst placed; simp only [Laws.State.ofArrival_occurrence, Laws.State.ofArrival_flow]
 
 /-- Re-reading arrivals leaves every place that is none of theirs as it was. -/
 theorem rereadOne_other {log : RunLog} {s : State} {p : ParkedPlace} :

@@ -145,11 +145,11 @@ theorem mem_slotCandidates {ctx : Ctx} {state : State} {slot : SlotKey} {waiting
   obtain ⟨first, _, candidate⟩ := List.mem_flatMap.mp member
   unfold bucketCandidates at candidate
   obtain ⟨place, _, found⟩ := List.mem_filterMap.mp candidate
-  unfold State.placeArrival? at found
+  rw [Laws.State.placeArrival?_def] at found
   split at found
   · rename_i live
     cases found
-    simp only [ParkedPlace.live, Bool.and_eq_true, beq_iff_eq] at live
+    simp only [Laws.State.live_def, Bool.and_eq_true, beq_iff_eq] at live
     exact Laws.State.mem_parkedList.mpr live.1
   · cases found
 
