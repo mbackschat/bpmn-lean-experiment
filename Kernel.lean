@@ -288,6 +288,7 @@ public import Kernel.State.Root
 public import Kernel.State.Slots
 public import Kernel.State.Summarized
 public import Kernel.State.Token
+public import Kernel.State.Touched
 public import Kernel.State.Tree
 public import Kernel.State.Variables
 public import Kernel.State.Wait

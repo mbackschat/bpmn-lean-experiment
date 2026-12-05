@@ -510,7 +510,8 @@ theorem moveRuns_runMap (r : Issue → Issue) (found : List (RunKey × RunRecord
   have put : ∀ (m : RunMap) (e : RunKey × RunRecord), m.put (renamedRun r (e.2.toRun e.1)) =
       m.insert (runMove r e.1 e.2).1 (runMove r e.1 e.2).2 := fun _ _ => by
     rw [RunMap.put_eq, key_mk, toRecord_mk, toRun_eq]
-  unfold Compensations.moveRuns moveFound
+  unfold Compensations.moveRuns
+  rw [Keyed.moveFound_def]
   rw [putRuns_runMap, removeRuns_runMap]
   simp only [List.foldl_map, List.map_map, Function.comp_def, put, erased]
 
@@ -574,7 +575,7 @@ theorem renameSlots_runs_of {r : Issue → Issue} {slots : FeatureSlots} {run : 
     (covers : RunsCover r slots.compensation) (member : run ∈ (renameSlots r slots).compensation.runs) :
     ∃ old ∈ slots.compensation.runs, renamedRun r old = run := by
   rw [runs_eq, renameSlots_runMap covers, mem_runList] at member
-  obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? member
+  obtain ⟨k, v, found, renamed⟩ := Keyed.rekey_getElem? (by rw [Keyed.moveAll_def] at member; exact member)
   refine ⟨v.toRun k, mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using found), ?_⟩
   rw [← toRun_toRecord run, ← renamed.1, ← renamed.2]
   simp only [toRun_eq]
@@ -608,7 +609,7 @@ theorem renameSlots_runs_perm {r : Issue → Issue} {slots : FeatureSlots} (cove
                                                     leave := record.leave.map (renameId r)
                                                     resume := record.resume.map (renameResume r) })
       (fun a b a' b' aFound bFound same => ?_) found
-    · simpa only [key_mk, toRecord_mk, moveAll, runMove] using rekeyed
+    · simpa only [key_mk, toRecord_mk, Keyed.moveAll_def, runMove] using rekeyed
     · have aIn : a'.toRun a ∈ slots.compensation.runs := mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using aFound)
       have bIn : b'.toRun b ∈ slots.compensation.runs := mem_runList.mpr (by simpa only [key_toRun, toRecord_toRun] using bFound)
       have keys := apart _ aIn _ bIn (by simpa only [scope_toRun] using congrArg RunKey.scope same) (by simpa only [trigger_toRun] using congrArg RunKey.trigger same)
@@ -994,6 +995,7 @@ theorem renameState_maps (r p : Issue → Issue) (c : Continuation → Continuat
     (renameState r p c s).slots.parkedMap = moveAll (fun k f => (renameId r k, f)) s.slots.parkedMap ∧
     (renameState r p c s).slots.heldMap = moveAll (fun k v => (renameId r k, renameScope r v)) s.slots.heldMap ∧
     (renameState r p c s).batchTokens = s.batchTokens ∧ (renameState r p c s).queuedTokens = s.queuedTokens := by
+  simp only [Keyed.moveAll_def]
   unfold renameState
   split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
@@ -1104,6 +1106,7 @@ theorem renameTouched_eq {r p : Issue → Issue} {c : Continuation → Continuat
   unfold renameTouched renameState renamedContent renameSlotsAt
   simp only [bulk, Bool.false_eq_true, ↓reduceIte]
   rw [scopes, variables, occurrences, items, parked, held, multi, arrivals]
+  simp only [Keyed.moveAll_def]
   rfl
 
 end Touched

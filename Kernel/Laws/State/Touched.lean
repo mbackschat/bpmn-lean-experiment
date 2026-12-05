@@ -2,6 +2,7 @@ module
 
 public import Kernel.State.Rename
 public import Kernel.Laws.State.Keyed
+import all Kernel.State.Touched
 
 /-! # Laws of the state: a map moved at its touched entries (DC12, DC21)
 
@@ -20,6 +21,33 @@ namespace Kernel.Laws.State.Keyed
 open Kernel
 
 variable {κ ν : Type} [Ord κ] [Std.TransOrd κ] [Std.LawfulEqOrd κ]
+
+/-! ## The four lookups' bodies
+
+What `Kernel.State.Touched` computes, stated once for the laws that read it (guard 5): this is the one module that sees
+its bodies. -/
+
+omit [Std.LawfulEqOrd κ] in
+theorem foundEntries_def (touched : List κ) (m : TreeMap κ ν compare) :
+    foundEntries touched m = touched.filterMap fun k => (m[k]?).map (k, ·) := by
+  unfold foundEntries; rfl
+
+omit [Std.LawfulEqOrd κ] in
+theorem touchedFound_def (moves : κ → Bool) (bound : Nat) (touched : Unit → List κ) (m : TreeMap κ ν compare) :
+    touchedFound moves bound touched m =
+      if m.size ≤ bound then m.toList.filter (moves ·.1) else foundEntries (touched ()) m := by
+  unfold touchedFound; rfl
+
+omit [Std.LawfulEqOrd κ] in
+theorem moveAll_def (move : κ → ν → κ × ν) (m : TreeMap κ ν compare) :
+    moveAll move m = m.foldl (fun acc k v => acc.insert (move k v).1 (move k v).2) ∅ := by
+  unfold moveAll; rfl
+
+omit [Std.LawfulEqOrd κ] in
+theorem moveFound_def (found moved : List (κ × ν)) (m : TreeMap κ ν compare) :
+    moveFound found moved m =
+      moved.foldl (fun map entry => map.insert entry.1 entry.2) (found.foldl (fun kept entry => kept.erase entry.1) m) := by
+  unfold moveFound; rfl
 
 omit [Std.LawfulEqOrd κ] in
 theorem mem_foundEntries {touched : List κ} {m : TreeMap κ ν compare} {e : κ × ν} :
