@@ -288,6 +288,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
   · exact called
   · exact triggers
   · exact formed.parkedTargets.sub cleared.slots.parked
+  · exact formed.parkedArrived.sub cleared.slots.parked fun _ member => cleared.occurrencesSublist.subset member
   · exact cleared.slots.indexed formed.parkedIndexed
   · exact formed.rounds.frame cleared.offerRounds cleared.transitions
   · exact covered
@@ -349,7 +350,7 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
   case covered =>
     exact formed.covered.within (SlotsWithin.same prunes.slots) prunes.scopes (fun _ member => kept member) items
       (.of_eq prunes.issued) grows prunes.occurrenceGrows
@@ -444,6 +445,8 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   case called => exact formed.called.frame prunes.calledIn prunes.scopeMap
   case triggers => exact prunes.slots ▸ formed.triggers
   case parkedTargets => exact prunes.slots ▸ formed.parkedTargets
+  case parkedArrived =>
+    exact formed.parkedArrived.sub (fun _ member => prunes.slots ▸ member) fun _ member => prunes.occurrences.subset member
   case parkedIndexed => exact (SlotsWithin.same prunes.slots).indexed formed.parkedIndexed
   case rounds => exact formed.rounds.frame prunes.offerRounds prunes.transitions
   case busy => exact busy
@@ -547,7 +550,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
   case covered =>
     exact formed.covered.shrink (fun _ member => left.scopesSubset member) (fun _ member => kept member)
       (fun item member => ((left.items item).mp member).1) (.of_eq left.issued) grows left.occurrenceGrows
@@ -671,6 +674,7 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   case called => exact called
   case triggers => exact triggers
   case parkedTargets => exact formed.parkedTargets.sub left.slots.parked
+  case parkedArrived => exact formed.parkedArrived.sub left.slots.parked fun _ member => left.occurrencesSublist.subset member
   case parkedIndexed => exact left.slots.indexed formed.parkedIndexed
   case rounds => exact formed.rounds.frame left.offerRounds left.transitions
   case busy => exact busy

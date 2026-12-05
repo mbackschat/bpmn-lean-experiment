@@ -400,6 +400,19 @@ theorem compact_parkedTargets {program : Program} (ran : compactSpec schedule st
   obtain ⟨target, join⟩ := targets old inside
   exact ⟨by simpa [renamedParked, renameId_eq] using target, by simpa [renamedParked, renameId_eq] using join⟩
 
+/-- The commit keeps every parked arrival's record arriving by its flow: it renames a record with the arrival, and no
+other record onto the arrival's issued key (`renamed_apart`). -/
+theorem compact_parkedArrived (ran : compactSpec schedule start log s = .ok t) (counted : CountersFrom start s)
+    (issued : IssuedBelow s) (owned : Owned s) (rooted : Rooted s)
+    (keys : ∀ occurrence ∈ s.occurrences, occurrence.id.scope = occurrence.scope) (settled : SlotsSettled s)
+    (arrived : ParkedArrived s) : ParkedArrived t := by
+  intro waiting member occurrence present named
+  obtain ⟨old, inside, rfl⟩ := compact_parked_of ran member
+  obtain ⟨original, originalIn, rfl⟩ := compact_occurrence_eq ran present
+  have same := renamed_apart counted issued owned rooted keys (settled.parked old inside).1 originalIn
+    (by simpa [renamedParked] using named.symm)
+  simpa [renamedParked] using arrived old inside original originalIn same.symm
+
 /-- The running bodies a commit leaves: the settled state's, renamed. -/
 theorem compact_bodies (ran : compactSpec schedule start log s = .ok t) {run : MultiInstanceRun}
     (member : run ∈ t.slots.multiInstances) :

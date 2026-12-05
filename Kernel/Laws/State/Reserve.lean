@@ -180,7 +180,7 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
   case covered =>
     have table := reserves.table formed.issuer
     have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, reserves.scopes]
@@ -402,6 +402,13 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   case called => exact formed.called.frame reserves.calledIndex reserves.scopeMap
   case triggers => exact reserves.slots ▸ formed.triggers
   case parkedTargets => exact reserves.slots ▸ formed.parkedTargets
+  case parkedArrived =>
+    -- the reservation's key is fresh, and a parked arrival's was issued
+    intro waiting parked occurrence present named
+    rw [reserves.slots] at parked
+    rcases members occurrence present with rfl | old
+    · exact absurd (named ▸ (formed.settled.parked waiting parked).1) fresh
+    · exact formed.parkedArrived waiting parked occurrence old named
   case parkedIndexed => exact (SlotsWithin.same reserves.slots).indexed formed.parkedIndexed
   case rounds => exact formed.rounds.frame reserves.offerRounds reserves.transitions
   case reach => exact reach
@@ -535,7 +542,7 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
   case covered =>
     have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, starts_.scopes]
     have itemsOld : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems := fun _ inside =>
@@ -781,6 +788,13 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   case called => exact formed.called.frame starts_.calledIndex starts_.scopeMap
   case triggers => exact starts_.slots ▸ formed.triggers
   case parkedTargets => exact starts_.slots ▸ formed.parkedTargets
+  case parkedArrived =>
+    -- starting a reservation moves its begun flag only
+    intro waiting parked found inside named
+    rw [starts_.slots] at parked
+    rcases members found inside with rfl | ⟨old, _⟩
+    · exact formed.parkedArrived waiting parked occurrence member named
+    · exact formed.parkedArrived waiting parked found old named
   case parkedIndexed => exact (SlotsWithin.same starts_.slots).indexed formed.parkedIndexed
   case rounds => exact formed.rounds.frame starts_.offerRounds starts_.transitions
   case reach => exact reach

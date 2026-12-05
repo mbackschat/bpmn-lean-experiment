@@ -158,6 +158,7 @@ theorem initial_wellFormed (instanceId : String) (variables : List (String × Va
   triggers := fun _ => by simp only [initial_eq, Std.ExtTreeMap.getD_empty, runMap_keys_empty, List.map_nil,
       List.count_nil]
   parkedTargets := fun _ member => by simp only [initial_eq, parkedList_empty, List.not_mem_nil] at member
+  parkedArrived := fun _ member => by simp only [initial_eq, parked_mk, parkedList_empty, List.not_mem_nil] at member
   parkedIndexed := fun _ => by simp only [initial_eq, Std.ExtTreeMap.not_mem_empty, not_false_eq_true, getElem?_neg,
       Option.isSome_none, Bool.false_eq_true, parkedList_empty, List.not_mem_nil, false_and, exists_false]
   rounds := .empty (by simp only [initial_eq]) (by simp only [initial_eq])

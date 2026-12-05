@@ -983,9 +983,22 @@ structure WellFormed (program : Program) (s : State) : Prop where
   called : CalledIndexed s
   triggers : TriggersCounted s.slots.compensation
   parkedTargets : ParkedTargets program s.slots.parkedMap
+  parkedArrived : ParkedArrived s
   parkedIndexed : ParkedIndexed s
   rounds : RoundsCounted s
   covered : RenameCovered s
+
+/-- **DC23's `record`**: a parked arrival's occurrence record, while one stands, arrived by the arrival's flow, in the
+arrival's scope occurrence (`Owned.occurrenceKeys`), at the element the flow leads to (`ParkedTargets`,
+`Owned.occurrenceElements`). -/
+theorem WellFormed.parkedRecord {program : Program} {s : State} (formed : WellFormed program s) {waiting : Parked}
+    (parked : waiting ∈ s.slots.parked) {occurrence : Occurrence} (present : occurrence ∈ s.occurrences)
+    (named : occurrence.id = waiting.occurrence) :
+    occurrence.incoming = some waiting.flow ∧ occurrence.scope = waiting.occurrence.scope ∧
+      program.target? waiting.flow = some occurrence.element :=
+  ⟨formed.parkedArrived waiting parked occurrence present named,
+    by rw [← formed.owned.occurrenceKeys occurrence present, named],
+    by rw [← formed.owned.occurrenceElements occurrence present, named]; exact (formed.parkedTargets waiting parked).target⟩
 
 /-- An open item of a well-formed state with a committed ordinal has it below its occurrence's counter: its occurrence
 stands (`Owned.itemOccurrences`). -/

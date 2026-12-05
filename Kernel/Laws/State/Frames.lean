@@ -941,6 +941,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   called := formed.called.frame narrows.calledIn narrows.scopeMap
   triggers := narrows.triggers formed.triggers
   parkedTargets := formed.parkedTargets.sub narrows.slots.parked
+  parkedArrived := formed.parkedArrived.sub narrows.slots.parked fun _ member => narrows.occurrences ▸ member
   parkedIndexed := narrows.slots.indexed formed.parkedIndexed
   rounds := narrows.rounds formed.rounds
   covered := formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items

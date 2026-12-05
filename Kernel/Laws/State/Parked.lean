@@ -143,6 +143,19 @@ theorem ParkedTargets.insert {program : Program} {m : ParkedMap} (targets : Park
     · exact target
     · exact targets waiting old
 
+/-- Every parked arrival's occurrence record, while one stands, arrived by the arrival's flow (DC23's `record`):
+`Feature.Flow.join` parks only the arriving occurrence, on the flow it arrived by, and a writer that replaces a record
+replaces a reservation or a fresh key, which nothing parks. It claims nothing of an arrival whose record has left, which
+`Step.parkedPosition` reads by its key's issue. -/
+def ParkedArrived (s : State) : Prop :=
+  ∀ waiting ∈ s.slots.parked, ∀ occurrence ∈ s.occurrences, occurrence.id = waiting.occurrence →
+    occurrence.incoming = some waiting.flow
+
+/-- A state whose arrivals and records were all `s`'s keeps the records' flows. -/
+theorem ParkedArrived.sub {s t : State} (arrived : ParkedArrived s) (parked : ∀ w ∈ t.slots.parked, w ∈ s.slots.parked)
+    (occurrences : ∀ o ∈ t.occurrences, o ∈ s.occurrences) : ParkedArrived t :=
+  fun waiting member occurrence present named => arrived waiting (parked waiting member) occurrence (occurrences _ present) named
+
 /-- `index` holds exactly the rank-0 places of the arrivals of `parked` (`Kernel.State.ParkedOrder`). -/
 def Covers (index : ParkedIndex) (parked : ParkedMap) : Prop :=
   ∀ place, (index[place]?).isSome = true ↔ ∃ w ∈ parkedList parked, place = w.placeAt 0

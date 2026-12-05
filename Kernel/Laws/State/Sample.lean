@@ -147,6 +147,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
     simp [sample, rootScope, childScope]
   triggers := fun _ => by simp [sample]
   parkedTargets := fun _ member => by simp [sample] at member
+  parkedArrived := fun _ member => by simp [sample] at member
   parkedIndexed := fun _ => by simp [sample]
   rounds := .empty (by simp [sample]) (by simp [sample])
   covered := by

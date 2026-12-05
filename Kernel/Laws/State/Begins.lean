@@ -513,7 +513,7 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
   case covered =>
     have table := begins.table formed.issuer
     have queuedOld : ∀ request, Queued after request → Queued before request := fun _ queued =>
@@ -792,6 +792,14 @@ theorem Begins.wellFormed {before after : State} {request : BeginRequest} {role 
   case called => exact formed.called.frame begins.calledIndex begins.scopeMap
   case triggers => exact begins.slots ▸ formed.triggers
   case parkedTargets => exact begins.slots ▸ formed.parkedTargets
+  case parkedArrived =>
+    -- a parked arrival's identity was issued and its record is begun, which no begun identity is (`unarmed`)
+    intro waiting parked occurrence present named
+    rw [begins.slots] at parked
+    rcases members occurrence present with rfl | ⟨old, _⟩
+    · have settled := formed.settled.parked waiting parked
+      exact absurd named (unarmed _ settled.1 settled.2.1)
+    · exact formed.parkedArrived waiting parked occurrence old named
   case parkedIndexed => exact (SlotsWithin.same begins.slots).indexed formed.parkedIndexed
   case rounds => exact formed.rounds.frame begins.offerRounds begins.transitions
   case reach => exact reach
