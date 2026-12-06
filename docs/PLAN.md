@@ -229,7 +229,7 @@ K0.14's calibration (K14a, 2026-12-05):
 - **Disclosed as costly:** P8's re-run (5.5–10 h raw plus hosted fix rounds, beyond an agent-day, **unmeasured**) and T57's join diamond (2–5 h raw, up to about an agent-day, crossing Flow, `microStep` and the offer congruence, **unmeasured**). T57 is calibrated first.
 
 K0.14 is complete (2026-12-06, code at `7ed233ae7`, hosted Verify 47596280512 and every Product 2 lane green; guard 15's mean clean build 192.1 s of 200 s, readings 196.5 and 187.6 s). It delivers:
-- **Diamonds as laws:** T57's join diamond (`28926f496`, about 10 min raw) and T56's closure diamond (`5853f851b`, about 17 min raw, no schedule premise).
+- **Diamonds as laws:** T57's join diamond (`28926f496`, about 10 min raw) and T56's closure diamond (`5853f851b`, about 17 min raw, no schedule premise). Both are in spike form: T57 is stated over a hand-built arrival unit and T56 over synthetic token and signal units, each over hooks quiet on an empty write list (`cbe5aa61a`), which the registered hooks satisfy (`Proofs.Step.registered_unwritten`); the bridge from those units to the registered dispatch is K5's, priced in the landing ledger.
 - **Guards:** the guard bundle (`ca89d67f5`..`47fe21d4a`) and the standing axiom scan over every `Laws` and `Proofs` theorem (`9cceac4a5`).
 - **DC21:**
   - The cost witnesses, covering 14 mechanisms (`713103ae6`, about 2 h 45 min), and 16 with the element and reach indexes (`3202dee2f`).
@@ -237,7 +237,7 @@ K0.14 is complete (2026-12-06, code at `7ed233ae7`, hosted Verify 47596280512 an
 - **DC23:**
   - `ParkedWell` in T61's conditional form (`8c7b092fb`..`d6a1f00d4`, about 48 min).
   - `Keyed` and fire-key freshness as `WellFormed.queues` (`0f501b583`).
-- **Multiplicity:** the size laws per writer family (`0f501b583`..`7ed233ae7`, about 94 min of a 12 h budget, set after its inventory missed the first 1–3 h estimate) and the keyed-overwrite mutant (`74cf87ee5`).
+- **Multiplicity:** the size laws per writer family (`0f501b583`..`7ed233ae7`, about 94 min of a 12 h budget, set after its inventory missed the first 1–3 h estimate) and the keyed-overwrite mutant (`74cf87ee5`). The compensation runs' count across a commit (`Laws.Step.compact_runs_size`) holds only where the commit's renaming maps no two runs onto one key, a premise no theorem yet discharges for the real commit (the K0 review's Rec-3; the landing ledger prices it).
 - **Host view:** the walk over in-closure identities (`b3ed637b1`) and its anchor (`ee12e8017`).
 
 Moved to K5a (row above), each priced and unmeasured:
