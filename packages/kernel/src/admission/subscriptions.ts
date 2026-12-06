@@ -43,6 +43,7 @@ import {
   type TimerSchedule,
   type TimerTrigger,
   type ValueSource,
+  itemRefEquals,
 } from "../il/types.js";
 import type { JuelNode } from "../il/types/juel.js";
 import { ClassifiedTag, TimerCode, TimerKind, classify, resolve } from "../il/timer.js";
@@ -325,7 +326,7 @@ export function carried(subscription: Subscription): string | null {
   if (timer !== null && timer.exclusive !== null) return "job.exclusive";
   if (subscription.retryCycle !== null) return "job.retryCycle";
   if (message !== null && message.messageRef !== null &&
-    subscription.dataOutputs.some((output) => output.itemRef !== message.itemRef)) return "event.dataOutputItem";
+    subscription.dataOutputs.some((output) => !itemRefEquals(output.itemRef, message.itemRef))) return "event.dataOutputItem";
   return null;
 }
 

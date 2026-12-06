@@ -51,7 +51,7 @@ test("a Service Task in a called instance of a Multi-Instance Call catches by it
   const called = append(task(activity("T", callWork(), { multiInstance: looping }))(base()),
     start("CS", null), activity("CT", serviceWork(), { boundaries: [boundary("CB", errorTrigger({ code: "CAUGHT" }))] }), end("CE"),
     activity("CH", userWork()));
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE", "CH"], variables: [], executable: true }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE", "CH"], variables: [], executable: true, declarations: [] }] },
     flow("cf1", "CS", "CT"), flow("cf2", "CT", "CE"), flow("cfb", "CB", "CH"), flow("cfh", "CH", "CE"));
   assert.deepEqual(failEach(withOptions(program, cib), "CT", ["call:1:I:1:T:1", "call:1:I:1:T:2"]), ["CH", "CH"]);
 });

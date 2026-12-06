@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, callWork, computed, criterion, definitionRef, loop, mapping, qName, receiveWork, refusalOf, refusalTests,
+  activity, append, base, callWork, computed, criterion, definitionRef, itemDecl, itemRef, loop, mapping, qName, receiveWork, refusalOf, refusalTests,
   ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -25,7 +25,7 @@ const withTask = (work: Json | string, env: Json = {}) => task(activity("T", wor
  */
 const calledChild = activity("CT", "manual", { incoming: [], outgoing: [] });
 const withCalled = (child: Json = calledChild) => (program: Json): Json =>
-  ({ ...append(program, start("CS"), child), processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true }] });
+  ({ ...append(program, start("CS"), child), processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true, declarations: [] }] });
 
 /** `T` becomes a Call Activity of the called process `Called`. */
 const calling = (over: Json = {}, child?: Json) => (program: Json): Json =>
@@ -36,7 +36,7 @@ const cibKey = { calledElementResolution: "cibKey" };
 
 /** A second process declaring the same definition as `Called`, with its own process-level start `CUS` and Task `CU`. */
 const secondCalledChild = activity("CU", "manual", { incoming: [], outgoing: [] });
-const secondCalled: Json = { definition: definitionRef("Called"), children: ["CUS", "CU"], variables: [], executable: true };
+const secondCalled: Json = { definition: definitionRef("Called"), children: ["CUS", "CU"], variables: [], executable: true, declarations: [] };
 
 const dataAssociation = (target: string) => mapping(target, variable("source"), "dataAssociation");
 const callVariable = (target: string) => mapping(target, variable("source"), "callVariable");
@@ -52,8 +52,8 @@ const keyed = (over: Json = {}) => (program: Json): Json => calling(over)(withOp
 const versions = (first: string, second: string) => (program: Json): Json => ({
   ...append(program, start("CUS"), secondCalledChild),
   processes: [
-    { definition: definitionRef("Called", { version: 1, versionTag: first }), children: ["CS", "CT"], variables: [], executable: true },
-    { definition: definitionRef("Called", { version: 2, versionTag: second }), children: ["CUS", "CU"], variables: [], executable: true },
+    { definition: definitionRef("Called", { version: 1, versionTag: first }), children: ["CS", "CT"], variables: [], executable: true, declarations: [] },
+    { definition: definitionRef("Called", { version: 2, versionTag: second }), children: ["CUS", "CU"], variables: [], executable: true, declarations: [] },
   ],
 });
 const tagged = (tag: Json) => (program: Json): Json => versions("gold", "silver")(keyed({ binding: { versionTag: { value: tag } } })(program));
@@ -67,7 +67,7 @@ const chain = (next: string, back = false) => (program: Json): Json => {
   if (next === "Called") return called;
   return {
     ...append(called, start("CNS"), activity("CN", back ? callWork() : "manual", { incoming: [], outgoing: [] })),
-    processes: [...(called.processes as Json[]), { definition: definitionRef(next), children: ["CNS", "CN"], variables: [], executable: true }],
+    processes: [...(called.processes as Json[]), { definition: definitionRef(next), children: ["CNS", "CN"], variables: [], executable: true, declarations: [] }],
   };
 };
 /** `T` calls `Called` with `mapped`; `Called` is a copy of deployment 2 under the unstamped root, its element `CT@2`. */
@@ -76,7 +76,7 @@ const copiedCallee = (program: Json): Json => {
   return {
     ...append(called, withOrigin(start("CS@2"), { definition: null, sourceId: "CS" }),
       withOrigin(activity("CT@2", "manual", { incoming: [], outgoing: [] }), { definition: null, sourceId: "CT" })),
-    processes: [{ definition: definitionRef("Called", { deployment: 2 }), children: ["CS@2", "CT@2"], variables: [], executable: true }],
+    processes: [{ definition: definitionRef("Called", { deployment: 2 }), children: ["CS@2", "CT@2"], variables: [], executable: true, declarations: [] }],
   };
 };
 
@@ -138,27 +138,27 @@ export const rows: readonly Row[] = [
     // BPMN 2.0.2 §10.4.1, "Receive Task Mapping": equivalence is read as the same ItemDefinition identifier.
     code: "work.receive.dataOutputItem",
     description: "a Receive Task Data Output whose ItemDefinition is not the Message's",
-    mutate: withTask(receiveWork({ messageRef: "M", name: text("M"), itemRef: "Item_A" }, false,
-      { dataOutputs: [{ id: "Out", itemRef: "Item_B" }], outputSets: 1 })),
-    control: withTask(receiveWork({ messageRef: "M", name: text("M"), itemRef: "Item_A" }, false,
-      { dataOutputs: [{ id: "Out", itemRef: "Item_A" }], outputSets: 1 })),
+    mutate: withTask(receiveWork({ messageRef: "M", name: text("M"), itemRef: itemRef("Item_A") }, false,
+      { dataOutputs: [itemDecl("Out", itemRef("Item_B"))], outputSets: 1 })),
+    control: withTask(receiveWork({ messageRef: "M", name: text("M"), itemRef: itemRef("Item_A") }, false,
+      { dataOutputs: [itemDecl("Out", itemRef("Item_A"))], outputSets: 1 })),
   },
   {
     // BPMN 2.0.2 §10.4.1, "Receive Task Mapping": "at most one Data Output".
     code: "work.receive.dataOutputs",
     description: "a Receive Task that declares a second Data Output",
-    mutate: withTask(receiveWork({ messageRef: "M", name: text("M"), itemRef: "Item_A" }, false,
-      { dataOutputs: [{ id: "Out", itemRef: "Item_A" }, { id: "Other", itemRef: "Item_A" }], outputSets: 1 })),
-    control: withTask(receiveWork({ messageRef: "M", name: text("M"), itemRef: "Item_A" }, false,
-      { dataOutputs: [{ id: "Out", itemRef: "Item_A" }], outputSets: 1 })),
+    mutate: withTask(receiveWork({ messageRef: "M", name: text("M"), itemRef: itemRef("Item_A") }, false,
+      { dataOutputs: [itemDecl("Out", itemRef("Item_A")), itemDecl("Other", itemRef("Item_A"))], outputSets: 1 })),
+    control: withTask(receiveWork({ messageRef: "M", name: text("M"), itemRef: itemRef("Item_A") }, false,
+      { dataOutputs: [itemDecl("Out", itemRef("Item_A"))], outputSets: 1 })),
   },
   {
     // The payload reaches scope only through its Data Output's associations; the control keeps the target.
     code: "activity.outputMappings",
     description: "a Receive Task output mapping that does not read its Data Output",
-    mutate: withTask(receiveWork({ name: text("M") }, false, { dataOutputs: [{ id: "Out", itemRef: null }], outputSets: 1 }),
+    mutate: withTask(receiveWork({ name: text("M") }, false, { dataOutputs: [itemDecl("Out")], outputSets: 1 }),
       { outputs: [mapping("note", variable("other"), "dataAssociation")] }),
-    control: withTask(receiveWork({ name: text("M") }, false, { dataOutputs: [{ id: "Out", itemRef: null }], outputSets: 1 }),
+    control: withTask(receiveWork({ name: text("M") }, false, { dataOutputs: [itemDecl("Out")], outputSets: 1 }),
       { outputs: [mapping("note", variable("Out"), "dataAssociation")] }),
   },
   {

@@ -19,6 +19,7 @@ import {
   programChildren,
   programElement,
   programInCalledProcess,
+  programProcessOf,
   programSiblings,
   programSource,
   throwView,
@@ -36,6 +37,7 @@ import {
   type EventPayload,
   type Flow,
   type Header,
+  type ItemDecl,
   type Mapping,
   type MessageTrigger,
   type ProfileOptions,
@@ -172,7 +174,7 @@ function throwSite(program: Program, header: Header): Propagation.ThrowSite {
   return {
     signalAddress: (signalRef, name) => Subscriptions.signalAddress(program.options, reading, false, signalRef, name),
     eventsExpression: (refusal, expression) => Subscriptions.eventsExpression(program.options, reading, refusal, expression),
-    mappings: (list) => Data.mappings(program.options.evaluator, site(program, header.id), list),
+    mappings: (list) => Data.mappings(program.options.evaluator, typed(program, header, [], site(program, header.id)), list),
     handlerKey: (token) => Work.handlerKey(program, token),
     reference: (target) => compensationTarget(program, header, target),
   };
@@ -182,16 +184,34 @@ function targets(mappings: readonly Mapping[]): string[] {
   return mappings.map((entry) => entry.target);
 }
 
-/** A subscription's outputs read and write in the scope of `id`. */
-function subscriptionData(program: Program, id: ElementId | null, subscription: Subscription): string | null {
-  return Subscriptions.carried(subscription) ?? Data.mappings(program.options.evaluator, site(program, id), subscription.outputs) ??
+/** The ItemAwareElements of the process `header`'s element belongs to (`Program.declarations`). */
+function declarations(program: Program, header: Header): readonly ItemDecl[] {
+  return programProcessOf(program, header)?.declarations ?? program.declarations;
+}
+
+/**
+ * `site` with the ItemAwareElements of `header`'s process and the Data Outputs its record carries, keyed as its Data
+ * Associations read them (`Data.Site`).
+ */
+function typed(program: Program, header: Header, outputs: readonly ItemDecl[], here: Data.Site): Data.Site {
+  return { ...here, typing: declarations(program, header), outputs };
+}
+
+/**
+ * A subscription's outputs read and write in the scope of `id`; `owner` is the element that carries it, whose catch Data
+ * Outputs its outputs read by their names (`feature/work.ts` `triggerActivity`).
+ */
+function subscriptionData(program: Program, owner: Header, id: ElementId | null, subscription: Subscription): string | null {
+  const outputs = subscription.dataOutputs.map((output) => ({ ...output, id: output.name ?? output.id }));
+  return Subscriptions.carried(subscription) ?? firstOf(subscription.dataOutputs, Data.declaration) ??
+    Data.mappings(program.options.evaluator, typed(program, owner, outputs, site(program, id)), subscription.outputs) ??
     MultiInstance.counterTarget(MultiInstance.countersAt(program, id), targets(subscription.outputs));
 }
 
 /** A boundary belongs to its host's body, so its outputs are in the scope enclosing the host. */
 function boundaryData(program: Program, host: Header, boundaries: readonly Boundary[]): string | null {
   for (const boundary of boundaries) {
-    const refused = subscriptionData(program, host.parent, boundary.subscription);
+    const refused = subscriptionData(program, host, host.parent, boundary.subscription);
     if (refused !== null) return refused;
   }
   return null;
@@ -202,16 +222,17 @@ function boundaryData(program: Program, host: Header, boundaries: readonly Bound
  * `counterTarget` checks after `activityLoop` has refused a looping element's own outputs. A looping element's own
  * inputs may not read its instance (`ownInputNames`). Its inputs read the enclosing context into its own Data Inputs,
  * its outputs read inside it and write the enclosing context, and its loop reads and writes the enclosing context, so a
- * Scope's own items are visible only to its output sources; the items framed are `header`'s own.
+ * Scope's own items are visible only to its output sources; the items framed are `header`'s own. `dataOutputs` are the
+ * Data Outputs its work record carries (`ReceiveWork.dataOutputs`).
  */
-function envelopeData(program: Program, header: Header, envelope: Envelope): string | null {
-  const here = site(program, header.id);
+function envelopeData(program: Program, header: Header, envelope: Envelope, dataOutputs: readonly ItemDecl[]): string | null {
+  const here = typed(program, header, dataOutputs, site(program, header.id));
   const outside = site(program, header.parent).items;
   const hidden = envelope.multiInstance === null ? [] : MultiInstance.ownInputNames(program.options, envelope.multiInstance);
   const inputs = { ...here, hidden, items: { ...here.items, sources: outside.sources, targets: [] } };
   const outputs = { ...here, items: { ...here.items, targets: outside.targets } };
   const loop = { ...here, items: { ...here.items, sources: outside.sources, targets: outside.targets } };
-  return Data.envelope(program.options.evaluator, inputs, outputs, loop, envelope);
+  return firstOf(dataOutputs, Data.declaration) ?? Data.envelope(program.options.evaluator, inputs, outputs, loop, envelope);
 }
 
 function outputTargets(program: Program, header: Header, outputs: readonly Mapping[]): string | null {
@@ -246,7 +267,7 @@ function eventRole(program: Program, header: Header, payload: EventPayload): str
   const role = payload.role;
   switch (role.tag) {
     case EventRoleTag.Catch:
-      return Subscriptions.catchEvent(program.options, subscriptionReading(program, header.id), role.subscription) ?? subscriptionData(program, header.id, role.subscription);
+      return Subscriptions.catchEvent(program.options, subscriptionReading(program, header.id), role.subscription) ?? subscriptionData(program, header, header.id, role.subscription);
     case EventRoleTag.Throw:
       // A Multiple throw Event (BPMN 2.0.2 §10.5.1); pinned CIB keeps one definition (CIB-LIM-0008) (PC-BASIC-04).
       if (payload.alternativeThrows.length > 0) return "event.multipleDefinitions";
@@ -377,7 +398,7 @@ function sites<T>(program: Program, picks: Picks<T>, entry: Element): Subscripti
 
 const messages: Picks<MessageTrigger> = {
   attached: (boundary) => triggerMessage(boundary.subscription.trigger),
-  received: workReceive,
+  received: (work) => workReceive(work)?.message ?? null,
   handled: (start) => triggerMessage(start.trigger),
   caught: (subscription) => triggerMessage(subscription.trigger),
   started: (start) => triggerMessage(start.trigger),
@@ -418,7 +439,7 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       const loop = payload.envelope.multiInstance;
       return first(
         () => Data.origin(program, header),
-        () => envelopeData(program, header, payload.envelope),
+        () => envelopeData(program, header, payload.envelope, workReceive(payload.work)?.dataOutputs ?? []),
         () => Work.handlerCount(payload.envelope),
         () => Work.jobs(payload.envelope),
         () => (call === null
@@ -444,7 +465,7 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       const subProcess = Scopes.eventSubProcessOf(payload);
       return first(
         () => Data.origin(program, header),
-        () => envelopeData(program, header, payload.envelope),
+        () => envelopeData(program, header, payload.envelope, []),
         () => Work.handlerCount(payload.envelope),
         () => Work.jobs(payload.envelope),
         () => Scopes.scope(program, header, payload),
@@ -483,7 +504,7 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         () => (subscription === null
           ? null
           : Starts.start(program.options, subscriptionReading(program, header.id), header.parent !== null, subscription) ??
-            subscriptionData(program, header.id, subscription)),
+            subscriptionData(program, header, header.id, subscription)),
       );
     }
   }
@@ -667,7 +688,8 @@ function located<T>(items: readonly T[], id: (item: T) => string, check: (item: 
 }
 
 /**
- * The first refusal: references, profile options, a process not marked executable, a retained extension attribute
+ * The first refusal: references, profile options, a process not marked executable, a process's ItemAwareElement whose
+ * `isCollection` differs from its ItemDefinition's (`Data.declaration`), a retained extension attribute
  * outside the profile's inert table, the carried DMN resources, then
  * called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
  * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the instances
@@ -686,6 +708,7 @@ export function admitLocated(program: Program): AdmissionRefusal | null {
       loopedHandler: loopedHandler(program),
     }, program.options)),
     unlocated(() => executable(program)),
+    unlocated(() => firstOf([...program.declarations, ...program.processes.flatMap((process) => process.declarations)], Data.declaration)),
     located(program.retainedExtensions, (entry) => entry.element, (entry) => retainedExtension(program.options, entry)),
     unlocated(() => Decision.resources(program)),
     unlocated(() => firstOf(program.processes, calledProcessBinding)),

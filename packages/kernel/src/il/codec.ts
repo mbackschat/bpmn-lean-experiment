@@ -108,7 +108,8 @@ import {
   type ParameterNode,
   type ParameterScript,
   type StructuredParameter,
-  type DataOutputDecl,
+  type ItemDecl,
+  type ItemRef,
   type MultiInstance,
   type Bounds,
   type ProfileOptions,
@@ -238,16 +239,18 @@ const timerSchedule = inductive<TimerSchedule>("TimerSchedule", {
 
 const correlationCriterion = struct<CorrelationCriterion>("CorrelationCriterion", { key: string, value: expression });
 
+const itemRef = struct<ItemRef>("ItemRef", { id: string, isCollection: bool });
+
 const messageTrigger = struct<MessageTrigger>("MessageTrigger", {
   messageRef: option(string),
   name: option(valueSource),
   correlation: list(correlationCriterion),
   interfaceRef: option(string),
   operationRef: option(string),
-  itemRef: option(string),
+  itemRef: option(itemRef),
 });
 
-const dataOutputDecl = struct<DataOutputDecl>("DataOutputDecl", { id: string, itemRef: option(string) });
+const itemDecl = struct<ItemDecl>("ItemDecl", { id: string, name: option(string), itemRef: option(itemRef), collection: option(bool) });
 
 const qName = struct<QName>("QName", { namespace: option(string), localName: string });
 
@@ -272,7 +275,7 @@ const subscription = struct<Subscription>("Subscription", {
   outputs: list(mapping),
   alternatives: list(trigger),
   parallelMultiple: bool,
-  dataOutputs: list(dataOutputDecl),
+  dataOutputs: list(itemDecl),
   retryCycle: option(string),
 });
 
@@ -336,7 +339,7 @@ const work = inductive<Work>("Work", {
     }),
   },
   [WorkTag.Receive]: {
-    payload: struct("ReceiveWork", { message: messageTrigger, instantiate: bool, dataOutputs: list(dataOutputDecl), outputSets: nat }),
+    payload: struct("ReceiveWork", { message: messageTrigger, instantiate: bool, dataOutputs: list(itemDecl), outputSets: nat }),
   },
   [WorkTag.Service]: {
     payload: struct("ServiceWork", { protocol: string, operation: string, handlerKey: option(string), taskDefinition: bool }),
@@ -575,10 +578,12 @@ const program = struct<Program>("Program", {
     children: list(string),
     variables: list(string),
     executable: bool,
+    declarations: list(itemDecl),
   })),
   executable: bool,
   decisionResources: list(decisionResource),
   retainedExtensions: list(struct("RetainedExtension", { name: qName, elementType: string, element: string, value: string })),
+  declarations: list(itemDecl),
 });
 
 /** A kernel IL program, strictly (`Kernel.Codec.programFromJson`). */

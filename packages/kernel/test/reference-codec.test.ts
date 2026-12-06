@@ -48,6 +48,7 @@ function referencing(): Json {
     processes: [{
       definition: definitionRef("Called", { namespace, deployment: 2 }), children: ["CS", "CC", "CE", "CT"], variables: [],
       executable: true,
+      declarations: [],
     }],
   });
 }

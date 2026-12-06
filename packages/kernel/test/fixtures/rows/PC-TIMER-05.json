@@ -839,5 +839,6 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": []
 }

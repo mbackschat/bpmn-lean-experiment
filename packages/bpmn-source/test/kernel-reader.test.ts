@@ -79,6 +79,7 @@ test("every element header names its source identifier, and a called process its
     children: ["Inner"],
     variables: [],
     executable: true,
+    declarations: [],
   }]);
 });
 
@@ -156,6 +157,39 @@ test("an Activity carries its default flow and asynchronous continuations in its
   assert.equal(element(p, "U").activity.payload.envelope.defaultFlow, null);
   assert.equal(p.options.multiInstanceCollection, "entrySnapshot");
   assert.deepEqual(p.flows.find((entry: Json) => entry.id === "c").condition, { simpleBoolean: { body: { literal: { value: true } } } });
+});
+
+test("a process's ItemAwareElements are declared with their ItemDefinitions, a Receive Task's and a catch's Data Outputs on their records", async () => {
+  // BPMN 2.0.2 Tables 10.52, 10.59 and 10.60: each declares its own isCollection; a Property has none (Table 10.53's
+  // Property carries no isCollection). Admission compares them (`data.itemCollection`, `data.associationItem`).
+  const p = await program(model(`<bpmn:property id="Prop" itemSubjectRef="Single"/>
+    <bpmn:dataObject id="Obj" itemSubjectRef="Many" isCollection="true"/><bpmn:dataObject id="Bare"/>
+    <bpmn:userTask id="U"><bpmn:ioSpecification><bpmn:dataInput id="Ins" itemSubjectRef="Many" isCollection="true"/>
+        <bpmn:dataOutput id="UOut" name="out" itemSubjectRef="Single"/>
+        <bpmn:inputSet><bpmn:dataInputRefs>Ins</bpmn:dataInputRefs></bpmn:inputSet>
+        <bpmn:outputSet><bpmn:dataOutputRefs>UOut</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>
+      <bpmn:dataOutputAssociation><bpmn:sourceRef>UOut</bpmn:sourceRef><bpmn:targetRef>Prop</bpmn:targetRef></bpmn:dataOutputAssociation>
+      <bpmn:multiInstanceLoopCharacteristics><bpmn:loopDataInputRef>Ins</bpmn:loopDataInputRef>
+        <bpmn:inputDataItem id="Item" itemSubjectRef="Single"/></bpmn:multiInstanceLoopCharacteristics></bpmn:userTask>
+    <bpmn:subProcess id="S"><bpmn:property id="SProp"/><bpmn:dataObject id="SObj" itemSubjectRef="Single"/></bpmn:subProcess>
+    <bpmn:receiveTask id="R" messageRef="M"><bpmn:ioSpecification><bpmn:dataOutput id="ROut" itemSubjectRef="Single"/><bpmn:inputSet/>
+      <bpmn:outputSet><bpmn:dataOutputRefs>ROut</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification></bpmn:receiveTask>
+    <bpmn:intermediateCatchEvent id="C"><bpmn:dataOutput id="COut" itemSubjectRef="Single"/><bpmn:messageEventDefinition messageRef="M"/></bpmn:intermediateCatchEvent>`,
+  `<bpmn:itemDefinition id="Single"/><bpmn:itemDefinition id="Many" isCollection="true"/><bpmn:message id="M" name="M" itemRef="Single"/>`));
+  const single = { id: "Single", isCollection: false };
+  const many = { id: "Many", isCollection: true };
+  assert.deepEqual(p.declarations, [
+    { id: "Bare", name: null, itemRef: null, collection: false },
+    { id: "Ins", name: null, itemRef: many, collection: true },
+    { id: "Item", name: null, itemRef: single, collection: false },
+    { id: "Obj", name: null, itemRef: many, collection: true },
+    { id: "Prop", name: null, itemRef: single, collection: null },
+    { id: "SObj", name: null, itemRef: single, collection: false },
+    { id: "SProp", name: null, itemRef: null, collection: null },
+    { id: "UOut", name: "out", itemRef: single, collection: false },
+  ]);
+  assert.deepEqual(element(p, "R").activity.payload.work.receive.payload.dataOutputs, [{ id: "ROut", name: null, itemRef: single, collection: false }]);
+  assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs, [{ id: "COut", name: null, itemRef: single, collection: false }]);
 });
 
 test("a Multi-Instance loop carries its own asynchronous continuations and the literal names CIB binds", async () => {
@@ -540,7 +574,8 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
   ] }]);
   const timer = element(p, "W").event.payload.role.catch.subscription;
   assert.deepEqual([timer.trigger.timer.payload.exclusive, timer.retryCycle], [true, "R5/PT1M"]);
-  assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs, [{ id: "Out", itemRef: "Order" }]);
+  assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs,
+    [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false }]);
 });
 
 test("a candidate list's entries are trimmed as Java's String.trim trims them, and a bare last comma ends the list", async () => {

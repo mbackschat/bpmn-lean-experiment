@@ -86,29 +86,45 @@ def targets (mappings : List Mapping) : List String := mappings.map (·.target)
 def subscriptionReading (program : Program) (id : Option ElementId) : Admission.Subscriptions.Reading :=
   { juel := fun nodes => Admission.Data.juelNodes nodes (site program id), name := Admission.Data.juelName (site program id) }
 
-/-- A subscription's outputs read and write in the scope of `id`. -/
-def subscriptionData (program : Program) (id : Option ElementId) (subscription : Subscription) : Option String :=
-  Admission.Subscriptions.carried subscription <|> Admission.Data.mappings program.options.evaluator (site program id) subscription.outputs <|>
+/-- The ItemAwareElements of the process `header`'s element belongs to (`Program.declarations`). -/
+def declarations (program : Program) (header : Header) : List ItemDecl :=
+  ((program.processOf header).map (·.declarations)).getD program.declarations
+
+/-- `site` with the ItemAwareElements of `header`'s process and the Data Outputs its record carries, keyed as its Data
+Associations read them (`Admission.Data.Site`). -/
+def typed (program : Program) (header : Header) (outputs : List ItemDecl) (here : Admission.Data.Site) :
+    Admission.Data.Site :=
+  { here with typing := declarations program header, outputs }
+
+/-- A subscription's outputs read and write in the scope of `id`; `owner` is the element that carries it, whose catch
+Data Outputs its outputs read by their names (`Kernel.Feature.Work.triggerActivity`). -/
+def subscriptionData (program : Program) (owner : Header) (id : Option ElementId) (subscription : Subscription) :
+    Option String :=
+  let outputs := subscription.dataOutputs.map fun output => { output with id := output.name.getD output.id }
+  Admission.Subscriptions.carried subscription <|> subscription.dataOutputs.findSome? Admission.Data.declaration <|>
+    Admission.Data.mappings program.options.evaluator (typed program owner outputs (site program id)) subscription.outputs <|>
     Admission.MultiInstance.counterTarget (Admission.MultiInstance.countersAt program id) (targets subscription.outputs)
 
 /-- A boundary belongs to its host's body, so its outputs are in the scope enclosing the host. -/
 def boundaryData (program : Program) (host : Header) (boundaries : List Boundary) : Option String :=
-  boundaries.findSome? (subscriptionData program host.parent ·.subscription)
+  boundaries.findSome? (subscriptionData program host host.parent ·.subscription)
 
 /-- An element's own data: its envelope's mappings and its Call's, each at its site, and the outputs it writes in its
 scope, which `counterTarget` checks after `activityLoop` has refused a looping element's own outputs. A looping
 element's own inputs may not read its instance (`ownInputNames`). Its inputs read the enclosing context into its own
 Data Inputs, its outputs read inside it and write the enclosing context, and its loop reads and writes the enclosing
-context, so a Scope's own items are visible only to its output sources; the items framed are `header`'s own. -/
-def envelopeData (program : Program) (header : Header) (envelope : Envelope) : Option String :=
-  let here := site program (some header.id)
+context, so a Scope's own items are visible only to its output sources; the items framed are `header`'s own.
+`dataOutputs` are the Data Outputs its work record carries (`ReceiveWork.dataOutputs`). -/
+def envelopeData (program : Program) (header : Header) (envelope : Envelope) (dataOutputs : List ItemDecl) :
+    Option String :=
+  let here := typed program header dataOutputs (site program (some header.id))
   let outside := (site program header.parent).items
   let inputs := { here with
     hidden := (envelope.multiInstance.map (Admission.MultiInstance.ownInputNames program.options)).getD []
     items := { here.items with sources := outside.sources, targets := [] } }
   let outputs := { here with items := { here.items with targets := outside.targets } }
   let loop := { here with items := { here.items with sources := outside.sources, targets := outside.targets } }
-  Admission.Data.envelope program.options.evaluator inputs outputs loop envelope
+  dataOutputs.findSome? Admission.Data.declaration <|> Admission.Data.envelope program.options.evaluator inputs outputs loop envelope
 
 def outputTargets (program : Program) (header : Header) (outputs : List Mapping) : Option String :=
   Admission.MultiInstance.counterTarget (Admission.MultiInstance.countersAt program (some header.id)) (targets outputs)
@@ -143,7 +159,7 @@ def throwSite (program : Program) (header : Header) : Admission.Propagation.Thro
   let reading := subscriptionReading program (some header.id)
   { signalAddress := Admission.Subscriptions.signalAddress program.options reading false
     eventsExpression := Admission.Subscriptions.eventsExpression program.options reading
-    mappings := Admission.Data.mappings program.options.evaluator (site program (some header.id))
+    mappings := Admission.Data.mappings program.options.evaluator (typed program header [] (site program (some header.id)))
     handlerKey := Admission.Work.handlerKey program
     reference := compensationTarget program header }
 
@@ -237,7 +253,7 @@ def sites {α : Type} (program : Program) (picks : Picks α) (element : Element)
   attached ++ received.toList ++ handled.toList ++ caught.toList ++ started.toList
 
 def messages : Picks MessageTrigger :=
-  { attached := (·.subscription.trigger.message?), received := (·.receive?), handled := (·.trigger.message?),
+  { attached := (·.subscription.trigger.message?), received := (·.receive?.map (·.message)), handled := (·.trigger.message?),
     caught := (·.trigger.message?), started := (·.trigger.message?) }
 
 /-- The Signals admission reads where it admits them: a boundary's and a catch Event's (`caught`), an Event Sub-Process
@@ -259,7 +275,8 @@ def signalDeclarations (program : Program) : Option String :=
 /-- `throws` lists the program's throws that begin compensation handlers: its Compensation throws and Cancel Ends. -/
 def element (program : Program) (throws : List Element) : Element → Option String
   | .activity header payload =>
-    Admission.Data.origin program header <|> envelopeData program header payload.envelope <|>
+    Admission.Data.origin program header <|>
+      envelopeData program header payload.envelope ((payload.work.receive?.map (·.dataOutputs)).getD []) <|>
       Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
       (payload.work.call?.bind fun work =>
         Admission.Data.mappings program.options.evaluator (site program (some header.id)) work.inputs <|>
@@ -277,7 +294,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       Admission.Scopes.nestedCompensation program throws header payload.envelope <|>
       Admission.Scopes.boundaryDependency program header payload.envelope
   | .scope header payload =>
-    Admission.Data.origin program header <|> envelopeData program header payload.envelope <|>
+    Admission.Data.origin program header <|> envelopeData program header payload.envelope [] <|>
       Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
       Admission.Scopes.scope program header payload <|>
       handlerPlacement program header payload.envelope (Admission.Scopes.eventSubProcess? payload).isSome <|>
@@ -300,7 +317,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       match payload.role with
       | .catch subscription =>
         Admission.Subscriptions.catchEvent program.options (subscriptionReading program (some header.id)) subscription <|>
-          subscriptionData program (some header.id) subscription
+          subscriptionData program header (some header.id) subscription
       -- A Multiple throw Event (BPMN 2.0.2 §10.5.1); pinned CIB keeps one definition (CIB-LIM-0008) (PC-BASIC-04).
       | .throw record =>
         (if payload.alternativeThrows.isEmpty then none else some "event.multipleDefinitions") <|>
@@ -314,7 +331,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
     Admission.Data.origin program header <|> Admission.Work.startExtensions payload <|> Admission.Flow.startCombination program header <|>
       Admission.Scopes.subProcessStart program header payload <|> payload.subscription.bind fun subscription =>
         Admission.Subscriptions.start program.options (subscriptionReading program (some header.id)) header.parent.isSome subscription <|>
-          subscriptionData program (some header.id) subscription
+          subscriptionData program header (some header.id) subscription
 
 /-- Whether the program's shape reaches an abnormal scope end: a Terminate in a Sub-Process or at a called process's
 level (which ends the called instance, not the caller), or an interrupting Event Sub-Process. -/
@@ -420,7 +437,8 @@ def unlocated (code : Option String) : Option AdmissionRefusal :=
 def located {α : Type} (items : List α) (id : α → String) (check : α → Option String) : Option AdmissionRefusal :=
   items.findSome? fun item => (check item).map ({ code := ·, element := some (id item) })
 
-/-- The first refusal: references, profile options, a process not marked executable, a retained extension attribute
+/-- The first refusal: references, profile options, a process not marked executable, a process's ItemAwareElement whose
+`isCollection` differs from its ItemDefinition's (`Admission.Data.declaration`), a retained extension attribute
 outside the profile's inert table, the carried DMN resources, then
 called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
 levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the instances of
@@ -434,6 +452,7 @@ def admitLocated (program : Program) : Option AdmissionRefusal :=
       { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
         loopedHandler := loopedHandler program } program.options) <|>
     unlocated (executable program) <|>
+    unlocated ((program.declarations ++ program.processes.flatMap (·.declarations)).findSome? Admission.Data.declaration) <|>
     located program.retainedExtensions (·.element) (retainedExtension program.options) <|>
     unlocated (Admission.Work.Decision.resources program) <|>
     unlocated (program.processes.findSome? calledProcessBinding) <|>

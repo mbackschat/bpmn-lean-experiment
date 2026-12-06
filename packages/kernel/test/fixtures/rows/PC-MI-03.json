@@ -428,5 +428,43 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "DataInput_Recipient",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_String",
+        "isCollection": false
+      },
+      "collection": false
+    },
+    {
+      "id": "DataInput_Recipients",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_StringList",
+        "isCollection": true
+      },
+      "collection": true
+    },
+    {
+      "id": "DataObject_Recipients",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_StringList",
+        "isCollection": true
+      },
+      "collection": true
+    },
+    {
+      "id": "InputDataItem_Recipient",
+      "name": "recipient",
+      "itemRef": {
+        "id": "ItemDefinition_String",
+        "isCollection": false
+      },
+      "collection": false
+    }
+  ]
 }

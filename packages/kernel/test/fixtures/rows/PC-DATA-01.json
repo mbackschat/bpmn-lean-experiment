@@ -147,7 +147,10 @@
                       "correlation": [],
                       "interfaceRef": "Interface_Carrier",
                       "operationRef": "Operation_SubmitManifest",
-                      "itemRef": "ItemDefinition_ShipmentManifest"
+                      "itemRef": {
+                        "id": "ItemDefinition_ShipmentManifest",
+                        "isCollection": false
+                      }
                     }
                   }
                 },
@@ -167,7 +170,12 @@
                 "dataOutputs": [
                   {
                     "id": "DataOutput_Manifest",
-                    "itemRef": "ItemDefinition_ShipmentManifest"
+                    "name": "Received manifest",
+                    "itemRef": {
+                      "id": "ItemDefinition_ShipmentManifest",
+                      "isCollection": false
+                    },
+                    "collection": false
                   }
                 ],
                 "retryCycle": null
@@ -291,5 +299,13 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "Property_ShipmentManifest",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    }
+  ]
 }

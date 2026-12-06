@@ -51,6 +51,7 @@ import {
   type UserWork,
   type ValueSource,
   type Work,
+  itemRefEquals,
 } from "../il/types.js";
 import * as Decision from "./work/decision.js";
 
@@ -220,7 +221,7 @@ export function handlerKey(program: Program, token: string | null): string | nul
 function receive(options: ProfileOptions, work: ReceiveWork, envelope: Envelope): string | null {
   if (work.instantiate) return "work.receive.instantiate";
   if (work.message.correlation.length > 0) return "work.receive.correlation";
-  if (work.message.messageRef !== null && work.dataOutputs.some((output) => output.itemRef !== work.message.itemRef)) {
+  if (work.message.messageRef !== null && work.dataOutputs.some((output) => !itemRefEquals(output.itemRef, work.message.itemRef))) {
     return "work.receive.dataOutputItem";
   }
   if (work.dataOutputs.length > 1 || work.outputSets > 1) return "work.receive.dataOutputs";

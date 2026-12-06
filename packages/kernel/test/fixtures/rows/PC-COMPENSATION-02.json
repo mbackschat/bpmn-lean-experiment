@@ -841,5 +841,25 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "DataInput_TravelDetails",
+      "name": "Retained itinerary",
+      "itemRef": {
+        "id": "ItemDefinition_TravelDetails",
+        "isCollection": false
+      },
+      "collection": false
+    },
+    {
+      "id": "Property_TravelDetails",
+      "name": "Confirmed itinerary",
+      "itemRef": {
+        "id": "ItemDefinition_TravelDetails",
+        "isCollection": false
+      },
+      "collection": null
+    }
+  ]
 }

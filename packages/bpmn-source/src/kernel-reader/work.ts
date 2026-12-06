@@ -3,7 +3,7 @@ import type { ElementRecord } from "../moddle-graph.js";
 import { envelopeFor, formRef, headerOf } from "./build.js";
 import { activityProtocol, declaredImplementation, effectBinding, handlerKey, operation } from "./binding.js";
 import {
-  associationMappings, associationSourceId, associationSourceItem, associationTargetId, associationTargetItem, dataOutputDecl, inputOutputParameters, javaTrim, valueSource,
+  associationMappings, associationSourceId, associationSourceItem, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim, valueSource,
   variableCopies,
 } from "./data.js";
 import { messageTrigger } from "./events.js";
@@ -185,7 +185,7 @@ function receiveWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   return ctor("receive", { payload: {
     message: messageTrigger(ctx, element, element),
     instantiate: element.instantiate === true,
-    dataOutputs: list(io, "dataOutputs").map(dataOutputDecl),
+    dataOutputs: list(io, "dataOutputs").map(itemDecl),
     outputSets: list(io, "outputSets").length,
   } });
 }

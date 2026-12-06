@@ -18,7 +18,7 @@ import {
 const program = withFlows({
   ...append(task(activity("T", callWork(), { inputs: [mapping("P", literalValue({ kind: "string", value: "local" }))] }))(base()),
     start("CS"), activity("CW", userWork()), end("CE")),
-  processes: [{ definition: definitionRef("Called"), children: ["CS", "CW", "CE"], variables: [], executable: true }],
+  processes: [{ definition: definitionRef("Called"), children: ["CS", "CW", "CE"], variables: [], executable: true, declarations: [] }],
 }, flow("cf1", "CS", "CW"), flow("cf2", "CW", "CE"));
 
 test("a Call's locals and its called root, entered under one parent for one element, take distinct keys", () => {

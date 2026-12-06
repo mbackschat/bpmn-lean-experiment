@@ -7,7 +7,7 @@
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { indexCompensation } from "./compensation.js";
-import { flowCondition } from "./data.js";
+import { flowCondition, processDeclarations } from "./data.js";
 import { isEventDefinition, readEvent } from "./events.js";
 import { readGateway } from "./flow.js";
 import { requireReadableForms } from "./interchange.js";
@@ -248,7 +248,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const calledProcesses = processes.filter((process) => process !== ctx.rootProcess)
       .sort((left, right) => compareIds(requireId(left), requireId(right)))
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
-        children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true }));
+        children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
+        declarations: processDeclarations(process) }));
     requireClassified({ definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes });
     const program: KernelJson = {
       identity: {
@@ -265,6 +266,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       decisionResources: await readDecisionResources(source),
       // AD1: the reader still refuses every unconsumed extension attribute, so it retains none for admission.
       retainedExtensions: [],
+      declarations: processDeclarations(ctx.rootProcess),
     };
     return { kind: "read", program, notCarried, versionTag };
   } catch (error: unknown) {

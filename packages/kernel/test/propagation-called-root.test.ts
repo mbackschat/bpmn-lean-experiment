@@ -48,7 +48,7 @@ function calling(outputs: Json[], busy: boolean, catcher: "callBoundary" | "root
     ? [flow("cf1", "CS", "CG"), flow("cf2", "CG", "CX"), flow("cf3", "CG", "CW"), flow("cf4", "CX", "CE"), flow("cf5", "CW", "CE2")]
     : [flow("cf1", "CS", "CX"), flow("cf2", "CX", "CE")];
   const caught = catcher === "callBoundary" ? [flow("fb", "B", "W"), flow("fw", "W", "E")] : [flow("ch1", "CHS", "CHE")];
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children, variables: [], executable: true, declarations: [] }] },
     ...caught, ...flows);
   return withOptions(program, catcher === "rootEventSubProcess" ? { ...cib, abnormalScopeEnd: "completesNormally" } : cib);
 }
@@ -95,7 +95,7 @@ test("a Call boundary's catch variables are written in the caller, not in the ca
     boundaries: [boundary("B", errorTrigger({ code: "FAIL", codeVariable: "code", messageVariable: "message" }))],
   }))(base()), activity("W", userWork()));
   const called = append(caller, start("CS"), end("CE", { error: { payload: { code: "FAIL", message: { literal: { value: "boom" } } } } }));
-  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true }] },
+  const program = withFlows({ ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [] }] },
     flow("fb", "B", "W"), flow("fw", "W", "E"), flow("cf1", "CS", "CE"));
   const outcome = started(withOptions(program, { errorCatchVariables: "eventScope", undeclaredWrite: "atInstanceRoot" }));
   assert.ok(outcome.ok, JSON.stringify(outcome));

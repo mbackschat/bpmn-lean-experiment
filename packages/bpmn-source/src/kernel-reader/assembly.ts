@@ -181,6 +181,7 @@ type Source = Readonly<{
   topLevel: readonly string[];
   variables: KernelJson;
   executable: KernelJson;
+  declarations: KernelJson;
 }>;
 
 /** The process of key `key` a deployment's program declares, its root or one of its called processes. */
@@ -199,6 +200,7 @@ function sourceProcess(deployment: AssemblyDeployment, key: string): Source | nu
       .map((header) => string(header["id"], "element id"));
     return {
       definition: stamp(deployment.versionTag), topLevel, variables: program["variables"] ?? [], executable: program["executable"] ?? false,
+      declarations: program["declarations"] ?? [],
     };
   }
   const process = processes.find((entry) => fields(entry["definition"], "definition")["key"] === key);
@@ -208,6 +210,7 @@ function sourceProcess(deployment: AssemblyDeployment, key: string): Source | nu
     topLevel: strings(process["children"], "children"),
     variables: process["variables"] ?? [],
     executable: process["executable"] ?? false,
+    declarations: process["declarations"] ?? [],
   };
 }
 
@@ -240,6 +243,7 @@ function copyOf(deployment: AssemblyDeployment, source: Source): Copy {
   return {
     process: {
       definition: source.definition, children: source.topLevel.map(rename), variables: source.variables, executable: source.executable,
+      declarations: source.declarations,
     },
     elements: members.map((element) => renameElement(element, rename)),
     flows,

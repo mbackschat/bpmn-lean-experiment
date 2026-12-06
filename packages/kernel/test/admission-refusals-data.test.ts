@@ -1,12 +1,12 @@
 /**
- * Refusal tests of `admission/data.ts`: a mapping source, an Activity's default flow, a Sequence Flow condition and an
- * element's origin each refuse with one stable code. Only a Simple Boolean condition is read in the kernel, so a
+ * Refusal tests of `admission/data.ts`: a mapping source, an Activity's default flow, a Sequence Flow condition, an
+ * element's origin and an ItemAwareElement's declared typing each refuse with one stable code. Only a Simple Boolean condition is read in the kernel, so a
  * literal, variable or foreign condition on a gateway candidate is refused.
  */
 import {
-  activity, append, boundary, callWork, catchEvent, choice, conditionOn, definitionRef, duration, elementId, end, flow, foreign, juel,
-  literalValue, bool, loop, mapping, message, refusalTests, scope, simpleBoolean, start, task, text, userWork, variable, withFlows,
-  withOptions, withOrigin,
+  activity, append, boundary, callWork, catchEvent, choice, conditionOn, definitionRef, duration, elementId, end, flow, foreign, itemDecl,
+  itemRef, juel, literalValue, bool, loop, mapping, message, receiveWork, refusalTests, scope, simpleBoolean, start, task, text, userWork,
+  variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -36,7 +36,7 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
     ...withFlows(append(called, authored(start(id("QS")), "QS"), authored(activity(id("QT"), "manual", { boundaries: [late] }), "QT"),
       authored(end(id("QE")), "QE")), flow(id("q1"), id("QS"), id("QT")), flow(id("q2"), id("QT"), id("QE")),
     flow(id("q3"), id("QB"), id("QE"))),
-    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true }],
+    processes: [{ definition: definitionRef("Q", { deployment: 2 }), children: [id("QS"), id("QT"), id("QE")], variables: [], executable: true, declarations: [] }],
   };
 };
 
@@ -49,6 +49,30 @@ const reviewWith = (env: Json): Json => activity("W", userWork(), env, "T");
 const review = reviewWith({});
 const collection = (name: string): Json =>
   ({ multiInstance: loop({ count: { collection: { items: variable(name) } }, outputDataItem: null }) });
+
+/** The root process declares `declarations` (`Program.declarations`). */
+const declares = (...declarations: Json[]) => (program: Json): Json => ({ ...program, declarations });
+/** `T` reads the root's `D` into its own Data Input `I`, each declared as given. */
+const readsInto = (source: Json, target: Json) => (program: Json): Json =>
+  declares(source, target)(task(activity("T", userWork(), { inputs: [association("I", "D")] }))(program));
+/** The Message `M` carrying the ItemDefinition `Order`. */
+const order = { messageRef: "M", name: text("M"), itemRef: itemRef("Order") };
+/** `T` becomes a catch of `M` whose Data Output `outputDecl` is written by the name `part` into the root's `Target`. */
+const catchesInto = (outputDecl: Json, target: Json) => (program: Json): Json => {
+  const caught = catchEvent("T", message(order), [association("Target", "part")]);
+  const role = ((caught.event as Json).payload as Json).role as { catch: { subscription: Json } };
+  role.catch.subscription = { ...role.catch.subscription, dataOutputs: [outputDecl] };
+  return declares(target)(task(caught)(program));
+};
+/** `T` becomes a Receive Task of `M` whose Data Output `outputDecl` is written into the root's `Target`. */
+const receivesInto = (outputDecl: Json, target: Json) => (program: Json): Json =>
+  declares(target)(task(activity("T", receiveWork(order, false, { dataOutputs: [outputDecl], outputSets: 1 }),
+    { outputs: [association("Target", "Out")] }))(program));
+/** `callsCopy("@2")` whose called process `Q` declares `declarations`. */
+const calledDeclares = (...declarations: Json[]) => (program: Json): Json => {
+  const called = callsCopy("@2")(program);
+  return { ...called, processes: (called.processes as Json[]).map((process) => ({ ...process, declarations })) };
+};
 
 export const rows: readonly Row[] = [
   {
@@ -289,6 +313,64 @@ export const rows: readonly Row[] = [
     mutate: task(activity("T", userWork(), { structuredOutputs: [{ target: "totals", position: 0, nodes: [
       { script: { payload: { format: "javascript", source: "1", resource: null } } }, { map: { entries: [{ key: "sum", value: 0 }] } },
     ] }] })),
+  },
+  // BPMN 2.0.2 Tables 10.52, 10.59, 10.60: an ItemAwareElement's `isCollection` equals its ItemDefinition's.
+  {
+    code: "data.itemCollection",
+    description: "a Data Object declared a single value whose ItemDefinition is a collection",
+    mutate: declares(itemDecl("D", itemRef("Orders", true), false)),
+    control: declares(itemDecl("D", itemRef("Orders", true), true)),
+  },
+  {
+    // A Property has no `isCollection`, so its ItemDefinition's flag is unchecked.
+    code: "data.itemCollection",
+    description: "a Data Input declared a collection whose ItemDefinition is a single value, beside a Property of it",
+    mutate: declares(itemDecl("P", itemRef("Order"), null), itemDecl("I", itemRef("Order"), true)),
+    control: declares(itemDecl("P", itemRef("Order"), null), itemDecl("I", itemRef("Order"), false)),
+  },
+  {
+    code: "data.itemCollection",
+    description: "a called process's Data Object whose isCollection differs from its ItemDefinition's",
+    mutate: calledDeclares(itemDecl("D", itemRef("Orders", true), false)),
+    control: calledDeclares(itemDecl("D", itemRef("Orders", true), true)),
+  },
+  {
+    code: "data.itemCollection",
+    description: "a catch Event's Data Output declared a collection of a single-valued ItemDefinition",
+    mutate: catchesInto(itemDecl("Out", itemRef("Order"), true, "part"), itemDecl("Target")),
+    control: catchesInto(itemDecl("Out", itemRef("Order"), false, "part"), itemDecl("Target")),
+  },
+  {
+    code: "data.itemCollection",
+    description: "a Receive Task's Data Output declared a collection of a single-valued ItemDefinition",
+    mutate: receivesInto(itemDecl("Out", itemRef("Order"), true), itemDecl("Target")),
+    control: receivesInto(itemDecl("Out", itemRef("Order"), false), itemDecl("Target")),
+  },
+  // BPMN 2.0.2 §10.4.1: a Data Association links one ItemDefinition or carries a transformation.
+  {
+    code: "data.associationItem",
+    description: "a Data Input Association between two different ItemDefinitions",
+    mutate: readsInto(itemDecl("D", itemRef("Order")), itemDecl("I", itemRef("Invoice"))),
+    control: readsInto(itemDecl("D", itemRef("Order")), itemDecl("I", itemRef("Order"))),
+  },
+  {
+    // §10.4.1: an ItemAwareElement "MAY be underspecified", so an untyped endpoint is admitted.
+    code: "data.associationItem",
+    description: "a Data Input Association from a typed source, refused against another type and admitted untyped",
+    mutate: readsInto(itemDecl("D", itemRef("Order")), itemDecl("I", itemRef("Invoice"))),
+    control: readsInto(itemDecl("D", itemRef("Order")), itemDecl("I")),
+  },
+  {
+    code: "data.associationItem",
+    description: "a catch Event's Data Output Association, read by the Data Output's name, into another ItemDefinition",
+    mutate: catchesInto(itemDecl("Out", itemRef("Order"), false, "part"), itemDecl("Target", itemRef("Invoice"))),
+    control: catchesInto(itemDecl("Out", itemRef("Order"), false, "part"), itemDecl("Target", itemRef("Order"))),
+  },
+  {
+    code: "data.associationItem",
+    description: "a Receive Task's Data Output Association into another ItemDefinition",
+    mutate: receivesInto(itemDecl("Out", itemRef("Order")), itemDecl("Target", itemRef("Invoice"))),
+    control: receivesInto(itemDecl("Out", itemRef("Order")), itemDecl("Target", itemRef("Order"))),
   },
 ];
 

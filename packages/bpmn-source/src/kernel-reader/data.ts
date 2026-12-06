@@ -3,7 +3,7 @@ import type { ElementRecord } from "../moddle-graph.js";
 import { parseJuel } from "./juel.js";
 import { ReadRefusal, ReadRefusalCode, itemName, list, namespaceOf, optionalId, reference, requireId, text } from "./model.js";
 import type { ReadContext } from "./model.js";
-import { ctor, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, variable } from "./wire.js";
+import { compareIds, ctor, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, variable } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
 /** The source language of a CIB text the JUEL reader could not parse, which the kernel reads only as `foreign`. */
@@ -277,15 +277,56 @@ export const associationMappings = (ctx: ReadContext, associations: ReadonlyArra
 export const eventOutputs = (ctx: ReadContext, element: ElementRecord): KernelJson[] =>
   list(element, "dataOutputAssociations").map((association) => associationMapping(ctx, association, eventOutputName));
 
-/** The identifier of the ItemDefinition `key` references on `owner`, `null` when it references none. */
-export function itemDefinitionId(owner: ElementRecord, key: string): string | null {
+/**
+ * The `ItemRef` of the ItemDefinition `key` references on `owner`, `null` when it references none: its identifier and
+ * its `isCollection`, which `bpmn-moddle` reads as `false` when absent (BPMN 2.0.2 Table 8.47).
+ */
+export function itemReference(owner: ElementRecord, key: string): KernelJson {
   const item = reference(owner, key, "bpmn:ItemDefinition");
-  return item === null ? null : requireId(item);
+  return item === null ? null : { id: requireId(item), isCollection: item.isCollection === true };
 }
 
-/** A Data Output's `DataOutputDecl`: its identifier and its `itemSubjectRef` ItemDefinition's (BPMN 2.0.2 §10.4.1). */
-export const dataOutputDecl = (output: ElementRecord): KernelJson =>
-  ({ id: requireId(output), itemRef: itemDefinitionId(output, "itemSubjectRef") });
+/**
+ * An ItemAwareElement's `ItemDecl` (BPMN 2.0.2 §10.4.1): its identifier, its name, its `itemSubjectRef` ItemDefinition
+ * and its own `isCollection`, which a Property does not have (`Semantic.xsd`, `tProperty`).
+ */
+export const itemDecl = (element: ElementRecord): KernelJson => ({
+  id: requireId(element),
+  name: text(element, "name"),
+  itemRef: itemReference(element, "itemSubjectRef"),
+  collection: element.$type === "bpmn:Property" ? null : element.isCollection === true,
+});
+
+/**
+ * The ItemAwareElements a process declares at any depth (`Program.declarations`): its Properties and those of its
+ * Sub-Processes, its Data Objects, the Data Inputs and Outputs of its own and every Activity's `ioSpecification`, a
+ * Multi-Instance loop's data items, a throw Event's Data Inputs and a None start Event's Data Outputs. A Receive Task's
+ * and a triggered catch Event's Data Outputs are left to their records (`ReceiveWork.dataOutputs`,
+ * `Subscription.dataOutputs`), which carry them.
+ */
+export function processDeclarations(process: ElementRecord): KernelJson[] {
+  const found: ElementRecord[] = [];
+  const specification = (owner: ElementRecord, outputs: boolean): void => {
+    const io = asElement(owner.ioSpecification) ?? {};
+    found.push(...list(io, "dataInputs"), ...(outputs ? list(io, "dataOutputs") : []));
+  };
+  const container = (owner: ElementRecord): void => {
+    found.push(...list(owner, "properties"));
+    for (const element of list(owner, "flowElements")) {
+      const type = String(element.$type);
+      if (type === "bpmn:DataObject") found.push(element);
+      if (element.ioSpecification !== undefined) specification(element, type !== "bpmn:ReceiveTask");
+      const loop = asElement(element.loopCharacteristics);
+      if (loop !== undefined) found.push(...[asElement(loop.inputDataItem), asElement(loop.outputDataItem)].filter((item) => item !== undefined));
+      if (type === "bpmn:IntermediateThrowEvent" || type === "bpmn:EndEvent") found.push(...list(element, "dataInputs"));
+      if (type === "bpmn:StartEvent" && list(element, "eventDefinitions").length === 0) found.push(...list(element, "dataOutputs"));
+      if (element.flowElements !== undefined) container(element);
+    }
+  };
+  specification(process, true);
+  container(process);
+  return [...found].sort((left, right) => compareIds(requireId(left), requireId(right))).map(itemDecl);
+}
 
 export const eventInputs = (ctx: ReadContext, element: ElementRecord): KernelJson[] =>
   associationMappings(ctx, list(element, "dataInputAssociations"));

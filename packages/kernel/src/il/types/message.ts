@@ -4,14 +4,26 @@
  */
 import type { Expression, ValueSource } from "./expression.js";
 
+/**
+ * A reference to an ItemDefinition (BPMN 2.0.2 §8.4.10): its identifier and its `isCollection` (Table 8.47, absent read
+ * as `false`), resolved where the reference stands, as `MessageTrigger.name` carries its Message's name, so that a
+ * reference compares without the document that declares it.
+ */
+export interface ItemRef { readonly id: string; readonly isCollection: boolean; }
+
+/** Lean's derived equality of two `Option ItemRef`s: both absent, or the same identifier and flag. */
+export function itemRefEquals(left: ItemRef | null, right: ItemRef | null): boolean {
+  return left === null || right === null ? left === right : left.id === right.id && left.isCollection === right.isCollection;
+}
+
 export interface CorrelationCriterion { readonly key: string; readonly value: Expression; }
 
 /**
  * `messageRef` is the BPMN Message's identifier, `null` for an unspecified Message (a Receive Task without
  * `messageRef`, which only its waiting occurrence addresses); `name` is that Message's `name` (BPMN 2.0.2 Table 8.48),
  * `null` when it has none; `interfaceRef` and `operationRef` name the Operation that carries it, when the model gives one;
- * `itemRef` is the identifier of the ItemDefinition the Message carries, which a Data Output that receives it must be
- * equivalent to (§10.4.1, §10.5.1).
+ * `itemRef` is the ItemDefinition the Message carries, which a Data Output that receives it must be equivalent to
+ * (§10.4.1, §10.5.1).
  */
 export interface MessageTrigger {
   readonly messageRef: string | null;
@@ -19,13 +31,21 @@ export interface MessageTrigger {
   readonly correlation: readonly CorrelationCriterion[];
   readonly interfaceRef: string | null;
   readonly operationRef: string | null;
-  readonly itemRef: string | null;
+  readonly itemRef: ItemRef | null;
 }
 
 /**
- * A Data Output an Activity or Event declares: its identifier, which its Data Output Association reads, and the
- * identifier of its `itemSubjectRef` ItemDefinition (BPMN 2.0.2 §10.4.1).
+ * An ItemAwareElement's declaration (BPMN 2.0.2 §10.4.1): a Data Object, Property, Data Input or Data Output, its
+ * `name`, which a catch Event's Data Output Association reads it by, its `itemSubjectRef` ItemDefinition and its own
+ * `isCollection`, `null` for a Property, which has none (`Semantic.xsd`, `tProperty`). Admission refuses an
+ * `isCollection` that differs from its ItemDefinition's (Tables 10.52, 10.59, 10.60) and a Data Association between two
+ * different ItemDefinitions (§10.4.1); it checks no value against either.
  */
-export interface DataOutputDecl { readonly id: string; readonly itemRef: string | null; }
+export interface ItemDecl {
+  readonly id: string;
+  readonly name: string | null;
+  readonly itemRef: ItemRef | null;
+  readonly collection: boolean | null;
+}
 
 export interface EffectBinding { readonly protocol: string; readonly operation: string; }

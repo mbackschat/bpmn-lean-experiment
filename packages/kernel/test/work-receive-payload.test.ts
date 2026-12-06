@@ -15,12 +15,12 @@ import { admit, decodeProgram, step, stimulusFromJson, valuesOf, variablesOf } f
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, append, base, end, flow, mapping, receiveWork, replace, scope, start, text, userWork, variable, withFlows, withOptions,
-  wired,
+  activity, append, base, end, flow, itemDecl, mapping, receiveWork, replace, scope, start, text, userWork, variable, withFlows,
+  withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const withOutput = { dataOutputs: [{ id: "Out", itemRef: null }], outputSets: 1 };
+const withOutput = { dataOutputs: [itemDecl("Out")], outputSets: 1 };
 const receiving = (data: Json, outputs: Json[], id = "T", parent: string | null = null): Json =>
   activity(id, receiveWork({ messageRef: "M", name: text("M") }, false, data), { outputs }, parent);
 const writesNote = [mapping("note", variable("Out"), "dataAssociation")];

@@ -366,5 +366,79 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "DataInput_CurrentItem",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_String",
+        "isCollection": false
+      },
+      "collection": false
+    },
+    {
+      "id": "DataInput_Items",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_StringList",
+        "isCollection": true
+      },
+      "collection": true
+    },
+    {
+      "id": "DataObject_InputItems",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_StringList",
+        "isCollection": true
+      },
+      "collection": true
+    },
+    {
+      "id": "DataObject_OutputResults",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_StringList",
+        "isCollection": true
+      },
+      "collection": true
+    },
+    {
+      "id": "DataOutput_CurrentResult",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_String",
+        "isCollection": false
+      },
+      "collection": false
+    },
+    {
+      "id": "DataOutput_Results",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_StringList",
+        "isCollection": true
+      },
+      "collection": true
+    },
+    {
+      "id": "InputDataItem_CurrentItem",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_String",
+        "isCollection": false
+      },
+      "collection": false
+    },
+    {
+      "id": "OutputDataItem_CurrentResult",
+      "name": null,
+      "itemRef": {
+        "id": "ItemDefinition_String",
+        "isCollection": false
+      },
+      "collection": false
+    }
+  ]
 }

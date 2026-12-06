@@ -38,7 +38,7 @@ instance : ToJson JuelCall where
 deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelComputedCallNode, JuelBinaryNode,
   JuelChoiceNode, JuelNode, Expression, ValueSource, MappingDialect, Mapping, ParameterScript, ParameterEntry, ParameterNode,
   StructuredParameter, QName, CycleDialect,
-  TimerSchedule, TimerTrigger, CorrelationCriterion, MessageTrigger, DataOutputDecl, SignalTrigger, ConditionTrigger, ErrorTrigger,
+  TimerSchedule, TimerTrigger, ItemRef, CorrelationCriterion, MessageTrigger, ItemDecl, SignalTrigger, ConditionTrigger, ErrorTrigger,
   EscalationTrigger, UnlistedTrigger, Trigger, Subscription, Boundary, EffectBinding, MessageThrow, SignalThrow, ErrorThrow,
   EscalationThrow, CompensationThrow, UnlistedThrow, Throw, FormRef, UserWork, ReceiveWork, ServiceWork, SendWork, ScriptWork, CallBinding,
   DecisionResultMapping, RuleWork, CallWork, Work, MultiInstanceMode, InstanceCount, MultiInstance,

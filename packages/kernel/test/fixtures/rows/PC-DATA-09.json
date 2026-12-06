@@ -321,5 +321,49 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "archive_in",
+      "name": null,
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "archive_out",
+      "name": null,
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "assess_in",
+      "name": null,
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "assess_out",
+      "name": null,
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "decision",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    },
+    {
+      "id": "receipt",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    },
+    {
+      "id": "summary",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    }
+  ]
 }

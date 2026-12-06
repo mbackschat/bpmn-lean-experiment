@@ -1621,10 +1621,12 @@
         "EndEvent_Signed"
       ],
       "variables": [],
-      "executable": true
+      "executable": true,
+      "declarations": []
     }
   ],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": []
 }

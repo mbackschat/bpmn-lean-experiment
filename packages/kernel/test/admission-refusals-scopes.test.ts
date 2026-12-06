@@ -84,7 +84,7 @@ const boundaryConnected = (alsoFromTask: boolean, merging = false) => (program: 
 const calledHandler = (beside: boolean) => (program: Json): Json => ({
   ...append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), activity("H", "manual", { forCompensation: true }),
     start("QS")),
-  processes: [{ definition: definitionRef("Q"), children: beside ? ["QS"] : ["QS", "H"], variables: [], executable: true }],
+  processes: [{ definition: definitionRef("Q"), children: beside ? ["QS"] : ["QS", "H"], variables: [], executable: true, declarations: [] }],
 });
 
 /** `retaining`, with its handler `H` moved out of `T` to Process level. */
@@ -260,7 +260,8 @@ test("scopes: an element its parent does not list, or a child naming another par
 test("scopes: a process-level child two called processes list is refused as il.reference", () => {
   // The premise `Proofs.Former.ReferencesPlaced.processChildren`, which assembly alone used to give.
   const calling = (...lists: string[][]) => (program: Json): Json => ({ ...append(program, start("QS"), start("RS")),
-    processes: lists.map((children, index) => ({ definition: definitionRef(index === 0 ? "Q" : "R"), children, variables: [], executable: true })) });
+    processes: lists.map((children, index) => ({ definition: definitionRef(index === 0 ? "Q" : "R"), children, variables: [], declarations: [],
+      executable: true })) });
   assert.equal(refusalOf(calling(["QS", "RS"], ["RS"])(base())), "il.reference");
   assert.equal(refusalOf(calling(["QS"], ["RS"])(base())), null);
 });

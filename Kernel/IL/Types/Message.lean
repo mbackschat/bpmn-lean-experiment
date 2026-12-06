@@ -12,6 +12,14 @@ public section
 
 namespace Kernel
 
+/-- A reference to an ItemDefinition (BPMN 2.0.2 §8.4.10): its identifier and its `isCollection` (Table 8.47, absent read
+as `false`), resolved where the reference stands, as `MessageTrigger.name` carries its Message's name, so that a
+reference compares without the document that declares it. -/
+structure ItemRef where
+  id : String
+  isCollection : Bool
+  deriving DecidableEq
+
 structure CorrelationCriterion where
   key : String
   value : Expression
@@ -19,21 +27,26 @@ structure CorrelationCriterion where
 /-- `messageRef` is the BPMN Message's identifier, `none` for an unspecified Message (a Receive Task without
 `messageRef`, which only its waiting occurrence addresses); `name` is that Message's `name` (BPMN 2.0.2 Table 8.48),
 `none` when it has none; `interfaceRef` and `operationRef` name the Operation that carries it, when the model gives
-one; `itemRef` is the identifier of the ItemDefinition the Message carries, which a Data Output that receives it must
-be equivalent to (§10.4.1, §10.5.1). -/
+one; `itemRef` is the ItemDefinition the Message carries, which a Data Output that receives it must be equivalent to
+(§10.4.1, §10.5.1). -/
 structure MessageTrigger where
   messageRef : Option String
   name : Option ValueSource
   correlation : List CorrelationCriterion := []
   interfaceRef : Option String := none
   operationRef : Option String := none
-  itemRef : Option String := none
+  itemRef : Option ItemRef := none
 
-/-- A Data Output an Activity or Event declares: its identifier, which its Data Output Association reads, and the
-identifier of its `itemSubjectRef` ItemDefinition (BPMN 2.0.2 §10.4.1). -/
-structure DataOutputDecl where
+/-- An ItemAwareElement's declaration (BPMN 2.0.2 §10.4.1): a Data Object, Property, Data Input or Data Output, its
+`name`, which a catch Event's Data Output Association reads it by, its `itemSubjectRef` ItemDefinition and its own
+`isCollection`, `none` for a Property, which has none (`Semantic.xsd`, `tProperty`). Admission refuses an
+`isCollection` that differs from its ItemDefinition's (Tables 10.52, 10.59, 10.60) and a Data Association between two
+different ItemDefinitions (§10.4.1); it checks no value against either. -/
+structure ItemDecl where
   id : String
-  itemRef : Option String := none
+  name : Option String := none
+  itemRef : Option ItemRef := none
+  collection : Option Bool := none
 
 structure EffectBinding where
   protocol : String

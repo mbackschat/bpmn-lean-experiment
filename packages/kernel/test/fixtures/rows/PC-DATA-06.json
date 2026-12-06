@@ -230,5 +230,19 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "DataOutput_Decision",
+      "name": "Underwriting decision",
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "Property_UnderwritingOutcome",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    }
+  ]
 }

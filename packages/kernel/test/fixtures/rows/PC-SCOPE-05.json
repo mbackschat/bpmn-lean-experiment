@@ -476,10 +476,86 @@
         "Input_ProcessSummary",
         "Output_ProcessDecision"
       ],
-      "executable": true
+      "executable": true,
+      "declarations": [
+        {
+          "id": "Input_ProcessSummary",
+          "name": "Supplier summary",
+          "itemRef": null,
+          "collection": false
+        },
+        {
+          "id": "Input_TaskSummary",
+          "name": "Summary to assess",
+          "itemRef": null,
+          "collection": false
+        },
+        {
+          "id": "Output_ProcessDecision",
+          "name": "Due diligence decision",
+          "itemRef": null,
+          "collection": false
+        },
+        {
+          "id": "Output_TaskDecision",
+          "name": "Assessment result",
+          "itemRef": null,
+          "collection": false
+        }
+      ]
     }
   ],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "Input_CallSummary",
+      "name": "Supplier summary",
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "Input_FinalReviewDecision",
+      "name": "Decision to review",
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "Output_CallDecision",
+      "name": "Due diligence decision",
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "Output_FinalReviewReceipt",
+      "name": "Onboarding receipt",
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "Property_DueDiligenceDecision",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    },
+    {
+      "id": "Property_InternalNote",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    },
+    {
+      "id": "Property_OnboardingReceipt",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    },
+    {
+      "id": "Property_SupplierSummary",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    }
+  ]
 }

@@ -188,14 +188,15 @@ test("source facts pinned CIB erases are read into their IL fields, for admissio
 
 test("a Receive Task carries its Data Outputs, its count of OutputSets and its Message's ItemDefinition", async () => {
   // BPMN 2.0.2 §10.4.1, "Receive Task Mapping"; admission bounds them (`work.receive.dataOutputs`, `.dataOutputItem`).
-  const roots = `<bpmn:itemDefinition id="Item_Reply"/><bpmn:message id="Msg" name="reply" itemRef="Item_Reply"/>`;
-  const io = `<bpmn:ioSpecification><bpmn:dataOutput id="Out" itemSubjectRef="Item_Reply"/><bpmn:dataOutput id="Bare"/><bpmn:inputSet/>
+  const roots = `<bpmn:itemDefinition id="Item_Reply" isCollection="true"/><bpmn:message id="Msg" name="reply" itemRef="Item_Reply"/>`;
+  const io = `<bpmn:ioSpecification><bpmn:dataOutput id="Out" name="reply" itemSubjectRef="Item_Reply" isCollection="true"/><bpmn:dataOutput id="Bare"/><bpmn:inputSet/>
     <bpmn:outputSet><bpmn:dataOutputRefs>Out</bpmn:dataOutputRefs></bpmn:outputSet><bpmn:outputSet/></bpmn:ioSpecification>`;
   const receive = async (task: string): Promise<Json> =>
     ((payloadOf(await programOf(model(task, roots)), "R").work as Json).receive as Json).payload as Json;
   const declared = await receive(`<bpmn:receiveTask id="R" messageRef="Msg">${io}</bpmn:receiveTask>`);
   assert.deepEqual([declared.dataOutputs, declared.outputSets, (declared.message as Json).itemRef],
-    [[{ id: "Out", itemRef: "Item_Reply" }, { id: "Bare", itemRef: null }], 2, "Item_Reply"]);
+    [[{ id: "Out", name: "reply", itemRef: { id: "Item_Reply", isCollection: true }, collection: true },
+      { id: "Bare", name: null, itemRef: null, collection: false }], 2, { id: "Item_Reply", isCollection: true }]);
   const bare = await receive(`<bpmn:receiveTask id="R"/>`);
   assert.deepEqual([bare.dataOutputs, bare.outputSets, (bare.message as Json).itemRef], [[], 0, null]);
 });

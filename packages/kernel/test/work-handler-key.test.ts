@@ -35,7 +35,7 @@ const user = (env: (name: string) => Json, over: (name: string) => Json = () => 
 const called = (name: string) => (program: Json): Json => ({
   ...append(task(activity("T", callWork({ inputs: [mapping(name, variable("source"), "callVariable")] })))(program),
     start("CS"), activity("CT", "manual", { incoming: [], outgoing: [] })),
-  processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true }],
+  processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true, declarations: [] }],
 });
 
 const declarations: ReadonlyArray<readonly [string, (name: string) => (program: Json) => Json]> = [

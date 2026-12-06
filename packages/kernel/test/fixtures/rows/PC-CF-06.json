@@ -335,5 +335,19 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "Review_route",
+      "name": "Review route",
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "route",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    }
+  ]
 }

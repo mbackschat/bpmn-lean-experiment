@@ -29,7 +29,9 @@ structure ItemAccess where
 /-- What an expression's site lets it read. `counters`: the Multi-Instance counter names are variables there, inside an
 instance under `MultiInstanceCounters.cibLocals` (CIB-INT-0018); `hidden`: instance names the site may not read, which
 `Kernel.Admission.MultiInstance.ownInputNames` lists for a Multi-Instance Activity's own input mappings; `items`: the
-Scope items its Data Associations may name. -/
+Scope items its Data Associations may name; `typing`: the ItemAwareElements of the site's process
+(`Program.declarations`), and `outputs`: the Data Outputs its element's record carries, which only a Data Association
+source names, by its name as the mappings read it. -/
 structure Site where
   counters : Bool := false
   /-- A Multi-Instance cardinality, whose empty text CIB refuses at deployment whatever its language
@@ -37,6 +39,8 @@ structure Site where
   cardinality : Bool := false
   hidden : List String := []
   items : ItemAccess := {}
+  typing : List ItemDecl := []
+  outputs : List ItemDecl := []
 
 /-- Every item a Sub-Process, Transaction or Event Sub-Process of `program` declares, which exists per Scope occurrence
 (BPMN 2.0.2 §10.4.1). -/
@@ -59,6 +63,31 @@ def itemReference (access : ItemAccess) (accessible : List String) (name : Strin
   else if !accessible.contains name then some "data.itemInaccessible"
   else if !access.framed.contains name then some "data.scopedItem"
   else none
+
+/-- An ItemAwareElement whose `isCollection` differs from its ItemDefinition's, which BPMN 2.0.2 forbids (Tables 10.52,
+10.59, 10.60: it "MUST have the same value as the isCollection attribute of the referenced itemDefinition"); one
+referencing none, and a Property, which has no `isCollection`, are admitted. Pinned CIB reads neither attribute. -/
+def declaration (decl : ItemDecl) : Option String :=
+  match decl.itemRef, decl.collection with
+  | some item, some collection => if item.isCollection == collection then none else some "data.itemCollection"
+  | some _, none => none
+  | none, _ => none
+
+/-- The ItemDefinition a Data Association endpoint `name` references, where the site declares it; `none` when it
+declares none, which BPMN 2.0.2 admits (§10.4.1: an ItemAwareElement "MAY be underspecified"). -/
+def declaredItem (decls : List ItemDecl) (name : String) : Option ItemRef :=
+  (decls.find? (·.id == name)).bind (·.itemRef)
+
+/-- A Data Association whose source and target reference different ItemDefinitions: BPMN 2.0.2 §10.4.1 requires "the same
+ItemDefinition" or a transformation, whose `foreign` source `mapping` refuses anyway. An endpoint without one is
+admitted, and pinned CIB reads no Data Association outside a loop (CIB-LIM-0013). -/
+def associationItem (site : Site) (entry : Mapping) : Option String :=
+  if entry.dialect != .dataAssociation then none
+  else
+    match (variableName entry.source).head?.bind (declaredItem (site.outputs ++ site.typing)), declaredItem site.typing entry.target with
+    | some read, some written => if read.id == written.id then none else some "data.associationItem"
+    | some _, none => none
+    | none, _ => none
 
 /-- A Data Association's target and source checked as Scope item references. A CIB mapping names a variable, not an
 item. -/
@@ -191,7 +220,7 @@ def loopCardinality : Expression → Option String := loopAt { cardinality := tr
 an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. -/
 def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option String :=
   let cib := entry.dialect != .dataAssociation
-  scopedReference site entry <|> match entry.source with
+  scopedReference site entry <|> associationItem site entry <|> match entry.source with
   | .foreign _ _ => if evaluator == .juel && cib then some "expression.juel.syntax" else some "mapping.expression"
   | .juel nodes =>
     if evaluator == .simpleBoolean then some "mapping.expression"

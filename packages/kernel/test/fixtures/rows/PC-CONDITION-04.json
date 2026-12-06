@@ -345,5 +345,13 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "level",
+      "name": "Account level",
+      "itemRef": null,
+      "collection": null
+    }
+  ]
 }

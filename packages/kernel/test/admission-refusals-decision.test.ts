@@ -47,7 +47,7 @@ const inCalled = (copied: boolean) => (program: Json): Json => {
     ...append(admitted(program), copied ? withOrigin(started, { definition: null, sourceId: "CS" }) : started,
       copied ? withOrigin(element, { definition: null, sourceId: "CT" }) : element),
     processes: [{ definition: definitionRef("Called", { deployment: copied ? 2 : null }),
-      children: copied ? ["CS@2", "CT@2"] : ["CS", "CT"], variables: [], executable: true }],
+      children: copied ? ["CS@2", "CT@2"] : ["CS", "CT"], variables: [], executable: true, declarations: [] }],
   };
 };
 

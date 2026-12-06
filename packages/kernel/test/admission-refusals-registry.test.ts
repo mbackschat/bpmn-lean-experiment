@@ -31,7 +31,7 @@ const compensationEventSubProcess = (atProcessLevel: boolean) => (program: Json)
 const calledProcess = (over: Json = {}, executable = true, others: Json[] = []) => (program: Json): Json => {
   const elements = [start("QS"), ...others];
   return { ...append(program, ...elements), processes: [{ definition: definitionRef("Q", over),
-    children: elements.map((entry) => ((Object.values(entry)[0] as Json).header as Json).id), variables: [], executable }] };
+    children: elements.map((entry) => ((Object.values(entry)[0] as Json).header as Json).id), variables: [], executable, declarations: [] }] };
 };
 
 /** `calledProcess` whose level holds only the Task `QT`, no start Event. */

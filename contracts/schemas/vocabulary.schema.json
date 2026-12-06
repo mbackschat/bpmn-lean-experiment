@@ -499,6 +499,8 @@
         "compensation.repeatsInClosure",
         "compensation.sequentialInstancesInClosure",
         "compensation.unorderedDependency",
+        "data.associationItem",
+        "data.itemCollection",
         "data.itemInaccessible",
         "data.scopedItem",
         "decision.blankOutput",

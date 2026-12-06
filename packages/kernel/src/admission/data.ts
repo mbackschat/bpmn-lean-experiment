@@ -9,7 +9,7 @@
 import {
   Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, assertNever, elementEnvelope, elementScope, firstOf, integerLexeme,
   multiInstanceCounterNames, programElement, programProcessOf, type Envelope, type Expression, type Flow, type Header,
-  type Mapping, type MultiInstance, type Program, type Value, ValueTag,
+  type ItemDecl, type ItemRef, type Mapping, type MultiInstance, type Program, type Value, ValueTag,
 } from "../il/types.js";
 import {
   JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
@@ -33,7 +33,9 @@ export interface ItemAccess {
  * What an expression's site lets it read. `counters`: the Multi-Instance counter names are variables there, inside an
  * instance under `MultiInstanceCounters.cibLocals` (CIB-INT-0018); `hidden`: instance names the site may not read,
  * which `admission/multi-instance.ts` `ownInputNames` lists for a Multi-Instance Activity's own input mappings;
- * `items`: the Scope items its Data Associations may name.
+ * `items`: the Scope items its Data Associations may name; `typing`: the ItemAwareElements of the site's process
+ * (`Program.declarations`), and `outputs`: the Data Outputs its element's record carries, which only a Data Association
+ * source names, by its name as the mappings read it.
  */
 export interface Site {
   readonly counters: boolean;
@@ -44,6 +46,8 @@ export interface Site {
   readonly cardinality?: boolean;
   readonly hidden: readonly string[];
   readonly items: ItemAccess;
+  readonly typing?: readonly ItemDecl[];
+  readonly outputs?: readonly ItemDecl[];
 }
 
 /** A site outside every instance. */
@@ -80,6 +84,38 @@ function itemReference(access: ItemAccess, accessible: readonly string[], name: 
   if (!access.declared.includes(name)) return null;
   if (!accessible.includes(name)) return "data.itemInaccessible";
   return access.framed.includes(name) ? null : "data.scopedItem";
+}
+
+/**
+ * An ItemAwareElement whose `isCollection` differs from its ItemDefinition's, which BPMN 2.0.2 forbids (Tables 10.52,
+ * 10.59, 10.60: it "MUST have the same value as the isCollection attribute of the referenced itemDefinition"); one
+ * referencing none, and a Property, which has no `isCollection`, are admitted. Pinned CIB reads neither attribute.
+ */
+export function declaration(decl: ItemDecl): string | null {
+  if (decl.itemRef === null || decl.collection === null) return null;
+  return decl.itemRef.isCollection === decl.collection ? null : "data.itemCollection";
+}
+
+/**
+ * The ItemDefinition a Data Association endpoint `name` references, where the site declares it; `null` when it declares
+ * none, which BPMN 2.0.2 admits (§10.4.1: an ItemAwareElement "MAY be underspecified").
+ */
+function declaredItem(decls: readonly ItemDecl[], name: string): ItemRef | null {
+  return decls.find((decl) => decl.id === name)?.itemRef ?? null;
+}
+
+/**
+ * A Data Association whose source and target reference different ItemDefinitions: BPMN 2.0.2 §10.4.1 requires "the
+ * same ItemDefinition" or a transformation, whose `foreign` source `mapping` refuses anyway. An endpoint without one is
+ * admitted, and pinned CIB reads no Data Association outside a loop (CIB-LIM-0013).
+ */
+function associationItem(site: Site, entry: Mapping): string | null {
+  if (entry.dialect !== MappingDialect.DataAssociation) return null;
+  const typing = site.typing ?? [];
+  const sourceName = variableName(entry.source)[0];
+  const read = sourceName === undefined ? null : declaredItem([...(site.outputs ?? []), ...typing], sourceName);
+  const written = declaredItem(typing, entry.target);
+  return read === null || written === null || read.id === written.id ? null : "data.associationItem";
 }
 
 /** A Data Association's target and source checked as Scope item references. A CIB mapping names a variable, not an item. */
@@ -290,7 +326,7 @@ function juelCall(target: JuelCall, count: number): string | null {
  * an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core.
  */
 export function mapping(evaluator: Evaluator, site: Site, entry: Mapping): string | null {
-  const scoped = scopedReference(site, entry);
+  const scoped = scopedReference(site, entry) ?? associationItem(site, entry);
   if (scoped !== null) return scoped;
   const source = entry.source;
   const cib = entry.dialect !== MappingDialect.DataAssociation;

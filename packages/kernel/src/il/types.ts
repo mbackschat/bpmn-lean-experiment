@@ -22,7 +22,7 @@ import {
 } from "./types/reference.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
-import type { DataOutputDecl, EffectBinding, MessageTrigger } from "./types/message.js";
+import type { EffectBinding, ItemDecl, MessageTrigger } from "./types/message.js";
 import { type FormRef, type Work, workIsService, workIsUser, workReader, workReceive } from "./types/work.js";
 export { integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, withinJavaInt } from "./types/lexical.js";
 export {
@@ -49,7 +49,8 @@ export {
   definitionRefEligibleFor, type ProgramIdentity,
 } from "./types/reference.js";
 export { assertNever };
-export type { CorrelationCriterion, DataOutputDecl, EffectBinding, MessageTrigger } from "./types/message.js";
+export type { CorrelationCriterion, EffectBinding, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
+export { itemRefEquals } from "./types/message.js";
 export {
   DecisionResultMapping, type FormRef, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
   WorkTag, workCall, workIsService, workIsUser, workReceive, workResults,
@@ -227,7 +228,7 @@ export interface Subscription {
   readonly outputs: readonly Mapping[];
   readonly alternatives: readonly Trigger[];
   readonly parallelMultiple: boolean;
-  readonly dataOutputs: readonly DataOutputDecl[];
+  readonly dataOutputs: readonly ItemDecl[];
   readonly retryCycle: string | null;
 }
 
@@ -474,6 +475,13 @@ export interface CalledProcess {
   readonly variables: readonly string[];
   /** Table 10.1 `isExecutable`, absent read as `false`. */
   readonly executable: boolean;
+  /**
+   * The ItemAwareElements the process declares at any depth, by their identifiers, which its Data Associations name:
+   * Data Objects, Properties and the Data Inputs and Outputs of its own, its Activities' and its throw Events'
+   * specifications and of its Multi-Instance loops. A catch Event's and a Receive Task's Data Outputs are carried by
+   * their records (`Subscription.dataOutputs`, `ReceiveWork.dataOutputs`).
+   */
+  readonly declarations: readonly ItemDecl[];
 }
 
 /**
@@ -492,7 +500,7 @@ export interface RetainedExtension {
 
 /**
  * `processes` lists the called processes; every other parentless element belongs to the root process, whose declared
- * item names are `variables` (as `CalledProcess.variables`).
+ * item names are `variables` and whose ItemAwareElements are `declarations` (as `CalledProcess`'s).
  */
 export interface Program {
   readonly identity: ProgramIdentity;
@@ -506,6 +514,7 @@ export interface Program {
   /** The DMN resources deployed with the source, which a Business Rule Task's `decisionRef` names. */
   readonly decisionResources: readonly DecisionResource[];
   readonly retainedExtensions: readonly RetainedExtension[];
+  readonly declarations: readonly ItemDecl[];
 }
 
 // Queries: read-only projections of a `Program`, in this module so that no module beyond the three hubs has more than

@@ -230,5 +230,19 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "DataInput_ReviewContext",
+      "name": "Review context",
+      "itemRef": null,
+      "collection": false
+    },
+    {
+      "id": "Property_ReviewContext",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    }
+  ]
 }

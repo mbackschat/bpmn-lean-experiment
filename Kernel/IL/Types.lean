@@ -123,7 +123,7 @@ structure Subscription where
   outputs : List Mapping := []
   alternatives : List Trigger := []
   parallelMultiple : Bool := false
-  dataOutputs : List DataOutputDecl := []
+  dataOutputs : List ItemDecl := []
   retryCycle : Option String := none
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows; `id` is unique in the program, as
@@ -331,6 +331,11 @@ structure CalledProcess where
   variables : List String := []
   /-- Table 10.1 `isExecutable`, absent read as `false`. -/
   executable : Bool := true
+  /-- The ItemAwareElements the process declares at any depth, by their identifiers, which its Data Associations name:
+  Data Objects, Properties and the Data Inputs and Outputs of its own, its Activities' and its throw Events'
+  specifications and of its Multi-Instance loops. A catch Event's and a Receive Task's Data Outputs are carried by
+  their records (`Subscription.dataOutputs`, `ReceiveWork.dataOutputs`). -/
+  declarations : List ItemDecl := []
 
 /-- An extension attribute the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
 `elementType` it sits on, the source identifier of that `element` (a process's own included) and its `value` text. Only
@@ -345,7 +350,7 @@ structure RetainedExtension where
   value : String
 
 /-- `processes` lists the called processes; every other parentless element belongs to the root process, whose
-declared item names are `variables` (as `CalledProcess.variables`). -/
+declared item names are `variables` and whose ItemAwareElements are `declarations` (as `CalledProcess`'s). -/
 structure Program where
   identity : ProgramIdentity
   options : ProfileOptions := {}
@@ -358,6 +363,7 @@ structure Program where
   /-- The DMN resources deployed with the source, which a Business Rule Task's `decisionRef` names. -/
   decisionResources : List DecisionResource := []
   retainedExtensions : List RetainedExtension := []
+  declarations : List ItemDecl := []
 
 /-! ## Queries
 

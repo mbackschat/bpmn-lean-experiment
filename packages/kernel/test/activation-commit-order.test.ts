@@ -30,7 +30,7 @@ function forked(schedule: string): Program {
     flow("s", "S", "P"), flow("p1", "P", "X"), flow("p2", "P", "T"), flow("x1", "X", "M"), flow("t1", "T", "M"), flow("m", "M", "C"),
     flow("c", "C", "E"), flow("h", "HS", "HE"), flow("cs", "CS", "CU"), flow("cu", "CU", "CE"),
   ])(base());
-  const program = { ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true }] };
+  const program = { ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "CU", "CE"], variables: [], executable: true, declarations: [] }] };
   const decoded = decodeProgram(wired(withOptions(program, { branchSchedule: schedule })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), null);
@@ -111,7 +111,7 @@ test("one resolved slot's activations under a standing and a pending name are nu
     }
   }
   const program = withOptions({ ...json, processes: [{ definition: definitionRef("Called"),
-    children: ["CS", "G", "SC", "J", "CU", "CE"], variables: ["wait"], executable: true }] }, { branchSchedule: "declarationDepthFirst" });
+    children: ["CS", "G", "SC", "J", "CU", "CE"], variables: ["wait"], executable: true, declarations: [] }] }, { branchSchedule: "declarationDepthFirst" });
   const decoded = decodeProgram(wired(program));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   const one = started(decoded.value);
@@ -143,7 +143,7 @@ test("under orderInvariant a throw fires its receivers in called instances by th
     flow("x", "X", "E3"), flow("cs", "CS", "SC"), flow("sc", "SC", "CU"), flow("cu", "CU", "CE"),
   ])(base());
   const program = withOptions({ ...json, processes: [{ definition: definitionRef("Called"), children: ["CS", "SC", "CU", "CE"],
-    variables: [], executable: true }] }, { branchSchedule: "orderInvariant" });
+    variables: [], executable: true, declarations: [] }] }, { branchSchedule: "orderInvariant" });
   const decoded = decodeProgram(wired(program));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), null);

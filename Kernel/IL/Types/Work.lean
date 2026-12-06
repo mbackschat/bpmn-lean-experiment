@@ -42,7 +42,7 @@ associated with a Message has at most one of each (§10.4.1, "Receive Task Mappi
 structure ReceiveWork where
   message : MessageTrigger
   instantiate : Bool := false
-  dataOutputs : List DataOutputDecl := []
+  dataOutputs : List ItemDecl := []
   outputSets : Nat := 0
 
 /-- `handlerKey` is the root identifier of the `camunda:delegateExpression` the binding was read from, which CIB
@@ -150,9 +150,9 @@ def Work.results : Work → List String
   | .send _ => []
   | .call _ => []
 
-/-- The Message a work record waits for, if it does. -/
-def Work.receive? : Work → Option MessageTrigger
-  | .receive work => some work.message
+/-- The Receive work a record names, if it waits for a Message. -/
+def Work.receive? : Work → Option ReceiveWork
+  | .receive work => some work
   | Work.none => Option.none
   | .manual => Option.none
   | .user _ => Option.none

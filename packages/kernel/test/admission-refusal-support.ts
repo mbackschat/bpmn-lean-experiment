@@ -55,6 +55,11 @@ export const compensationTrigger = "compensation";
 export const cancelTrigger = "cancel";
 /** A definition the BPMN 2.0.2 tables do not list for its position: an `UnlistedTrigger` or `UnlistedThrow` form. */
 export const unlisted = (form: UnlistedTrigger | UnlistedThrow): Json => ({ unlisted: { form } });
+/** A reference to the ItemDefinition `id` (`ItemRef`). */
+export const itemRef = (id: string, isCollection = false): Json => ({ id, isCollection });
+/** An ItemAwareElement's declaration (`ItemDecl`); a `null` `collection` is a Property's, which has no `isCollection`. */
+export const itemDecl = (id: string, item: Json | null = null, collection: boolean | null = false, name: string | null = null): Json =>
+  ({ id, name, itemRef: item, collection });
 /** `alternatives` are a Multiple Event's definitions after the first; `parallelMultiple` its Parallel Multiple mark. */
 export const subscription = (trigger: Json | string, outputs: Json[] = [], alternatives: Array<Json | string> = [], parallelMultiple = false): Json =>
   ({ trigger, outputs, alternatives, parallelMultiple, dataOutputs: [], retryCycle: null });

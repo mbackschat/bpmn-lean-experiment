@@ -16,7 +16,7 @@ import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-p
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, catchEvent, juel, mapping, message, receiveWork, replace, text, variable, withOptions, wired,
+  activity, base, catchEvent, itemDecl, juel, mapping, message, receiveWork, replace, text, variable, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -53,7 +53,7 @@ test("a Message catch whose output parameter fails over the payload rolls the de
 
 test("a Receive Task cannot carry the failing parameter: its outputs only read its Data Output", () => {
   const decoded = decodeProgram(programOf(activity("T", receiveWork({ messageRef: "M", name: text("M") }, false,
-    { dataOutputs: [{ id: "Out", itemRef: null }], outputSets: 1 }), { outputs })));
+    { dataOutputs: [itemDecl("Out")], outputSets: 1 }), { outputs })));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), "activity.outputMappings");
 });

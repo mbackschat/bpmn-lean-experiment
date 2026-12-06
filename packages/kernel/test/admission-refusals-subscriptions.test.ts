@@ -9,7 +9,8 @@
  */
 import {
   activity, append, boundary, cancelTrigger, catchEvent, channel, compensationTrigger, condition, criterion, cycle, date, duration, end,
-  errorTrigger, escalationTrigger, eventBased, eventSubProcess, flow, foreign, gateway, juel, literalValue, loop, bool, mapping, message,
+  errorTrigger, escalationTrigger, eventBased, eventSubProcess, flow, foreign, gateway, itemDecl, itemRef, juel, literalValue, loop, bool,
+  mapping, message,
   qName, receiveWork, refusalTests, replace, scope, signal, simpleBoolean, start, task, unlisted, userWork, variable, computed, text,
   withFlows, withOptions,
 } from "./admission-refusal-support.ts";
@@ -774,10 +775,10 @@ export const rows: readonly Row[] = [
   {
     code: "event.dataOutputItem",
     description: "a catch Message whose Data Output's ItemDefinition differs from the Message's",
-    mutate: (program) => subscribed(catching(message({ messageRef: "M", name: text("M"), itemRef: "Order" }), output)(program),
-      { dataOutputs: [{ id: "y", itemRef: "Invoice" }] }),
-    control: (program) => subscribed(catching(message({ messageRef: "M", name: text("M"), itemRef: "Order" }), output)(program),
-      { dataOutputs: [{ id: "y", itemRef: "Order" }] }),
+    mutate: (program) => subscribed(catching(message({ messageRef: "M", name: text("M"), itemRef: itemRef("Order") }), output)(program),
+      { dataOutputs: [itemDecl("y", itemRef("Invoice"))] }),
+    control: (program) => subscribed(catching(message({ messageRef: "M", name: text("M"), itemRef: itemRef("Order") }), output)(program),
+      { dataOutputs: [itemDecl("y", itemRef("Order"))] }),
   },
   // Definitions the BPMN 2.0.2 tables do not list for a catch (`UnlistedTrigger`), refused under every profile.
   {

@@ -45,6 +45,7 @@ function caller(stamps: readonly Json[]): Json {
       children: body.elements.map((element) => (Object.values(element)[0] as { header: { id: string } }).header.id),
       variables: [],
       executable: true,
+      declarations: [],
     })),
   };
 }

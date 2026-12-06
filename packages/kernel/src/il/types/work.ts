@@ -3,7 +3,7 @@
  * Part of `il/types.ts`, which re-exports it.
  */
 import { assertNever, type ValueSource } from "./expression.js";
-import type { CorrelationCriterion, DataOutputDecl, EffectBinding, MessageTrigger } from "./message.js";
+import type { CorrelationCriterion, EffectBinding, ItemDecl, MessageTrigger } from "./message.js";
 import type { CallBinding, CallWork } from "./reference.js";
 
 /**
@@ -38,7 +38,7 @@ export interface UserWork {
 export interface ReceiveWork {
   readonly message: MessageTrigger;
   readonly instantiate: boolean;
-  readonly dataOutputs: readonly DataOutputDecl[];
+  readonly dataOutputs: readonly ItemDecl[];
   readonly outputSets: number;
 }
 
@@ -213,10 +213,10 @@ export function workResults(work: Work): readonly string[] {
   return assertNever(work);
 }
 
-/** The Message a work record waits for, if it does. */
-export function workReceive(work: Work): MessageTrigger | null {
+/** The Receive work a record names, if it waits for a Message. */
+export function workReceive(work: Work): ReceiveWork | null {
   switch (work.tag) {
-    case WorkTag.Receive: return work.payload.message;
+    case WorkTag.Receive: return work.payload;
     case WorkTag.None:
     case WorkTag.Manual:
     case WorkTag.User:

@@ -147,7 +147,10 @@
                       "correlation": [],
                       "interfaceRef": "Interface_ClearingHouse",
                       "operationRef": "Operation_ConfirmSettlement",
-                      "itemRef": "ItemDefinition_SettlementReference"
+                      "itemRef": {
+                        "id": "ItemDefinition_SettlementReference",
+                        "isCollection": false
+                      }
                     }
                   }
                 },
@@ -167,7 +170,12 @@
                 "dataOutputs": [
                   {
                     "id": "DataOutput_InitialSettlementReference",
-                    "itemRef": "ItemDefinition_SettlementReference"
+                    "name": "Initial settlement reference",
+                    "itemRef": {
+                      "id": "ItemDefinition_SettlementReference",
+                      "isCollection": false
+                    },
+                    "collection": false
                   }
                 ],
                 "retryCycle": null
@@ -221,7 +229,10 @@
                       ],
                       "interfaceRef": "Interface_ClearingHouse",
                       "operationRef": "Operation_ConfirmSettlement",
-                      "itemRef": "ItemDefinition_SettlementReference"
+                      "itemRef": {
+                        "id": "ItemDefinition_SettlementReference",
+                        "isCollection": false
+                      }
                     }
                   }
                 },
@@ -356,5 +367,13 @@
   "processes": [],
   "executable": true,
   "decisionResources": [],
-  "retainedExtensions": []
+  "retainedExtensions": [],
+  "declarations": [
+    {
+      "id": "Property_SettlementReference",
+      "name": null,
+      "itemRef": null,
+      "collection": null
+    }
+  ]
 }
