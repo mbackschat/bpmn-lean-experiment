@@ -242,6 +242,8 @@ export type KernelTree = Readonly<{
   typeScript: readonly Source[];
   /** `packages/bpmn-source/src/kernel-reader/**`. */
   reader: readonly Source[];
+  /** `packages/temporal-host/src/**`, the Temporal host, which runs the TypeScript kernel. */
+  host: readonly Source[];
   /** Plain text of every test file that can carry a refusal test (`packages/kernel/test`, bpmn-source, differential). */
   testFiles: ReadonlyArray<Readonly<{ file: string; text: string }>>;
 }>;
@@ -256,11 +258,12 @@ export function loadTree(root: string = repositoryRoot): KernelTree {
   ].map((file) => read(file, "lean"));
   const typeScript = listFiles(root, "packages/kernel/src", ".ts").map((file) => read(file, "ts"));
   const reader = listFiles(root, "packages/bpmn-source/src/kernel-reader", ".ts").map((file) => read(file, "ts"));
+  const host = listFiles(root, "packages/temporal-host/src", ".ts").map((file) => read(file, "ts"));
   const testDirectories = ["packages/kernel/test", "packages/bpmn-source/test", "packages/differential/test"];
   const testFiles = testDirectories
     .flatMap((directory) => [...listFiles(root, directory, ".ts"), ...listFiles(root, directory, ".json")])
     .map((file) => ({ file, text: readFileSync(path.join(root, file), "utf8") }));
-  return { root, lean, typeScript, reader, testFiles };
+  return { root, lean, typeScript, reader, host, testFiles };
 }
 
 /**

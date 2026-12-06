@@ -259,6 +259,40 @@ export function singleEntryFindings(tree: KernelTree): string[] {
   return findings;
 }
 
+/**
+ * Guard 13's dynamic-code clause (K1; the promise register's "generated TypeScript is never authoritative"): the
+ * TypeScript kernel and the Temporal host run no code built at run time, so a model can never become a second evaluator
+ * as generated source. A generated program would need `eval`, the `Function` constructor, an `import()` or `require()`
+ * of a computed specifier, or `node:vm`; each is a finding unless a `guard-exception(13)` comment justifies the site.
+ */
+export function dynamicCodeFindings(tree: KernelTree): string[] {
+  if (tree.typeScript.length === 0 || tree.host.length === 0) return [emptyInputFinding(13, "TypeScript kernel or host modules")];
+  const findings: string[] = [];
+  for (const source of [...tree.typeScript, ...tree.host]) {
+    const { tokens } = source;
+    const report = (index: number, message: string): void => {
+      const line = tokens[index]?.line ?? 0;
+      if (!isJustified(source, line, 13)) findings.push(finding(13, source, line, message));
+    };
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i];
+      if (token === undefined) continue;
+      const member = tokens[i - 1]?.text === "." || tokens[i - 1]?.text === "?.";
+      const calls = tokens[i + 1]?.text === "(";
+      const literalArgument = tokens[i + 2]?.kind === TokenKind.String && tokens[i + 3]?.text === ")";
+      if (token.kind === TokenKind.Word && !member) {
+        if (token.text === "eval") report(i, "eval runs source built at run time");
+        if (token.text === "Function" && calls) report(i, "Function constructs code from a string");
+        if ((token.text === "import" || token.text === "require") && calls && !literalArgument) {
+          report(i, `${token.text}() of a computed specifier loads code chosen at run time`);
+        }
+      }
+      if (token.kind === TokenKind.String && token.text === "node:vm") report(i, "node:vm compiles source at run time");
+    }
+  }
+  return findings;
+}
+
 /** The kernel's own tests, plus the differential modules that feed it: its targets and the scenario discovery. */
 function isDiscoverySurface(file: string): boolean {
   return /^packages\/kernel\/test\/[^/]+\.ts$/u.test(file) ||

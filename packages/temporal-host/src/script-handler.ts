@@ -12,6 +12,7 @@
  * leaves out, a reference to `execution` or `Java`, a result outside the portable domain) is `unsupported`; a throw or
  * the timeout is the effect's technical failure, which the profile turns into an incident or a rollback.
  */
+// guard-exception(13): a Script Task's source is model content run as an effect, never the model compiled to code.
 import vm from "node:vm";
 
 import type { ScriptRequest } from "./host-machine.js";

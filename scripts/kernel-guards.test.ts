@@ -43,6 +43,7 @@ import {
   proofPlacementFindings,
   shapeLimitFindings,
   singleEntryFindings,
+  dynamicCodeFindings,
 } from "./kernel-guards-placement.ts";
 import {
   coverageRows,
@@ -75,6 +76,7 @@ export function activate(state) { return { ...state, activations: [1] }; }
 `;
 
 const cleanFiles: Readonly<Record<string, string>> = {
+  "packages/temporal-host/src/host.ts": "export const host = 1;\n",
   "scripts/kernel-dispatch.lean": dispatchTable,
   "Kernel.lean": "module\n\npublic import Kernel.Step\n",
   "Kernel/IL/Types.lean": `module
@@ -438,6 +440,18 @@ holdsItsGround("guard 13 (single entry)", singleEntryFindings, {
   "packages/kernel/src/feature/data.ts": "export function evaluate() { return 1; }\nexport function hasMultiInstanceDefinitions() { return true; }\n",
   "Kernel/Population.lean": "module\ndef run (x : Nat) : Nat := x\n",
 }, /population does not call the step function[\s\S]*second entry or evaluator step[\s\S]*program-mode predicate isProgramMode/u);
+
+holdsItsGround("guard 13 (dynamic code)", dynamicCodeFindings, {
+  "packages/kernel/src/feature/data.ts": "export const run = (source) => eval(source);\nexport const build = (body) => new Function(body);\n",
+  "packages/temporal-host/src/host.ts": "export const load = (name) => import(`./models/${name}.js`);\nexport const read = (file) => require(file);\nimport vm from \"node:vm\";\n",
+}, /data\.ts:1: eval[\s\S]*data\.ts:2: Function[\s\S]*host\.ts:1: import\(\) of a computed specifier[\s\S]*host\.ts:2: require\(\) of a computed specifier[\s\S]*host\.ts:3: node:vm/u);
+
+test("guard 13's dynamic-code scan admits literal imports, a method named eval and a justified node:vm site", () => {
+  assert.deepEqual(dynamicCodeFindings(fixture({
+    "packages/kernel/src/feature/data.ts": "// eval, new Function and import(x) in a comment\nexport const lazy = () => import(\"./flow.js\");\nexport const value = (node) => node.eval(1);\n",
+    "packages/temporal-host/src/host.ts": "// guard-exception(13): model Script Task source runs in an isolated vm context, the one dynamic-code site\nimport vm from \"node:vm\";\n",
+  })), []);
+});
 
 test("guard 13 rejects a TypeScript evaluator outside Data and a second step", () => {
   seeded(singleEntryFindings, { "packages/kernel/src/hooks.ts": "export function evaluate() { return 1; }\n" }, /second entry or evaluator evaluate/u);
@@ -999,6 +1013,7 @@ for (const [name, guard] of [
   ["guard 9", shapeLimitFindings],
   ["guard 12", refusalTestFindings],
   ["guard 13", singleEntryFindings],
+  ["guard 13 (dynamic code)", dynamicCodeFindings],
   ["guard 14", discoveryFindings],
   ["guard 15 (options)", kernelOptionFindings],
   ["guard 15 (rebuild model)", rebuildFindings],
