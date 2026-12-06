@@ -1,7 +1,7 @@
 /**
  * The differential pipeline: builds the TypeScript packages and Lean `kernelRun` once, then runs the kernel oracle
  * over every discovered scenario (Lean = TypeScript, kernel = retained CIB Seven evidence) under the deadline the
- * discovered scenario count derives (`pipeline-budget.ts`). `--model-corpus` runs the corpus inspection instead.
+ * discovered scenario count derives (`pipeline-budget.ts`). `--model-corpus` runs the corpus inspection and the variant matrix instead.
  *
  * No CIB Seven build: the pipeline compares retained evidence, and the runtime lane's oracle script reproduces that
  * evidence with the pinned engine. No Temporal server: the host target is the hosted differential lane.
@@ -32,7 +32,7 @@ if (process.env.BPMN_PIPELINE_PREBUILT !== "1") {
 }
 
 const testFiles = modelCorpusOnly
-  ? ["model-corpus/test/executable-model-corpus.test.ts"]
+  ? ["model-corpus/test/executable-model-corpus.test.ts", "model-corpus/test/variant-matrix.test.ts"]
   : ["packages/differential/test/kernel-behavior-oracle.integration-test.ts", "packages/differential/test/row-fixtures.integration-test.ts"];
 
 const testRun = await runProjectCommand(

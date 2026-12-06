@@ -1,0 +1,317 @@
+/**
+ * The variant matrix (A1, AD7): every event definition in every event position BPMN 2.0.2 Tables 10.84 to 10.90 name,
+ * and the flow shapes BPMN constrains around them, each written as a minimal model and read and admitted under every
+ * shipped profile. A variant records whether the tables allow it and, per profile, the catalog capabilities its admitted
+ * program claims (`programCapabilities`) or the code that refuses it. `variant-matrix.test.ts` holds the committed
+ * `model-corpus/variant-matrix.json` to this generator's output, so a variant whose outcome changes shows in review, and
+ * checks that no form BPMN forbids is admitted, that every admitted variant is classified and that every refusal is a
+ * vocabulary code.
+ *
+ * Run it after `./scripts/pnpm.sh run build:differential` as `node model-corpus/test/variant-matrix.ts --write`.
+ *
+ * Rule 2 declaration: scope is exactly `model-corpus/variant-matrix.json`, never any other file; the effect is at most
+ * that file rewritten, none when generation fails, and the file left untouched when it is already current.
+ */
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { programCapabilities } from "../../packages/differential/test/kernel-capabilities.ts";
+import { kernelAdmittedProgram, readCaseSource } from "../../packages/differential/test/kernel-program.ts";
+
+export const variantMatrixPath = fileURLToPath(new URL("../variant-matrix.json", import.meta.url));
+
+/** The shipped profiles, each reading the same structural variant. */
+export const matrixProfiles = ["bpmn-2.0.2", "cibseven-2.2.0", "cibseven-2.2.0-scope-chain"] as const;
+type ProfileId = typeof matrixProfiles[number];
+
+/** Whether BPMN 2.0.2 allows the form: the event tables and the MUST clauses the variant cites. */
+export type Bpmn = "allowed" | "forbidden";
+
+export type Outcome =
+  | Readonly<{ admitted: readonly string[] }>
+  | Readonly<{ refused: string }>
+  | Readonly<{ unclassified: string }>;
+
+export type MatrixEntry = Readonly<{ id: string; bpmn: Bpmn; outcomes: Readonly<Record<ProfileId, Outcome>> }>;
+
+/** The expression flavor a profile reads: the standards profile's Simple Boolean language, or CIB's JUEL. */
+type Flavor = Readonly<{ standard: boolean }>;
+
+type Variant = Readonly<{ id: string; bpmn: Bpmn; body: (flavor: Flavor) => string }>;
+
+const definitions = [
+  "none", "message", "timer", "error", "escalation", "cancel", "compensation", "conditional", "link", "signal", "terminate",
+  "multiple", "parallelMultiple",
+] as const;
+type Definition = typeof definitions[number];
+
+const positions = [
+  "processStart", "subProcessStart", "eventSubProcessStart", "eventSubProcessStartNonInterrupting", "intermediateCatch",
+  "intermediateThrow", "boundary", "boundaryNonInterrupting", "end",
+] as const;
+type Position = typeof positions[number];
+
+/**
+ * The definitions each position allows: Table 10.84 (process start), 10.85 (Sub-Process start), 10.86 (Event
+ * Sub-Process start; an Error start always interrupts), 10.89 (intermediate, catch and throw), 10.90 with Table 10.92
+ * (boundary; Error and Cancel only interrupt, Compensation takes no `cancelActivity`), 10.88 (end).
+ */
+const allowed: Readonly<Record<Position, readonly Definition[]>> = {
+  processStart: ["none", "message", "timer", "conditional", "signal", "multiple", "parallelMultiple"],
+  subProcessStart: ["none"],
+  eventSubProcessStart: ["message", "timer", "escalation", "error", "compensation", "conditional", "signal", "multiple", "parallelMultiple"],
+  eventSubProcessStartNonInterrupting: ["message", "timer", "escalation", "compensation", "conditional", "signal", "multiple", "parallelMultiple"],
+  intermediateCatch: ["message", "timer", "conditional", "link", "signal", "multiple", "parallelMultiple"],
+  intermediateThrow: ["none", "message", "escalation", "compensation", "link", "signal", "multiple"],
+  boundary: ["message", "timer", "escalation", "error", "cancel", "compensation", "conditional", "signal", "multiple", "parallelMultiple"],
+  boundaryNonInterrupting: ["message", "timer", "escalation", "compensation", "conditional", "signal", "multiple", "parallelMultiple"],
+  end: ["none", "message", "error", "escalation", "cancel", "compensation", "signal", "terminate", "multiple"],
+};
+
+/** Throw positions, whose events have no `parallelMultiple` attribute (BPMN 2.0.2 XSD `tCatchEvent`). */
+const throwing: readonly Position[] = ["intermediateThrow", "end"];
+
+const condition = (flavor: Flavor): string =>
+  `<bpmn:condition xsi:type="bpmn:tFormalExpression">${flavor.standard ? "true" : "${true}"}</bpmn:condition>`;
+
+/** The event definitions written for `definition`, a Multiple one as a Message and a Signal definition. */
+function definitionXml(definition: Definition, flavor: Flavor): string {
+  switch (definition) {
+    case "none": return "";
+    case "message": return `<bpmn:messageEventDefinition messageRef="Message_M"/>`;
+    case "timer": return `<bpmn:timerEventDefinition><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration></bpmn:timerEventDefinition>`;
+    case "error": return `<bpmn:errorEventDefinition errorRef="Error_E"/>`;
+    case "escalation": return `<bpmn:escalationEventDefinition escalationRef="Escalation_C"/>`;
+    case "cancel": return `<bpmn:cancelEventDefinition/>`;
+    case "compensation": return `<bpmn:compensateEventDefinition/>`;
+    case "conditional": return `<bpmn:conditionalEventDefinition>${condition(flavor)}</bpmn:conditionalEventDefinition>`;
+    case "link": return `<bpmn:linkEventDefinition name="L"/>`;
+    case "signal": return `<bpmn:signalEventDefinition signalRef="Signal_S"/>`;
+    case "terminate": return `<bpmn:terminateEventDefinition/>`;
+    case "multiple":
+    case "parallelMultiple":
+      return `${definitionXml("message", flavor)}${definitionXml("signal", flavor)}`;
+  }
+}
+
+const parallel = (definition: Definition): string => (definition === "parallelMultiple" ? ` parallelMultiple="true"` : "");
+const flowXml = (id: string, source: string, target: string, inner = ""): string =>
+  `<bpmn:sequenceFlow id="${id}" sourceRef="${source}" targetRef="${target}">${inner}</bpmn:sequenceFlow>`;
+const flowsXml = (...chain: string[]): string =>
+  chain.slice(1).map((target, index) => flowXml(`Flow_${chain[index]!}_${target}`, chain[index]!, target)).join("");
+const task = (id: string, extra = ""): string => `<bpmn:userTask id="${id}"${extra}/>`;
+const end = (id: string, inner = ""): string => `<bpmn:endEvent id="${id}">${inner}</bpmn:endEvent>`;
+const start = (id: string, inner = "", extra = ""): string => `<bpmn:startEvent id="${id}"${extra}>${inner}</bpmn:startEvent>`;
+const transaction = (id: string, inner: string): string => `<bpmn:transaction id="${id}">${inner}</bpmn:transaction>`;
+
+/** The process body placing `definition` at `position`, inside a Transaction where `inTransaction`. */
+function placed(position: Position, definition: Definition, inTransaction: boolean, flavor: Flavor): string {
+  const defs = definitionXml(definition, flavor);
+  const linkPair = definition === "link";
+  switch (position) {
+    case "processStart":
+      return start("Start", defs, parallel(definition)) + task("Task") + end("End") + flowsXml("Start", "Task", "End");
+    case "subProcessStart":
+      return start("Start") + `<bpmn:subProcess id="Sub">${start("SubStart", defs, parallel(definition))}${end("SubEnd")}` +
+        `${flowsXml("SubStart", "SubEnd")}</bpmn:subProcess>` + end("End") + flowsXml("Start", "Sub", "End");
+    case "eventSubProcessStart":
+    case "eventSubProcessStartNonInterrupting": {
+      const interrupting = position === "eventSubProcessStart" ? "" : ` isInterrupting="false"`;
+      return start("Start") + task("Task") + end("End") + flowsXml("Start", "Task", "End") +
+        `<bpmn:subProcess id="Handler" triggeredByEvent="true">${start("HandlerStart", defs, `${interrupting}${parallel(definition)}`)}` +
+        `${end("HandlerEnd")}${flowsXml("HandlerStart", "HandlerEnd")}</bpmn:subProcess>`;
+    }
+    case "intermediateCatch":
+      if (linkPair) {
+        return start("Start") + `<bpmn:intermediateThrowEvent id="Throw">${defs}</bpmn:intermediateThrowEvent>` +
+          `<bpmn:intermediateCatchEvent id="Event">${defs}</bpmn:intermediateCatchEvent>` + end("End") +
+          flowsXml("Start", "Throw") + flowsXml("Event", "End");
+      }
+      return start("Start") + `<bpmn:intermediateCatchEvent id="Event"${parallel(definition)}>${defs}</bpmn:intermediateCatchEvent>` +
+        end("End") + flowsXml("Start", "Event", "End");
+    case "intermediateThrow": {
+      const thrown = `<bpmn:intermediateThrowEvent id="Event">${defs}</bpmn:intermediateThrowEvent>`;
+      if (linkPair) {
+        return start("Start") + thrown + `<bpmn:intermediateCatchEvent id="Catch">${defs}</bpmn:intermediateCatchEvent>` +
+          end("End") + flowsXml("Start", "Event") + flowsXml("Catch", "End");
+      }
+      if (inTransaction) {
+        return start("Start") + transaction("Tx", start("TxStart") + thrown + end("TxEnd") + flowsXml("TxStart", "Event", "TxEnd")) +
+          `<bpmn:boundaryEvent id="TxCancel" attachedToRef="Tx"><bpmn:cancelEventDefinition/></bpmn:boundaryEvent>` +
+          end("End") + end("Cancelled") + flowsXml("Start", "Tx", "End") + flowsXml("TxCancel", "Cancelled");
+      }
+      return start("Start") + thrown + end("End") + flowsXml("Start", "Event", "End");
+    }
+    case "boundary":
+    case "boundaryNonInterrupting": {
+      const cancel = position === "boundary" ? "" : ` cancelActivity="false"`;
+      const host = inTransaction
+        ? transaction("Host", start("TxStart") + end("TxEnd", definitionXml("cancel", flavor)) + flowsXml("TxStart", "TxEnd"))
+        : task("Host");
+      const boundaryEvent = `<bpmn:boundaryEvent id="Event" attachedToRef="Host"${cancel}${parallel(definition)}>${defs}</bpmn:boundaryEvent>`;
+      if (definition === "compensation") {
+        return start("Start") + host + boundaryEvent + task("Handler", ` isForCompensation="true"`) + end("End") +
+          flowsXml("Start", "Host", "End") +
+          `<bpmn:association id="Association_Handler" associationDirection="One" sourceRef="Event" targetRef="Handler"/>`;
+      }
+      return start("Start") + host + boundaryEvent + end("End") + end("Caught") + flowsXml("Start", "Host", "End") +
+        flowsXml("Event", "Caught");
+    }
+    case "end":
+      if (inTransaction) {
+        return start("Start") + transaction("Tx", start("TxStart") + end("Event", defs) + flowsXml("TxStart", "Event")) +
+          `<bpmn:boundaryEvent id="TxCancel" attachedToRef="Tx"><bpmn:cancelEventDefinition/></bpmn:boundaryEvent>` +
+          end("End") + end("Cancelled") + flowsXml("Start", "Tx", "End") + flowsXml("TxCancel", "Cancelled");
+      }
+      return start("Start") + task("Task") + end("Event", defs) + flowsXml("Start", "Task", "Event");
+  }
+}
+
+/** Every position with every definition it can be written with, a Cancel also inside a Transaction where it may sit. */
+function eventVariants(): Variant[] {
+  const variants: Variant[] = [];
+  for (const position of positions) {
+    for (const definition of definitions) {
+      if (definition === "parallelMultiple" && throwing.includes(position)) continue;
+      const bpmn: Bpmn = allowed[position].includes(definition) ? "allowed" : "forbidden";
+      // §10.5.5: a Cancel End or boundary belongs to a Transaction; outside one it is forbidden whatever the table says.
+      const outside: Bpmn = definition === "cancel" ? "forbidden" : bpmn;
+      variants.push({ id: `${position}.${definition}`, bpmn: outside, body: (flavor) => placed(position, definition, false, flavor) });
+      if (definition === "cancel" && ["end", "boundary", "boundaryNonInterrupting", "intermediateThrow"].includes(position)) {
+        variants.push({ id: `${position}.cancel.inTransaction`, bpmn, body: (flavor) => placed(position, definition, true, flavor) });
+      }
+    }
+  }
+  return variants;
+}
+
+const timerCatch = (id: string): string => `<bpmn:intermediateCatchEvent id="${id}">${definitionXml("timer", { standard: true })}</bpmn:intermediateCatchEvent>`;
+const messageCatch = (id: string): string => `<bpmn:intermediateCatchEvent id="${id}">${definitionXml("message", { standard: true })}</bpmn:intermediateCatchEvent>`;
+const conditionExpression = (flavor: Flavor): string =>
+  `<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">${flavor.standard ? "true" : "${true}"}</bpmn:conditionExpression>`;
+const handler = `<bpmn:subProcess id="Handler" triggeredByEvent="true">${start("HandlerStart", definitionXml("signal", { standard: true }), ` isInterrupting="false"`)}` +
+  `${end("HandlerEnd")}${flowsXml("HandlerStart", "HandlerEnd")}</bpmn:subProcess>`;
+
+/** The flow shapes BPMN constrains around events and gateways (design R12), each citing the clause that decides it. */
+const flowVariants: readonly Variant[] = [
+  // §10.6.6 (:8899): an Event Gateway MUST have two or more outgoing Sequence Flows.
+  { id: "flow.eventBasedGateway.oneArm", bpmn: "forbidden", body: () =>
+    start("Start") + `<bpmn:eventBasedGateway id="Gate"/>` + timerCatch("Arm") + end("End") + flowsXml("Start", "Gate", "Arm", "End") },
+  // §10.6.6 (:8919): target elements in an Event Gateway configuration MUST NOT have any additional incoming flow.
+  { id: "flow.eventBasedGateway.sharedTarget", bpmn: "forbidden", body: () =>
+    start("Start") + `<bpmn:eventBasedGateway id="Gate"/>` + timerCatch("Arm") + messageCatch("Other") + end("End") +
+    flowsXml("Start", "Gate", "Arm", "End") + flowsXml("Gate", "Other", "Arm") },
+  { id: "flow.eventBasedGateway.twoArms", bpmn: "allowed", body: () =>
+    start("Start") + `<bpmn:eventBasedGateway id="Gate"/>` + timerCatch("Arm") + messageCatch("Other") + end("End") + end("OtherEnd") +
+    flowsXml("Start", "Gate", "Arm", "End") + flowsXml("Gate", "Other", "OtherEnd") },
+  // §13.3.1: an Activity whose only outflow is conditional is allowed; the token stays when the condition is false.
+  { id: "flow.activity.onlyConditionalOutflow", bpmn: "allowed", body: (flavor) =>
+    start("Start") + task("Task") + end("End") + flowsXml("Start", "Task") + flowXml("Flow_Task_End", "Task", "End", conditionExpression(flavor)) },
+  // §10.5.2 sets no MUST for a start Event's outgoing flow.
+  { id: "flow.startEvent.withoutOutgoing", bpmn: "allowed", body: () => start("Start") },
+  // §10.5.3 (:7538): an End Event MUST NOT be a source of a Sequence Flow.
+  { id: "flow.endEvent.withOutgoing", bpmn: "forbidden", body: () =>
+    start("Start") + end("Early") + task("Task") + end("End") + flowsXml("Start", "Early", "Task", "End") },
+  // §10.5.2 (:7424): a Start Event MUST NOT be a target for Sequence Flows.
+  { id: "flow.startEvent.withIncoming", bpmn: "forbidden", body: () =>
+    start("Start") + task("Task") + start("Late") + end("End") + flowsXml("Start", "Task", "Late") + flowsXml("Late", "End") },
+  // §10.5.4 describes a catching Link without incoming flow but sets no MUST against one.
+  { id: "flow.linkCatch.withIncoming", bpmn: "allowed", body: () =>
+    start("Start") + `<bpmn:intermediateCatchEvent id="Catch">${definitionXml("link", { standard: true })}</bpmn:intermediateCatchEvent>` +
+    end("End") + flowsXml("Start", "Catch", "End") },
+  // §10.3.5: an Event Sub-Process MUST NOT have any incoming or outgoing Sequence Flow.
+  { id: "flow.eventSubProcess.incoming", bpmn: "forbidden", body: () =>
+    start("Start") + task("Task") + end("End") + flowsXml("Start", "Task", "End") + handler + flowXml("Flow_Task_Handler", "Task", "Handler") },
+  { id: "flow.eventSubProcess.outgoing", bpmn: "forbidden", body: () =>
+    start("Start") + task("Task") + end("End") + end("After") + flowsXml("Start", "Task", "End") + handler +
+    flowXml("Flow_Handler_After", "Handler", "After") },
+  // §10.5.2 (:7302): a process with an End Event MUST have a start Event.
+  { id: "flow.process.withoutStart", bpmn: "forbidden", body: () => task("Task") + end("End") + flowsXml("Task", "End") },
+  // Table 8.46 (:2878): gatewayDirection Unspecified and Mixed constrain no flows.
+  { id: "flow.gateway.unspecified", bpmn: "allowed", body: () =>
+    start("Start") + `<bpmn:exclusiveGateway id="Gate" gatewayDirection="Unspecified"/>` + end("End") + flowsXml("Start", "Gate", "End") },
+  { id: "flow.gateway.mixed", bpmn: "allowed", body: () =>
+    start("Start") + `<bpmn:parallelGateway id="Gate" gatewayDirection="Mixed"/>` + end("End") + end("Other") +
+    flowsXml("Start", "Gate", "End") + flowsXml("Gate", "Other") },
+  // Table 8.46 (:2878): a Diverging Gateway MUST have no more than one incoming flow.
+  { id: "flow.gateway.divergingTwoIncoming", bpmn: "forbidden", body: () =>
+    start("Start") + `<bpmn:parallelGateway id="Fork"/>` + `<bpmn:parallelGateway id="Gate" gatewayDirection="Diverging"/>` + end("End") +
+    flowsXml("Start", "Fork") + flowXml("Flow_A", "Fork", "Gate") + flowXml("Flow_B", "Fork", "Gate") + flowsXml("Gate", "End") },
+  // Table 8.46 (:2878): a Converging Gateway MUST have no more than one outgoing flow.
+  { id: "flow.gateway.convergingTwoOutgoing", bpmn: "forbidden", body: () =>
+    start("Start") + `<bpmn:parallelGateway id="Gate" gatewayDirection="Converging"/>` + end("End") + end("Other") +
+    flowsXml("Start", "Gate", "End") + flowsXml("Gate", "Other") },
+  // §13.3.1 (:9254): executable Processes cannot have a false value for a Sequence Flow's isImmediate.
+  { id: "flow.sequenceFlow.isImmediateFalse", bpmn: "forbidden", body: () =>
+    start("Start") + task("Task") + end("End") + `<bpmn:sequenceFlow id="Flow_Start_Task" sourceRef="Start" targetRef="Task" isImmediate="false"/>` +
+    flowsXml("Task", "End") },
+];
+
+/** Every variant of the matrix in a stable order. */
+export const variants = (): readonly Variant[] => [...eventVariants(), ...flowVariants];
+
+/** The declarations a body refers to, so a variant declares nothing it does not use. */
+function rootDeclarations(body: string): string {
+  return [
+    body.includes(`"Message_M"`) ? `<bpmn:message id="Message_M" name="M"/>` : "",
+    body.includes(`"Signal_S"`) ? `<bpmn:signal id="Signal_S" name="S"/>` : "",
+    body.includes(`"Error_E"`) ? `<bpmn:error id="Error_E" errorCode="E1"/>` : "",
+    body.includes(`"Escalation_C"`) ? `<bpmn:escalation id="Escalation_C" escalationCode="C1"/>` : "",
+  ].join("");
+}
+
+/** The whole document of `variant` in `flavor`. */
+export function variantDocument(variant: Variant, flavor: Flavor): string {
+  const body = variant.body(flavor);
+  const language = flavor.standard ? ` expressionLanguage="urn:bpmn-lean:expression:simple-boolean:v1"` : "";
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ` +
+    `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_Variant" ` +
+    `targetNamespace="https://bpmn-lean.local/variant-matrix"${language}>${rootDeclarations(body)}` +
+    `<bpmn:process id="Process_Variant" isExecutable="true">${body}</bpmn:process></bpmn:definitions>\n`;
+}
+
+/** The kernel's reading and admission of one variant under one profile. */
+async function outcome(variant: Variant, profile: ProfileId): Promise<Outcome> {
+  const bytes = new TextEncoder().encode(variantDocument(variant, { standard: profile === "bpmn-2.0.2" }));
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const read = await readCaseSource({ relativePath: `variant-matrix/${variant.id}.bpmn`, bytes, sha256, overlay: null }, profile);
+  const admitted = kernelAdmittedProgram(read);
+  if (admitted.status === "rejected") return { refused: admitted.refusal };
+  try {
+    return { admitted: programCapabilities(admitted.program) };
+  } catch (error) {
+    return { unclassified: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** The matrix as the generator computes it. */
+export async function computeVariantMatrix(): Promise<readonly MatrixEntry[]> {
+  const entries: MatrixEntry[] = [];
+  for (const variant of variants()) {
+    const outcomes = {} as Record<ProfileId, Outcome>;
+    for (const profile of matrixProfiles) outcomes[profile] = await outcome(variant, profile);
+    entries.push({ id: variant.id, bpmn: variant.bpmn, outcomes });
+  }
+  return entries;
+}
+
+/** The committed file's text for `entries`. */
+export const renderVariantMatrix = (entries: readonly MatrixEntry[]): string =>
+  `${JSON.stringify({
+    $comment: "Generated by model-corpus/test/variant-matrix.ts --write; never edited by hand.",
+    variants: entries,
+  }, null, 2)}\n`;
+
+const invokedPath = process.argv[1] && path.resolve(process.argv[1]);
+if (invokedPath === fileURLToPath(import.meta.url)) {
+  const rendered = renderVariantMatrix(await computeVariantMatrix());
+  if (process.argv.includes("--write")) {
+    if (rendered === (await readFile(variantMatrixPath, "utf8").catch(() => null))) process.stdout.write("variant-matrix.json is current\n");
+    else {
+      await writeFile(variantMatrixPath, rendered, "utf8");
+      process.stdout.write("rewrote variant-matrix.json\n");
+    }
+  } else process.stdout.write(rendered);
+}
