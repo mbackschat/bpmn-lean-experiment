@@ -17,8 +17,9 @@ rather than matches.
   `State`, `FeatureSlots` or `Compensations` writes a field it does not re-project; replacing a field that holds one of
   those structures by anything but an update of it writes every field below.
 - Fan-out (18): match sites per guarded type, codecs excluded, against `budgets` below; a new mechanism that needs
-  another site changes the seam, not the budget, and the budget moves only by owner decision. A derived instance's
-  match is a site (the JUEL budgets count their derived `Repr`).
+  another site changes the seam, not the budget, and the budget moves only by owner decision. A site is one matcher
+  that destructures the type, counted once per source declaration however many copies the compiler makes of it (#101);
+  a derived instance's match is a site (the JUEL budgets count their derived `Repr`).
 - The spine (KD7 and DC20 of [the rewrite-2 proposal](../docs/REWRITE-2-PROPOSAL.md)): a `Spine` node is built only by
   `Spine.push`, so its cached depth and fingerprint are its path's by the laws of `push` alone; and the key-order
   contract: each comparator in `orderContracts` reads its key's fixed-size cached fields, in the listed order, before any
@@ -203,9 +204,18 @@ partial def collect (ruled : Array Ruled) (root : Expr) : Uses := Id.run do
 def matcherTypes (matcher : Name) (info : Match.MatcherInfo) : MetaM (List Name) := do
   let constant ← getConstInfo matcher
   forallTelescope constant.type fun xs _ => do
-    let discriminants := (xs.extract (info.numParams + 1) (info.numParams + 1 + info.numDiscrs)).toList
-    discriminants.filterMapM fun discriminant => do
-      pure (← whnf (← inferType discriminant)).getAppFn.constName?
+    let start := info.numParams + 1
+    let discriminants := (xs.extract start (start + info.numDiscrs)).toList
+    let alternatives := xs.extract (start + info.numDiscrs) (start + info.numDiscrs + info.numAlts)
+    -- A discriminant every alternative only binds (`| fuel + 1, element =>`) is no site on its type (#101): an
+    -- alternative's conclusion applies the motive to its patterns, and a bound one is the alternative's own variable.
+    let destructures (index : Nat) : MetaM Bool := alternatives.anyM fun alternative => do
+      forallTelescope (← inferType alternative) fun bound conclusion =>
+        pure <| match conclusion.getAppArgs[index]? with
+          | some pattern => !(pattern.isFVar && bound.contains pattern)
+          | none => true
+    (discriminants.zipIdx).filterMapM fun (discriminant, index) => do
+      if ← destructures index then pure (← whnf (← inferType discriminant)).getAppFn.constName? else pure none
 
 /-- Compiler-generated declarations (recursors and their helpers, match helpers), exempt from the spine, run-log and
 keyed-map rules. The names miss a derived instance's functions (`instReprX.repr`), which the
@@ -222,6 +232,13 @@ def isGenerated (env : Environment) (declaration : Name) : Bool :=
     (match declaration with
      | .str _ last => ["sizeOf", "ctorIdx", "toCtorIdx", "injEq", "inj", "sizeOf_spec", "noConfusionType", "ctorElimType"].contains last
      | _ => false)
+
+/-- The source declaration a compiled copy belongs to: `f._sunfold`, `f._unsafe_rec` and the other copies the compiler
+adds for a recursive `f` name it with trailing components that start with `_` (#101). -/
+partial def sourceOf : Name → Name
+  | declaration@(.str parent last) =>
+    if last.startsWith "_" && !parent.isAnonymous then sourceOf parent else declaration
+  | declaration => declaration
 
 /-- The spine node constructor and the one declaration that may call it (KD7). -/
 def spineNode : Name := `Kernel.Spine.node
@@ -383,6 +400,9 @@ def scan (config : Config) : MetaM Report := do
   let mut sawFieldWriter : NameSet := {}
   let mut matcherCache : Std.HashMap Name (List Name) := {}
   let mut siteCounts : Std.HashMap Name Nat := {}
+  -- A site is one matcher in one source declaration: the copies of a recursive function share its matcher (#101), while
+  -- two declarations may share one matcher the match compiler reused, and each still counts.
+  let mut sitesSeen : Std.HashSet (Name × Name × Name) := {}
   let mut sawSpineBuilder := false
   let mut sawLogReader := false
   let mut sawLogField := false
@@ -443,7 +463,9 @@ def scan (config : Config) : MetaM Report := do
             matcherCache := matcherCache.insert used types
             pure types
         for type in types.eraseDups do
-          if config.budgets.any (·.1 == type) && !(`Kernel.IL.Codec).isPrefixOf module then
+          let site := (type, sourceOf declaration, used)
+          if config.budgets.any (·.1 == type) && !(`Kernel.IL.Codec).isPrefixOf module && !sitesSeen.contains site then
+            sitesSeen := sitesSeen.insert site
             siteCounts := siteCounts.insert type ((siteCounts.getD type 0) + 1)
   for rule in callRules do
     unless sawCaller.contains rule.primitive do
@@ -706,6 +728,15 @@ def firstMatch (element : Element) : Nat := match element with
 def secondMatch (element : Element) : Nat := match element with
   | .task => 3
   | .gateway => 4
+-- One source match that structural recursion compiles into `thirdMatch` and `thirdMatch._sunfold`: one site (#101).
+def thirdMatch : Nat → Element → Nat
+  | 0, _ => 0
+  | fuel + 1, .task => thirdMatch fuel .gateway
+  | _ + 1, .gateway => 5
+-- A match that only binds an `Element` destructures none: no site on it (#101).
+def boundOnly : Nat → Element → Nat
+  | 0, _ => 0
+  | fuel + 1, element => boundOnly fuel element
 end Step
 end Kernel
 "
@@ -729,7 +760,7 @@ def expectedInFixture : List String := [
   "calls pipeline hook Kernel.Hooks.outflow outside Step",
   "calls Kernel.InstanceName.textWith (a called instance's identifier is spelled only at commit",
   "Kernel.Feature.Work.seededProspective: calls Kernel.Ctx.nameText (a pending activation's number is read only",
-  "2 match sites on Kernel.Element, above its budget of 1",
+  "3 match sites on Kernel.Element, above its budget of 1",
   "Kernel.Spine.seededNode: builds a Kernel.Spine.node outside Kernel.Spine.push",
   "KD7 Kernel.Spine.seededPathFirst: reads [Kernel.Spine.path, Kernel.Spine.depth, Kernel.Spine.fingerprint]",
   "KD7 Kernel.Spine.seededCachedOnly: reads no variable-length component",
