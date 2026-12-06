@@ -92,13 +92,22 @@ function isOpaqueRenderingWarning(xml: string, evidence: string): boolean {
   return offset !== undefined && isSourceOffsetInsideBpmnUserTaskRendering(xml, offset);
 }
 
+/** The overlay schema's `scalarString`: 1 to 1,024 Unicode scalar values. */
+const isScalarString = (value: unknown): value is string =>
+  typeof value === "string" && value.isWellFormed() && value.length > 0 && [...value].length <= 1024;
+
+/** Whether `record` has exactly the properties `keys` (the schema's `required` with `additionalProperties: false`). */
+const hasExactly = (record: ElementRecord | undefined, keys: readonly string[]): record is ElementRecord =>
+  record !== undefined && Object.keys(record).length === keys.length && keys.every((key) => Object.hasOwn(record, key));
+
 function readBinding(value: unknown): EffectBinding | undefined {
   const binding = asElement(value);
   const source = asElement(binding?.source);
   const descriptor = asElement(binding?.descriptor);
-  return source !== undefined && descriptor !== undefined && typeof source.delegateExpression === "string" &&
-    (source.implementation === null || typeof source.implementation === "string") &&
-    typeof descriptor.protocol === "string" && typeof descriptor.operation === "string"
+  return hasExactly(binding, ["source", "descriptor"]) && hasExactly(source, ["implementation", "delegateExpression"]) &&
+    hasExactly(descriptor, ["protocol", "operation"]) && isScalarString(source.delegateExpression) &&
+    (source.implementation === null || isScalarString(source.implementation)) &&
+    isScalarString(descriptor.protocol) && isScalarString(descriptor.operation)
     ? {
         implementation: source.implementation as string | null,
         delegateExpression: source.delegateExpression,
@@ -108,6 +117,51 @@ function readBinding(value: unknown): EffectBinding | undefined {
     : undefined;
 }
 
+type InertAttribute = Readonly<{ elementType: string; namespaceUri: string; localName: string }>;
+
+function readInertAttribute(value: ElementRecord): InertAttribute | undefined {
+  const name = asElement(value.expandedName);
+  return hasExactly(value, ["elementType", "expandedName"]) && hasExactly(name, ["namespaceUri", "localName"]) &&
+    isScalarString(value.elementType) && isScalarString(name.namespaceUri) && isScalarString(name.localName)
+    ? { elementType: value.elementType, namespaceUri: name.namespaceUri, localName: name.localName }
+    : undefined;
+}
+
+/**
+ * The overlay's canonical order (contracts/README.md): keys compare field by field, `null` before a string
+ * and strings by their exact Unicode scalar values, which UTF-16 code-unit order (`<`) does not give past U+D7FF.
+ */
+function compareKeys(left: ReadonlyArray<string | null>, right: ReadonlyArray<string | null>): number {
+  for (const [index, value] of left.entries()) {
+    const other = right[index] ?? null;
+    if (value === other) continue;
+    if (value === null) return -1;
+    if (other === null) return 1;
+    const [a, b] = [[...value], [...other]];
+    for (const [position, scalar] of a.entries()) {
+      if (position >= b.length) return 1;
+      const difference = scalar.codePointAt(0)! - b[position]!.codePointAt(0)!;
+      if (difference !== 0) return difference;
+    }
+    return a.length - b.length;
+  }
+  return 0;
+}
+
+/** Why `keys` break the overlay's order: a repeated identity (the leading `identity` fields) or a descending pair. */
+function orderViolation(keys: ReadonlyArray<ReadonlyArray<string | null>>, identity: number, what: string): string | null {
+  for (const [index, key] of keys.entries()) {
+    if (index === 0) continue;
+    const previous = keys[index - 1]!;
+    if (compareKeys(previous.slice(0, identity), key.slice(0, identity)) === 0) return `duplicate ${what}`;
+    if (compareKeys(previous, key) > 0) return `${what} out of canonical order`;
+  }
+  return null;
+}
+
+/** The overlay contract's size bound (contracts/README.md), checked before the bytes are decoded. */
+const maxOverlayBytes = 65_536;
+
 type OverlayFacts = Pick<ParsedSource, "bindings" | "inertAttributes">;
 
 /** The overlay schema's `identityString`: 1 to 256 Unicode scalar values. */
@@ -116,6 +170,9 @@ const isIdentityString = (value: unknown): value is string =>
 
 async function readOverlay(source: KernelSource): Promise<OverlayFacts> {
   if (source.overlay === null) return { bindings: [], inertAttributes: new Set() };
+  if (source.overlay.bytes.byteLength > maxOverlayBytes) {
+    refuse(ReadRefusalCode.SourceOverlay, `overlay of ${source.overlay.bytes.byteLength} bytes exceeds ${maxOverlayBytes}`);
+  }
   if (await sha256Of(source.overlay.bytes) !== source.overlay.sha256) refuse(ReadRefusalCode.SourceOverlay, "overlay digest mismatch");
   let artifact: ElementRecord | undefined;
   try {
@@ -123,24 +180,28 @@ async function readOverlay(source: KernelSource): Promise<OverlayFacts> {
   } catch {
     refuse(ReadRefusalCode.SourceOverlay, "overlay is not strict UTF-8 JSON");
   }
-  const bindings = (Array.isArray(artifact?.effectBindings) ? artifact.effectBindings : []).map(readBinding);
-  const attributes = asElementArray(artifact?.inertAttributes);
-  if (artifact?.kind !== "bpmnSourceOverlay" || bindings.includes(undefined) || attributes === undefined) {
+  const bindingValues = Array.isArray(artifact?.effectBindings) ? artifact.effectBindings : undefined;
+  const bindings = (bindingValues ?? []).map(readBinding);
+  const attributes = (asElementArray(artifact?.inertAttributes) ?? []).map(readInertAttribute);
+  const declared = ["kind", "id", "semanticProfile", "effectBindings", "inertAttributes"];
+  if (artifact?.kind !== "bpmnSourceOverlay" || !Object.keys(artifact).every((key) => declared.includes(key)) ||
+      bindingValues === undefined || bindings.length > 64 || bindings.includes(undefined) ||
+      asElementArray(artifact.inertAttributes) === undefined || attributes.length > 64 || attributes.includes(undefined)) {
     refuse(ReadRefusalCode.SourceOverlay, "overlay does not satisfy the overlay contract");
   }
+  const bound = bindings as EffectBinding[];
+  const inert = attributes as InertAttribute[];
+  const order =
+    orderViolation(bound.map((entry) => [entry.implementation, entry.delegateExpression, entry.protocol, entry.operation]), 2, "source binding") ??
+    orderViolation(inert.map((entry) => [entry.elementType, entry.namespaceUri, entry.localName]), 3, "inert attribute");
+  if (order !== null) refuse(ReadRefusalCode.SourceOverlay, `overlay ${order}`);
   if (!isIdentityString(artifact?.id) || artifact.id !== source.overlay.id) {
     refuse(ReadRefusalCode.SourceOverlay, `overlay id is not the selected overlay id ${JSON.stringify(source.overlay.id)}`);
   }
   if (artifact?.semanticProfile !== source.profile) {
     refuse(ReadRefusalCode.SourceOverlay, `overlay semanticProfile is not the selected profile ${JSON.stringify(source.profile)}`);
   }
-  return {
-    bindings: bindings as EffectBinding[],
-    inertAttributes: new Set((attributes ?? []).map((entry) => {
-      const name = asElement(entry.expandedName);
-      return `${String(name?.namespaceUri)}#${String(name?.localName)}`;
-    })),
-  };
+  return { bindings: bound, inertAttributes: new Set(inert.map((entry) => `${entry.namespaceUri}#${entry.localName}`)) };
 }
 
 /** Reads bytes to a parsed tree, refusing only what cannot be read faithfully; exact bytes stay with the caller. */

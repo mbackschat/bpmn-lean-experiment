@@ -71,6 +71,17 @@ const overlayJson = overlayWith(`"id":"overlay","semanticProfile":"refusal-profi
 const overlayOf = (text: string, digest: string = sha256(bytesOf(text))): Partial<KernelSource> =>
   ({ overlay: { id: "overlay", sha256: digest, bytes: bytesOf(text) } });
 const withOverlay = (text: string, digest?: string): Case => ({ xml: task, source: overlayOf(text, digest) });
+/** An overlay of the selected id and profile holding `bindings` and `attributes`, with `extra` fields before them. */
+const overlayHolding = (bindings: unknown[], attributes: unknown[] = [], extra = ""): Case => withOverlay(
+  `{"kind":"bpmnSourceOverlay","id":"overlay","semanticProfile":"refusal-profile",${extra}"effectBindings":${JSON.stringify(bindings)},` +
+  `"inertAttributes":${JSON.stringify(attributes)}}`);
+const binding = (delegateExpression: string, implementation: string | null = null, operation = "get") =>
+  ({ source: { implementation, delegateExpression }, descriptor: { protocol: "http", operation } });
+const inert = (elementType: string, localName: string) =>
+  ({ elementType, expandedName: { namespaceUri: "urn:example", localName } });
+/** `count` distinct bindings in canonical order. */
+const bindings = (count: number): unknown[] =>
+  Array.from({ length: count }, (_, index) => binding(`\${d${String(index).padStart(3, "0")}}`));
 /** A selected overlay whose artifact carries `id` and names the selection by the same `id`. */
 const overlayIdentifiedAs = (id: string): KernelSource["overlay"] => {
   const bytes = bytesOf(overlayWith(`"id":${JSON.stringify(id)},"semanticProfile":"refusal-profile",`));
@@ -152,6 +163,76 @@ export const rows: readonly Row[] = [
     evidence: "overlay contract",
     refused: withOverlay(`{"kind":"other","effectBindings":[],"inertAttributes":[]}`),
     control: withOverlay(overlayJson),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay with a property the overlay schema does not declare",
+    evidence: "overlay contract",
+    refused: overlayHolding([], [], `"note":"x",`),
+    control: overlayHolding([]),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay binding with a property the overlay schema does not declare",
+    evidence: "overlay contract",
+    refused: overlayHolding([{ ...binding("${a}"), note: "x" }]),
+    control: overlayHolding([binding("${a}")]),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay with more than 64 effect bindings",
+    evidence: "overlay contract",
+    refused: overlayHolding(bindings(65)),
+    control: overlayHolding(bindings(64)),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay with an empty scalar string",
+    evidence: "overlay contract",
+    refused: overlayHolding([], [inert("", "attr")]),
+    control: overlayHolding([], [inert("bpmn:Task", "attr")]),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay scalar string of more than 1,024 Unicode scalar values",
+    evidence: "overlay contract",
+    refused: overlayHolding([], [inert("t".repeat(1025), "attr")]),
+    control: overlayHolding([], [inert("\u{1F600}".repeat(1024), "attr")]),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay binding one source twice",
+    evidence: "duplicate",
+    refused: overlayHolding([binding("${a}", null, "get"), binding("${a}", null, "post")]),
+    control: overlayHolding([binding("${a}", null, "get"), binding("${b}", null, "post")]),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay listing one inert expanded name twice for one element type",
+    evidence: "duplicate",
+    refused: overlayHolding([], [inert("bpmn:Task", "attr"), inert("bpmn:Task", "attr")]),
+    control: overlayHolding([], [inert("bpmn:Task", "attr"), inert("bpmn:UserTask", "attr")]),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay whose bindings are out of canonical order, a null implementation first",
+    evidence: "canonical order",
+    refused: overlayHolding([binding("${a}", "impl"), binding("${a}")]),
+    control: overlayHolding([binding("${a}"), binding("${a}", "impl")]),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay whose inert attributes are out of Unicode-scalar order, which UTF-16 order would accept",
+    evidence: "canonical order",
+    refused: overlayHolding([], [inert("\u{1F600}", "attr"), inert("\uFF61", "attr")]),
+    control: overlayHolding([], [inert("\uFF61", "attr"), inert("\u{1F600}", "attr")]),
+  },
+  {
+    code: "source.overlay",
+    description: "an overlay of more than 65,536 bytes",
+    evidence: "exceeds 65536",
+    refused: overlayHolding([], [], `"pad":"${"x".repeat(65_536)}",`),
+    control: overlayHolding([]),
   },
   {
     code: "source.overlay",
