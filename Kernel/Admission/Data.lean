@@ -32,6 +32,9 @@ instance under `MultiInstanceCounters.cibLocals` (CIB-INT-0018); `hidden`: insta
 Scope items its Data Associations may name. -/
 structure Site where
   counters : Bool := false
+  /-- A Multi-Instance cardinality, whose empty text CIB refuses at deployment whatever its language
+  (`BpmnParse.java:1826-1829`); the reader reads only an empty JUEL text as an empty text node. -/
+  cardinality : Bool := false
   hidden : List String := []
   items : ItemAccess := {}
 
@@ -72,6 +75,7 @@ def loopItems (site : Site) (loop : MultiInstance) : Option String :=
     | .collection items => variableName items
     | .cardinality _ => []
     | .countAndCollection _ items => variableName items
+    | .absent => []
   (loop.loopDataInputRef.toList ++ counted).findSome? (itemReference site.items site.items.sources) <|>
     loop.outputCollection.toList.findSome? (itemReference site.items site.items.targets)
 
@@ -121,7 +125,7 @@ def juelNode (site : Site) (position : Nat) (node : JuelNode) : Option String :=
   let earlier (children : List Nat) : Option String :=
     if children.all (· < position) then none else some "expression.juel.malformed"
   match node with
-  | .text _ => none
+  | .text value => if site.cardinality && value.isEmpty then some "multiInstance.emptyCardinality" else none
   | .null => none
   | .bool _ => none
   | .stringLiteral _ => none
@@ -170,12 +174,18 @@ end
 ([Multi-Instance level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#multi-instance-level)). CIB reads no
 declared language there (`BpmnParse.java:1824-1838`), so a declared one is refused; `counters` admits the counter
 names, which only the completion condition reads. -/
-def loopExpression (counters : Bool) : Expression → Option String
-  | .juel nodes => juelNodes nodes { counters }
-  | .variable name => juelName { counters } name
+def loopAt (site : Site) : Expression → Option String
+  | .juel nodes => juelNodes nodes site
+  | .variable name => juelName site name
   | .literal value => literal value
   | .simpleBoolean _ => some "expression.outsideJuel"
   | .foreign language _ => if language == juelLanguage then some "expression.juel.syntax" else some "multiInstance.expressionLanguage"
+
+/-- A Multi-Instance collection or completion condition under `Evaluator.juel` (`loopAt`). -/
+def loopExpression (counters : Bool) : Expression → Option String := loopAt { counters }
+
+/-- A Multi-Instance cardinality under `Evaluator.juel` (`loopAt`), whose empty text is refused. -/
+def loopCardinality : Expression → Option String := loopAt { cardinality := true }
 
 /-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
 an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. -/

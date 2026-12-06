@@ -692,8 +692,7 @@ test("a conditional Activity outflow, an Activity default and a Transaction meth
   assert.deepEqual((result as Extract<KernelRead, { kind: "read" }>).notCarried, []);
 });
 
-test("a Multi-Instance loop without a count has no IL shape, and a conditional Event without a condition no schema", async () => {
-  assert.equal(await refusal(model(`<bpmn:userTask id="U"><bpmn:multiInstanceLoopCharacteristics/></bpmn:userTask>`)), ReadRefusalCode.MultiInstanceWithoutCount);
+test("a conditional Event without a condition has no schema", async () => {
   assert.equal(await refusal(model(`<bpmn:intermediateCatchEvent id="C"><bpmn:conditionalEventDefinition/></bpmn:intermediateCatchEvent>`)), ReadRefusalCode.SourceSchema);
 });
 

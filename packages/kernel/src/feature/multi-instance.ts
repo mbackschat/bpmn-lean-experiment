@@ -437,6 +437,9 @@ function entryRead(ctx: Ctx, loop: MultiInstance, state: State, scope: ScopeOccu
     case InstanceCountTag.CountAndCollection:
       // Admission refuses it (`multiInstance.countAndCollection`).
       return failed(FailureTag.Unsupported, "multiInstance.countAndCollection");
+    case InstanceCountTag.Absent:
+      // Admission refuses it (`multiInstance.withoutCount`).
+      return failed(FailureTag.Unsupported, "multiInstance.withoutCount");
   }
   return assertNever(count);
 }

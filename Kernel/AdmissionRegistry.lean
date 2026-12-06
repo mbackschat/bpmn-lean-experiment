@@ -256,7 +256,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       activityOrigin program header payload <|>
       handlerPlacement program header payload.envelope false <|>
       payload.envelope.multiInstance.bind
-        (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression
+        (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
           (Admission.Work.instanceBody payload.work) payload.envelope) <|>
       outputTargets program header (payload.envelope.outputs ++ ((payload.work.call?.map (·.outputs)).getD [])) <|>
       Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
@@ -272,7 +272,8 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       processEventSubProcess header payload <|>
       -- A Sub-Process instance submits no output data item, so `submits` is false (PC-MI-10).
       payload.envelope.multiInstance.bind
-        (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression (some false) payload.envelope) <|>
+        (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
+          (some false) payload.envelope) <|>
       outputTargets program header payload.envelope.outputs <|>
       (eventSubProcessReading? payload).bind (fun (start, interrupting) =>
         Admission.Subscriptions.carried start <|> Admission.Subscriptions.eventSubProcess start interrupting) <|>

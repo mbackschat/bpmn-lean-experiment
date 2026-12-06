@@ -37,6 +37,11 @@ export interface ItemAccess {
  */
 export interface Site {
   readonly counters: boolean;
+  /**
+   * A Multi-Instance cardinality, whose empty text CIB refuses at deployment whatever its language
+   * (`BpmnParse.java:1826-1829`); the reader reads only an empty JUEL text as an empty text node.
+   */
+  readonly cardinality?: boolean;
   readonly hidden: readonly string[];
   readonly items: ItemAccess;
 }
@@ -99,6 +104,8 @@ function loopItems(site: Site, loop: MultiInstance): string | null {
         return [];
       case InstanceCountTag.CountAndCollection:
         return variableName(count.items);
+      case InstanceCountTag.Absent:
+        return [];
     }
     return assertNever(count);
   })();
@@ -167,12 +174,12 @@ function literal(value: Value): string | null {
  * language there (`BpmnParse.java:1824-1838`), so a declared one is refused; `counters` admits the counter names, which
  * only the completion condition reads.
  */
-export function loopExpression(counters: boolean, expression: Expression): string | null {
+function loopAt(site: Site, expression: Expression): string | null {
   switch (expression.tag) {
     case ExpressionTag.Juel:
-      return juelNodes(expression.nodes, { ...outsideInstances, counters });
+      return juelNodes(expression.nodes, site);
     case ExpressionTag.Variable:
-      return juelName({ ...outsideInstances, counters }, expression.name);
+      return juelName(site, expression.name);
     case ExpressionTag.Literal:
       return literal(expression.value);
     case ExpressionTag.SimpleBoolean:
@@ -183,11 +190,22 @@ export function loopExpression(counters: boolean, expression: Expression): strin
   return assertNever(expression);
 }
 
+/** A Multi-Instance collection or completion condition under `Evaluator.juel` (`loopAt`). */
+export function loopExpression(counters: boolean, expression: Expression): string | null {
+  return loopAt({ ...outsideInstances, counters }, expression);
+}
+
+/** A Multi-Instance cardinality under `Evaluator.juel` (`loopAt`), whose empty text is refused. */
+export function loopCardinality(count: Expression): string | null {
+  return loopAt({ ...outsideInstances, cardinality: true }, count);
+}
+
 function juelNode(site: Site, at: number, node: JuelNode): string | null {
   const earlier = (...children: readonly number[]): string | null =>
     children.every((index) => Number.isInteger(index) && index >= 0 && index < at) ? null : "expression.juel.malformed";
   switch (node.tag) {
     case JuelNodeTag.Text:
+      return site.cardinality === true && node.value === "" ? "multiInstance.emptyCardinality" : null;
     case JuelNodeTag.Null:
     case JuelNodeTag.Bool:
     case JuelNodeTag.StringLiteral:

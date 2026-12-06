@@ -214,6 +214,8 @@ def entryRead (ctx : Ctx) (loop : MultiInstance) (state : State) (scope : ScopeO
     entryInput ctx state scope count fun value => do .ok (false, #[], ← countOf ctx.program.options.multiInstanceCount value)
   -- Admission refuses it (`multiInstance.countAndCollection`).
   | .countAndCollection _ _ => .error (.unsupported "multiInstance.countAndCollection")
+  -- Admission refuses it (`multiInstance.withoutCount`).
+  | .absent => .error (.unsupported "multiInstance.withoutCount")
 
 /-- `Hooks.arriveMultiInstance`: read the count or collection on entry, then begin the instances. An unavailable read
 holds the occurrence whether or not a token began it, as `Work.arriveActivity` holds an unavailable InputSet (§10.4.2). -/
@@ -328,6 +330,7 @@ def rereadCollection (ctx : Ctx) (loop : MultiInstance) : Option Expression :=
   | .sequentialReread, .collection items => if loop.mode == .sequential then some (collectionOf ctx loop items) else none
   | .sequentialReread, .cardinality _ => none
   | .sequentialReread, .countAndCollection _ _ => none
+  | .sequentialReread, .absent => none
 
 /-- The items the instance at `next` takes its item from: the entry snapshot, or under a re-read the current collection,
 while the entry total stays and `run.members` keeps the entry members. CIB reads it in the body's execution, which

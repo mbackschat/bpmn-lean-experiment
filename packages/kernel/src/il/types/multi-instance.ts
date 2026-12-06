@@ -9,13 +9,23 @@ import type { Expression } from "./expression.js";
 /** Guarded type: `feature/multi-instance` owns matching on it. */
 export enum MultiInstanceMode { Sequential = "sequential", Parallel = "parallel" }
 
-export enum InstanceCountTag { Collection = "collection", Cardinality = "cardinality", CountAndCollection = "countAndCollection" }
+export enum InstanceCountTag {
+  Collection = "collection",
+  Cardinality = "cardinality",
+  CountAndCollection = "countAndCollection",
+  Absent = "absent",
+}
 
 export type InstanceCount =
   | { readonly tag: InstanceCountTag.Collection; readonly items: Expression }
   | { readonly tag: InstanceCountTag.Cardinality; readonly count: Expression }
   /** Both forms, which CIB reads together; admission refuses it (`multiInstance.countAndCollection`). */
-  | { readonly tag: InstanceCountTag.CountAndCollection; readonly count: Expression; readonly items: Expression };
+  | { readonly tag: InstanceCountTag.CountAndCollection; readonly count: Expression; readonly items: Expression }
+  /**
+   * Neither, a CIB deployment error (`BpmnParse.java:1876-1878`) that gives BPMN 2.0.2 §10.3.8 no number of instances;
+   * admission refuses it (`multiInstance.withoutCount`).
+   */
+  | { readonly tag: InstanceCountTag.Absent };
 
 export interface MultiInstance {
   readonly mode: MultiInstanceMode;

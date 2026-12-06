@@ -28,6 +28,7 @@ def standardCount : InstanceCount → Option String
   | .collection (.foreign _ _) => some "expression.outsideSimpleBoolean"
   | .cardinality _ => some "multiInstance.cardinality"
   | .countAndCollection _ _ => some "multiInstance.countAndCollection"
+  | .absent => some "multiInstance.withoutCount"
 
 def standardCondition : Expression → Option String
   | .simpleBoolean _ => none
@@ -36,11 +37,13 @@ def standardCondition : Expression → Option String
   | .juel _ => some "expression.outsideSimpleBoolean"
   | .foreign _ _ => some "expression.outsideSimpleBoolean"
 
-/-- A count under `Evaluator.juel`, each expression checked by `juel`. -/
-def juelCount (juel : Bool → Expression → Option String) : InstanceCount → Option String
+/-- A count under `Evaluator.juel`, a collection checked by `juel` and a cardinality by `cardinality`. -/
+def juelCount (juel : Bool → Expression → Option String) (cardinality : Expression → Option String) :
+    InstanceCount → Option String
   | .collection items => juel false items
-  | .cardinality count => juel false count
+  | .cardinality count => cardinality count
   | .countAndCollection _ _ => some "multiInstance.countAndCollection"
+  | .absent => some "multiInstance.withoutCount"
 
 /-- Whether the loop runs its instances at once, not one after another (BPMN 2.0.2 §13.3.7). -/
 def runsAtOnce (loop : MultiInstance) : Bool := loop.mode == .parallel
@@ -121,6 +124,7 @@ def mayRunNone (loop : MultiInstance) : Bool :=
   | .cardinality _ => true
   | .collection _ => true
   | .countAndCollection _ _ => true
+  | .absent => true
 
 /-- Under `BranchSchedule.orderInvariant`, the instances of a parallel loop may not race one another in the closure that
 begins them (`Kernel.Admission.Flow.Concurrency.instanceClosure`): BPMN 2.0.2 §13.3.7 fixes no order among them, which
@@ -143,15 +147,17 @@ needs its input data item, or an admitted element variable; a cardinality loop s
 (`MultiInstanceActivityBehavior:85`). Own input mappings are admitted under `loopReferences`, whose reads
 `ownInputNames` restricts and whose targets `counterTarget` does; own output mappings are a CIB deployment error
 (`BpmnParse.java:4855-4857`). -/
-def activityLoop (options : ProfileOptions) (juel : Bool → Expression → Option String) (submits : Option Bool)
-    (envelope : Envelope) (loop : MultiInstance) : Option String :=
+def activityLoop (options : ProfileOptions) (juel : Bool → Expression → Option String)
+    (cardinality : Expression → Option String) (submits : Option Bool) (envelope : Envelope) (loop : MultiInstance) :
+    Option String :=
   let underJuel := options.evaluator == .juel
   let counters := options.multiInstanceCounters == .cibLocals
   let collection := match loop.count with
     | .collection _ => true
     | .cardinality _ => false
     | .countAndCollection _ _ => true
-  (if underJuel then juelCount juel loop.count else standardCount loop.count) <|>
+    | .absent => false
+  (if underJuel then juelCount juel cardinality loop.count else standardCount loop.count) <|>
     (loop.completionCondition.bind fun condition =>
       if underJuel then juel counters condition else standardCondition condition) <|>
     if elementVariableRefused options loop then some "multiInstance.elementVariable"
