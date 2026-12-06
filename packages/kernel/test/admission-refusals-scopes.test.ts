@@ -82,8 +82,9 @@ const boundaryConnected = (alsoFromTask: boolean, merging = false) => (program: 
  * `T` under `beside`.
  */
 const calledHandler = (beside: boolean) => (program: Json): Json => ({
-  ...append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), activity("H", "manual", { forCompensation: true })),
-  processes: [{ definition: definitionRef("Q"), children: beside ? [] : ["H"], variables: [], executable: true }],
+  ...append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), activity("H", "manual", { forCompensation: true }),
+    start("QS")),
+  processes: [{ definition: definitionRef("Q"), children: beside ? ["QS"] : ["QS", "H"], variables: [], executable: true }],
 });
 
 /** `retaining`, with its handler `H` moved out of `T` to Process level. */

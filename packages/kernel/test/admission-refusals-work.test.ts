@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import {
   activity, append, base, callWork, computed, criterion, definitionRef, loop, mapping, qName, receiveWork, refusalOf, refusalTests,
-  ruleWork, scriptWork, sendWork, serviceWork, task, text, userWork, variable, withOptions, withOrigin,
+  ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -19,10 +19,13 @@ const secondHandlerTask = activity("H2", "manual", { incoming: [], outgoing: [],
 
 const withTask = (work: Json | string, env: Json = {}) => task(activity("T", work, env));
 
-/** The process-level element `CT` of the called process `Called`, a Task unless a row names another. */
+/**
+ * The process-level element `CT` of the called process `Called`, a Task unless a row names another, beside its start
+ * `CS` (every process level holds a start Event, `process.withoutStart`).
+ */
 const calledChild = activity("CT", "manual", { incoming: [], outgoing: [] });
 const withCalled = (child: Json = calledChild) => (program: Json): Json =>
-  ({ ...append(program, child), processes: [{ definition: definitionRef("Called"), children: ["CT"], variables: [], executable: true }] });
+  ({ ...append(program, start("CS"), child), processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true }] });
 
 /** `T` becomes a Call Activity of the called process `Called`. */
 const calling = (over: Json = {}, child?: Json) => (program: Json): Json =>
@@ -31,9 +34,9 @@ const calling = (over: Json = {}, child?: Json) => (program: Json): Json =>
 const foreignNamespace = "urn:example:foreign";
 const cibKey = { calledElementResolution: "cibKey" };
 
-/** A second process declaring the same definition as `Called`, with its own process-level Task `CU`. */
+/** A second process declaring the same definition as `Called`, with its own process-level start `CUS` and Task `CU`. */
 const secondCalledChild = activity("CU", "manual", { incoming: [], outgoing: [] });
-const secondCalled: Json = { definition: definitionRef("Called"), children: ["CU"], variables: [], executable: true };
+const secondCalled: Json = { definition: definitionRef("Called"), children: ["CUS", "CU"], variables: [], executable: true };
 
 const dataAssociation = (target: string) => mapping(target, variable("source"), "dataAssociation");
 const callVariable = (target: string) => mapping(target, variable("source"), "callVariable");
@@ -47,10 +50,10 @@ const keyed = (over: Json = {}) => (program: Json): Json => calling(over)(withOp
 
 /** Two carried versions of `Called` (`CT` version 1, `CU` version 2) tagged `first` and `second`. */
 const versions = (first: string, second: string) => (program: Json): Json => ({
-  ...append(program, secondCalledChild),
+  ...append(program, start("CUS"), secondCalledChild),
   processes: [
-    { definition: definitionRef("Called", { version: 1, versionTag: first }), children: ["CT"], variables: [], executable: true },
-    { definition: definitionRef("Called", { version: 2, versionTag: second }), children: ["CU"], variables: [], executable: true },
+    { definition: definitionRef("Called", { version: 1, versionTag: first }), children: ["CS", "CT"], variables: [], executable: true },
+    { definition: definitionRef("Called", { version: 2, versionTag: second }), children: ["CUS", "CU"], variables: [], executable: true },
   ],
 });
 const tagged = (tag: Json) => (program: Json): Json => versions("gold", "silver")(keyed({ binding: { versionTag: { value: tag } } })(program));
@@ -63,16 +66,17 @@ const chain = (next: string, back = false) => (program: Json): Json => {
   const called = calling({}, activity("CT", callWork({ calledElement: text(next) }), { incoming: [], outgoing: [] }))(program);
   if (next === "Called") return called;
   return {
-    ...append(called, activity("CN", back ? callWork() : "manual", { incoming: [], outgoing: [] })),
-    processes: [...(called.processes as Json[]), { definition: definitionRef(next), children: ["CN"], variables: [], executable: true }],
+    ...append(called, start("CNS"), activity("CN", back ? callWork() : "manual", { incoming: [], outgoing: [] })),
+    processes: [...(called.processes as Json[]), { definition: definitionRef(next), children: ["CNS", "CN"], variables: [], executable: true }],
   };
 };
 /** `T` calls `Called` with `mapped`; `Called` is a copy of deployment 2 under the unstamped root, its element `CT@2`. */
 const copiedCallee = (program: Json): Json => {
   const called = task(activity("T", callWork(mapped)))(program);
   return {
-    ...append(called, withOrigin(activity("CT@2", "manual", { incoming: [], outgoing: [] }), { definition: null, sourceId: "CT" })),
-    processes: [{ definition: definitionRef("Called", { deployment: 2 }), children: ["CT@2"], variables: [], executable: true }],
+    ...append(called, withOrigin(start("CS@2"), { definition: null, sourceId: "CS" }),
+      withOrigin(activity("CT@2", "manual", { incoming: [], outgoing: [] }), { definition: null, sourceId: "CT" })),
+    processes: [{ definition: definitionRef("Called", { deployment: 2 }), children: ["CS@2", "CT@2"], variables: [], executable: true }],
   };
 };
 
@@ -244,7 +248,7 @@ export const rows: readonly Row[] = [
     description: "a Call Activity whose selector two carried processes answer",
     mutate: (program) => {
       const called = calling()(program);
-      return { ...append(called, secondCalledChild), processes: [...(called.processes as Json[]), secondCalled] };
+      return { ...append(called, start("CUS"), secondCalledChild), processes: [...(called.processes as Json[]), secondCalled] };
     },
     control: calling(),
   },

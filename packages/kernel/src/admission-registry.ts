@@ -282,6 +282,22 @@ function eventSubProcessStarts(elements: readonly Element[]): readonly (readonly
 }
 
 /**
+ * Every process level, the root's and each called process's, holds a start Event. BPMN 2.0.2 §10.5.2 lets a process
+ * without an End Event start implicitly but requires a start Event beside an End Event; the kernel implements no
+ * implicit start of a process level, and pinned CIB refuses deploying any process without a start Event
+ * (`BpmnParse.java:966-968`), so admission refuses it under every profile (CIB-LIM-0056). An instantiating Event-Based
+ * Gateway or Receive Task, which BPMN lets start a process without one (§10.6.6, §10.3.3), is refused first as itself.
+ */
+function processStart(program: Program): string | null {
+  const started = (elements: readonly Element[]): boolean => elements.some((entry) => elementStart(entry) !== null);
+  const level = (children: readonly ElementId[]): readonly Element[] =>
+    children.flatMap((id) => { const found = programElement(program, id); return found === null ? [] : [found]; });
+  return !started(programChildren(program, null)) || program.processes.some((process) => !started(level(process.children)))
+    ? "process.withoutStart"
+    : null;
+}
+
+/**
  * The Event Sub-Processes declared together at the root process level and at each called process's level; a Scope's
  * are taken with the Scope (`element`).
  */
@@ -653,7 +669,8 @@ function located<T>(items: readonly T[], id: (item: T) => string, check: (item: 
 /**
  * The first refusal: references, profile options, a process not marked executable, a retained extension attribute
  * outside the profile's inert table, the carried DMN resources, then
- * called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the instances
+ * called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
+ * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the instances
  * of each loop, the units each element's run fans out to (`admission/flow/concurrency.ts` `fanOutConflict`), the order of
  * one closure's compensation records (`admission/flow/order.ts` `unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal names of the whole program.
  * A flow's, an element's or a loop's own refusal names it, so a host can point at the refused element.
@@ -675,6 +692,7 @@ export function admitLocated(program: Program): AdmissionRefusal | null {
     unlocated(() => processEventSubProcesses(program)),
     located(program.flows, (entry) => entry.id, (entry) => flow(program, entry)),
     located(program.elements, elementId, (entry) => element(program, throws, entry)),
+    unlocated(() => processStart(program)),
     located(program.elements, elementId, (entry) => loopInstances(program, entry)),
     located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(reading(program), program, entry)),
     () => {

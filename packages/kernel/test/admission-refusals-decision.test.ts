@@ -4,7 +4,7 @@
  * the subset reaches its stable code; each control is the same construct in its admitted form.
  */
 import {
-  activity, append, computed, conditionOn, definitionRef, juel, mapping, refusalTests, ruleWork, task, userWork, variable,
+  activity, append, computed, conditionOn, definitionRef, juel, mapping, refusalTests, ruleWork, start, task, userWork, variable,
   withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -42,9 +42,12 @@ const conditionReads = (name: string) => (program: Json): Json => underJuel(cond
  */
 const inCalled = (copied: boolean) => (program: Json): Json => {
   const element = activity(copied ? "CT@2" : "CT", ruleWork(), { incoming: [], outgoing: [] });
+  const started = start(copied ? "CS@2" : "CS");
   return {
-    ...append(admitted(program), copied ? withOrigin(element, { definition: null, sourceId: "CT" }) : element),
-    processes: [{ definition: definitionRef("Called", { deployment: copied ? 2 : null }), children: [copied ? "CT@2" : "CT"], variables: [], executable: true }],
+    ...append(admitted(program), copied ? withOrigin(started, { definition: null, sourceId: "CS" }) : started,
+      copied ? withOrigin(element, { definition: null, sourceId: "CT" }) : element),
+    processes: [{ definition: definitionRef("Called", { deployment: copied ? 2 : null }),
+      children: copied ? ["CS@2", "CT@2"] : ["CS", "CT"], variables: [], executable: true }],
   };
 };
 

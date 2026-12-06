@@ -86,9 +86,9 @@ test("a program without a subscription or waiting work opens no wait, and one wh
 
 test("each waiting kind asks the host for exactly the service that serves it and leaves concurrent waits unbounded", () => {
   const waitingOn = (element: Json, carried: Json = base()): Requirements => hostRequirements(admitted(replace(carried, "T", element)));
-  // The called process `Called` carries one Manual Task, so the call is the program's only wait.
-  const called = { ...append(base(), activity("CT", "manual", { incoming: [], outgoing: [] })),
-    processes: [{ definition: definitionRef("Called"), children: ["CT"], variables: [], executable: true }] };
+  // The called process `Called` carries a start and one Manual Task, so the call is the program's only wait.
+  const called = { ...append(base(), start("CS"), activity("CT", "manual", { incoming: [], outgoing: [] })),
+    processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true }] };
   assert.deepEqual(waitingOn(catchEvent("T", duration("PT1M"))), serves({ timers: true }, null));
   assert.deepEqual(waitingOn(catchEvent("T", message(channel()))), serves({ messages: true }, null));
   assert.deepEqual(waitingOn(activity("T", receiveWork(channel()))), serves({ messages: true }, null));

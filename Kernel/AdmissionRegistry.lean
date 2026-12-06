@@ -165,6 +165,18 @@ def interruptingEventSubProcess (payload : ScopePayload) : Bool :=
 def eventSubProcessStarts (elements : List Element) : List (Subscription × Bool) :=
   elements.filterMap fun element => element.scope?.bind fun (_, payload) => eventSubProcessReading? payload
 
+/-- Every process level, the root's and each called process's, holds a start Event. BPMN 2.0.2 §10.5.2 lets a process
+without an End Event start implicitly but requires a start Event beside an End Event; the kernel implements no implicit
+start of a process level, and pinned CIB refuses deploying any process without a start Event (`BpmnParse.java:966-968`),
+so admission refuses it under every profile (CIB-LIM-0056). An instantiating Event-Based Gateway or Receive Task, which
+BPMN lets start a process without one (§10.6.6, §10.3.3), is refused first as itself. -/
+def processStart (program : Program) : Option String :=
+  let started (elements : List Element) : Bool := elements.any (·.start?.isSome)
+  if !started (program.children none) ||
+      program.processes.any (fun process => !started (process.children.filterMap program.element?)) then
+    some "process.withoutStart"
+  else none
+
 /-- The Event Sub-Processes declared together at the root process level and at each called process's level; a Scope's
 are taken with the Scope (`element`). -/
 def processEventSubProcesses (program : Program) : Option String :=
@@ -410,7 +422,8 @@ def located {α : Type} (items : List α) (id : α → String) (check : α → O
 
 /-- The first refusal: references, profile options, a process not marked executable, a retained extension attribute
 outside the profile's inert table, the carried DMN resources, then
-called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the instances of
+called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
+levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the instances of
 each loop, the units each element's run fans out to (`Admission.Flow.Concurrency.fanOutConflict`), the order of one closure's
 compensation records (`Admission.Flow.Order.unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal names of the whole program. A flow's, an element's or a loop's own
 refusal names it, so a host can point at the refused element. -/
@@ -427,6 +440,7 @@ def admitLocated (program : Program) : Option AdmissionRefusal :=
     unlocated (processEventSubProcesses program) <|>
     located program.flows (·.id.value) (flow program) <|>
     located program.elements elementId (element program (program.elements.filter (reading program).compensates)) <|>
+    unlocated (processStart program) <|>
     located program.elements elementId (loopInstances program) <|>
     located program.elements elementId (Admission.Flow.Concurrency.fanOutConflict (reading program) program) <|>
     ((Admission.Flow.Order.unorderedRecords (reading program) program).map fun (code, subject, others) =>

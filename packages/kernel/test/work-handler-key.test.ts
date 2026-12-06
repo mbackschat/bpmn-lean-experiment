@@ -11,8 +11,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, callWork, definitionRef, end, loop, mapping, refusalOf, refusalTests, replace, serviceWork, task, userWork,
-  variable, withOptions,
+  activity, append, base, callWork, definitionRef, end, loop, mapping, refusalOf, refusalTests, replace, serviceWork, start, task,
+  userWork, variable, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import { grades, resource, ruleProgram } from "./decision-support.ts";
@@ -34,8 +34,8 @@ const user = (env: (name: string) => Json, over: (name: string) => Json = () => 
 
 const called = (name: string) => (program: Json): Json => ({
   ...append(task(activity("T", callWork({ inputs: [mapping(name, variable("source"), "callVariable")] })))(program),
-    activity("CT", "manual", { incoming: [], outgoing: [] })),
-  processes: [{ definition: definitionRef("Called"), children: ["CT"], variables: [], executable: true }],
+    start("CS"), activity("CT", "manual", { incoming: [], outgoing: [] })),
+  processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true }],
 });
 
 const declarations: ReadonlyArray<readonly [string, (name: string) => (program: Json) => Json]> = [

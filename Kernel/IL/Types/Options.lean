@@ -403,8 +403,8 @@ inductive MessageThrowForms where
 inductive DeploymentErrors where
   /-- BPMN 2.0.2 alone decides what deploys. -/
   | bpmnValidity
-  /-- CIB also refuses deploying forms BPMN 2.0.2 defines, such as a process without a start Event
-  (`BpmnParse.java:966-968`, CIB-LIM-0056), each classified in the register with its own refusal code. Admission refuses
+  /-- CIB also refuses deploying forms BPMN 2.0.2 defines, such as a Multi-Instance `elementVariable` without a
+  collection (`BpmnParse.java:1881-1883`), each classified in the register with its own refusal code. Admission refuses
   the selection (`profile.deploymentErrors.cibDeployment`) until those codes exist. -/
   | cibDeployment
   deriving DecidableEq

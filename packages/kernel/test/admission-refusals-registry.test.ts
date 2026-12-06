@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, compensationTrigger, conditionOn, definitionRef, end, eventSubProcess, flow, foreign, loop, mapping, receiveWork,
-  refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, userWork, variable, withFlows, withOptions,
+  activity, append, base, compensationTrigger, conditionOn, definitionRef, elementId, end, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
+  refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -27,8 +27,19 @@ const compensationEventSubProcess = (atProcessLevel: boolean) => (program: Json)
     scope("K", eventSubProcess(compensationTrigger, true), {}, {}, atProcessLevel ? null : "T"), start("KS", compensationTrigger, [], "K")),
   flow("xx", "XS", "XE"));
 
-const calledProcess = (over: Json = {}, executable = true) => (program: Json): Json =>
-  ({ ...program, processes: [{ definition: definitionRef("Q", over), children: [], variables: [], executable }] });
+/** The program calling nothing yet declares the called process `Q`, whose level holds the start `QS` and the `others`. */
+const calledProcess = (over: Json = {}, executable = true, others: Json[] = []) => (program: Json): Json => {
+  const elements = [start("QS"), ...others];
+  return { ...append(program, ...elements), processes: [{ definition: definitionRef("Q", over),
+    children: elements.map((entry) => ((Object.values(entry)[0] as Json).header as Json).id), variables: [], executable }] };
+};
+
+/** `calledProcess` whose level holds only the Task `QT`, no start Event. */
+const calledWithoutStart = (program: Json): Json => {
+  const called = calledProcess({}, true, [activity("QT", "manual")])(program);
+  return { ...called, elements: (called.elements as Json[]).filter((entry) => elementId(entry) !== "QS"),
+    processes: (called.processes as Json[]).map((process) => ({ ...process, children: ["QT"] })) };
+};
 
 /** `E` becomes a Multiple End Event throwing an Error and an Escalation (BPMN 2.0.2 §10.5.1). */
 const multipleEnd = (alternatives: Array<Json | string>) => (program: Json): Json =>
@@ -96,6 +107,20 @@ export const rows: readonly Row[] = [
     control: calledProcess(),
   },
   {
+    // BPMN 2.0.2 §10.5.2 (:7302) requires a start Event beside an End Event, and the kernel has no implicit start of a
+    // process level; pinned `BpmnParse.java:966-968` refuses the deployment (CIB-LIM-0056).
+    code: "process.withoutStart",
+    description: "a root process without a start Event",
+    mutate: model([activity("T", "manual", { incoming: [], outgoing: ["f2"] }), end("E")], [flow("f2", "T", "E")]),
+    control: model([start("S"), activity("T", "manual"), end("E")], [flow("f1", "S", "T"), flow("f2", "T", "E")]),
+  },
+  {
+    code: "process.withoutStart",
+    description: "a called process without a start Event",
+    mutate: calledWithoutStart,
+    control: calledProcess({}, true, [activity("QT", "manual")]),
+  },
+  {
     // AD1: no profile-selected inert table exists yet, so every retained extension attribute is refused.
     code: "extension.retained",
     description: "a retained extension attribute",
@@ -131,6 +156,12 @@ test("registry: a called process's population stamps are admitted, since the pop
 
 test("registry: profile options are refused before called processes, flows and elements", () => {
   assert.equal(refusalOf(refusedEverywhere()), "profile.callBindingTime.invocation");
+});
+
+test("registry: a process level without a start Event is refused after its elements, so an instantiating Receive Task names itself", () => {
+  const instantiating = model([activity("T", receiveWork({ name: text("M") }, true), { incoming: [], outgoing: ["f2"] }), end("E")],
+    [flow("f2", "T", "E")]);
+  assert.equal(refusalOf(instantiating(base())), "work.receive.instantiate");
 });
 
 test("registry: a process not marked executable is refused after profile options and before anything else", () => {
