@@ -23,20 +23,25 @@ function compensating(id: string, trigger: Json | string, parent: string, env: J
 
 const sequence = (id: string): Json[] => [flow(`${id}0`, `${id}S`, `${id}C`), flow(`${id}1`, `${id}C`, `${id}E`)];
 
-/** `P` runs `PS -> T -> PE`, whose Error the interrupting Event Sub-Process `R` catches and throws `record` in. */
-function recovering(record: Json): Json {
+/**
+ * `P` runs `PS -> T -> PE`, whose Error the interrupting Event Sub-Process `R` catches and throws `record` in. A throw
+ * naming `T` reaches up to `R`'s parent level, which only the `eventSubProcessParent` reference scope admits.
+ */
+function recovering(record: Json, options: Json = {}): Json {
   return chain([scope("P", "embedded"), userTask("X")], "none", parts({
     elements: [
       start("PS", null, [], "P"), userTask("T", "HT", "P"), end("PE", raiseError("E"), "P"),
-      ...compensating("R", errorTrigger({ code: "E" }), "P", {}, record), handlerTask("HT"),
+      ...compensating("R", errorTrigger({ code: "E" }), "P", {}, record), handlerTask("HT", "P"),
     ],
     flows: [flow("p0", "PS", "T"), flow("p1", "T", "PE"), ...sequence("R")],
-  }), { abnormalScopeEnd: "completesNormally" });
+  }), { abnormalScopeEnd: "completesNormally", ...options });
 }
 
-for (const [form, record] of [["an untargeted", compensateAll], ["a targeted", compensateOne("T")]] as const) {
+const parentLevel: Json = { compensationReferenceScope: "eventSubProcessParent" };
+
+for (const [form, record, options] of [["an untargeted", compensateAll, {}], ["a targeted", compensateOne("T"), parentLevel]] as const) {
   test(`${form} throw in an Event Sub-Process compensates the Activities of the Sub-Process holding it`, () => {
-    const program = recovering(record);
+    const program = recovering(record, options);
     assert.deepEqual(waiting(drive(program, complete("T"))), ["HT"]);
     assert.deepEqual(waiting(drive(program, complete("T"), complete("HT"))), ["X"]);
   });
@@ -47,7 +52,7 @@ test("an untargeted throw in a Compensation Event Sub-Process compensates the Su
   const program = chain([scope("P", "embedded", {}, { compensationHandlers: ["H"] })], compensateAll, parts({
     elements: [
       start("PS", null, [], "P"), userTask("T", "HT", "P"), end("PE", "none", "P"),
-      ...compensating("H", "compensation", "P", { incoming: [], outgoing: [], forCompensation: true }), handlerTask("HT"),
+      ...compensating("H", "compensation", "P", { incoming: [], outgoing: [], forCompensation: true }), handlerTask("HT", "P"),
     ],
     flows: [flow("p0", "PS", "T"), flow("p1", "T", "PE"), ...sequence("H")],
   }));

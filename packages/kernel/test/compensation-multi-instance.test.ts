@@ -63,16 +63,17 @@ test("a Multi-Instance Sub-Process with zero instances retains nothing", () => {
 });
 
 // A Multi-Instance Task directly inside an instance of a Multi-Instance Sub-Process is an instance of nothing there:
-// its body retains its record in that instance's scope occurrence, so a throw there runs its handler once (#116).
+// its body retains its record in that instance's scope occurrence, so a throw there runs its handler once (#116). The
+// CIB schedule runs it: the order-invariant one refuses the racing parallel instances (`multiInstance.concurrentInstances`).
 test("a Multi-Instance Task inside a Multi-Instance Sub-Process instance is compensated by its body's record", () => {
   const program = chain([scope("A", "embedded", {}, { multiInstance: looping("parallel") }), userTask("X")], "none",
     parts({
       elements: [
         start("AS", null, [], "A"),
         activity("M", userWork(), { compensationHandlers: ["HM"], multiInstance: looping("parallel", "result") }, "A"),
-        throwing("AT", compensateAll, "A"), end("AE", "none", "A"), handlerTask("HM"),
+        throwing("AT", compensateAll, "A"), end("AE", "none", "A"), handlerTask("HM", "A"),
       ],
       flows: [flow("a0", "AS", "M"), flow("a1", "M", "AT"), flow("a2", "AT", "AE")],
-    }), {});
+    }), { branchSchedule: "declarationDepthFirst" });
   assert.deepEqual(waiting(driveFrom(program, items(1), complete("M", 1, [["result", { kind: "string", value: "r" }]]))), ["HM"]);
 });

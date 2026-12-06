@@ -13,10 +13,10 @@ import {
   chain, compensateAll, complete, drive, handlerScope, handlerTask, parts, userTask, waiting,
 } from "./compensation-support.ts";
 
-/** `S -> P -> E`, where `P` runs `PS -> T -> PE` with the boundary handler `HP`, given as `handler`, and `T` the handler `HT`. */
+/** `S -> P -> E`, where `P` runs `PS -> T -> PE` with the boundary handler `HP`, given as `handler`, and `T` the handler `HT` beside it. */
 const program = (handler: ReturnType<typeof parts>, implicitCompensation: string): Json =>
   chain([scope("P", "embedded", {}, { compensationHandlers: ["HP"] })], compensateAll, parts({
-    elements: [start("PS", null, [], "P"), userTask("T", "HT", "P"), end("PE", "none", "P"), handlerTask("HT")],
+    elements: [start("PS", null, [], "P"), userTask("T", "HT", "P"), end("PE", "none", "P"), handlerTask("HT", "P")],
     flows: [flow("p0", "PS", "T"), flow("p1", "T", "PE")],
   }, handler), { implicitCompensation });
 
