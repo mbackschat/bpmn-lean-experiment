@@ -902,4 +902,9 @@ theorem rereadOne_seeded {log : RunLog} {s : State} {touched : List Parked}
         exact absurd (covers _ member fresh) hit
   cases left : (touched.foldl (rereadOne log s) ∅)[p]? <;> cases right : (runsOf log s)[p]? <;> simp_all
 
+/-- The default schedule chooses no unit: the closure runs in `Step.settle`'s order (`Laws.Step.settleUnder_default`). -/
+theorem chosenUnit_default {branches : BranchSchedule} {round : Nat} {batch : Option UnitKey} {state : State}
+    {idleScopes : List ScopeOccurrence} : chosenUnit branches .default round batch state idleScopes = none := by
+  cases branches <;> rfl
+
 end Kernel.Laws.Step

@@ -222,8 +222,8 @@ function renameTransition(rename: Rename, transition: Transition): Transition {
 
 /**
  * Lean's `busyScopes`, one entry per thing that keeps a scope occurrence busy: a queued token, an open item that keeps it
- * alive, a begun occurrence, a child scope occurrence or a feature slot entry, which `busyCount` counts. The queued
- * signals that keep a scope occurrence busy are `idleIndexed`'s in `step.ts`, which alone builds a signal's work (DC5).
+ * alive, a begun occurrence, a child scope occurrence or a feature slot entry, which `busyCount` counts. Queued signals
+ * keep no scope occurrence busy: an idle check is enabled only once none is queued (`enabledUnits`, DC5).
  */
 export function busyEntries(state: State): ScopeOccurrenceId[] {
   return [

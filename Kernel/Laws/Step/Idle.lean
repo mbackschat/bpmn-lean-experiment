@@ -275,34 +275,34 @@ theorem pair_sublist_of_mem {α : Type} : ∀ {l : List α} {a b : α}, a ∈ l 
 /-- What the idle index reads is what `Step.idleScope?` reads, for a reader ordered by the closure's order of units
 (`unitCtx`), from an index that covers the idle scope occurrences once every fresh position's unit ran; and the index it
 leaves still covers them. -/
-theorem idleIndexed_spec {hooks : Hooks} {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State}
+theorem idleIndexed_spec {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State}
     (keyed : ScopesKeyed state.scopeMap)
     (covered : IdleCovered ctx.program.options.branchSchedule log state idle.places)
     (logged : ∀ entry ∈ state.scopes, ∀ u i, entry.position = .fresh u i → u ∈ log.positions)
     (distinct : ∀ u ∈ log.positions, ∀ v ∈ log.positions, log.runPosition u = log.runPosition v → u = v)
     (ordered : ctx.issuerOrder = issuerOrder ctx.program.options.branchSchedule log) :
-    (idleIndexed hooks ctx log idle state).1 = idleScope? hooks ctx state ∧
-      IdleCovered ctx.program.options.branchSchedule log state (idleIndexed hooks ctx log idle state).2.places := by
+    (idleIndexed ctx log idle state).1 = idleScope? ctx state ∧
+      IdleCovered ctx.program.options.branchSchedule log state (idleIndexed ctx log idle state).2.places := by
   rw [idleIndexed_eq, idleScope?_eq]
   obtain ⟨some_, none_, kept⟩ := pick_spec (accept := fun entry =>
-    !activityLocal ctx state entry && !signalsHold hooks ctx state entry.id) keyed covered
+    !activityLocal ctx state entry) keyed covered
   refine ⟨?_, kept⟩
   have candidate : ∀ entry, entry ∈ state.scopes.filter (fun scope => scope.id != State.root && state.idle scope.id &&
-      !activityLocal ctx state scope && !signalsHold hooks ctx state scope.id) ↔
+      !activityLocal ctx state scope) ↔
         entry ∈ state.scopes ∧ entry.id ≠ State.root ∧ state.idle entry.id = true ∧
-          (!activityLocal ctx state entry && !signalsHold hooks ctx state entry.id) = true := fun entry => by
+          (!activityLocal ctx state entry) = true := fun entry => by
     simp only [List.mem_filter, Bool.and_eq_true, bne_iff_ne, ne_eq]
     constructor
-    · rintro ⟨member, ⟨⟨root, idle⟩, local_⟩, held⟩
-      exact ⟨member, root, idle, local_, held⟩
-    · rintro ⟨member, root, idle, ⟨local_, held⟩⟩
-      exact ⟨member, ⟨⟨root, idle⟩, local_⟩, held⟩
+    · rintro ⟨member, ⟨root, idle⟩, local_⟩
+      exact ⟨member, root, idle, local_⟩
+    · rintro ⟨member, root, idle, local_⟩
+      exact ⟨member, ⟨root, idle⟩, local_⟩
   generalize chosen : state.scopes.filter (fun scope => scope.id != State.root && state.idle scope.id &&
-    !activityLocal ctx state scope && !signalsHold hooks ctx state scope.id) = C at candidate
+    !activityLocal ctx state scope) = C at candidate
   have orderedC : C.Pairwise fun a b => compare a.id b.id = .lt :=
     chosen ▸ (scopes_ordered keyed).sublist List.filter_sublist
   cases found : (idle.pick ctx.program.options.branchSchedule log state fun entry =>
-      !activityLocal ctx state entry && !signalsHold hooks ctx state entry.id).1 with
+      !activityLocal ctx state entry).1 with
   | none =>
     have refused := none_ found
     have empty : C = [] := List.eq_nil_iff_forall_not_mem.mpr fun entry member => by
@@ -366,39 +366,38 @@ theorem idleIndexed_spec {hooks : Hooks} {ctx : Ctx} {log : RunLog} {idle : Idle
 
 /-- Whether a scope occurrence other than the root is an idle index's: the reader of `IdleRanked.idleScope?`'s first
 existence check. -/
-theorem idleIndexed_isSome {hooks : Hooks} {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State}
+theorem idleIndexed_isSome {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State}
     (keyed : ScopesKeyed state.scopeMap)
     (covered : IdleCovered ctx.program.options.branchSchedule log state idle.places) :
-    (idleIndexed hooks ctx log idle state).1.isSome = (idleScope? hooks ctx state).isSome ∧
-      IdleCovered ctx.program.options.branchSchedule log state (idleIndexed hooks ctx log idle state).2.places := by
+    (idleIndexed ctx log idle state).1.isSome = (idleScope? ctx state).isSome ∧
+      IdleCovered ctx.program.options.branchSchedule log state (idleIndexed ctx log idle state).2.places := by
   rw [idleIndexed_eq, idleScope?_eq, leastPosition_eq]
   obtain ⟨some_, none_, kept⟩ := pick_spec (accept := fun entry =>
-    !activityLocal ctx state entry && !signalsHold hooks ctx state entry.id) keyed covered
+    !activityLocal ctx state entry) keyed covered
   refine ⟨?_, kept⟩
   cases found : (idle.pick ctx.program.options.branchSchedule log state fun entry =>
-      !activityLocal ctx state entry && !signalsHold hooks ctx state entry.id).1 with
+      !activityLocal ctx state entry).1 with
   | none =>
     have refused := none_ found
     have empty : (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-        !activityLocal ctx state scope && !signalsHold hooks ctx state scope.id) = [] :=
+        !activityLocal ctx state scope) = [] :=
       List.filter_eq_nil_iff.mpr fun entry member held => by
         simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at held
-        obtain ⟨⟨⟨root, idle⟩, local_⟩, signals⟩ := held
+        obtain ⟨⟨root, idle⟩, local_⟩ := held
         have := refused entry member root idle
-        rw [local_, signals] at this
+        rw [local_] at this
         cases this
     rw [empty, List.mergeSort_nil]
     rfl
   | some e =>
     obtain ⟨member, root, idleE, ⟨held, -⟩⟩ := some_ e found
     have inside : e ∈ state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-        !activityLocal ctx state scope && !signalsHold hooks ctx state scope.id := by
-      simp only [Bool.and_eq_true] at held
-      simp [member, root, idleE, held.1, held.2]
+        !activityLocal ctx state scope := by
+      simp [member, root, idleE, held]
     have nonempty := (List.mergeSort_perm _ (fun a b : ScopeOccurrence => ctx.positionLe a.position b.position)).mem_iff.mpr
       inside
     cases sorted : (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-        !activityLocal ctx state scope && !signalsHold hooks ctx state scope.id).mergeSort
+        !activityLocal ctx state scope).mergeSort
         (fun a b => ctx.positionLe a.position b.position) with
     | nil => rw [sorted] at nonempty; cases nonempty
     | cons => rfl

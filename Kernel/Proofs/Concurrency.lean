@@ -50,31 +50,31 @@ inductive ClosureUnit where
   | offer (index : Nat)
   | finish
 
-/-- The micro-step `unit` runs on `state` with the unit key it runs under, or `none` when `unit` is not enabled there.
-Layer 0 is every queued signal batch entry and every queued token, each run as `Step.settle` runs it. Once neither is
-queued, every idle scope occurrence (`Step.idleScope?`'s gate: not the root, no queued work names it or one inside it,
-no Activity's local scope occurrence) completes through its owner; once none is idle, every parked arrival whose offer
-fires is offered again, a failing offer failing as its unit; once no offer fires, the instance completes when its root
-is idle and no signal is queued (`Step.settle`'s last branch). `orderInvariant` admits any of these picks (KD3), so
-the relation picks any enabled unit where `Step.settle` picks one. -/
-def fire (hooks : Hooks) (ctx : Ctx) (unit : ClosureUnit) (state : State) : Option (Except Failure (UnitKey × State)) :=
-  let quiet := state.queuedSignals.isEmpty && state.queuedTokens.isEmpty
+/-- The signal batch a run drains after running `unit`: a signal's batch (`Step.batchOf`), none after any other unit. -/
+def ClosureUnit.draining : ClosureUnit → Option UnitKey
+  | .signal key => some (Step.batchOf key)
+  | _ => none
+
+/-- Whether the unit `enabled` of `Step.enabledUnits` is `unit`. -/
+def ClosureUnit.names : ClosureUnit → Step.Enabled → Bool
+  | .signal key, .signal other _ _ => key == other
+  | .token key, .token other _ => key == other
+  | .idle id, .idle scope => id == scope.id
+  | _, _ => false
+
+/-- The micro-step `unit` runs on `state` with the unit key it runs under, or `none` when `unit` is not enabled there,
+the run draining the signal batch `draining`. Layer 0 is `Step.enabledUnits` (K3): signal batches before every token
+and idle check, a batch whole in breadth order, then every queued token and every idle check (`Step.idleChecks`), each
+run as `Step.settle` runs it (`Step.runEnabled`). Once none is enabled, every parked arrival whose offer fires is
+offered again, a failing offer failing as its unit; once no offer fires, the instance completes when its root is idle
+(`Step.settle`'s last branch). `orderInvariant` admits any of these picks (KD3), so the relation picks any enabled
+unit where `Step.settle` picks one. -/
+def fire (hooks : Hooks) (ctx : Ctx) (draining : Option UnitKey) (unit : ClosureUnit) (state : State) :
+    Option (Except Failure (UnitKey × State)) :=
+  let enabled := Step.enabledUnits state draining (Step.idleChecks ctx state)
   match unit with
-  | .signal key => state.queuedSignals[key]?.map fun next =>
-      (Step.microStep hooks ctx key (.signal (Step.signalName next)) none State.root (Step.dispatchSignal hooks ctx next)
-        { state with queuedSignals := state.queuedSignals.erase key }).map (key, ·)
-  | .token key => state.queuedTokens[key]?.map fun token =>
-      (Step.moveToken hooks ctx key token (state.takeToken key)).map (key, ·)
-  | .idle id => (state.scopes.find? (·.id == id)).bind fun scope =>
-      if quiet && id != State.root && !state.busyScopes.contains id && !Step.activityLocal ctx state scope &&
-          !Step.signalsHold hooks ctx state id then
-        match UnitKey.idleUnit? id with
-        | none => some (.error (.semanticFailure .invariant "idle-unit-unkeyed"))
-        | some key => some ((Step.microStep hooks ctx key (.idle id) scope.element id
-            (Step.completeIdleScope hooks ctx scope) state).map (key, ·))
-      else none
   | .offer index =>
-    if quiet && (Step.idleScope? hooks ctx state).isNone then
+    if enabled.isEmpty then
       state.slots.parked[index]?.bind fun waiting =>
         match Step.offerParked hooks ctx state waiting state.slots.parked with
         | .error failure => some (.error failure)
@@ -86,33 +86,41 @@ def fire (hooks : Hooks) (ctx : Ctx) (unit : ClosureUnit) (state : State) : Opti
             some ((Step.microStep hooks ctx key (.idle scope) (some gateway) scope (fun _ => .ok offered) state).map (key, ·))
     else none
   | .finish =>
-    if quiet && (Step.idleScope? hooks ctx state).isNone && state.idle State.root then
+    if enabled.isEmpty && state.idle State.root then
       match Step.reoffer? hooks ctx state with
       | .ok none => some ((Step.microStep hooks ctx (.ofRoot (.idle [])) (.idle State.root) none State.root
           (fun state => .ok (Step.endInstance ctx.positionLe .completed none state)) state).map (.ofRoot (.idle []), ·))
       | _ => none
     else none
+  | _ => (enabled.find? unit.names).map (Step.runEnabled hooks ctx · state)
 
-/-- `after` under the run log `log'` is reached from `state` under `log` by committed micro-steps of the closure
-relation, any enabled unit at each, the log recording each unit as it runs. -/
-inductive Reaches (hooks : Hooks) (ctx : Ctx) : Step.RunLog → State → Step.RunLog → State → Prop where
-  | refl (log : Step.RunLog) (state : State) : Reaches hooks ctx log state log state
-  | step {log log' : Step.RunLog} {unit : ClosureUnit} {key : UnitKey} {state middle after : State} :
-      state.status = .running → fire hooks ctx unit state = some (.ok (key, middle)) →
-      Reaches hooks ctx (log.record key) middle log' after → Reaches hooks ctx log state log' after
+/-- `after` under the run log `log'`, draining `draining'`, is reached from `state` under `log`, draining `draining`,
+by committed micro-steps of the closure relation, any enabled unit at each, the log recording each unit as it runs. -/
+inductive Reaches (hooks : Hooks) (ctx : Ctx) :
+    Option UnitKey → Step.RunLog → State → Option UnitKey → Step.RunLog → State → Prop where
+  | refl (draining : Option UnitKey) (log : Step.RunLog) (state : State) : Reaches hooks ctx draining log state draining log state
+  | step {draining draining' : Option UnitKey} {log log' : Step.RunLog} {unit : ClosureUnit} {key : UnitKey}
+      {state middle after : State} :
+      state.status = .running → fire hooks ctx draining unit state = some (.ok (key, middle)) →
+      Reaches hooks ctx unit.draining (log.record key) middle draining' log' after →
+      Reaches hooks ctx draining log state draining' log' after
 
-/-- No unit of the closure relation runs on `state`: the instance stopped running, or no unit is enabled. -/
+/-- No unit of the closure relation runs on `state`: the instance stopped running, or no unit is enabled. Read with no
+batch draining, since a batch that is draining holds a queued signal, which is enabled whichever batch drains. -/
 def Complete (hooks : Hooks) (ctx : Ctx) (state : State) : Prop :=
-  state.status ≠ .running ∨ ∀ unit, fire hooks ctx unit state = none
+  state.status ≠ .running ∨ ∀ unit, fire hooks ctx none unit state = none
 
 /-- A complete run of the closure relation from `state` under `log` with its outcome in `Step.settle`'s form: it reaches
-a complete state (`ok`), or a unit enabled where it stopped fails (`error`). Probe P18's `Runs` over this relation. -/
+a complete state (`ok`), or a unit enabled where it stopped fails (`error`). It starts draining no batch, since the
+input's own micro-step is no queued signal. Probe P18's `Runs` over this relation. -/
 inductive Runs (hooks : Hooks) (ctx : Ctx) : Step.RunLog → State → Except Failure (State × Step.RunLog) → Prop where
-  | done {log log' : Step.RunLog} {state after : State} : Reaches hooks ctx log state log' after →
-      Complete hooks ctx after → Runs hooks ctx log state (.ok (after, log'))
-  | fail {log log' : Step.RunLog} {state before : State} {unit : ClosureUnit} {failure : Failure} :
-      Reaches hooks ctx log state log' before → before.status = .running →
-      fire hooks ctx unit before = some (.error failure) → Runs hooks ctx log state (.error failure)
+  | done {draining : Option UnitKey} {log log' : Step.RunLog} {state after : State} :
+      Reaches hooks ctx none log state draining log' after → Complete hooks ctx after →
+      Runs hooks ctx log state (.ok (after, log'))
+  | fail {draining : Option UnitKey} {log log' : Step.RunLog} {state before : State} {unit : ClosureUnit}
+      {failure : Failure} :
+      Reaches hooks ctx none log state draining log' before → before.status = .running →
+      fire hooks ctx draining unit before = some (.error failure) → Runs hooks ctx log state (.error failure)
 
 /-- A bijection of scope keys fixing every key `state` issued (`Laws.State.ScopeIssued`), so only the scope occurrences
 entered from `state` on are renamed. -/
@@ -291,8 +299,8 @@ theorem endBesideEntry {hooks : Hooks} (agree : SchedulesAgree hooks) (bridge : 
     (program : Program) (input : Input) (start state left right : State) (log : Step.RunLog)
     (committed : State × Step.RunLog) (outcome : Except Failure (State × Step.RunLog)) (fuel work : Nat)
     (toEnd toEntry : FlowId) (scope : ScopeOccurrenceId) (split : UnitKey)
-    (_pair : Reaches hooks (Laws.Step.inputCtx hooks program input) (Step.RunLog.record {} (.ofRoot .input)) start log
-        state ∧
+    (_pair : ∃ draining, Reaches hooks (Laws.Step.inputCtx hooks program input) none (Step.RunLog.record {} (.ofRoot .input))
+        start draining log state ∧
       state.queuedTokens[split.tokenUnit 0]? = some (.flow toEnd scope) ∧
       state.queuedTokens[split.tokenUnit 1]? = some (.flow toEntry scope))
     (invariant : program.options.branchSchedule = .orderInvariant) (separate : Laws.Flow.Apart program)

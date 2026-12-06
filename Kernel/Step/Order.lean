@@ -208,4 +208,64 @@ and a batch's signals have one depth, so the batch runs whole before any signal 
 def firstBreadth (queued : TreeMap UnitKey Signal compare) : Option (UnitKey × Signal) :=
   least (fun a b => UnitKey.breadth.val a b == .lt) queued.toList
 
+/-- Which enabled unit a closure runs next (KD3, K3). `default` is the kernel's order, the only schedule a host runs;
+`choose pick` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists the one at
+`pick options round` modulo `options`, where `round` counts the units the closure ran. Tests sweep `choose`; the
+committed state is claimed the same under every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it.
+`Step.settleUnder` runs it; `Step.settle` is its default (`Laws.Step.settleUnder_default`). -/
+inductive Schedule where
+  | default
+  | choose (pick : Nat → Nat → Nat)
+
+/-- One unit `enabledUnits` offers: a signal batch's next signal with the batch's key, a queued token, or the idle check
+of a scope occurrence. -/
+inductive Enabled where
+  | signal (unit : UnitKey) (signal : Signal) (batch : UnitKey)
+  | token (unit : UnitKey) (token : Token)
+  | idle (scope : ScopeOccurrence)
+
+/-- The batch a queued signal belongs to: the unit that queued it (`UnitKey.signalUnit`). -/
+def batchOf (unit : UnitKey) : UnitKey :=
+  match unit.parent? with
+  | some (parent, _) => parent
+  | none => unit
+
+/-- The batch whose signal `enabled` runs, `none` for a token or an idle check. -/
+def Enabled.batch? : Enabled → Option UnitKey
+  | .signal _ _ batch => some batch
+  | _ => none
+
+/-- The units a closure may run next under `orderInvariant` (K3). Signal batches, the signals one micro-step queued,
+come before every token and idle check, and a batch runs whole in breadth order: while `batch` names one with a signal
+left only its next signal is enabled, otherwise the next signal of every batch. Once no signal is queued, every queued
+token and every idle scope occurrence of `idleScopes` is enabled. A token moved past a queued signal can start work the
+signal then cancels, which the journal publishes (K3's sweep: a Conditional boundary enabled at its host's start), and
+an idle check beside a queued signal completes a scope the signal still needs. Re-offers and the finish come only once
+none is enabled. Each family is listed in its key's own order, never a map's iteration order (KD7). -/
+def enabledUnits (state : State) (batch : Option UnitKey) (idleScopes : List ScopeOccurrence) : List Enabled :=
+  let heads := state.queuedSignals.toList.foldl (init := ([] : List (UnitKey × Signal))) fun heads (unit, signal) =>
+    if heads.any (fun (head, _) => batchOf head == batchOf unit) then
+      heads.map fun (head, kept) =>
+        if batchOf head == batchOf unit && UnitKey.breadth.val unit head == .lt then (unit, signal) else (head, kept)
+    else heads ++ [(unit, signal)]
+  let ordered := heads.mergeSort fun (a, _) (b, _) =>
+    (match UnitKey.breadth.val a b with | .eq => compare a b | order => order) != .gt
+  let signals := ordered.map fun (unit, signal) => Enabled.signal unit signal (batchOf unit)
+  match batch.bind fun running => signals.find? (·.batch? == some running) with
+  | some next => [next]
+  | none =>
+    if !signals.isEmpty then signals
+    else state.queuedTokens.toList.map (fun (unit, token) => Enabled.token unit token) ++ idleScopes.map .idle
+
+/-- The unit a `Schedule.choose` picks among `enabledUnits` under `orderInvariant`, `none` for the kernel's own order:
+under the default schedule, under `declarationDepthFirst`, and once nothing before the re-offers is enabled. `round` is
+the closure's remaining fuel, which no two of its units share; `idleScopes` the idle checks (`Step.idleChecks`). -/
+def chosenUnit (branches : BranchSchedule) (schedule : Schedule) (round : Nat) (batch : Option UnitKey) (state : State)
+    (idleScopes : List ScopeOccurrence) : Option Enabled :=
+  match schedule, branches with
+  | .choose pick, .orderInvariant =>
+    let options := enabledUnits state batch idleScopes
+    if options.isEmpty then none else options[pick options.length round % options.length]?
+  | _, _ => none
+
 end Kernel.Step

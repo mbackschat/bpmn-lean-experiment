@@ -325,7 +325,7 @@ def keyedMapRule : KeyedMapRule :=
   ⟨`Std.ExtTreeMap, `Kernel.UnitKey,
     ["insert", "insertIfNew", "erase", "get?", "getD", "get!", "get", "getKey?", "contains", "size", "isEmpty", "filter",
       "any", "all", "alter", "modify", "empty", "emptyc"],
-    [`Kernel.Step.earliest, `Kernel.Step.latest, `Kernel.Step.firstBreadth, `Kernel.Step.byRun, `Kernel.State.allTokens,
+    [`Kernel.Step.earliest, `Kernel.Step.latest, `Kernel.Step.firstBreadth, `Kernel.Step.enabledUnits, `Kernel.Step.byRun, `Kernel.State.allTokens,
       `Kernel.Step.TokenQueue.ofQueued, `Kernel.State.tokensOf, `Kernel.tokensTakeOne, `Kernel.idleReportedScopes,
       `Kernel.parkedReported]⟩
 
