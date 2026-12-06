@@ -75,6 +75,7 @@ test("under declarationDepthFirst the same activations are numbered in begin ord
   assert.deepEqual(begun, [1, 2]);
   assert.deepEqual(calledInstances(state).map(([id, activation]) => [id, `call:1:I:1:C:${activation}`])
     .filter(([id, expected]) => id !== expected), []);
+  assert.equal(calledInstances(state).length, 2);
 });
 
 /**
