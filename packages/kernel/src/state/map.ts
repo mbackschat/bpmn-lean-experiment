@@ -297,7 +297,8 @@ function withoutGreatest<K, V>(map: OrderedNode<K, V>): readonly [OrderedNode<K,
 /**
  * Lean's `TreeMap.filter`: the entries that satisfy `keep`. Every entry is tested, as Lean's filter tests it, but a
  * subtree that keeps all its entries is shared rather than copied, so a filter that drops k of S entries allocates
- * O(k · log S) nodes where a rebuild allocated S: the removals filter the keyed families at every clearing.
+ * O(k · log S) nodes where a rebuild allocated S. No kernel writer filters (DC21 removes by key or key range); the
+ * witness tests build the pre-DC21 filtering shapes with it.
  */
 export function orderedFilter<K, V>(map: OrderedMap<K, V>, keep: (value: V, key: K) => boolean): OrderedMap<K, V> {
   if (map === null) return null;
