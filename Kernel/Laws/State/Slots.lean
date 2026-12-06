@@ -349,7 +349,7 @@ theorem clearRuns_sub {owner : ScopeOccurrenceId → Option OccurrenceId} :
       · exact kept
 
 /-- `FeatureSlots.clear` filters each slot by the scope occurrences it removes, the Multi-Instance runs by key range
-(`clearRuns`, read as the filter it replaces by `featureSlotsClear_eq_of`): what `Kernel.Laws.State.Removal` reads of
+(`clearRuns`, read as the filter it replaces by `clearRuns_eq`): what `Kernel.Laws.State.Removal` reads of
 the slots when it clears a scope occurrence. -/
 theorem featureSlotsClear_eq (slots : FeatureSlots) (owner : ScopeOccurrenceId → Option OccurrenceId)
     (inside nested : List ScopeOccurrenceId) :
@@ -384,16 +384,6 @@ theorem heldFilter_eq {m : HeldMap} (keyed : HeldKeyed m) (p : ScopeOccurrenceId
   cases found : m[k]? with
   | none => rfl
   | some v => rw [keyed k v found]; rfl
-
-/-- `featureSlotsClear_eq` with the runs read by owner and the held occurrences' key ranges read as the filters they
-replace, for owned runs and keyed held occurrences (`clearRuns_eq`, `heldFilter_eq`). -/
-theorem featureSlotsClear_eq_of {slots : FeatureSlots} {owner : ScopeOccurrenceId → Option OccurrenceId}
-    (owned : BodiesOwned owner slots.multiInstanceMap) (heldKeyed : HeldKeyed slots.heldMap)
-    (inside nested : List ScopeOccurrenceId) :
-    slots.clear owner inside nested = { slots.clear owner inside nested with
-      heldMap := slots.heldMap.filter fun _ scope => !inside.contains scope
-      multiInstanceMap := slots.multiInstanceMap.filter fun _ record => !inside.contains record.scope } := by
-  rw [featureSlotsClear_eq, clearRuns_eq inside owned, heldFilter_eq heldKeyed fun scope => !inside.contains scope]
 
 /-- The suspended occurrences the slots hold, which an Inclusive join's waiting rule counts (`Feature.Flow.positions`,
 CIB-INT-0016): each held occurrence, which leaves by its outgoing flows once its InputSet is available, and each
