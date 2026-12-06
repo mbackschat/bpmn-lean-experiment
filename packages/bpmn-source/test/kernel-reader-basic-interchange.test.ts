@@ -59,6 +59,18 @@ test("a signal reference prefixed with the target namespace's root prefix binds"
     /"signalRef":\{"namespace":"urn:t","localName":"Sg"\},"name":\{"literal":\{"value":"present"\}\}/u);
 });
 
+test("a warning's position is read as saxen reports it, zero-based, so content past a rendering is not taken for its own", async () => {
+  // Unparsable content in a Task, on the line after a rendering, at a column that line's rendering spans: read one line
+  // early, the position fell inside the rendering and the content was admitted unproven.
+  const lean = `xmlns:tns="${target}" xmlns:bpmnLean="urn:bpmn-lean:bpmn:extensions:v1"`;
+  const above = `<bpmn:userTask id="U"><bpmn:rendering id="R"><bpmn:extensionElements/>${" ".repeat(60)}</bpmn:rendering></bpmn:userTask>`;
+  const below = `<bpmn:task id="T"><bpmn:extensionElements>${" ".repeat(60)}<bpmnLean:structuredForm>{}</bpmnLean:structuredForm></bpmn:extensionElements></bpmn:task>`;
+  const result = await read(model(`\n${above}\n${below}\n`, "", lean));
+  assert.ok(result.kind === "refused" && result.code === "parser.warning", JSON.stringify(result));
+  const first = model(`\n<bpmn:userTask id="U"><bpmn:rendering id="R"><bpmn:extensionElements><bpmnLean:structuredForm>{}</bpmnLean:structuredForm></bpmn:extensionElements></bpmn:rendering></bpmn:userTask>\n`, "", lean);
+  assert.equal((await read(first)).kind, "read", "content inside a rendering on its own line is opaque");
+});
+
 test("an unresolvable reference is one code, renamed or not", async () => {
   await refused(await witness("typo-message-ref"), "source.reference", "Message_Rply");
   await refused(await witness("typo-message-ref-renamed"), "source.reference", "Message_Rply");
