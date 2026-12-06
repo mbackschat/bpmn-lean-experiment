@@ -28,7 +28,7 @@ The counts below cover only entries recorded by this project, including the sepa
 | CIB interpretations of BPMN gaps or inconsistencies | 41 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 47 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 55 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 56 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -1628,6 +1628,16 @@ BPMN 2.0.2 lets a split's branches run in any interleaving (§13.3.1, Table 13.1
 **Evidence:** K3's standing sweep (`packages/differential/test/schedule-sweep.integration-test.ts`), which runs every admitted `orderInvariant` scenario under the first, the last and seeded choices among `Step.enabledUnits` and finds results and host views equal and each journal equal as a multiset; the same sweep with tokens enabled beside queued signals, which publishes the started and cancelled User Task above, and with batches interleaved, which changes that scenario's result (measured 2026-12-06); `Step.settleUnder`, the specification under a schedule, and `Laws.Step.settleUnder_default`, which makes `Step.settle` its default. Under the CIB profiles the kernel keeps the order unchanged: moving tokens before signals under `declarationDepthFirst` changes 335 of 1,659 CIB-profile scenarios, all 299 with a retained CIB answer agree with signals first, and 36 hold none (21 Conditional contests or Conditional boundary hosts, whose ranking CIB cannot be given, [CIB-LIM-0053](#cib-lim-0053--competing-conditional-items-true-at-one-evaluation-fire-in-the-inputs-ranked-order-which-cib-cannot-be-given), and 15 others: `concurrent-structured-scope-data` ×4, `inclusive-gateway-regions` ×3, `link-events` ×2, `none-intermediate-throw` ×2, `pass-through-parallel-branches` ×2, `nested-embedded-scope-control/audit-early-and-stale`, `transaction-cancel-mixed/normal-completion`; measured 2026-12-06).
 
 **Boundary:** The order among a closure's units under every profile. Which enabled unit runs first is the schedule's under `orderInvariant` and CIB-OP-0016's under `declarationDepthFirst`; firings of one micro-step that overtake each other are CIB-LIM-0055's; the order of a population's intents is the population's (PC-SIGNAL-04), and one closure's intents follow its own run order ([population semantics](kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
+
+### CIB-LIM-0062 — CIB deploys an End Event with outgoing flows and an Event-Based Gateway with fewer than two arms
+
+**Status:** Known limitation within reviewed scope; a deployment-outcome difference under every profile, not an over-claim; selected by no profile: admission refuses both forms under every profile, as `event.end.outgoing` and `gateway.eventBased.fewerArms`
+
+BPMN 2.0.2 makes both models invalid: an End Event "MUST NOT be a source for Sequence Flows" (§10.5.3), and an Event Gateway "MUST have two or more outgoing Sequence Flows" (§10.6.6). CIB Seven `2.2.0` checks neither. It deploys an End Event with outgoing flows and never takes them, since its End behaviors end the execution (`NoneEndEventActivityBehavior#execute` calls `execution.end(true)`). It deploys an Event-Based Gateway with one arm, which then waits on that one catch, or with none, where the token waits forever. The kernel refuses both at admission, so a deployment CIB accepts is refused; no admitted model differs in behavior.
+
+**Evidence:** Pinned `bpmn/behavior/NoneEndEventActivityBehavior.java:27-28`; `bpmn/parser/BpmnParse.java:2096-2145` (`parseEventBasedGateway` parses each outgoing arm and checks no count) and `:3125-3213` (`parseEndEvents`, no check of outgoing flows); BPMN 2.0.2 §10.5.3 and §10.6.6 (`BPMN-2.0.2.md:7538`, `:8899`). No retained scenario holds either form (probe of the 898 retained BPMN files, 2026-12-06), so no retained CIB answer witnesses the deployment (**H**: CIB deploys both, read from the parser, not probed).
+
+**Boundary:** End Events with an outgoing Sequence Flow at every level, and Event-Based Gateways of every instantiation with fewer than two outgoing Sequence Flows. BPMN's exception for an End Event attached to an expanded Sub-Process's boundary has no IL form. An arm a second flow also enters is no difference: CIB refuses it at parse, as admission does (`gateway.eventBased.sharedTarget`).
 
 ## Extension register
 

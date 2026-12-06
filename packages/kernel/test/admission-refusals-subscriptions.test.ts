@@ -652,7 +652,7 @@ export const rows: readonly Row[] = [
     code: "message.duplicateName",
     description: "two Message Event Sub-Processes beside a Message Event Sub-Process and a gateway arm of one name, where names address",
     mutate: addresses(twoHandlers),
-    control: addresses((program) => append(arms(named, null)(program), handler("H2", sameName))),
+    control: addresses((program) => append(arms(named, duration("PT1S"))(program), handler("H2", sameName))),
   },
   {
     code: "message.duplicateName",

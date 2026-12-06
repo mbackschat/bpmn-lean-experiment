@@ -454,7 +454,7 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       );
     }
     case ElementTag.Event:
-      return Data.origin(program, header) ?? eventRole(program, header, entry.payload);
+      return Data.origin(program, header) ?? FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload);
     case ElementTag.Gateway:
       return Data.origin(program, header) ?? FlowAdmission.gateway(program, entry.payload);
     case ElementTag.Start: {
@@ -594,7 +594,7 @@ function flow(program: Program, entry: Flow): string | null {
   const source = programElement(program, entry.source);
   const here = site(program, source === null ? null : source.header.parent);
   return Data.flowCondition(program.options.evaluator, here, entry) ?? FlowAdmission.conditionalOutflow(program, entry) ??
-    Concurrency.concurrentBranches(reading(program), program, entry);
+    Scopes.eventSubProcessFlow(program, entry) ?? Concurrency.concurrentBranches(reading(program), program, entry);
 }
 
 /**

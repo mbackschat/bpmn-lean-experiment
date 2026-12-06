@@ -129,18 +129,6 @@ test("a ranking that repeats an element or names no Conditional item is rejected
     rejected("logical-time-backward"), "the clock is checked first");
 });
 
-/** As `arms`, with a second Sequence Flow from `G` to `C1`: two arms of one element, which no ranking separates. */
-const twinArms = admitted(withFlows(
-  append(replace(base(), "T", gateway("P", "parallel", { outgoing: ["p1", "p2"] })),
-    gateway("G", { eventBased: { instantiation: "none" } }), catchEvent("C1", atLeast(1000)), end("E1"), activity("W", userWork()), end("EW")),
-  flow("p0", "S", "P"), flow("pe", "P", "E"), flow("p1", "P", "G"), flow("p2", "P", "W"), flow("g1", "G", "C1"), flow("g2", "G", "C1"),
-  flow("c1", "C1", "E1"), flow("w1", "W", "EW")));
-
-test("two arms of one element true together refuse the input under every ranking", () => {
-  assert.deepEqual(run(twinArms, [begin(amount(2000))]), refused("gateway-arms-simultaneous"));
-  assert.deepEqual(run(twinArms, [begin(amount(2000), ranked("C1"))]), refused("gateway-arms-simultaneous"));
-});
-
 /** The User Task `T` with the Conditional boundaries `B1` (`>= 1000`, interrupting) and `B2` (`>= 500`). */
 const hosted = (secondInterrupts: boolean): Program => admitted(withFlows(
   append(replace(base(), "T", activity("T", userWork(), {

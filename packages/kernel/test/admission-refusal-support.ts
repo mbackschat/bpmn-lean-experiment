@@ -233,8 +233,17 @@ export const choice = (candidates: string[]) => (program: Json): Json =>
 
 export const withOptions = (program: Json, over: Json): Json => ({ ...program, options: { ...(program.options as Json), ...over } });
 
-/** The base program with its Task replaced by `element`. */
-export const task = (element: Json) => (program: Json): Json => replace(program, "T", element);
+/**
+ * The base program with its Task replaced by `element`. No Sequence Flow enters or leaves an Event Sub-Process
+ * (`flow.eventSubProcess`), so one replacing the Task takes neither of its flows and the start flows straight to the End.
+ */
+export const task = (element: Json) => (program: Json): Json => {
+  const replaced = replace(program, "T", element);
+  const kind = ((element.scope as { payload?: { kind?: unknown } } | undefined)?.payload?.kind);
+  if (typeof kind !== "object" || kind === null || !("eventSubProcess" in kind)) return replaced;
+  const flows = (replaced.flows as Json[]).filter((entry) => entry.id !== "f2");
+  return { ...replaced, flows: flows.map((entry) => (entry.id === "f1" ? { ...entry, target: "E" } : entry)) };
+};
 
 // Tables.
 

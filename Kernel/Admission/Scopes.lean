@@ -41,6 +41,13 @@ def eventSubProcess? (payload : ScopePayload) : Option (Subscription × Bool) :=
   | .embedded => none
   | .transaction _ => none
 
+/-- No Sequence Flow enters or leaves an Event Sub-Process (BPMN 2.0.2 §10.3.5, "MUST NOT have any incoming or outgoing
+Sequence Flows"), as pinned CIB refuses at parse (`BpmnParse.java:4351-4356`). -/
+def eventSubProcessFlow (program : Program) (flow : Flow) : Option String :=
+  let handler (id : ElementId) : Bool :=
+    (program.element? id).any fun element => element.scope?.any fun (_, payload) => (eventSubProcess? payload).isSome
+  if handler flow.source || handler flow.target then some "flow.eventSubProcess" else none
+
 /-- The kernel runs a Transaction's compensate method (BPMN 2.0.2 Table 10.21); `compatibilityAsCompensate` runs the BPMN
 1.1 compatibility methods `##Store` and `##Image` as it, as CIB, which reads no method (`BpmnParse.java:3902-3915`,
 CIB-INT-0039). A protocol URI names a protocol-controlled Transaction, which PC-TX-01 excludes under every profile. -/

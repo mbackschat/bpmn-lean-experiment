@@ -1,12 +1,13 @@
 /**
  * Refusal tests of `admission/flow.ts`: a condition is read only on a conditional gateway's candidates and on an
- * Activity's non-default flows, an Event-Based Gateway arms only catch Events, an Exclusive Gateway refuses the
+ * Activity's non-default flows, an Event-Based Gateway arms at least two catch Events, each through its one incoming flow,
+ * no flow enters or leaves an Event Sub-Process or leaves an End Event, an Exclusive Gateway refuses the
  * unconditioned flows CIB refuses to parse, an Exclusive or Inclusive Gateway needs an outgoing flow, a process has one initial start and a Sub-Process one start, and a throwing
  * Link needs exactly one catching Link of its name.
  */
 import {
-  activity, append, base, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, eventBased, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
-  ruleWork, scope, simpleBoolean, start, task, text, userWork, withFlows,
+  activity, append, base, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
+  ruleWork, scope, signal, simpleBoolean, start, task, text, userWork, withFlows,
 } from "./admission-refusal-support.ts";
 import { grades, resource } from "./decision-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -25,6 +26,15 @@ const taskWithDefault = (flowId: string) => (program: Json): Json =>
 /** `T` becomes an Event-Based Gateway of `instantiation` and `E` the one arm `arm` its outgoing flow `f2` reaches. */
 const armedBy = (arm: Json, instantiation = "none") => (program: Json): Json =>
   replace(replace(program, "T", gateway("T", eventBased(instantiation))), "E", arm);
+
+/** `armedBy` `arm`, beside a second arm `X`, a Timer catch whose flow `fx` reaches its own End `XE`; `more` adds flows. */
+const twoArmed = (arm: Json, ...more: Json[]) => (program: Json): Json =>
+  withFlows(append(armedBy(arm)(program), catchEvent("X", duration("PT2S")), end("XE")), flow("f3", "T", "X"), flow("fx", "X", "XE"), ...more);
+
+/** The non-interrupting Signal Event Sub-Process `H`, whose start reaches its End; `more` adds flows. */
+const handled = (...more: Json[]) => (program: Json): Json =>
+  withFlows(append(program, scope("H", eventSubProcess(signal(), false)), start("HS", signal(), [], "H"), end("HE", "none", "H")),
+    flow("fh", "HS", "HE"), ...more);
 
 const exclusive = (candidates: string[]): Json => gateway("T", { exclusive: { candidates, default: "fd" } });
 
@@ -120,10 +130,45 @@ const crossEntry = (program: Json): Json =>
 
 export const rows: readonly Row[] = [
   {
+    code: "gateway.eventBased.fewerArms",
+    description: "an Event-Based Gateway with one outgoing flow",
+    mutate: armedBy(catchEvent("E", duration("PT1S"))),
+    control: twoArmed(catchEvent("E", duration("PT1S"))),
+  },
+  {
+    code: "gateway.eventBased.sharedTarget",
+    description: "an Event-Based Gateway arm that a second flow of the gateway also reaches",
+    mutate: twoArmed(catchEvent("E", duration("PT1S")), flow("f4", "T", "X")),
+    control: twoArmed(catchEvent("E", duration("PT1S"))),
+  },
+  {
+    code: "gateway.eventBased.sharedTarget",
+    description: "an Event-Based Gateway arm that a flow from another element also reaches",
+    mutate: twoArmed(catchEvent("E", duration("PT1S")), flow("fs", "S", "X")),
+    control: twoArmed(catchEvent("E", duration("PT1S"))),
+  },
+  {
+    code: "event.end.outgoing",
+    description: "an End Event with an outgoing flow",
+    mutate: (program) => withFlows(append(program, end("Z")), flow("fo", "E", "Z")),
+  },
+  {
+    code: "flow.eventSubProcess",
+    description: "a flow into an Event Sub-Process",
+    mutate: handled(flow("fp", "T", "H")),
+    control: handled(),
+  },
+  {
+    code: "flow.eventSubProcess",
+    description: "a flow out of an Event Sub-Process",
+    mutate: handled(flow("fp", "H", "E")),
+    control: handled(),
+  },
+  {
     code: "gateway.eventBased.receiveArm",
     description: "an Event-Based Gateway arm that is a Receive Task",
     mutate: armedBy(activity("E", receiveWork(), { incoming: ["f2"], outgoing: [] })),
-    control: armedBy(catchEvent("E", duration("PT1S"))),
+    control: twoArmed(catchEvent("E", duration("PT1S"))),
   },
   {
     code: "flow.conditionalOutflow",
@@ -166,19 +211,19 @@ export const rows: readonly Row[] = [
     code: "gateway.eventBased.instantiate",
     description: "an instantiating Exclusive Event-Based Gateway",
     mutate: armedBy(catchEvent("E", duration("PT1S")), "exclusive"),
-    control: armedBy(catchEvent("E", duration("PT1S"))),
+    control: twoArmed(catchEvent("E", duration("PT1S"))),
   },
   {
     code: "gateway.eventBased.instantiate",
     description: "a Parallel Event-Based Gateway",
     mutate: armedBy(catchEvent("E", duration("PT1S")), "parallel"),
-    control: armedBy(catchEvent("E", duration("PT1S"))),
+    control: twoArmed(catchEvent("E", duration("PT1S"))),
   },
   {
     code: "gateway.eventBased.linkArm",
     description: "an Event-Based Gateway arm that is a catching Link",
     mutate: armedBy(link("E", "linkCatch", "L")),
-    control: armedBy(catchEvent("E", duration("PT1S"))),
+    control: twoArmed(catchEvent("E", duration("PT1S"))),
   },
   {
     code: "gateway.exclusive.unconditionedFlow",

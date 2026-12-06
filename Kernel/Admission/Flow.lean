@@ -112,13 +112,20 @@ def conditioned (program : Program) (flow : FlowId) : Bool :=
 /-- An Event-Based Gateway's arms are catch Events. BPMN 2.0.2 §10.6.6 also admits a Receive Task, which pinned CIB
 refuses at parse like every target that is not an intermediate catch (`BpmnParse#parseEventBasedGateway`, :2139), so any
 other arm is `receiveArm` (PC-CF-05). §10.6.6 lists Link among the invalid triggers and CIB refuses a catching Link
-after the gateway (`BpmnParse:1546`), so a Link arm is `linkArm` (PC-CF-05, PC-BASIC-02). -/
+after the gateway (`BpmnParse:1546`), so a Link arm is `linkArm` (PC-CF-05, PC-BASIC-02). §10.6.6 also requires
+"two or more outgoing Sequence Flows", which pinned CIB never checks (CIB-LIM-0062), and forbids an arm "any additional
+incoming Sequence Flows": CIB refuses a flow from elsewhere at parse (`BpmnParse.java:4346-4350`) and a second flow of
+the gateway to the same arm by parsing the arm twice (`ScopeImpl.java:156-157`, "duplicate activity id"). -/
 def eventBasedArms (program : Program) (payload : GatewayPayload) : Option String :=
   let arm (flow : FlowId) : Option EventPayload :=
     ((program.target? flow).bind program.element?).bind fun target => target.event?.map (·.2)
+  let shared (flow : FlowId) : Bool :=
+    (program.target? flow).any fun target => (program.flows.filter (·.target == target)).length ≥ 2
   if payload.outgoing.any fun flow => ((arm flow).bind (·.linkCatch?)).isSome then some "gateway.eventBased.linkArm"
-  else if payload.outgoing.all fun flow => ((arm flow).bind (·.catch?)).isSome then none
-  else some "gateway.eventBased.receiveArm"
+  else if !payload.outgoing.all fun flow => ((arm flow).bind (·.catch?)).isSome then some "gateway.eventBased.receiveArm"
+  else if payload.outgoing.length < 2 then some "gateway.eventBased.fewerArms"
+  else if payload.outgoing.any shared then some "gateway.eventBased.sharedTarget"
+  else none
 
 /-- A diverging Exclusive Gateway routes by its conditions and its default (BPMN 2.0.2 §10.6.2, Table 13.2). A sole
 unconditioned non-default flow is a candidate whose condition always holds, tried in declaration order like the others
@@ -167,6 +174,11 @@ def conditionalOutflow (program : Program) (flow : Flow) : Option String :=
     | some (_, payload), _ => if (routing payload).conditional.any (·.1.contains flow.id) then none else refused
     | none, some envelope => if envelope.defaultFlow == some flow.id then refused else none
     | none, none => refused
+
+/-- An End Event ends its path: BPMN 2.0.2 §10.5.3 "MUST NOT be a source for Sequence Flows". Pinned CIB deploys one
+and never takes the flow (CIB-LIM-0062). -/
+def endOutflow (payload : EventPayload) : Option String :=
+  if payload.placement == .finish && !payload.outgoing.isEmpty then some "event.end.outgoing" else none
 
 /-! ## Concurrent footprints -/
 

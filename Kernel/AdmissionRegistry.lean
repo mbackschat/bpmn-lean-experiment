@@ -284,7 +284,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       Admission.Scopes.nestedCompensation program throws header payload.envelope <|>
       Admission.Scopes.boundaryDependency program header payload.envelope
   | .event header payload =>
-    Admission.Data.origin program header <|>
+    Admission.Data.origin program header <|> Admission.Flow.endOutflow payload <|>
       match payload.role with
       | .catch subscription =>
         Admission.Subscriptions.catchEvent program.options (subscriptionReading program (some header.id)) subscription <|>
@@ -372,7 +372,7 @@ conflicts with a sibling's. -/
 def flow (program : Program) (entry : Flow) : Option String :=
   let here := site program ((program.element? entry.source).bind (·.header.parent))
   Admission.Data.flowCondition program.options.evaluator here entry <|> Admission.Flow.conditionalOutflow program entry <|>
-    Admission.Flow.Concurrency.concurrentBranches (reading program) program entry
+    Admission.Scopes.eventSubProcessFlow program entry <|> Admission.Flow.Concurrency.concurrentBranches (reading program) program entry
 
 /-- A called process's deployment, version and version tag are the population's stamps, which `Population.deploy`
 validates against its registry (PC-SCOPE-03); the population has one tenant, so a tenant stays refused

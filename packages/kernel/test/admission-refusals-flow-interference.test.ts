@@ -135,18 +135,20 @@ test("flow interference: CIB's declaration-order schedule admits every interferi
 });
 
 /**
- * A parallel Multi-Instance Sub-Process `M` over `items` inside `R`, each instance running `MS -> body... -> ME`: an
- * instance's removal of the body or resumption of what a sibling instance opens is
- * `multiInstance.concurrentInstances`.
+ * A parallel Multi-Instance Sub-Process `M` over `items` inside `R`, each instance running `MS -> body...`, closed by the
+ * body's own End Event or else by `ME`: an instance's removal of the body or resumption of what a sibling instance opens
+ * is `multiInstance.concurrentInstances`.
  */
 const looping = (...body: Json[]) => (program: Json): Json => {
   const instance = replace(program, "T", scope("M", "embedded", {}, {
     multiInstance: loop({ count: { collection: { items: variable("items") } }, outputDataItem: null }),
     boundaries: [{ ...errorBoundary, outgoing: ["toBE"] }],
   }));
-  const ids = ["MS", ...body.map(idOf), "ME"];
+  const closed = ((body.at(-1)?.event as Json | undefined)?.payload as Json | undefined)?.placement === "finish";
+  const closing = closed ? [] : [end("ME", "none", "M")];
+  const ids = ["MS", ...body.map(idOf), ...closing.map(idOf)];
   return {
-    ...append(instance, start("MS", null, [], "M"), ...body, end("ME", "none", "M"), activity("HO", userWork()), end("HOE")),
+    ...append(instance, start("MS", null, [], "M"), ...body, ...closing, activity("HO", userWork()), end("HOE")),
     flows: [...(instance.flows as Json[]), ...ids.slice(1).map((next, index) => flow(`m${String(index)}`, ids[index] as string, next)),
       flow("toBE", "BE", "HO"), flow("ho", "HO", "HOE")],
   };

@@ -20,6 +20,7 @@ import {
   type Element,
   type ElementId,
   type Envelope,
+  type Flow,
   type Header,
   type Program,
   type ScopePayload,
@@ -59,6 +60,19 @@ function transactionOf(payload: ScopePayload): TransactionScope | null {
       return null;
   }
   return assertNever(kind);
+}
+
+/**
+ * No Sequence Flow enters or leaves an Event Sub-Process (BPMN 2.0.2 §10.3.5, "MUST NOT have any incoming or outgoing
+ * Sequence Flows"), as pinned CIB refuses at parse (`BpmnParse.java:4351-4356`).
+ */
+export function eventSubProcessFlow(program: Program, flow: Flow): string | null {
+  const handler = (id: ElementId): boolean => {
+    const element = programElement(program, id);
+    const scope = element === null ? null : elementScope(element);
+    return scope !== null && eventSubProcessOf(scope[1]) !== null;
+  };
+  return handler(flow.source) || handler(flow.target) ? "flow.eventSubProcess" : null;
 }
 
 /**

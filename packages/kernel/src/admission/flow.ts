@@ -5,6 +5,7 @@
 import {
   EventGatewayInstantiation,
   GatewayKindTag,
+  Placement,
   assertNever,
   distinctCount,
   elementEnvelope,
@@ -179,7 +180,10 @@ function conditioned(program: Program, flow: FlowId): boolean {
  * An Event-Based Gateway's arms are catch Events. BPMN 2.0.2 §10.6.6 also admits a Receive Task, which pinned CIB refuses
  * at parse like every target that is not an intermediate catch (`BpmnParse#parseEventBasedGateway`, :2139), so any other
  * arm is `receiveArm` (PC-CF-05). §10.6.6 lists Link among the invalid triggers and CIB refuses a catching Link after the
- * gateway (`BpmnParse:1546`), so a Link arm is `linkArm` (PC-CF-05, PC-BASIC-02).
+ * gateway (`BpmnParse:1546`), so a Link arm is `linkArm` (PC-CF-05, PC-BASIC-02). §10.6.6 also requires "two or more
+ * outgoing Sequence Flows", which pinned CIB never checks (CIB-LIM-0062), and forbids an arm "any additional incoming
+ * Sequence Flows": CIB refuses a flow from elsewhere at parse (`BpmnParse.java:4346-4350`) and a second flow of the gateway
+ * to the same arm by parsing the arm twice (`ScopeImpl.java:156-157`, "duplicate activity id").
  */
 function eventBasedArms(program: Program, payload: GatewayPayload): string | null {
   const arm = (flow: FlowId): EventPayload | null => {
@@ -192,10 +196,16 @@ function eventBasedArms(program: Program, payload: GatewayPayload): string | nul
     const event = arm(flow);
     return event !== null && eventPayloadLinkCatch(event) !== null;
   })) return "gateway.eventBased.linkArm";
-  return payload.outgoing.every((flow) => {
+  const shared = (flow: FlowId): boolean => {
+    const target = programTarget(program, flow);
+    return target !== null && program.flows.filter((entry) => entry.target === target).length >= 2;
+  };
+  if (!payload.outgoing.every((flow) => {
     const event = arm(flow);
     return event !== null && eventPayloadCatch(event) !== null;
-  }) ? null : "gateway.eventBased.receiveArm";
+  })) return "gateway.eventBased.receiveArm";
+  if (payload.outgoing.length < 2) return "gateway.eventBased.fewerArms";
+  return payload.outgoing.some(shared) ? "gateway.eventBased.sharedTarget" : null;
 }
 
 /**
@@ -263,6 +273,14 @@ export function conditionalOutflow(program: Program, flow: Flow): string | null 
   if (gateway !== null) return routing(gateway[1]).conditional?.candidates.includes(flow.id) === true ? null : refused;
   const envelope = elementEnvelope(source);
   return envelope === null || envelope.defaultFlow === flow.id ? refused : null;
+}
+
+/**
+ * An End Event ends its path: BPMN 2.0.2 §10.5.3 "MUST NOT be a source for Sequence Flows". Pinned CIB deploys one and
+ * never takes the flow (CIB-LIM-0062).
+ */
+export function endOutflow(payload: EventPayload): string | null {
+  return payload.placement === Placement.Finish && payload.outgoing.length > 0 ? "event.end.outgoing" : null;
 }
 
 // Concurrent footprints.
