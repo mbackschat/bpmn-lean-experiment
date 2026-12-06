@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,14 @@ test("every engine test command loads the deep-assertion budget", () => {
     }),
   ];
   assert.ok(engine.length >= 8, `the engine test commands were found: ${String(engine.length)}`);
+  // A repository script that starts the test runner itself passes its arguments as an array.
+  const spawners = readdirSync(path.join(root, "scripts")).filter((file) => file.endsWith(".ts") && !/\.(?:test|platform-test)\.ts$/u.test(file))
+    .flatMap((file) => readFileSync(path.join(root, "scripts", file), "utf8").split("\n").map((line, index) => [`scripts/${file}:${String(index + 1)}`, line] as const))
+    .filter(([, line]) => line.includes('"--test"'));
+  assert.ok(spawners.length >= 2, `the scripts that start the test runner were found: ${String(spawners.length)}`);
+  for (const [where, line] of spawners) {
+    assert.ok(line.includes('"--import", "./scripts/deep-assert-budget.ts", "--test"'), `${where} loads the budget before --test`);
+  }
   for (const [where, command, preload] of engine) {
     for (const invocation of command.split("&&").filter((part) => / --test\b/u.test(part) && part.includes("node "))) {
       assert.ok(invocation.includes(`node --import ${preload} --test`), `${where} loads ${preload} before --test`);

@@ -37,7 +37,7 @@ const testFiles = modelCorpusOnly
 
 const testRun = await runProjectCommand(
   process.execPath,
-  ["--test", "--test-concurrency=1", ...testFiles],
+  ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", ...testFiles],
   pipelineCommandTimeoutMs(),
 );
 

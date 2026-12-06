@@ -507,7 +507,7 @@ function measureTypeScript(): string[] {
   return [
     ...run("./node_modules/.bin/tsc", ["-p", "packages/kernel/tsconfig.json", "--noEmit"], "kernel type check", budgetSeconds.typeCheck),
     // Node expands the glob itself; a file list here would be a census guard 14 forbids.
-    ...run("node", ["--test", "--test-concurrency=1", "packages/kernel/test/*.test.ts"], "kernel tests", budgetSeconds.tests),
+    ...run("node", ["--import", "./scripts/deep-assert-budget.ts", "--test", "--test-concurrency=1", "packages/kernel/test/*.test.ts"], "kernel tests", budgetSeconds.tests),
   ];
 }
 
