@@ -1039,11 +1039,13 @@ theorem compact_sizes {t : State} (ran : compactSpec schedule start log u = .ok 
   dsimp only
   rw [renameState_scopes, renameState_variables, renameState_occurrences, renameState_openItems, renameState_slots,
     renameSlots_eq]
+  -- Each `size_moved` elaborates without the goal as its expected type (`(e :)`): unifying the goal's fold first leaves
+  -- `move` to higher-order unification, which cost about 25 G instructions here (2026-12-06, paired measurement).
   exact ⟨size_refold (by simpa only [renameScopeOccurrence_eq] using covers.scopes.apart),
-    size_moved _ covers.variables.apart,
+    (size_moved _ covers.variables.apart :),
     size_refold (by simpa only [renameOccurrence_eq] using covers.occurrences.apart),
-    by simpa only [renameOpenItem_eq] using size_moved _ covers.items.apart, size_moved _ covers.parked.apart,
-    size_moved _ covers.held.apart, size_moved _ covers.bodies.apart⟩
+    by simpa only [renameOpenItem_eq] using size_moved _ covers.items.apart, (size_moved _ covers.parked.apart :),
+    (size_moved _ covers.held.apart :), (size_moved _ covers.bodies.apart :)⟩
 
 /-- **Multiplicity of the compensation runs across the commit** (K0.14): a commit that renames no two runs onto one key
 keeps their number (`compact_runs_perm`). -/
