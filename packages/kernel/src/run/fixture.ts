@@ -10,6 +10,7 @@
 import { assertNever, type Program } from "../il/types.js";
 import { bindingsToJson, isObject, type JsonValue } from "../il/codec.js";
 import { channelToJson, decodeBindings, decodeSignalAddress, occurrenceFromJson, signalAddressToJson } from "../il/codec/stimulus.js";
+import { kindTable } from "../il/codec/value.js";
 import type { Hooks } from "../hooks.js";
 import { FailureTag, StartTriggerTag, type BroadcastIntent, type OccurrenceRef, type RecordedFailure, type SignalAddress, type State, nameRef } from "../state.js";
 import { FanOutEntryTag, cascadeInstanceId, startedInstanceId, type FanOutEntry } from "../population/contract.js";
@@ -84,36 +85,36 @@ export function pendingFromJson(json: unknown): Pending {
     : { tag: PendingTag.Intent, emitter: requiredString(json, "emitter", where), intent };
 }
 
-const failures: Readonly<Record<string, (code: string) => RecordedFailure>> = {
-  rejected: (code) => ({ tag: FailureTag.Rejected, code }),
-  rolledBack: (code) => ({ tag: FailureTag.RolledBack, code }),
-  semanticFailure: (code) => ({ tag: FailureTag.SemanticFailure, code }),
-  unsupported: (code) => ({ tag: FailureTag.Unsupported, code }),
-};
+const failures = kindTable<FailureTag, (code: string) => RecordedFailure>({
+  [FailureTag.Rejected]: (code) => ({ tag: FailureTag.Rejected, code }),
+  [FailureTag.RolledBack]: (code) => ({ tag: FailureTag.RolledBack, code }),
+  [FailureTag.SemanticFailure]: (code) => ({ tag: FailureTag.SemanticFailure, code }),
+  [FailureTag.Unsupported]: (code) => ({ tag: FailureTag.Unsupported, code }),
+});
 
 /** A failure by the outcome name and code `failureFields` writes, which carry no cause. */
 export function failureFromJson(json: unknown): RecordedFailure {
   const code = requiredString(json, "code", where);
   const outcome = requiredString(json, "outcome", where);
-  const failure = Object.hasOwn(failures, outcome) ? failures[outcome] : undefined;
+  const failure = failures(outcome);
   if (failure === undefined) throw new Error(`unknown failure outcome ${outcome}`);
   return failure(code);
 }
 
-const fanOutEntries: Readonly<Record<string, (json: unknown) => FanOutEntry>> = {
-  delivered: (json) => ({ tag: FanOutEntryTag.Delivered, target: occurrenceRef(field(json, "target", where)) }),
-  skipped: (json) => ({ tag: FanOutEntryTag.Skipped, target: occurrenceRef(field(json, "target", where)) }),
-  started: (json) => ({
+const fanOutEntries = kindTable<FanOutEntryTag, (json: unknown) => FanOutEntry>({
+  [FanOutEntryTag.Delivered]: (json) => ({ tag: FanOutEntryTag.Delivered, target: occurrenceRef(field(json, "target", where)) }),
+  [FanOutEntryTag.Skipped]: (json) => ({ tag: FanOutEntryTag.Skipped, target: occurrenceRef(field(json, "target", where)) }),
+  [FanOutEntryTag.Started]: (json) => ({
     tag: FanOutEntryTag.Started, instanceId: requiredString(json, "instanceId", where), deploymentId: natural(json, "deploymentId", where),
     version: natural(json, "version", where), startEvent: requiredString(json, "startEvent", where),
   }),
-  failed: (json) => ({ tag: FanOutEntryTag.Failed, target: receiverFromJson(field(json, "target", where), where), failure: failureFromJson(json) }),
-};
+  [FanOutEntryTag.Failed]: (json) => ({ tag: FanOutEntryTag.Failed, target: receiverFromJson(field(json, "target", where), where), failure: failureFromJson(json) }),
+});
 
 /** A fan-out entry in the form `fanOutEntryJson` writes. */
 export function fanOutEntryFromJson(json: unknown): FanOutEntry {
   const kind = requiredString(json, "kind", where);
-  const entry = Object.hasOwn(fanOutEntries, kind) ? fanOutEntries[kind] : undefined;
+  const entry = fanOutEntries(kind);
   if (entry === undefined) throw new Error(`unknown fan-out entry kind ${kind}`);
   return entry(json);
 }

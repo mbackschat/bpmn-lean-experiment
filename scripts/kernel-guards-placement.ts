@@ -280,17 +280,59 @@ export function dynamicCodeFindings(tree: KernelTree): string[] {
       const member = tokens[i - 1]?.text === "." || tokens[i - 1]?.text === "?.";
       const calls = tokens[i + 1]?.text === "(";
       const literalArgument = tokens[i + 2]?.kind === TokenKind.String && tokens[i + 3]?.text === ")";
+      // `globalThis.eval` and its aliases reach the same evaluator as a bare `eval`; any other `.eval` is a method.
+      const globalMember = member && ["globalThis", "global", "window", "self"].includes(tokens[i - 2]?.text ?? "");
+      if (token.kind === TokenKind.Word && token.text === "eval" && (!member || globalMember)) report(i, "eval runs source built at run time");
       if (token.kind === TokenKind.Word && !member) {
-        if (token.text === "eval") report(i, "eval runs source built at run time");
-        if (token.text === "Function" && calls) report(i, "Function constructs code from a string");
+        // Called, or passed on as a value (`Reflect.construct(Function, ...)`); an enum member named Function is neither.
+        if (token.text === "Function" && (calls || [",", ")"].includes(tokens[i + 1]?.text ?? ""))) report(i, "Function constructs code from a string");
         if ((token.text === "import" || token.text === "require") && calls && !literalArgument) {
           report(i, `${token.text}() of a computed specifier loads code chosen at run time`);
         }
       }
-      if (token.kind === TokenKind.String && token.text === "node:vm") report(i, "node:vm compiles source at run time");
+      const specifier = ["from", "import"].includes(tokens[i - 1]?.text ?? "") ||
+        (tokens[i - 1]?.text === "(" && ["import", "require"].includes(tokens[i - 2]?.text ?? ""));
+      if (token.kind === TokenKind.String && (token.text === "node:vm" || (token.text === "vm" && specifier))) {
+        report(i, "node:vm compiles source at run time");
+      }
     }
   }
   return findings;
+}
+
+/** The first token of the member chain that ends just before `at` (words, `.`, `?.`, and balanced calls and indexes). */
+function chainStart(tokens: readonly Token[], at: number, floor: number): number {
+  let i = at - 1;
+  while (i >= floor) {
+    const text = tokens[i]?.text;
+    if (text === ")" || text === "]") {
+      const open = text === ")" ? "(" : "[";
+      let depth = 0;
+      while (i >= floor) {
+        if (tokens[i]?.text === text) depth += 1;
+        if (tokens[i]?.text === open) depth -= 1;
+        if (depth === 0) break;
+        i -= 1;
+      }
+      i -= 1;
+      continue;
+    }
+    if (tokens[i]?.kind === TokenKind.Word || text === "." || text === "?.") { i -= 1; continue; }
+    break;
+  }
+  return i + 1;
+}
+
+/** One past the last token of the member chain that starts at `at`. */
+function chainEnd(tokens: readonly Token[], at: number, ceiling: number): number {
+  let i = at;
+  while (i < ceiling) {
+    const text = tokens[i]?.text;
+    if (text === "(" || text === "[") { i = closeOf(tokens, i) + 1; continue; }
+    if (tokens[i]?.kind === TokenKind.Word || text === "." || text === "?.") { i += 1; continue; }
+    break;
+  }
+  return i;
 }
 
 /**
@@ -312,6 +354,7 @@ export function codecTableFindings(tree: KernelTree): string[] {
       if (open !== -1) scopes.push([open, closeOf(tokens, open)]);
     }
     const reported = new Set<number>();
+    const tables = new Set(tokens.flatMap((token, index) => token.text === "const" && tokens[index + 1]?.kind === TokenKind.Word ? [tokens[index + 1]?.text ?? ""] : []));
     for (const [from, to] of scopes) {
       for (let i = from; i < to; i += 1) {
         const token = tokens[i];
@@ -320,10 +363,24 @@ export function codecTableFindings(tree: KernelTree): string[] {
           reported.add(i);
           if (!isJustified(source, token.line, 11)) findings.push(finding(11, source, token.line, `case "${tokens[i + 1]?.text}" decodes a wire kind by switch, not by table`));
         }
-        if ((token.text === "===" || token.text === "!==") && tokens[i + 1]?.kind === TokenKind.String &&
-          tokens.slice(Math.max(from, i - 3), i).some((before) => before.text === "kind")) {
+        if (token.text === "===" || token.text === "!==") {
+          // The literal may stand on either side; the other side is a member chain such as `kind`, `kind.value` or
+          // `kindOf(json).value`, and it names a kind when one of its words does.
+          const [literal, chain] = tokens[i + 1]?.kind === TokenKind.String
+            ? [tokens[i + 1], tokens.slice(chainStart(tokens, i, from), i)]
+            : tokens[i - 1]?.kind === TokenKind.String ? [tokens[i - 1], tokens.slice(i + 1, chainEnd(tokens, i + 1, to))] : [undefined, []];
+          if (literal !== undefined && chain.some((part) => part.kind === TokenKind.Word && /^kind/iu.test(part.text))) {
+            reported.add(i);
+            if (!isJustified(source, token.line, 11)) findings.push(finding(11, source, token.line, `compares kind with "${literal.text}" instead of a table lookup`));
+          }
+        }
+        // `Object.hasOwn(table, key) ? table[key]` over a `const` of this module with a computed key is a plain object
+        // read as a table; a string key is a field read, and a parameter is a JSON value read by member name.
+        if (token.text === "Object" && tables.has(tokens[i + 4]?.text ?? "") && tokens[i + 1]?.text === "." && tokens[i + 2]?.text === "hasOwn" && tokens[i + 3]?.text === "(" &&
+          tokens[i + 4]?.kind === TokenKind.Word && tokens[i + 5]?.text === "," && tokens[i + 6]?.kind === TokenKind.Word &&
+          tokens[i + 7]?.text === ")" && tokens[i + 8]?.text === "?" && tokens[i + 9]?.text === tokens[i + 4]?.text && tokens[i + 10]?.text === "[") {
           reported.add(i);
-          if (!isJustified(source, token.line, 11)) findings.push(finding(11, source, token.line, `compares kind with "${tokens[i + 1]?.text}" instead of a table lookup`));
+          if (!isJustified(source, token.line, 11)) findings.push(finding(11, source, token.line, `reads ${tokens[i + 4]?.text ?? ""} through a plain object instead of kindTable`));
         }
       }
     }

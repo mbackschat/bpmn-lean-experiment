@@ -72,8 +72,7 @@ function kindOf(json: unknown): Decoded<string> {
   return Object.hasOwn(json, "kind") ? string.decode(json["kind"]) : refuseDecoding(`${CodecRefusalCode.MissingField}: kind`);
 }
 
-/** The scenario contract's `messageChannel`: an operation, a direct or an unspecified Message. */
-/** The three channel forms, each with its required members and its reading. */
+/** The scenario contract's `messageChannel` forms (an operation, a direct or an unspecified Message), each with its required members and its reading. */
 const channelForms = kindTable<"operationMessage" | "directMessage" | "unspecifiedMessage", Readonly<{
   required: readonly string[]; read: (json: unknown) => Decoded<MessageChannel>;
 }>>({
@@ -463,20 +462,21 @@ function inputFromJson(
   return read(json, atMs, conditionChoices);
 }
 
-const stimulusForms: Readonly<Record<string, readonly [readonly string[], readonly string[]]>> = {
-  start: [["instanceId", "variables"], ["startEvent", "trigger", "businessKey", "at", "conditionChoices"]],
-  command: [["occurrence", "action"], ["at", "conditionChoices"]],
-  deliver: [["occurrence", "trigger"], ["correlation", "payload", "variables", "at", "conditionChoices"]],
-  timerFire: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices"]],
-  effectResult: [["occurrence", "outcome"], ["at", "conditionChoices"]],
-  cancelInstance: [["processInstanceId"], ["at", "conditionChoices"]],
-};
+/** Each input kind's required and optional members besides `kind` and `commandId`. */
+const stimulusForms = kindTable<InputTag, readonly [readonly string[], readonly string[]]>({
+  [InputTag.Start]: [["instanceId", "variables"], ["startEvent", "trigger", "businessKey", "at", "conditionChoices"]],
+  [InputTag.Command]: [["occurrence", "action"], ["at", "conditionChoices"]],
+  [InputTag.Deliver]: [["occurrence", "trigger"], ["correlation", "payload", "variables", "at", "conditionChoices"]],
+  [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices"]],
+  [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices"]],
+  [InputTag.CancelInstance]: [["processInstanceId"], ["at", "conditionChoices"]],
+});
 
 /** One scenario stimulus with the Timer firing it states, every refusal carrying its strict-decoding code. */
 export function firingStimulusFromJson(json: unknown): Decoded<readonly [string, Input, TimerFiring | null]> {
   const decoded = decoding(() => {
     const kind = get(kindOf(json));
-    const form = Object.hasOwn(stimulusForms, kind) ? stimulusForms[kind] : undefined;
+    const form = stimulusForms(kind);
     if (form !== undefined) fields(json, ["kind", "commandId", ...form[0]], form[1]);
     const commandId = get(stringField(json, "commandId"));
     // `at`, the input's logical time in milliseconds, is optional; absent leaves the clock unchanged.

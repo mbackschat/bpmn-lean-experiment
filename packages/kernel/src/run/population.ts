@@ -151,7 +151,6 @@ function selectorFromJson(json: unknown, where: string): DefinitionSelector | nu
   return { tag: DefinitionSelectorTag.Deployment, deploymentId: natural(json, "deploymentId", where) };
 }
 
-/** A discovery order's entry: `{kind: "occurrence", occurrence}` or `{kind: "start", deploymentId, startEvent}`. */
 const receivers = kindTable<ReceiverTag, (json: unknown, where: string) => Receiver>({
   [ReceiverTag.Occurrence]: (json, where) => ({ tag: ReceiverTag.Occurrence, ref: decoded(occurrenceFromJson(field(json, "occurrence", where)), where) }),
   [ReceiverTag.Start]: (json, where) => ({
@@ -159,6 +158,7 @@ const receivers = kindTable<ReceiverTag, (json: unknown, where: string) => Recei
   }),
 });
 
+/** A discovery order's entry: `{kind: "occurrence", occurrence}` or `{kind: "start", deploymentId, startEvent}`. */
 export function receiverFromJson(json: unknown, where: string): Receiver {
   const kind = requiredString(json, "kind", where);
   const read = receivers(kind);

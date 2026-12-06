@@ -99,7 +99,7 @@ test("the TypeScript kernel reaches outside itself only for node: built-ins, in 
     write("packages/kernel/src/il/codec/value.ts", 'import { parse } from \'json-package\';\nimport "./shape.js";\n');
     write("packages/kernel/src/il/codec/shape.ts", 'import { readFileSync } from "node:fs";\n');
     write("packages/kernel/src/run.ts", 'const host = await import("../../temporal-host/src/worker.js");\nexport { x } from "./il/codec/value.js";\n');
-    write("packages/kernel/src/state/slots.ts", 'import "reflect-metadata";\nconst os = require("node:os");\n');
+    write("packages/kernel/src/state/slots.ts", 'import "reflect-metadata";\nconst os = require("node:os");\nconst lazy = await import(`template-package`);\n');
     write("packages/kernel/package.json", JSON.stringify({ name: "@bpmn-lean/kernel", dependencies: { lodash: "1" }, devDependencies: { tsx: "1" } }));
     const isKernel = (name: string): boolean => !name.startsWith("node:") && !name.startsWith("@") && !name.startsWith("..") && !name.includes("package") && !name.includes("metadata");
     assert.deepEqual(layeringFindings(typeScriptModules(root), isKernel).sort(), [
@@ -107,6 +107,7 @@ test("the TypeScript kernel reaches outside itself only for node: built-ins, in 
       "packages/kernel/src/run.ts: imports ../../temporal-host/src/worker, outside packages/kernel/src",
       "packages/kernel/src/state/slots.ts: imports node:os outside the kernel",
       "packages/kernel/src/state/slots.ts: imports reflect-metadata, but the TypeScript kernel imports only node: built-ins from outside itself",
+      "packages/kernel/src/state/slots.ts: imports template-package, but the TypeScript kernel imports only node: built-ins from outside itself",
     ]);
     assert.deepEqual(kernelManifestFindings(root), [
       "packages/kernel/package.json: declares dependencies, but the kernel depends on nothing",

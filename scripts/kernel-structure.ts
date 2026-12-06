@@ -120,9 +120,10 @@ export function typeScriptModules(root = projectRoot): Module[] {
     const imports = [
       ...text.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gmsu),
       ...text.matchAll(/^\s*import\s*["']([^"']+)["']/gmu),
-      ...text.matchAll(/\b(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/gu),
+      // A template literal without substitutions is as static a specifier as a quoted one.
+      ...text.matchAll(/\b(?:import|require)\s*\(\s*(?:"([^"]+)"|'([^']+)'|`([^`$]+)`)\s*\)/gu),
     ]
-      .map((match) => match[1] ?? "")
+      .map((match) => match[1] ?? match[2] ?? match[3] ?? "")
       .map((specifier) => specifier.startsWith(".")
         ? path.relative(source, path.resolve(path.dirname(file), specifier)).replace(/\.js$/u, "")
         : specifier);

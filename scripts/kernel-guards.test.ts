@@ -444,12 +444,13 @@ holdsItsGround("guard 13 (single entry)", singleEntryFindings, {
 
 holdsItsGround("guard 13 (dynamic code)", dynamicCodeFindings, {
   "packages/kernel/src/feature/data.ts": "export const run = (source) => eval(source);\nexport const build = (body) => new Function(body);\n",
-  "packages/temporal-host/src/host.ts": "export const load = (name) => import(`./models/${name}.js`);\nexport const read = (file) => require(file);\nimport vm from \"node:vm\";\n",
-}, /data\.ts:1: eval[\s\S]*data\.ts:2: Function[\s\S]*host\.ts:1: import\(\) of a computed specifier[\s\S]*host\.ts:2: require\(\) of a computed specifier[\s\S]*host\.ts:3: node:vm/u);
+  "packages/temporal-host/src/host.ts": "export const load = (name) => import(`./models/${name}.js`);\nexport const read = (file) => require(file);\nimport vm from \"node:vm\";\n" +
+    "const bare = require(\"vm\");\nexport const viaGlobal = (source) => globalThis.eval(source);\nexport const reflected = (body) => Reflect.construct(Function, [body]);\n",
+}, /data\.ts:1: eval[\s\S]*data\.ts:2: Function[\s\S]*host\.ts:1: import\(\) of a computed specifier[\s\S]*host\.ts:2: require\(\) of a computed specifier[\s\S]*host\.ts:3: node:vm[\s\S]*host\.ts:4: node:vm[\s\S]*host\.ts:5: eval[\s\S]*host\.ts:6: Function/u);
 
 test("guard 13's dynamic-code scan admits literal imports, a method named eval and a justified node:vm site", () => {
   assert.deepEqual(dynamicCodeFindings(fixture({
-    "packages/kernel/src/feature/data.ts": "// eval, new Function and import(x) in a comment\nexport const lazy = () => import(\"./flow.js\");\nexport const value = (node) => node.eval(1);\n",
+    "packages/kernel/src/feature/data.ts": "// eval, new Function and import(x) in a comment\nexport const lazy = () => import(\"./flow.js\");\nexport const value = (node) => node.eval(1);\nexport const tag = JuelNodeTag.Function;\nexport enum Kind { Function = \"function\" }\nexport const label = \"vm\";\n",
     "packages/temporal-host/src/host.ts": "// guard-exception(13): model Script Task source runs in an isolated vm context, the one dynamic-code site\nimport vm from \"node:vm\";\n",
   })), []);
 });
@@ -877,12 +878,15 @@ holdsItsGround("guard 11 (bounded wire numbers)", boundedNumberFindings, {
 
 holdsItsGround("guard 11 (codec tables)", codecTableFindings, {
   "packages/kernel/src/il/codec/stimulus.ts": "function triggerFromJson(json) {\n  switch (kindOf(json)) {\n    case \"none\": return 1;\n  }\n}\nfunction channelFromJson(json) {\n  const kind = kindOf(json);\n  if (kind.value === \"direct\") return 2;\n}\n",
-  "packages/kernel/src/run/population.ts": "export function commandFromJson(kind, json) {\n  switch (kind) { case \"publish\": return 3; }\n}\n",
-}, /stimulus\.ts:3: case "none"[\s\S]*stimulus\.ts:8: compares kind with "direct"[\s\S]*population\.ts:2: case "publish"/u);
+  "packages/kernel/src/run/population.ts": "export function commandFromJson(kind, json) {\n  switch (kind) { case \"publish\": return 3; }\n}\n" +
+    "export function entryFromJson(json) {\n  if (\"start\" === kind) return 4;\n  if (kindOf(json).value === \"skip\") return 5;\n" +
+    "  const read = Object.hasOwn(entries, kind) ? entries[kind] : undefined;\n}\nconst entries = { start: 1 };\n",
+}, /stimulus\.ts:3: case "none"[\s\S]*stimulus\.ts:8: compares kind with "direct"[\s\S]*population\.ts:2: case "publish"[\s\S]*population\.ts:5: compares kind with "start"[\s\S]*population\.ts:6: compares kind with "skip"[\s\S]*population\.ts:7: reads entries through a plain object/u);
 
 test("guard 11's codec-table scan admits enum switches, character scans and string cases outside a decoder", () => {
   assert.deepEqual(codecTableFindings(fixture({
-    "packages/kernel/src/il/codec/stimulus.ts": "export function triggerToJson(trigger) {\n  switch (trigger.tag) { case StartTriggerTag.None: return \"none\"; }\n}\nfunction split(text) { for (const char of text) if (char === \":\") return 1; }\n",
+    "packages/kernel/src/il/codec/stimulus.ts": "export function triggerToJson(trigger) {\n  switch (trigger.tag) { case StartTriggerTag.None: return \"none\"; }\n}\nfunction split(text) { for (const char of text) if (char === \":\") return 1; }\n" +
+      "function kindOf(json) { return Object.hasOwn(json, \"kind\") ? json[\"kind\"] : null; }\nfunction member(json, key) { return Object.hasOwn(json, key) ? json[key] : null; }\n",
     "packages/kernel/src/feature/flow.ts": "function label(kind) { switch (kind) { case \"x\": return 1; } }\n",
   })), []);
 });
