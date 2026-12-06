@@ -1028,6 +1028,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/inclusive-join-compositions/looped-arrivals-171-then-hold.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits.length",
+    "owners": [
+      "CIB-DEV-0001"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/inclusive-join-compositions/looped-arrivals-second-join-359-then-hold2.cibseven-evidence.json",
+    "firstDifference": "trace[2].openWaits.length",
+    "owners": [
+      "CIB-DEV-0001"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/inclusive-join-compositions/unselected-path-parked-then-unselected.cibseven-evidence.json",
     "firstDifference": "trace[6].openWaits.length",
     "owners": [
