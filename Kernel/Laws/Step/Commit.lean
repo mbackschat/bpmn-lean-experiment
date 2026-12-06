@@ -432,7 +432,7 @@ theorem instanceItem?_of {state : State} {issue : Issue} {slot : ActivationSlot}
     (own : ∀ j, record.instances[j]? = some (.active o.scope) → j = k) :
     instanceItem? state (issue, slot) = some (body, k) := by
   unfold instanceItem?
-  simp only [role, found, Option.bind_some, on, Continuation.body?, run]
+  simp only [role, found, Option.bind_some, bodyItem?, on, Continuation.body?, run]
   rw [findIdx?_of at_ (by simp) fun j y held hit => ?_]
   · rfl
   · cases y with
@@ -443,13 +443,41 @@ theorem instanceItem?_of {state : State} {issue : Issue} {slot : ActivationSlot}
       subst hit
       exact own j held
 
+/-- Folding `insertIfNew` by activation over `l` adds to `index` the first occurrence of `l` under each activation. -/
+theorem foldl_insertIfNew_get (l : List Occurrence) (index : TreeMap Issue Occurrence compare) (issue : Issue) :
+    (l.foldl (fun index occurrence => index.insertIfNew occurrence.activation occurrence) index)[issue]? =
+      index[issue]?.or (l.find? (·.activation == issue)) := by
+  induction l generalizing index with
+  | nil => simp
+  | cons o l ih =>
+    rw [List.foldl_cons, ih, Std.ExtTreeMap.getElem?_insertIfNew, List.find?_cons]
+    by_cases same : o.activation = issue
+    · subst same
+      by_cases known : o.activation ∈ index
+      · simp [known]
+      · simp [known]
+    · have apart : compare o.activation issue ≠ .eq := fun h => same (Std.LawfulEqCmp.eq_of_compare h)
+      have differ : (o.activation == issue) = false := by simpa using same
+      simp [apart, differ]
+
+/-- `occurrencesByActivation` finds an activation's occurrence as a search of the occurrences in key order does. -/
+theorem occurrencesByActivation_get (state : State) (issue : Issue) :
+    (occurrencesByActivation state)[issue]? = state.occurrences.find? (·.activation == issue) := by
+  simp [occurrencesByActivation, foldl_insertIfNew_get]
+
+/-- The commit's tagging reads `instanceItem?` through `occurrencesByActivation`. -/
+theorem instanceItemIn?_eq (state : State) (claim : Issue × ActivationSlot) :
+    instanceItemIn? (occurrencesByActivation state) state claim = instanceItem? state claim := by
+  unfold instanceItemIn? instanceItem?
+  rw [occurrencesByActivation_get]
+
 /-- Under `orderInvariant` every activation claim stands in the tagging with its instance item. -/
 theorem taggedActivations_at {state : State} {claims : List (Issue × ClaimSlot)} {claim : Issue × ActivationSlot}
     (member : (claim.1, ClaimSlot.activation claim.2) ∈ claims) :
     ∃ p : Nat, (taggedActivations .orderInvariant state claims)[p]? = some (claim, instanceItem? state claim) := by
   have inside : claim ∈ claims.filterMap activationClaim? := List.mem_filterMap.mpr ⟨_, member, rfl⟩
   obtain ⟨p, at_⟩ := List.mem_iff_getElem?.mp inside
-  exact ⟨p, by simp only [taggedActivations, List.getElem?_map, at_, Option.map_some]⟩
+  exact ⟨p, by simp only [taggedActivations, List.getElem?_map, at_, Option.map_some, instanceItemIn?_eq]⟩
 
 /-- Ranking an issue first by `issueRank`, then by `tieOrder`, is `issuerOrder`'s order of issues. -/
 theorem issueRank_notAfter (schedule : BranchSchedule) (log : RunLog) (a b : Issue) :
@@ -797,7 +825,10 @@ theorem commitPositioning_empty {start : State} {log : RunLog} {s : State} (empt
 theorem assign_orderInvariant_congr (start : State) (log log' : RunLog) {s t : State} (issued : s.issued = t.issued)
     (occurrences : s.occurrenceMap = t.occurrenceMap) (slots : s.slots = t.slots) : assign .orderInvariant start log s = assign .orderInvariant start log' t := by
   have rank : issueRank .orderInvariant log = issueRank .orderInvariant log' := funext fun issue => by cases issue <;> rfl
-  simp only [assign, issueOrder, rank, taggedActivations, instanceItem?, State.occurrences, issued, occurrences, slots]
+  have items : bodyItem? s = bodyItem? t := funext fun _ => by simp only [bodyItem?, slots]
+  have index : occurrencesByActivation s = occurrencesByActivation t := by
+    simp only [occurrencesByActivation, State.occurrences, occurrences]
+  simp only [assign, issueOrder, rank, taggedActivations, instanceItemIn?, items, index, issued]
 
 /-- `t` is `s` with its counters alone changed. -/
 def CountersOnly (s t : State) : Prop :=

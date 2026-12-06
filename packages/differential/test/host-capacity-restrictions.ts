@@ -14,6 +14,7 @@ export const hostCapacityRestrictions: ReadonlyMap<string, Readonly<{ commandId:
   ["scenarios/open-rows/inclusive-join-compositions/looped-arrivals-171-then-hold.scenario.json", { commandId: "s01-start", code: "host.capacity.publicationBatch" }],
   ["scenarios/open-rows/inclusive-join-compositions/looped-arrivals-second-join-359-then-hold2.scenario.json", { commandId: "s01-start", code: "host.capacity.publicationBatch" }],
   ["scenarios/open-rows/cycle-compositions/automatic-loop-waiting-branch-at-work-bound.scenario.json", { commandId: "s01-start", code: "host.capacity.state" }],
+  ["scenarios/open-rows/cycle-compositions/automatic-loop-waiting-branch-beyond-work-bound.scenario.json", { commandId: "s01-start", code: "host.capacity.state" }],
 ]);
 
 /** The first input of `result` that did not commit, as the scenario trace records it. */

@@ -17,8 +17,8 @@ The single step function. It owns dispatch on element kind, event role, input ki
 completion pipeline, and the order in which hooks run. An input's own transition comes first, then the closure: hand
 the next signal to its hook; else route the next token to the element at the end of its flow, or dispatch the
 deferred begin it is as its `begin` signal; else complete one idle scope occurrence; until none is left. A closure
-that does not settle within `closureBound` steps, or whose steps together run over more than `closureWorkBound` state
-entries, is `unsupported`, never silently truncated. Each of those is one micro-step and appends one `Transition` to
+that does not settle within `closureBound` steps, or that issues more than `closureWorkBound` identities, is
+`unsupported`, never silently truncated. Each of those is one micro-step and appends one `Transition` to
 the journal; a completion that is the only signal a micro-step enqueued runs inside that micro-step, so a pass-through
 element begins and completes in one transition.
 
@@ -300,11 +300,13 @@ def completeIdleScope (hooks : Hooks) (ctx : Ctx) (scope : ScopeOccurrence) (sta
 
 def closureBound : Nat := 100000
 
-/-- The most state entries (`State.entryCount`) a closure's micro-steps may run over together. A micro-step scans the
-state's lists, and a closure can grow them at every micro-step (a split whose one branch loops back while the other
-waits), so `closureBound` alone lets a closure cost time quadratic in its length: 100000 such steps took 77 s to 200 s
-in the TypeScript kernel (measured 2026-11-10). The longest closure of the retained scenarios runs over 12008 entries
-(`automatic-loop-long-burst`); a closure of constant small size still meets `closureBound` first. -/
+/-- The most identities a closure may issue (`State.issued`, which only grows within a closure, KD8): every scope
+occurrence, occurrence, open item, order position and activation its micro-steps create, the entries by which a closure
+grows its state; each token or signal it queues is run by a micro-step `closureBound` counts, or removed. Unlike the
+size of the state each micro-step sees, which this bound charged before K3, the count is the same in every schedule,
+since each micro-step's issues are fixed by its own reads. A closure that grows its state stays bounded by
+`closureBound`, at the cost DC21 keeps per micro-step and per commit (a logarithm of the state's size,
+`closure-work-bound.test.ts`). -/
 def closureWorkBound : Nat := 10000000
 
 /-- The scope occurrence of least order position among `scopes` under `le`, the first of those tied (`mergeSort` is
@@ -340,10 +342,9 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Ex
   | 0, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
   | fuel + 1, work, log, entered =>
     let state := { entered with reporting := [] }
-    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only: so does its size
+    if work < state.issued.size then .error (.unsupported "closure-bound") -- dynamic-only: so does what it creates
     else if state.status != .running then .ok (state, log)
     else
-      let work := work - state.entryCount
       -- every unit's body orders the closure's pending positions by the units `log` records (DC13)
       let body := settleCtx ctx log state
       match firstBreadth state.queuedSignals with
@@ -404,10 +405,9 @@ def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
   | _, 0, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
   | batch, fuel + 1, work, log, entered =>
     let state := { entered with reporting := [] }
-    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only: so does its size
+    if work < state.issued.size then .error (.unsupported "closure-bound") -- dynamic-only: so does what it creates
     else if state.status != .running then .ok (state, log)
     else
-      let work := work - state.entryCount
       let body := settleCtx ctx log state
       match chosenUnit ctx.program.options.branchSchedule schedule (fuel + 1) batch state (idleChecks ctx state) with
       | some enabled => do
@@ -481,10 +481,9 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
       Except Failure (State × RunLog)
   | 0, _, _, _, _, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
   | fuel + 1, work, log, queue, idle, runs, offers, state =>
-    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only: so does its size
+    if work < state.issued.size then .error (.unsupported "closure-bound") -- dynamic-only: so does what it creates
     else if state.status != .running then .ok (state, log)
     else
-      let work := work - state.entryCount
       let schedule := ctx.program.options.branchSchedule
       let body := unitCtx ctx log runs
       match firstBreadth state.queuedSignals with

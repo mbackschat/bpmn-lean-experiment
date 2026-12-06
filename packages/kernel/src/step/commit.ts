@@ -18,7 +18,7 @@ import {
   occurrenceFresh, scopeFresh, activationCount, instanceText, renameInstanceName,
   ActivationRole, IterationTag, iterationList, lookupRun, compareScopeOccurrenceId, breadthUnitKey, busyUnmark, allTokens, orderedSize, orderedGetD,
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
-  occurrenceOf, orderedFind,
+  occurrenceOf, orderedValues, orderedInsertIfNew, type Occurrence,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
   occurrenceIdScope,
 } from "../state.js";
@@ -228,24 +228,46 @@ function counterEntry(next: [ClaimSlot, number][], slot: ClaimSlot, base: () => 
   return entry;
 }
 
-/** Lean's `instanceItem?`: the body and the active slot's index of the instance an activation numbers, else null. */
-function instanceItem(state: State, issue: Issue, slot: ActivationSlot): readonly [OccurrenceId, number] | null {
-  switch (slot.role) {
-    case ActivationRole.MultiInstanceBody:
-      return null;
-    case ActivationRole.Element: {
-      const occurrence = orderedFind(state.occurrences, (candidate) => compareIssue(candidate.activation, issue) === 0);
-      if (occurrence === undefined) return null;
-      const body = continuationBody(occurrence.continuation);
-      if (body === null) return null;
-      const run = lookupRun(state.slots.multiInstances, body);
-      if (run === null) return null;
-      const item = iterationList(run).findIndex((iteration) =>
-        iteration.tag === IterationTag.Active && compareScopeOccurrenceId(iteration.scope, occurrence.scope) === 0);
-      return item < 0 ? null : [body, item] as const;
-    }
+/**
+ * Lean's `instanceItem?` for every activation of one commit: the body and the active slot's index of the instance an
+ * activation numbers, else null. Each occurrence is read by its activation once (the first in key order, as Lean's
+ * `find?` takes it) and each body's active slots by scope once, so the commit reads them in O((occurrences + slots) · log)
+ * rather than in a pass per activation, which made a growing closure's commit quadratic (2026-12-06: 28 s of a 34 s
+ * closure of 12000 passes).
+ */
+function instanceItems(state: State): (issue: Issue, slot: ActivationSlot) => readonly [OccurrenceId, number] | null {
+  let byActivation: OrderedMap<Issue, Occurrence> = null;
+  for (const occurrence of orderedValues(state.occurrences)) {
+    byActivation = orderedInsertIfNew(byActivation, occurrence.activation, occurrence, compareIssue);
   }
-  return assertNever(slot.role);
+  let slotsByBody: OrderedMap<OccurrenceId, OrderedMap<ScopeOccurrenceId, number>> = null;
+  const slotsOf = (body: OccurrenceId): OrderedMap<ScopeOccurrenceId, number> | undefined => {
+    const known = orderedGet(slotsByBody, body, compareOccurrenceId);
+    if (known !== undefined) return known;
+    const run = lookupRun(state.slots.multiInstances, body);
+    if (run === null) return undefined;
+    let slots: OrderedMap<ScopeOccurrenceId, number> = null;
+    iterationList(run).forEach((iteration, index) => {
+      if (iteration.tag === IterationTag.Active) slots = orderedInsertIfNew(slots, iteration.scope, index, compareScopeOccurrenceId);
+    });
+    slotsByBody = orderedInsert(slotsByBody, body, slots, compareOccurrenceId);
+    return slots;
+  };
+  return (issue, slot) => {
+    switch (slot.role) {
+      case ActivationRole.MultiInstanceBody:
+        return null;
+      case ActivationRole.Element: {
+        const occurrence = orderedGet(byActivation, issue, compareIssue);
+        if (occurrence === undefined) return null;
+        const body = continuationBody(occurrence.continuation);
+        if (body === null) return null;
+        const item = orderedGet(slotsOf(body) ?? null, occurrence.scope, compareScopeOccurrenceId);
+        return item === undefined ? null : [body, item] as const;
+      }
+    }
+    return assertNever(slot.role);
+  };
 }
 
 /**
@@ -266,8 +288,9 @@ function activationPlaces(schedule: BranchSchedule, state: State, activations: r
 /** `activationPlaces` under `orderInvariant`: one body's instances take that body's places in item order. */
 function instancePlaces(state: State, activations: readonly (readonly [Issue, ActivationSlot])[], places: number[]): number[] {
   const groups: { readonly body: OccurrenceId; readonly members: [number, number][] }[] = [];
+  const instanceItem = instanceItems(state);
   activations.forEach(([issue, slot], index) => {
-    const tag = instanceItem(state, issue, slot);
+    const tag = instanceItem(issue, slot);
     if (tag === null) return;
     const group = groups.find((candidate) => compareOccurrenceId(candidate.body, tag[0]) === 0);
     if (group === undefined) groups.push({ body: tag[0], members: [[index, tag[1]]] });

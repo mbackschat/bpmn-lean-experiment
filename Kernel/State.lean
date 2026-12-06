@@ -435,12 +435,6 @@ summarizes (DC29), equal to `!state.busyScopes.contains scope` in every state th
 def idle (state : State) (scope : ScopeOccurrenceId) : Bool :=
   state.busyCount.getD scope 0 == 0
 
-/-- The entries a micro-step's scans run over: tokens, occurrences, open items, scope occurrences and queued signals.
-`Step.closureWorkBound` sums it over a closure's micro-steps. -/
-def entryCount (state : State) : Nat :=
-  state.batchTokens.length + state.queuedTokens.size + state.occurrenceMap.size + state.openItems.size + state.scopeMap.size +
-    state.batchSignals.length + state.queuedSignals.size
-
 /-- The name of the process instance of `scope`. -/
 def instanceOf (state : State) (scope : ScopeOccurrenceId) : InstanceName :=
   ((state.scopeOf? (state.instanceRoot scope)).bind (·.calledInstance)).getD (.named state.instanceId)

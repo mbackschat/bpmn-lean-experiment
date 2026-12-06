@@ -61,16 +61,15 @@ test("a closure of exactly the closure bound commits, and one micro-step more is
     { kind: "command", commandId: "s01-start", outcome: "unsupported", code: "closure-bound" });
 });
 
-// Each `automatic-loop-waiting-branch` iteration leaves one more open *Review* for every later micro-step to scan, so
-// the closure's work, not its 5 micro-steps an iteration, meets its bound first: between `limit` 1413 and 1414.
-test("a closure whose growing state meets the work bound commits below it and is unsupported past it", async () => {
-  const fits = await run("automatic-loop-waiting-branch-at-work-bound");
-  assert.deepEqual(fits.outcome, { kind: "semantic", outcome: "committed" });
-  const [state] = fits.trace.filter((entry: Json) => entry.kind === "state");
-  assert.deepEqual(variables(state), { limit: 1413, n: 1413 });
-  assert.equal(state.openWaits.filter((wait: Json) => wait.id.elementId === "Review").length, 1412);
-
-  const over = await run("automatic-loop-waiting-branch-beyond-work-bound");
-  assert.deepEqual(over.trace.find((entry: Json) => entry.kind === "command" && entry.commandId === "s01-start"),
-    { kind: "command", commandId: "s01-start", outcome: "unsupported", code: "closure-bound" });
+// Each `automatic-loop-waiting-branch` iteration leaves one more open *Review*. The work bound charged each micro-step the
+// size of the state it saw until K3, so these two closures stood on either side of it; it now counts the identities the
+// closure issues (KD8), a few an iteration, so both commit far inside both bounds, as CIB commits them.
+test("a closure whose state grows at every iteration commits within the bounds", async () => {
+  for (const [name, limit] of [["automatic-loop-waiting-branch-at-work-bound", 1413], ["automatic-loop-waiting-branch-beyond-work-bound", 1414]] as const) {
+    const result = await run(name);
+    assert.deepEqual(result.outcome, { kind: "semantic", outcome: "committed" }, name);
+    const [state] = result.trace.filter((entry: Json) => entry.kind === "state");
+    assert.deepEqual(variables(state), { limit, n: limit }, name);
+    assert.equal(state.openWaits.filter((wait: Json) => wait.id.elementId === "Review").length, limit - 1, name);
+  }
 });

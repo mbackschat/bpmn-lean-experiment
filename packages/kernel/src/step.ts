@@ -5,7 +5,7 @@
  * the order in which hooks run. An input's own transition comes first, then the closure: hand the next signal to its
  * hook; else route the next token to the element at the end of its flow, or dispatch the deferred begin it is as its
  * `begin` signal; else complete one idle scope occurrence; until none is left. A closure that does not settle within
- * `closureBound` steps, or whose steps together run over more than `closureWorkBound` state entries, is `unsupported`,
+ * `closureBound` steps, or that issues more than `closureWorkBound` identities, is `unsupported`,
  * never silently truncated. Each of those is one micro-step and appends one `Transition` to the journal; a completion
  * that is the only signal a micro-step enqueued runs inside that micro-step, so a pass-through element begins and
  * completes in one transition.
@@ -29,7 +29,7 @@ import {
 import {
   ActivationRole, CauseTag, ContinuationTag, FailureTag, FiredTag, InputTag,
   InstanceStatus, LeaveTag, SignalTag, Terminal, TokenTag, WriteRule, beginOccurrence, beginRequest,
-  queueBatch, committed, emptyDraft, entryCount, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
+  queueBatch, committed, emptyDraft, failed, failedWith, idle, initial, keyOf, localScope, occurrenceOf, recordEnd, reserve, root, signal as enqueue, startReserved, type BeginRequest,
   type Binding, type Cause, type Fired, type Input,
   type InstanceFailure, type Leave, type Occurrence, type OpenItem, type Outcome,
   type Result, type ScopeOccurrence, type ScopeOccurrenceId, type Signal, type StartInput, type StartTrigger, type State,
@@ -384,9 +384,9 @@ function completeIdleScope(hooks: Hooks, ctx: Ctx, scope: ScopeOccurrence, state
 export const closureBound = 100000;
 
 /**
- * The most state entries (`entryCount`) a closure's micro-steps may scan together: a closure that grows the state at every
- * micro-step costs time quadratic in its length (100000 such steps took 77 s to 200 s, measured 2026-11-10), while the
- * longest retained closure scans 12008 (`automatic-loop-long-burst`).
+ * The most identities a closure may issue (`issued`, which only grows within a closure, KD8): every scope occurrence,
+ * occurrence, open item, order position and activation its micro-steps create; unlike the size of the state each
+ * micro-step sees, every schedule issues alike.
  */
 export const closureWorkBound = 10000000;
 
@@ -460,12 +460,10 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   let queue = tokenQueueOf(log, state.queuedTokens);
   let idleIndex = idleRankedSeeded(ctx.program.options.branchSchedule, log, state);
   let runs = seededRuns(ctx.program.options.branchSchedule, log, state);
-  let work = closureWorkBound;
   let batch: UnitKey | null = null;
   for (let fuel = bound; ; fuel -= 1) {
     if (fuel === 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: a closure's length depends on the run
-    work -= entryCount(state);
-    if (work < 0) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: so does its size
+    if (closureWorkBound < orderedSize(state.issued)) return failed(FailureTag.Unsupported, "closure-bound"); // dynamic-only: so does what it creates
     const schedule = ctx.program.options.branchSchedule;
     if (state.status !== InstanceStatus.Running) return orderJournal(schedule, opening, state, log);
     // every unit's body orders the closure's pending positions by the units `log` records (DC13)
