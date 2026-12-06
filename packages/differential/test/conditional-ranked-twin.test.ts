@@ -36,5 +36,5 @@ test("the twin ranked in CIB's order reproduces the retained answer of the sched
     { target: DifferentialTarget.RetainedCibEvidence, result: evidence.result },
     [{ target: DifferentialTarget.KernelTs, result }],
   );
-  assert.notEqual(comparison.kind, ComparisonKind.Disagreement, JSON.stringify(comparison));
+  assert.equal(comparison.kind, ComparisonKind.Agreement, JSON.stringify(comparison));
 });

@@ -95,6 +95,8 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
   const directory = await mkdtemp(path.join(tmpdir(), "bpmn-kernel-oracle-"));
   const kernelDisagreements: Array<OracleDisagreement> = [];
   const evidenceDisagreements: Array<EvidenceDisagreement> = [];
+  // A refused comparison is a harness or infrastructure failure on one side, never a classifiable disagreement.
+  const refused: unknown[] = [];
   let populationCount = 0;
   let evidenceCount = 0;
   let messageAddresses = 0;
@@ -161,6 +163,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
               effectInputs: effectInputsOf(document),
             }) }],
           );
+          if (comparison.kind === ComparisonKind.Refused) refused.push({ scenario: label(scenario), ...comparison });
           if (comparison.kind === ComparisonKind.Disagreement) {
             evidenceDisagreements.push({
               scenario: label(scenario),
@@ -190,9 +193,9 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
       `host-view addresses ${String(messageAddresses)} Message and ${String(signalAddresses)} Signal`,
   );
   assert.deepEqual(
-    { kernelDisagreements, violations },
-    { kernelDisagreements: [], violations: { unlisted: [], moved: [], agreeing: [], orphaned: [] } },
-    [...kernelDisagreements, ...evidenceDisagreements.filter(({ evidence }) => reported.has(evidence))]
+    { kernelDisagreements, refused, violations },
+    { kernelDisagreements: [], refused: [], violations: { unlisted: [], moved: [], agreeing: [], orphaned: [] } },
+    [...kernelDisagreements, ...refused, ...evidenceDisagreements.filter(({ evidence }) => reported.has(evidence))]
       .map((entry) => JSON.stringify(entry)).join("\n"),
   );
 });

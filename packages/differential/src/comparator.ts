@@ -20,6 +20,7 @@ export enum DifferentialTarget {
 export enum ComparisonKind {
   Agreement = "agreement",
   Disagreement = "disagreement",
+  Refused = "refused",
 }
 
 export enum DisagreementKind {
@@ -69,7 +70,17 @@ type Disagreement = Readonly<{
   disagreement: ScenarioDisagreement;
 }>;
 
-export type Comparison = Agreement | Disagreement;
+/**
+ * A result whose outcome is a harness or infrastructure failure makes no semantic claim, so it is refused before
+ * anything is compared: two such results would otherwise compare as agreement.
+ */
+type Refused = Readonly<{
+  kind: ComparisonKind.Refused;
+  target: DifferentialTarget;
+  outcome: unknown;
+}>;
+
+export type Comparison = Agreement | Disagreement | Refused;
 
 /** Both targets transcribe the same kernel, so only they share the kernel's stable codes and variable scopes. */
 const kernelTargets: ReadonlySet<DifferentialTarget> = new Set([DifferentialTarget.Kernel, DifferentialTarget.KernelTs]);
@@ -240,6 +251,8 @@ export function compareTargetResults(
   reference: TargetScenarioResult,
   candidates: ReadonlyArray<TargetScenarioResult>,
 ): Comparison {
+  const unclaimed = [reference, ...candidates].find(({ result }) => !isJsonRecord(result.outcome) || result.outcome["kind"] !== "semantic");
+  if (unclaimed !== undefined) return { kind: ComparisonKind.Refused, target: unclaimed.target, outcome: unclaimed.result.outcome };
   const targets = [reference.target];
   for (const candidate of candidates) {
     const disagreement = compareScenarioResults(
