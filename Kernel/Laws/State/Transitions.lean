@@ -50,8 +50,9 @@ occurrence instead). Everything inside goes, waits, work-stack entries and neste
 occurrences, their items and the scope occurrences they own. `scope` itself stays with its own variables, since removing
 it with its contents is a rejected account, a terminated scope completes through the ordinary scope completion and an
 interrupted parent's context is preserved for the handler. Everything outside stays unchanged, a sibling Call and the
-caller's committed variables included; nothing is created and no identifier is issued. Feature slot entries are each
-feature's own laws. -/
+caller's committed variables included; nothing is created and no identifier is issued: the issue table stays
+(`issuedKept`), and so do the occurrence counts of the scope occurrences that stand (`noIssue`). Feature slot entries are
+each feature's own laws. -/
 structure ClearsInside (before after : State) (scope : ScopeOccurrenceId) (keep : List OccurrenceId) : Prop where
   scopeStays : ∀ cleared ∈ before.scopes, cleared.id = scope → cleared ∈ after.scopes
   scopesOutside : ∀ other ∈ before.scopes, ¬ StrictlyWithin before other.id scope → other ∈ after.scopes
@@ -75,6 +76,7 @@ structure ClearsInside (before after : State) (scope : ScopeOccurrenceId) (keep 
   noNewVariables : ∀ (x : ScopeOccurrenceId) (entries : Variables), after.variables[x]? = some entries →
     before.variables[x]? = some entries
   noIssue : ∀ x ∈ scopeIds after, ∀ element, occurrenceCount after x element = occurrenceCount before x element
+  issuedKept : after.issued = before.issued
   instanceKept : after.instanceId = before.instanceId
 
 /-- A transition queued exactly the signals `new` after those already queued, and removed none: what a hook statement
@@ -162,6 +164,7 @@ theorem sample_clears (kind : OpenKind) : ClearsInside (sample kind) (cleared ki
   noNewItems := by simp [cleared, sample]
   noNewVariables := fun _ _ held => by simpa [cleared] using held
   noIssue := fun _ _ _ => rfl
+  issuedKept := rfl
   instanceKept := rfl
 
 /-- Keeping the cleared scope's waiting occurrence breaks `ClearsInside`, so the law demands the removal. -/
@@ -239,6 +242,7 @@ theorem terminate_clears (kind : OpenKind) : ClearsInside (terminating kind) (te
   noNewItems := by simp [terminated, terminating, sample]
   noNewVariables := fun _ _ held => by simpa [terminated, terminating] using held
   noIssue := fun _ _ _ => rfl
+  issuedKept := rfl
   instanceKept := rfl
 
 theorem sample_issues_fresh (kind : OpenKind) : IssuesFresh (sample kind) (cleared kind) where

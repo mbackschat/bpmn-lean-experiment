@@ -83,8 +83,8 @@ def ActsIn (signal : Signal) (scope : ScopeOccurrenceId) : Prop :=
     scope ∈ (Step.signalWork hooks ctx signal).scopes ∨ scope ∈ (Step.signalWork hooks ctx signal).requires
 
 /-- Nothing a later micro-step or the observation boundary reads changed but the journal: the scope tree, occurrences,
-open items, tokens, variables, queued signals, feature slots, occurrence and position counters, activation counters,
-status, failure and the running batch's intents are as they were. -/
+open items, tokens, variables, queued signals, feature slots, the occurrence, position, completion and activation
+counters, status, failure and the running batch's intents are as they were. -/
 structure Inert (before after : State) : Prop where
   scopes : after.scopes = before.scopes
   occurrences : after.occurrences = before.occurrences
@@ -94,6 +94,7 @@ structure Inert (before after : State) : Prop where
   signals : Laws.State.allSignals after = Laws.State.allSignals before
   slots : after.slots = before.slots
   occurrenceOrdinals : after.occurrenceOrdinals = before.occurrenceOrdinals
+  nextOrder : after.nextOrder = before.nextOrder
   nextCompletion : after.nextCompletion = before.nextCompletion
   activations : after.activations = before.activations
   status : after.status = before.status

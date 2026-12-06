@@ -401,6 +401,7 @@ theorem cleared_clears {before after : State} {scope : ScopeOccurrenceId} {keep 
   noNewItems _ member := cleared.openItemsSub.items member
   noNewVariables x entries held := ((cleared.variables x entries).mp held).1
   noIssue := cleared.counters
+  issuedKept := cleared.issued
   instanceKept := named
 
 /-- `State.clearInside` of a scope occurrence that stands in a well-formed state is a `ClearsInside` transition. -/
