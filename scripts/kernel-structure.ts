@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { emptyInputFinding, TokenKind, tokenizeLean, tokenizeTypeScript } from "./kernel-guard-scan.ts";
 import { analyzeLeanSource } from "./lean-source-analysis.ts";
 import { sizeFindings } from "./source-measure.ts";
+import { typeScriptModuleSpecifiersFromSource } from "./platform-product-boundary.ts";
 
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -186,6 +187,32 @@ export function kernelManifestFindings(root = projectRoot): string[] {
   return Object.keys(manifest)
     .filter((key) => /dependencies$/iu.test(key))
     .map((key) => `packages/kernel/package.json: declares ${key}, but the kernel depends on nothing`);
+}
+
+/** Guard 4's reader clause (A1, REWRITE-2-PROPOSAL "Admission and normalization stay separate steps"): `bpmn-source`
+ * reads a document into IL JSON and admits nothing, so its sources import no part of the kernel, by package or by a path
+ * into `packages/kernel`, and its manifest declares no kernel dependency; the kernel half is the TypeScript clause above,
+ * under which the kernel imports only `node:` built-ins. */
+export function readerKernelFindings(root = projectRoot): string[] {
+  const reader = path.join(root, "packages", "bpmn-source");
+  const kernel = path.join(root, "packages", "kernel");
+  const findings: string[] = [];
+  const manifest = JSON.parse(readFileSync(path.join(reader, "package.json"), "utf8")) as Record<string, unknown>;
+  for (const [field, declared] of Object.entries(manifest)) {
+    if (!/dependencies$/iu.test(field) || declared === null || typeof declared !== "object") continue;
+    if (Object.hasOwn(declared, "@bpmn-lean/kernel")) findings.push(`packages/bpmn-source/package.json: ${field} declares @bpmn-lean/kernel`);
+  }
+  const sources = path.join(reader, "src");
+  const files = existsSync(sources) ? readdirSync(sources, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts")) : [];
+  for (const file of files.sort()) {
+    const absolute = path.join(sources, file);
+    for (const specifier of typeScriptModuleSpecifiersFromSource(readFileSync(absolute, "utf8"))) {
+      const reaches = specifier === "@bpmn-lean/kernel" || specifier.startsWith("@bpmn-lean/kernel/") ||
+        specifier.startsWith(".") && `${path.resolve(path.dirname(absolute), specifier)}${path.sep}`.startsWith(`${kernel}${path.sep}`);
+      if (reaches) findings.push(`${path.relative(root, absolute).split(path.sep).join("/")}: imports ${specifier}`);
+    }
+  }
+  return findings.sort();
 }
 
 /**

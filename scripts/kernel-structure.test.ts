@@ -15,6 +15,7 @@ import {
   leanModules,
   pairingFindings,
   profileLiteralFindings,
+  readerKernelFindings,
   shapeFindings,
   typeScriptModules,
   type Module,
@@ -100,9 +101,11 @@ test("the TypeScript kernel reaches outside itself only for node: built-ins, in 
     write("packages/kernel/src/il/codec/shape.ts", 'import { readFileSync } from "node:fs";\n');
     write("packages/kernel/src/run.ts", 'const host = await import("../../temporal-host/src/worker.js");\nexport { x } from "./il/codec/value.js";\n');
     write("packages/kernel/src/state/slots.ts", 'import "reflect-metadata";\nconst os = require("node:os");\nconst lazy = await import(`template-package`);\n');
+    write("packages/kernel/src/il/codec/source.ts", 'import { readKernelProgram } from "@bpmn-lean/bpmn-source";\n');
     write("packages/kernel/package.json", JSON.stringify({ name: "@bpmn-lean/kernel", dependencies: { lodash: "1" }, devDependencies: { tsx: "1" } }));
     const isKernel = (name: string): boolean => !name.startsWith("node:") && !name.startsWith("@") && !name.startsWith("..") && !name.includes("package") && !name.includes("metadata");
     assert.deepEqual(layeringFindings(typeScriptModules(root), isKernel).sort(), [
+      "packages/kernel/src/il/codec/source.ts: imports @bpmn-lean/bpmn-source, but the TypeScript kernel imports only node: built-ins from outside itself",
       "packages/kernel/src/il/codec/value.ts: imports json-package, but the TypeScript kernel imports only node: built-ins from outside itself",
       "packages/kernel/src/run.ts: imports ../../temporal-host/src/worker, outside packages/kernel/src",
       "packages/kernel/src/state/slots.ts: imports node:os outside the kernel",
@@ -112,6 +115,31 @@ test("the TypeScript kernel reaches outside itself only for node: built-ins, in 
     assert.deepEqual(kernelManifestFindings(root), [
       "packages/kernel/package.json: declares dependencies, but the kernel depends on nothing",
       "packages/kernel/package.json: declares devDependencies, but the kernel depends on nothing",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the reader imports nothing of the kernel and declares no kernel dependency, so admission stays apart from reading", () => {
+  assert.deepEqual(readerKernelFindings(), []);
+  const root = mkdtempSync(path.join(tmpdir(), "reader-kernel-"));
+  try {
+    const write = (relative: string, text: string): void => {
+      const file = path.join(root, relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    };
+    write("packages/bpmn-source/src/wire.ts", 'import type { Program } from "@bpmn-lean/kernel";\nimport { x } from "./model.js";\n');
+    write("packages/bpmn-source/src/kernel-reader/run.ts", 'const run = await import("../../../kernel/src/run.js");\n');
+    write("packages/bpmn-source/src/kernel-reader/il.ts", 'export { Bounds } from "@bpmn-lean/kernel/il";\n');
+    write("packages/bpmn-source/src/model.ts", 'import BpmnModdle from "bpmn-moddle";\n');
+    write("packages/bpmn-source/package.json", JSON.stringify({ dependencies: { "bpmn-moddle": "10.0.0" }, devDependencies: { "@bpmn-lean/kernel": "workspace:*" } }));
+    assert.deepEqual(readerKernelFindings(root), [
+      "packages/bpmn-source/package.json: devDependencies declares @bpmn-lean/kernel",
+      "packages/bpmn-source/src/kernel-reader/il.ts: imports @bpmn-lean/kernel/il",
+      "packages/bpmn-source/src/kernel-reader/run.ts: imports ../../../kernel/src/run.js",
+      "packages/bpmn-source/src/wire.ts: imports @bpmn-lean/kernel",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
