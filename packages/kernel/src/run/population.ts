@@ -27,6 +27,7 @@ import {
   failureName,
   occurrenceFromJson,
 } from "../il/codec/stimulus.js";
+import { kindTable } from "../il/codec/value.js";
 import { committed, type Binding, type Failure, type RecordedFailure, type Result, type State } from "../state.js";
 import {
   CommandTag,
@@ -151,13 +152,17 @@ function selectorFromJson(json: unknown, where: string): DefinitionSelector | nu
 }
 
 /** A discovery order's entry: `{kind: "occurrence", occurrence}` or `{kind: "start", deploymentId, startEvent}`. */
+const receivers = kindTable<ReceiverTag, (json: unknown, where: string) => Receiver>({
+  [ReceiverTag.Occurrence]: (json, where) => ({ tag: ReceiverTag.Occurrence, ref: decoded(occurrenceFromJson(field(json, "occurrence", where)), where) }),
+  [ReceiverTag.Start]: (json, where) => ({
+    tag: ReceiverTag.Start, deploymentId: natural(json, "deploymentId", where), startEvent: requiredString(json, "startEvent", where),
+  }),
+});
+
 export function receiverFromJson(json: unknown, where: string): Receiver {
   const kind = requiredString(json, "kind", where);
-  if (kind === "occurrence") return { tag: ReceiverTag.Occurrence, ref: decoded(occurrenceFromJson(field(json, "occurrence", where)), where) };
-  if (kind === "start") {
-    return { tag: ReceiverTag.Start, deploymentId: natural(json, "deploymentId", where), startEvent: requiredString(json, "startEvent", where) };
-  }
-  return harnessRefusal(where, "population-receiver-kind", kind);
+  const read = receivers(kind);
+  return read === undefined ? harnessRefusal(where, "population-receiver-kind", kind) : read(json, where);
 }
 
 function orderFromJson(json: unknown, where: string): readonly Receiver[] | null {
@@ -191,36 +196,34 @@ export function publicationFromJson(json: unknown, where: string): Publication {
   };
 }
 
+const commands = kindTable<CommandTag, (json: unknown, where: string) => Command>({
+  [CommandTag.Publish]: (json, where) => ({ tag: CommandTag.Publish, publication: publicationFromJson(json, where) }),
+  [CommandTag.Broadcast]: (json, where) => ({
+    tag: CommandTag.Broadcast,
+    broadcast: {
+      commandId: requiredString(json, "commandId", where), address: decoded(decodeSignalAddress(field(json, "address", where)), where),
+      variables: decoded(decodeBindings(json, "variables"), where), order: orderFromJson(json, where),
+    },
+  }),
+  [CommandTag.EvaluateConditions]: (json, where) => ({
+    tag: CommandTag.EvaluateConditions,
+    evaluation: {
+      commandId: requiredString(json, "commandId", where), definition: selectorFromJson(optional(json, "definition"), where),
+      variables: decoded(decodeBindings(json, "variables"), where), businessKey: businessKeyOf(json, where), order: orderFromJson(json, where),
+    },
+  }),
+  [CommandTag.TimerStart]: (json, where) => ({
+    tag: CommandTag.TimerStart,
+    timerStart: {
+      commandId: requiredString(json, "commandId", where), deploymentId: natural(json, "deploymentId", where),
+      startEvent: requiredString(json, "startEvent", where), dueMs: natural(json, "dueMs", where),
+    },
+  }),
+});
+
 /** A population command step, or `null` for another step kind. */
 export function populationCommandFromJson(kind: string, json: unknown, where: string): Command | null {
-  const commandId = (): string => requiredString(json, "commandId", where);
-  const variables = (): readonly Binding[] => decoded(decodeBindings(json, "variables"), where);
-  switch (kind) {
-    case "publish":
-      return { tag: CommandTag.Publish, publication: publicationFromJson(json, where) };
-    case "broadcast":
-      return {
-        tag: CommandTag.Broadcast,
-        broadcast: { commandId: commandId(), address: decoded(decodeSignalAddress(field(json, "address", where)), where), variables: variables(), order: orderFromJson(json, where) },
-      };
-    case "evaluateConditions":
-      return {
-        tag: CommandTag.EvaluateConditions,
-        evaluation: {
-          commandId: commandId(), definition: selectorFromJson(optional(json, "definition"), where), variables: variables(),
-          businessKey: businessKeyOf(json, where), order: orderFromJson(json, where),
-        },
-      };
-    case "timerStart":
-      return {
-        tag: CommandTag.TimerStart,
-        timerStart: {
-          commandId: commandId(), deploymentId: natural(json, "deploymentId", where),
-          startEvent: requiredString(json, "startEvent", where), dueMs: natural(json, "dueMs", where),
-        },
-      };
-  }
-  return null;
+  return commands(kind)?.(json, where) ?? null;
 }
 
 /**

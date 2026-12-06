@@ -43,6 +43,7 @@ import {
   proofPlacementFindings,
   shapeLimitFindings,
   singleEntryFindings,
+  codecTableFindings,
   dynamicCodeFindings,
 } from "./kernel-guards-placement.ts";
 import {
@@ -874,6 +875,18 @@ holdsItsGround("guard 11 (bounded wire numbers)", boundedNumberFindings, {
   "Kernel/Run.lean": "module\ndef deployedAt (input : Json) := input.getNat?\n",
 }, /G11 Kernel\/Run\.lean:2: raw JSON number read input\.getNat\?/u);
 
+holdsItsGround("guard 11 (codec tables)", codecTableFindings, {
+  "packages/kernel/src/il/codec/stimulus.ts": "function triggerFromJson(json) {\n  switch (kindOf(json)) {\n    case \"none\": return 1;\n  }\n}\nfunction channelFromJson(json) {\n  const kind = kindOf(json);\n  if (kind.value === \"direct\") return 2;\n}\n",
+  "packages/kernel/src/run/population.ts": "export function commandFromJson(kind, json) {\n  switch (kind) { case \"publish\": return 3; }\n}\n",
+}, /stimulus\.ts:3: case "none"[\s\S]*stimulus\.ts:8: compares kind with "direct"[\s\S]*population\.ts:2: case "publish"/u);
+
+test("guard 11's codec-table scan admits enum switches, character scans and string cases outside a decoder", () => {
+  assert.deepEqual(codecTableFindings(fixture({
+    "packages/kernel/src/il/codec/stimulus.ts": "export function triggerToJson(trigger) {\n  switch (trigger.tag) { case StartTriggerTag.None: return \"none\"; }\n}\nfunction split(text) { for (const char of text) if (char === \":\") return 1; }\n",
+    "packages/kernel/src/feature/flow.ts": "function label(kind) { switch (kind) { case \"x\": return 1; } }\n",
+  })), []);
+});
+
 test("guard 11 honours the bounded decoder's justified read", () => {
   assert.deepEqual(boundedNumberFindings(fixture({
     "Kernel/Run.lean": "module\n-- guard-exception(11): the bounded decoder itself reads the number\ndef bounded (json : Json) := json.getInt?\n",
@@ -1026,6 +1039,7 @@ for (const [name, guard] of [
   ["the run-order table guard (DC28)", orderClassFindings],
   ["guard 23 (structural inputs)", structureInputFindings],
   ["guard 11 (bounded wire numbers)", boundedNumberFindings],
+  ["guard 11 (codec tables)", codecTableFindings],
   ["guard 24", justifiedRuleFindings],
   ["the bound-agreement guard (HD7)", boundAgreementFindings],
   ["the stray-bound-literal guard (HD7)", strayBoundLiteralFindings],

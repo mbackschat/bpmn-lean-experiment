@@ -23,6 +23,7 @@ import {
   type Decoded,
   type JsonValue,
 } from "../codec.js";
+import { kindTable } from "./value.js";
 import {
   CommandActionTag,
   CriterionTargetTag,
@@ -72,47 +73,49 @@ function kindOf(json: unknown): Decoded<string> {
 }
 
 /** The scenario contract's `messageChannel`: an operation, a direct or an unspecified Message. */
+/** The three channel forms, each with its required members and its reading. */
+const channelForms = kindTable<"operationMessage" | "directMessage" | "unspecifiedMessage", Readonly<{
+  required: readonly string[]; read: (json: unknown) => Decoded<MessageChannel>;
+}>>({
+  operationMessage: {
+    required: ["kind", "messageId", "interfaceId", "interfaceOperationId"],
+    read: (json) => {
+      const messageId = stringField(json, "messageId");
+      if (!messageId.ok) {
+        return messageId;
+      }
+      const interfaceRef = stringField(json, "interfaceId");
+      if (!interfaceRef.ok) {
+        return interfaceRef;
+      }
+      return mapDecoded(stringField(json, "interfaceOperationId"), (operationRef) => ({
+        messageId: messageId.value,
+        interfaceRef: interfaceRef.value,
+        operationRef,
+      }));
+    },
+  },
+  directMessage: {
+    required: ["kind", "messageId"],
+    read: (json) => mapDecoded(stringField(json, "messageId"), (messageId) => ({ messageId, interfaceRef: null, operationRef: null })),
+  },
+  unspecifiedMessage: {
+    required: ["kind"],
+    read: () => accept({ messageId: null, interfaceRef: null, operationRef: null }),
+  },
+});
+
 export function channelFromJson(json: unknown): Decoded<MessageChannel> {
   const kind = kindOf(json);
   if (!kind.ok) {
     return kind;
   }
-  const form: Readonly<Record<string, readonly string[]>> = {
-    operationMessage: ["kind", "messageId", "interfaceId", "interfaceOperationId"],
-    directMessage: ["kind", "messageId"],
-    unspecifiedMessage: ["kind"],
-  };
-  const required = Object.hasOwn(form, kind.value) ? form[kind.value] : undefined;
-  const refusal = required === undefined ? null : fieldsRefusal(json, required);
-  if (refusal !== null) {
-    return refuseDecoding(refusal);
+  const form = channelForms(kind.value);
+  if (form === undefined) {
+    return refuseDecoding(`unknown message channel kind ${kind.value}`);
   }
-  if (kind.value === "operationMessage") {
-    const messageId = stringField(json, "messageId");
-    if (!messageId.ok) {
-      return messageId;
-    }
-    const interfaceRef = stringField(json, "interfaceId");
-    if (!interfaceRef.ok) {
-      return interfaceRef;
-    }
-    return mapDecoded(stringField(json, "interfaceOperationId"), (operationRef) => ({
-      messageId: messageId.value,
-      interfaceRef: interfaceRef.value,
-      operationRef,
-    }));
-  }
-  if (kind.value === "directMessage") {
-    return mapDecoded(stringField(json, "messageId"), (messageId) => ({
-      messageId,
-      interfaceRef: null,
-      operationRef: null,
-    }));
-  }
-  if (kind.value === "unspecifiedMessage") {
-    return accept({ messageId: null, interfaceRef: null, operationRef: null });
-  }
-  return refuseDecoding(`unknown message channel kind ${kind.value}`);
+  const refusal = fieldsRefusal(json, form.required);
+  return refusal === null ? form.read(json) : refuseDecoding(refusal);
 }
 
 /** An operation channel needs all three identifiers; otherwise a Message identifier makes a direct channel. */
@@ -229,83 +232,110 @@ export function signalAddressToJson(address: SignalAddress): Readonly<Record<str
   return assertNever(address);
 }
 
+const startTriggers = kindTable<StartTriggerTag, (json: unknown) => StartTrigger>({
+  [StartTriggerTag.None]: (json) => {
+    fields(json, ["kind"]);
+    return noStartTrigger;
+  },
+  [StartTriggerTag.Timer]: (json) => {
+    fields(json, ["kind", "logicalTimeMs"]);
+    return { tag: StartTriggerTag.Timer, logicalTimeMs: get(nat.decode(objValD(json, "logicalTimeMs"))) };
+  },
+  [StartTriggerTag.Message]: (json) => {
+    fields(json, ["kind", "channel"], ["payload"]);
+    const channel = get(channelFromJson(present(json, "channel")));
+    const payload = optionalField(json, "payload");
+    return { tag: StartTriggerTag.Message, channel, payload: payload === undefined ? null : valueAt(payload) };
+  },
+  [StartTriggerTag.Signal]: (json) => {
+    fields(json, ["kind", "variables"], ["name", "signalRef"]);
+    return { tag: StartTriggerTag.Signal, address: signalAddressFromJson(json), variables: bindingsAt(json, "variables") };
+  },
+  [StartTriggerTag.Condition]: (json) => {
+    fields(json, ["kind"]);
+    return { tag: StartTriggerTag.Condition };
+  },
+});
+
 function startTriggerFromJson(json: unknown): StartTrigger {
   const kind = get(kindOf(json));
-  switch (kind) {
-    case "none":
-      fields(json, ["kind"]);
-      return noStartTrigger;
-    case "timer":
-      fields(json, ["kind", "logicalTimeMs"]);
-      return { tag: StartTriggerTag.Timer, logicalTimeMs: get(nat.decode(objValD(json, "logicalTimeMs"))) };
-    case "message": {
-      fields(json, ["kind", "channel"], ["payload"]);
-      const channel = get(channelFromJson(present(json, "channel")));
-      const payload = optionalField(json, "payload");
-      return { tag: StartTriggerTag.Message, channel, payload: payload === undefined ? null : valueAt(payload) };
-    }
-    case "signal":
-      fields(json, ["kind", "variables"], ["name", "signalRef"]);
-      return { tag: StartTriggerTag.Signal, address: signalAddressFromJson(json), variables: bindingsAt(json, "variables") };
-    case "condition":
-      fields(json, ["kind"]);
-      return { tag: StartTriggerTag.Condition };
-  }
-  throw new Refusal(`unknown start trigger kind ${kind}`);
+  const decode = startTriggers(kind);
+  if (decode === undefined) throw new Refusal(`unknown start trigger kind ${kind}`);
+  return decode(json);
 }
+
+const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAction>({
+  [CommandActionTag.CompleteUserTask]: (json) => {
+    fields(json, ["kind", "values"]);
+    return { tag: CommandActionTag.CompleteUserTask, values: bindingsAt(json, "values") };
+  },
+  [CommandActionTag.RetryIncident]: (json) => {
+    fields(json, ["kind", "generation"]);
+    return { tag: CommandActionTag.RetryIncident, generation: get(nat.decode(objValD(json, "generation"))) };
+  },
+  [CommandActionTag.CancelIncidentProcess]: (json) => {
+    fields(json, ["kind", "generation"]);
+    return { tag: CommandActionTag.CancelIncidentProcess, generation: get(nat.decode(objValD(json, "generation"))) };
+  },
+  [CommandActionTag.SetVariables]: (json) => {
+    fields(json, ["kind", "values"]);
+    return { tag: CommandActionTag.SetVariables, values: bindingsAt(json, "values") };
+  },
+  [CommandActionTag.RemoveVariables]: (json) => {
+    fields(json, ["kind", "names"]);
+    return { tag: CommandActionTag.RemoveVariables, names: stringList(objValD(json, "names")) };
+  },
+});
 
 function commandActionFromJson(json: unknown): CommandAction {
   const kind = get(kindOf(json));
-  switch (kind) {
-    case "completeUserTask":
-      fields(json, ["kind", "values"]);
-      return { tag: CommandActionTag.CompleteUserTask, values: bindingsAt(json, "values") };
-    case "retryIncident":
-      fields(json, ["kind", "generation"]);
-      return { tag: CommandActionTag.RetryIncident, generation: get(nat.decode(objValD(json, "generation"))) };
-    case "cancelIncidentProcess":
-      fields(json, ["kind", "generation"]);
-      return { tag: CommandActionTag.CancelIncidentProcess, generation: get(nat.decode(objValD(json, "generation"))) };
-    case "setVariables":
-      fields(json, ["kind", "values"]);
-      return { tag: CommandActionTag.SetVariables, values: bindingsAt(json, "values") };
-    case "removeVariables":
-      fields(json, ["kind", "names"]);
-      return { tag: CommandActionTag.RemoveVariables, names: stringList(objValD(json, "names")) };
-  }
-  throw new Refusal(`unknown command action kind ${kind}`);
+  const decode = commandActions(kind);
+  if (decode === undefined) throw new Refusal(`unknown command action kind ${kind}`);
+  return decode(json);
 }
+
+const deliveryTriggers = kindTable<DeliveryTriggerTag, (json: unknown) => DeliveryTrigger>({
+  [DeliveryTriggerTag.Message]: (json) => {
+    fields(json, ["kind", "channel"]);
+    return { tag: DeliveryTriggerTag.Message, channel: get(channelFromJson(present(json, "channel"))) };
+  },
+  [DeliveryTriggerTag.Signal]: (json) => {
+    fields(json, ["kind"], ["name", "signalRef"]);
+    return { tag: DeliveryTriggerTag.Signal, address: signalAddressFromJson(json), reach: SignalReach.Targeted };
+  },
+});
 
 function deliveryTriggerFromJson(json: unknown): DeliveryTrigger {
   const kind = get(kindOf(json));
-  switch (kind) {
-    case "message":
-      fields(json, ["kind", "channel"]);
-      return { tag: DeliveryTriggerTag.Message, channel: get(channelFromJson(present(json, "channel"))) };
-    case "signal":
-      fields(json, ["kind"], ["name", "signalRef"]);
-      return { tag: DeliveryTriggerTag.Signal, address: signalAddressFromJson(json), reach: SignalReach.Targeted };
-  }
-  throw new Refusal(`unknown delivery trigger kind ${kind}`);
+  const decode = deliveryTriggers(kind);
+  if (decode === undefined) throw new Refusal(`unknown delivery trigger kind ${kind}`);
+  return decode(json);
 }
+
+const criterionTargets = kindTable<CriterionTargetTag, (json: unknown) => CriterionTarget>({
+  [CriterionTargetTag.ProcessVariable]: (json) => {
+    fields(json, ["kind", "name"]);
+    return { tag: CriterionTargetTag.ProcessVariable, name: get(stringField(json, "name")) };
+  },
+  [CriterionTargetTag.LocalVariable]: (json) => {
+    fields(json, ["kind", "name"]);
+    return { tag: CriterionTargetTag.LocalVariable, name: get(stringField(json, "name")) };
+  },
+  [CriterionTargetTag.BusinessKey]: (json) => {
+    fields(json, ["kind"]);
+    return { tag: CriterionTargetTag.BusinessKey };
+  },
+  [CriterionTargetTag.ProcessInstance]: (json) => {
+    fields(json, ["kind"]);
+    return { tag: CriterionTargetTag.ProcessInstance };
+  },
+});
 
 function criterionTargetFromJson(json: unknown): CriterionTarget {
   const kind = get(kindOf(json));
-  switch (kind) {
-    case "processVariable":
-      fields(json, ["kind", "name"]);
-      return { tag: CriterionTargetTag.ProcessVariable, name: get(stringField(json, "name")) };
-    case "localVariable":
-      fields(json, ["kind", "name"]);
-      return { tag: CriterionTargetTag.LocalVariable, name: get(stringField(json, "name")) };
-    case "businessKey":
-      fields(json, ["kind"]);
-      return { tag: CriterionTargetTag.BusinessKey };
-    case "processInstance":
-      fields(json, ["kind"]);
-      return { tag: CriterionTargetTag.ProcessInstance };
-  }
-  throw new Refusal(`unknown correlation target kind ${kind}`);
+  const decode = criterionTargets(kind);
+  if (decode === undefined) throw new Refusal(`unknown correlation target kind ${kind}`);
+  return decode(json);
 }
 
 function correlationFromJson(json: unknown): CorrelationMatch {
@@ -320,26 +350,32 @@ export const decodeSignalAddress = (json: unknown): Decoded<SignalAddress> => de
 export const decodeStrictValue = (json: unknown): Decoded<Value> => decoding(() => valueAt(json));
 export const decodeBindings = (json: unknown, field: string): Decoded<readonly Binding[]> => decoding(() => bindingsAt(json, field));
 
+const effectOutcomes = kindTable<EffectOutcomeTag, (json: unknown) => EffectOutcome>({
+  [EffectOutcomeTag.Success]: (json) => {
+    fields(json, ["kind", "outputs"]);
+    return { tag: EffectOutcomeTag.Success, outputs: bindingsAt(json, "outputs") };
+  },
+  [EffectOutcomeTag.BusinessFailure]: (json) => {
+    fields(json, ["kind", "code", "outputs"], ["message"]);
+    const code = get(stringField(json, "code"));
+    const message = optionalString(json, "message");
+    return { tag: EffectOutcomeTag.BusinessFailure, code, message, outputs: bindingsAt(json, "outputs") };
+  },
+  [EffectOutcomeTag.TechnicalFailure]: (json) => {
+    fields(json, ["kind"]);
+    return { tag: EffectOutcomeTag.TechnicalFailure };
+  },
+  [EffectOutcomeTag.Unsupported]: (json) => {
+    fields(json, ["kind", "code"]);
+    return { tag: EffectOutcomeTag.Unsupported, code: get(stringField(json, "code")) };
+  },
+});
+
 function effectOutcomeFromJson(json: unknown): EffectOutcome {
   const kind = get(kindOf(json));
-  switch (kind) {
-    case "success":
-      fields(json, ["kind", "outputs"]);
-      return { tag: EffectOutcomeTag.Success, outputs: bindingsAt(json, "outputs") };
-    case "businessFailure": {
-      fields(json, ["kind", "code", "outputs"], ["message"]);
-      const code = get(stringField(json, "code"));
-      const message = optionalString(json, "message");
-      return { tag: EffectOutcomeTag.BusinessFailure, code, message, outputs: bindingsAt(json, "outputs") };
-    }
-    case "technicalFailure":
-      fields(json, ["kind"]);
-      return { tag: EffectOutcomeTag.TechnicalFailure };
-    case "unsupported":
-      fields(json, ["kind", "code"]);
-      return { tag: EffectOutcomeTag.Unsupported, code: get(stringField(json, "code")) };
-  }
-  throw new Refusal(`unknown effect outcome kind ${kind}`);
+  const decode = effectOutcomes(kind);
+  if (decode === undefined) throw new Refusal(`unknown effect outcome kind ${kind}`);
+  return decode(json);
 }
 
 /**
@@ -367,58 +403,64 @@ export function conditionChoicesToJson(choices: readonly ConditionChoice[]): Jso
  */
 export type TimerFiring = Readonly<{ startEvent: ElementId | null; dueMs: number }>;
 
+type InputReader = (json: unknown, atMs: number | null, conditionChoices: readonly ConditionChoice[]) => readonly [Input, TimerFiring | null];
+
+const occurrenceAt = (json: unknown): OccurrenceRef => get(occurrenceFromJson(present(json, "occurrence")));
+
+const inputs = kindTable<InputTag, InputReader>({
+  [InputTag.Start]: (json, atMs, conditionChoices) => {
+    const rawTrigger = optionalField(json, "trigger");
+    const trigger = rawTrigger === undefined ? null : startTriggerFromJson(rawTrigger);
+    const startEvent = optionalString(json, "startEvent");
+    const firing = trigger?.tag === StartTriggerTag.Timer ? { startEvent, dueMs: trigger.logicalTimeMs } : null;
+    const instanceId = get(stringField(json, "instanceId"));
+    const variables = bindingsAt(json, "variables");
+    const payload = {
+      instanceId, startEvent, variables, trigger: trigger ?? noStartTrigger, businessKey: optionalString(json, "businessKey"), atMs,
+      conditionChoices,
+    };
+    return [{ tag: InputTag.Start, payload }, firing];
+  },
+  [InputTag.Command]: (json, atMs, conditionChoices) => {
+    const ref = occurrenceAt(json);
+    return [{ tag: InputTag.Command, payload: { occurrence: ref, action: commandActionFromJson(present(json, "action")), atMs, conditionChoices } }, null];
+  },
+  [InputTag.Deliver]: (json, atMs, conditionChoices) => {
+    const rawCorrelation = optionalField(json, "correlation");
+    if (rawCorrelation !== undefined && !Array.isArray(rawCorrelation)) throw new Refusal("expected JSON array");
+    const entries: readonly unknown[] = rawCorrelation ?? [];
+    const ref = occurrenceAt(json);
+    const trigger = deliveryTriggerFromJson(present(json, "trigger"));
+    const correlation = entries.map(correlationFromJson);
+    const payload = optionalField(json, "payload");
+    const variables = optionalField(json, "variables") === undefined ? [] : bindingsAt(json, "variables");
+    const delivery = {
+      occurrence: ref, trigger, correlation, payload: payload === undefined ? null : valueAt(payload), variables, atMs, conditionChoices,
+    };
+    return [{ tag: InputTag.Deliver, payload: delivery }, null];
+  },
+  [InputTag.TimerFire]: (json, atMs, conditionChoices) => {
+    const ref = occurrenceAt(json);
+    const logicalTimeMs = get(nat.decode(objValD(json, "logicalTimeMs")));
+    return [{ tag: InputTag.TimerFire, payload: { occurrence: ref, logicalTimeMs, atMs, conditionChoices } }, null];
+  },
+  [InputTag.EffectResult]: (json, atMs, conditionChoices) => {
+    const ref = occurrenceAt(json);
+    const outcome = effectOutcomeFromJson(present(json, "outcome"));
+    return [{ tag: InputTag.EffectResult, payload: { occurrence: ref, outcome, atMs, conditionChoices } }, null];
+  },
+  [InputTag.CancelInstance]: (json, atMs, conditionChoices) => {
+    const processInstanceId = get(stringField(json, "processInstanceId"));
+    return [{ tag: InputTag.CancelInstance, payload: { processInstanceId, atMs, conditionChoices } }, null];
+  },
+});
+
 function inputFromJson(
   json: unknown, kind: string, atMs: number | null, conditionChoices: readonly ConditionChoice[],
 ): readonly [Input, TimerFiring | null] {
-  const occurrence = (): OccurrenceRef => get(occurrenceFromJson(present(json, "occurrence")));
-  switch (kind) {
-    case "start": {
-      const rawTrigger = optionalField(json, "trigger");
-      const trigger = rawTrigger === undefined ? null : startTriggerFromJson(rawTrigger);
-      const startEvent = optionalString(json, "startEvent");
-      const firing = trigger?.tag === StartTriggerTag.Timer ? { startEvent, dueMs: trigger.logicalTimeMs } : null;
-      const instanceId = get(stringField(json, "instanceId"));
-      const variables = bindingsAt(json, "variables");
-      const payload = {
-        instanceId, startEvent, variables, trigger: trigger ?? noStartTrigger, businessKey: optionalString(json, "businessKey"), atMs,
-        conditionChoices,
-      };
-      return [{ tag: InputTag.Start, payload }, firing];
-    }
-    case "command": {
-      const ref = occurrence();
-      return [{ tag: InputTag.Command, payload: { occurrence: ref, action: commandActionFromJson(present(json, "action")), atMs, conditionChoices } }, null];
-    }
-    case "deliver": {
-      const rawCorrelation = optionalField(json, "correlation");
-      if (rawCorrelation !== undefined && !Array.isArray(rawCorrelation)) throw new Refusal("expected JSON array");
-      const entries: readonly unknown[] = rawCorrelation ?? [];
-      const ref = occurrence();
-      const trigger = deliveryTriggerFromJson(present(json, "trigger"));
-      const correlation = entries.map(correlationFromJson);
-      const payload = optionalField(json, "payload");
-      const variables = optionalField(json, "variables") === undefined ? [] : bindingsAt(json, "variables");
-      const delivery = {
-        occurrence: ref, trigger, correlation, payload: payload === undefined ? null : valueAt(payload), variables, atMs, conditionChoices,
-      };
-      return [{ tag: InputTag.Deliver, payload: delivery }, null];
-    }
-    case "timerFire": {
-      const ref = occurrence();
-      const logicalTimeMs = get(nat.decode(objValD(json, "logicalTimeMs")));
-      return [{ tag: InputTag.TimerFire, payload: { occurrence: ref, logicalTimeMs, atMs, conditionChoices } }, null];
-    }
-    case "effectResult": {
-      const ref = occurrence();
-      const outcome = effectOutcomeFromJson(present(json, "outcome"));
-      return [{ tag: InputTag.EffectResult, payload: { occurrence: ref, outcome, atMs, conditionChoices } }, null];
-    }
-    case "cancelInstance": {
-      const processInstanceId = get(stringField(json, "processInstanceId"));
-      return [{ tag: InputTag.CancelInstance, payload: { processInstanceId, atMs, conditionChoices } }, null];
-    }
-  }
-  throw new Refusal(`unknown stimulus kind ${kind}`);
+  const read = inputs(kind);
+  if (read === undefined) throw new Refusal(`unknown stimulus kind ${kind}`);
+  return read(json, atMs, conditionChoices);
 }
 
 const stimulusForms: Readonly<Record<string, readonly [readonly string[], readonly string[]]>> = {

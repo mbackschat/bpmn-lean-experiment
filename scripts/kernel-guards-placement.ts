@@ -293,6 +293,44 @@ export function dynamicCodeFindings(tree: KernelTree): string[] {
   return findings;
 }
 
+/**
+ * Guard 11's decoder clause (K1; ARCHITECTURE-SPEC "codecs decode through lookup tables that return a refusal code"):
+ * a TypeScript decoder (a codec-layer module, or any `...FromJson` function) reads a wire kind through a table whose
+ * miss is the refusal, never a `case` on a string literal or a comparison of a `kind` with one. A table typed by the
+ * kind's enum is checked complete by the compiler, which a `switch` over a plain string never is.
+ */
+export function codecTableFindings(tree: KernelTree): string[] {
+  if (tree.typeScript.length === 0) return [emptyInputFinding(11, "TypeScript kernel modules")];
+  const findings: string[] = [];
+  const codecLayer = (file: string): boolean => file === `${kernelPrefix}il/codec.ts` || file.startsWith(`${kernelPrefix}il/codec/`);
+  for (const source of tree.typeScript) {
+    const { tokens } = source;
+    const scopes: Array<readonly [number, number]> = codecLayer(source.file) ? [[0, tokens.length]] : [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (tokens[i]?.text !== "function" || !/FromJson$/u.test(tokens[i + 1]?.text ?? "")) continue;
+      const open = tokens.findIndex((token, index) => index > i && token.text === "{");
+      if (open !== -1) scopes.push([open, closeOf(tokens, open)]);
+    }
+    const reported = new Set<number>();
+    for (const [from, to] of scopes) {
+      for (let i = from; i < to; i += 1) {
+        const token = tokens[i];
+        if (token === undefined || reported.has(i)) continue;
+        if (token.text === "case" && tokens[i + 1]?.kind === TokenKind.String) {
+          reported.add(i);
+          if (!isJustified(source, token.line, 11)) findings.push(finding(11, source, token.line, `case "${tokens[i + 1]?.text}" decodes a wire kind by switch, not by table`));
+        }
+        if ((token.text === "===" || token.text === "!==") && tokens[i + 1]?.kind === TokenKind.String &&
+          tokens.slice(Math.max(from, i - 3), i).some((before) => before.text === "kind")) {
+          reported.add(i);
+          if (!isJustified(source, token.line, 11)) findings.push(finding(11, source, token.line, `compares kind with "${tokens[i + 1]?.text}" instead of a table lookup`));
+        }
+      }
+    }
+  }
+  return findings;
+}
+
 /** The kernel's own tests, plus the differential modules that feed it: its targets and the scenario discovery. */
 function isDiscoverySurface(file: string): boolean {
   return /^packages\/kernel\/test\/[^/]+\.ts$/u.test(file) ||

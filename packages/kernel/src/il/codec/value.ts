@@ -223,6 +223,17 @@ export function inductive<T extends { readonly tag: string }>(name: string, cons
   };
 }
 
+/**
+ * A decoder table over a wire kind whose members are an enum's values (the architecture's "codecs decode through
+ * lookup tables that return a refusal code"): typed by the enum, so the compiler requires a decoder for every member,
+ * which a `switch` over a plain string never checks, and read through a `Map`, so a kind outside the enum, an
+ * `Object.prototype` name included, finds no decoder and the caller refuses it.
+ */
+export function kindTable<K extends string, D>(decoders: Readonly<Record<K, D>>): (kind: string) => D | undefined {
+  const table = new Map<string, D>(Object.entries(decoders) as Array<[string, D]>);
+  return (kind) => table.get(kind);
+}
+
 /** A Lean inductive whose constructors are all nullary, mirrored as a plain string enum. */
 export function nullary<E extends string>(name: string, members: Readonly<Record<E, E>>): Codec<E> {
   const table = new Map<string, E>(Object.entries<E>(members));
