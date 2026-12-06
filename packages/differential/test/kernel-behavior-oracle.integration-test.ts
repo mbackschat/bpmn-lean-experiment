@@ -41,7 +41,9 @@ import {
   populationClockMs,
 } from "@bpmn-lean/differential";
 import type { PopulationResultDocument, ScenarioDisagreement, ValueDisagreement } from "@bpmn-lean/differential";
-import { decodeProgram, parseStrict, runFixture, runHostView, runPopulation, runScenario } from "@bpmn-lean/kernel";
+import {
+  decodeProgram, elementHeader, parseStrict, programElement, runFixture, runHostView, runPopulation, runScenario,
+} from "@bpmn-lean/kernel";
 import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 import { withScriptResults } from "@bpmn-lean/temporal-host/testing";
 
@@ -54,6 +56,7 @@ import {
 import { projectRoot, scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { populationPrograms } from "./population-programs.ts";
+import { classifyFinalState, FinalState, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
 import { DiscoveredKind, discoverScenarios, kernelProgramFor, scenarioKernelInput } from "./scenario-discovery.ts";
 import type { CanonicalResult, DiscoveredScenario, ScenarioDocument } from "./scenario-discovery.ts";
 
@@ -95,6 +98,10 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
   const directory = await mkdtemp(path.join(tmpdir(), "bpmn-kernel-oracle-"));
   const kernelDisagreements: Array<OracleDisagreement> = [];
   const evidenceDisagreements: Array<EvidenceDisagreement> = [];
+  // A refused comparison is a harness or infrastructure failure on one side, never a classifiable disagreement.
+  const refused: unknown[] = [];
+  const unstable: string[] = [];
+  let leftovers = 0;
   let populationCount = 0;
   let evidenceCount = 0;
   let messageAddresses = 0;
@@ -114,6 +121,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
           await writeFile(digestsPath, JSON.stringify(digests), "utf8");
           const lean = await runLeanKernelPopulation(digestsPath, sourcePaths, scenarioPath);
           const typeScript = wireValue(runPopulation(sources, scenario.document, digests)) as PopulationResultDocument;
+          unstable.push(...unstablePopulationStates(typeScript.processStates).map((why) => `${label(scenario)}: ${why}`));
           const difference = compared(label(scenario), lean, typeScript);
           if (difference !== null) kernelDisagreements.push(difference);
           if (scenario.evidence === null) break;
@@ -144,6 +152,15 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
             const lean = await runLeanKernelHostView(programPath, runPath) as HostViewRun;
             const hosted = wireValue(runHostView(input.program, document)) as HostViewRun;
             typeScript = hosted.result;
+            const decoded = decodeProgram(input.program);
+            if (!decoded.ok) throw new Error(`${label(scenario)}: ${decoded.refusal}`);
+            const program = decoded.value;
+            const final = classifyFinalState(hosted.hostViews as unknown as ReadonlyArray<HostViewJson>, (element) => {
+              const found = programElement(program, element);
+              return found === null ? null : elementHeader(found).parent;
+            });
+            if (final.kind === FinalState.Unstable) unstable.push(`${label(scenario)}: ${final.reason}`);
+            if (final.kind === FinalState.Leftover) leftovers += 1;
             const difference = compared(label(scenario), lean, hosted);
             if (difference !== null) kernelDisagreements.push(difference);
             for (const address of lean.hostViews.flatMap((view) => view.addresses ?? [])) {
@@ -161,6 +178,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
               effectInputs: effectInputsOf(document),
             }) }],
           );
+          if (comparison.kind === ComparisonKind.Refused) refused.push({ scenario: label(scenario), ...comparison });
           if (comparison.kind === ComparisonKind.Disagreement) {
             evidenceDisagreements.push({
               scenario: label(scenario),
@@ -179,6 +197,8 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
   assert.ok(scenarios.length > populationCount && populationCount > 0, "discovery found no scenarios of a required kind");
   assert.ok(evidenceCount > 0, "discovery found no retained CIB evidence");
   assert.ok(messageAddresses > 0 && signalAddresses > 0, "the host views registered no Message or no Signal address");
+  // The stable-state check reached its leftover rule: a renamed host-view field would otherwise pass every scenario.
+  assert.ok(leftovers > 0, "no final state ended running with a stable leftover");
   const violations = ledgerViolations(
     new Map(evidenceDisagreements.map(({ evidence, disagreement }) => [evidence, disagreementLocation(disagreement)])),
     retained, ledger);
@@ -187,12 +207,12 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
     `scenarios ${String(scenarios.length - populationCount)}, populations ${String(populationCount)}, ` +
       `retained CIB results ${String(evidenceCount)}, kernel disagreements ${String(kernelDisagreements.length)}, ` +
       `evidence disagreements ${String(evidenceDisagreements.length)}, classified ${String(ledger.length)}, ` +
-      `host-view addresses ${String(messageAddresses)} Message and ${String(signalAddresses)} Signal`,
+      `host-view addresses ${String(messageAddresses)} Message and ${String(signalAddresses)} Signal, stable leftovers ${String(leftovers)}`,
   );
   assert.deepEqual(
-    { kernelDisagreements, violations },
-    { kernelDisagreements: [], violations: { unlisted: [], moved: [], agreeing: [], orphaned: [] } },
-    [...kernelDisagreements, ...evidenceDisagreements.filter(({ evidence }) => reported.has(evidence))]
+    { kernelDisagreements, refused, unstable, violations },
+    { kernelDisagreements: [], refused: [], unstable: [], violations: { unlisted: [], moved: [], agreeing: [], orphaned: [] } },
+    [...kernelDisagreements, ...refused, ...unstable, ...evidenceDisagreements.filter(({ evidence }) => reported.has(evidence))]
       .map((entry) => JSON.stringify(entry)).join("\n"),
   );
 });

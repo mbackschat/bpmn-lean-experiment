@@ -258,3 +258,14 @@ test("keeps an effect input the reference observed, one after a command without 
   keeps([], ["complete-effect"]);
   keeps(["start"], []);
 });
+
+test("a result whose outcome is not semantic is refused, never compared, even against an identical one", () => {
+  for (const kind of ["harnessFailure", "infrastructureFailure"]) {
+    const failed: CanonicalResult = { ...recut([], null), outcome: { kind } };
+    assert.deepEqual(compareTargetResults(evidence(failed), [kernel(failed)]),
+      { kind: ComparisonKind.Refused, target: DifferentialTarget.RetainedCibEvidence, outcome: { kind } });
+    assert.deepEqual(compareTargetResults(evidence(), [kernel(), { target: DifferentialTarget.KernelTs, result: failed }]),
+      { kind: ComparisonKind.Refused, target: DifferentialTarget.KernelTs, outcome: { kind } });
+  }
+  assert.equal(compareTargetResults(evidence(), [kernel()]).kind, ComparisonKind.Agreement, "a semantic pair still compares");
+});

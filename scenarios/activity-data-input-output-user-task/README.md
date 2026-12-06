@@ -6,7 +6,7 @@ The [registered profile](../../profiles/bpmn-2.0.2/README.md) binds four answer-
 
 - [Present input and output](present.scenario.json): copy `claim-4711` into the open task and route the submitted `approve` decision into the Process Property on completion.
 - [Explicit null](null.scenario.json): treat null as an available input and a supplied output, preserving it at both lifecycle boundaries.
-- [Absent input](absent.scenario.json): start with no Process binding and retain the incoming token without arming a task or Activity-local scope.
+- [Absent input](absent.scenario.json): start with no Process binding; the task's occurrence begins and is published Ready (held, PD2), without arming a task or Activity-local scope.
 - [Omitted output](omitted.scenario.json): refuse an empty completion while preserving the open task and its copied input.
 
 The two Properties, data items, and associations use distinct identifiers so parser-reference resolution, copied-input publication, submitted-output matching, and association-routed Process writes cannot agree by name coincidence. The model carries no CIB Data Association target; the profile's CIB relationships cover only the reused User Task lifecycle and exact occurrence-addressed completion boundary.

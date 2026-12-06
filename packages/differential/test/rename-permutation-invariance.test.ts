@@ -367,7 +367,7 @@ async function renamedDisagreement(scenarioPath: string, scenario: ScenarioDocum
   // Both results are the kernel's, so its codes and scopes count; open waits are compared in their canonical order.
   const comparison = compareTargetResults({ target: DifferentialTarget.KernelTs, result: scopesSorted(expected) },
     [{ target: DifferentialTarget.Kernel, result: scopesSorted(actual) }]);
-  return comparison.kind === ComparisonKind.Disagreement ? JSON.stringify(comparison.disagreement) : null;
+  return comparison.kind === ComparisonKind.Agreement ? null : JSON.stringify(comparison);
 }
 
 /**
