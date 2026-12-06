@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
+import { kernelProfileOptions, ParserWarningException, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import type { KernelRead } from "@bpmn-lean/bpmn-source";
 
 const bpmn = "http://www.omg.org/spec/BPMN/20100524/MODEL";
@@ -19,12 +19,15 @@ function model(body: string, roots = "", namespaces = `xmlns:tns="${target}"`, p
 ${roots}<bpmn:process id="P" isExecutable="true" ${process}>${body}</bpmn:process></bpmn:definitions>`;
 }
 
-const read = (xml: string): Promise<KernelRead> => readKernelProgram({
+/** The relations that prove both parser-warning exceptions safe, which every catalog profile selects. */
+const exceptions = Object.values(ParserWarningException);
+
+const read = (xml: string, relations: readonly string[] = exceptions): Promise<KernelRead> => readKernelProgram({
   bytes: new TextEncoder().encode(xml),
   overlay: null,
   profile: "any-profile",
   limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
-}, kernelProfileOptions([]));
+}, kernelProfileOptions(relations));
 
 async function refused(xml: string, code: string, evidence?: string): Promise<void> {
   const result = await read(xml);
@@ -57,6 +60,24 @@ test("a signal reference prefixed with the target namespace's root prefix binds"
   // Pinned `BpmnParse:3542` resolves a signalRef the same way.
   assert.match(await admitted(model(catching(`<bpmn:signalEventDefinition signalRef="tns:Sg"/>`), message)),
     /"signalRef":\{"namespace":"urn:t","localName":"Sg"\},"name":\{"literal":\{"value":"present"\}\}/u);
+});
+
+test("a parser warning is admitted only under the relation that proves it safe, and the two exceptions are the only ones", async () => {
+  const qualified = model(catching(`<bpmn:messageEventDefinition messageRef="tns:Msg"/>`), message);
+  const lean = `xmlns:tns="${target}" xmlns:bpmnLean="urn:bpmn-lean:bpmn:extensions:v1"`;
+  const form = `<bpmn:extensionElements><bpmnLean:structuredForm>{}</bpmnLean:structuredForm></bpmn:extensionElements>`;
+  const rendered = model(`<bpmn:userTask id="U"><bpmn:rendering id="R">${form}</bpmn:rendering></bpmn:userTask>`, "", lean);
+  for (const xml of [qualified, rendered]) {
+    const unproved = await read(xml, []);
+    assert.ok(unproved.kind === "refused" && unproved.code === "parser.warning", JSON.stringify(unproved));
+  }
+  assert.ok((await read(qualified, [ParserWarningException.BoundReference])).kind === "read");
+  assert.ok((await read(rendered, [ParserWarningException.OpaqueRendering])).kind === "read");
+  assert.ok((await read(rendered, [ParserWarningException.BoundReference])).kind === "refused");
+  assert.deepEqual(Object.keys(ParserWarningException).sort(), ["BoundReference", "OpaqueRendering"]);
+  // The same unparsable content outside a rendering refuses with both exceptions selected.
+  const outside = await read(model(`<bpmn:userTask id="U">${form}</bpmn:userTask>`, "", lean));
+  assert.ok(outside.kind === "refused" && outside.code === "parser.warning", JSON.stringify(outside));
 });
 
 test("a warning's position is read as saxen reports it, zero-based, so content past a rendering is not taken for its own", async () => {

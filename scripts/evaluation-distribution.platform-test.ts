@@ -327,10 +327,13 @@ test("every effect descriptor an advertised model binds has a declared handler w
 
   const bound = new Map<string, string[]>();
   for (const [source, profile] of advertised) {
+    // The platform reads under the profile's relations (`engine-api` `definition.ts`), which decide its parser warnings.
+    const relations = (JSON.parse(await readFile(path.join(projectRoot, "profiles", profile, "profile.json"), "utf8")) as
+      { bpmn: { relationships: string[] } }).bpmn.relationships;
     const read = await reader.readKernelProgram({
       bytes: new Uint8Array(await readFile(path.join(projectRoot, source))), overlay: null, profile,
       limits: { maxBytes: 1 << 20, parserDeadlineMs: 10_000 },
-    });
+    }, reader.kernelProfileOptions(relations));
     assert.equal(read.kind, "read", `${source} must be readable by the reader the platform uses`);
     if (read.kind !== "read") continue;
     for (const descriptor of boundDescriptors(read.program)) {

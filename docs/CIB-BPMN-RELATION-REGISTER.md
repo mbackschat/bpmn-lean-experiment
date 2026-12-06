@@ -22,7 +22,7 @@ The counts below cover only entries recorded by this project, including the sepa
 
 | Lane | Recorded entries | Open candidates | Meaning |
 |---|---:|---:|---|
-| Normative agreement records | 24 | 0 | A bounded BPMN requirement and pinned CIB observation agree; candidates remain unapproved |
+| Normative agreement records | 26 | 0 | A bounded BPMN requirement and pinned CIB observation agree; candidates remain unapproved |
 | Permitted operational details | 18 | 0 | CIB or the oracle adapter chooses host mechanics without changing required BPMN observations |
 | Confirmed normative deviations | 0 | 13 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 41 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
@@ -553,6 +553,26 @@ The repository-wide audit on 2026-07-24 found no previously visited observation 
 **Evidence:** At pinned `834a9874`, a looping Call is no scope of its own (`BpmnParse.java:3997-4004`), so each instance's execution evaluates the Call's `camunda:in` (`CallableElementActivityBehavior.java:116`, `CallableElement.java:88-90`), starts one called instance, and receives its `camunda:out` through `passOutputVariables` before the instance completes (`CallableElementActivityBehavior.java:132-139`). The retained [Call body witnesses](../scenarios/open-rows/multi-instance-call-activity/README.md) (CIB Seven `2.2.0`) agree in both modes and both generation forms: equal reviewers give distinct called instances, reversed completion orders, cardinality bodies, quorum completion conditions cancelling the open called instances, an interrupting Timer on the body while called work remains, a called Error caught on the body, and two Calls forked in one closure. The retained answers of retake 43271426944 agree too: `camunda:in` reading the counters (`parallel-counters-in`, `sequential-counters-in`), a `camunda:out` named like the item that the completion condition reads (`sequential-item-out`), a called instance ending by Terminate or by an Error no catcher takes, which returns normally either way (`parallel-child-terminates`, `parallel-child-endings`), a called instance returning a new collection (`sequential-worklist`), and structured items mapped in (`call-parallel-structured-equal-lines`, `call-sequential-structured-equal-lines`). `error-multi-instance/sequential-second-instance-fails` and `escalation-multi-instance/parallel-interrupting` and `sequential-non-interrupting` agree with Call bodies too.
 
 **Boundary:** Collection and cardinality Call bodies of both CIB profiles, called instances of the same deployment, public task, variable and Process-existence observations, including the Call's `camunda:in` reading the item and the counters, its `camunda:out` writing the item local, and a called instance's Terminate or uncaught Error, which ends only that called instance (`CIB-INT-0007`, `CIB-INT-0013`). A `camunda:out` targeting a counter stays refused (`CIB-LIM-0004`, `CIB-LIM-0020`); compensation of called instances stays with `CIB-DEV-0012`. No Temporal refinement is claimed beyond the registered pipeline cases.
+
+### CIB-AGR-0025 — content inside a User Task rendering is opaque to execution
+
+**Status:** Selected agreement under every catalog profile: the reader admits a parser warning raised inside a User Task's `bpmn:rendering` only when the selected profile names this entry (`ParserWarningException.OpaqueRendering`, `packages/bpmn-source/src/kernel-reader/source.ts`), and keeps the content in the exact source bytes.
+
+**BPMN basis:** BPMN 2.0.2 §10.3.3 makes `renderings` a hook for UI rendering through the extension mechanism and states that a User Task "can be deployed on any compliant implementation, irrespective of the fact whether the implementation supports specified rendering methods or not"; its content carries no execution meaning.
+
+**Evidence:** At pinned `834a9874`, `BpmnParse#parseUserTask` (`BpmnParse.java:2790`) and the rest of `BpmnParse.java` read no `rendering` element. The retained [expense exception review](../scenarios/expense-exception-review/README.md) witnesses (CIB Seven `2.2.0`) deploy and run a User Task whose rendering holds `bpmnLean:structuredForm` content the parser cannot type.
+
+**Boundary:** A parser warning whose position lies inside a `bpmn:rendering` of a `bpmn:UserTask`, positions read as saxen reports them, from zero. A warning anywhere else refuses as `parser.warning`.
+
+### CIB-AGR-0026 — a prefixed Message or Signal reference names the in-document element by its identifier
+
+**Status:** Selected agreement under every catalog profile: the reader binds a `messageRef` or `signalRef` the parser leaves unresolved only when the selected profile names this entry (`ParserWarningException.BoundReference`, `packages/bpmn-source/src/kernel-reader/source.ts`, `bindReference` in `references.ts`), and refuses any other form as `source.reference`.
+
+**BPMN basis:** BPMN 2.0.2 §15.3 references across files by QName, whose local part "is expected to be the ID of the element" and whose prefix is the namespace associated with the referenced definitions; a prefix bound to the document's own `targetNamespace` therefore names an element of the same document.
+
+**Evidence:** At pinned `834a9874`, `BpmnParse#parseDefinitionsAttributes` reads the root Definitions' prefix bindings (`BpmnParse.java:388-397`), `resolveName` qualifies a reference by its prefix's namespace or, unprefixed, by the `targetNamespace` (`:400-411`), and the Message (`:1264`) and Signal (`:3542`) lookups use it. The retained [event-reference forms](../scenarios/open-rows/event-reference-forms/README.md) witness `message-ref-qname-message-delivered` (CIB Seven `2.2.0`) delivers a Message referenced as `tns:Message_Reply`.
+
+**Boundary:** `messageRef` and `signalRef` prefixed with a prefix the root Definitions bind to the `targetNamespace`, naming an element of the expected type. A prefix bound elsewhere or below the root, and a prefixed `errorRef` or `escalationRef`, which CIB looks up by its raw text (`errorRef` at `:1217` and `:3146`, `escalationRef` at `:3676` and `:3689`), refuse as `source.reference`.
 
 ## Interpretation register
 

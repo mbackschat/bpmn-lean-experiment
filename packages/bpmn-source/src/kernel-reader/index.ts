@@ -42,7 +42,7 @@ export { defaultKernelProfileOptions, kernelProfileOptions } from "./wire.js";
 export type { KernelJson, KernelProfileOptions } from "./wire.js";
 export { ReadRefusalCode } from "./model.js";
 export type { SourceFactNotCarried } from "./model.js";
-export { declaredSourceEncoding } from "./source.js";
+export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
 
 /**
@@ -231,7 +231,7 @@ async function readDecisionResources(source: KernelSource): Promise<KernelJson[]
 /** Reads one BPMN source to the kernel IL; `options` are copied into the Program and select nothing here. */
 export async function readKernelProgram(source: KernelSource, options: KernelProfileOptions = defaultKernelProfileOptions): Promise<KernelRead> {
   try {
-    const parsed = await parseKernelSource(source);
+    const parsed = await parseKernelSource(source, options.relations);
     const rootElements = asElementArray(parsed.definitions.rootElements) ?? [];
     const processes = rootElements.filter((element) => element.$type === "bpmn:Process");
     for (const element of rootElements) {

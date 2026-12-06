@@ -2,6 +2,7 @@ export {
   declaredSourceEncoding,
   defaultKernelProfileOptions,
   kernelProfileOptions,
+  ParserWarningException,
   readKernelProgram,
   ReadRefusalCode,
 } from "./kernel-reader/index.js";

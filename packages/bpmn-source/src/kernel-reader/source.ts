@@ -208,8 +208,22 @@ async function readOverlay(source: KernelSource): Promise<OverlayFacts> {
   return { bindings: bound, inertAttributes: new Set(inert.map((entry) => `${entry.namespaceUri}#${entry.localName}`)) };
 }
 
-/** Reads bytes to a parsed tree, refusing only what cannot be read faithfully; exact bytes stay with the caller. */
-export async function parseKernelSource(source: KernelSource): Promise<ParsedSource> {
+/**
+ * The parser warnings a relation proves safe, each keyed to the register entry that does; a profile admits one only by
+ * selecting that relation, and every other warning refuses as `parser.warning`.
+ */
+export const ParserWarningException = {
+  /** Content inside a User Task's `rendering` is opaque: BPMN 2.0.2 §10.3.3 deploys it without support (CIB-AGR-0025). */
+  OpaqueRendering: "CIB-AGR-0025",
+  /** A prefixed `messageRef` or `signalRef` the reader binds to an in-document element (`bindReference`, CIB-AGR-0026). */
+  BoundReference: "CIB-AGR-0026",
+} as const;
+
+/**
+ * Reads bytes to a parsed tree, refusing only what cannot be read faithfully; exact bytes stay with the caller.
+ * `relations` are the selected profile's, which decide only the parser-warning exceptions.
+ */
+export async function parseKernelSource(source: KernelSource, relations: readonly string[]): Promise<ParsedSource> {
   if (source.bytes.byteLength > source.limits.maxBytes) {
     refuse(ReadRefusalCode.SourceTooLarge, `${source.bytes.byteLength} bytes`);
   }
@@ -232,10 +246,13 @@ export async function parseKernelSource(source: KernelSource): Promise<ParsedSou
   }
   const definitions = asElement(imported.rootElement);
   if (definitions === undefined) return refuse(ReadRefusalCode.ParserFailure, "no root element");
+  const proves = (relation: string): boolean => relations.includes(relation);
   for (const warning of imported.warnings) {
-    if (isOpaqueRenderingWarning(xml, warning.evidence)) continue;
+    if (proves(ParserWarningException.OpaqueRendering) && isOpaqueRenderingWarning(xml, warning.evidence)) continue;
     const reference = imported.references.get(warning);
-    if (reference === undefined) throw new ReadRefusal(ReadRefusalCode.ParserWarning, warning.element?.id ?? null, warning.evidence);
+    if (reference === undefined || !proves(ParserWarningException.BoundReference)) {
+      throw new ReadRefusal(ReadRefusalCode.ParserWarning, warning.element?.id ?? null, warning.evidence);
+    }
     bindReference(reference, definitions, imported.located.keys());
   }
   const cardinality = firstContainmentCardinalityMismatch(xml, imported.located);

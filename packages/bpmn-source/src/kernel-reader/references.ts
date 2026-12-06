@@ -13,8 +13,8 @@ import { ReadRefusal, ReadRefusalCode, optionalId } from "./model.js";
 /**
  * The reference properties pinned CIB qualifies with the Definitions' `targetNamespace` through
  * `BpmnParse#resolveName`, with the type each must reach: `messageRef` (`BpmnParse:1264`) and `signalRef`
- * (`BpmnParse:3542`). CIB looks an `errorRef` or `escalationRef` up by its raw text (`BpmnParse:1217`, `:3146`), so a
- * prefixed one never names the declared Error or Escalation there.
+ * (`BpmnParse:3542`). CIB looks an `errorRef` (`BpmnParse:1217`, `:3146`) or `escalationRef` (`:3676`, `:3689`) up
+ * by its raw text, so a prefixed one never names the declared Error or Escalation there.
  */
 const qualified: ReadonlyMap<string, string> = new Map([
   ["bpmn:messageRef", "bpmn:Message"],
