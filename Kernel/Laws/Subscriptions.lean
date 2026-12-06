@@ -531,7 +531,7 @@ theorem armScope_keeps {inv : State → Prop} {ctx : Ctx} (ops : SubscriptionsOp
     · cases subscribing
 
 /-- `Hooks.written` told of no writes changes nothing: what the T57 join and scope-entry diamonds ask of their hooks
-(`Proofs.Concurrency.registered_unwritten`). -/
+(`Proofs.Step.registered_unwritten`). -/
 theorem offerWrites_nil (ctx : Ctx) (state : State) : Feature.Subscriptions.offerWrites ctx [] state = .ok state := by
   unfold Feature.Subscriptions.offerWrites
   rfl

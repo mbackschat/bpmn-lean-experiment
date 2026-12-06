@@ -1,10 +1,8 @@
 module
 
 public import Kernel.Laws.Flow
-public import Kernel.Laws.Registry
 public import Kernel.Laws.Step.ScopeEntry
 public import Kernel.Laws.State.Fields
-public import Kernel.Laws.Subscriptions
 
 /-! # Proofs: two join arrivals commute (T57, DC16)
 
@@ -20,13 +18,6 @@ continues alike in either order. Nothing executable imports this module.
 namespace Kernel.Proofs.Concurrency
 
 open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
-
-/-- The registered hooks, told of no writes, change nothing (`Laws.Subscriptions.offerWrites_nil`): the premise the join
-diamond and the scope-entry diamond (`Laws.Step.scope_entries_commute`) take of their hooks, so both hold of the real
-hooks from a state that logged no write, as a conclusion (`Step.conclude`) and an input's start leave it. -/
-theorem registered_unwritten (ctx : Ctx) (t : State) : Registry.hooks.written ctx [] t = .ok t := by
-  rw [Laws.Registry.hooks_written]
-  exact Laws.Subscriptions.offerWrites_nil ctx t
 
 /-- The micro-step of `unit` that moves a token on `flow` into the join `join` in `scope`: it begins a fresh occurrence
 there and runs Flow's join on it, as `Step.moveToken` journals a flow token's arrival. -/

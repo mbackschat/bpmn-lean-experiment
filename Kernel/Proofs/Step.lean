@@ -1010,4 +1010,12 @@ theorem registered_calledIdentityUnique : Former.CalledIdentityUnique Registry.h
     ⟨fun _ member _ called => after.2.named.owner after.1 member called, after.2, placedAfter,
       Former.identitiesApart_of after.1 after.2 (Former.ownersPlaced_of after.1 after.2 placedAfter.placed apart)⟩
 
+/-- The registered hooks, told of no writes, change nothing (`Laws.Subscriptions.offerWrites_nil`): the premise the join
+diamond (`Proofs.Concurrency.join_arrivals_commute`) and the scope-entry diamond (`Laws.Step.scope_entries_commute`)
+take of their hooks, so both hold of the real hooks from a state that logged no write, as a conclusion
+(`Step.conclude`) and an input's start leave it. -/
+theorem registered_unwritten (ctx : Ctx) (t : State) : Registry.hooks.written ctx [] t = .ok t := by
+  rw [Laws.Registry.hooks_written]
+  exact Laws.Subscriptions.offerWrites_nil ctx t
+
 end Kernel.Proofs.Step
