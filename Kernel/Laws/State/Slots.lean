@@ -543,6 +543,10 @@ theorem mem_runList {m : RunMap} {run : CompensationRun} : run ∈ runList m ↔
 theorem runList_eq (m : RunMap) : runList m = m.toList.map fun entry => entry.2.toRun entry.1 := by
   unfold runList; rfl
 
+/-- The run list holds one run per entry of the run map. -/
+theorem length_runList (m : RunMap) : (runList m).length = m.size := by
+  rw [runList_eq, List.length_map, Std.ExtTreeMap.length_toList]
+
 theorem runList_nodup (m : RunMap) : ((runList m).map (·.key)).Nodup := by
   have keys : (runList m).map (·.key) = m.toList.map (·.1) := by
     simp only [runList, List.map_map]

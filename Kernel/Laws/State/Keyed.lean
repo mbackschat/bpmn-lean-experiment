@@ -476,6 +476,40 @@ theorem mem_refold {f : ν → ν} {m : TreeMap κ ν compare}
   obtain ⟨other, otherIn, rfl⟩ := mem_refold_of inside
   rwa [apart other otherIn old member same] at inside
 
+/-- Inserting entries under distinct keys the map does not hold grows it by their number (multiplicity, K0.14). -/
+theorem size_foldl_insert {α μ : Type} (k : α → κ) (v : α → μ) :
+    ∀ {l : List α} {m : TreeMap κ μ compare}, (∀ a ∈ l, k a ∉ m) → (l.map k).Nodup →
+      (l.foldl (fun acc a => acc.insert (k a) (v a)) m).size = m.size + l.length
+  | [], _, _, _ => rfl
+  | a :: rest, m, fresh, nodup => by
+    rw [List.map_cons, List.nodup_cons] at nodup
+    have absent : m.contains (k a) = false := Bool.eq_false_iff.mpr fun found =>
+      fresh a (List.mem_cons_self ..) (Std.ExtTreeMap.mem_iff_contains.mpr found)
+    rw [List.foldl_cons, size_foldl_insert k v (fun b inside listed => ?_) nodup.2, Std.ExtTreeMap.size_insert, absent,
+      List.length_cons]
+    · simp only [Bool.false_eq_true, ↓reduceIte]; omega
+    · rcases Std.ExtTreeMap.mem_insert.mp listed with same | old
+      · exact nodup.1 (List.mem_map.mpr ⟨b, inside, (Std.LawfulEqOrd.eq_of_compare same).symm⟩)
+      · exact fresh b (List.mem_cons_of_mem _ inside) old
+
+/-- Moving every entry of a map to a key no other entry moves to keeps its size (multiplicity, K0.14): the form of
+`Laws.State.MovedAt.apart` and `Laws.State.TouchedCovers.apart`. -/
+theorem size_moved {μ : Type} (move : κ → ν → κ × μ) {m : TreeMap κ ν compare}
+    (apart : ∀ k v k' v', m[k]? = some v → m[k']? = some v' → (move k v).1 = (move k' v').1 → k = k') :
+    (m.foldl (fun acc k x => acc.insert (move k x).1 (move k x).2) (∅ : TreeMap κ μ compare)).size = m.size := by
+  have found : ∀ {p : κ × ν}, p ∈ m.toList → m[p.1]? = some p.2 := Std.ExtTreeMap.mem_toList_iff_getElem?_eq_some.mp
+  rw [Std.ExtTreeMap.foldl_eq_foldl_toList, size_foldl_insert (fun p => (move p.1 p.2).1) (fun p => (move p.1 p.2).2)
+    (fun _ _ inside => Std.ExtTreeMap.not_mem_empty inside)
+    (List.pairwise_map.mpr (Std.ExtTreeMap.distinct_keys_toList.imp_of_mem fun am bm differ same =>
+      differ (by rw [apart _ _ _ _ (found am) (found bm) same]; exact Std.ReflCmp.compare_self)))]
+  simp [Std.ExtTreeMap.length_toList]
+
+/-- A refold that moves no two entries to one key keeps the map's size (multiplicity, K0.14). -/
+theorem size_refold {f : ν → ν} {m : TreeMap κ ν compare}
+    (apart : ∀ (k : κ) (v : ν) (k' : κ) (v' : ν), m[k]? = some v → m[k']? = some v' → key (f v) = key (f v') → k = k') :
+    (refold key f m).size = m.size :=
+  size_moved (fun _ v => (key (f v), f v)) apart
+
 /-- A filter every entry passes keeps the map. -/
 theorem filter_eq_self {m : TreeMap κ ν compare} {f : κ → ν → Bool} (all : ∀ k value, m[k]? = some value → f k value = true) :
     m.filter f = m := by

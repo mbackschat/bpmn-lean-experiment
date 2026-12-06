@@ -1024,6 +1024,39 @@ theorem compact_covered {t : State} (ran : compactSpec schedule start log u = .o
     obtain ⟨entry, member, named⟩ := List.mem_map.mp standing
     exact named ▸ issuedAfter.scopes entry member
 
+/-- **Multiplicity across the commit** (K0.14): where the closure's touched entries cover the state it renames
+(`CommitCovers`, which `ordered_covers` gives the commit), the commit moves each entry of a keyed map to a key no other
+entry moves to (`TouchedCovers.apart`, `MovedAt.apart`), so it keeps every map's number of entries. -/
+theorem compact_sizes {t : State} (ran : compactSpec schedule start log u = .ok t) (covers : CommitCovers schedule start log u) :
+    t.scopeMap.size = u.scopeMap.size ∧ t.variables.size = u.variables.size ∧ t.occurrenceMap.size = u.occurrenceMap.size ∧
+      t.openItems.size = u.openItems.size ∧ t.slots.parkedMap.size = u.slots.parkedMap.size ∧
+      t.slots.heldMap.size = u.slots.heldMap.size ∧ t.slots.multiInstanceMap.size = u.slots.multiInstanceMap.size := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  have frame := advance_frame (commitRenaming schedule start log u) (assign schedule start log u).2 (renameState (commitRenaming schedule start log u) (commitPositioning schedule start log u) (commitRekey schedule start log u) u)
+  unfold compacted
+  rw [frame]
+  dsimp only
+  rw [renameState_scopes, renameState_variables, renameState_occurrences, renameState_openItems, renameState_slots,
+    renameSlots_eq]
+  exact ⟨size_refold (by simpa only [renameScopeOccurrence_eq] using covers.scopes.apart),
+    size_moved _ covers.variables.apart,
+    size_refold (by simpa only [renameOccurrence_eq] using covers.occurrences.apart),
+    by simpa only [renameOpenItem_eq] using size_moved _ covers.items.apart, size_moved _ covers.parked.apart,
+    size_moved _ covers.held.apart, size_moved _ covers.bodies.apart⟩
+
+/-- **Multiplicity of the compensation runs across the commit** (K0.14): a commit that renames no two runs onto one key
+keeps their number (`compact_runs_perm`). -/
+theorem compact_runs_size {t : State} (ran : compactSpec schedule start log u = .ok t)
+    (moved : CompensationMoved (commitRenaming schedule start log u) u.slots.compensation)
+    (apart : ∀ a ∈ u.slots.compensation.runs, ∀ b ∈ u.slots.compensation.runs,
+      renameScope (commitRenaming schedule start log u) a.scope = renameScope (commitRenaming schedule start log u) b.scope →
+        renameName (commitRenaming schedule start log u) a.trigger = renameName (commitRenaming schedule start log u) b.trigger →
+        a.scope = b.scope ∧ a.trigger = b.trigger) :
+    t.slots.compensation.runMap.size = u.slots.compensation.runMap.size := by
+  have counted := (compact_runs_perm ran moved apart).length_eq
+  rwa [List.length_map, runs_eq, runs_eq, length_runList, length_runList] at counted
+
 end Covers
 
 end Kernel.Laws.Step
