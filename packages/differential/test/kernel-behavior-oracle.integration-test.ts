@@ -54,6 +54,7 @@ import {
 import { projectRoot, scriptTimeoutMs } from "./pipeline-target-support.ts";
 import { populationStepDigests } from "./population-digest.ts";
 import { populationPrograms } from "./population-programs.ts";
+import { unstableFinalState, type HostViewJson } from "./stable-state.ts";
 import { DiscoveredKind, discoverScenarios, kernelProgramFor, scenarioKernelInput } from "./scenario-discovery.ts";
 import type { CanonicalResult, DiscoveredScenario, ScenarioDocument } from "./scenario-discovery.ts";
 
@@ -97,6 +98,7 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
   const evidenceDisagreements: Array<EvidenceDisagreement> = [];
   // A refused comparison is a harness or infrastructure failure on one side, never a classifiable disagreement.
   const refused: unknown[] = [];
+  const unstable: string[] = [];
   let populationCount = 0;
   let evidenceCount = 0;
   let messageAddresses = 0;
@@ -146,6 +148,8 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
             const lean = await runLeanKernelHostView(programPath, runPath) as HostViewRun;
             const hosted = wireValue(runHostView(input.program, document)) as HostViewRun;
             typeScript = hosted.result;
+            const why = unstableFinalState(hosted.hostViews as unknown as ReadonlyArray<HostViewJson>);
+            if (why !== null) unstable.push(`${label(scenario)}: ${why}`);
             const difference = compared(label(scenario), lean, hosted);
             if (difference !== null) kernelDisagreements.push(difference);
             for (const address of lean.hostViews.flatMap((view) => view.addresses ?? [])) {
@@ -193,9 +197,9 @@ test("the Lean and TypeScript kernels agree on every discovered scenario, and th
       `host-view addresses ${String(messageAddresses)} Message and ${String(signalAddresses)} Signal`,
   );
   assert.deepEqual(
-    { kernelDisagreements, refused, violations },
-    { kernelDisagreements: [], refused: [], violations: { unlisted: [], moved: [], agreeing: [], orphaned: [] } },
-    [...kernelDisagreements, ...refused, ...evidenceDisagreements.filter(({ evidence }) => reported.has(evidence))]
+    { kernelDisagreements, refused, unstable, violations },
+    { kernelDisagreements: [], refused: [], unstable: [], violations: { unlisted: [], moved: [], agreeing: [], orphaned: [] } },
+    [...kernelDisagreements, ...refused, ...unstable, ...evidenceDisagreements.filter(({ evidence }) => reported.has(evidence))]
       .map((entry) => JSON.stringify(entry)).join("\n"),
   );
 });
