@@ -313,7 +313,8 @@ field's values are not carried. CIB refuses a field without an id or type at dep
 def formFieldTypes : List String := ["string", "long", "boolean", "date"]
 
 /-- The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task
-fields JUEL level, a relative or zoned date and a non-decimal priority stay refused. -/
+fields JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
+evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written. -/
 def userTask (options : ProfileOptions) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
   if !literalField always task.assignee then some "work.user.assignee"
@@ -327,6 +328,7 @@ def userTask (options : ProfileOptions) (task : UserWork) : Option String :=
   else if task.formFields.any (fun (key, type) => key.isEmpty || !formFieldTypes.contains type) then
     some "work.user.formField"
   else if options.taskDescription == .published && task.description.isSome then some "work.user.description"
+  else if (task.name.map expressionText).getD false then some "work.user.name"
   else none
 
 /-- The `scriptFormat` names CIB runs on its JavaScript engine, compared ignoring ASCII case: `javascript` and `ecmascript`

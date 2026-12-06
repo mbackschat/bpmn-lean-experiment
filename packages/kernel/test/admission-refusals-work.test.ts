@@ -121,6 +121,13 @@ export const rows: readonly Row[] = [
     control: withTask(receiveWork()),
   },
   {
+    // CIB evaluates a User Task's name as an expression (`BpmnParse.java:2829-2831`); the kernel publishes it as written.
+    code: "work.user.name",
+    description: "a User Task whose name is an expression",
+    mutate: user({ name: "Review ${applicant}" }),
+    control: user({ name: "Review $ {applicant}" }),
+  },
+  {
     // BPMN 2.0.2 §10.3.3, Table 10.10; pinned CIB never reads the attribute (CIB-LIM-0008).
     code: "work.receive.instantiate",
     description: "a Receive Task that instantiates its Process",

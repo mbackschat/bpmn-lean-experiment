@@ -453,7 +453,8 @@ const formFieldTypes: readonly string[] = ["string", "long", "boolean", "date"];
 
 /**
  * The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task fields
- * JUEL level, a relative or zoned date and a non-decimal priority stay refused.
+ * JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
+ * evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written.
  */
 function userTask(options: ProfileOptions, task: UserWork): string | null {
   const always = (): boolean => true;
@@ -467,6 +468,7 @@ function userTask(options: ProfileOptions, task: UserWork): string | null {
   if (!task.candidateGroups.every((group) => literalField(always, group))) return "work.user.candidateGroupExpression";
   if (task.formFields.some(([key, type]) => key.length === 0 || !formFieldTypes.includes(type))) return "work.user.formField";
   if (options.taskDescription === TaskDescription.Published && task.description !== null) return "work.user.description";
+  if (task.name !== null && expressionText(task.name)) return "work.user.name";
   return null;
 }
 

@@ -278,7 +278,9 @@ export function concurrentInstances(options: ProfileOptions, loop: MultiInstance
  * its input data item, or an admitted element variable; a cardinality loop sets none
  * (`MultiInstanceActivityBehavior:85`). Own input mappings are admitted under `loopReferences`, whose reads
  * `ownInputNames` restricts and whose targets `counterTarget` does; own output mappings are a CIB deployment error
- * (`BpmnParse.java:4855-4857`).
+ * (`BpmnParse.java:4855-4857`). A loop without a collection names no item: BPMN 2.0.2 makes the `inputDataItem` the
+ * item of the loopDataInput's collection (Table 10.29), and pinned CIB refuses an element variable or a named
+ * `inputDataItem` without one (`BpmnParse.java:1881-1883`); it deploys an unnamed one (CIB-LIM-0064).
  */
 export function activityLoop(options: ProfileOptions, juel: LoopExpression, cardinality: LoopCardinality,
   submits: boolean | null, envelope: Envelope, loop: MultiInstance): string | null {
@@ -288,8 +290,11 @@ export function activityLoop(options: ProfileOptions, juel: LoopExpression, card
   const refused = (underJuel ? juelCount(juel, cardinality, loop.count) : standardCount(loop.count)) ??
     (condition === null ? null : underJuel ? juel(counters, condition) : standardCondition(condition));
   if (refused !== null) return refused;
-  if (elementVariableRefused(options, loop)) return "multiInstance.elementVariable";
   const collection = loop.count.tag === InstanceCountTag.Collection || loop.count.tag === InstanceCountTag.CountAndCollection;
+  if (!collection && (loop.inputDataItem !== null || loop.inputDataItemName !== null || loop.elementVariable !== null)) {
+    return "multiInstance.itemWithoutCollection";
+  }
+  if (elementVariableRefused(options, loop)) return "multiInstance.elementVariable";
   if (collection && loop.inputDataItem === null && loop.elementVariable === null) {
     return "multiInstance.inputDataItem";
   }

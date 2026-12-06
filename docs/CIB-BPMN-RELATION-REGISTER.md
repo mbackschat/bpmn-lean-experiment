@@ -28,7 +28,7 @@ The counts below cover only entries recorded by this project, including the sepa
 | CIB interpretations of BPMN gaps or inconsistencies | 41 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 47 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 57 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 58 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -1648,6 +1648,16 @@ BPMN 2.0.2 Table 10.89 lists the intermediate Events in normal flow, and an Erro
 **Evidence:** Pinned `bpmn/parser/BpmnParse.java:1600-1676` (`parseIntermediateThrowEvent`: the four definitions it reads and the `// None intermediate event` branch at `:1670-1673`); BPMN 2.0.2 Tables 10.88 and 10.89. No retained scenario holds any of the three forms (probe of the 898 retained BPMN files, 2026-12-06) (**H**: CIB passes the token on, read from the parser, not probed).
 
 **Boundary:** Intermediate throw Events at every level with an Error, Terminate or Cancel definition, alone or beside others (a Multiple throw is refused first, `event.multipleDefinitions`). End Events with these definitions are unaffected.
+
+### CIB-LIM-0064 — CIB deploys a Multi-Instance loop without a collection whose input data item has no name
+
+**Status:** Known limitation within reviewed scope; selected by no profile: admission refuses every input data item and element variable on a loop without a collection, under every profile, as `multiInstance.itemWithoutCollection`
+
+BPMN 2.0.2 Table 10.29 makes a Multi-Instance loop's `inputDataItem` the single item of the collection its `loopDataInputRef` holds, so a loop counted by `loopCardinality` alone has no item to bind. CIB Seven `2.2.0` refuses deploying such a loop that names an item, by `camunda:elementVariable` or by the `inputDataItem`'s `name`, but it sets the element variable from the `inputDataItem`'s `name` even when that is absent, so an unnamed `inputDataItem` clears the variable and deploys, binding no item. The kernel refuses all three forms at admission, so a deployment CIB accepts is refused and no admitted model differs in behavior.
+
+**Evidence:** Pinned `bpmn/parser/BpmnParse.java:1863-1873` (the element variable, then the `inputDataItem`'s `name` set over it) and `:1881-1883` (the refusal when no collection is given); BPMN 2.0.2 Table 10.29. No retained model holds any of the forms (**H**: CIB binds no item for the unnamed form, read from the parser, not probed).
+
+**Boundary:** Multi-Instance loops on Activities and Sub-Processes counted by `loopCardinality` alone. A loop with neither count nor collection is refused as `multiInstance.withoutCount`, and a collection loop's item rules are [CIB-INT-0014](#cib-int-0014--a-multi-instance-loop-binds-its-collection-and-item-by-the-loops-own-references-not-by-data-associations)'s.
 
 ## Extension register
 

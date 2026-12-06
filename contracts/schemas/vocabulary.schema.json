@@ -585,6 +585,7 @@
         "multiInstance.inputDataItem",
         "multiInstance.instanceResult",
         "multiInstance.itemNamedLikeCounter",
+        "multiInstance.itemWithoutCollection",
         "multiInstance.mappings",
         "multiInstance.outputDataItem",
         "multiInstance.ownInputReadsInstance",
@@ -751,6 +752,7 @@
         "work.user.formField",
         "work.user.formKey",
         "work.user.formRef",
+        "work.user.name",
         "work.user.priority"
       ]
     }

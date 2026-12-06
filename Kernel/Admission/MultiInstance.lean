@@ -146,7 +146,9 @@ item named like a counter is refused: CIB sets both on one execution, so one ove
 needs its input data item, or an admitted element variable; a cardinality loop sets none
 (`MultiInstanceActivityBehavior:85`). Own input mappings are admitted under `loopReferences`, whose reads
 `ownInputNames` restricts and whose targets `counterTarget` does; own output mappings are a CIB deployment error
-(`BpmnParse.java:4855-4857`). -/
+(`BpmnParse.java:4855-4857`). A loop without a collection names no item: BPMN 2.0.2 makes the `inputDataItem` the
+item of the loopDataInput's collection (Table 10.29), and pinned CIB refuses an element variable or a named
+`inputDataItem` without one (`BpmnParse.java:1881-1883`); it deploys an unnamed one (CIB-LIM-0064). -/
 def activityLoop (options : ProfileOptions) (juel : Bool → Expression → Option String)
     (cardinality : Expression → Option String) (submits : Option Bool) (envelope : Envelope) (loop : MultiInstance) :
     Option String :=
@@ -160,7 +162,9 @@ def activityLoop (options : ProfileOptions) (juel : Bool → Expression → Opti
   (if underJuel then juelCount juel cardinality loop.count else standardCount loop.count) <|>
     (loop.completionCondition.bind fun condition =>
       if underJuel then juel counters condition else standardCondition condition) <|>
-    if elementVariableRefused options loop then some "multiInstance.elementVariable"
+    if !collection && (loop.inputDataItem.isSome || loop.inputDataItemName.isSome || loop.elementVariable.isSome) then
+      some "multiInstance.itemWithoutCollection"
+    else if elementVariableRefused options loop then some "multiInstance.elementVariable"
     else if collection && loop.inputDataItem.isNone && loop.elementVariable.isNone then some "multiInstance.inputDataItem"
     else if counters && [loop.inputDataItem, loop.inputDataItemName, loop.elementVariable].any
         (·.any multiInstanceCounterNames.contains) then

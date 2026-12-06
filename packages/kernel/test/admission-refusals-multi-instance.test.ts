@@ -288,6 +288,28 @@ export const rows: readonly Row[] = [
     control: juelLooping(cardinality(literalValue({ kind: "string", value: "3" }))),
   },
   {
+    // BPMN 2.0.2 :5726: an inputDataItem is the item of the loopDataInput's collection; CIB refuses an element variable
+    // or a named inputDataItem without a collection at deployment (`BpmnParse.java:1881-1883`).
+    code: "multiInstance.itemWithoutCollection",
+    description: "under JUEL, a cardinality loop naming an element variable",
+    mutate: juelLooping({ ...cardinality(literalValue({ kind: "string", value: "3" })), elementVariable: "element" }),
+    control: juelLooping(cardinality(literalValue({ kind: "string", value: "3" }))),
+  },
+  {
+    code: "multiInstance.itemWithoutCollection",
+    description: "under JUEL, a cardinality loop with a named input data item beside an element variable",
+    mutate: juelLooping({ ...cardinality(literalValue({ kind: "string", value: "3" })), elementVariable: "element", inputDataItem: "item",
+      inputDataItemName: "item" }),
+    control: juelLooping(cardinality(literalValue({ kind: "string", value: "3" }))),
+  },
+  {
+    // CIB deploys this one: the unnamed item overwrites the element variable with none (CIB-LIM-0064).
+    code: "multiInstance.itemWithoutCollection",
+    description: "under JUEL, a cardinality loop with an unnamed input data item",
+    mutate: juelLooping({ ...cardinality(literalValue({ kind: "string", value: "3" })), inputDataItem: "item" }),
+    control: juelLooping(cardinality(literalValue({ kind: "string", value: "3" }))),
+  },
+  {
     code: "profile.multiInstanceInputFailure.hold",
     description: "a JUEL profile holding an unavailable loop input, for a program with a loop",
     mutate: juelLooping({}, { multiInstanceInputFailure: "hold" }),
