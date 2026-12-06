@@ -71,14 +71,25 @@ verify_lean_measured() {
   unset KERNEL_BUILD_CLEAN_RECORD
 }
 
-verify_runtime() {
+# The one TypeScript build of the runtime and differential lanes; `all` builds once, in the runtime lane.
+build_verification_typescript() {
   ./scripts/pnpm.sh run build:verification-typescript
+}
+
+verify_runtime() {
+  build_verification_typescript
   ./scripts/pnpm.sh run test:kernel
   ./scripts/pnpm.sh run test:temporal-host
   # Guard 15's TypeScript bounds need node_modules, which only this lane installs.
   node scripts/kernel-build-budget.ts typescript
   ./scripts/pnpm.sh run test:bpmn-source:built
   ./scripts/test-cibseven-oracle.sh
+}
+
+# The differential suite has its own hosted job: inside the runtime lane it took 10 of that job's 18-20 minutes against
+# its 20-minute limit (Verify runs 47607848918-47616223239, 2026-12-06), and a job past about 70% of its limit is split,
+# never given a larger one (ENGINEERING-POLICY.md). It reads no Lean, Java or external-source output.
+verify_differential() {
   ./scripts/pnpm.sh run test:differential:built
 }
 
@@ -105,6 +116,7 @@ case "${1:-all}" in
     verify_lean_library
     verify_lean_measured
     verify_runtime
+    verify_differential
     verify_temporal
     verify_pipeline
     ;;
@@ -112,7 +124,8 @@ case "${1:-all}" in
   lean-checks) verify_lean_checks ;;
   lean-growth) verify_lean_growth ;;
   runtime) verify_common; verify_runtime ;;
+  differential) build_verification_typescript; verify_differential ;;
   temporal) verify_temporal ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-growth|runtime|temporal|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-growth|runtime|differential|temporal|pipeline]" >&2; exit 2 ;;
 esac

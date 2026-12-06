@@ -128,8 +128,9 @@ test("every Lean-dependent package test runs only after restored Lean output", a
     )
     .map(([name]) => name)
     .sort();
-  const runtimeGates = invokedPnpmGates(
-    verificationFunctionBody(verifyScript, "verify_runtime"),
+  // The differential lane is as cold as the runtime lane: its hosted job sets up neither Lean nor Java.
+  const runtimeGates = ["verify_runtime", "verify_differential"].flatMap((lane) =>
+    invokedPnpmGates(verificationFunctionBody(verifyScript, lane))
   );
   const pipelineGates = invokedPnpmGates(
     verificationFunctionBody(verifyScript, "verify_pipeline"),
@@ -139,7 +140,7 @@ test("every Lean-dependent package test runs only after restored Lean output", a
   assert.deepEqual(
     runtimeGates.filter((name) => leanDependentGates.includes(name)),
     [],
-    "the runtime lane has no restored .lake output and must never start a Lean-dependent package test",
+    "the runtime and differential lanes have no restored .lake output and must never start a Lean-dependent package test",
   );
   assert.deepEqual(
     leanDependentGates.filter((name) => !pipelineGates.includes(name)),

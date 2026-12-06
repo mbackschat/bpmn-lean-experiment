@@ -204,22 +204,30 @@ test("the hosted replay runs one bounded job per shard and verifies the runtime 
     "every shard uploads its own staged evidence under its own artifact name",
   );
 
-  const runtime = jobBlock(workflow, "verify_runtime");
-  assert.match(runtime, /^ {4}needs:\n {6}- changes\n {6}- replace_cib_evidence$/mu);
-  assert.match(
-    runtime,
-    /^ {4}if: needs\.changes\.outputs\.product1 == 'true' && !cancelled\(\) && \(needs\.replace_cib_evidence\.result == 'success' \|\| needs\.replace_cib_evidence\.result == 'skipped'\)$/mu,
-    "a failed or cancelled replay never lets the runtime verification pass; a skipped one means no replay was requested",
-  );
-  assert.doesNotMatch(runtime, /replace:cib-evidence/u, "the runtime job no longer replays evidence itself");
-  assert.equal(runtime.match(/run: \.\/scripts\/verify\.sh runtime/gu)?.length, 1);
-  const download = runtime.indexOf("run: gh run download \"$GITHUB_RUN_ID\"");
-  const install = runtime.indexOf('run: node scripts/cib-evidence-shards.ts install "$RUNNER_TEMP/replaced-cib-evidence"');
-  assert.ok(runtime.indexOf("run: node scripts/clean-committed-head.ts") < download && download < install, "evidence is installed after the clean-head binding");
-  assert.ok(install < runtime.indexOf("run: ./scripts/verify.sh runtime"), "the runtime is verified against the installed evidence");
-  assert.match(runtime, new RegExp(String.raw`if: ${replayRequested.replaceAll(".", String.raw`\.`)}\n {8}env:\n {10}GH_TOKEN: \$\{\{ github\.token \}\}\n {8}run: gh run download "\$GITHUB_RUN_ID" --repo "\$GITHUB_REPOSITORY" --pattern 'replaced-cib-evidence-\*' --dir "\$RUNNER_TEMP/replaced-cib-evidence"\n`, "u"));
-  assert.match(runtime, /^ {4}permissions:\n {6}contents: read\n {6}actions: read$/mu, "the download reads this run's artifacts");
-  assert.match(runtime, new RegExp(String.raw`if: ${replayRequested.replaceAll(".", String.raw`\.`)}\n {8}run: node scripts/cib-evidence-shards\.ts install`, "u"));
+  // Both jobs that read retained evidence verify it after any replay installed the new set (the differential suite left
+  // the runtime job, which ran at 90-99% of its 20-minute limit in Verify runs 47607848918-47616223239, ENGINEERING-POLICY:55).
+  for (const [job, lane] of [["verify_runtime", "runtime"], ["verify_differential", "differential"]] as const) {
+    const runtime = jobBlock(workflow, job);
+    assert.match(runtime, /^ {4}needs:\n {6}- changes\n {6}- replace_cib_evidence$/mu);
+    assert.match(
+      runtime,
+      /^ {4}if: needs\.changes\.outputs\.product1 == 'true' && !cancelled\(\) && \(needs\.replace_cib_evidence\.result == 'success' \|\| needs\.replace_cib_evidence\.result == 'skipped'\)$/mu,
+      `a failed or cancelled replay never lets ${job} pass; a skipped one means no replay was requested`,
+    );
+    assert.doesNotMatch(runtime, /replace:cib-evidence/u, `${job} never replays evidence itself`);
+    const verify = `run: ./scripts/verify.sh ${lane}`;
+    assert.equal(runtime.split(verify).length - 1, 1, `${job} runs its lane once`);
+    const download = runtime.indexOf("run: gh run download \"$GITHUB_RUN_ID\"");
+    const install = runtime.indexOf('run: node scripts/cib-evidence-shards.ts install "$RUNNER_TEMP/replaced-cib-evidence"');
+    assert.ok(runtime.indexOf("run: node scripts/clean-committed-head.ts") < download && download < install, `${job} installs evidence after the clean-head binding`);
+    assert.ok(install < runtime.indexOf(verify), `${job} verifies against the installed evidence`);
+    assert.match(runtime, new RegExp(String.raw`if: ${replayRequested.replaceAll(".", String.raw`\.`)}\n {8}env:\n {10}GH_TOKEN: \$\{\{ github\.token \}\}\n {8}run: gh run download "\$GITHUB_RUN_ID" --repo "\$GITHUB_REPOSITORY" --pattern 'replaced-cib-evidence-\*' --dir "\$RUNNER_TEMP/replaced-cib-evidence"\n`, "u"));
+    assert.match(runtime, /^ {4}permissions:\n {6}contents: read\n {6}actions: read$/mu, `${job}'s download reads this run's artifacts`);
+    assert.match(runtime, new RegExp(String.raw`if: ${replayRequested.replaceAll(".", String.raw`\.`)}\n {8}run: node scripts/cib-evidence-shards\.ts install`, "u"));
+    const complete = jobBlock(workflow, "verify-complete");
+    assert.match(complete, new RegExp(String.raw`^ {6}- ${job}$`, "mu"), `verify-complete waits for ${job}`);
+    assert.ok(complete.includes(`test "\${{ needs.${job}.result }}" = "success"`), `verify-complete requires ${job} to have succeeded`);
+  }
 });
 
 test("every job downstream of the optional replay names its prerequisites' results instead of the implicit success()", async () => {
