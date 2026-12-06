@@ -4,7 +4,7 @@
  * not at a root start), Messages carry a literal name and one correlation key bound to a variable, and only a Message
  * writes its payload. A Signal catch names its Signal, and by a non-blank name where names address Signals; a Signal
  * boundary has no kernel meaning yet; a Conditional one is admitted except at a process start, with CIB's write filters only under the each-write reading; Error, Escalation, Compensation and
- * Cancel are caught by boundaries and nested starts only.
+ * Cancel are caught by boundaries and Event Sub-Process starts only, and a start in an embedded Sub-Process or a Transaction waits for nothing.
  */
 import {
   activity, append, boundary, cancelTrigger, catchEvent, channel, compensationTrigger, condition, criterion, cycle, date, duration, end,
@@ -28,8 +28,16 @@ const bounded = (trigger: Json | string, over: Json = {}, outputs: Json[] = []) 
 /** The process start `S` waits for `trigger`. */
 const starting: Placement = (trigger, outputs = []) => (program) => replace(program, "S", start("S", trigger, outputs));
 
-/** `T` becomes a Sub-Process whose own start Event `SS` waits for `trigger`, an Event Sub-Process start. */
+/**
+ * `T` becomes an interrupting Event Sub-Process whose own start Event `SS` waits for `trigger`, under the profile whose
+ * abnormal scope end completes normally (see `eventSubProcessOn`).
+ */
 const nested: Placement = (trigger, outputs = []) => (program) =>
+  append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+    start("SS", trigger, outputs, "T"));
+
+/** `T` becomes an embedded Sub-Process whose own start Event `SS` waits for `trigger`, which BPMN gives no meaning. */
+const embeddedStart: Placement = (trigger, outputs = []) => (program) =>
   append(task(scope("T", "embedded", { children: ["SS"] }))(program), start("SS", trigger, outputs, "T"));
 
 /**
@@ -541,9 +549,25 @@ export const rows: readonly Row[] = [
     code: "start.compensation",
     description: "a process Compensation start",
     mutate: starting(compensationTrigger),
-    control: nested(compensationTrigger),
+    // A Compensation Event Sub-Process sits in a Sub-Process (`compensation.processEventSubProcess`).
+    control: (program) => withFlows(append(task(scope("T", "embedded"))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+      start("XS", null, [], "T"), end("XE", "none", "T"), scope("K", eventSubProcess(compensationTrigger, true), {}, {}, "T"),
+      start("KS", compensationTrigger, [], "K")), flow("xx", "XS", "XE")),
   },
   { code: "start.cancel", description: "a Cancel start", mutate: nested(cancelTrigger) },
+  {
+    code: "start.subProcessTrigger",
+    description: "a Message start in an embedded Sub-Process",
+    mutate: embeddedStart(named),
+    control: nested(named),
+  },
+  {
+    code: "start.subProcessTrigger",
+    description: "a Timer start in a Transaction",
+    mutate: (program) => append(task(scope("T", { transaction: { payload: { method: "compensate" } } }, { children: ["SS"] }))(program),
+      start("SS", duration("PT1S"), [], "T")),
+    control: nested(duration("PT1S")),
+  },
   // BPMN structure, unspecified and nameless Messages.
   {
     code: "message.unspecified",

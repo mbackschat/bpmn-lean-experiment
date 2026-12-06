@@ -41,6 +41,14 @@ def eventSubProcess? (payload : ScopePayload) : Option (Subscription × Bool) :=
   | .embedded => none
   | .transaction _ => none
 
+/-- A start Event in an embedded Sub-Process or a Transaction waits for nothing: BPMN 2.0.2 Table 10.85 gives a
+Sub-Process only a None start, and pinned CIB refuses every trigger there (`BpmnParse.java:1154-1176`). An Event
+Sub-Process's start is its trigger. -/
+def subProcessStart (program : Program) (header : Header) (payload : StartPayload) : Option String :=
+  let plainScope (parent : ElementId) : Bool :=
+    (program.element? parent).any fun element => element.scope?.any fun (_, scope) => (eventSubProcess? scope).isNone
+  if payload.subscription.isSome && header.parent.any plainScope then some "start.subProcessTrigger" else none
+
 /-- No Sequence Flow enters or leaves an Event Sub-Process (BPMN 2.0.2 §10.3.5, "MUST NOT have any incoming or outgoing
 Sequence Flows"), as pinned CIB refuses at parse (`BpmnParse.java:4351-4356`). -/
 def eventSubProcessFlow (program : Program) (flow : Flow) : Option String :=

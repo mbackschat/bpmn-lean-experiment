@@ -292,14 +292,15 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       -- A Multiple throw Event (BPMN 2.0.2 §10.5.1); pinned CIB keeps one definition (CIB-LIM-0008) (PC-BASIC-04).
       | .throw record =>
         (if payload.alternativeThrows.isEmpty then none else some "event.multipleDefinitions") <|>
-          Admission.Propagation.throwRecord program.options (throwSite program header) (cancelSite program header) record
+          Admission.Propagation.throwRecord program.options (throwSite program header) (cancelSite program header)
+            payload.placement record
       | .linkCatch _ => Admission.Flow.link program header payload
       | .linkThrow _ => Admission.Flow.link program header payload
   | .gateway header payload =>
     Admission.Data.origin program header <|> Admission.Flow.gateway program payload
   | .start header payload =>
     Admission.Data.origin program header <|> Admission.Work.startExtensions payload <|> Admission.Flow.startCombination program header <|>
-      payload.subscription.bind fun subscription =>
+      Admission.Scopes.subProcessStart program header payload <|> payload.subscription.bind fun subscription =>
         Admission.Subscriptions.start program.options (subscriptionReading program (some header.id)) header.parent.isSome subscription <|>
           subscriptionData program (some header.id) subscription
 

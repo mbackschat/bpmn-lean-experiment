@@ -1,6 +1,6 @@
 /** Admission of throw Events, transcribed from `Kernel/Admission/Propagation.lean`. A refusal carries a stable code. */
 import {
-  CompensationReferenceScope, ExpressionTag, MappingDialect, MessageThrowForms, SignalPayload, ThrowTag, ValueSourceTag, assertNever,
+  CompensationReferenceScope, ExpressionTag, MappingDialect, MessageThrowForms, Placement, SignalPayload, ThrowTag, ValueSourceTag, assertNever,
   type ElementId, type Expression,
   type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type ValueSource,
 } from "../il/types.js";
@@ -143,13 +143,14 @@ function cancelRecord(cancelSite: CancelSite): string | null {
  */
 export type Thrown = Readonly<{
   refusal: string | null;
+  endOnly: string | null;
   raises: boolean;
   compensates: boolean;
   errorCode: Readonly<{ code: string | null }> | null;
   escalates: boolean;
 }>;
 
-const nothingThrown: Thrown = { refusal: null, raises: false, compensates: false, errorCode: null, escalates: false };
+const nothingThrown: Thrown = { refusal: null, endOnly: null, raises: false, compensates: false, errorCode: null, escalates: false };
 
 /**
  * `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
@@ -160,14 +161,15 @@ const nothingThrown: Thrown = { refusal: null, raises: false, compensates: false
 export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSite: CancelSite, record: Throw): Thrown {
   switch (record.tag) {
     case ThrowTag.None:
-    case ThrowTag.Terminate:
       return nothingThrown;
+    case ThrowTag.Terminate:
+      return { ...nothingThrown, endOnly: "throw.intermediate.terminate" };
     case ThrowTag.Escalation:
       return { ...nothingThrown, raises: true, escalates: true };
     case ThrowTag.Cancel:
-      return { ...nothingThrown, refusal: cancelRecord(cancelSite), raises: true, compensates: true };
+      return { ...nothingThrown, refusal: cancelRecord(cancelSite), endOnly: "throw.intermediate.cancel", raises: true, compensates: true };
     case ThrowTag.Error:
-      return { ...nothingThrown, raises: true, errorCode: { code: record.payload.code },
+      return { ...nothingThrown, raises: true, errorCode: { code: record.payload.code }, endOnly: "throw.intermediate.error",
         refusal: record.payload.message !== null && record.payload.message.tag === ValueSourceTag.Expression ? "throw.error.message" : null };
     case ThrowTag.Message:
       return { ...nothingThrown, refusal: messageThrow(options, site, record.payload), raises: record.payload.binding !== null };
@@ -181,5 +183,8 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
   return assertNever(record);
 }
 
-export const throwRecord = (options: ProfileOptions, site: ThrowSite, cancelSite: CancelSite, record: Throw): string | null =>
-  throwReading(options, site, cancelSite, record).refusal;
+/** A throw's refusal where it sits: an intermediate one is refused first for what only an End Event throws. */
+export function throwRecord(options: ProfileOptions, site: ThrowSite, cancelSite: CancelSite, placement: Placement, record: Throw): string | null {
+  const thrown = throwReading(options, site, cancelSite, record);
+  return (placement === Placement.Intermediate ? thrown.endOnly : null) ?? thrown.refusal;
+}

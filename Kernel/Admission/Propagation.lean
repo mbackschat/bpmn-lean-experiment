@@ -94,10 +94,12 @@ inductive CancelSite where
 /-- What a throw is read for besides its refusal: whether its raise may reach a catcher (an Error, Escalation or Cancel,
 or a bound Message throw, whose effect may fail with a business Error), whether it begins compensation handlers (a
 Compensation throw, or a Cancel End, which compensates its Transaction, §10.3.5), the code of the Error it raises
-(`Kernel.Admission.Flow.Reading.errorCode`) and whether it raises an Escalation. What its receivers install is
-`Kernel.writes`'s. -/
+(`Kernel.Admission.Flow.Reading.errorCode`), whether it raises an Escalation, and the refusal of the throw as an
+intermediate Event, which BPMN 2.0.2 Table 10.89 gives no Error, Terminate or Cancel and pinned CIB runs as a None throw
+(`BpmnParse.java:1670-1673`, CIB-LIM-0063). What its receivers install is `Kernel.writes`'s. -/
 structure Thrown where
   refusal : Option String := none
+  endOnly : Option String := none
   raises : Bool := false
   compensates : Bool := false
   errorCode : Option (Option String) := none
@@ -110,13 +112,13 @@ after the cancellation (§10.3.5); CIB deploys one without the boundary and roll
 def throwReading (options : ProfileOptions) (site : ThrowSite) (cancelSite : CancelSite) : Throw → Thrown
   | .none => {}
   | .error record =>
-    { raises := true, errorCode := some (some record.code)
+    { raises := true, errorCode := some (some record.code), endOnly := some "throw.intermediate.error"
       refusal := match record.message with
         | some (.expression _) => some "throw.error.message"
         | some (.literal _) => none
         | none => none }
   | .escalation _ => { raises := true, escalates := true }
-  | .terminate => {}
+  | .terminate => { endOnly := some "throw.intermediate.terminate" }
   | .message record => { refusal := messageThrow options site record, raises := record.binding.isSome }
   | .signal record => { refusal := signalThrow options site record }
   | .compensation record =>
@@ -124,14 +126,16 @@ def throwReading (options : ProfileOptions) (site : ThrowSite) (cancelSite : Can
       refusal := (record.activity.bind fun target => compensationReference options (site.reference target)) <|>
         if !record.waitForCompletion then some "throw.compensation.asynchronous" else none }
   | .cancel =>
-    { raises := true, compensates := true
+    { raises := true, compensates := true, endOnly := some "throw.intermediate.cancel"
       refusal := match cancelSite with
         | .outside => some "throw.cancel.outsideTransaction"
         | .uncaught => some "throw.cancel.uncaught"
         | .caught => none }
 
-def throwRecord (options : ProfileOptions) (site : ThrowSite) (cancelSite : CancelSite) (record : Throw) :
-    Option String :=
-  (throwReading options site cancelSite record).refusal
+/-- A throw's refusal where it sits: an intermediate one is refused first for what only an End Event throws. -/
+def throwRecord (options : ProfileOptions) (site : ThrowSite) (cancelSite : CancelSite) (placement : Placement)
+    (record : Throw) : Option String :=
+  let thrown := throwReading options site cancelSite record
+  (if placement == .intermediate then thrown.endOnly else none) <|> thrown.refusal
 
 end Kernel.Admission.Propagation

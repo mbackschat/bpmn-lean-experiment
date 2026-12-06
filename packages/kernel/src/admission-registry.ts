@@ -250,7 +250,7 @@ function eventRole(program: Program, header: Header, payload: EventPayload): str
     case EventRoleTag.Throw:
       // A Multiple throw Event (BPMN 2.0.2 §10.5.1); pinned CIB keeps one definition (CIB-LIM-0008) (PC-BASIC-04).
       if (payload.alternativeThrows.length > 0) return "event.multipleDefinitions";
-      return Propagation.throwRecord(program.options, throwSite(program, header), cancelSite(program, header), role.record);
+      return Propagation.throwRecord(program.options, throwSite(program, header), cancelSite(program, header), payload.placement, role.record);
     case EventRoleTag.LinkCatch:
     case EventRoleTag.LinkThrow:
       return FlowAdmission.link(program, header, payload);
@@ -463,6 +463,7 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         () => Data.origin(program, header),
         () => Work.startExtensions(entry.payload),
         () => FlowAdmission.startCombination(program, header),
+        () => Scopes.subProcessStart(program, header, entry.payload),
         () => (subscription === null
           ? null
           : Starts.start(program.options, subscriptionReading(program, header.id), header.parent !== null, subscription) ??

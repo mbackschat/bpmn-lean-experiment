@@ -24,6 +24,7 @@ import {
   type Header,
   type Program,
   type ScopePayload,
+  type StartPayload,
   type Subscription,
   type TransactionScope,
 } from "../il/types.js";
@@ -60,6 +61,18 @@ function transactionOf(payload: ScopePayload): TransactionScope | null {
       return null;
   }
   return assertNever(kind);
+}
+
+/**
+ * A start Event in an embedded Sub-Process or a Transaction waits for nothing: BPMN 2.0.2 Table 10.85 gives a Sub-Process
+ * only a None start, and pinned CIB refuses every trigger there (`BpmnParse.java:1154-1176`). An Event Sub-Process's start
+ * is its trigger.
+ */
+export function subProcessStart(program: Program, header: Header, payload: StartPayload): string | null {
+  if (payload.subscription === null || header.parent === null) return null;
+  const parent = programElement(program, header.parent);
+  const scope = parent === null ? null : elementScope(parent);
+  return scope !== null && eventSubProcessOf(scope[1]) === null ? "start.subProcessTrigger" : null;
 }
 
 /**

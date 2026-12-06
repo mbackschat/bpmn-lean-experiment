@@ -28,7 +28,7 @@ The counts below cover only entries recorded by this project, including the sepa
 | CIB interpretations of BPMN gaps or inconsistencies | 41 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 47 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 56 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 57 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -1638,6 +1638,16 @@ BPMN 2.0.2 makes both models invalid: an End Event "MUST NOT be a source for Seq
 **Evidence:** Pinned `bpmn/behavior/NoneEndEventActivityBehavior.java:27-28`; `bpmn/parser/BpmnParse.java:2096-2145` (`parseEventBasedGateway` parses each outgoing arm and checks no count) and `:3125-3213` (`parseEndEvents`, no check of outgoing flows); BPMN 2.0.2 §10.5.3 and §10.6.6 (`BPMN-2.0.2.md:7538`, `:8899`). No retained scenario holds either form (probe of the 898 retained BPMN files, 2026-12-06), so no retained CIB answer witnesses the deployment (**H**: CIB deploys both, read from the parser, not probed).
 
 **Boundary:** End Events with an outgoing Sequence Flow at every level, and Event-Based Gateways of every instantiation with fewer than two outgoing Sequence Flows. BPMN's exception for an End Event attached to an expanded Sub-Process's boundary has no IL form. An arm a second flow also enters is no difference: CIB refuses it at parse, as admission does (`gateway.eventBased.sharedTarget`).
+
+### CIB-LIM-0063 — CIB runs an intermediate Error, Terminate or Cancel throw as a None throw
+
+**Status:** Known limitation within reviewed scope; selected by no profile: admission refuses the three forms under every profile, as `throw.intermediate.error`, `throw.intermediate.terminate` and `throw.intermediate.cancel`
+
+BPMN 2.0.2 Table 10.89 lists the intermediate Events in normal flow, and an Error, a Terminate and a Cancel are not among them: they end a path, so they are End Events only (Table 10.88). CIB Seven `2.2.0` deploys an intermediate throw with any of the three definitions. Its parse reads only the Link, Signal, Compensation, Message and Escalation definitions of an intermediate throw, and runs any other as a None throw: the token passes through, raising nothing. The kernel refuses them at admission, so a deployment CIB accepts is refused and no admitted model differs in behavior.
+
+**Evidence:** Pinned `bpmn/parser/BpmnParse.java:1600-1676` (`parseIntermediateThrowEvent`: the four definitions it reads and the `// None intermediate event` branch at `:1670-1673`); BPMN 2.0.2 Tables 10.88 and 10.89. No retained scenario holds any of the three forms (probe of the 898 retained BPMN files, 2026-12-06) (**H**: CIB passes the token on, read from the parser, not probed).
+
+**Boundary:** Intermediate throw Events at every level with an Error, Terminate or Cancel definition, alone or beside others (a Multiple throw is refused first, `event.multipleDefinitions`). End Events with these definitions are unaffected.
 
 ## Extension register
 

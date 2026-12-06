@@ -32,9 +32,13 @@ const escalationOnCall = (program: Json): Json => ({
   processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true }],
 });
 
-/** `T` becomes a Sub-Process whose own start Event `SS` waits for `trigger`, an Event Sub-Process start. */
+/**
+ * `T` becomes an interrupting Event Sub-Process whose own start Event `SS` waits for `trigger`, under the profile whose
+ * abnormal scope end completes normally.
+ */
 const nested = (trigger: Json) => (program: Json): Json =>
-  append(task(scope("T", "embedded", { children: ["SS"] }))(program), start("SS", trigger, [], "T"));
+  append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+    start("SS", trigger, [], "T"));
 
 const coded = escalationTrigger({ code: "OVERRUN", codeVariable: "code" });
 const catchVariables = (placement: (program: Json) => Json) => (program: Json): Json =>

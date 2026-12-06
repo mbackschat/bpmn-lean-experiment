@@ -2,10 +2,11 @@
  * Refusal tests of `admission/propagation.ts`: an End Event throws only what `feature/propagation.ts` raises. An Error
  * message must be literal, a Compensation names an Activity visible from it and waits for its handlers, a Message throw runs only in
  * CIB's forms and carries no Data Input Associations, and a Signal throw carries `camunda:in` copies and a business key only where a Signal carries variables.
+ * An intermediate throw raises no Error, ends no Process and cancels no Transaction.
  */
 import {
   activity, append, boundary, compensationTrigger, computed, duration, end, eventSubProcess, flow, literalValue, mapping, qName, refusalTests,
-  replace, scope, start, task, text, variable, withFlows, withOptions,
+  replace, scope, start, task, terminateThrow, text, throwing as intermediateThrow, variable, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -19,6 +20,14 @@ const cancelling = (envelope: Json) => (program: Json): Json =>
     start("XS", null, [], "T"), end("X", "cancel", "T")), flow("fx", "XS", "X"));
 /** A Transaction whose Cancel End its Cancel boundary `XB` catches. */
 const cancelledTransaction = cancelling({ boundaries: [boundary("XB", "cancel")] });
+
+/** `T` becomes an intermediate throw Event throwing `record`. */
+const throwingOnTheWay = (record: Json | string) => task(intermediateThrow("T", record));
+
+/** `cancelledTransaction` whose start `XS` reaches an intermediate Cancel throw `X`, then a None End `XE`. */
+const cancelledOnTheWay = (program: Json): Json =>
+  withFlows(append(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { boundaries: [boundary("XB", "cancel")] }))(program),
+    start("XS", null, [], "T"), intermediateThrow("X", "cancel", "T"), end("XE", "none", "T")), flow("fx", "XS", "X"), flow("fe", "X", "XE"));
 
 /** A Signal throw with `over` replacing its fields. */
 const signalThrow = (over: Json): Json => ({
@@ -57,6 +66,24 @@ const throwingBeside = (target: string) => (program: Json): Json =>
   flow("xu", "XS", "U"), flow("ux", "U", "XE"));
 
 export const rows: readonly Row[] = [
+  {
+    code: "throw.intermediate.error",
+    description: "an intermediate Error throw",
+    mutate: throwingOnTheWay(errorThrow(text("failed"))),
+    control: throwing(errorThrow(text("failed"))),
+  },
+  {
+    code: "throw.intermediate.terminate",
+    description: "an intermediate Terminate throw",
+    mutate: throwingOnTheWay(terminateThrow),
+    control: throwing(terminateThrow),
+  },
+  {
+    code: "throw.intermediate.cancel",
+    description: "an intermediate Cancel throw in a Transaction with a Cancel boundary",
+    mutate: cancelledOnTheWay,
+    control: cancelledTransaction,
+  },
   {
     code: "throw.error.message",
     description: "an Error whose message is an expression",

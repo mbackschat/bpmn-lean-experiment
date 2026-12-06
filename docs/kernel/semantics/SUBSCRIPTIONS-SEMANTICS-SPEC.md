@@ -157,6 +157,7 @@ The boundary, Message start, Timer start and payload accounts select no CIB rela
 | `event.catch.error`, `event.catch.escalation`, `event.catch.compensation`, `event.catch.cancel` | an intermediate catch of a propagated trigger | BPMN gives none a normal-flow catch |
 | `start.error`, `start.escalation`, `start.compensation` | a root start of a propagated trigger | such a start is an Event Sub-Process start |
 | `start.cancel` | a Cancel start | BPMN defines none |
+| `start.subProcessTrigger` | a triggered start Event in an embedded Sub-Process or a Transaction | Table 10.85 gives a Sub-Process only a None start; pinned CIB refuses every trigger there (`BpmnParse.java:1154-1176`); an Event Sub-Process's start is its trigger |
 | `event.error.codeVariable`, `event.error.messageVariable`, `event.escalation.codeVariable` | CIB catch variables | see [propagation](PROPAGATION-SEMANTICS-SPEC.md) |
 | `gateway.eventBased.receiveArm` | a Receive Task arm on an Event-Based Gateway | see [flow](FLOW-SEMANTICS-SPEC.md) |
 | `timer-not-due`, `unknown-timer`, `logical-time-backward` (`rejected`) | an early, wrong or backward firing | the firing rules above |
