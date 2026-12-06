@@ -148,12 +148,24 @@ The kernel reader admits inert notation under every profile and never executes i
 - a Collaboration with its Participants and Message Flows, an inert root element (`inertRootTypes` in [`model.ts`](../../../packages/bpmn-source/src/kernel-reader/model.ts)), except the Correlation Keys of a Conversation whose Message Flow targets a catching element, which become that element's correlation criteria (`conversationKeys` in [`events.ts`](../../../packages/bpmn-source/src/kernel-reader/events.ts));
 - Lanes and Lane Sets: `scanContainer` in [`index.ts`](../../../packages/bpmn-source/src/kernel-reader/index.ts) reads a container's `flowElements` only;
 - Artifacts, that is Text Annotations, Groups with their Categories, and Associations, except an Association from a Compensation boundary Event to its handler, which `indexCompensation` in [`compensation.ts`](../../../packages/bpmn-source/src/kernel-reader/compensation.ts) reads as the compensation link;
-- `documentation` on any element;
+- `documentation` on any element, except a User Task's under `TaskDescription.published` ([CIB-EXT-0050](../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0050--a-user-tasks-documentation-is-the-tasks-published-description));
+- the `id` of an element nothing executes or addresses, such as an Event Definition, a set or an expression;
+- a Correlation Property's retrieval expressions: a publication carries its key criteria itself ([population](POPULATION-SEMANTICS-SPEC.md)), so no message path is evaluated;
+- a Process's `processType` (BPMN 2.0.2 §10.2: informational) and `definitionalCollaborationRef`;
 - a `name` the IL does not carry, `gatewayDirection` and the Definitions' `exporter` and `exporterVersion` attributes; a User Task's name is published metadata, and a Signal's and a Link's name address their Event;
 - a User Task's opaque `rendering` content inside its `extensionElements`;
 - a root-level EventDefinition, which acts only through an `eventDefinitionRef` the reader refuses.
 
 A construct that has execution meaning in BPMN 2.0.2 or in pinned CIB is never inert: it is either read into the IL or refused with a stable code. An unknown element, attribute or extension stays refused (`reader.unknownElement`, `reader.unknownAttribute`, `reader.unknownExtension`).
+
+The reader enforces this over the whole document (AD6). Every property of every element reachable from the Definitions through containment has a row in [`classification.ts`](../../../packages/bpmn-source/src/kernel-reader/classification.ts): consumed, inert in one of the groups above, checked, or refused, which is also the default. A value equal to the default `Semantic.xsd` declares carries no information. A present refused property is refused as `reader.unknownProperty` by the walk in [`containment.ts`](../../../packages/bpmn-source/src/kernel-reader/containment.ts), which applies the extension rules above to every element it reaches. The checked rows hold where the reader assumes a standard structure it does not carry:
+- `incoming` and `outgoing` must list exactly the Sequence Flows ending and starting at the node (`source.flowIncidence`);
+- a Converging gateway has at most one outgoing flow and a Diverging one at most one incoming flow, the prohibitions both of BPMN 2.0.2's readings of `gatewayDirection` share (`source.gatewayDirection`);
+- an `ioSpecification` has one InputSet listing exactly its Data Inputs and one OutputSet listing exactly its Data Outputs, with no optional or while-executing members (`source.dataSets`);
+- an Activity's Data Input is filled by a Data Association or its Multi-Instance input reference, and each Data Output is read by one of them (`reader.unknownProperty`);
+- a Multi-Instance `behavior` is `All` (`reader.unknownProperty`).
+
+[`kernel-reader-classification.test.ts`](../../../packages/bpmn-source/test/kernel-reader-classification.test.ts) guards that every property of every concrete type has a row, and the [executable model corpus guard](../../../model-corpus/test/executable-model-corpus.test.ts) that no retained source changes its admission.
 
 ### Parser warnings
 

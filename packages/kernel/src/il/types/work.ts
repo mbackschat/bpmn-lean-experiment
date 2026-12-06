@@ -23,6 +23,11 @@ export interface UserWork {
   readonly followUpDate: ValueSource | null;
   readonly priority: ValueSource | null;
   readonly formRef: FormRef | null;
+  /**
+   * The task's `documentation` as CIB joins it (`BpmnParse#parseDocumentation`: each text trimmed, a blank line between);
+   * what it means is the profile's `TaskDescription`.
+   */
+  readonly description: ValueSource | null;
 }
 
 /**

@@ -2196,6 +2196,26 @@ BPMN 2.0.2 defines no technical failure of an Activity's work (§13.3.3 defines 
 
 **Boundary:** A technical failure of a Service Task or configured Send Task without `camunda:asyncBefore` on the Activity or on its Multi-Instance loop, of every bound Message throw ([CIB-EXT-0039](#cib-ext-0039--a-message-throw-performed-by-a-configured-handler); asynchronous throws are refused), and of a Script Task without `camunda:asyncBefore` (CIB-EXT-0048). The CIB comparison for such a run holds for nothing after the reaching command; this entry owns the ledger entries of the five witnesses above. An `asyncBefore` effect's failure is CIB-EXT-0013's and agrees.
 
+### CIB-EXT-0050 — a User Task's documentation is the task's published description
+
+**Status:** Selected refused extension for `TaskDescription.published`; selected by the cibseven profiles
+
+BPMN 2.0.2 §8.3.1 gives every element `documentation` to document it, with no effect on execution. CIB Seven `2.2.0` joins a User Task's `documentation` texts, each trimmed and a blank line before each once the joined text is non-empty (`BpmnParse#parseDocumentation`, `BpmnParse.java:2030-2055`), creates an expression from the result (`BpmnParse.java:2833-2836`) and stores its value as the task's description when the task is created (`task/TaskDecorator.java:74-80`), which the task query publishes. The kernel publishes no task description, so under the cibseven profiles the IL carries the joined text as `UserWork.description` and admission refuses a User Task with one (`work.user.description`); under the standards profile it is informational and passes.
+
+**Evidence:** The cited source; `packages/kernel/test/admission-refusals-work.test.ts` and the reader's documentation-join cases in `packages/bpmn-source/test/kernel-reader.test.ts`.
+
+**Boundary:** The `documentation` children of a `bpmn:userTask`. Documentation on every other element is inert under every profile (the A1 classification, `packages/bpmn-source/src/kernel-reader/classification.ts`): CIB keeps a Process's, an Activity's and a Sequence Flow's as a parse property (`BpmnParse.java:627`, `:1910`, `:4369`), and only the Process's leaves the engine, as the process definition's description (`ProcessDefinitionEntity.java:307`), a repository fact outside the instance observation contract.
+
+### CIB-EXT-0051 — an Activiti extension name reads as its Camunda name
+
+**Status:** Classified source-reading extension, read under every profile; selected by no profile
+
+BPMN 2.0.2 §8.2.3 leaves extension namespaces to their definers. CIB Seven `2.2.0` declares the Camunda extension namespace with the Activiti namespace `http://activiti.org/bpmn` as its alternative (`BpmnParse.java:258`) and reads an attribute or extension element under the alternative only when the Camunda name is absent (`util/xml/Element.java:77-83`, `:130-136`). The source reader does the same for every Camunda attribute and extension element it reads, so a model written for Activiti or for Camunda reads alike, and refuses an element carrying one name in both namespaces (`source.extensionAlias`), since CIB would drop the Activiti value without a trace.
+
+**Evidence:** The cited source; the reader's alias cases in `packages/bpmn-source/test/kernel-reader.test.ts` and `packages/bpmn-source/test/kernel-reader-refusals.test.ts`.
+
+**Boundary:** Attribute and extension-element names the reader reads; nested children of an extension element are read by local name as before. No retained scenario uses the Activiti namespace.
+
 ## Permitted operational-detail register
 
 ### CIB-OP-0001 — CIB host task identity mapped to project semantic task identity

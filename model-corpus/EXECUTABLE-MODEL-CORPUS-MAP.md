@@ -356,6 +356,7 @@ Blockers are ranked by independent clone families first and physical model files
 
 | Rank | Refusal code | Clone families | Model files |
 |---:|---|---:|---:|
-| 1 | `reader.factNotCarried` | 4 | 5 |
-| 2 | `flow.condition.foreign` | 1 | 1 |
-| 3 | `source.encoding` | 1 | 1 |
+| 1 | `reader.factNotCarried` | 3 | 3 |
+| 2 | `reader.unknownProperty` | 1 | 2 |
+| 3 | `flow.condition.foreign` | 1 | 1 |
+| 4 | `source.encoding` | 1 | 1 |

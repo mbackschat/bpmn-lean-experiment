@@ -16,7 +16,7 @@ import {
   MalformedTimer, MessageCorrelation, MessageNames, MessageThrowForms, MultiInstanceBinding, MultiInstanceCompensation,
   MultiInstanceCount, MultiInstanceCounters, MultiInstanceFinalBody, MultiInstanceInputFailure, MultiInstanceOutputs,
   OutputContext, RaisedCallOutputs, ResultValues, ScopeStart, ScriptTask, SignalDelivery, SignalNames, SignalPayload,
-  SubmissionRule, TechnicalFailure, TransactionMethods, UndeclaredWrite, UnhandledError, assertNever,
+  SubmissionRule, TaskDescription, TechnicalFailure, TransactionMethods, UndeclaredWrite, UnhandledError, assertNever,
   type CompensationHandlerFailure, type ProfileOptions,
 } from "../il/types.js";
 
@@ -137,6 +137,7 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.messageThrowForms === MessageThrowForms.CibForms, needs: null },
   { selects: (selected) => selected.deploymentErrors === DeploymentErrors.CibDeployment, needs: null },
   { selects: (selected) => selected.handlerEscalation === HandlerEscalation.ReentersHandler, needs: null },
+  { selects: (selected) => selected.taskDescription === TaskDescription.Published, needs: null },
 ];
 
 /** The first selected option value whose meaning needs another run order than `selected.branchSchedule`. */

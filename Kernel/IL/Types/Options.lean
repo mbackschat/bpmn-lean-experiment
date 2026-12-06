@@ -409,6 +409,16 @@ inductive DeploymentErrors where
   | cibDeployment
   deriving DecidableEq
 
+/-- What a User Task's `documentation` means (A1). -/
+inductive TaskDescription where
+  /-- BPMN 2.0.2 §8.3.1: documentation documents the element and has no effect on execution. -/
+  | informational
+  /-- CIB-EXT-0050: CIB evaluates the joined documentation as an expression and publishes it as the task's description
+  (`BpmnParse.java:2833-2836`, `TaskDecorator#initializeTaskDescription`); the kernel publishes no description, so
+  admission refuses a User Task carrying one (`work.user.description`). -/
+  | published
+  deriving DecidableEq
+
 /-- Where the search for an Escalation raised deeper inside an Event Sub-Process that matches that same handler goes.
 Both readings are refused at run time today (`escalation-rethrow-reenters-handler`). -/
 inductive HandlerEscalation where
@@ -506,6 +516,7 @@ structure ProfileOptions where
   messageThrowForms : MessageThrowForms := .refused
   deploymentErrors : DeploymentErrors := .bpmnValidity
   handlerEscalation : HandlerEscalation := .passesHandler
+  taskDescription : TaskDescription := .informational
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
   admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
   defaultRetryCycle : Option String := none

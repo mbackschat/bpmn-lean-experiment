@@ -23,7 +23,8 @@ export type Particle =
   | Readonly<{ kind: "element"; name: string; type?: string; namespace?: string } & Occurs>
   | Readonly<{ kind: "sequence" | "choice"; items: ReadonlyArray<Particle> } & Occurs>
   | Readonly<{ kind: "any"; namespace: string } & Occurs>;
-type Attribute = Readonly<{ type: string; required: boolean }>;
+/** An attribute as declared; `default` is the lexeme the schema supplies when a source omits it. */
+type Attribute = Readonly<{ type: string; required: boolean; default?: string }>;
 /** A complex type as declared: its extension base, then what the extension adds. */
 export type ComplexType = Readonly<{
   base: string | null;
@@ -198,6 +199,14 @@ function flatten(name: string): Flattened | undefined {
     attributes: new Map([...(base?.attributes ?? []), ...Object.entries(type.attributes)]),
     content: { kind: "sequence", items: [...(base === undefined ? [] : [base.content]), ...type.content], min: 1, max: 1 },
   };
+}
+
+const flattened = new Map<string, Flattened | undefined>();
+
+/** The default lexeme the schema declares for `attribute` of complex type `typeName` or a base type, if any. */
+export function declaredDefault(typeName: string, attribute: string): string | undefined {
+  if (!flattened.has(typeName)) flattened.set(typeName, flatten(typeName));
+  return flattened.get(typeName)?.attributes.get(attribute)?.default;
 }
 
 /** Whether the global element `member` may stand where `head` is expected, through its substitution groups. */

@@ -46,6 +46,7 @@ import {
   MultiInstanceCompensation,
   MultiInstanceCount,
   BusinessRuleTask,
+  TaskDescription,
   ScriptTask,
   ConfiguredTask,
   InclusiveJoinReach,
@@ -327,6 +328,7 @@ const work = inductive<Work>("Work", {
       followUpDate: option(valueSource),
       priority: option(valueSource),
       formRef: option(formRef),
+      description: option(valueSource),
     }),
   },
   [WorkTag.Receive]: {
@@ -551,6 +553,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   messageThrowForms: members("MessageThrowForms", MessageThrowForms),
   deploymentErrors: members("DeploymentErrors", DeploymentErrors),
   handlerEscalation: members("HandlerEscalation", HandlerEscalation),
+  taskDescription: members("TaskDescription", TaskDescription),
   defaultRetryCycle: option(string),
   inertExtensions: list(struct("InertExtension", { elementType: string, name: qName })),
 });

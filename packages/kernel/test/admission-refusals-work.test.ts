@@ -40,6 +40,7 @@ const callVariable = (target: string) => mapping(target, variable("source"), "ca
 const mapped = { inputs: [dataAssociation("in")], outputs: [dataAssociation("out")] };
 
 const user = (over: Json) => withTask(userWork(over));
+const published = { taskDescription: "published" };
 
 /** `T` calls `Called` under CIB's key reading (CIB-EXT-0045), whose literal `deployment`, `version` and `versionTag` it admits. */
 const keyed = (over: Json = {}) => (program: Json): Json => calling(over)(withOptions(program, cibKey));
@@ -443,6 +444,18 @@ export const rows: readonly Row[] = [
     description: "a User Task form field without an id",
     mutate: user({ formFields: [["", "string"]] }),
     control: user({ formFields: [["route", "string"]] }),
+  },
+  {
+    code: "work.user.description",
+    description: "a User Task with documentation under a profile that publishes it as the task's description",
+    mutate: (program) => withOptions(user({ description: text("Review the claim.") })(program), published),
+    control: (program) => withOptions(user({})(program), published),
+  },
+  {
+    code: "work.user.description",
+    description: "a User Task's documentation is refused only where a profile publishes it",
+    mutate: (program) => withOptions(user({ description: text("Review the claim.") })(program), published),
+    control: user({ description: text("Review the claim.") }),
   },
   {
     code: "work.user.candidateGroupExpression",

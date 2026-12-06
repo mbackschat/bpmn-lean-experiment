@@ -1,7 +1,8 @@
 /**
  * The BPMN 2.0.2 schema table, `packages/bpmn-source/src/bpmn-2.0.2-schema-table.json`, generated from the pinned OMG
  * `BPMN20.xsd` and the `Semantic.xsd` it includes: every global element with its type and substitution group, every
- * complex type as declared (its extension base, attributes, attribute wildcard, mixed content and content model), and
+ * complex type as declared (its extension base, attributes with their defaults, attribute wildcard, mixed content and
+ * content model), and
  * every enumerated simple type. The kernel reader's `source.schema` check reads it so that an admitted
  * model is valid against `BPMN20.xsd` without a runtime XSD validator (PC-BASIC-04).
  *
@@ -91,7 +92,8 @@ export function renderTable(directory: string = schemaDirectory): string {
       anyAttribute: body.children.some((child) => child.name === "anyAttribute"),
       attributes: byName(body.children.filter((child) => child.name === "attribute").map((child) =>
         [child.attributes["name"] ?? "", { type: child.attributes["type"] ?? "xsd:anySimpleType",
-          required: child.attributes["use"] === "required" }] as const)),
+          required: child.attributes["use"] === "required",
+          ...(child.attributes["default"] === undefined ? {} : { default: child.attributes["default"] }) }] as const)),
       content: body.children.flatMap((child) => particle(child) ?? []),
     };
     return [node.attributes["name"] ?? "", type] as const;

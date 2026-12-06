@@ -34,7 +34,7 @@ function program(target: string, declared: readonly string[]): Json {
               user: {
                 payload: {
                   name: "Decide", assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-                  followUpDate: null, priority: null, formRef: null,
+                  followUpDate: null, priority: null, formRef: null, description: null,
                 },
               },
             },

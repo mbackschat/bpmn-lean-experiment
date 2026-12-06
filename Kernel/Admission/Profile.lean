@@ -122,7 +122,8 @@ def orderClasses : List OrderClass := [
   ⟨(·.calledElementResolution == .cibKey), none⟩,
   ⟨(·.messageThrowForms == .cibForms), none⟩,
   ⟨(·.deploymentErrors == .cibDeployment), none⟩,
-  ⟨(·.handlerEscalation == .reentersHandler), none⟩]
+  ⟨(·.handlerEscalation == .reentersHandler), none⟩,
+  ⟨(·.taskDescription == .published), none⟩]
 
 /-- The first selected option value whose meaning needs another run order than `selected.branchSchedule`. -/
 def orderDependent (selected : ProfileOptions) : Option String :=

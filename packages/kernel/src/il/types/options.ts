@@ -264,6 +264,18 @@ export enum OutputContext {
   ActivityScope = "activityScope",
 }
 
+/** What a User Task's `documentation` means (A1). */
+export enum TaskDescription {
+  /** BPMN 2.0.2 §8.3.1: documentation documents the element and has no effect on execution. */
+  Informational = "informational",
+  /**
+   * CIB-EXT-0050: CIB evaluates the joined documentation as an expression and publishes it as the task's description
+   * (`BpmnParse.java:2833-2836`, `TaskDecorator#initializeTaskDescription`); the kernel publishes no description, so
+   * admission refuses a User Task carrying one (`work.user.description`).
+   */
+  Published = "published",
+}
+
 /** What a Business Rule Task executes. */
 export enum BusinessRuleTask {
   /** BPMN 2.0.2 §10.3.3 leaves the rule engine open, so a Business Rule Task has no meaning the kernel executes. */
@@ -560,6 +572,7 @@ export interface ProfileOptions {
   readonly messageThrowForms: MessageThrowForms;
   readonly deploymentErrors: DeploymentErrors;
   readonly handlerEscalation: HandlerEscalation;
+  readonly taskDescription: TaskDescription;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8); admission
    * refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it.

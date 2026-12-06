@@ -67,6 +67,18 @@ function formFields(ctx: ReadContext, element: ElementRecord): KernelJson[] {
     });
 }
 
+/**
+ * The User Task's `documentation` joined as CIB joins it (`BpmnParse#parseDocumentation`): each text trimmed, a blank
+ * line before each one once the joined text is non-empty, so an empty leading text adds no separator; none is `null`.
+ */
+function description(element: ElementRecord): KernelJson {
+  const texts = list(element, "documentation").map((documentation) => javaTrim(text(documentation, "text") ?? ""));
+  if (texts.length === 0) return null;
+  let joined = "";
+  for (const entry of texts) joined = joined.length === 0 ? entry : `${joined}\n\n${entry}`;
+  return valueSource(joined);
+}
+
 function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   return ctor("user", { payload: {
     name: text(element, "name"),
@@ -79,6 +91,7 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     followUpDate: optionalSource(ctx.attribute(element, "followUpDate")),
     priority: optionalSource(ctx.attribute(element, "priority")),
     formRef: formRef(ctx, element),
+    description: description(element),
   } });
 }
 

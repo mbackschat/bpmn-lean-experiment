@@ -29,6 +29,7 @@ import {
   text,
 } from "./model.js";
 import type { Built, ModelNode, ReadContext, SourceFactNotCarried } from "./model.js";
+import { requireClassified } from "./containment.js";
 import { childIds, readScope } from "./scopes.js";
 import { parseKernelSource } from "./source.js";
 import type { KernelSource } from "./source.js";
@@ -220,17 +221,6 @@ function declaredItems(process: ElementRecord): string[] {
 const processDefinition = (key: string, namespace: string | null, versionTag: string | null): KernelJson =>
   ({ key, namespace, version: null, versionTag, deployment: null, tenant: null, sourceSha256: null });
 
-function requireAllCarried(ctx: ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string> },
-  processes: ReadonlyArray<ElementRecord>): void {
-  const owners: ElementRecord[] = [...processes, ...ctx.flows, ...[...ctx.nodes.values()].map((node) => node.element)];
-  for (const node of ctx.nodes.values()) {
-    owners.push(...list(node.element, "eventDefinitions"));
-    const loop = asElement(node.element.loopCharacteristics);
-    if (loop !== undefined) owners.push(loop);
-  }
-  for (const element of owners) requireCarried(element, ctx.definitions, ctx.consumedBy(element), ctx.inertAttributes);
-}
-
 /** The DMN resources deployed with the source, in the order they are bound; the first one refused refuses the source. */
 async function readDecisionResources(source: KernelSource): Promise<KernelJson[]> {
   const resources: KernelJson[] = [];
@@ -259,7 +249,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       .sort((left, right) => compareIds(requireId(left), requireId(right)))
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true }));
-    requireAllCarried(ctx, processes);
+    requireClassified({ definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes });
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,

@@ -36,7 +36,7 @@ const userTask = (id: string, incoming: string[], outgoing: string[], over: Shap
         user: {
           payload: {
             name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-            followUpDate: null, priority: null, formRef: null,
+            followUpDate: null, priority: null, formRef: null, description: null,
           },
         },
       },

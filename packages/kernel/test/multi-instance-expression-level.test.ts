@@ -36,7 +36,7 @@ function program(shape: Shape = {}): Json {
   };
   const work = shape.user === true
     ? { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [],
-      dueDate: null, followUpDate: null, priority: null, formRef: null } } }
+      dueDate: null, followUpDate: null, priority: null, formRef: null, description: null } } }
     : { service: { payload: { protocol: "urn:p", operation: "urn:o", handlerKey: null, taskDefinition: false } } };
   return {
     ...slice,

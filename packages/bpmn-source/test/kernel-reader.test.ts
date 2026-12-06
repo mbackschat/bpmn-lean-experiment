@@ -116,7 +116,7 @@ test("each process and Sub-Process declares its Properties, Data Objects and a p
 test("a Data Object reference names the Data Object it references wherever it stands", async () => {
   const p = await program(model(`<bpmn:dataObject id="Obj"/>
     <bpmn:subProcess id="Sub"><bpmn:dataObjectReference id="Ref" dataObjectRef="Obj"/>
-      <bpmn:userTask id="U"><bpmn:ioSpecification><bpmn:dataInput id="I"/><bpmn:dataOutput id="O"/><bpmn:inputSet/><bpmn:outputSet/></bpmn:ioSpecification>
+      <bpmn:userTask id="U"><bpmn:ioSpecification><bpmn:dataInput id="I"/><bpmn:dataOutput id="O"/><bpmn:inputSet><bpmn:dataInputRefs>I</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet><bpmn:dataOutputRefs>O</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>
         <bpmn:dataInputAssociation><bpmn:sourceRef>Ref</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>
         <bpmn:dataOutputAssociation><bpmn:sourceRef>O</bpmn:sourceRef><bpmn:targetRef>Ref</bpmn:targetRef></bpmn:dataOutputAssociation></bpmn:userTask>
     </bpmn:subProcess>`));
@@ -128,7 +128,7 @@ test("a Data Object reference names the Data Object it references wherever it st
 test("each mapping names the syntax that wrote it", async () => {
   const p = await program(model(`<bpmn:property id="Prop"/>
     <bpmn:userTask id="U"><bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="x">\${y}</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements>
-      <bpmn:ioSpecification><bpmn:dataInput id="I"/><bpmn:inputSet/><bpmn:outputSet/></bpmn:ioSpecification>
+      <bpmn:ioSpecification><bpmn:dataInput id="I"/><bpmn:inputSet><bpmn:dataInputRefs>I</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification>
       <bpmn:dataInputAssociation><bpmn:sourceRef>Prop</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation></bpmn:userTask>
     <bpmn:callActivity id="Call" calledElement="Other" camunda:calledElementTenantId="\${tenant}">
       <bpmn:extensionElements><camunda:in source="a" target="b"/><camunda:out sourceExpression="\${c}" target="d"/></bpmn:extensionElements></bpmn:callActivity>`));
@@ -338,6 +338,7 @@ test("the profile options are the full record, each non-default selected by the 
     messageThrowForms: "refused",
     deploymentErrors: "bpmnValidity",
     handlerEscalation: "passesHandler",
+    taskDescription: "informational",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
@@ -396,6 +397,7 @@ test("the profile options are the full record, each non-default selected by the 
     messageThrowForms: "refused",
     deploymentErrors: "bpmnValidity",
     handlerEscalation: "passesHandler",
+    taskDescription: "informational",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
@@ -481,7 +483,28 @@ test("every User Task assignment and date attribute the BPMN sets is populated",
     followUpDate: { expression: { body: { variable: { name: "later" } } } },
     priority: { literal: { value: "7" } },
     formRef: null,
+    description: null,
   });
+});
+
+test("an Activiti extension attribute and element read as their Camunda names, as CIB reads them when those are absent", async () => {
+  const p = await program(model(`<bpmn:userTask id="U" activiti:assignee="ann" xmlns:activiti="http://activiti.org/bpmn">
+    <bpmn:extensionElements><activiti:formData><activiti:formField id="route" type="string"/></activiti:formData></bpmn:extensionElements>
+  </bpmn:userTask>`));
+  const work = element(p, "U").activity.payload.work.user.payload;
+  assert.deepEqual(work.assignee, { literal: { value: "ann" } });
+  assert.deepEqual(work.formFields, [["route", "string"]]);
+});
+
+test("a User Task's documentation reads as CIB joins it: each text trimmed, a blank line once the text is non-empty", async () => {
+  const description = async (documentation: string): Promise<unknown> =>
+    element(await program(model(`<bpmn:userTask id="U">${documentation}</bpmn:userTask>`)), "U").activity.payload.work.user.payload.description;
+  const doc = (text: string): string => `<bpmn:documentation>${text}</bpmn:documentation>`;
+  assert.deepEqual(await description(doc(" Check \n") + doc("the amount ")), { literal: { value: "Check\n\nthe amount" } });
+  assert.deepEqual(await description(doc("") + doc("Check")), { literal: { value: "Check" } });
+  assert.deepEqual(await description(doc("Check") + doc(" ") + doc("again")), { literal: { value: "Check\n\n\n\nagain" } });
+  assert.deepEqual(await description(doc("\${amount}")), { expression: { body: { variable: { name: "amount" } } } });
+  assert.equal(await description(""), null);
 });
 
 test("the breadth facts are carried for admission to refuse: initiator, form reference, job settings, structured parameters, a catch's Data Outputs", async () => {
@@ -560,7 +583,7 @@ test("semantic choices are emitted in full shape and left to Kernel.Admission", 
 
   const compensationInput = await program(model(`<bpmn:property id="Prop"/><bpmn:userTask id="U"/>
     <bpmn:boundaryEvent id="B" attachedToRef="U"><bpmn:compensateEventDefinition/></bpmn:boundaryEvent>
-    <bpmn:serviceTask id="H" isForCompensation="true"><bpmn:ioSpecification><bpmn:dataInput id="I"/><bpmn:inputSet/><bpmn:outputSet/></bpmn:ioSpecification>
+    <bpmn:serviceTask id="H" isForCompensation="true"><bpmn:ioSpecification><bpmn:dataInput id="I"/><bpmn:inputSet><bpmn:dataInputRefs>I</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification>
       <bpmn:dataInputAssociation><bpmn:sourceRef>Prop</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation></bpmn:serviceTask>
     <bpmn:association id="A" sourceRef="B" targetRef="H"/>`));
   assert.deepEqual(element(compensationInput, "U").activity.payload.envelope.compensationHandlers, ["H"]);

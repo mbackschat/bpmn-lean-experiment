@@ -33,7 +33,7 @@ const decoded = decodeProgram({
             user: {
               payload: {
                 name: "Wait", assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-                followUpDate: null, priority: null, formRef: null,
+                followUpDate: null, priority: null, formRef: null, description: null,
               },
             },
           },

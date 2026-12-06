@@ -19,6 +19,7 @@ import {
   CalledElementResolution,
   ConfiguredTask,
   ScriptTask,
+  TaskDescription,
   callWorkNamesDefinition,
   definitionRefEligibleFor,
   definitionRefEquals,
@@ -454,7 +455,7 @@ const formFieldTypes: readonly string[] = ["string", "long", "boolean", "date"];
  * The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task fields
  * JUEL level, a relative or zoned date and a non-decimal priority stay refused.
  */
-function userTask(task: UserWork): string | null {
+function userTask(options: ProfileOptions, task: UserWork): string | null {
   const always = (): boolean => true;
   if (!literalField(always, task.assignee)) return "work.user.assignee";
   if (!task.candidateUsers.every((user) => literalField(always, user))) return "work.user.candidateUsers";
@@ -465,6 +466,7 @@ function userTask(task: UserWork): string | null {
   if (!literalField(javaInt, task.priority)) return "work.user.priority";
   if (!task.candidateGroups.every((group) => literalField(always, group))) return "work.user.candidateGroupExpression";
   if (task.formFields.some(([key, type]) => key.length === 0 || !formFieldTypes.includes(type))) return "work.user.formField";
+  if (options.taskDescription === TaskDescription.Published && task.description !== null) return "work.user.description";
   return null;
 }
 
@@ -537,7 +539,7 @@ function work(program: Program, header: Header, payload: ActivityPayload): strin
     case WorkTag.Manual:
       return null;
     case WorkTag.User:
-      return userTask(assigned.payload);
+      return userTask(program.options, assigned.payload);
     case WorkTag.Receive:
       return receive(program.options, assigned.payload, payload.envelope);
     case WorkTag.Service:

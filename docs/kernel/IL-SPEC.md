@@ -107,6 +107,7 @@ One enumerated field per decision point the kernel branches on, each defaulting 
 | `configuredTask` | `externalWork`, `refused` |
 | `deploymentErrors` | `bpmnValidity`, `cibDeployment` (refused as `profile.deploymentErrors.cibDeployment` until CIB's deployment errors are classified, AD7) |
 | `handlerEscalation` | `passesHandler`, `reentersHandler` (refused as `profile.handlerEscalation.reentersHandler`; both readings stay refused at run time as `escalation-rethrow-reenters-handler`) |
+| `taskDescription` | `informational`, `published` (CIB-EXT-0050: a User Task's `documentation`, carried as `UserWork.description`, is refused as `work.user.description`) |
 | `defaultRetryCycle` | `null` or CIB's engine-wide `failedJobRetryTimeCycle` text (refused as `profile.defaultRetryCycle` until the job model reads it, AD8) |
 | `inertExtensions` | AD1's inert table: the element type and expanded name of each retained extension attribute admission lets pass, empty in every profile (a non-empty table is refused as `profile.inertExtensions` until the extension stage admits its first item with its register entry) |
 

@@ -81,6 +81,7 @@
       "CIB-EXT-0047",
       "CIB-EXT-0048",
       "CIB-EXT-0049",
+      "CIB-EXT-0050",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -201,6 +202,7 @@
     "messageThrowForms": "cibForms",
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
+    "taskDescription": "published",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -318,7 +320,8 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null
+                "formRef": null,
+                "description": null
               }
             }
           },
@@ -417,7 +420,8 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null
+                "formRef": null,
+                "description": null
               }
             }
           },
@@ -503,7 +507,8 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null
+                "formRef": null,
+                "description": null
               }
             }
           },

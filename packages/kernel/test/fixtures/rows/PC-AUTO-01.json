@@ -94,6 +94,7 @@
     "messageThrowForms": "refused",
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
+    "taskDescription": "informational",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -189,7 +190,8 @@
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null
+                "formRef": null,
+                "description": null
               }
             }
           },

@@ -17,12 +17,22 @@ export enum ReadRefusalCode {
   SourceReference = "source.reference",
   SourceSchema = "source.schema",
   SourceLoopBodyWhitespace = "source.loopBodyWhitespace",
+  /** A flow node's `incoming` or `outgoing` list that disagrees with the Sequence Flows' ends (`containment.ts`). */
+  SourceFlowIncidence = "source.flowIncidence",
+  /** One extension name carried in both the Camunda and the Activiti namespace (CIB-EXT-0051). */
+  SourceExtensionAlias = "source.extensionAlias",
+  /** A gateway direction its own Sequence Flows contradict (`containment.ts`). */
+  SourceGatewayDirection = "source.gatewayDirection",
+  /** An InputSet or OutputSet structure other than one set holding every required Data Input or Output. */
+  SourceDataSets = "source.dataSets",
   ParserFailure = "parser.failure",
   ParserWarning = "parser.warning",
   UnknownElement = "reader.unknownElement",
   UnknownAttribute = "reader.unknownAttribute",
   UnknownAttributeValue = "reader.unknownAttributeValue",
   UnknownExtension = "reader.unknownExtension",
+  /** A standard property present on an element whose classification refuses it (`classification.ts`, AD6). */
+  UnknownProperty = "reader.unknownProperty",
   FactNotCarried = "reader.factNotCarried",
   EventDefinitionRef = "reader.eventDefinitionRef",
   EventDefinitionOnElement = "reader.eventDefinitionOnElement",
@@ -250,6 +260,12 @@ export type ReadContext = Readonly<{
 }>;
 
 export const camundaNamespace = "http://camunda.org/schema/1.0/bpmn";
+/**
+ * CIB reads every Camunda attribute and extension element under this namespace when the Camunda name is absent
+ * (`BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS`, `util/xml/Element.java:77-83,130-136`; CIB-EXT-0051).
+ */
+const activitiNamespace = "http://activiti.org/bpmn";
+const extensionNamespaces: ReadonlySet<string | undefined> = new Set([camundaNamespace, activitiNamespace]);
 const xsiNamespace = "http://www.w3.org/2001/XMLSchema-instance";
 
 /** The namespace URI of an extension element's or attribute's prefix, resolved from its own inherited declarations. */
@@ -293,6 +309,15 @@ export function extensionValues(element: ElementRecord): ReadonlyArray<ElementRe
   return list(asElement(element.extensionElements) ?? {}, "values");
 }
 
+/**
+ * The Camunda values of one name, or the Activiti ones when there are none, as CIB reads them; a name carried in both
+ * namespaces is refused, since CIB would drop the Activiti one without a trace.
+ */
+function aliased<T>(element: ElementRecord, localName: string, camunda: ReadonlyArray<T>, activiti: ReadonlyArray<T>): ReadonlyArray<T> {
+  if (camunda.length > 0 && activiti.length > 0) throw new ReadRefusal(ReadRefusalCode.SourceExtensionAlias, optionalId(element), localName);
+  return camunda.length > 0 ? camunda : activiti;
+}
+
 /** Tracks which CIB attributes and extension elements of each element the reader consumed. */
 export function createExtensionTracker(definitions: ElementRecord): Pick<
   ReadContext,
@@ -307,19 +332,19 @@ export function createExtensionTracker(definitions: ElementRecord): Pick<
   return {
     consumedBy: (element) => consumed.get(element) ?? new Set<string>(),
     attribute: (element, localName) => {
-      for (const [qualifiedName, value] of Object.entries(asElement(element.$attrs) ?? {})) {
-        if (localNameOf(qualifiedName) === localName &&
-          namespaceOf(element, definitions, prefixOf(qualifiedName)) === camundaNamespace && typeof value === "string") {
-          consume(element, localName);
-          return value;
-        }
-      }
-      return null;
+      const values = (namespace: string): ReadonlyArray<string> => Object.entries(asElement(element.$attrs) ?? {})
+        .filter(([qualifiedName, value]) => localNameOf(qualifiedName) === localName && typeof value === "string" &&
+          namespaceOf(element, definitions, prefixOf(qualifiedName)) === namespace)
+        .map(([, value]) => String(value));
+      const value = aliased(element, localName, values(camundaNamespace), values(activitiNamespace))[0];
+      if (value === undefined) return null;
+      consume(element, localName);
+      return value;
     },
     extensions: (element, localName) => {
-      const matches = extensionValues(element).filter((value) =>
-        extensionLocalName(value) === localName &&
-        namespaceOf(value, definitions, prefixOf(String(value.$type))) === camundaNamespace);
+      const values = (namespace: string): ReadonlyArray<ElementRecord> => extensionValues(element).filter((value) =>
+        extensionLocalName(value) === localName && namespaceOf(value, definitions, prefixOf(String(value.$type))) === namespace);
+      const matches = aliased(element, localName, values(camundaNamespace), values(activitiNamespace));
       if (matches.length > 0) consume(element, localName);
       return matches;
     },
@@ -343,8 +368,9 @@ export function requireCarried(
     const prefix = prefixOf(qualifiedName);
     const namespace = namespaceOf(element, definitions, prefix);
     const localName = localNameOf(qualifiedName);
-    if (namespace === xsiNamespace || inertAttributes.has(`${namespace}#${localName}`)) continue;
-    if (namespace !== camundaNamespace) {
+    const read = namespace === activitiNamespace ? camundaNamespace : namespace;
+    if (namespace === xsiNamespace || inertAttributes.has(`${read}#${localName}`)) continue;
+    if (!extensionNamespaces.has(namespace)) {
       throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, id, qualifiedName);
     }
     if (!consumed.has(localName)) throw new ReadRefusal(ReadRefusalCode.FactNotCarried, id, `camunda:${localName}`);
@@ -352,7 +378,7 @@ export function requireCarried(
   for (const value of extensionValues(element)) {
     const type = String(value.$type);
     if (type === "bpmnLean:TaskDefinition") continue;
-    if (namespaceOf(value, definitions, prefixOf(type)) !== camundaNamespace) {
+    if (!extensionNamespaces.has(namespaceOf(value, definitions, prefixOf(type)))) {
       throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, type);
     }
     const localName = extensionLocalName(value);

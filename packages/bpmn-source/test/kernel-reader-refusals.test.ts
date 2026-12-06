@@ -31,6 +31,10 @@ function model(body: string, roots = ""): string {
 ${roots}<bpmn:process id="P" isExecutable="true">${body}</bpmn:process></bpmn:definitions>`;
 }
 
+/** `model` with the Activiti extension namespace bound to `activiti`. */
+const activitiModel = (body: string): string =>
+  model(body).replace("<bpmn:definitions ", `<bpmn:definitions xmlns:activiti="http://activiti.org/bpmn" `);
+
 const bytesOf = (xml: Bytes): Uint8Array => (typeof xml === "string" ? new TextEncoder().encode(xml) : xml);
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -46,6 +50,20 @@ function read({ xml, source = {} }: Case): Promise<KernelRead> {
 
 const timer = (duration = "PT1S"): string =>
   `<bpmn:timerEventDefinition><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">${duration}</bpmn:timeDuration></bpmn:timerEventDefinition>`;
+
+const flow = (id: string, source: string, target: string): string =>
+  `<bpmn:sequenceFlow id="${id}" sourceRef="${source}" targetRef="${target}"/>`;
+const looped = (attributes: string): string =>
+  `<bpmn:task id="T"><bpmn:multiInstanceLoopCharacteristics ${attributes}><bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics></bpmn:task>`;
+const forked = (attributes: string): string =>
+  `<bpmn:parallelGateway id="G" ${attributes}/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>${flow("F1", "G", "E1")}${flow("F2", "G", "E2")}`;
+/** A Task whose `ioSpecification` holds `sets` and no Data Input. */
+const specified = (sets: string): string =>
+  `<bpmn:task id="T"><bpmn:ioSpecification id="IO">${sets}<bpmn:outputSet id="OS"/></bpmn:ioSpecification></bpmn:task>`;
+/** A Task with one Data Input `I`, its InputSet `inputSet`, and `associations`, beside a Data Object `DO`. */
+const withData = (associations: string, inputSet = `<bpmn:inputSet id="IS"><bpmn:dataInputRefs>I</bpmn:dataInputRefs></bpmn:inputSet>`): string =>
+  `<bpmn:dataObject id="DO"/><bpmn:task id="T"><bpmn:ioSpecification id="IO"><bpmn:dataInput id="I"/>${inputSet}<bpmn:outputSet id="OS"/></bpmn:ioSpecification>${associations}</bpmn:task>`;
+const fill = `<bpmn:dataInputAssociation id="A"><bpmn:sourceRef>DO</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>`;
 
 const task = model(`<bpmn:task id="T"/>`);
 const overlayWith = (fields: string): string => `{"kind":"bpmnSourceOverlay",${fields}"effectBindings":[],"inertAttributes":[]}`;
@@ -70,7 +88,7 @@ const timerDuration = `<bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1S
 const catching = (definition: string, roots = ""): string => model(`<bpmn:intermediateCatchEvent id="C">${definition}</bpmn:intermediateCatchEvent>`, roots);
 const ending = (definition: string, roots = ""): string => model(`<bpmn:endEvent id="E">${definition}</bpmn:endEvent>`, roots);
 const inputAssociation = (association: string, data = ""): string =>
-  model(`<bpmn:property id="Prop"/><bpmn:dataObject id="Obj"/>${data}<bpmn:userTask id="U"><bpmn:ioSpecification><bpmn:dataInput id="I"/><bpmn:inputSet/><bpmn:outputSet/></bpmn:ioSpecification>${association}</bpmn:userTask>`);
+  model(`<bpmn:property id="Prop"/><bpmn:dataObject id="Obj"/>${data}<bpmn:userTask id="U"><bpmn:ioSpecification><bpmn:dataInput id="I"/><bpmn:inputSet><bpmn:dataInputRefs>I</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification>${association}</bpmn:userTask>`);
 
 /** A User Task `U` with the compensation boundary `B`, the handler `H` and the Association `A` from `B` to `H`. */
 const compensable = `<bpmn:userTask id="U"/><bpmn:boundaryEvent id="B" attachedToRef="U"><bpmn:compensateEventDefinition/></bpmn:boundaryEvent>`;
@@ -445,6 +463,70 @@ export const rows: readonly Row[] = [
     description: "a compensation Association declared in a Sub-Process holding neither its boundary nor its handler",
     refused: { xml: model(`${compensable}${compensationHandler}<bpmn:subProcess id="Y"><bpmn:task id="Y1"/>${compensationAssociation}</bpmn:subProcess>`) },
     control: { xml: model(`<bpmn:subProcess id="Y">${compensable}${compensationHandler}${compensationAssociation}</bpmn:subProcess>`) },
+  },
+  {
+    code: "reader.unknownProperty",
+    description: "a Task starting only after two tokens arrive, a start quantity the IL cannot carry",
+    evidence: "startQuantity",
+    refused: { xml: model(`<bpmn:task id="T" startQuantity="2"/>`) },
+    control: { xml: model(`<bpmn:task id="T" startQuantity="1"/>`) },
+  },
+  {
+    code: "reader.unknownProperty",
+    description: "a User Task with a potential owner, a resource role the IL cannot carry",
+    evidence: "resources",
+    refused: { xml: model(`<bpmn:userTask id="T"><bpmn:potentialOwner id="O"/></bpmn:userTask>`) },
+    control: { xml: model(`<bpmn:userTask id="T"/>`) },
+  },
+  {
+    code: "reader.unknownProperty",
+    description: "a Multi-Instance behavior that throws an Event for each completing instance",
+    evidence: "behavior",
+    refused: { xml: model(looped(`behavior="None"`)) },
+    control: { xml: model(looped(`behavior="All"`)) },
+  },
+  {
+    code: "reader.unknownProperty",
+    description: "a Task Data Input no Data Association fills",
+    evidence: `unbound ${JSON.stringify(["I"])}`,
+    refused: { xml: model(withData("")) },
+    control: { xml: model(withData(`<bpmn:dataInputAssociation id="A"><bpmn:sourceRef>DO</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>`)) },
+  },
+  {
+    code: "source.flowIncidence",
+    description: "an outgoing list naming a Sequence Flow that leaves another node",
+    refused: { xml: model(`<bpmn:startEvent id="S"><bpmn:outgoing>F2</bpmn:outgoing></bpmn:startEvent><bpmn:endEvent id="E"/><bpmn:endEvent id="E2"/>${flow("F", "S", "E")}<bpmn:startEvent id="S2"/>${flow("F2", "S2", "E2")}`) },
+    control: { xml: model(`<bpmn:startEvent id="S"><bpmn:outgoing>F</bpmn:outgoing></bpmn:startEvent><bpmn:endEvent id="E"/><bpmn:endEvent id="E2"/>${flow("F", "S", "E")}<bpmn:startEvent id="S2"/>${flow("F2", "S2", "E2")}`) },
+  },
+  {
+    code: "source.gatewayDirection",
+    description: "a Converging gateway with two outgoing Sequence Flows",
+    refused: { xml: model(forked(`gatewayDirection="Converging"`)) },
+    control: { xml: model(forked(`gatewayDirection="Diverging"`)) },
+  },
+  {
+    code: "source.dataSets",
+    description: "an ioSpecification with two InputSets, alternatives the IL cannot select between",
+    refused: { xml: model(specified(`<bpmn:inputSet id="IS"/><bpmn:inputSet id="IS2"/>`)) },
+    control: { xml: model(specified(`<bpmn:inputSet id="IS"/>`)) },
+  },
+  {
+    code: "source.dataSets",
+    description: "an InputSet that leaves out a Data Input of its ioSpecification",
+    refused: { xml: model(withData(fill, `<bpmn:inputSet id="IS"/>`)) },
+    control: { xml: model(withData(fill)) },
+  },
+  {
+    code: "source.dataSets",
+    description: "an optional Data Input",
+    refused: { xml: model(withData(fill, `<bpmn:inputSet id="IS"><bpmn:dataInputRefs>I</bpmn:dataInputRefs><bpmn:optionalInputRefs>I</bpmn:optionalInputRefs></bpmn:inputSet>`)) },
+    control: { xml: model(withData(fill)) },
+  },
+  {
+    code: "source.extensionAlias",
+    description: "an assignee in both the Camunda and the Activiti namespace, of which CIB reads only the Camunda one",
+    refused: { xml: activitiModel(`<bpmn:userTask id="T" camunda:assignee="ann" activiti:assignee="bob"/>`) },
+    control: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`) },
   },
 ];
 

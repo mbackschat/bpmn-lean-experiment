@@ -456,6 +456,12 @@
             "passesHandler",
             "reentersHandler"
           ]
+        },
+        "taskDescription": {
+          "enum": [
+            "informational",
+            "published"
+          ]
         }
       }
     },
@@ -619,6 +625,7 @@
         "reader.unknownAttributeValue",
         "reader.unknownElement",
         "reader.unknownExtension",
+        "reader.unknownProperty",
         "scope.eventSubProcess.boundary",
         "scope.eventSubProcess.errorDuplicateCode",
         "scope.eventSubProcess.escalationDuplicate",
@@ -635,8 +642,12 @@
         "signal.unspecified",
         "source.ambiguousBoolean",
         "source.containmentCardinality",
+        "source.dataSets",
         "source.doctype",
         "source.encoding",
+        "source.extensionAlias",
+        "source.flowIncidence",
+        "source.gatewayDirection",
         "source.identityMismatch",
         "source.loopBodyWhitespace",
         "source.missingId",
@@ -725,6 +736,7 @@
         "work.user.assignee",
         "work.user.candidateGroupExpression",
         "work.user.candidateUsers",
+        "work.user.description",
         "work.user.dueDate",
         "work.user.followUpDate",
         "work.user.formField",

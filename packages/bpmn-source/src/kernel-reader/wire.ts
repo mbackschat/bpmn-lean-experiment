@@ -99,6 +99,7 @@ export type KernelProfileOptions = Readonly<{
   messageThrowForms: "refused" | "cibForms";
   deploymentErrors: "bpmnValidity" | "cibDeployment";
   handlerEscalation: "passesHandler" | "reentersHandler";
+  taskDescription: "informational" | "published";
   defaultRetryCycle: string | null;
   inertExtensions: { elementType: string; name: { namespace: string | null; localName: string } }[];
 }>;
@@ -185,6 +186,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     // the job model's stage the engine-wide default cycle (AD8); each alternative is refused at admission until then.
     deploymentErrors: "bpmnValidity",
     handlerEscalation: "passesHandler",
+    taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
     defaultRetryCycle: null,
     inertExtensions: [],
   };

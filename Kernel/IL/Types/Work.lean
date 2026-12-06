@@ -32,6 +32,9 @@ structure UserWork where
   followUpDate : Option ValueSource := none
   priority : Option ValueSource := none
   formRef : Option FormRef := none
+  /-- The task's `documentation` as CIB joins it (`BpmnParse#parseDocumentation`: each text trimmed, a blank line
+  between); what it means is the profile's `TaskDescription`. -/
+  description : Option ValueSource := none
 
 /-- `instantiate` marks a Receive Task that instantiates its Process (BPMN 2.0.2 §10.3.3, Table 10.10).
 `dataOutputs` are the Data Outputs of its `ioSpecification` and `outputSets` counts its OutputSets; a Receive Task

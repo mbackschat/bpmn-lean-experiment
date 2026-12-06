@@ -314,7 +314,7 @@ def formFieldTypes : List String := ["string", "long", "boolean", "date"]
 
 /-- The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task
 fields JUEL level, a relative or zoned date and a non-decimal priority stay refused. -/
-def userTask (task : UserWork) : Option String :=
+def userTask (options : ProfileOptions) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
   if !literalField always task.assignee then some "work.user.assignee"
   else if !task.candidateUsers.all (literalField always ∘ some) then some "work.user.candidateUsers"
@@ -326,6 +326,7 @@ def userTask (task : UserWork) : Option String :=
   else if !task.candidateGroups.all (literalField always ∘ some) then some "work.user.candidateGroupExpression"
   else if task.formFields.any (fun (key, type) => key.isEmpty || !formFieldTypes.contains type) then
     some "work.user.formField"
+  else if options.taskDescription == .published && task.description.isSome then some "work.user.description"
   else none
 
 /-- The `scriptFormat` names CIB runs on its JavaScript engine, compared ignoring ASCII case: `javascript` and `ecmascript`
@@ -377,7 +378,7 @@ def activity (program : Program) (header : Header) (payload : ActivityPayload) :
     match payload.work with
     | .none => none
     | .manual => none
-    | .user task => userTask task
+    | .user task => userTask program.options task
     | .receive work => receive program.options work payload.envelope
     | .service work => service program.options work
     | .send _ => some "work.send"
