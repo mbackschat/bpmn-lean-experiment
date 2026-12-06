@@ -79,6 +79,7 @@ theorem issuer_wellFormed {s : State} (formed : WellFormed program s) (unit : Un
   refs := by unfold RefsIndexed; rw [keys]; exact formed.refs
   triggers := formed.triggers, parkedTargets := formed.parkedTargets,
   parkedArrived := formed.parkedArrived, parkedIndexed := formed.parkedIndexed, rounds := formed.rounds
+  queues := formed.queues
   covered := ?covered }
   case queue => exact {
     arm := fun host element scope queued => by

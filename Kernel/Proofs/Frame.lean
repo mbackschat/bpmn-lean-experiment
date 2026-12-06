@@ -85,8 +85,9 @@ theorem closurePhases_alongside {rel : Program → State → Prop} (phases : Law
     journal := fun _ s unit transition holds fresh started ended =>
       ⟨phases.journal _ _ unit transition holds.1 fresh started ended,
         (side _).journal s unit transition holds.1 holds.2 fresh started ended⟩
-    queueBatch := fun _ s unit grouped groups holds =>
-      ⟨phases.queueBatch _ _ unit grouped groups holds.1, (side _).queueBatch s unit grouped groups holds.1 holds.2⟩
+    queueBatch := fun _ s unit grouped groups apart journalled holds =>
+      ⟨phases.queueBatch _ _ unit grouped groups apart journalled holds.1,
+        (side _).queueBatch s unit grouped groups holds.1 holds.2⟩
     enterUnit := fun _ _ unit holds unrun unseeded untabled =>
       ⟨phases.enterUnit _ _ unit holds.1 unrun unseeded untabled, reissue _ _ unit holds.2⟩
     leaveUnit := fun _ _ holds ran seed => ⟨phases.leaveUnit _ _ holds.1 ran seed, reissue _ _ _ holds.2⟩

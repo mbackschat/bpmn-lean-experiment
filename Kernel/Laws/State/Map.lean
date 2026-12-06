@@ -304,6 +304,48 @@ theorem foldl_insert_perm (key : Nat → UnitKey) (apart : ∀ i j, key i = key 
       refine List.Perm.trans ?_ List.perm_middle.symm
       exact ((values_erase_perm found).append_right _).symm.cons entry
 
+/-- A key of a map a batch was inserted into under keys is a batch entry's key, or was there before. -/
+theorem mem_foldl_insert_key (key : Nat → UnitKey) :
+    ∀ (batch : List (β × Nat)) (m : TreeMap UnitKey β compare) (unit : UnitKey),
+      unit ∈ batch.foldl (fun queued (entry, index) => queued.insert (key index) entry) m ↔
+        unit ∈ m ∨ ∃ entry ∈ batch, unit = key entry.2
+  | [], _, _ => by simp
+  | (entry, index) :: rest, m, unit => by
+    rw [List.foldl_cons, mem_foldl_insert_key key rest, Std.ExtTreeMap.mem_insert]
+    constructor
+    · rintro ((same | old) | ⟨other, inside, rfl⟩)
+      · exact .inr ⟨(entry, index), List.mem_cons_self .., (Std.LawfulEqOrd.eq_of_compare same).symm⟩
+      · exact .inl old
+      · exact .inr ⟨other, List.mem_cons_of_mem _ inside, rfl⟩
+    · rintro (old | ⟨other, inside, rfl⟩)
+      · exact .inl (.inr old)
+      · rcases List.mem_cons.mp inside with rfl | later
+        · exact .inl (.inl Std.ReflCmp.compare_self)
+        · exact .inr ⟨other, later, rfl⟩
+
+/-- **Multiplicity of a keyed queue** (K0.14): inserting a batch, its indexes distinct, under keys the map does not hold
+and no two of its entries share grows the map by exactly the batch, so no entry displaces another. -/
+theorem foldl_insert_size (key : Nat → UnitKey) :
+    ∀ (batch : List (β × Nat)) (m : TreeMap UnitKey β compare), (∀ entry ∈ batch, key entry.2 ∉ m) →
+      (∀ a ∈ batch, ∀ b ∈ batch, key a.2 = key b.2 → a.2 = b.2) → (batch.map (·.2)).Nodup →
+      (batch.foldl (fun queued (entry, index) => queued.insert (key index) entry) m).size = m.size + batch.length
+  | [], _, _, _, _ => by simp
+  | (entry, index) :: rest, m, fresh, apart, distinct => by
+    have here : m.contains (key index) = false :=
+      Bool.eq_false_iff.mpr fun found => fresh _ List.mem_cons_self (Std.ExtTreeMap.mem_iff_contains.mpr found)
+    have later : ∀ other ∈ rest, key other.2 ∉ m.insert (key index) entry := fun other member inside => by
+      rcases Std.ExtTreeMap.mem_insert.mp inside with same | old
+      · have named := apart _ List.mem_cons_self other (List.mem_cons_of_mem _ member) (Std.LawfulEqOrd.eq_of_compare same)
+        have listed : other.2 ∈ rest.map (·.2) := List.mem_map_of_mem member
+        rw [← named] at listed
+        exact (List.nodup_cons.mp distinct).1 listed
+      · exact fresh other (List.mem_cons_of_mem _ member) old
+    rw [List.foldl_cons, foldl_insert_size key rest _ later
+        (fun a inA b inB => apart a (List.mem_cons_of_mem _ inA) b (List.mem_cons_of_mem _ inB))
+        (List.nodup_cons.mp distinct).2, Std.ExtTreeMap.size_insert, here, List.length_cons]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    omega
+
 /-- An entry of a map a batch was inserted into under keys is a batch entry under its key, or was there before. -/
 theorem foldl_insert_getElem? (key : Nat → UnitKey) :
     ∀ (batch : List (β × Nat)) (m : TreeMap UnitKey β compare) (unit : UnitKey) (value : β),
@@ -427,11 +469,87 @@ theorem QueuesKept.trans {first second third : State} (one : QueuesKept first se
     fun unit signal found => one.queuedSignals unit signal (two.queuedSignals unit signal found),
     fun unit token found => one.queuedTokens unit token (two.queuedTokens unit token found)⟩
 
+/-- What `QueuesKept` keeps of the keyed queues' keys. -/
+theorem QueuesKept.keys {before after : State} (kept : QueuesKept before after) :
+    (∀ unit ∈ after.queuedTokens, unit ∈ before.queuedTokens) ∧ ∀ unit ∈ after.queuedSignals, unit ∈ before.queuedSignals :=
+  ⟨fun unit inside => by
+    obtain ⟨token, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside)
+    exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [kept.queuedTokens unit token found]; rfl),
+  fun unit inside => by
+    obtain ⟨signal, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside)
+    exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [kept.queuedSignals unit signal found]; rfl)⟩
+
 /-- What queues fewer tokens than a state that queues none outside `b`'s keys queues none either. -/
 theorem QueuedFrom.kept {b s t : State} (held : QueuedFrom b s) (kept : QueuesKept s t) : QueuedFrom b t :=
   fun unit inside => by
     obtain ⟨token, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside)
     exact held unit (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [kept.queuedTokens unit token found]; rfl))
+
+/-! ## The queues' keys (K0.14, DC23)
+
+A queued token or signal under a unit's step (`UnitKey.tokenUnit`, `UnitKey.signalUnit`) and an outbox under a unit
+belong to a unit that holds a transition, or to the seed's root unit, whose batch an instance's start queues before any
+unit runs and which never runs as a micro-step (`Step.microStep`). So a unit the closure has not run, other than the
+seed, has nothing queued under its keys (`QueuesKeyed.absent`), and `State.queueBatch` inserts its batch at absent keys:
+each queue grows by exactly its batch, and two equal entries stay two. A group root (`Step.groupKey?`) is no unit's
+step; `Step.groupsFresh` keeps it fresh. -/
+
+/-- The queues' keys belong to units that ran (a `WellFormed` clause, DC23's fire-key freshness). A definition, not a
+structure, so a writer of neither the queues nor the transitions keeps it by definition (`Narrows.queues`). -/
+def QueuesKeyed (s : State) : Prop :=
+  (∀ (unit : UnitKey) (index : Nat), unit.tokenUnit index ∈ s.queuedTokens →
+    s.transitions.contains unit = true ∨ unit = .ofRoot .seed) ∧
+  (∀ (unit : UnitKey) (index : Nat), unit.signalUnit index ∈ s.queuedSignals →
+    s.transitions.contains unit = true ∨ unit = .ofRoot .seed) ∧
+  ∀ unit ∈ s.outboxes, s.transitions.contains unit = true ∨ unit = .ofRoot .seed
+
+/-- `State.queueBatch`'s unit holds a transition, which `Step.conclude` journals before it moves the batches, or is the
+seed's, which queues an instance start's arming: the units `QueuesKeyed` admits. -/
+def Journalled (s : State) (unit : UnitKey) : Prop := s.transitions.contains unit = true ∨ unit = .ofRoot .seed
+
+theorem Journalled.seed (s : State) : Journalled s (.ofRoot .seed) := Or.inr rfl
+
+theorem Journalled.ran {s : State} {unit : UnitKey} (ran : s.transitions.contains unit = true) : Journalled s unit :=
+  Or.inl ran
+
+/-- A unit the closure has not run, other than the seed, has no queued token, queued signal or outbox under its keys. -/
+theorem QueuesKeyed.absent {s : State} (keyed : QueuesKeyed s) {unit : UnitKey}
+    (unrun : s.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed) :
+    (∀ index, unit.tokenUnit index ∉ s.queuedTokens) ∧ (∀ index, unit.signalUnit index ∉ s.queuedSignals) ∧
+      unit ∉ s.outboxes :=
+  have apart : ¬ (s.transitions.contains unit = true ∨ unit = .ofRoot .seed) := by simp [unrun, unseeded]
+  ⟨fun index inside => apart (keyed.1 unit index inside), fun index inside => apart (keyed.2.1 unit index inside),
+    fun inside => apart (keyed.2.2 unit inside)⟩
+
+/-- A state whose queues hold no key `s`'s do not, and whose transitions keep `s`'s, keeps the queues' keys. -/
+theorem QueuesKeyed.kept {s t : State} (keyed : QueuesKeyed s)
+    (tokens : ∀ unit ∈ t.queuedTokens, unit ∈ s.queuedTokens) (signals : ∀ unit ∈ t.queuedSignals, unit ∈ s.queuedSignals)
+    (outboxes : ∀ unit ∈ t.outboxes, unit ∈ s.outboxes)
+    (ran : ∀ unit, s.transitions.contains unit = true → t.transitions.contains unit = true) : QueuesKeyed t :=
+  ⟨fun unit index inside => (keyed.1 unit index (tokens _ inside)).imp_left (ran unit),
+    fun unit index inside => (keyed.2.1 unit index (signals _ inside)).imp_left (ran unit),
+    fun unit inside => (keyed.2.2 unit (outboxes _ inside)).imp_left (ran unit)⟩
+
+/-- Empty queues keep the queues' keys: a fresh instance's, a committed state's. -/
+theorem QueuesKeyed.empty {s : State} (tokens : s.queuedTokens = ∅) (signals : s.queuedSignals = ∅) (outboxes : s.outboxes = ∅) :
+    QueuesKeyed s :=
+  ⟨fun _ _ inside => by rw [tokens] at inside; simp at inside, fun _ _ inside => by rw [signals] at inside; simp at inside,
+    fun _ inside => by rw [outboxes] at inside; simp at inside⟩
+
+/-- A state that queues at most what `s` queues, with its outboxes and transitions, keeps the queues' keys. -/
+theorem QueuesKeyed.ofKept {s t : State} (keyed : QueuesKeyed s) (kept : QueuesKept s t) (outboxes : t.outboxes = s.outboxes)
+    (transitions : t.transitions = s.transitions) : QueuesKeyed t :=
+  keyed.kept kept.keys.1 kept.keys.2 (fun _ inside => outboxes ▸ inside) fun _ held => transitions ▸ held
+
+/-- Taking the token under `unit` off the queue keeps the queues' keys. -/
+theorem QueuesKeyed.untoken {s : State} (keyed : QueuesKeyed s) (unit : UnitKey) :
+    QueuesKeyed { s with queuedTokens := s.queuedTokens.erase unit } :=
+  keyed.kept (fun _ inside => Std.ExtTreeMap.mem_of_mem_erase inside) (fun _ => id) (fun _ => id) fun _ => id
+
+/-- Taking the signal under `unit` off the queue keeps the queues' keys. -/
+theorem QueuesKeyed.unqueue {s : State} (keyed : QueuesKeyed s) (unit : UnitKey) :
+    QueuesKeyed { s with queuedSignals := s.queuedSignals.erase unit } :=
+  keyed.kept (fun _ => id) (fun _ inside => Std.ExtTreeMap.mem_of_mem_erase inside) (fun _ => id) fun _ => id
 
 /-- A signal queued under a unit key is queued. -/
 theorem mem_allSignals_of {s : State} {unit : UnitKey} {signal : Signal} (found : s.queuedSignals[unit]? = some signal) :

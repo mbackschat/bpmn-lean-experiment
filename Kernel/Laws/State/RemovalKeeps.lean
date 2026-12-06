@@ -88,7 +88,7 @@ theorem leaveScope_left {s : State} (formed : WellFormed program s) {scope : Sco
       instances := fun x member => ?_, activations := by rw [shape]; exact cleared.activations,
       issued := by rw [shape]; exact cleared.issued, issuing := by rw [shape]; exact cleared.issuing,
       issueNext := by rw [shape]; exact cleared.issueNext,
-      offerRounds := by rw [shape]; exact cleared.offerRounds,
+      offerRounds := by rw [shape]; exact cleared.offerRounds, outboxes := by rw [shape]; exact cleared.outboxes,
       occurrenceGrows := leaveScope_occurrenceGrows formed.distinct.scopesKeyed scope,
       scopeGrows := leaveScope_grows formed.distinct.scopesKeyed scope,
       signals := by rw [shape]; exact cleared.signals, queues := by

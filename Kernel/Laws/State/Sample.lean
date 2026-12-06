@@ -160,6 +160,7 @@ theorem sample_wellFormed (kind : OpenKind) {program : Program}
   parkedArrived := fun _ member => by simp [sample] at member
   parkedIndexed := fun _ => by simp [sample]
   rounds := .empty (by simp [sample]) (by simp [sample])
+  queues := .empty (by simp [sample]) (by simp [sample]) (by simp [sample])
   covered := by
     have items : ∀ {item}, item ∈ itemList (sample kind).openItems → item = innerItem kind ∨ item = outerItem kind :=
       fun member => by

@@ -1008,6 +1008,8 @@ structure WellFormed (program : Program) (s : State) : Prop where
   parkedArrived : ParkedArrived s
   parkedIndexed : ParkedIndexed s
   rounds : RoundsCounted s
+  /-- The queues' keys belong to units that ran (DC23), so a queue grows by exactly its batch (K0.14). -/
+  queues : QueuesKeyed s
   covered : RenameCovered s
 
 /-- **DC23's `record`**: a parked arrival's occurrence record, while one stands, arrived by the arrival's flow, in the

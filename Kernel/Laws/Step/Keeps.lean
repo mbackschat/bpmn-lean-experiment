@@ -420,6 +420,23 @@ section Walk
 
 variable {base : Program → State → Prop}
 
+/-- The hooks a conclusion runs once it journalled `unit` keep its transition, so `State.queueBatch` then moves the
+batches under a journalled unit (`Laws.State.Journalled`). -/
+theorem Framing.journalled (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKey} {transition : Transition}
+    {state notified written : State}
+    (based : base ctx.program
+      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] })
+    (notifying : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
+      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] } =
+        .ok notified)
+    (writing : hooks.written ctx state.writes notified = .ok written) : Laws.State.Journalled written unit := by
+  have framed := (framing.contract _).written _ _ _ _ (foldlM_keeps
+    (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
+    (⟨based, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
+      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] } ctx.program
+      { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }) notifying) writing
+  exact .ran (by rw [framed.2.1.1]; exact Std.ExtTreeMap.contains_insert_self)
+
 /-- A micro-step's conclusion from a state that keeps `inv`, and beside `base` the transitions and the issuer of the
 state `b` its body started from, keeps `inv` and leaves the closure `Between` micro-steps: it journals the unit, which
 `b` has not run, and makes the seed the issuer again, whose issues the table cannot hold, since the seed's unit never
@@ -431,7 +448,7 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
     (holds : inv ctx.program state) (framed : Framed base b ctx.program state)
     (ran : conclude hooks ctx unit cause element owner state = .ok after) : inv ctx.program after ∧ Between after := by
   obtain ⟨based, ⟨transitions, issuer⟩, -⟩ := framed
-  obtain ⟨notified, written, grouped, ⟨notifying, writing, groups, rfl⟩⟩ := conclude_ok ran
+  obtain ⟨notified, written, grouped, ⟨notifying, writing, ⟨groups, apart⟩, rfl⟩⟩ := conclude_ok ran
   have fresh : state.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, state.draft.started, state.draft.ended, state.draft.ready⟩
   have journalled := phases.journal _ state unit transition holds (Laws.State.getElem?_of_contains fresh)
@@ -445,7 +462,8 @@ theorem conclude_carries (contract : HookContract hooks inv) (phases : ClosurePh
     (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
       { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] } ctx.program
       { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }) notifying) writing
-  have queued := phases.queueBatch _ _ unit grouped groups kept
+  have queued := phases.queueBatch _ _ unit grouped groups apart
+    (.ran (by rw [framedWritten.2.1.1]; exact Std.ExtTreeMap.contains_insert_self)) kept
   obtain ⟨queuedTransitions, queuedIssuing⟩ := framing.queueBatch written unit grouped
   have recorded : (written.queueBatch unit grouped).transitions = state.transitions.insert unit transition :=
     queuedTransitions.trans framedWritten.2.1.1

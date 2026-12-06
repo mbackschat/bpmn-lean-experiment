@@ -1202,6 +1202,7 @@ theorem compact_wellFormed {program : Program} {start state : State} {log : RunL
     parkedIndexed := compact_parkedIndexed ran formed.parkedIndexed (parked_kept settled)
       (parked_apart counted owned rooted settled)
     rounds := compact_rounds ran (.empty rfl rfl)
+    queues := compact_queuesKeyed ran (.empty rfl rfl rfl)
     covered := compact_covered ran counted issued rooted coveredBefore issuedAfter ownedAfter
       settledAfter quiet (compact_runTriggers ran (ordered_activations formed.activations) issued formed.triggers
         (ordered_runTriggers formed.triggers formed.covered.runTriggers) moved)

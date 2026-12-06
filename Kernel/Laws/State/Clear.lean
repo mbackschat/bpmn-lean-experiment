@@ -53,6 +53,7 @@ structure Cleared (before after : State) (scope : ScopeOccurrenceId) (keep : Lis
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
   offerRounds : after.offerRounds = before.offerRounds := by rfl
+  outboxes : after.outboxes = before.outboxes := by rfl
   started : after.draft.started = before.draft.started
   slots : SlotsWithin before after
   /-- No arrival stays parked within `scope`. -/
@@ -293,6 +294,7 @@ theorem Cleared.wellFormed {before after : State} {scope : ScopeOccurrenceId} {k
   · exact formed.parkedArrived.sub cleared.slots.parked fun _ member => cleared.occurrencesSublist.subset member
   · exact cleared.slots.indexed formed.parkedIndexed
   · exact formed.rounds.frame cleared.offerRounds cleared.transitions
+  · exact formed.queues.ofKept cleared.queues cleared.outboxes cleared.transitions
   · exact covered
 
 /-! ## Pruning occurrences and items -/
@@ -317,6 +319,8 @@ structure Prunes (before after : State) : Prop where
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
   offerRounds : after.offerRounds = before.offerRounds := by rfl
+  queuedSignals : after.queuedSignals = before.queuedSignals := by rfl
+  outboxes : after.outboxes = before.outboxes := by rfl
   started : after.draft.started = before.draft.started
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -352,7 +356,10 @@ theorem Prunes.wellFormed {before after : State} (formed : WellFormed program be
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+  case queues =>
+    exact formed.queues.kept (fun _ inside => prunes.queued ▸ inside) (fun _ inside => prunes.queuedSignals ▸ inside)
+      (fun _ inside => prunes.outboxes ▸ inside) fun _ held => prunes.transitions ▸ held
   case covered =>
     exact formed.covered.within (SlotsWithin.same prunes.slots) prunes.scopes (fun _ member => kept member) items
       (.of_eq prunes.issued) grows prunes.occurrenceGrows
@@ -494,6 +501,7 @@ structure Left (before after : State) (scope : ScopeOccurrenceId) : Prop where
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
   offerRounds : after.offerRounds = before.offerRounds := by rfl
+  outboxes : after.outboxes = before.outboxes := by rfl
   started : after.draft.started = before.draft.started
   slots : SlotsWithin before after
   /-- No arrival stays parked within `scope`. -/
@@ -554,7 +562,8 @@ theorem Left.wellFormed {before after : State} {scope : ScopeOccurrenceId} (form
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+  case queues => exact formed.queues.ofKept left.queues left.outboxes left.transitions
   case covered =>
     exact formed.covered.shrink (fun _ member => left.scopesSubset member) (fun _ member => kept member)
       (fun item member => ((left.items item).mp member).1) (.of_eq left.issued) grows left.occurrenceGrows

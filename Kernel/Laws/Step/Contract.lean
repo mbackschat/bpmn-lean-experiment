@@ -642,9 +642,10 @@ structure ClosurePhases (inv : Program → State → Prop) : Prop extends BodyPh
   journal : ∀ program state unit (transition : Transition), inv program state → state.transitions[unit]? = none →
     transition.started = state.draft.started → transition.ended = state.draft.ended →
     inv program { state with transitions := state.transitions.insert unit transition, offerRounds := state.offerCounted unit, draft := {}, writes := [] }
-  /-- `Step.conclude` moves the micro-step's batches under its unit key, a body's finish or a run's readiness under its
-  root (`queueBatch`). -/
-  queueBatch : ∀ program state unit grouped, GroupsRoots state grouped → inv program state →
+  /-- `Step.conclude` moves the micro-step's batches under its unit key, which it journalled first, or the seed's at an
+  instance start, a body's finish or a run's readiness under its root (`queueBatch`). -/
+  queueBatch : ∀ program state unit grouped, GroupsRoots state grouped → GroupsApart grouped →
+    Laws.State.Journalled state unit → inv program state →
     inv program (state.queueBatch unit grouped)
   /-- `Step.microStep` makes its unit the issuer before the body runs (DC12): a unit the closure has not run and not the
   seed's, while the issue table holds no issue of the issuer it replaces. -/

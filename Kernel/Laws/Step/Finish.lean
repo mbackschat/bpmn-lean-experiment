@@ -77,6 +77,36 @@ theorem groupKey_unit (ctx : Ctx) (state : State) (work : SignalWork) (unit : Un
   unfold groupKey?
   rw [finishKey_unit, ← readyKey_unit state work unit next state.queuedSignals state.transitions]
 
+/-- A group root is a body's finish root or a compensation run's readiness root (`UnitKey.finishUnit?`,
+`UnitKey.readyUnit?`), so no unit's signal step (`Laws.State.finishUnit_apart`, K0.14). -/
+theorem groupKey_rooted {ctx : Ctx} {state : State} {work : SignalWork} {key : UnitKey}
+    (keyed : groupKey? ctx state work = .ok (some key)) :
+    (∃ scope element ordinal, UnitKey.finishUnit? scope element ordinal = some key) ∨
+      ∃ scope trigger ordinal, UnitKey.readyUnit? scope trigger ordinal = some key := by
+  unfold groupKey? at keyed
+  cases finished : finishKey? ctx state work with
+  | error _ => rw [finished] at keyed; cases keyed
+  | ok found =>
+    rw [finished] at keyed
+    cases found with
+    | some root =>
+      cases keyed
+      unfold finishKey? at finished
+      split at finished
+      · cases finished
+      · split at finished
+        · cases finished; exact .inl ⟨_, _, _, ‹_›⟩
+        · cases finished
+    | none =>
+      unfold readyKey? at keyed
+      split at keyed
+      · cases keyed
+      · split at keyed
+        · cases keyed
+        · split at keyed
+          · cases keyed; exact .inr ⟨_, _, _, ‹_›⟩
+          · cases keyed
+
 /-- An empty batch's group roots are fresh. -/
 theorem groupsFresh_nil (state : State) : groupsFresh state [] = true := by
   unfold groupsFresh
@@ -120,5 +150,34 @@ theorem groupKeys_grouped {α : Type} {ctx : Ctx} {state : State} {work : α →
         | succ index =>
           simp only [List.getElem?_cons_succ] at found ⊢
           exact groupKeys_grouped keyedRest index key found
+
+/-- The group keys of a list of works, a batch's in `Step.conclude`, are finish or readiness roots. -/
+theorem groupKeys_rooted {α : Type} {ctx : Ctx} {state : State} {work : α → SignalWork} :
+    ∀ {items : List α} {groups : List (Option UnitKey)},
+      items.mapM (fun item => groupKey? ctx state (work item)) = .ok groups →
+      ∀ (index : Nat) (key : UnitKey), groups[index]?.join = some key →
+        (∃ scope element ordinal, UnitKey.finishUnit? scope element ordinal = some key) ∨
+          ∃ scope trigger ordinal, UnitKey.readyUnit? scope trigger ordinal = some key
+  | [], groups, ran, index, key, found => by
+    simp only [List.mapM_nil, pure, Except.pure, Except.ok.injEq] at ran
+    subst ran
+    simp at found
+  | item :: rest, groups, ran, index, key, found => by
+    simp only [List.mapM_cons, bind, Except.bind, pure, Except.pure] at ran
+    split at ran
+    · cases ran
+    · rename_i first keyedFirst
+      split at ran
+      · cases ran
+      · rename_i others keyedRest
+        cases ran
+        cases index with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.join_some] at found
+          subst found
+          exact groupKey_rooted keyedFirst
+        | succ index =>
+          simp only [List.getElem?_cons_succ] at found
+          exact groupKeys_rooted keyedRest index key found
 
 end Kernel.Laws.Step

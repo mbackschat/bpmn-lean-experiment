@@ -163,7 +163,8 @@ journalling the draft, moving the batches under the unit key, emptying the reach
 theorem phases : Laws.Step.Phases Laws.State.WellFormed :=
   { bodyPhases with
     journal := fun _ _ _ _ formed fresh started _ => Laws.State.journal_wellFormed formed fresh started
-    queueBatch := fun _ _ unit grouped _ formed => Laws.State.queueBatch_wellFormed formed unit grouped
+    queueBatch := fun _ _ unit grouped _ apart journalled formed =>
+      Laws.State.queueBatch_wellFormed formed unit grouped journalled apart
     enterUnit := fun _ _ _ formed unrun _ untabled => Laws.State.enterUnit_wellFormed formed unrun untabled
     leaveUnit := fun _ _ formed ran seed => Laws.State.leaveUnit_wellFormed formed ran seed
     unreport := fun _ _ formed => Laws.State.reports_wellFormed formed []

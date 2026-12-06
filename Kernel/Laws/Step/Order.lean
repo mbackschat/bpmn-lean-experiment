@@ -654,6 +654,15 @@ readiness work (DC30). -/
 theorem groupsRoots_none (state : State) : GroupsRoots state fun _ => none :=
   fun _ _ grouped => by cases grouped
 
+/-- The group roots `Step.conclude` keys batch signals under are no unit's signal step (`groupKey_rooted`), so a grouped
+signal never lands where an ungrouped one of any unit goes (`Laws.State.QueuesKeyed`, K0.14). -/
+@[expose] def GroupsApart (grouped : Nat → Option UnitKey) : Prop :=
+  ∀ index root, grouped index = some root → ∀ (other : UnitKey) step, root ≠ other.signalUnit step
+
+/-- Keying every batch signal under its unit groups none apart. -/
+theorem groupsApart_none : GroupsApart fun _ => none :=
+  fun _ _ grouped => by cases grouped
+
 /-- A begin in the batch keys under its unit (`GroupsRoots`). -/
 theorem GroupsRoots.begin {state : State} {grouped : Nat → Option UnitKey} (groups : GroupsRoots state grouped)
     {index : Nat} {request : BeginRequest} (found : state.batchSignals[index]? = some (.begin request)) :

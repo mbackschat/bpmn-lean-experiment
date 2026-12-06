@@ -44,6 +44,8 @@ structure ScopeAppended (before after : State) (entry : ScopeOccurrence) (locals
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
   offerRounds : after.offerRounds = before.offerRounds := by rfl
+  /-- Entering moves no queue key and no outbox (`QueuesKeyed`). -/
+  queues : QueuesKeyed before → QueuesKeyed after := by exact id
   draft : after.draft = before.draft
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -327,7 +329,7 @@ theorem Enters.wellFormed {s after : State} {entry : ScopeOccurrence} {locals : 
     by rw [ElementsIndexed, enters.elementsIndex, enters.itemMap.1]; exact formed.elements, holders, resumes, reach, called,
     formed.refs.frame enters.refsIndex enters.occurrenceMap keys, triggers, formed.parkedTargets.sub enters.slots.parked,
     formed.parkedArrived.sub enters.slots.parked (fun _ member => hOcc ▸ member), enters.slots.indexed formed.parkedIndexed,
-    formed.rounds.frame enters.offerRounds enters.transitions,
+    formed.rounds.frame enters.offerRounds enters.transitions, enters.queues formed.queues,
     formed.covered.extend (runs := fun run member => let was := enters.slots.runs run member
         ⟨was, idsGrow _ (formed.covered.runsStanding run was)⟩)
       (fun found inside => (members found inside).imp id fun same => by
@@ -748,6 +750,7 @@ theorem deferBegins_wellFormed {s : State} (formed : WellFormed program s) {requ
   triggers := formed.triggers
   parkedTargets := formed.parkedTargets, parkedArrived := formed.parkedArrived, parkedIndexed := formed.parkedIndexed
   rounds := formed.rounds
+  queues := formed.queues
   covered := ?covered }
   case covered =>
     exact formed.covered.shrink (runs := fun run member => ⟨member, formed.covered.runsStanding run member⟩)

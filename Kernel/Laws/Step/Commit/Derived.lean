@@ -601,6 +601,16 @@ theorem compact_rounds {start : State} {log : RunLog} {s t : State} (ran : compa
   rw [frame, renameState_eq]
   exact counted
 
+/-- The commit's compaction keeps the queues' keys. -/
+theorem compact_queuesKeyed {start : State} {log : RunLog} {s t : State} (ran : compactSpec schedule start log s = .ok t)
+    (keyed : QueuesKeyed s) : QueuesKeyed t := by
+  rcases compact_cases ran with ⟨_, rfl⟩ | ⟨_, rfl⟩
+  · exact keyed
+  have frame := advance_frame (commitRenaming schedule start log s) (assign schedule start log s).2 (renameState (commitRenaming schedule start log s) (commitPositioning schedule start log s) (commitRekey schedule start log s) s)
+  unfold compacted
+  rw [frame, renameState_eq]
+  exact keyed
+
 /-- A renamed continuation into a body is the renaming of a continuation into a body. -/
 theorem _root_.Kernel.Continuation.rekey_eq_multiInstance {continuation : Continuation}
     {occurrence : OccurrenceId → OccurrenceId} {scope : ScopeOccurrenceId → ScopeOccurrenceId} {body : OccurrenceId}

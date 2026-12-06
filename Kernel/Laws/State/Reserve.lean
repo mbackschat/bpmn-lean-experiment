@@ -47,6 +47,7 @@ structure Reserves (before after : State) (element : ElementId) (scope : ScopeOc
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
   offerRounds : after.offerRounds = before.offerRounds := by rfl
+  outboxes : after.outboxes = before.outboxes := by rfl
   issuing : after.issuing = before.issuing
   draft : after.draft = before.draft
   status : after.status = before.status
@@ -192,7 +193,8 @@ theorem Reserves.wellFormed {before after : State} {element : ElementId} {scope 
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+  case queues => exact formed.queues.ofKept reserves.queues reserves.outboxes reserves.transitions
   case covered =>
     have table := reserves.table formed.issuer
     have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, reserves.scopes]
@@ -459,6 +461,7 @@ structure StartsReserved (before after : State) (occurrence : Occurrence) (sourc
   journal : after.journal = before.journal
   transitions : after.transitions = before.transitions
   offerRounds : after.offerRounds = before.offerRounds := by rfl
+  outboxes : after.outboxes = before.outboxes := by rfl
   ended : after.draft.ended = before.draft.ended
   status : after.status = before.status
   failure : after.failure = before.failure
@@ -561,7 +564,8 @@ theorem StartsReserved.wellFormed {before after : State} {occurrence : Occurrenc
   refine ⟨?issued, ?distinct, ?startedOnce, ?activations, ?reservations, ?owned, ?rooted,
     ?failure, ?queue, ?counted, ?occurrencesCounted, ?ownedBelow, ?claimed, ?settled, ?attachedReserved, ?typed,
     ?worked, ?roles, ?raises, ?bodyRoles, ?itemRoles, ?issuer, ?busy, ?tokensIn, ?owners, ?attached, ?elements, ?holders,
-    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?covered⟩
+    ?resumes, ?reach, ?called, ?refs, ?triggers, ?parkedTargets, ?parkedArrived, ?parkedIndexed, ?rounds, ?queues, ?covered⟩
+  case queues => exact formed.queues.ofKept starts_.queues starts_.outboxes starts_.transitions
   case covered =>
     have standing : standingKeys after = standingKeys before := by rw [standingKeys, standingKeys, starts_.scopes]
     have itemsOld : ∀ item ∈ itemList after.openItems, item ∈ itemList before.openItems := fun _ inside =>

@@ -29,6 +29,101 @@ theorem takeToken_tokensIn {s : State} (indexed : TokensIndexed s) (unit : UnitK
   rw [takeToken_eq]
   exact indexed.take unit
 
+/-! ## The queues' keys and their multiplicity (K0.14)
+
+`State.queueBatch` keys its batches under the running unit, which `Step.conclude` journalled first, so it keeps the
+queues' keys (`QueuesKeyed`); at keys the queues do not hold, which `QueuesKeyed.absent` gives for a unit the closure
+had not run, each queue grows by exactly its batch. -/
+
+/-- A batch entry's index is below the batch's length. -/
+private theorem index_lt {α : Type} {l : List α} {entry : α × Nat} (inside : entry ∈ l.zipIdx) : entry.2 < l.length :=
+  (List.getElem?_eq_some_iff.mp (List.mem_zipIdx_iff_getElem?.mp inside)).1
+
+/-- `State.queueBatch` under a unit that holds a transition, or the seed's, with group roots that are no unit's signal
+step (`Step.groupKey?`), keeps the queues' keys. -/
+theorem queueBatch_queuesKeyed {s : State} (keyed : QueuesKeyed s) {unit : UnitKey} {grouped : Nat → Option UnitKey}
+    (journalled : Journalled s unit)
+    (roots : ∀ index root, grouped index = some root → ∀ (other : UnitKey) step, root ≠ other.signalUnit step) :
+    QueuesKeyed (s.queueBatch unit grouped) := by
+  rw [queueBatch_grouped_eq]
+  refine ⟨fun other index inside => ?_, fun other index inside => ?_, fun other inside => ?_⟩
+  · rcases (mem_foldl_insert_key unit.tokenUnit _ _ _).mp inside with old | ⟨entry, -, same⟩
+    · exact keyed.1 other index old
+    · exact (UnitKey.tokenUnit_inj.mp same).1 ▸ journalled
+  · rcases (mem_foldl_insert_key (fun index => (grouped index).getD (unit.signalUnit index)) _ _ _).mp inside with
+      old | ⟨entry, -, same⟩
+    · exact keyed.2.1 other index old
+    · cases found : grouped entry.2 with
+      | none =>
+        rw [found, Option.getD_none] at same
+        exact (UnitKey.signalUnit_inj.mp same).1 ▸ journalled
+      | some root =>
+        rw [found, Option.getD_some] at same
+        exact absurd same.symm (roots _ root found other index)
+  · dsimp only at inside
+    split at inside
+    · exact keyed.2.2 other inside
+    · rcases Std.ExtTreeMap.mem_insert.mp inside with same | old
+      · exact (Std.LawfulEqOrd.eq_of_compare same) ▸ journalled
+      · exact keyed.2.2 other old
+
+/-- Taking a token keeps the queues' keys. -/
+theorem takeToken_queuesKeyed {s : State} (keyed : QueuesKeyed s) (unit : UnitKey) : QueuesKeyed (s.takeToken unit) := by
+  rw [takeToken_eq]
+  exact keyed.kept (fun _ inside => Std.ExtTreeMap.mem_of_mem_erase inside) (fun _ => id) (fun _ => id) fun _ => id
+
+/-- **Multiplicity of the token queue** (K0.14): `State.queueBatch` under a unit with no queued token grows the queue
+by exactly its batch. -/
+theorem queueBatch_tokens_size {s : State} {unit : UnitKey} (grouped : Nat → Option UnitKey)
+    (fresh : ∀ index, unit.tokenUnit index ∉ s.queuedTokens) :
+    (s.queueBatch unit grouped).queuedTokens.size = s.queuedTokens.size + s.batchTokens.length := by
+  rw [queueBatch_grouped_eq]
+  dsimp only
+  rw [foldl_insert_size unit.tokenUnit _ _ (fun entry _ => fresh entry.2)
+    (fun _ _ _ _ same => (UnitKey.tokenUnit_inj.mp same).2) (by rw [List.zipIdx_map_snd]; exact List.nodup_range'),
+    List.length_zipIdx]
+
+/-- **Multiplicity of the signal queue** (K0.14): `State.queueBatch` grows the signal queue by exactly its batch when
+each signal's key, its group root or the unit's signal step, is absent from the queue and no two of the batch's keys
+meet. -/
+theorem queueBatch_signals_size {s : State} {unit : UnitKey} {grouped : Nat → Option UnitKey}
+    (fresh : ∀ index < s.batchSignals.length, (grouped index).getD (unit.signalUnit index) ∉ s.queuedSignals)
+    (apart : ∀ i < s.batchSignals.length, ∀ j < s.batchSignals.length,
+      (grouped i).getD (unit.signalUnit i) = (grouped j).getD (unit.signalUnit j) → i = j) :
+    (s.queueBatch unit grouped).queuedSignals.size = s.queuedSignals.size + s.batchSignals.length := by
+  rw [queueBatch_grouped_eq]
+  dsimp only
+  rw [foldl_insert_size (fun index => (grouped index).getD (unit.signalUnit index)) _ _
+    (fun _ inside => fresh _ (index_lt inside)) (fun _ inA _ inB same => apart _ (index_lt inA) _ (index_lt inB) same)
+    (by rw [List.zipIdx_map_snd]; exact List.nodup_range'), List.length_zipIdx]
+
+/-- **Multiplicity of the signal queue**, ungrouped: a batch keyed under a unit with no queued signal grows the queue
+by exactly its batch. -/
+theorem queueBatch_signals_size_unit {s : State} {unit : UnitKey}
+    (fresh : ∀ index, unit.signalUnit index ∉ s.queuedSignals) :
+    (s.queueBatch unit).queuedSignals.size = s.queuedSignals.size + s.batchSignals.length :=
+  queueBatch_signals_size (fun index _ => fresh index) fun _ _ _ _ same => (UnitKey.signalUnit_inj.mp same).2
+
+/-- **Multiplicity of the outboxes** (K0.14): a unit with no outbox gains one when its micro-step made an intent. -/
+theorem queueBatch_outboxes_size {s : State} {unit : UnitKey} (grouped : Nat → Option UnitKey) (fresh : unit ∉ s.outboxes) :
+    (s.queueBatch unit grouped).outboxes.size = s.outboxes.size + if s.batchIntents.isEmpty then 0 else 1 := by
+  rw [queueBatch_grouped_eq]
+  dsimp only
+  split
+  · rfl
+  · rw [Std.ExtTreeMap.size_insert, ite_eq_right fun found => absurd (Std.ExtTreeMap.mem_iff_contains.mpr found) fresh]
+
+/-- **The queues' keys give the multiplicity** (K0.14): under a unit the closure has not run, other than the seed's,
+`State.queueBatch` of an ungrouped batch grows the token queue, the signal queue and the outboxes by exactly what the
+micro-step queued. -/
+theorem queueBatch_grows {s : State} (keyed : QueuesKeyed s) {unit : UnitKey}
+    (unrun : s.transitions.contains unit = false) (unseeded : unit ≠ .ofRoot .seed) :
+    (s.queueBatch unit).queuedTokens.size = s.queuedTokens.size + s.batchTokens.length ∧
+      (s.queueBatch unit).queuedSignals.size = s.queuedSignals.size + s.batchSignals.length ∧
+      (s.queueBatch unit).outboxes.size = s.outboxes.size + if s.batchIntents.isEmpty then 0 else 1 :=
+  have absent := keyed.absent unrun unseeded
+  ⟨queueBatch_tokens_size _ absent.1, queueBatch_signals_size_unit absent.2.1, queueBatch_outboxes_size _ absent.2.2⟩
+
 /-! ## The readers of one scope occurrence's tokens -/
 
 /-- `State.tokensOf` holds, as a set, the tokens of `State.allTokens` that keep `scope` busy (`Feature.Flow.positions`). -/

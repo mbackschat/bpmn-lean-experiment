@@ -762,6 +762,7 @@ structure SlotsOnly (s t : State) : Prop where
   failure : t.failure = s.failure := by rfl
   transitions : t.transitions = s.transitions := by rfl
   offerRounds : t.offerRounds = s.offerRounds := by rfl
+  outboxes : t.outboxes = s.outboxes := by rfl
   draft : t.draft = s.draft := by rfl
   tokensIn : t.tokensIn = s.tokensIn := by rfl
   owners : t.owners = s.owners := by rfl
@@ -777,8 +778,8 @@ abbrev SlotsOnly.onto (s t : State) : State :=
            itemOrdinals := s.itemOrdinals, scopeOrdinals := s.scopeOrdinals, occurrenceOrdinals := s.occurrenceOrdinals
            issuing := s.issuing, issueNext := s.issueNext, issued := s.issued, activations := s.activations
            batchSignals := s.batchSignals, queuedSignals := s.queuedSignals, failure := s.failure
-           transitions := s.transitions, offerRounds := s.offerRounds, draft := s.draft, tokensIn := s.tokensIn
-           owners := s.owners
+           transitions := s.transitions, offerRounds := s.offerRounds, outboxes := s.outboxes, draft := s.draft
+           tokensIn := s.tokensIn, owners := s.owners
            attached := s.attached, elements := s.elements, calledIn := s.calledIn, refs := s.refs }
 
 theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s t := by
@@ -786,7 +787,7 @@ theorem SlotsOnly.eq {s t : State} (same : SlotsOnly s t) : t = SlotsOnly.onto s
   rw [← same.instanceId, ← same.status, ← same.scopeMap, ← same.occurrenceMap, ← same.batchTokens,
     ← same.queuedTokens, ← same.variables, ← same.openItems, ← same.itemOrdinals, ← same.scopeOrdinals,
     ← same.occurrenceOrdinals, ← same.issuing, ← same.issueNext, ← same.issued, ← same.activations,
-    ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.offerRounds, ← same.draft, ← same.tokensIn,
+    ← same.batchSignals, ← same.queuedSignals, ← same.failure, ← same.transitions, ← same.offerRounds, ← same.outboxes, ← same.draft, ← same.tokensIn,
     ← same.owners, ← same.attached, ← same.elements, ← same.calledIn, ← same.refs]
 
 /-! ## Narrowing -/
@@ -824,6 +825,9 @@ structure Narrows (before after : State) : Prop where
   /-- The offer index stays counted (`RoundsCounted`); a change that leaves it and the transitions alone proves it by
   default. -/
   rounds : RoundsCounted before → RoundsCounted after := by exact id
+  /-- The queues' keys stay their units' (`QueuesKeyed`); a change that leaves the queues and the transitions alone proves
+  it by default. -/
+  queues : QueuesKeyed before → QueuesKeyed after := by exact id
   /-- The running-context index stays coherent (`HoldersIndexed`); a change that leaves the compensation slot alone
   proves it by default. -/
   holders : HoldersIndexed before.slots.compensation → HoldersIndexed after.slots.compensation := by exact id
@@ -948,7 +952,7 @@ theorem WellFormed.reshape {before after : State} (formed : WellFormed program b
   parkedTargets := formed.parkedTargets.sub narrows.slots.parked
   parkedArrived := formed.parkedArrived.sub narrows.slots.parked fun _ member => narrows.occurrences ▸ member
   parkedIndexed := narrows.slots.indexed formed.parkedIndexed
-  rounds := narrows.rounds formed.rounds
+  rounds := narrows.rounds formed.rounds, queues := narrows.queues formed.queues
   covered := formed.covered.within narrows.slots narrows.scopes (fun _ member => narrows.occurrences ▸ member) items
     (.of_eq narrows.issued) grows issued (fun _ queued => queued.shrink narrows.signals.subset narrows.tokens.subset)
     counts narrows.marks narrows.compensationMarks
@@ -1044,6 +1048,7 @@ structure SameButVariables (before after : State) : Prop where
   calledIn : after.calledIn = before.calledIn := by rfl
   refs : after.refs = before.refs := by rfl
   offerRounds : after.offerRounds = before.offerRounds := by rfl
+  outboxes : after.outboxes = before.outboxes := by rfl
 
 theorem SameButVariables.scopes {before after : State} (same : SameButVariables before after) : after.scopes = before.scopes := by
   rw [scopes_eq, scopes_eq, same.scopeMap]
@@ -1072,7 +1077,8 @@ theorem WellFormed.ofVariables {before after : State} (formed : WellFormed progr
       resumes := fun held => same.slots ▸ held, triggers := fun held => same.slots ▸ held, calledIn := same.calledIn, refs := same.refs,
       tokensIn := fun held => by rw [same.queued, same.index]; exact held, owners := same.owners,
       attached := fun held => by rw [same.attached, same.items]; exact held,
-      elements := fun held => by rw [same.elements, same.items]; exact held }
+      elements := fun held => by rw [same.elements, same.items]; exact held
+      queues := fun keyed => keyed.ofKept same.queues same.outboxes same.transitions }
     (by simpa only [StartedOnce, starts, same.transitions, same.draft, List.map_append] using formed.startedOnce) located busy reach
 
 /-! ## Where a queued trigger comes from

@@ -189,4 +189,26 @@ theorem offerUnit_isSome (occurrence : OccurrenceId) (round round' : Nat) :
   unfold UnitKey.offerUnit?
   cases occurrence.ordinal <;> simp
 
+/-- A finish root is no unit's signal step: a finish step below an issuer, or a root (DC30). -/
+theorem finishUnit_apart {scope : ScopeOccurrenceId} {element : ElementId} {ordinal : Nat} {key : UnitKey}
+    (keyed : UnitKey.finishUnit? scope element ordinal = some key) (other : UnitKey) (index : Nat) :
+    key ≠ other.signalUnit index := by
+  have rooted : ∀ root, UnitKey.ofRoot root ≠ other.signalUnit index := fun root same =>
+    UnitKey.push_ne_ofRoot other _ root same.symm
+  rintro rfl
+  unfold UnitKey.finishUnit? at keyed
+  repeat' split at keyed
+  all_goals simp_all
+
+/-- A readiness root is no unit's signal step: a readiness step below an issuer, or a root (DC30). -/
+theorem readyUnit_apart {scope : ScopeOccurrenceId} {trigger : Option OccurrenceId} {ordinal : Nat} {key : UnitKey}
+    (keyed : UnitKey.readyUnit? scope trigger ordinal = some key) (other : UnitKey) (index : Nat) :
+    key ≠ other.signalUnit index := by
+  have rooted : ∀ root, UnitKey.ofRoot root ≠ other.signalUnit index := fun root same =>
+    UnitKey.push_ne_ofRoot other _ root same.symm
+  rintro rfl
+  unfold UnitKey.readyUnit? at keyed
+  repeat' split at keyed
+  all_goals simp_all [Option.bind_eq_some_iff]
+
 end Kernel.Laws.State
