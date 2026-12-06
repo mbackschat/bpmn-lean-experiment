@@ -8,7 +8,8 @@
  * accepted beside any Ready or parked occurrence, not only one it encloses.
  *
  * Cancellation is never a resumption: a state whose only way on is `cancelInstance` is still classified here. The
- * reviewed account is the K2 interpretation review of 2026-12-06 (PLAN K2).
+ * reviewed account is the K2 interpretation review of 2026-12-06 (PLAN K2). A Ready leftover counts as stable although
+ * BPMN re-evaluates an InputSet once its sources become available, which a variable write can do today (#200).
  */
 
 type OccurrenceJson = Readonly<{ processInstanceId: string; elementId: string; activation: number; role: string }>;
