@@ -114,7 +114,14 @@ export function typeScriptModules(root = projectRoot): Module[] {
   return files(source, ".ts").map((file) => {
     const relative = path.relative(source, file).slice(0, -".ts".length);
     const [layer, family] = classify(relative.split(path.sep));
-    const imports = [...readFileSync(file, "utf8").matchAll(/^(?:import|export)\b[^;]*?from "([^"]+)"/gmsu)]
+    const text = readFileSync(file, "utf8");
+    // Static `from` clauses, side-effect imports, literal dynamic imports and `require`, in either quote; a dynamic
+    // import of a computed specifier is the dynamic-code scan's finding, not a module edge.
+    const imports = [
+      ...text.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gmsu),
+      ...text.matchAll(/^\s*import\s*["']([^"']+)["']/gmu),
+      ...text.matchAll(/\b(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/gu),
+    ]
       .map((match) => match[1] ?? "")
       .map((specifier) => specifier.startsWith(".")
         ? path.relative(source, path.resolve(path.dirname(file), specifier)).replace(/\.js$/u, "")
@@ -135,6 +142,13 @@ export function layeringFindings(modules: readonly Module[], isKernel: (name: st
     const target = byName.get(imported);
     if (target === undefined) {
       if (isKernel(imported)) return [`${module.file}: imports unknown kernel module ${imported}`];
+      // Guard 4's TypeScript clause (K1): outside itself the TypeScript kernel imports only `node:` built-ins, the
+      // checkable part of the no-transplant boundary, and never a path that leaves `packages/kernel/src`.
+      const typeScript = module.file.endsWith(".ts");
+      if (typeScript && imported.startsWith("..")) return [`${module.file}: imports ${imported}, outside packages/kernel/src`];
+      if (typeScript && !imported.startsWith("node:")) {
+        return [`${module.file}: imports ${imported}, but the TypeScript kernel imports only node: built-ins from outside itself`];
+      }
       const admitted = module.file === admittedForeignImport.file && imported === admittedForeignImport.imported;
       return admitted || foreignImports.has(module.layer) || module.layer === Layer.Root ? [] : [`${module.file}: imports ${imported} outside the kernel`];
     }
@@ -162,6 +176,15 @@ export function layeringFindings(modules: readonly Module[], isKernel: (name: st
     ...(module.layer === Layer.Proofs && !isLean(module) ? [`${module.file}: the TypeScript kernel has no proofs layer`] : []),
     ...module.imports.flatMap((imported) => importFindings(module, imported)),
   ]);
+}
+
+/** Guard 4's TypeScript manifest clause (K1): the kernel package declares no dependency of any kind, so nothing
+ * outside `node:` can be installed for it to import. */
+export function kernelManifestFindings(root = projectRoot): string[] {
+  const manifest = JSON.parse(readFileSync(path.join(root, "packages", "kernel", "package.json"), "utf8")) as Record<string, unknown>;
+  return Object.keys(manifest)
+    .filter((key) => /dependencies$/iu.test(key))
+    .map((key) => `packages/kernel/package.json: declares ${key}, but the kernel depends on nothing`);
 }
 
 /**

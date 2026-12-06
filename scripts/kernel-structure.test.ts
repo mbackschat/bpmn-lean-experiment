@@ -7,6 +7,7 @@ import { test } from "node:test";
 import {
   classify,
   duplicateNameFindings,
+  kernelManifestFindings,
   featureFileFindings,
   Layer,
   layeringFindings,
@@ -84,6 +85,36 @@ test("layering rejects a feature importing another feature, an admission importi
     "Kernel/State/Map.lean: imports Std.Data.HashMap outside the kernel",
     "Kernel.State.Items: imports Std.Data.ExtTreeMap outside the kernel",
   ]);
+});
+
+test("the TypeScript kernel reaches outside itself only for node: built-ins, in the codec, run and root layers, and its manifest declares no dependency", () => {
+  assert.deepEqual(kernelManifestFindings(), []);
+  const root = mkdtempSync(path.join(tmpdir(), "kernel-foreign-"));
+  try {
+    const write = (relative: string, text: string): void => {
+      const file = path.join(root, relative);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    };
+    write("packages/kernel/src/il/codec/value.ts", 'import { parse } from \'json-package\';\nimport "./shape.js";\n');
+    write("packages/kernel/src/il/codec/shape.ts", 'import { readFileSync } from "node:fs";\n');
+    write("packages/kernel/src/run.ts", 'const host = await import("../../temporal-host/src/worker.js");\nexport { x } from "./il/codec/value.js";\n');
+    write("packages/kernel/src/state/slots.ts", 'import "reflect-metadata";\nconst os = require("node:os");\n');
+    write("packages/kernel/package.json", JSON.stringify({ name: "@bpmn-lean/kernel", dependencies: { lodash: "1" }, devDependencies: { tsx: "1" } }));
+    const isKernel = (name: string): boolean => !name.startsWith("node:") && !name.startsWith("@") && !name.startsWith("..") && !name.includes("package") && !name.includes("metadata");
+    assert.deepEqual(layeringFindings(typeScriptModules(root), isKernel).sort(), [
+      "packages/kernel/src/il/codec/value.ts: imports json-package, but the TypeScript kernel imports only node: built-ins from outside itself",
+      "packages/kernel/src/run.ts: imports ../../temporal-host/src/worker, outside packages/kernel/src",
+      "packages/kernel/src/state/slots.ts: imports node:os outside the kernel",
+      "packages/kernel/src/state/slots.ts: imports reflect-metadata, but the TypeScript kernel imports only node: built-ins from outside itself",
+    ]);
+    assert.deepEqual(kernelManifestFindings(root), [
+      "packages/kernel/package.json: declares dependencies, but the kernel depends on nothing",
+      "packages/kernel/package.json: declares devDependencies, but the kernel depends on nothing",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("a Laws module is classified apart, imports only its own feature or dispatch family besides the shared layers, and nothing executable imports it", () => {
