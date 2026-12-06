@@ -511,18 +511,28 @@ theorem microStep_concludes {side : Program → State → Prop} (phases : BodyPh
     concluded⟩
 
 /-- **Multiplicity of the journal and the queues** (K0.14): a micro-step's conclusion adds one transition, and grows
-the token queue, the signal queue and the outboxes by exactly the batches it moves (`written`'s, once the hooks ran),
-when its body began at `state`, whose queue keys belong to units that ran (`Laws.State.QueuesKeyed`), under a unit that
-had not run and is not the seed's: the body and the hooks keep the transitions (`Framed`) and queue only into the
-batches (`Laws.State.QueuedFrom`), so the unit's keys stay absent, and the group roots are fresh (`GroupsFresh`) and
-apart from every unit's signal step (`GroupsApart`). -/
+the token queue, the signal queue and the outboxes by exactly the batches of `written`, the state its own runs of the
+hooks leave from `mid` (`conclude_ok`). Those runs fix `written`, so the sizes are no identity any `after` meets. The
+law holds when the body began at `state`, whose queue keys belong to units that ran (`Laws.State.QueuesKeyed`), under a
+unit that had not run and is not the seed's. `written` queues under no key `state` does not (`Laws.State.QueuedFrom`): the body and the
+hooks keep the transitions (`Framed`) and queue only into the batches, so the unit's keys stay absent, and the group
+roots are fresh (`GroupsFresh`) and apart from every unit's signal step (`GroupsApart`). -/
 theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {state mid after : State}
     (framedMid : Framed base { state with issuing := unit, issueNext := 0 } ctx.program mid)
     (keyed : Laws.State.QueuesKeyed state) (unrun : state.transitions.contains unit = false)
     (unseeded : unit ≠ .ofRoot .seed) (concluded : conclude hooks ctx unit cause element owner mid = .ok after) :
     after.transitions.size = state.transitions.size + 1 ∧
-    ∃ written : State, after.queuedTokens.size = written.queuedTokens.size + written.batchTokens.length ∧
+    ∃ (notified written : State) (grouped : Nat → Option UnitKey),
+      mid.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
+        { mid with
+          transitions := mid.transitions.insert unit
+            { cause, element, owner, started := mid.draft.started, ended := mid.draft.ended, ready := mid.draft.ready },
+          offerRounds := mid.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
+      hooks.written ctx mid.writes notified = .ok written ∧
+      after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } ∧
+      Laws.State.QueuedFrom state written ∧
+      after.queuedTokens.size = written.queuedTokens.size + written.batchTokens.length ∧
       after.queuedSignals.size = written.queuedSignals.size + written.batchSignals.length ∧
       after.outboxes.size = written.outboxes.size + if written.batchIntents.isEmpty then 0 else 1 := by
   obtain ⟨based, ⟨transitions, _⟩, queuedMid, -⟩ := framedMid
@@ -533,17 +543,17 @@ theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
     (by simp only [transition]) (by simp only [transition])
   have queuedWritten := (framing.written journalled notifying writing).2.2.1
   have absent := keyed.absent unrun unseeded
-  have signal : ∀ index, unit.signalUnit index ∉ written.queuedSignals := fun index inside =>
-    absent.2.1 index (queuedMid.2.1 _ (queuedWritten.2.1 _ inside))
   have journal : (written.queueBatch unit grouped).transitions.size = state.transitions.size + 1 := by
     rw [Laws.State.queueBatch_grouped_eq, (framing.written journalled notifying writing).2.1.1, ← transitions]
     exact Laws.State.Keyed.size_insert_fresh (Laws.State.getElem?_of_contains unrunMid)
-  refine ⟨journal, written, Laws.State.queueBatch_tokens_size grouped fun index inside =>
-      absent.1 index (queuedMid.1 _ (queuedWritten.1 _ inside)),
+  have queuedState : Laws.State.QueuedFrom state written := ⟨fun _ inside => queuedMid.1 _ (queuedWritten.1 _ inside),
+    fun _ inside => queuedMid.2.1 _ (queuedWritten.2.1 _ inside), fun _ inside => queuedMid.2.2 _ (queuedWritten.2.2 _ inside)⟩
+  refine ⟨journal, notified, written, grouped, notifying, writing, rfl, queuedState,
+    Laws.State.queueBatch_tokens_size grouped fun index inside => absent.1 index (queuedState.1 _ inside),
     Laws.State.queueBatch_signals_size (fun index _ => ?_) fun i _ j _ same => ?_,
-    Laws.State.queueBatch_outboxes_size grouped fun inside => absent.2.2 (queuedMid.2.2 _ (queuedWritten.2.2 _ inside))⟩
+    Laws.State.queueBatch_outboxes_size grouped fun inside => absent.2.2 (queuedState.2.2 _ inside)⟩
   · cases found : grouped index with
-    | none => exact signal index
+    | none => exact fun inside => absent.2.1 index (queuedState.2.1 _ inside)
     | some root => exact fresh.1 index root found
   · cases foundI : grouped i <;> cases foundJ : grouped j <;> rw [foundI, foundJ] at same <;>
       simp only [Option.getD_none, Option.getD_some] at same
