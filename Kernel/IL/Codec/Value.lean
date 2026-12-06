@@ -51,6 +51,21 @@ instance (priority := high) boundedInt : FromJson Int := ⟨fun json => do
   let value ← json.getInt?
   if value.natAbs ≤ maxSafeInteger then pure value else throw s!"Integer expected, got {value}"⟩
 
+/-- The refusal of a name-value list, a binding list or a Map value's entries, that repeats a name or breaks the wire
+contract's canonical order, strictly ascending by Unicode scalar value, which is `String`'s order (`contracts/README.md`,
+#152). Strict decoding cannot see it: such a list re-encodes to its own text. -/
+def bindingOrder : String := "codec.bindingOrder"
+
+/-- Whether `names` strictly ascend. -/
+def namesAscend : List String → Bool
+  | first :: second :: rest => decide (first < second) && namesAscend (second :: rest)
+  | _ => true
+
+/-- `entries`, refused under `bindingOrder` unless their names strictly ascend. -/
+def canonicalEntries {α : Type} (entries : List (String × α)) : Except String (List (String × α)) :=
+  if namesAscend (entries.map (·.1)) then pure entries
+  else throw s!"{bindingOrder}: a name-value list repeats a name or breaks canonical order"
+
 partial def valueFromJson (json : Json) : Except String Value := do
   match ← json.getObjValAs? String "kind" with
   | "null" => pure .null
@@ -79,8 +94,8 @@ partial def valueFromJson (json : Json) : Except String Value := do
     .list <$> (items.toList.mapM valueFromJson)
   | "map" => do
     let entries ← json.getObjValAs? (Array Json) "value"
-    .map <$> entries.toList.mapM fun entry => do
-      pure (← entry.getObjValAs? String "name", ← valueFromJson (← entry.getObjVal? "value"))
+    .map <$> (canonicalEntries (← entries.toList.mapM fun entry => do
+      pure (← entry.getObjValAs? String "name", ← valueFromJson (← entry.getObjVal? "value"))))
   | other => throw s!"unknown value kind {other}"
 
 instance : ToJson Value := ⟨valueToJson⟩

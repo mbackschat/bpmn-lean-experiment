@@ -102,8 +102,7 @@ test("a Script Task's empty result writes nothing", () => {
 for (const [label, resultVariable, outputs, code] of [
   ["a name other than the result variable", "total", [["other", int(1)]], "undeclared-output"],
   ["any name without a result variable", null, [["total", int(1)]], "undeclared-output"],
-  ["the result variable and another name", "total", [["total", int(1)], ["other", int(1)]], "undeclared-output"],
-  ["the result variable twice", "total", [["total", int(1)], ["total", int(2)]], "duplicate-output"],
+  ["the result variable and another name", "total", [["other", int(1)], ["total", int(1)]], "undeclared-output"],
 ] as const) {
   test(`a Script Task's result naming ${label} is rejected as ${code}`, () => {
     const current = program(resultVariable);

@@ -4,7 +4,7 @@
  * and a `Value` in the scenario contract's `variableValue` form. Part of `il/codec.ts`, which re-exports what other
  * modules read.
  */
-import { ValueTag, assertNever, type Value } from "../types.js";
+import { ValueTag, assertNever, compareStrings, type Value } from "../types.js";
 import type { Binding } from "../../state.js";
 
 export type JsonValue =
@@ -99,6 +99,15 @@ export const int: Codec<number> = {
   encode: (value) => value,
 };
 
+/**
+ * `refusal` placed under `context`, keeping its stable `codec.*` code first: Lean's decoders pass a nested refusal on
+ * unchanged, so a code found inside a list, structure or constructor must still lead (`il/codec.ts`'s `coded`).
+ */
+function nested(context: string, refusal: string): string {
+  const code = /^codec\.[A-Za-z]+: /u.exec(refusal)?.[0];
+  return code === undefined ? `${context}: ${refusal}` : `${code}${context}: ${refusal.slice(code.length)}`;
+}
+
 export function list<T>(item: Codec<T>): Codec<readonly T[]> {
   return {
     decode: (json) => {
@@ -109,7 +118,7 @@ export function list<T>(item: Codec<T>): Codec<readonly T[]> {
       for (const [index, entry] of json.entries()) {
         const decoded = item.decode(entry);
         if (!decoded.ok) {
-          return refuseDecoding(`[${index}]: ${decoded.refusal}`);
+          return refuseDecoding(nested(`[${index}]`, decoded.refusal));
         }
         items.push(decoded.value);
       }
@@ -152,7 +161,7 @@ export function struct<T>(name: string, fields: Fields<T>): Codec<T> {
       for (const [key, codec] of entries) {
         const decoded = codec.decode(objValD(json, key));
         if (!decoded.ok) {
-          return refuseDecoding(`${name}.${key}: ${decoded.refusal}`);
+          return refuseDecoding(nested(`${name}.${key}`, decoded.refusal));
         }
         out[key] = decoded.value;
       }
@@ -191,13 +200,13 @@ export function inductive<T extends { readonly tag: string }>(name: string, cons
       }
       const payload = objVal(json, tag);
       if (!payload.ok) {
-        return refuseDecoding(`${name}.${tag}: ${payload.refusal}`);
+        return refuseDecoding(nested(`${name}.${tag}`, payload.refusal));
       }
       for (const [key, codec] of fields) {
         const raw = objVal(payload.value, key);
         const decoded = raw.ok ? codec.decode(raw.value) : raw;
         if (!decoded.ok) {
-          return refuseDecoding(`${name}.${tag}.${key}: ${decoded.refusal}`);
+          return refuseDecoding(nested(`${name}.${tag}.${key}`, decoded.refusal));
         }
         out[key] = decoded.value;
       }
@@ -249,8 +258,19 @@ function entryFromJson(entry: unknown): Decoded<Binding> {
   return value.ok ? accept([name.value, value.value] as const) : value;
 }
 
+/**
+ * The refusal of a name-value list, a binding list or a Map value's entries, that repeats a name or breaks the wire
+ * contract's canonical order, strictly ascending by Unicode scalar value (`contracts/README.md`, #152). Strict decoding
+ * cannot see it: such a list re-encodes to its own text.
+ */
+export const bindingOrder = "codec.bindingOrder";
+
 export function entriesFromJson(json: unknown): Decoded<readonly Binding[]> {
-  return list<Binding>({ decode: entryFromJson, encode: entryToJson }).decode(json);
+  const entries = list<Binding>({ decode: entryFromJson, encode: entryToJson }).decode(json);
+  if (!entries.ok) return entries;
+  const ascending = entries.value.every((entry, index) =>
+    index === 0 || compareStrings(entries.value[index - 1]![0], entry[0]) < 0);
+  return ascending ? entries : refuseDecoding(`${bindingOrder}: a name-value list repeats a name or breaks canonical order`);
 }
 
 export function entryToJson(entry: Binding): JsonValue {

@@ -57,14 +57,15 @@ deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelCompu
 /-- `[{name, value}]`, the scenario contract's variable bindings. -/
 def bindingsFromJson (json : Json) : Except String (List (String × Value)) := do
   let entries ← fromJson? (α := Array Json) json
-  entries.toList.mapM fun entry => do
-    pure (← entry.getObjValAs? String "name", ← valueFromJson (← entry.getObjVal? "value"))
+  canonicalEntries (← entries.toList.mapM fun entry => do
+    pure (← entry.getObjValAs? String "name", ← valueFromJson (← entry.getObjVal? "value")))
 
 /-! ## Strict decoding
 
 Lean's derived decoders ignore unknown keys and read an absent field as `null`, and `Json.parse` keeps the last of
 repeated keys. A codec input is therefore accepted only when its text repeats no key and its JSON is exactly the
-canonical encoding of the value it decodes to; every refusal begins with one of these stable codes. -/
+canonical encoding of the value it decodes to; every refusal begins with one of these stable codes, or with
+`bindingOrder` (`Kernel/IL/Codec/Value.lean`), which a list's order alone breaks. -/
 
 def duplicateField : String := "codec.duplicateField"
 def unknownField : String := "codec.unknownField"

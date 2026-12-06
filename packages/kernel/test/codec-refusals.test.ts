@@ -27,6 +27,8 @@ const start = (over: Json = {}): Json => ({ kind: "start", commandId: "c", insta
 const deliver = (over: Json): Json => ({ kind: "deliver", commandId: "c", occurrence, ...over });
 const message = (channel: unknown): Json => deliver({ trigger: { kind: "message", channel } });
 const operation = { kind: "operationMessage", messageId: "M", interfaceId: "I", interfaceOperationId: "O" };
+const binding = (name: string, value: Json = { kind: "null" }): Json => ({ name, value });
+const mapOf = (...names: readonly string[]): Json => ({ kind: "map", value: names.map((name) => binding(name)) });
 
 const stimuli: ReadonlyArray<readonly [string, Json, string]> = [
   ["an unknown stimulus kind", { kind: "bogus", commandId: "c" }, "codec.malformed"],
@@ -50,6 +52,17 @@ const stimuli: ReadonlyArray<readonly [string, Json, string]> = [
   ["a Decimal coefficient that is no integer", start({ variables: [{ name: "x", value: { kind: "decimal", coefficient: "x", scale: 0 } }] }),
     "codec.malformed"],
   ["a binding without a name", start({ variables: [{ value: { kind: "null" } }] }), "codec.malformed"],
+  ["a binding list in canonical order", start({ variables: [binding("a"), binding("b")] }), "accepted"],
+  ["a binding list that repeats a name", start({ variables: [binding("a"), binding("a")] }), "codec.bindingOrder"],
+  ["a binding list out of canonical order", start({ variables: [binding("b"), binding("a")] }), "codec.bindingOrder"],
+  // U+FFFF precedes U+10000 by scalar value, while UTF-16 code units (0xFFFF against the surrogate 0xD800) order them
+  // the other way: the order is the wire contract's, never the host string's.
+  ["a binding list in scalar order that UTF-16 reverses", start({ variables: [binding("\u{FFFF}"), binding("\u{10000}")] }), "accepted"],
+  ["a Map value whose entries repeat a name", start({ variables: [binding("x", mapOf("k", "k"))] }), "codec.bindingOrder"],
+  ["a Map value whose entries break canonical order", start({ variables: [binding("x", mapOf("k", "j"))] }), "codec.bindingOrder"],
+  ["a completion's values that repeat a name",
+    { kind: "command", commandId: "c", occurrence, action: { kind: "completeUserTask", values: [binding("a"), binding("a")] } },
+    "codec.bindingOrder"],
 ];
 
 for (const [description, stimulus, expected] of stimuli) {

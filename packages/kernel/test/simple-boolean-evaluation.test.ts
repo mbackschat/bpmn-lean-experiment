@@ -12,9 +12,9 @@ type Value = Readonly<Record<string, unknown>>;
 
 const bool = (value: boolean): Value => ({ kind: "boolean", value });
 const variables: readonly Value[] = [
+  { name: "count", value: { kind: "integer", value: 1 } },
   { name: "nothing", value: { kind: "null" } },
   { name: "word", value: { kind: "string", value: "web" } },
-  { name: "count", value: { kind: "integer", value: 1 } },
 ];
 
 const rows: ReadonlyArray<readonly [string, Value, boolean]> = [

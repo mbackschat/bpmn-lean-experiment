@@ -7,6 +7,8 @@
  * an undeclared descriptor is refused rather than answered by another handler (PC-AUTO-01). Deployments that start a
  * Worker, the evaluation distribution and the showcases alike, declare their handlers through this one module.
  */
+import { bindingsFromJson } from "@bpmn-lean/kernel";
+
 import type { EffectHandler } from "./activities.js";
 import { EffectResultKind, type Binding, type EffectResult } from "./port.js";
 
@@ -101,7 +103,11 @@ function parseResult(value: unknown, label: string): ConfiguredResult {
   }
 }
 
-/** A binding names its variable and carries the typed value in the scenario contract's form; the kernel checks the value itself. */
+/**
+ * A binding names its variable and carries the typed value in the scenario contract's form. The list is refused at load
+ * unless the kernel's codec reads it, names unique and canonically ordered included (#152): the kernel decodes every
+ * effect result again, so a list it refuses would otherwise fail only when the handler first answers.
+ */
 function parseBindings(value: unknown, label: string): readonly Binding[] {
   if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
   const bindings = value.map((entry: unknown, index): Binding => {
@@ -113,7 +119,8 @@ function parseBindings(value: unknown, label: string): readonly Binding[] {
     }
     return { name: requireName(record["name"], `${entryLabel}.name`), value: typed as Binding["value"] };
   });
-  if (new Set(bindings.map((binding) => binding.name)).size !== bindings.length) throw new TypeError(`${label} repeats a name`);
+  const decoded = bindingsFromJson(bindings);
+  if (!decoded.ok) throw new TypeError(`${label}: ${decoded.refusal}`);
   return bindings;
 }
 

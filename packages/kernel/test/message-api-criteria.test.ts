@@ -53,7 +53,7 @@ function started(program: Program, over: Json = {}): State {
   const outcome = step(program, null, stimulus({
     kind: "start", instanceId: "I",
     variables: [
-      { name: "orderId", value: string("A-1") }, { name: "note", value: nothing }, { name: "ticket", value: integer(41) },
+      { name: "note", value: nothing }, { name: "orderId", value: string("A-1") }, { name: "ticket", value: integer(41) },
     ],
     ...over,
   }));
@@ -125,7 +125,7 @@ test("criteria naming one target twice are rejected", () => {
 
 test("a delivery's variables install by the nearest-owner rule", () => {
   const state = fired(deliver(nested, started(nested), "C", [],
-    [{ name: "local", value: string("L-2") }, { name: "confirmedBy", value: string("ops") }]), "C");
+    [{ name: "confirmedBy", value: string("ops") }, { name: "local", value: string("L-2") }]), "C");
   const holders = (name: string) => variablesOf(state.variables)
     .filter(([, entries]) => entries.some(([held]) => held === name))
     .map(([scope, entries]) => [scope === rootScope ? "root" : "local", entries.find(([held]) => held === name)?.[1]]);

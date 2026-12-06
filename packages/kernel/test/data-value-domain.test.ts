@@ -5,8 +5,9 @@
  * unchanged (`value-outside-domain`), never truncated or partly written. The bounds are project policy, not CIB limits
  * (the portable-values contract's "Finite limits"): at most four container levels counting the root container, 32
  * members per container, 256 value nodes and 16,384 canonical JSON bytes per root value, Strings and Map keys of at most
- * 1,024 UTF-8 bytes, Integers in `0..2^53-1`, canonical Decimals, and Map keys in strictly increasing order; each is
- * accepted at its limit and refused one over it. The legacy `stringList` is admitted only as a whole variable value.
+ * 1,024 UTF-8 bytes, Integers in `0..2^53-1` and canonical Decimals; each is accepted at its limit and refused one over
+ * it. Map keys in strictly increasing order are the wire's: the codecs refuse any other order as `codec.bindingOrder`
+ * (#152, `codec-refusals.test.ts`), so no input reaches the kernel's domain check with one. The legacy `stringList` is admitted only as a whole variable value.
  *
  * `S → T → E`, `T` a User Task, a Service Task or a Message catch Event.
  */
@@ -98,8 +99,6 @@ test("a Start value outside a scalar domain is rejected at any depth", () => {
     ["Decimal zero scale", decimal("0", 0), decimal("0", 1)],
     ["Decimal scale", decimal("1", 6), decimal("1", 7)],
     ["Decimal coefficient", decimal("-9223372036854775808", 0), decimal("9223372036854775808", 0)],
-    ["Map key order", map(["a", int(1)], ["b", int(2)]), map(["b", int(2)], ["a", int(1)])],
-    ["Map key uniqueness", map(["a", int(1)]), map(["a", int(1)], ["a", int(2)])],
   ] as const) {
     assert.ok(committed(run(userTask(), startWith(list(accepted)))), `${name} accepted`);
     assert.deepEqual(run(userTask(), startWith(list(rejected))), outside, `${name} rejected`);

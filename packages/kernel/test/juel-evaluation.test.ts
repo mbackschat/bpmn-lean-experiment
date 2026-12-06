@@ -52,12 +52,14 @@ const bool = (value: boolean): Value => ({ kind: "boolean", value });
 const nil: Value = { kind: "null" };
 const decimal = (coefficient: bigint, scale: number): Value => ({ kind: "decimal", coefficient: String(coefficient), scale });
 const list = (...items: Value[]): Value => ({ kind: "list", value: items });
-const map = (...entries: [string, Value][]): Value => ({ kind: "map", value: entries.map(([name, value]) => ({ name, value })) });
+// The wire contract orders a binding list's names (#152); ASCII names order alike by code unit and by scalar.
+const byName = (a: readonly [string, Value], b: readonly [string, Value]): number => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+const map = (...entries: [string, Value][]): Value => ({ kind: "map", value: entries.sort(byName).map(([name, value]) => ({ name, value })) });
 
 type Expected = Readonly<{ value: Value }> | Readonly<{ failure: string }> | Readonly<{ unsupported: string }>;
 type Row = Readonly<{ name: string; build: (t: Table) => unknown; variables?: [string, Value][]; expect: Expected }>;
 
-const bindings = (entries: readonly (readonly [string, Value])[]): unknown[] => entries.map(([name, value]) => ({ name, value }));
+const bindings = (entries: readonly (readonly [string, Value])[]): unknown[] => [...entries].sort(byName).map(([name, value]) => ({ name, value }));
 
 const context: [string, Value][] = [
   ["a", int(7)], ["b", int(3)], ["s", str("7")], ["t", str("true")], ["word", str("abc")], ["blank", str("")],

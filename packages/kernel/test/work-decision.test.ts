@@ -163,5 +163,5 @@ test("string conversion: Booleans and integers as their text, a number output li
 
 test("a dash and an empty entry both match", () => {
   const logic = oneOutput([input("score"), input("channel", "string")], [rule("r1", [any, any], [lit.str("both")])]);
-  assert.deepEqual(rootValue(run(logic, { score: s("1"), channel: s("web") }), "grade"), str("both"));
+  assert.deepEqual(rootValue(run(logic, { channel: s("web"), score: s("1") }), "grade"), str("both"));
 });

@@ -57,8 +57,10 @@ const str = (value: string): Json => ({ kind: "string", value });
 const int = (value: number): Json => ({ kind: "integer", value });
 const decimal = (coefficient: number, scale: number): Json => ({ kind: "decimal", coefficient: String(coefficient), scale });
 const list = (...values: string[]): Json => ({ kind: "list", value: values.map(str) });
+// The wire contract orders a binding list's names (#152); ASCII names order alike by code unit and by scalar.
 const start = (...variables: Array<[string, Json]>): Json => ({
-  kind: "start", commandId: "start", instanceId: "I", variables: variables.map(([name, value]) => ({ name, value })),
+  kind: "start", commandId: "start", instanceId: "I",
+  variables: variables.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([name, value]) => ({ name, value })),
 });
 const result = (activation: number, ...outputs: Array<[string, Json]>): Json => ({
   kind: "effectResult", commandId: `result-${String(activation)}`, occurrence: { processInstanceId: "I", elementId: "T", activation },

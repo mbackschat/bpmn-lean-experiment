@@ -101,6 +101,8 @@ test("a handler list deviating from the wire form is refused whole", () => {
     ["a fractional failure count", [{ ...entry, technicalFailures: 0.5 }]],
     ["an untyped patch value", [{ ...entry, result: { kind: "success", localPatch: [{ name: "a", value: 1 }] } }]],
     ["a repeated patch name", [{ ...entry, result: { kind: "success", localPatch: [patch[0], patch[0]] } }]],
+    ["a patch out of canonical order", [{ ...entry, result: { kind: "success", localPatch: [
+      { name: "b", value: { kind: "null" } }, { name: "a", value: { kind: "null" } }] } }]],
     ["a BPMN Error without a code", [{ ...entry, result: { kind: "bpmnError", message: null, localPatch: [] } }]],
     ["a repeated descriptor", [entry, entry]],
   ];

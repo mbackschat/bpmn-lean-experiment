@@ -39,6 +39,13 @@ export const pad = (lengths: readonly number[], salt: string): JsonValue =>
   list(lengths.map((length, index) => str(`${salt}~${String(index)}~`.padEnd(length, "x").slice(0, length))));
 
 /** `count` variables named `${prefix}1`.., sharing `total` pad characters evenly: each within the value domain's byte bound. */
+/** Binding order by name; the fixtures' names are ASCII, which orders alike by code unit and by scalar. */
+const byName = (left: JsonValue, right: JsonValue): number => {
+  const a = (left as Readonly<{ name: string }>).name;
+  const b = (right as Readonly<{ name: string }>).name;
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
 export const padVariables = (prefix: string, total: number, count: number): JsonValue[] =>
   Array.from({ length: count }, (_, index) => {
     const name = `${prefix}${String(index + 1)}`;
@@ -130,8 +137,9 @@ export function parallelJourney(bodies: number, invoices: readonly JsonValue[], 
   return {
     start: {
       kind: "start", commandId: "s-start", instanceId,
+      // The wire contract orders a binding list's names (#152), and `extra` may sort among the fixed ones.
       variables: [{ name: "invoices", value: list(invoices) }, { name: "note", value: str("Quarter-end batch; four-eyes review required.") },
-        { name: "quorum", value: int(99) }, ...extra],
+        { name: "quorum", value: int(99) }, ...extra].sort(byName),
     },
     commercial: Array.from({ length: bodies }, (_, body) =>
       completeTask(`c-com-${String(body + 1)}`, "UserTask_Commercial", body + 1, [{ name: "status", value: status(body + 1) }])),
@@ -237,8 +245,8 @@ export function armingModel(wait: "timer" | "effect"): Uint8Array {
 export function effectOutcomeAtBound(extra: number): JsonValue {
   const outcome = (characters: number, top = 0): JsonValue => ({
     kind: "success",
-    outputs: [{ name: "result", value: str(`ok${"k".repeat(top)}`) },
-      ...["r1", "r2", "r3", "r4", "r5"].map((name) => ({ name, value: pad(padLengths(characters), name) }))],
+    outputs: [...["r1", "r2", "r3", "r4", "r5"].map((name) => ({ name, value: pad(padLengths(characters), name) })),
+      { name: "result", value: str(`ok${"k".repeat(top)}`) }],
   });
   const below = Math.floor((chainCapacity.effectResultBytes - canonicalBytes(outcome(0))) / 5);
   const sized = outcome(below, chainCapacity.effectResultBytes - canonicalBytes(outcome(below)) + extra);

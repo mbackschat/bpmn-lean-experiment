@@ -62,8 +62,8 @@ function program(form: Form, mode: string, binding: Json, reads: [string, string
 }
 
 const items: Json[] = [
-  { name: "items", value: { kind: "list", value: [text("i0"), text("i1")] } },
   { name: "item", value: text("outside") },
+  { name: "items", value: { kind: "list", value: [text("i0"), text("i1")] } },
 ];
 const ran: Json[] = [complete("T", 1), complete("T", 2), complete("U", 1, [["item", text("late")]])];
 

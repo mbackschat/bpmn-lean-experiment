@@ -75,9 +75,10 @@ const lotFlows = (waits: boolean): Json[] => waits
 const program = (elements: Json[], flows: Json[]): Json => ({ ...slice, options, elements, flows });
 
 const text = (value: string): Json => ({ kind: "string", value });
+// The wire contract orders a binding list's names (#152); ASCII names order alike by code unit and by scalar.
 const begin = (variables: Array<readonly [string, string]>): Json => ({ kind: "start", commandId: "start", instanceId: "I",
   variables: [{ name: "items", value: { kind: "stringList", value: ["a", "b", "c"] } },
-    ...variables.map(([name, value]) => ({ name, value: text(value) }))] });
+    ...variables.map(([name, value]) => ({ name, value: text(value) }))].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) });
 
 /** After the start: each open wait as `element#activation`, with its inputs as `name=value`, and the root's `last`. */
 function afterStart(json: Json, stimulus: Json): [string[], unknown] {

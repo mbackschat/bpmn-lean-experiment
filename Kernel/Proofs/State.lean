@@ -19,9 +19,10 @@ migrates between programs, as `Population` runs each under its deployment's.
 A variable set binds each name at most once by its type (`Variables`, keyed by name), whatever binding list an input
 carries: a start's variables and the locals a scope occurrence installs go through `Variables.ofBindings`, which keeps
 the last binding of each name ([#147](https://github.com/mbackschat/bpmn-lean-experiment/issues/147)), and every other
-binding list is written one binding at a time through `State.setVariable`. The kernel's codecs do not refuse a repeated
-name: `codec.duplicateField` sees repeated object keys, never repeated names in a binding array, and the scenario
-contract's canonical order is checked outside the kernel.
+binding list is written one binding at a time through `State.setVariable`. An input's binding lists never repeat a
+name: the kernel's codecs refuse one that repeats a name or breaks the wire contract's canonical order as
+`codec.bindingOrder` ([#152](https://github.com/mbackschat/bpmn-lean-experiment/issues/152)), so a repeated name
+reaches `Variables.ofBindings` only from an element's own mappings.
 
 The closure is proved through `WellFormed` itself, which holds between any two micro-steps of a closure: queued work
 naming a scope occurrence an interruption removed (`Kernel/Step/Stale.lean`) keeps it, since `Laws.State.QueueSound`

@@ -217,7 +217,7 @@ test("a host driving the fan-out machine over a Conditional evaluation answers t
     processModel("Orders", [["Small", condition("small")], ["Large", condition("amount")], ["Flagged", condition("flag", false)]]),
     processModel("Audit", [["Big", condition("amount")]]),
   ];
-  const variables = [...amount(2_500), { name: "small", value: integer(1) }, { name: "flag", value: { kind: "null" } }];
+  const variables = [...amount(2_500), { name: "flag", value: { kind: "null" } }, { name: "small", value: integer(1) }];
   const starts = [startTarget(1, "Small"), startTarget(1, "Large"), startTarget(1, "Flagged"), startTarget(2, "Big")];
   const [ran] = resolutions(populate(programs, [evaluate("c1", variables)])) as Json[];
   assert.deepEqual(drive(programs, starts, variables, 100_000), (ran as Json).entries);
