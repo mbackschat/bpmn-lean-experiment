@@ -40,6 +40,9 @@ jobs:
       product1: ${{ steps.classify.outputs.product1 }}
       pipeline_minutes: ${{ steps.pipeline_ceiling.outputs.minutes }}
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,6 +89,15 @@ jobs:
           fi
           git diff --name-only "$base" "$GITHUB_SHA" | node scripts/ci-change-selection.ts >> "$GITHUB_OUTPUT"
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 5
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   verify_lean:
     name: verify Lean library
     needs: changes
@@ -100,6 +112,9 @@ jobs:
       # and an explicit dispatch both verify from scratch.
       LEAN_CACHE: ${{ github.event_name != 'schedule' && github.event.inputs.skip_lean_cache != 'true' }}
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Report Lean cache mode
         run: |
           echo "event=${{ github.event_name }} LEAN_CACHE=$LEAN_CACHE"
@@ -184,6 +199,15 @@ jobs:
           path: .lake
           key: verify-lean-library-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 135
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   verify_lean_checks:
     name: verify Lean executable checks
     needs:
@@ -195,6 +219,9 @@ jobs:
     outputs:
       clean: ${{ steps.checks.outputs.clean }}
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -240,6 +267,15 @@ jobs:
           path: .lake
           key: verify-lean-checks-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 10
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   # Guard 22's growth probe builds a fresh clone of HEAD, so it needs no library output and runs beside the Lean
   # library job; beside guard 15's builds it held the Lean checks job within 90 s of its limit (2026-11-30).
   verify_lean_growth:
@@ -252,6 +288,9 @@ jobs:
     outputs:
       clean: ${{ steps.growth.outputs.clean }}
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -283,6 +322,15 @@ jobs:
         id: growth
         run: ./scripts/verify.sh lean-growth
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 10
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   # The retained-evidence replay ran every scenario in one job and outgrew its 20-minute limit as scenarios were retained
   # (Verify run 43375697737 was cancelled at that limit; the replay step alone took 15.5 minutes in run 43370273960), so
   # each shard replays its own deterministic part (`scripts/cib-evidence-shards.ts`) in a job of its own, and
@@ -299,6 +347,9 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -356,6 +407,15 @@ jobs:
           retention-days: 14
           path: ${{ runner.temp }}/cib-evidence-shard
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 20
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   verify_runtime:
     name: verify runtime
     needs:
@@ -371,6 +431,9 @@ jobs:
       contents: read
       actions: read
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -467,6 +530,15 @@ jobs:
             .cache/temporal-test-server
           key: verify-runtime-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 20
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   # The differential suite, split from `verify_runtime` (see `verify_differential` in scripts/verify.sh). It reads the
   # retained evidence, so a requested replay's evidence is installed first, as in the runtime job.
   verify_differential:
@@ -481,6 +553,9 @@ jobs:
       contents: read
       actions: read
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -527,6 +602,15 @@ jobs:
           CI: "true"
         run: ./scripts/verify.sh differential
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 20
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   verify_temporal:
     name: verify Temporal
     needs:
@@ -538,6 +622,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -586,6 +673,15 @@ jobs:
           CI: "true"
         run: ./scripts/verify.sh temporal
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 15
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   verify_pipeline:
     name: verify integration pipeline
     needs:
@@ -599,6 +695,9 @@ jobs:
     # setup), so a pathological run ends as that budget failure; the bound itself is unchanged.
     timeout-minutes: ${{ fromJSON(needs.changes.outputs.pipeline_minutes) }}
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -679,6 +778,15 @@ jobs:
           CI: "true"
         run: ./scripts/verify.sh pipeline
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: ${{ fromJSON(needs.changes.outputs.pipeline_minutes) }}
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   # Guard 15 bounds the mean of the run's two calibrated clean builds: one job's reading carries its reference build's
   # noise (Verify run 47531521624 read one commit at 201.7 s and 185.3 s).
   verify_lean_bound:
@@ -691,6 +799,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -707,6 +818,15 @@ jobs:
 
       - name: Bound the run's mean clean build
         run: node scripts/kernel-build-budget.ts bound ${{ needs.verify_lean_checks.outputs.clean }} ${{ needs.verify_lean_growth.outputs.clean }}
+
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 5
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
 
   # One stable check name for branch protection. `always()` is required:
   # without it a failed verification leaves this job skipped, and a skipped
@@ -728,6 +848,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Require selected verification to have succeeded
         run: |
           echo "Product 1 selected: ${{ needs.changes.outputs.product1 }}"
@@ -752,6 +875,15 @@ jobs:
           # A requested replay must have run and succeeded in every shard; a skipped job is no success.
           test "${{ github.event_name == 'workflow_dispatch' && inputs.replace_cib_evidence == true }}" = "false" || test "${{ needs.replace_cib_evidence.result }}" = "success"
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 5
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   # Staged handoffs are restored only within their own run, so a verified run
   # deletes them instead of leaving them to crowd the incremental `lake-` caches
   # out of the repository's Actions cache budget. A failed run keeps them for a
@@ -770,6 +902,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Delete this run's staged handoff caches
         run: |
           for stage in verify-lean-library verify-lean-checks verify-runtime; do
@@ -778,3 +913,12 @@ jobs:
                 gh cache delete "$id" || echo "::warning::staged cache $id was not deleted"
               done
           done
+
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 5
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }

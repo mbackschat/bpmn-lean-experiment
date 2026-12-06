@@ -78,6 +78,9 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,3 +111,12 @@ jobs:
 
       - name: Verify Product 2 PostgreSQL
         run: ./scripts/pnpm.sh run test:pre-push:platform-postgresql
+
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 10
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }

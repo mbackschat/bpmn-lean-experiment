@@ -59,6 +59,9 @@ jobs:
       CI: "true"
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,6 +125,15 @@ jobs:
             showcase/*/playwright-report/
             showcase/*/test-results/
 
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 10
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
+
   rc-catalog-journeys:
     # The RC catalog journeys the model corpus binds run beside the other release lanes in a job of their own, so each
     # job keeps its time limit.
@@ -136,6 +148,9 @@ jobs:
       CI: "true"
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -180,3 +195,12 @@ jobs:
           path: |
             showcase/*/playwright-report/
             showcase/*/test-results/
+
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 10
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }

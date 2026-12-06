@@ -23,6 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Resolve the run's commit
         id: run
         env:
@@ -114,3 +117,12 @@ jobs:
           git add scenarios model-corpus/EXECUTABLE-MODEL-CORPUS-MAP.md model-corpus/retained-model-capabilities.json
           git commit -m "chore(evidence): retained CIB evidence of Verify run ${RUN_ID}"
           git push origin "HEAD:refs/heads/evidence/run-${RUN_ID}"
+
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 10
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }

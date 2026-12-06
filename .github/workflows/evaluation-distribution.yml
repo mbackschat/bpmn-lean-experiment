@@ -33,6 +33,9 @@ jobs:
     env:
       BPMN_EVALUATION_NAMESPACE: bpmn-evaluation
     steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -245,3 +248,12 @@ jobs:
             --verify-tag --prerelease \
             --title "MUE ${GITHUB_REF_NAME} evaluation distribution" \
             --notes "Docker Compose evaluation bundle with digest-pinned Linux amd64 and arm64 images. See README.md for Docker Desktop and Rancher Desktop setup."
+
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Hold the job below 70% of its limit
+        env:
+          LIMIT_MINUTES: 60
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || { echo "::error::past 70% of its limit: split the job by owned contract, never raise the limit"; exit 1; }
