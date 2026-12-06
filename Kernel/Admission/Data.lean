@@ -229,10 +229,16 @@ def flowCondition (evaluator : Evaluator) (site : Site) (flow : Flow) : Option S
 
 /-- `origin.sourceId`, and each of the element's boundaries' `sourceId`, is what publication shows, so an identifier is
 the one its author wrote, or, in a copy of another deployment's process, exactly `<sourceId>@<deploymentId>` with that
-copy's deploy ordinal, as `bpmn-source`'s assembly renames it (PC-SCOPE-03). No element's origin binds a definition. -/
+copy's deploy ordinal, as `bpmn-source`'s assembly renames it (PC-SCOPE-03). Each identifier is thus a function of its
+process and authored identifier, and identifiers are distinct (`Kernel.Admission.Flow.references`), so two elements of
+one process have distinct authored identifiers (`Proofs.Former.PublicIdsApart`); a copy accepting either form would
+admit two elements from one authored element. No element's origin binds a definition. -/
 def origin (program : Program) (header : Header) : Option String :=
   let copied := ((program.processOf header).bind (·.definition.deployment)).filter (some · != program.identity.deployment)
-  let shown (id source : String) : Bool := id == source || copied.any fun deployment => id == s!"{source}@{deployment}"
+  let shown (id source : String) : Bool :=
+    match copied with
+    | some deployment => id == s!"{source}@{deployment}"
+    | none => id == source
   let boundaries := (((program.element? header.id).bind (·.envelope?)).map (·.boundaries)).getD []
   if !shown header.id.value header.origin.sourceId || boundaries.any (fun boundary => !shown boundary.id.value boundary.sourceId)
   then some "element.origin.sourceId"

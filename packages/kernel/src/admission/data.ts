@@ -360,12 +360,15 @@ export function flowCondition(evaluator: Evaluator, site: Site, flow: Flow): str
 /**
  * `origin.sourceId`, and each of the element's boundaries' `sourceId`, is what publication shows, so an identifier is
  * the one its author wrote, or, in a copy of another deployment's process, exactly `<sourceId>@<deploymentId>` with that
- * copy's deploy ordinal, as `bpmn-source`'s assembly renames it (PC-SCOPE-03). No element's origin binds a definition.
+ * copy's deploy ordinal, as `bpmn-source`'s assembly renames it (PC-SCOPE-03). Each identifier is thus a function of its
+ * process and authored identifier, and identifiers are distinct (`flow.ts` `references`), so two elements of one process
+ * have distinct authored identifiers (`Proofs.Former.PublicIdsApart`); a copy accepting either form would admit two
+ * elements from one authored element. No element's origin binds a definition.
  */
 export function origin(program: Program, header: Header): string | null {
   const stamped = programProcessOf(program, header)?.definition.deployment ?? null;
   const copied = stamped !== program.identity.deployment ? stamped : null;
-  const shown = (id: string, source: string): boolean => id === source || (copied !== null && id === `${source}@${String(copied)}`);
+  const shown = (id: string, source: string): boolean => id === (copied === null ? source : `${source}@${String(copied)}`);
   const element = programElement(program, header.id);
   const boundaries = (element === null ? null : elementEnvelope(element))?.boundaries ?? [];
   if (!shown(header.id, header.origin.sourceId) || boundaries.some((boundary) => !shown(boundary.id, boundary.sourceId))) {

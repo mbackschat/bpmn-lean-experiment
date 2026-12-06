@@ -239,6 +239,24 @@ export const rows: readonly Row[] = [
   },
   {
     code: "element.origin.sourceId",
+    description: "a copy's element left with its authored identifier",
+    mutate: callsCopy(""),
+    control: callsCopy("@2"),
+  },
+  {
+    // Two elements of one process from one authored element, which `Proofs.Former.PublicIdsApart` excludes.
+    code: "element.origin.sourceId",
+    description: "a copy holding both its renamed element and one left with the same authored identifier",
+    mutate: (program) => {
+      const copy = callsCopy("@2")(program);
+      const left = withOrigin(activity("QT", "manual", { incoming: [], outgoing: [] }), { definition: null, sourceId: "QT" });
+      return { ...append(copy, left),
+        processes: (copy.processes as Json[]).map((process) => ({ ...process, children: [...(process.children as string[]), "QT"] })) };
+    },
+    control: callsCopy("@2"),
+  },
+  {
+    code: "element.origin.sourceId",
     description: "a root process element renamed as a copy's would be",
     mutate: task(withOrigin(activity("T@2", "manual"), { definition: null, sourceId: "T" })),
   },

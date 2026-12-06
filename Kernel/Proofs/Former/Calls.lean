@@ -38,10 +38,10 @@ open Kernel
 open Kernel.Laws.State (WellFormed Within Queues InstanceRoot)
 
 /-- The program's authored identifiers (`Program.publicId`) are distinct within each process it carries, the root
-process's included: two elements of one process with one `ElementOrigin.sourceId` are one element. Admission refuses a
-repeated authored identifier in the root process (`element.origin.sourceId`); a carried copy of another deployment's
-process is renamed uniformly by its deployment (`packages/bpmn-source/src/kernel-reader/assembly.ts`), which keeps a
-process's distinct authored identifiers distinct. Two Calls of one process sharing an authored identifier would name
+process's included: two elements of one process with one `ElementOrigin.sourceId` are one element. Admission refuses
+every program that breaks it (`element.origin.sourceId`): an identifier is its authored one, or in a carried copy of
+another deployment's process exactly that renamed by the deployment (`Admission.Data.origin`), and identifiers are
+distinct (`il.reference`). Two Calls of one process sharing an authored identifier would name
 their instances alike at one activation, so `CalledIdentityUnique` is false of a program that breaks it. -/
 def PublicIdsApart (program : Program) : Prop :=
   ∀ first ∈ program.elements, ∀ second ∈ program.elements,

@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import {
   activity, append, base, compensationTrigger, conditionOn, definitionRef, elementId, end, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
-  refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions,
+  refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -151,7 +151,11 @@ test("registry: a compensation handler with input mappings, or one that waits fo
 });
 
 test("registry: a called process's population stamps are admitted, since the population validates them", () => {
-  assert.equal(refusalOf(calledProcess({ deployment: 1, version: 2, versionTag: "stable" })(base())), null);
+  // A copy of deployment 1 carries its start renamed by that deployment, as assembly emits it.
+  const stamped = calledProcess({ deployment: 1, version: 2, versionTag: "stable" })(base());
+  const renamed = { ...replace(stamped, "QS", withOrigin(start("QS@1"), { definition: null, sourceId: "QS" })),
+    processes: (stamped.processes as Json[]).map((process) => ({ ...process, children: ["QS@1"] })) };
+  assert.equal(refusalOf(renamed), null);
 });
 
 test("registry: profile options are refused before called processes, flows and elements", () => {

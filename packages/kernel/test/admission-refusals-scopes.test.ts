@@ -257,6 +257,14 @@ test("scopes: an element its parent does not list, or a child naming another par
   assert.equal(refusalOf(task(activity("T", userWork(), { compensationHandlers: ["Missing"] }))(base())), "il.reference");
 });
 
+test("scopes: a process-level child two called processes list is refused as il.reference", () => {
+  // The premise `Proofs.Former.ReferencesPlaced.processChildren`, which assembly alone used to give.
+  const calling = (...lists: string[][]) => (program: Json): Json => ({ ...append(program, start("QS"), start("RS")),
+    processes: lists.map((children, index) => ({ definition: definitionRef(index === 0 ? "Q" : "R"), children, variables: [], executable: true })) });
+  assert.equal(refusalOf(calling(["QS", "RS"], ["RS"])(base())), "il.reference");
+  assert.equal(refusalOf(calling(["QS"], ["RS"])(base())), null);
+});
+
 test("scopes: a Compensation Event Sub-Process handling the Sub-Process holding it is admitted", () => {
   assert.equal(refusalOf(compensationEventSubProcess(base())), null);
 });
