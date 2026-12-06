@@ -635,10 +635,10 @@ theorem absorb_unsole {hooks : Hooks} {ctx : Ctx} {before : Nat} {state : State}
   · rename_i sole same; exact absurd same (several sole)
   · rfl
 
-/-- A transition that cancelled nothing, under hooks whose write notification changes nothing, is its journalled draft
-with the batches queued under its unit and the issuer reset (`conclude_ok`, forward). -/
+/-- A transition that cancelled nothing, under hooks whose notification of its writes changes nothing, is its
+journalled draft with the batches queued under its unit and the issuer reset (`conclude_ok`, forward). -/
 theorem conclude_quiet {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId}
-    {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ writes t, hooks.written ctx writes t = .ok t)
+    {owner : ScopeOccurrenceId} {state : State} (quiet : ∀ t, hooks.written ctx state.writes t = .ok t)
     (clean : state.draft.cancelled = []) (unsignalled : state.batchSignals = []) :
     conclude hooks ctx unit cause element owner state = .ok
       { ({ state with

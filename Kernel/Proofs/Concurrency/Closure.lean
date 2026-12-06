@@ -50,7 +50,7 @@ theorem tokenStep_ok {hooks : Hooks} {ctx : Ctx} (quiet : ∀ writes t, hooks.wr
   obtain ⟨signals, tokens, intents⟩ := unbatched
   refine microStep_of fresh unseeded rfl
     (absorb_quiet (by simp [beginOccurrence_eq unreserved, openItem_eq, putItem_eq, signals]))
-    ((conclude_quiet quiet (by simp [beginOccurrence_eq unreserved, openItem_eq, putItem_eq, clean])
+    ((conclude_quiet (quiet _) (by simp [beginOccurrence_eq unreserved, openItem_eq, putItem_eq, clean])
       (by simp [beginOccurrence_eq unreserved, openItem_eq, putItem_eq, signals])).trans ?_)
   simp [tokenRan, journalDraft_eq]
 
