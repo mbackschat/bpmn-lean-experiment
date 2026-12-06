@@ -175,7 +175,7 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
   | .armScope scope => { scopes := [scope], run := hooks.armScope ctx scope }
   | .armGateway occurrence gateway scope =>
     { scopes := [scope], occurrences := [occurrence], run := hooks.armGateway ctx occurrence gateway scope }
-  | .raise event origin => { holds := fun _ => [origin.scope], run := hooks.raise ctx event origin }
+  | .raise event origin => { run := hooks.raise ctx event origin }
   | .begin request => { scopes := [request.scope], run := begin hooks ctx request }
   | .complete occurrence leave writes rule =>
     { completion := true, acts := [occurrence], run := complete hooks ctx occurrence leave writes rule }
@@ -187,13 +187,12 @@ def signalWork (hooks : Hooks) (ctx : Ctx) : Signal → SignalWork
     complete hooks ctx occurrence.id leave writes rule state }
   | .cancel occurrence => { acts := [occurrence], run := fun state => .ok (state.cancelOccurrence ctx.positionLe occurrence) }
   | .fire item fired =>
-    { holds := fun state => [((state.openItems[item]?).map (·.scope)).getD item.occurrence.scope]
-      run := fun state =>
+    { run := fun state =>
         match state.openItems[item]? with
         | some open_ => fireItem hooks ctx open_ fired state
         | none => .ok state }
   | .endInstance status failure =>
-    { holds := fun state => state.scopes.map (·.id), run := fun state => .ok (endInstance ctx.positionLe status failure state) }
+    { run := fun state => .ok (endInstance ctx.positionLe status failure state) }
   | .compensate scope activity trigger leave resume =>
     { requires := [scope], run := hooks.compensate ctx scope activity trigger leave resume }
   | .compensationFailed handler code message origin =>
@@ -270,6 +269,13 @@ def activityLocal (ctx : Ctx) (state : State) (scope : ScopeOccurrence) : Bool :
   scope.calledInstance.isNone && (scope.occurrence.bind state.occurrence?).any fun occurrence =>
     (ctx.program.element? occurrence.element).any (·.activity?.isSome) && occurrence.role == .element
 
+/-- The scope occurrences an idle check may complete through their owners: idle by the busy index (`State.idle`), other
+than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is queued
+(`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one inside
+it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). -/
+def idleChecks (ctx : Ctx) (state : State) : List ScopeOccurrence :=
+  state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope
+
 /-- Complete an idle scope occurrence through the occurrence that owns it: a Scope's by its hook, a called instance's
 root by its Call Activity's, a Multi-Instance body by its feature. -/
 def completeIdleScope (hooks : Hooks) (ctx : Ctx) (scope : ScopeOccurrence) (state : State) : Outcome :=
@@ -301,25 +307,16 @@ in the TypeScript kernel (measured 2026-11-10). The longest closure of the retai
 (`automatic-loop-long-burst`); a closure of constant small size still meets `closureBound` first. -/
 def closureWorkBound : Nat := 10000000
 
-/-- Whether a queued signal names `scope` or a scope occurrence inside it (`SignalWork.names`), which keeps `scope` busy
-(DC5): an idle check never completes a scope occurrence that queued work still names. -/
-def signalsHold (hooks : Hooks) (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : Bool :=
-  state.queuedSignals.any fun _ signal => ((signalWork hooks ctx signal).names state).any fun named =>
-    named.segments.drop (named.segments.length - scope.segments.length) == scope.segments
-
 /-- The scope occurrence of least order position among `scopes` under `le`, the first of those tied (`mergeSort` is
 stable), in the order `State.removeOccurrence` leaves owned scope occurrences in. -/
 def leastPosition (le : Issue → Issue → Bool) (scopes : List ScopeOccurrence) : Option ScopeOccurrence :=
   (scopes.mergeSort fun a b => le a.position b.position).head?
 
-/-- The idle scope occurrence other than the root of least order position (`Ctx.positionLe`, DC25), which the closure
-completes through its owner: no queued work names it or a scope occurrence inside it (DC5). Idleness is the busy
-index's (`State.idle`). -/
-def idleScope? (hooks : Hooks) (ctx : Ctx) (state : State) : Option ScopeOccurrence :=
+/-- The scope occurrence of `idleChecks` of least order position (`Ctx.positionLe`, DC25), which the closure completes
+through its owner. -/
+def idleScope? (ctx : Ctx) (state : State) : Option ScopeOccurrence :=
   if !state.scopes.any (·.id != State.root) then none
-  else
-    leastPosition ctx.positionLe (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
-      !activityLocal ctx state scope && !signalsHold hooks ctx state scope.id)
+  else leastPosition ctx.positionLe (idleChecks ctx state)
 
 /-- The token the closure moves next, and the rest: the oldest under `BranchSchedule.orderInvariant`, whose admitted
 models no order changes (`flow.concurrentWrite`); the newest under `declarationDepthFirst` (CIB-OP-0016), where `Flow`
@@ -327,10 +324,10 @@ queues a split's flows reversed and `Feature.MultiInstance` a parallel body's in
 instance runs to its next wait, join or end before the next one starts. Under `declarationDepthFirst` an idle scope
 occurrence completes before any token moves, as CIB ends a Sub-Process in the operation that ends its last execution,
 before its LIFO queue reaches a sibling branch (`PvmAtomicOperationActivityEnd:105`). -/
-def nextToken (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Option (UnitKey × Token) :=
+def nextToken (ctx : Ctx) (log : RunLog) (state : State) : Option (UnitKey × Token) :=
   match ctx.program.options.branchSchedule with
   | .orderInvariant => earliest log state.queuedTokens
-  | .declarationDepthFirst => if (idleScope? hooks ctx state).isSome then none else latest log state.queuedTokens
+  | .declarationDepthFirst => if (idleScope? ctx state).isSome then none else latest log state.queuedTokens
 
 /-- Signals first, in breadth-first key order (`firstBreadth`), then tokens (`nextToken`), then idle scope occurrences,
 then the parked joins a quiescent closure offers again (`reoffer?`, journalled with the `idle` cause of the join's scope
@@ -356,12 +353,12 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Ex
           { state with queuedSignals := state.queuedSignals.erase unit }
         settle hooks ctx fuel work (log.record unit) after
       | none =>
-        match nextToken hooks ctx log state with
+        match nextToken ctx log state with
         | some (unit, token) => do
           let after ← moveToken hooks body unit token (state.takeToken unit)
           settle hooks ctx fuel work (log.record unit) after
         | none =>
-          match idleScope? hooks (settleCtx ctx log state) state with
+          match idleScope? (settleCtx ctx log state) state with
           | some scope =>
             match UnitKey.idleUnit? scope.id with
             | none => .error (.semanticFailure .invariant "idle-unit-unkeyed")
@@ -384,22 +381,90 @@ def settle (hooks : Hooks) (ctx : Ctx) : Nat → Nat → RunLog → State → Ex
                   (fun state => .ok (endInstance body.positionLe .completed none state)) state, log.record unit)
               else .ok (state, log)
 
+/-- Run the unit `enabled` names under its key, as `settle` runs a unit of its family. -/
+def runEnabled (hooks : Hooks) (ctx : Ctx) (enabled : Enabled) (state : State) : Except Failure (UnitKey × State) :=
+  match enabled with
+  | .signal unit next _ => do
+    let after ← microStep hooks ctx unit (Cause.signal (signalName next)) none State.root (dispatchSignal hooks ctx next)
+      { state with queuedSignals := state.queuedSignals.erase unit }
+    pure (unit, after)
+  | .token unit token => do pure (unit, ← moveToken hooks ctx unit token (state.takeToken unit))
+  | .idle scope =>
+    match UnitKey.idleUnit? scope.id with
+    | none => .error (.semanticFailure .invariant "idle-unit-unkeyed")
+    | some unit => do
+      pure (unit, ← microStep hooks ctx unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks ctx scope) state)
+
+/-- `settle` under the schedule `schedule` (K3): each unit a `Schedule.choose` picks (`chosenUnit`) runs as `settle`
+runs it, `batch` naming the signal batch it is draining, and otherwise the closure goes on in `settle`'s order. Under
+`Schedule.default` it is `settle` (`Laws.Step.settleUnder_default`); no host runs another schedule, and K3's sweep
+(`schedule-sweep.integration-test.ts`) runs the TypeScript transcription under `choose`. -/
+def settleUnder (hooks : Hooks) (ctx : Ctx) (schedule : Schedule) :
+    Option UnitKey → Nat → Nat → RunLog → State → Except Failure (State × RunLog)
+  | _, 0, _, _, _ => .error (.unsupported "closure-bound") -- dynamic-only: a closure's length depends on the run
+  | batch, fuel + 1, work, log, entered =>
+    let state := { entered with reporting := [] }
+    if work < state.entryCount then .error (.unsupported "closure-bound") -- dynamic-only: so does its size
+    else if state.status != .running then .ok (state, log)
+    else
+      let work := work - state.entryCount
+      let body := settleCtx ctx log state
+      match chosenUnit ctx.program.options.branchSchedule schedule (fuel + 1) batch state (idleChecks ctx state) with
+      | some enabled => do
+        let (unit, after) ← runEnabled hooks body enabled state
+        settleUnder hooks ctx schedule enabled.batch? fuel work (log.record unit) after
+      | none =>
+        match firstBreadth state.queuedSignals with
+        | some (unit, next) => do
+          let cause := Cause.signal (signalName next)
+          let after ← microStep hooks body unit cause none State.root (dispatchSignal hooks body next)
+            { state with queuedSignals := state.queuedSignals.erase unit }
+          settleUnder hooks ctx schedule none fuel work (log.record unit) after
+        | none =>
+          match nextToken ctx log state with
+          | some (unit, token) => do
+            let after ← moveToken hooks body unit token (state.takeToken unit)
+            settleUnder hooks ctx schedule none fuel work (log.record unit) after
+          | none =>
+            match idleScope? (settleCtx ctx log state) state with
+            | some scope =>
+              match UnitKey.idleUnit? scope.id with
+              | none => .error (.semanticFailure .invariant "idle-unit-unkeyed")
+              | some unit => do
+                let after ← microStep hooks body unit (.idle scope.id) scope.element scope.id
+                  (completeIdleScope hooks body scope) state
+                settleUnder hooks ctx schedule none fuel work (log.record unit) after
+            | none => do
+              match ← reoffer? hooks body state with
+              | some (gateway, scope, occurrence, offered) =>
+                match UnitKey.offerUnit? occurrence (offerRound state occurrence) with
+                | none => .error (.semanticFailure .invariant "offer-unit-unkeyed")
+                | some unit =>
+                  let after ← microStep hooks body unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state
+                  settleUnder hooks ctx schedule none fuel work (log.record unit) after
+              | none =>
+                if state.idle State.root && state.queuedSignals.isEmpty then
+                  let unit := UnitKey.ofRoot (.idle [])
+                  return (← microStep hooks body unit (.idle State.root) none State.root
+                    (fun state => .ok (endInstance body.positionLe .completed none state)) state, log.record unit)
+                else .ok (state, log)
+
 /-- `idleScope?` read off the idle index `idle` (DC21, DC29), under the run log `log`: the least of its places whose
 scope occurrence `idleScope?` would take, and the index without the places it dropped. -/
-def idleIndexed (hooks : Hooks) (ctx : Ctx) (log : RunLog) (idle : IdleRanked)
+def idleIndexed (ctx : Ctx) (log : RunLog) (idle : IdleRanked)
     (state : State) : Option ScopeOccurrence × IdleRanked :=
-  idle.pick ctx.program.options.branchSchedule log state fun entry => !activityLocal ctx state entry && !signalsHold hooks ctx state entry.id
+  idle.pick ctx.program.options.branchSchedule log state fun entry => !activityLocal ctx state entry
 
 /-- `nextToken` read off the token schedule index `queue` (DC21): the token it places first, last under
 `declarationDepthFirst`, and the index without the places of tokens gone it skipped; whether an idle scope occurrence
 completes first is read off the idle index `idle`. -/
-def nextIndexed (hooks : Hooks) (ctx : Ctx) (log : RunLog) (queue : TokenQueue)
+def nextIndexed (ctx : Ctx) (log : RunLog) (queue : TokenQueue)
     (idle : IdleRanked) (state : State) :
     Option (UnitKey × Token) × TokenQueue × IdleRanked :=
   match ctx.program.options.branchSchedule with
   | .orderInvariant => let (found, queue) := queue.next state.queuedTokens false; (found, queue, idle)
   | .declarationDepthFirst =>
-    let (ready, idle) := idleIndexed hooks ctx log idle state
+    let (ready, idle) := idleIndexed ctx log idle state
     if ready.isSome then (none, queue, idle)
     else let (found, queue) := queue.next state.queuedTokens true; (found, queue, idle)
 
@@ -433,7 +498,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
             runs
             (offers.markReported unit after) { after with reporting := [] }
       | none =>
-        match nextIndexed hooks ctx log queue idle state with
+        match nextIndexed ctx log queue idle state with
         | (some (unit, token), queue, idle) => do
           let after ← moveToken hooks body unit token (state.takeToken unit)
           let runs := rereadRuns schedule runs (log.record unit) unit after
@@ -442,7 +507,7 @@ def settleIndexed (hooks : Hooks) (ctx : Ctx) :
               runs
               (offers.markReported unit after) { after with reporting := [] }
         | (none, queue, idle) =>
-          match idleIndexed hooks body log idle state with
+          match idleIndexed body log idle state with
           | (some scope, idle) =>
             match UnitKey.idleUnit? scope.id with
             | none => .error (.semanticFailure .invariant "idle-unit-unkeyed")

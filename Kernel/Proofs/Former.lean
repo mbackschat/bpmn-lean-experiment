@@ -121,8 +121,8 @@ def OutputsAtDeclaringOccurrence (hooks : Hooks) : Prop :=
 idle scope occurrence the closure completes (`Laws.Scopes.Idle`), in every state whose busy index counts it, as every
 well-formed state's does (`Laws.State.WellFormed.busy`). -/
 def NestedCallKeepsRootBusy : Prop :=
-  ∀ (hooks : Hooks) (ctx : Ctx) (state : State) (scope child : ScopeOccurrence), Laws.State.BusyCounted state →
-    Step.idleScope? hooks ctx state = some scope → child ∈ state.scopes → child.parent ≠ some scope.id
+  ∀ (ctx : Ctx) (state : State) (scope child : ScopeOccurrence), Laws.State.BusyCounted state →
+    Step.idleScope? ctx state = some scope → child ∈ state.scopes → child.parent ≠ some scope.id
 
 /-! ## Proofs
 
@@ -244,6 +244,6 @@ theorem outputsAtDeclaringOccurrence {hooks : Hooks} (data : hooks.writeOutputs 
   exact fun _ => setVariable_writes state target name value
 
 theorem nestedCallKeepsRootBusy (facts : Laws.Step.StateFacts) : NestedCallKeepsRootBusy :=
-  fun _ _ _ _ child counted idle member => Laws.Step.idleScope?_childless facts counted idle child member
+  fun _ _ _ child counted idle member => Laws.Step.idleScope?_childless facts counted idle child member
 
 end Kernel.Proofs.Former

@@ -56,17 +56,17 @@ theorem IdleIndexed.logged {schedule : BranchSchedule} {log : RunLog} {idle : Id
 
 /-- The indexes' read of the next token is `Step.nextToken`'s, and leaves indexes that cover the queue and the idle
 scope occurrences. -/
-theorem nextIndexed_indexed {hooks : Hooks} {ctx : Ctx} {log : RunLog} {queue : TokenQueue} {idle : IdleRanked}
+theorem nextIndexed_indexed {ctx : Ctx} {log : RunLog} {queue : TokenQueue} {idle : IdleRanked}
     {state : State} (keyed : Laws.State.ScopesKeyed state.scopeMap) (indexed : Indexed log queue state)
     (idled : IdleIndexed ctx.program.options.branchSchedule log idle state) :
-    (nextIndexed hooks ctx log queue idle state).1 = nextToken hooks ctx log state ∧
-      Indexed log (nextIndexed hooks ctx log queue idle state).2.1 state ∧
-      IdleIndexed ctx.program.options.branchSchedule log (nextIndexed hooks ctx log queue idle state).2.2 state := by
+    (nextIndexed ctx log queue idle state).1 = nextToken ctx log state ∧
+      Indexed log (nextIndexed ctx log queue idle state).2.1 state ∧
+      IdleIndexed ctx.program.options.branchSchedule log (nextIndexed ctx log queue idle state).2.2 state := by
   have read := fun newest => next_eq (queue := queue) newest indexed.covered
   have keep : ∀ newest, Indexed log (queue.next state.queuedTokens newest).2 state := fun newest =>
     ⟨fun place inside => indexed.placed place ((read newest).2.2 place inside), (read newest).2.1.covers, indexed.ran⟩
-  obtain ⟨ready, covers⟩ := idleIndexed_isSome (hooks := hooks) (ctx := ctx) keyed idled.covered
-  have idleKept : IdleIndexed ctx.program.options.branchSchedule log (idleIndexed hooks ctx log idle state).2 state :=
+  obtain ⟨ready, covers⟩ := idleIndexed_isSome (ctx := ctx) keyed idled.covered
+  have idleKept : IdleIndexed ctx.program.options.branchSchedule log (idleIndexed ctx log idle state).2 state :=
     ⟨covers, idled.journalled, idled.below, idled.distinct⟩
   rw [nextIndexed_eq, nextToken_eq]
   split
@@ -78,12 +78,12 @@ theorem nextIndexed_indexed {hooks : Hooks} {ctx : Ctx} {log : RunLog} {queue : 
 
 /-- The idle index's read of the next idle scope occurrence under the closure's order of units is `Step.idleScope?`'s,
 and leaves an index that covers the idle scope occurrences. -/
-theorem idleIndexed_indexed {hooks : Hooks} {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State}
+theorem idleIndexed_indexed {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : State}
     {program : Program} (formed : Laws.State.WellFormed program state) (between : Between state)
     (indexed : IdleIndexed ctx.program.options.branchSchedule log idle state) :
-    (idleIndexed hooks (settleCtx ctx log state) log idle state).1 = idleScope? hooks (settleCtx ctx log state) state ∧
-      IdleIndexed ctx.program.options.branchSchedule log (idleIndexed hooks (settleCtx ctx log state) log idle state).2 state :=
-  have read := idleIndexed_spec (hooks := hooks) (ctx := settleCtx ctx log state) formed.distinct.scopesKeyed indexed.covered
+    (idleIndexed (settleCtx ctx log state) log idle state).1 = idleScope? (settleCtx ctx log state) state ∧
+      IdleIndexed ctx.program.options.branchSchedule log (idleIndexed (settleCtx ctx log state) log idle state).2 state :=
+  have read := idleIndexed_spec (ctx := settleCtx ctx log state) formed.distinct.scopesKeyed indexed.covered
     (indexed.logged formed between) indexed.distinct rfl
   ⟨read.1, read.2, indexed.journalled, indexed.below, indexed.distinct⟩
 

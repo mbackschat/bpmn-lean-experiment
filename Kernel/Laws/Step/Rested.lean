@@ -423,7 +423,7 @@ program, so the token schedule saw none idle either. -/
 theorem quiescent_unqueued {hooks : Hooks} {ctx : Ctx} {log : RunLog} {s : State} (quiet : Quiescent hooks ctx log s) :
     s.queuedTokens.toList = [] := by
   have empty : s.queuedSignals = ∅ := Std.ExtTreeMap.toList_eq_nil_iff.mp (firstBreadth_eq_none.mp quiet.1)
-  have idle : idleScope? hooks ctx s = none := idleScope?_unsignalled (ctx := settleCtx ctx log s) empty rfl quiet.2.2.1
+  have idle : idleScope? ctx s = none := idleScope?_program (ctx := settleCtx ctx log s) rfl quiet.2.2.1
   have next := quiet.2.1
   rw [nextToken_eq] at next
   split at next

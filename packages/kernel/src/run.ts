@@ -62,6 +62,8 @@ import {
   type WaitView, instanceText, nameRef,
 } from "./state.js";
 import { step } from "./step.js";
+import { defaultSchedule, type Schedule } from "./step/order.js";
+export { type Schedule, ScheduleTag } from "./step/order.js";
 import { publishedScopes, scopeRoleName, statusName, variables, type PublishedScope } from "./publish.js";
 import {
   definitionCapabilities,
@@ -301,17 +303,21 @@ function commandJson(commandId: string, outcome: string, code: string | null): J
  * steps every input through it with the firing its stimulus stated, so its verdicts are the runner's. The codec reads
  * the firing from the stimulus, so nothing outside the step matches the input.
  */
-export function runStep(program: Program, state: State | null, input: Input, firing: TimerFiring | null): Outcome {
+export function runStep(
+  program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule = defaultSchedule,
+): Outcome {
   const refusal = firing === null ? null : onTimeRefusal(program, firing.startEvent, firing.dueMs);
-  return refusal === null ? step(hooks, program, state, input) : { ok: false, failure: { tag: FailureTag.Rejected, code: refusal } };
+  return refusal === null ? step(hooks, program, state, input, choice) : { ok: false, failure: { tag: FailureTag.Rejected, code: refusal } };
 }
 
 /** A scenario stimulus: its command identifier, its input and the Timer firing it states. */
 type RunStimulus = readonly [string, Input, TimerFiring | null];
 
 /** `runStep`, then the committed state's observation, whose failure (`observationJson`) fails the input as the step's would. */
-function observedStep(program: Program, state: State | null, input: Input, firing: TimerFiring | null): Result<readonly [State, JsonValue]> {
-  const stepped = runStep(program, state, input, firing);
+function observedStep(
+  program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule,
+): Result<readonly [State, JsonValue]> {
+  const stepped = runStep(program, state, input, firing, choice);
   if (!stepped.ok) return stepped;
   const observed = observationJson(program, stepped.value);
   return observed.ok ? committed([stepped.value, observed.value] as const) : observed;
@@ -321,12 +327,12 @@ function observedStep(program: Program, state: State | null, input: Input, firin
  * The trace after deployment and the scenario outcome; `shown` is the observation of the state reached so far, which a
  * rejected input repeats.
  */
-function execute(program: Program, stimuli: readonly RunStimulus[]): readonly [JsonValue[], string] {
+function execute(program: Program, stimuli: readonly RunStimulus[], choice: Schedule): readonly [JsonValue[], string] {
   const trace: JsonValue[] = [];
   let state: State | null = null;
   let shown: JsonValue[] = [];
   for (const [index, [commandId, input, firing]] of stimuli.entries()) {
-    const outcome = observedStep(program, state, input, firing);
+    const outcome = observedStep(program, state, input, firing, choice);
     if (outcome.ok) {
       const [next, observed] = outcome.value;
       trace.push(commandJson(commandId, "committed", null), observed);
@@ -354,10 +360,10 @@ export function unsupportedDeploymentResult(code: string): JsonValue {
   return { outcome: semantic("unsupported"), trace: [deploymentJson("unsupported", code)] };
 }
 
-function result(program: Program, stimuli: readonly RunStimulus[]): JsonValue {
+function result(program: Program, stimuli: readonly RunStimulus[], choice: Schedule = defaultSchedule): JsonValue {
   const code = admit(program);
   if (code !== null) return unsupportedDeploymentResult(code);
-  const [trace, outcome] = execute(program, stimuli);
+  const [trace, outcome] = execute(program, stimuli, choice);
   return { outcome: semantic(outcome), trace: [deploymentJson("committed", null), ...trace] };
 }
 
@@ -477,11 +483,11 @@ export function hostViewJson(view: View): JsonValue {
  * Every committed input's host view, up to where `execute`'s trace stops: the first input that neither commits nor is
  * rejected, an input whose committed state's observation fails included (`observedStep`).
  */
-function hostViews(program: Program, stimuli: readonly RunStimulus[]): readonly View[] {
+function hostViews(program: Program, stimuli: readonly RunStimulus[], choice: Schedule): readonly View[] {
   const views: View[] = [];
   let state: State | null = null;
   for (const [, input, firing] of stimuli) {
-    const outcome = observedStep(program, state, input, firing);
+    const outcome = observedStep(program, state, input, firing, choice);
     if (outcome.ok) {
       const [next] = outcome.value;
       views.push(hostView(program, next));
@@ -552,10 +558,10 @@ export function capabilitiesJson(capabilities: Capabilities): JsonValue {
  * The host-view run of `stimuli` over `program`: its result, host requirements, definition capabilities and the host view
  * of every committed input, none when admission refuses the program.
  */
-function hostViewRun(program: Program, stimuli: readonly RunStimulus[]): JsonValue {
-  const views = admit(program) !== null ? [] : hostViews(program, stimuli);
+function hostViewRun(program: Program, stimuli: readonly RunStimulus[], choice: Schedule = defaultSchedule): JsonValue {
+  const views = admit(program) !== null ? [] : hostViews(program, stimuli, choice);
   return {
-    result: result(program, stimuli),
+    result: result(program, stimuli, choice),
     hostRequirements: requirementsJson(hostRequirements(program)),
     definitionCapabilities: capabilitiesJson(definitionCapabilities(program)),
     hostViews: views.map(hostViewJson),
@@ -565,6 +571,14 @@ function hostViewRun(program: Program, stimuli: readonly RunStimulus[]): JsonVal
 /** `kernelRun --host-view <program.json> <scenario.json>`. */
 export function runHostView(programJson: unknown, scenarioJson: unknown): unknown {
   return hostViewRun(programFromJson(programJson, "program"), stimuliFromJson(scenarioJson, "scenario"));
+}
+
+/**
+ * `runHostView` with the closure's units picked by `choice` (`Schedule`), for K3's schedule sweep alone: no host runs a
+ * schedule but the kernel's own, which a guard checks (`scripts/schedule-boundary.test.ts`).
+ */
+export function runHostViewScheduled(programJson: unknown, scenarioJson: unknown, choice: Schedule): unknown {
+  return hostViewRun(programFromJson(programJson, "program"), stimuliFromJson(scenarioJson, "scenario"), choice);
 }
 
 // Population mode
@@ -743,8 +757,8 @@ export function runFixture(fixtureJson: unknown): unknown {
  * admit yet); no product path runs a refused program. It steps through the one `runStep`.
  */
 function ungatedRun(program: Program, stimuli: readonly RunStimulus[]): JsonValue {
-  const [trace, outcome] = execute(program, stimuli);
-  return { admission: admit(program), outcome, trace, hostViews: hostViews(program, stimuli).map(hostViewJson) };
+  const [trace, outcome] = execute(program, stimuli, defaultSchedule);
+  return { admission: admit(program), outcome, trace, hostViews: hostViews(program, stimuli, defaultSchedule).map(hostViewJson) };
 }
 
 /** The registry's evaluator, the one `step` uses, applied to an IL expression over wire bindings. */

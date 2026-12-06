@@ -415,8 +415,8 @@ def instanceRoot (state : State) (scope : ScopeOccurrenceId) : ScopeOccurrenceId
   go scope.segments scope rfl
 
 /-- The scope occurrences in which something remains: a queued token, an open item that keeps it alive, a begun
-occurrence, a child scope occurrence or a feature slot entry, in one pass over the state. The queued signals that keep a
-scope occurrence busy are `Step.idleScope?`'s, which alone builds a signal's work (DC5). -/
+occurrence, a child scope occurrence or a feature slot entry, in one pass over the state. Queued signals keep no scope
+occurrence busy: an idle check is enabled only once none is queued (`Step.enabledUnits`, DC5). -/
 def busyScopes (state : State) : List ScopeOccurrenceId :=
   state.allTokens.map (·.busyScope) ++ ((itemList state.openItems).filter fun item => !item.passive).map (·.scope) ++
     (state.occurrences.filter (·.begun)).map (·.scope) ++ state.scopes.filterMap (·.parent) ++ state.slots.keptAlive

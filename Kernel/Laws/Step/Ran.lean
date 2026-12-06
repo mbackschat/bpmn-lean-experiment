@@ -39,24 +39,24 @@ inductive ClosureStep (hooks : Hooks) (ctx : Ctx) : RunLog → UnitKey → State
       microStep hooks (settleCtx ctx log state) unit (.signal (signalName next)) none State.root (dispatchSignal hooks (settleCtx ctx log state) next)
         { state with queuedSignals := state.queuedSignals.erase unit } = .ok after → ClosureStep hooks ctx log unit state after
   | token {log : RunLog} {unit : UnitKey} {state after : State} {token : Token} :
-      state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = some (unit, token) →
+      state.status = .running → firstBreadth state.queuedSignals = none → nextToken ctx log state = some (unit, token) →
       moveToken hooks (settleCtx ctx log state) unit token (state.takeToken unit) = .ok after →
       ClosureStep hooks ctx log unit state after
   | idle {log : RunLog} {state after : State} {scope : ScopeOccurrence} {unit : UnitKey} :
-      state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = none →
-      idleScope? hooks (settleCtx ctx log state) state = some scope → UnitKey.idleUnit? scope.id = some unit →
+      state.status = .running → firstBreadth state.queuedSignals = none → nextToken ctx log state = none →
+      idleScope? (settleCtx ctx log state) state = some scope → UnitKey.idleUnit? scope.id = some unit →
       microStep hooks (settleCtx ctx log state) unit (.idle scope.id) scope.element scope.id (completeIdleScope hooks (settleCtx ctx log state) scope)
         state = .ok after → ClosureStep hooks ctx log unit state after
   | reoffer {log : RunLog} {state after offered : State} {gateway : ElementId} {scope : ScopeOccurrenceId}
       {occurrence : OccurrenceId} {unit : UnitKey} :
-      state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = none →
-      idleScope? hooks (settleCtx ctx log state) state = none → reoffer? hooks (settleCtx ctx log state) state = .ok (some (gateway, scope, occurrence, offered)) →
+      state.status = .running → firstBreadth state.queuedSignals = none → nextToken ctx log state = none →
+      idleScope? (settleCtx ctx log state) state = none → reoffer? hooks (settleCtx ctx log state) state = .ok (some (gateway, scope, occurrence, offered)) →
       UnitKey.offerUnit? occurrence (offerRound state occurrence) = some unit →
       microStep hooks (settleCtx ctx log state) unit (.idle scope) (some gateway) scope (fun _ => .ok offered) state = .ok after →
       ClosureStep hooks ctx log unit state after
   | finish {log : RunLog} {state after : State} :
-      state.status = .running → firstBreadth state.queuedSignals = none → nextToken hooks ctx log state = none →
-      idleScope? hooks (settleCtx ctx log state) state = none → reoffer? hooks (settleCtx ctx log state) state = .ok none → state.idle State.root = true →
+      state.status = .running → firstBreadth state.queuedSignals = none → nextToken ctx log state = none →
+      idleScope? (settleCtx ctx log state) state = none → reoffer? hooks (settleCtx ctx log state) state = .ok none → state.idle State.root = true →
       state.queuedSignals.isEmpty = true →
       microStep hooks (settleCtx ctx log state) (.ofRoot (.idle [])) (.idle State.root) none State.root
         (fun s => .ok (endInstance (settleCtx ctx log state).positionLe .completed none s)) state = .ok after →
@@ -66,7 +66,7 @@ inductive ClosureStep (hooks : Hooks) (ctx : Ctx) : RunLog → UnitKey → State
 signal is queued, the instance's completion: no queued signal, no token to move, no idle scope occurrence and no parked
 join that fires when it is offered again. -/
 def Quiescent (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Prop :=
-  firstBreadth state.queuedSignals = none ∧ nextToken hooks ctx log state = none ∧ idleScope? hooks (settleCtx ctx log state) state = none ∧
+  firstBreadth state.queuedSignals = none ∧ nextToken ctx log state = none ∧ idleScope? (settleCtx ctx log state) state = none ∧
     reoffer? hooks (settleCtx ctx log state) state = .ok none
 
 /-- The context `Step.step` gives every hook of `input`'s closure. -/

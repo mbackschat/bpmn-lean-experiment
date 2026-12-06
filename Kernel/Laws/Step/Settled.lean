@@ -54,11 +54,11 @@ theorem settleIndexed_eq (contract : HookContract hooks inv) (phases : ClosurePh
       (fun _ _ _ _ _ _ related => related.1)
       (fun _ _ _ _ _ _ related => related.2.2.2.2.1.agree)
       (fun _ _ _ _ _ _ related _ =>
-        have read := nextIndexed_indexed (hooks := hooks) (ctx := ctx)
+        have read := nextIndexed_indexed (ctx := ctx)
           (framing.formed _ _ (based _ _ related.2.1.1.1)).distinct.scopesKeyed related.2.2.1 related.2.2.2.1
         ⟨read.1, related.1, related.2.1, read.2.1, read.2.2, related.2.2.2.2⟩)
       (fun _ _ _ _ _ _ related _ =>
-        have read := idleIndexed_indexed (hooks := hooks) (ctx := ctx) (framing.formed _ _ (based _ _ related.2.1.1.1))
+        have read := idleIndexed_indexed (ctx := ctx) (framing.formed _ _ (based _ _ related.2.1.1.1))
           related.2.1.1.2 related.2.2.2.1
         ⟨read.1, related.1, related.2.1, related.2.2.1, read.2, related.2.2.2.2⟩)
       (fun _ _ _ _ _ _ related _ =>

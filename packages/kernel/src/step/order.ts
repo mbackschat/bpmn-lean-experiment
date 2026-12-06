@@ -14,7 +14,7 @@ import {
   breadthUnitKey, compareOccurrenceId, compareUnitKey, freshIssue, type Issue, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
   orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked, parkedList,
   parkedReported, positionUnit, type Signal, type State, type Token, tokenUnit, type UnitKey, compareParkedPlace, type ParkedIndex,
-  type ParkedPlace, placeOfArrival,
+  type ParkedPlace, placeOfArrival, type ScopeOccurrence,
 } from "../state.js";
 
 /** Lean's `RunLog`: the position at which each unit of the closure ran, from 0. */
@@ -229,4 +229,70 @@ export function unitCtx(ctx: Ctx, log: RunLog, runs: ParkedIndex): Ctx {
   return {
     ...ctx, issuerOrder: issuerOrder(schedule, log), parkedRuns: schedule === BranchSchedule.DeclarationDepthFirst ? runs : null,
   };
+}
+
+/**
+ * Lean's `Schedule`: which enabled unit a closure runs next (KD3, K3). `default` is the kernel's order, the only schedule a
+ * host runs; `choose` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, the one at
+ * `pick(options, round)` modulo `options`, where `round` is the closure's remaining fuel, which no two of its units share. Tests sweep `choose`; the
+ * committed state is claimed the same under every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it.
+ */
+export enum ScheduleTag { Default = "default", Choose = "choose" }
+export type Schedule =
+  | Readonly<{ tag: ScheduleTag.Default }>
+  | Readonly<{ tag: ScheduleTag.Choose; /** A natural number, as Lean's `Nat`. */ pick: (options: number, round: number) => number }>;
+
+export const defaultSchedule: Schedule = { tag: ScheduleTag.Default };
+
+export enum EnabledTag { Signal = "signal", Token = "token", Idle = "idle" }
+
+/** Lean's `Enabled`: one unit `enabledUnits` offers, a signal batch's next signal with the batch's key among them. */
+export type Enabled =
+  | Readonly<{ tag: EnabledTag.Signal; unit: UnitKey; signal: Signal; batch: UnitKey }>
+  | Readonly<{ tag: EnabledTag.Token; unit: UnitKey; token: Token }>
+  | Readonly<{ tag: EnabledTag.Idle; scope: ScopeOccurrence }>;
+
+/** Lean's `batchOf`: the batch a queued signal belongs to, the unit that queued it (`signalUnit`). */
+export function batchOf(unit: UnitKey): UnitKey {
+  return unit.parent ?? unit;
+}
+
+/**
+ * Lean's `enabledUnits`: the units a closure may run next under `orderInvariant` (K3). Signal batches, the signals one
+ * micro-step queued, come before every token and idle check, and a batch runs whole in breadth order: while `batch` names
+ * one with a signal left only its next signal is enabled, otherwise the next signal of every batch. Once no signal is
+ * queued, every queued token and every idle scope occurrence `idleScopes` lists is enabled. A token moved past a queued
+ * signal can start work the signal then cancels, which the journal publishes (K3's sweep: a Conditional boundary
+ * enabled at its host's start), and an idle check beside a queued signal completes a scope the signal still needs.
+ * Re-offers and the finish come only once none is enabled. Each family is listed in its key's own order, never a
+ * map's iteration order.
+ */
+export function enabledUnits(state: State, batch: UnitKey | null, idleScopes: readonly ScopeOccurrence[]): readonly Enabled[] {
+  const heads: Array<readonly [UnitKey, Signal]> = [];
+  for (const [unit, signal] of orderedEntries(state.queuedSignals)) {
+    const at = heads.findIndex(([head]) => compareUnitKey(batchOf(head), batchOf(unit)) === 0);
+    if (at < 0) heads.push([unit, signal]);
+    else if (breadthUnitKey(unit, heads[at]![0]) < 0) heads[at] = [unit, signal];
+  }
+  heads.sort(([a], [b]) => breadthUnitKey(a, b) || compareUnitKey(a, b));
+  const signals = heads.map(([unit, signal]): Enabled => ({ tag: EnabledTag.Signal, unit, signal, batch: batchOf(unit) }));
+  const running = batch === null ? undefined : signals.find((enabled) => enabled.tag === EnabledTag.Signal && compareUnitKey(enabled.batch, batch) === 0);
+  if (running !== undefined) return [running];
+  if (signals.length > 0) return signals;
+  const tokens = orderedEntries(state.queuedTokens).map(([unit, token]): Enabled => ({ tag: EnabledTag.Token, unit, token }));
+  return [...tokens, ...idleScopes.map((scope): Enabled => ({ tag: EnabledTag.Idle, scope }))];
+}
+
+/**
+ * Lean's `chosenUnit`: the unit a `choose` schedule picks among `enabledUnits` under `orderInvariant`, or `undefined` for
+ * the kernel's own order: under the default schedule, under `declarationDepthFirst`, and once nothing before the
+ * re-offers is enabled. `round` is the closure's remaining fuel, which no two of its units share. `idleScopes` is
+ * Lean's list, read only once a `choose` schedule picks, so the kernel's own order pays no scan of the scope occurrences.
+ */
+export function chosenUnit(
+  branches: BranchSchedule, choice: Schedule, round: number, batch: UnitKey | null, state: State, idleScopes: () => readonly ScopeOccurrence[],
+): Enabled | undefined {
+  if (choice.tag === ScheduleTag.Default || branches !== BranchSchedule.OrderInvariant) return undefined;
+  const options = enabledUnits(state, batch, idleScopes());
+  return options.length === 0 ? undefined : options[choice.pick(options.length, round) % options.length];
 }
