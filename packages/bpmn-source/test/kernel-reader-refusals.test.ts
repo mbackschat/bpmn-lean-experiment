@@ -446,12 +446,6 @@ export const rows: readonly Row[] = [
     refused: { xml: model(`${compensable}${compensationHandler}<bpmn:subProcess id="Y"><bpmn:task id="Y1"/>${compensationAssociation}</bpmn:subProcess>`) },
     control: { xml: model(`<bpmn:subProcess id="Y">${compensable}${compensationHandler}${compensationAssociation}</bpmn:subProcess>`) },
   },
-  {
-    code: "reader.multiInstanceWithoutCount",
-    description: "a Multi-Instance loop with neither a collection nor a cardinality",
-    refused: { xml: model(`<bpmn:userTask id="U"><bpmn:multiInstanceLoopCharacteristics/></bpmn:userTask>`) },
-    control: { xml: model(`<bpmn:userTask id="U"><bpmn:multiInstanceLoopCharacteristics camunda:collection="items"/></bpmn:userTask>`) },
-  },
 ];
 
 for (const row of rows) {

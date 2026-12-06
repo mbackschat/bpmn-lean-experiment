@@ -228,6 +228,24 @@ export const rows: readonly Row[] = [
     control: juelLooping(cardinality(variable("n"))),
   },
   {
+    code: "multiInstance.withoutCount",
+    description: "under Simple Boolean, a loop declaring neither a cardinality nor a collection",
+    mutate: looping({ count: "absent" }),
+    control: looping(),
+  },
+  {
+    code: "multiInstance.withoutCount",
+    description: "under JUEL, a loop declaring neither a cardinality nor a collection",
+    mutate: juelLooping({ count: "absent" }),
+    control: juelLooping(cardinality(variable("n"))),
+  },
+  {
+    code: "multiInstance.emptyCardinality",
+    description: "under JUEL, a cardinality whose text is empty, which CIB refuses at deployment",
+    mutate: juelLooping(cardinality(juel({ text: { value: "" } }))),
+    control: juelLooping(cardinality(juel({ text: { value: " " } }))),
+  },
+  {
     code: "multiInstance.expressionLanguage",
     description: "under JUEL, a completion condition in a declared language other than JUEL",
     mutate: juelLooping({ completionCondition: foreign() }),

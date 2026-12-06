@@ -76,21 +76,16 @@ export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): Mu
 
 /**
  * The loop's count. CIB reads `camunda:collection` as an expression when it contains `{` (`BpmnParse.java:1841-1848`);
- * a loop with both a cardinality and a collection keeps both, which CIB reads together. A cardinality is read like a
- * condition, with its declared language; an empty one is a deployment error in CIB (`:1827-1829`).
+ * a loop with both a cardinality and a collection keeps both, which CIB reads together, and one with neither is
+ * `absent`. A cardinality is read like a condition, with its declared language, an empty one too; admission refuses
+ * both deployment errors.
  */
 function loopCount(ctx: ReadContext, activity: ElementRecord, cibCollection: string | null, collectionVariable: string | null,
   cardinality: ElementRecord | undefined): KernelJson {
   const items = cibCollection !== null
     ? (cibCollection.includes("{") ? valueExpression(cibCollection) : variable(cibCollection))
     : collectionVariable === null ? null : variable(collectionVariable);
-  if (cardinality === undefined) {
-    if (items === null) {
-      throw new ReadRefusal(ReadRefusalCode.MultiInstanceWithoutCount, optionalId(activity), "neither a collection nor a cardinality");
-    }
-    return ctor("collection", { items });
-  }
-  if ((text(cardinality, "body") ?? "") === "") throw new ReadRefusal(ReadRefusalCode.EmptyLoopCardinality, optionalId(activity), optionalId(activity) ?? "");
+  if (cardinality === undefined) return items === null ? "absent" : ctor("collection", { items });
   const count = conditionExpression(ctx, cardinality);
   return items === null ? ctor("cardinality", { count }) : ctor("countAndCollection", { count, items });
 }

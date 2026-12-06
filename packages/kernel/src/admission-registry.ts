@@ -413,7 +413,8 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         () => activityOrigin(program, header, payload),
         () => handlerPlacement(program, header, payload.envelope, false),
         () => (loop === null ? null
-          : MultiInstance.activityLoop(program.options, Data.loopExpression, Work.instanceBody(payload.work), payload.envelope, loop)),
+          : MultiInstance.activityLoop(program.options, Data.loopExpression, Data.loopCardinality, Work.instanceBody(payload.work),
+            payload.envelope, loop)),
         () => outputTargets(program, header, [...payload.envelope.outputs, ...(call?.outputs ?? [])]),
         () => Subscriptions.boundaries(program.options, subscriptionReading(program, header.parent),
           { transaction: false, escalation: workIsUser(payload.work) || call !== null }, payload.envelope.boundaries),
@@ -436,7 +437,8 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         // A Sub-Process instance submits no output data item, so `submits` is false (PC-MI-10).
         () => (payload.envelope.multiInstance === null
           ? null
-          : MultiInstance.activityLoop(program.options, Data.loopExpression, false, payload.envelope, payload.envelope.multiInstance)),
+          : MultiInstance.activityLoop(program.options, Data.loopExpression, Data.loopCardinality, false, payload.envelope,
+            payload.envelope.multiInstance)),
         () => outputTargets(program, header, payload.envelope.outputs),
         () => {
           const read = eventSubProcessReading(payload);

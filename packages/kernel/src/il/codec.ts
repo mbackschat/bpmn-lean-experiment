@@ -378,6 +378,7 @@ const multiInstance = struct<MultiInstance>("MultiInstance", {
     [InstanceCountTag.Collection]: { items: expression },
     [InstanceCountTag.Cardinality]: { count: expression },
     [InstanceCountTag.CountAndCollection]: { count: expression, items: expression },
+    [InstanceCountTag.Absent]: {},
   }),
   elementVariable: option(string),
   completionCondition: option(expression),

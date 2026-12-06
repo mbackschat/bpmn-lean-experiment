@@ -58,6 +58,8 @@ function standardCount(count: InstanceCount): string | null {
       return "multiInstance.cardinality";
     case InstanceCountTag.CountAndCollection:
       return "multiInstance.countAndCollection";
+    case InstanceCountTag.Absent:
+      return "multiInstance.withoutCount";
   }
   return assertNever(count);
 }
@@ -77,16 +79,19 @@ function standardCondition(expression: Expression): string | null {
 }
 
 type LoopExpression = (counters: boolean, expression: Expression) => string | null;
+type LoopCardinality = (count: Expression) => string | null;
 
-/** A count under `Evaluator.juel`, each expression checked by `juel`. */
-function juelCount(juel: LoopExpression, count: InstanceCount): string | null {
+/** A count under `Evaluator.juel`, a collection checked by `juel` and a cardinality by `cardinality`. */
+function juelCount(juel: LoopExpression, cardinality: LoopCardinality, count: InstanceCount): string | null {
   switch (count.tag) {
     case InstanceCountTag.Collection:
       return juel(false, count.items);
     case InstanceCountTag.Cardinality:
-      return juel(false, count.count);
+      return cardinality(count.count);
     case InstanceCountTag.CountAndCollection:
       return "multiInstance.countAndCollection";
+    case InstanceCountTag.Absent:
+      return "multiInstance.withoutCount";
   }
   return assertNever(count);
 }
@@ -246,6 +251,7 @@ export function mayRunNone(loop: MultiInstance): boolean {
     }
     case InstanceCountTag.Collection:
     case InstanceCountTag.CountAndCollection:
+    case InstanceCountTag.Absent:
       return true;
   }
   return assertNever(count);
@@ -274,16 +280,17 @@ export function concurrentInstances(options: ProfileOptions, loop: MultiInstance
  * `ownInputNames` restricts and whose targets `counterTarget` does; own output mappings are a CIB deployment error
  * (`BpmnParse.java:4855-4857`).
  */
-export function activityLoop(options: ProfileOptions, juel: LoopExpression, submits: boolean | null, envelope: Envelope,
-  loop: MultiInstance): string | null {
+export function activityLoop(options: ProfileOptions, juel: LoopExpression, cardinality: LoopCardinality,
+  submits: boolean | null, envelope: Envelope, loop: MultiInstance): string | null {
   const underJuel = options.evaluator === Evaluator.Juel;
   const counters = options.multiInstanceCounters === MultiInstanceCounters.CibLocals;
   const condition = loop.completionCondition;
-  const refused = (underJuel ? juelCount(juel, loop.count) : standardCount(loop.count)) ??
+  const refused = (underJuel ? juelCount(juel, cardinality, loop.count) : standardCount(loop.count)) ??
     (condition === null ? null : underJuel ? juel(counters, condition) : standardCondition(condition));
   if (refused !== null) return refused;
   if (elementVariableRefused(options, loop)) return "multiInstance.elementVariable";
-  if (loop.count.tag !== InstanceCountTag.Cardinality && loop.inputDataItem === null && loop.elementVariable === null) {
+  const collection = loop.count.tag === InstanceCountTag.Collection || loop.count.tag === InstanceCountTag.CountAndCollection;
+  if (collection && loop.inputDataItem === null && loop.elementVariable === null) {
     return "multiInstance.inputDataItem";
   }
   if (counters && [loop.inputDataItem, loop.inputDataItemName, loop.elementVariable]

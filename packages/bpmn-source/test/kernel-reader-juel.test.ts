@@ -198,7 +198,7 @@ test("juel reader: a cardinality with an expression marker keeps its declared la
   assert.deepEqual(loop.count, { cardinality: { count: { foreign: { language: "javascript", source: "${n}" } } } });
 });
 
-test("juel reader: a loop body with a whitespace-only text node bpmn-moddle drops is refused; an empty cardinality too", async () => {
+test("juel reader: a loop body with a whitespace-only text node bpmn-moddle drops is refused; an empty cardinality is read for admission", async () => {
   // CIB keeps every text node (`util/xml/Element.java:192-196`); `moddle-xml` drops a whitespace-only one
   // (`dist/index.js:839-847`), so the IL would hold a text CIB never evaluates.
   assert.deepEqual(await loopRead("<bpmn:loopCardinality> <![CDATA[${n}]]> </bpmn:loopCardinality>"),
@@ -209,7 +209,8 @@ test("juel reader: a loop body with a whitespace-only text node bpmn-moddle drop
 <![CDATA[\${done}]]></bpmn:completionCondition>`), ["source.loopBodyWhitespace", "completionCondition of T has a whitespace-only text node"]);
   const kept = await loopRead("<bpmn:loopCardinality><![CDATA[ ${n} ]]></bpmn:loopCardinality>") as Record<string, unknown>;
   assert.deepEqual(kept.count, { cardinality: { count: nodes(text(" "), id("n"), text(" "), { composite: { parts: [0, 1, 2] } }) } });
-  assert.deepEqual(await loopRead("<bpmn:loopCardinality></bpmn:loopCardinality>"), ["reader.emptyLoopCardinality", "T"]);
+  const empty = await loopRead("<bpmn:loopCardinality></bpmn:loopCardinality>") as Record<string, unknown>;
+  assert.deepEqual(empty.count, { cardinality: { count: nodes(text("")) } });
 });
 
 test("juel reader: an explicit tExpression condition on a Sequence Flow is refused, as CIB refuses it", async () => {
