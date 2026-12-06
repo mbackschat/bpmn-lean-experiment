@@ -2,7 +2,7 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "journey-booking-recovery-booking-kept-without-compensation",
-    "sha256": "0c24f665a075b7e4cec6e4f2843e1ef42dea36e3e572239465264b32bc919f25"
+    "sha256": "1fc404a47ce2f32cd19ff4265a4f9350b87720769c1602ac42f4f7bffce33d7e"
   },
   "profile": {
     "id": "cibseven-2.2.0",

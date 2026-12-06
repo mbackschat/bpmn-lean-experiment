@@ -2,7 +2,7 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "journey-booking-recovery-no-car-recovered-at-the-call-boundary",
-    "sha256": "ced1fd6fda65123e567fbe7d34f3e699d57dc8e80e33dfc1fb96e929bcf4646d"
+    "sha256": "7011867b90c128d8697208511109c8c49ab7a95c7b76056e6dad400f7f9aed45"
   },
   "profile": {
     "id": "cibseven-2.2.0",

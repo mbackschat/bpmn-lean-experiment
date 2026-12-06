@@ -2,7 +2,7 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "journey-booking-recovery-cancel-compensates-completed-reservations",
-    "sha256": "9a5f240a93b17ddbb1ab25bec91e760d363d94d3e99311b178a4aed702c6e06f"
+    "sha256": "8133911f943d1d8c6e72f8c7158630e1ebfaaf1273ce6318c92f24aca49b637b"
   },
   "profile": {
     "id": "cibseven-2.2.0",

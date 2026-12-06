@@ -2,7 +2,7 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "journey-booking-recovery-late-changes-reach-the-handlers",
-    "sha256": "ce3db713e875c37f7dabafa55cb0541f4f0129da22a0dfa4f490e8a8c72648ee"
+    "sha256": "187f15d8ef33d6df898e6dd7175b1abd999a89cb4e0a5c6653b096d43badb399"
   },
   "profile": {
     "id": "cibseven-2.2.0",

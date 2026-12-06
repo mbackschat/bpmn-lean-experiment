@@ -2,7 +2,7 @@
   "kind": "cibSevenScenarioEvidence",
   "scenario": {
     "id": "journey-booking-recovery-cancel-after-the-car-recovery",
-    "sha256": "f85cc64c3b27d7870fc6f54fe53c1694dc353cfeaa1e120da273801c29f92f90"
+    "sha256": "de39f805d2e282d77867dc92f76a0beb89db3fa553e1fe32d8beb613989160b8"
   },
   "profile": {
     "id": "cibseven-2.2.0",
