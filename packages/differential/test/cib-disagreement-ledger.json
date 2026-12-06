@@ -783,6 +783,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/cycle-compositions/automatic-loop-waiting-branch-beyond-work-bound.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-LIM-0016"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/error-called-child/finance-unlisted-code.cibseven-evidence.json",
     "firstDifference": "trace[5].outcome",
     "owners": [

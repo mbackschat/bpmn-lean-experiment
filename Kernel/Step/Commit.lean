@@ -109,34 +109,16 @@ def identityClaims (claims : List (Issue × ClaimSlot)) : List (Issue × ClaimSl
     | .activation _ => false
     | .scope _ | .occurrence _ | .item _ | .position => true
 
-/-- The Multi-Instance body `occurrence` continues into and the index of the active slot it stands in, `none` for an
-occurrence of no body. -/
-def bodyItem? (state : State) (occurrence : Occurrence) : Option (OccurrenceId × Nat) :=
-  occurrence.continuation.body?.bind fun body => (state.slots.multiInstanceMap[body]?).bind fun record =>
-    (record.instances.findIdx? fun
-      | .active scope => scope == occurrence.scope
-      | .waiting | .completed _ => false).map (body, ·)
-
 /-- The Multi-Instance body and item an activation numbers an instance of: the body its occurrence continues into and the
 index of the active slot it stands in, `none` for every other activation. -/
 def instanceItem? (state : State) (claim : Issue × ActivationSlot) : Option (OccurrenceId × Nat) :=
   match claim.2.role with
   | .multiInstanceBody => none
-  | .element => (state.occurrences.find? (·.activation == claim.1)).bind (bodyItem? state)
-
-/-- Each occurrence by its activation, the first in key order where two share one, as `List.find?` takes it: built once
-per commit, so `taggedActivations` reads an activation's occurrence without a pass over the occurrences, which made a
-growing closure's commit quadratic (2026-12-06: 166 s of `kernelRun` for a closure of 12000 passes).
-`Laws.Step.instanceItemIn?_eq` is `instanceItem?`. -/
-def occurrencesByActivation (state : State) : TreeMap Issue Occurrence compare :=
-  state.occurrences.foldl (fun index occurrence => index.insertIfNew occurrence.activation occurrence) ∅
-
-/-- `instanceItem?` reading the activation's occurrence off `index` (`occurrencesByActivation`). -/
-def instanceItemIn? (index : TreeMap Issue Occurrence compare) (state : State) (claim : Issue × ActivationSlot) :
-    Option (OccurrenceId × Nat) :=
-  match claim.2.role with
-  | .multiInstanceBody => none
-  | .element => index[claim.1]?.bind (bodyItem? state)
+  | .element => (state.occurrences.find? (·.activation == claim.1)).bind fun occurrence =>
+    occurrence.continuation.body?.bind fun body => (state.slots.multiInstanceMap[body]?).bind fun record =>
+      (record.instances.findIdx? fun
+        | .active scope => scope == occurrence.scope
+        | .waiting | .completed _ => false).map (body, ·)
 
 /-- An activation's claim, `none` for every other slot's. -/
 def activationClaim? (claim : Issue × ClaimSlot) : Option (Issue × ActivationSlot) :=
@@ -145,14 +127,13 @@ def activationClaim? (claim : Issue × ClaimSlot) : Option (Issue × ActivationS
   | .scope _ | .occurrence _ | .item _ | .position => none
 
 /-- The activation claims in issue order, each with the instance item it numbers under `schedule`: under
-`orderInvariant` an instance's body and item (`instanceItem?`, read through `occurrencesByActivation`), under `declarationDepthFirst` none, whose issue order is
+`orderInvariant` an instance's body and item (`instanceItem?`), under `declarationDepthFirst` none, whose issue order is
 its begin order. -/
 def taggedActivations (schedule : BranchSchedule) (state : State) (claims : List (Issue × ClaimSlot)) :
     List ((Issue × ActivationSlot) × Option (OccurrenceId × Nat)) :=
-  let index := occurrencesByActivation state
   (claims.filterMap activationClaim?).map fun claim =>
       (claim, match schedule with
-        | .orderInvariant => instanceItemIn? index state claim
+        | .orderInvariant => instanceItem? state claim
         | .declarationDepthFirst => none)
 
 /-- The place in the closure's order of the tagged activation at issue-order index `place`: its own index, but an

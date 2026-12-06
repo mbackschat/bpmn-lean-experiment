@@ -591,6 +591,15 @@ export function idle(state: State, scope: ScopeOccurrenceId): boolean {
   return (orderedGet(state.busyCount, scope, compareScopeOccurrenceId) ?? 0) === 0;
 }
 
+/**
+ * The entries a micro-step's scans run over: tokens, occurrences, open items, scope occurrences and queued signals.
+ * `Step.closureWorkBound` sums it over a closure's micro-steps.
+ */
+export function entryCount(state: State): number {
+  return state.batchTokens.length + orderedSize(state.queuedTokens) + orderedSize(state.occurrences) + orderedSize(state.openItems) +
+    orderedSize(state.scopes) + state.batchSignals.length + orderedSize(state.queuedSignals);
+}
+
 /** The name of the process instance of `scope`. */
 export function instanceOf(state: State, scope: ScopeOccurrenceId): InstanceName {
   return scopeOf(state, instanceRoot(state, scope))?.calledInstance ?? state.instanceId;

@@ -1,12 +1,11 @@
 /**
- * The closure bounds bound a closure's cost as well as its length. `Step.closureWorkBound` caps the identities a closure
- * issues (KD8), which, unlike the size of the state each micro-step sees, are the same in every schedule; it no longer caps
- * a closure that grows its state by a few entries a micro-step, which runs until `Step.closureBound`. So each micro-step and
- * the commit must cost no more than a logarithm of the state's size (DC21): a growing closure four times as long must take
- * well under sixteen times as long, timed in one process, since elapsed time is the oracle and a ratio is what survives a
- * slower or busier machine. Before DC21, 100000 micro-steps of the self-feeding split below took 77 s (measured
- * 2026-11-10); before the commit read each occurrence by its activation once, 12000 passes of the growing loop took 34 s
- * against 2.6 s for 3000 in the TypeScript kernel and 166 s in `kernelRun` (measured 2026-12-06).
+ * The closure bound bounds a closure's cost, not only its length. A micro-step scans the state's lists, and a closure
+ * can grow them at every micro-step, so a bound on micro-steps alone let a growing closure run for minutes before it
+ * answered `closure-bound` (measured 2026-11-10: 77 s for the self-feeding split below, more than 120 s for its Sub-Process
+ * variant). `Step.closureWorkBound` caps the state entries a closure's micro-steps run over together, and the idle
+ * scope search computes the busy scope occurrences once per micro-step. Elapsed time is the oracle for the unbounded
+ * closures, measured around the synchronous run because a `node:test` timeout cannot interrupt one: with both in place
+ * each answers in well under a second, without them in 56 s and 84 s (measured 2026-11-10).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -32,6 +31,15 @@ const startOutcome = (program: Json): Json => {
 
 const refused = { kind: "command", commandId: "s", outcome: "unsupported", code: "closure-bound" };
 
+/** The start's outcome and how long the synchronous run took, in milliseconds. */
+const timed = (program: Json): readonly [Json, number] => {
+  const began = performance.now();
+  const outcome = startOutcome(program);
+  return [outcome, performance.now() - began];
+};
+
+const promptly = 10_000;
+
 /** `Loop` (manual) leaves through `Back` to itself and through `To_Wait` to `wait`, so every pass leaves one more wait. */
 function selfFeeding(wait: Json[], waitFlowTarget: string): Json {
   return {
@@ -45,11 +53,13 @@ function selfFeeding(wait: Json[], waitFlowTarget: string): Json {
   };
 }
 
-test("a closure that leaves a waiting User Task at every pass answers closure-bound", () => {
-  assert.deepEqual(startOutcome(selfFeeding([activity("Wait", userWork(), { incoming: ["To_Wait"], outgoing: [] })], "Wait")), refused);
+test("a closure that leaves a waiting User Task at every pass answers closure-bound promptly", () => {
+  const [outcome, elapsed] = timed(selfFeeding([activity("Wait", userWork(), { incoming: ["To_Wait"], outgoing: [] })], "Wait"));
+  assert.deepEqual(outcome, refused);
+  assert.ok(elapsed < promptly, `answered after ${Math.round(elapsed)} ms`);
 });
 
-test("a closure that leaves a waiting Sub-Process at every pass answers closure-bound", () => {
+test("a closure that leaves a waiting Sub-Process at every pass answers closure-bound promptly", () => {
   const inner = start("SubStart", null, [], "Sub");
   (inner.start as Json).payload.outgoing = ["To_SubWait"];
   const program = selfFeeding([
@@ -57,15 +67,18 @@ test("a closure that leaves a waiting Sub-Process at every pass answers closure-
     inner,
     activity("SubWait", userWork(), { incoming: ["To_SubWait"], outgoing: [] }, "Sub"),
   ], "Sub");
-  assert.deepEqual(startOutcome({ ...program, flows: [...program.flows, flow("To_SubWait", "SubStart", "SubWait")] }), refused);
+  const [outcome, elapsed] = timed({ ...program, flows: [...program.flows, flow("To_SubWait", "SubStart", "SubWait")] });
+  assert.deepEqual(outcome, refused);
+  assert.ok(elapsed < promptly, `answered after ${Math.round(elapsed)} ms`);
 });
 
 const n = { identifier: { name: "n" } };
 
 /**
  * The retained `automatic-loop` cycle (`LoopStart → Count → More`, `Count` raising `n` by one, `More` looping while
- * `n < limit`), whose loop flow passes the manual `Again`, which also opens the User Task `Pending` (a plain Task reading
- * its own scope, CIB-EXT-0031): a finite closure of about five micro-steps a pass whose state grows by two entries a pass.
+ * `n < limit`), whose loop flow passes the manual `Again`, which also opens the User Task `Pending` (a plain Task reading its own scope, CIB-EXT-0031): a finite closure
+ * of about five micro-steps a pass whose state grows by two entries a pass, so its work grows with the square of
+ * `limit` while its length stays far inside `closureBound`.
  */
 function growingLoop(): Json {
   return withOptions({
@@ -91,21 +104,18 @@ function growingLoop(): Json {
   }, { evaluator: "juel", outputContext: "activityScope" });
 }
 
-/** The start's outcome of `growingLoop` run to `limit`, and how long the synchronous run took, in milliseconds. */
-const timedLoop = (limit: number): readonly [Json, number] => {
+const loopOutcome = (limit: number): Json => {
   const integer = (value: number): Json => ({ kind: "integer", value });
-  const began = performance.now();
   const result = runScenario(growingLoop(), { stimuli: [{ kind: "start", commandId: "s", instanceId: "I",
     variables: [{ name: "limit", value: integer(limit) }, { name: "n", value: integer(0) }] }] }) as Json;
-  return [result.trace.find((entry: Json) => entry.kind === "command"), performance.now() - began];
+  return result.trace.find((entry: Json) => entry.kind === "command");
 };
 
-// 12000 passes are about 60000 micro-steps, inside both bounds. A cost linear in the state's size per micro-step or per
-// activation at commit made the longer run 13 times the shorter, a logarithmic one makes it 3.7 (measured 2026-12-06).
-test("a closure that grows its state commits in time near-linear in its length", () => {
-  const [short, shortMs] = timedLoop(3000);
-  const [long, longMs] = timedLoop(12000);
-  assert.equal(short.outcome, "committed", JSON.stringify(short));
-  assert.equal(long.outcome, "committed", JSON.stringify(long));
-  assert.ok(longMs < 8 * shortMs, `12000 passes took ${Math.round(longMs)} ms against ${Math.round(shortMs)} ms for 3000`);
+test("a finite closure inside closureBound micro-steps but beyond closureWorkBound is refused", () => {
+  assert.deepEqual(loopOutcome(3000), refused, "about 15000 micro-steps over about 4.5e7 state entries");
+});
+
+test("the same closure that opens 500 waits commits", () => {
+  const outcome = loopOutcome(500);
+  assert.equal(outcome.outcome, "committed", JSON.stringify(outcome));
 });
