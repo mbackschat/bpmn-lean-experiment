@@ -106,6 +106,7 @@ structure Unmoved (s t : State) : Prop where
   deferred : Laws.Step.deferredOf t.batchTokens = Laws.Step.deferredOf s.batchTokens
   queuedSignals : t.queuedSignals = s.queuedSignals
   queuedTokens : t.queuedTokens = s.queuedTokens
+  outboxes : t.outboxes = s.outboxes
   pending : ∀ element, Laws.Step.OccurPending t element → Laws.Step.OccurPending s element
   instances : t.slots.instances = s.slots.instances
   flows : ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t), token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s)
@@ -137,6 +138,7 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
     (deferred : Laws.Step.deferredOf t.batchTokens = Laws.Step.deferredOf s.batchTokens := by exact rfl)
     (queuedSignals : t.queuedSignals = s.queuedSignals := by exact rfl)
     (queuedTokens : t.queuedTokens = s.queuedTokens := by exact rfl)
+    (outboxes : t.outboxes = s.outboxes := by exact rfl)
     (pending : ∀ element, Laws.Step.OccurPending t element → Laws.Step.OccurPending s element :=
       by exact fun _ held => held) (instances : t.slots.instances = s.slots.instances := by exact rfl)
     (flows : ∀ token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens t), token ∈ Laws.Step.flowsOf (Laws.State.allQueuedTokens s) := by exact fun _ held => held)
@@ -146,7 +148,7 @@ theorem Unmoved.same {s t : State} (scopeMap : t.scopeMap = s.scopeMap := by exa
     (parkedStep : Laws.State.ParkedStep s t := by exact .same rfl rfl)
     (reachStep : Laws.State.ReachStep s t := by exact .same rfl rfl rfl) : Unmoved s t :=
   ⟨scopeMap, scopeOrdinals, occurrences, occurrenceOrdinals, itemOrdinals, table, nextCompletion, nextOrder, activations, journal, transitions, issuing, started, ended, instanceId, multiInstances, compensation, begins,
-    triggers, resumes, deferred, queuedSignals, queuedTokens, pending, instances, flows, parked, placings, idle, parkedStep,
+    triggers, resumes, deferred, queuedSignals, queuedTokens, outboxes, pending, instances, flows, parked, placings, idle, parkedStep,
     reachStep⟩
 
 theorem Unmoved.scopes {s t : State} (moved : Unmoved s t) : t.scopes = s.scopes := Laws.State.scopes_congr moved.scopeMap

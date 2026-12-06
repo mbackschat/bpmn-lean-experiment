@@ -572,7 +572,8 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
           transitions := state.transitions.insert unit
             { cause, element, owner, started := state.draft.started, ended := state.draft.ended, ready := state.draft.ready },
           offerRounds := state.offerCounted unit, draft := {}, writes := [] } = .ok notified ∧
-      hooks.written ctx state.writes notified = .ok written ∧ (GroupsRoots written grouped ∧ GroupsApart grouped) ∧
+      hooks.written ctx state.writes notified = .ok written ∧
+      (GroupsRoots written grouped ∧ GroupsApart grouped ∧ GroupsFresh written grouped) ∧
       after = { written.queueBatch unit grouped with issuing := .ofRoot .seed, issueNext := 0 } := by
   unfold conclude at ran
   rw [journalDraft_eq] at ran
@@ -581,8 +582,10 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   obtain ⟨groups, keyed, ran⟩ := bind_ok ran
   split at ran
   · cases ran
-  refine ⟨notified, written, _, folded, wrote, ⟨fun index key found => ?_, fun index key found => ?_⟩,
-    (Except.ok.inj ran).symm⟩
+  rename_i passed
+  obtain ⟨unqueued, apart⟩ := groupsFresh_spec (by simpa using passed)
+  refine ⟨notified, written, _, folded, wrote, ⟨fun index key found => ?_, fun index key found => ?_,
+    fun index key found inside => ?_, apart⟩, (Except.ok.inj ran).symm⟩
   · obtain ⟨signal, queued, grouped⟩ := groupKeys_grouped keyed index key found
     cases signal <;> simp only [signalWork, Bool.false_eq_true, Option.isSome_none, or_self] at grouped
     · exact .inl ⟨_, _, _, _, queued⟩
@@ -590,6 +593,8 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   · rcases groupKeys_rooted keyed index key found with ⟨_, _, _, rooted⟩ | ⟨_, _, _, rooted⟩
     · exact Laws.State.finishUnit_apart rooted
     · exact Laws.State.readyUnit_apart rooted
+  · rw [Std.ExtTreeMap.mem_iff_contains, unqueued index key found] at inside
+    cases inside
 
 /-- A micro-step whose batch's group roots are not fresh, two sharing a key or one already queued
 (`groupsFresh_repeat`), fails as an invariant failure instead of committing a batch with a signal overwritten. The law

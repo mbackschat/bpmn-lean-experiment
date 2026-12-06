@@ -87,25 +87,6 @@ theorem idleIndexed_indexed {hooks : Hooks} {ctx : Ctx} {log : RunLog} {idle : I
     (indexed.logged formed between) indexed.distinct rfl
   ⟨read.1, read.2, indexed.journalled, indexed.below, indexed.distinct⟩
 
-/-- Inserting the tokens of a batch under a unit's keys adds exactly those keys. -/
-private theorem mem_foldl_insert (unit : UnitKey) :
-    ∀ (entries : List (Token × Nat)) (queued : TreeMap UnitKey Token compare) (key : UnitKey),
-      key ∈ entries.foldl (fun queued (token, index) => queued.insert (unit.tokenUnit index) token) queued ↔
-        key ∈ queued ∨ ∃ entry ∈ entries, key = unit.tokenUnit entry.2
-  | [], _, _ => by simp only [List.foldl_nil, List.not_mem_nil, false_and, exists_false, or_false]
-  | (token, index) :: rest, queued, key => by
-    rw [List.foldl_cons, mem_foldl_insert unit rest, Std.ExtTreeMap.mem_insert]
-    constructor
-    · rintro ((same | old) | ⟨entry, inside, rfl⟩)
-      · exact .inr ⟨(token, index), List.mem_cons_self .., (Std.LawfulEqOrd.eq_of_compare same).symm⟩
-      · exact .inl old
-      · exact .inr ⟨entry, List.mem_cons_of_mem _ inside, rfl⟩
-    · rintro (old | ⟨entry, inside, rfl⟩)
-      · exact .inl (.inr old)
-      · rcases List.mem_cons.mp inside with rfl | later
-        · exact .inl (.inl Std.ReflCmp.compare_self)
-        · exact .inr ⟨entry, later, rfl⟩
-
 section Walk
 
 variable {hooks : Hooks} {inv : Program → State → Prop} {base : Program → State → Prop}
@@ -138,7 +119,7 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
     (by simp only [transition]) (by simp only [transition])
   have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
-    (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
+    (⟨journalledBase, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩ : Framed base
       { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } ctx.program
       { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] }) notifying) writing
   obtain ⟨_, ⟨writtenTransitions, _⟩, queuedWritten, ⟨idleWritten, -⟩⟩ := framedWritten
@@ -153,12 +134,12 @@ theorem conclude_queued (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
   refine ⟨written.batchTokens.length, ⟨fun i below => ?_, fun key inside => ?_⟩, ⟨fun key inside => ?_, ?_,
     fun key inside => ?_⟩, fun entry member root idle => ?_, idleQueued.2.1⟩
   · show (written.queueBatch unit grouped).queuedTokens.contains _ = true
-    rw [queued, ← Std.ExtTreeMap.mem_iff_contains, mem_foldl_insert]
+    rw [queued, ← Std.ExtTreeMap.mem_iff_contains, Laws.State.mem_foldl_insert_key]
     exact .inr ⟨(written.batchTokens[i], i), List.mem_zipIdx_iff_getElem?.mpr (List.getElem?_eq_getElem below), rfl⟩
   · change key ∈ (written.queueBatch unit grouped).queuedTokens at inside
-    rw [queued, mem_foldl_insert] at inside
+    rw [queued, Laws.State.mem_foldl_insert_key] at inside
     rcases inside with old | ⟨entry, member, rfl⟩
-    · exact .inl (queuedMid key (queuedWritten key old))
+    · exact .inl (queuedMid.1 key (queuedWritten.1 key old))
     · exact .inr ⟨entry.2, (List.getElem?_eq_some_iff.mp (List.mem_zipIdx_iff_getElem?.mp member)).1, rfl⟩
   · show key ∈ (written.queueBatch unit grouped).transitions
     rw [recorded, Std.ExtTreeMap.mem_insert]
@@ -184,7 +165,7 @@ theorem closureStep_queued (contract : HookContract hooks inv) (phases : Closure
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
     ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
-      fun _ inside => inside, .refl _, .refl _⟩
+      .refl _, .refl _, .refl _⟩
   obtain ⟨mid, _, _, ⟨_, ⟨_, framedMid⟩, concluded⟩⟩ := closureStep_concludes contract phases.toBodyPhases pipeline
     (framing.contract _) (framing.body _) (framing.pipeline _) facts
     (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
@@ -212,7 +193,7 @@ theorem conclude_parked (framing : Framing hooks base) {ctx : Ctx} {unit : UnitK
     (by simp only [transition]) (by simp only [transition])
   have framedWritten := (framing.contract _).written _ _ _ _ (foldlM_keeps
     (fun _ _ _ kept ran => (framing.contract _).cancelled _ _ _ _ kept ran) _ _ _
-    (⟨journalledBase, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩ : Framed base
+    (⟨journalledBase, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩ : Framed base
       { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] } ctx.program
       { mid with transitions := mid.transitions.insert unit transition, offerRounds := mid.offerCounted unit, draft := {}, writes := [] }) notifying) writing
   obtain ⟨_, -, -, ⟨-, ⟨parkedWritten, -⟩⟩⟩ := framedWritten
@@ -230,7 +211,7 @@ theorem closureStep_parked (contract : HookContract hooks inv) (phases : Closure
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
     ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
-      fun _ inside => inside, .refl _, .refl _⟩
+      .refl _, .refl _, .refl _⟩
   obtain ⟨mid, _, _, ⟨_, ⟨_, framedMid⟩, concluded⟩⟩ := closureStep_concludes contract phases.toBodyPhases pipeline
     (framing.contract _) (framing.body _) (framing.pipeline _) facts
     (phases.enterUnit _ _ _ holds unrun unseeded between.untabled) framed step
@@ -250,7 +231,7 @@ theorem microStep_parked (contract : HookContract hooks inv) (phases : ClosurePh
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
     ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
-      fun _ inside => inside, .refl _, .refl _⟩
+      .refl _, .refl _, .refl _⟩
   obtain ⟨mid, ⟨_, framedMid⟩, concluded⟩ := microStep_concludes phases.toBodyPhases pipeline (framing.body _)
     (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,
       byBody _ (framing.contract _) (framing.body _) framed next ran⟩) ran
@@ -270,7 +251,7 @@ theorem microStep_queued (contract : HookContract hooks inv) (phases : ClosurePh
   have framed : Framed base { state with issuing := unit, issueNext := 0 } ctx.program
       { state with issuing := unit, issueNext := 0 } :=
     ⟨framing.phases.enterUnit _ _ _ (based _ _ holds) unrun unseeded between.untabled, ⟨rfl, rfl⟩,
-      fun _ inside => inside, .refl _, .refl _⟩
+      .refl _, .refl _, .refl _⟩
   obtain ⟨mid, ⟨_, framedMid⟩, concluded⟩ := microStep_concludes phases.toBodyPhases pipeline (framing.body _)
     (framing.pipeline _) (fun next ran => ⟨byBody _ contract phases.toBodyPhases entered next ran,
       byBody _ (framing.contract _) (framing.body _) framed next ran⟩) ran

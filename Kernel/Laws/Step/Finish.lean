@@ -151,6 +151,58 @@ theorem groupKeys_grouped {α : Type} {ctx : Ctx} {state : State} {work : α →
           simp only [List.getElem?_cons_succ] at found ⊢
           exact groupKeys_grouped keyedRest index key found
 
+/-- The group roots `groupsFresh` admits: none is queued, and no two share a key (K0.14). -/
+theorem groupsFresh_spec {state : State} :
+    ∀ {groups : List (Option UnitKey)}, groupsFresh state groups = true →
+      (∀ (index : Nat) (root : UnitKey), groups[index]?.join = some root → state.queuedSignals.contains root = false) ∧
+        ∀ (i j : Nat) (root : UnitKey), groups[i]?.join = some root → groups[j]?.join = some root → i = j
+  | [], _ => ⟨fun _ _ found => by simp at found, fun _ _ _ found => by simp at found⟩
+  | none :: rest, fresh => by
+    obtain ⟨unqueued, apart⟩ := groupsFresh_spec (groups := rest) (by simpa only [groupsFresh] using fresh)
+    refine ⟨fun index root found => ?_, fun i j root foundI foundJ => ?_⟩
+    · cases index with
+      | zero => simp at found
+      | succ index => exact unqueued index root (by simpa using found)
+    · cases i with
+      | zero => simp at foundI
+      | succ i =>
+        cases j with
+        | zero => simp at foundJ
+        | succ j => exact congrArg (· + 1) (apart i j root (by simpa using foundI) (by simpa using foundJ))
+  | some key :: rest, fresh => by
+    simp only [groupsFresh, Bool.and_eq_true, Bool.not_eq_true'] at fresh
+    obtain ⟨⟨outside, unqueuedKey⟩, restFresh⟩ := fresh
+    obtain ⟨unqueued, apart⟩ := groupsFresh_spec restFresh
+    have absent : ∀ j : Nat, rest[j]?.join ≠ some key := fun j found => by
+      cases listed : rest[j]? with
+      | none => simp [listed] at found
+      | some entry =>
+        simp only [listed, Option.join_some] at found
+        subst found
+        have inside : rest.contains (some key) = true := List.contains_iff_mem.mpr (List.mem_of_getElem? listed)
+        rw [outside] at inside
+        cases inside
+    refine ⟨fun index root found => ?_, fun i j root foundI foundJ => ?_⟩
+    · cases index with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.join_some, Option.some.injEq] at found
+        exact found ▸ unqueuedKey
+      | succ index => exact unqueued index root (by simpa using found)
+    · cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.join_some, Option.some.injEq] at foundI
+        subst foundI
+        cases j with
+        | zero => rfl
+        | succ j => exact absurd (by simpa using foundJ) (absent j)
+      | succ i =>
+        cases j with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.join_some, Option.some.injEq] at foundJ
+          subst foundJ
+          exact absurd (by simpa using foundI) (absent i)
+        | succ j => exact congrArg (· + 1) (apart i j root (by simpa using foundI) (by simpa using foundJ))
+
 /-- The group keys of a list of works, a batch's in `Step.conclude`, are finish or readiness roots. -/
 theorem groupKeys_rooted {α : Type} {ctx : Ctx} {state : State} {work : α → SignalWork} :
     ∀ {items : List α} {groups : List (Option UnitKey)},

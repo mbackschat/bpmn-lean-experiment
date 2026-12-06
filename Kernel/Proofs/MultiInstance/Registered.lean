@@ -778,7 +778,7 @@ theorem sided_conclude {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Caus
     Composed (RunBelow (log.record unit)) ctx.program after := by
   obtain ⟨-, ⟨transitions, -⟩, -⟩ := framed
   obtain ⟨notified, written, grouped, rest⟩ := Laws.Step.conclude_ok ran
-  obtain ⟨notifying, writing, ⟨groups, apart⟩, made⟩ := rest
+  obtain ⟨notifying, writing, ⟨groups, apart, -⟩, made⟩ := rest
   subst made
   have fresh : mid.transitions.contains unit = false := by rw [transitions]; exact unrun
   let transition : Transition := ⟨cause, element, owner, mid.draft.started, mid.draft.ended, mid.draft.ready⟩

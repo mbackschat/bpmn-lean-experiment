@@ -317,7 +317,7 @@ theorem queuedFrom_cancel {s : State} (le : Issue → Issue → Bool) (formed : 
     (fun _ _ _ kept => kept) formed held
 
 theorem queuedFrom_frame : FrameAlongside program (QueuedFrom b) where
-  frame _ _ moved held := held.same moved.queuedTokens
+  frame _ _ moved held := held.same moved.queuedTokens moved.queuedSignals moved.outboxes
   emit _ _ _ _ _ _ held := by rw [Laws.State.emit_eq]; exact held
   complete _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   park _ _ _ _ held := by rw [Laws.State.park_eq]; exact held
@@ -327,12 +327,12 @@ theorem queuedFrom_frame : FrameAlongside program (QueuedFrom b) where
   signalBegin _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   takeCompletion _ held := by rw [Laws.State.takeCompletion_eq]; exact held
   enterScope _ _ _ _ _ _ _ _ held := by rw [Laws.State.enterScope_eq]; exact held
-  reserve s element scope _ _ _ _ held := held.kept (Laws.State.reserve_reserves s element scope).queues
-  leaveScope le _ _ formed present _ held := held.kept (Laws.State.leaveScope_left formed present).queues
-  clearInside le _ _ keep formed present _ held := held.kept (Laws.State.clearInside_cleared formed present keep).queues
+  reserve s element scope _ _ _ _ held := held.kept (Laws.State.reserve_reserves s element scope).queues (Laws.State.reserve_reserves s element scope).outboxes
+  leaveScope le _ _ formed present _ held := held.kept (Laws.State.leaveScope_left formed present).queues (Laws.State.leaveScope_left formed present).outboxes
+  clearInside le _ _ keep formed present _ held := held.kept (Laws.State.clearInside_cleared formed present keep).queues (Laws.State.clearInside_cleared formed present keep).outboxes
   disarm s host _ held := by rw [Laws.State.disarm_def]; exact held
-  setVariable s target name value _ held := held.kept (Laws.State.setVariable_same s target name value).queues
-  removeVariable s target name _ held := held.kept (Laws.State.removeVariable_same s target name).queues
+  setVariable s target name value _ held := held.kept (Laws.State.setVariable_same s target name value).queues (Laws.State.setVariable_same s target name value).outboxes
+  removeVariable s target name _ held := held.kept (Laws.State.removeVariable_same s target name).queues (Laws.State.removeVariable_same s target name).outboxes
 
 theorem queuedFrom_stores : StoresAlongside program (QueuedFrom b) :=
   { queuedFrom_frame b program with storeRuns := fun _ _ _ _ _ _ held _ _ => held }
@@ -341,11 +341,11 @@ theorem queuedFrom_alongside : Alongside program (QueuedFrom b) :=
   { queuedFrom_frame b program with
     instanceBegin := fun _ _ _ _ held => by rw [Laws.State.signal_eq]; exact held
     defer := fun _ _ _ _ held => by rw [Laws.State.deferBegins_eq]; exact held
-    leaveInstance := fun le _ _ _ formed _ _ present held => held.kept (Laws.State.leaveScope_left formed present).queues
+    leaveInstance := fun le _ _ _ formed _ _ present held => held.kept (Laws.State.leaveScope_left formed present).queues (Laws.State.leaveScope_left formed present).outboxes
     runs := fun _ _ _ _ _ held => held }
 
 theorem queuedFrom_occurs : OccursAlongside program (QueuedFrom b) where
-  reserve s element scope _ _ _ _ held := held.kept (Laws.State.reserve_reserves s element scope).queues
+  reserve s element scope _ _ _ _ held := held.kept (Laws.State.reserve_reserves s element scope).queues (Laws.State.reserve_reserves s element scope).outboxes
   occur _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   compensate _ _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
   throwCompensate _ _ _ _ _ _ _ _ _ _ held := by rw [Laws.State.signal_eq]; exact held
@@ -356,12 +356,13 @@ theorem queuedFrom_occurs : OccursAlongside program (QueuedFrom b) where
 theorem queuedFrom_body : BodyAlongside program (QueuedFrom b) :=
   { queuedFrom_frame b program with
     dequeue := fun _ _ _ _ held => held
-    unqueue := fun _ _ _ held => held
+    unqueue := fun _ _ _ held => ⟨held.1, fun key inside => held.2.1 key (Std.ExtTreeMap.mem_of_mem_erase inside), held.2.2⟩
     untoken := fun s unit _ _ held => by
       rw [Laws.State.takeToken_eq]
-      exact fun key inside => held key (Std.ExtTreeMap.mem_of_mem_erase inside)
+      exact ⟨fun key inside => held.1 key (Std.ExtTreeMap.mem_of_mem_erase inside), held.2.1, held.2.2⟩
     begin := fun s request role sourceType formed _ _ _ _ held =>
-      held.kept (Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType).queues
+      have begins := Laws.State.beginOccurrence_begins (state := s) request (fun _ => formed.distinct.occurrencesKeyed) role sourceType
+      held.kept begins.queues begins.outboxes
     cancel := fun le s id formed held => queuedFrom_cancel program le formed held id (queuedFrom_frame b program) }
 
 /-- The completion pipeline keeps `WellFormed` and the queued tokens of `b` beside it. -/
@@ -372,6 +373,7 @@ theorem queuedFrom_pipelinePhases (pipeline : Laws.Step.PipelinePhases WellForme
     have started : QueuedFrom b (s.startReserved occurrence sourceType).1 := by
       cases begun : occurrence.begun
       · exact holds.2.kept (Laws.State.startReserved_starts s sourceType begun).queues
+          (Laws.State.startReserved_starts s sourceType begun).outboxes
       · rw [Laws.State.startReserved_begun s sourceType begun]
         exact holds.2
     rw [Laws.State.closeOwnItems_def]

@@ -431,14 +431,20 @@ structure QueuesKept (before after : State) : Prop where
   queuedTokens : ∀ (unit : UnitKey) (token : Token), after.queuedTokens[unit]? = some token →
     before.queuedTokens[unit]? = some token
 
-/-- `s` queues no token under a key `b` queues none under: what a micro-step's body and the hooks its conclusion run
-keep of the state the body started from (`Laws.Step.Framed`), since they queue tokens only into the running batch,
-which `State.queueBatch` keys under the unit; the token schedule index's settle invariant reads it (DC21). -/
-def QueuedFrom (b s : State) : Prop := ∀ unit, unit ∈ s.queuedTokens → unit ∈ b.queuedTokens
+/-- `s` queues no token or signal and holds no outbox under a key `b` holds none under: what a micro-step's body and the
+hooks its conclusion run keep of the state the body started from (`Laws.Step.Framed`), since they queue only into the
+running batches, which `State.queueBatch` keys under the unit; the token schedule index's settle invariant reads the
+tokens' (DC21), the conclusion's size law all three (`Laws.Step.conclude_grows`, K0.14). -/
+def QueuedFrom (b s : State) : Prop :=
+  (∀ unit, unit ∈ s.queuedTokens → unit ∈ b.queuedTokens) ∧ (∀ unit, unit ∈ s.queuedSignals → unit ∈ b.queuedSignals) ∧
+    ∀ unit, unit ∈ s.outboxes → unit ∈ b.outboxes
 
-theorem QueuedFrom.same {b s t : State} (held : QueuedFrom b s) (same : t.queuedTokens = s.queuedTokens) :
-    QueuedFrom b t :=
-  fun unit inside => held unit (same ▸ inside)
+theorem QueuedFrom.refl (s : State) : QueuedFrom s s := ⟨fun _ => id, fun _ => id, fun _ => id⟩
+
+theorem QueuedFrom.same {b s t : State} (held : QueuedFrom b s) (same : t.queuedTokens = s.queuedTokens)
+    (signals : t.queuedSignals = s.queuedSignals) (outboxes : t.outboxes = s.outboxes) : QueuedFrom b t :=
+  ⟨fun unit inside => held.1 unit (same ▸ inside), fun unit inside => held.2.1 unit (signals ▸ inside),
+    fun unit inside => held.2.2 unit (outboxes ▸ inside)⟩
 
 theorem QueuesKept.of_eq {before after : State} (signals : after.batchSignals = before.batchSignals)
     (tokens : after.batchTokens = before.batchTokens) (queuedSignals : after.queuedSignals = before.queuedSignals)
@@ -480,10 +486,10 @@ theorem QueuesKept.keys {before after : State} (kept : QueuesKept before after) 
     exact Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [kept.queuedSignals unit signal found]; rfl)⟩
 
 /-- What queues fewer tokens than a state that queues none outside `b`'s keys queues none either. -/
-theorem QueuedFrom.kept {b s t : State} (held : QueuedFrom b s) (kept : QueuesKept s t) : QueuedFrom b t :=
-  fun unit inside => by
-    obtain ⟨token, found⟩ := Option.isSome_iff_exists.mp (Std.ExtTreeMap.mem_iff_isSome_getElem?.mp inside)
-    exact held unit (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [kept.queuedTokens unit token found]; rfl))
+theorem QueuedFrom.kept {b s t : State} (held : QueuedFrom b s) (kept : QueuesKept s t) (outboxes : t.outboxes = s.outboxes) :
+    QueuedFrom b t :=
+  ⟨fun unit inside => held.1 unit (kept.keys.1 unit inside), fun unit inside => held.2.1 unit (kept.keys.2 unit inside),
+    fun unit inside => held.2.2 unit (outboxes ▸ inside)⟩
 
 /-! ## The queues' keys (K0.14, DC23)
 

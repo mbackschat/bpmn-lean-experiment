@@ -659,6 +659,12 @@ signal never lands where an ungrouped one of any unit goes (`Laws.State.QueuesKe
 @[expose] def GroupsApart (grouped : Nat → Option UnitKey) : Prop :=
   ∀ index root, grouped index = some root → ∀ (other : UnitKey) step, root ≠ other.signalUnit step
 
+/-- The group roots `Step.conclude` keys batch signals under are fresh (`Step.groupsFresh`): none is queued, and no two
+share a key, so `State.queueBatch` overwrites no queued signal (K0.14). -/
+@[expose] def GroupsFresh (state : State) (grouped : Nat → Option UnitKey) : Prop :=
+  (∀ index root, grouped index = some root → root ∉ state.queuedSignals) ∧
+    ∀ i j root, grouped i = some root → grouped j = some root → i = j
+
 /-- Keying every batch signal under its unit groups none apart. -/
 theorem groupsApart_none : GroupsApart fun _ => none :=
   fun _ _ grouped => by cases grouped

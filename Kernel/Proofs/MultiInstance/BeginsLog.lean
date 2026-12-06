@@ -405,7 +405,7 @@ theorem logged_micro {ctx : Ctx} {log : RunLog} {unit : UnitKey} {cause : Cause}
       BeginsKept ctx.program before.transitions log unit { before with issuing := unit, issueNext := 0 } :=
     ⟨formed.enterUnit _ _ _ holds.1 unrun unseeded between.untabled, logged_enter holds unrun⟩
   have framed : Laws.Step.Framed WellFormed { before with issuing := unit, issueNext := 0 } ctx.program
-      { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩
+      { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩
   obtain ⟨mid, ⟨kept, framedMid⟩, concluded⟩ := Laws.Step.microStep_concludes (carries.phases _ _ _) keeps
     (framing.body _) (framing.pipeline _) (fun next made =>
       ⟨byBody _ (carries.contract _ _ _) (carries.phases _ _ _) (carries.enter _ _ _ _ held entered) next made,
@@ -432,7 +432,7 @@ theorem logged_step {ctx : Ctx} {log : RunLog} {unit : UnitKey} {before after : 
       BeginsKept ctx.program before.transitions log unit { before with issuing := unit, issueNext := 0 } :=
     ⟨formed.enterUnit _ _ _ holds.1 unrun unseeded between.untabled, logged_enter holds unrun⟩
   have framed : Laws.Step.Framed WellFormed { before with issuing := unit, issueNext := 0 } ctx.program
-      { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, fun _ inside => inside, .refl _, .refl _⟩
+      { before with issuing := unit, issueNext := 0 } := ⟨entered.1, ⟨rfl, rfl⟩, .refl _, .refl _, .refl _⟩
   obtain ⟨mid, _, _, rest⟩ := Laws.Step.closureStep_concludes (carries.contract _ _ _) (carries.phases _ _ _) keeps
     (framing.contract _) (framing.body _) (framing.pipeline _) facts (carries.enter _ _ _ _ held entered) framed step
   obtain ⟨_, ⟨kept, framedMid⟩, concluded⟩ := rest
