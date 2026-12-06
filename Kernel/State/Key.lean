@@ -443,6 +443,13 @@ instance : DecidableEq UnitKey := fun a b =>
 def UnitKey.comparePath (a b : UnitKey) : Ordering :=
   @ite _ (a.path = b.path) (withPtrEqDecEq a.path b.path fun _ => UnitKey.samePaths a.path b.path) .eq (compare a.path b.path)
 
+/-- `UnitKey.unitOrder`'s value as a plain function, which `Ord UnitKey`'s `compare` names: a map specialized at that
+instance then calls it directly, where the subtype's value reached it through boxed closures (`lean_apply`, about a
+third of `automatic-loop-tail-at-closure-bound`'s run, 2026-12-06). -/
+def UnitKey.compareKeys (a b : UnitKey) : Ordering :=
+  compareLex (compareOn (·.spine.level)) (compareLex (compareOn (·.spine.fingerprint))
+    (compareLex (compareOn (·.root)) UnitKey.comparePath)) a b
+
 /-- The order of unit keys (DC20): depth, fingerprint, root, then the full path, so a map operation compares fixed-size
 cached fields first and the path decides last; with its agreement with the order of (path length, path fingerprint,
 root, path) proved inline beside the order, since an executable module holds no theorem (guard 6). No law reads the
@@ -450,8 +457,7 @@ fingerprint's value: it only splits the order (T60 F3). -/
 def UnitKey.unitOrder : { cmp : UnitKey → UnitKey → Ordering //
     cmp = compareLex (compareOn (·.path.length)) (compareLex (compareOn (Spine.fingerprintOf ·.path))
       (compareLex (compareOn (·.root)) (compareOn (·.path)))) } :=
-  ⟨compareLex (compareOn (·.spine.level)) (compareLex (compareOn (·.spine.fingerprint))
-      (compareLex (compareOn (·.root)) UnitKey.comparePath)), by
+  ⟨UnitKey.compareKeys, by
     have cached : ∀ key : UnitKey, key.spine.level = key.path.length ∧
         key.spine.fingerprint = Spine.fingerprintOf key.path := by
       intro key
@@ -467,10 +473,10 @@ def UnitKey.unitOrder : { cmp : UnitKey → UnitKey → Ordering //
       unfold UnitKey.comparePath; split
       · next same => rw [same]; exact Std.ReflCmp.compare_self.symm
       · rfl
-    simp only [compareLex, compareOn, (cached a).1, (cached b).1, (cached a).2, (cached b).2, path]⟩
+    simp only [UnitKey.compareKeys, compareLex, compareOn, (cached a).1, (cached b).1, (cached a).2, (cached b).2, path]⟩
 
 instance : Ord UnitKey where
-  compare := UnitKey.unitOrder.val
+  compare := UnitKey.compareKeys
 
 instance : Std.TransOrd UnitKey := by
   show Std.TransCmp UnitKey.unitOrder.val
