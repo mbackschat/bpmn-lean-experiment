@@ -152,6 +152,9 @@ function requireCleanDiagnostics(
 /** Scenarios per Maven invocation, so one invocation stays inside its deadline as the batch grows. */
 const cibBatchChunkSize = 20;
 
+/** How much of a short-answering bridge call's Maven output its error keeps: the end, where Maven reports failures. */
+const bridgeOutputTailChars = 8_000;
+
 /** The kill deadline of one bridge call that runs scenarios. */
 const cibBatchDeadlineMs = 30_000;
 
@@ -181,10 +184,18 @@ export type BatchOutcome = ReadonlyArray<BridgeAnswer>;
  * Splits the export bridge's output into answers and harness failures. The bridge answers every requested scenario in
  * request order, either with its result or with the harness failure that stopped it, and keeps running the rest in the
  * same engine; anything else, a missing line included, is a failure of the whole run and is never attributed to a scenario.
+ * A call that answered too few carries the tail of its Maven output (`mavenOutput`): Maven exits 0 then, so nothing
+ * else keeps it (Verify run 47600920405 answered 0 of 20 in every shard with no trace of why).
  */
-export function bridgeOutcomes(requested: ReadonlyArray<string>, lines: ReadonlyArray<string>): BatchOutcome {
+export function bridgeOutcomes(
+  requested: ReadonlyArray<string>,
+  lines: ReadonlyArray<string>,
+  mavenOutput = "",
+): BatchOutcome {
   if (lines.length !== requested.length) {
-    throw new Error(`CIB bridge answered ${String(lines.length)} of ${String(requested.length)} scenarios`);
+    const tail = mavenOutput.slice(-bridgeOutputTailChars);
+    throw new Error(`CIB bridge answered ${String(lines.length)} of ${String(requested.length)} scenarios` +
+      (tail.length === 0 ? "" : `; the end of its Maven output:\n${tail}`));
   }
   const answers: BridgeAnswer[] = [];
   for (const [index, line] of lines.entries()) {
@@ -353,14 +364,16 @@ export async function runCibBatch(
   const { command, args, options } = cibBridgeInvocation(
     engineVersion, inputPath, outputPath, effectSchedule, scenarios.length, process.env,
   );
+  let output: RunCommandResult;
   try {
-    await captureLog?.(await runCommand(command, args, options));
+    output = await runCommand(command, args, options);
+    await captureLog?.(output);
   } catch (error) {
     const exhausted = error instanceof CommandTimeoutError ? undefined : exhaustedHeapScenario(await bridgeLines(outputPath));
     if (exhausted !== undefined) throw new CibHeapExhaustedError(exhausted, error);
     throw wrapCibSevenMavenFailure(engineVersion, error);
   }
-  return bridgeOutcomes(scenarios.map(({ id }) => id), await bridgeLines(outputPath));
+  return bridgeOutcomes(scenarios.map(({ id }) => id), await bridgeLines(outputPath), `${output.stdout}${output.stderr}`);
 }
 
 /** The bridge's answer lines; a failed call may have written none, or no file at all. */

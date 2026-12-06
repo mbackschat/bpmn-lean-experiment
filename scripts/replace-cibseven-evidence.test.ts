@@ -98,6 +98,11 @@ test("refuses bridge output that skips, reorders or invents a scenario", () => {
   assert.throws(() => bridgeOutcomes(["a"], [line("other", "a")]), /line 1 has kind other/);
 });
 
+test("a bridge call that answers too few scenarios reports the Maven output that explains it", () => {
+  assert.throws(() => bridgeOutcomes(["a", "b"], [], "[ERROR] the bridge never ran"),
+    /answered 0 of 2 scenarios[\s\S]*\[ERROR\] the bridge never ran/);
+});
+
 test("gives the preparing bridge call the shared Maven ceiling and every scenario batch its fixed deadline", () => {
   // The preparing call carries the cold-host work (dependency resolution, compilation, JVM start) under the one ceiling
   // every CIB Maven call site shares (`cibseven-maven-budget.ts`); a scenario batch keeps its own fixed deadline.
