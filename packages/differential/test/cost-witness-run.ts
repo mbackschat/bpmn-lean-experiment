@@ -19,7 +19,7 @@ import type { Program, State } from "@bpmn-lean/kernel";
 
 import { counted, type Count, operations, restart } from "./cost-witness-count.ts";
 import * as models from "./cost-witness-models.ts";
-import { activate } from "./cost-witness-scan.ts";
+import { activate, loadRecount } from "./cost-witness-scan.ts";
 import { mutants, type WitnessId, witnesses } from "./cost-witness-table.ts";
 import { readCaseKernelProgram } from "./kernel-program.ts";
 
@@ -38,6 +38,9 @@ const start = (n: number): unknown => ({ kind: "start", commandId: "start", inst
 const complete = (commandId: string, processInstanceId: string, elementId: string, activation: number): unknown => (
   { kind: "command", commandId, occurrence: { processInstanceId, elementId, activation }, action: { kind: "completeUserTask", values: [] } });
 
+const setValue = (commandId: string, processInstanceId: string, elementId: string, activation: number, name: string, value: number): unknown => (
+  { kind: "command", commandId, occurrence: { processInstanceId, elementId, activation }, action: { kind: "setVariables", values: [integer(name, value)] } });
+
 /**
  * A witness's script: its model, the members each `Add` makes (the start variable `n`), and its probe. `null` for `queue`,
  * whose probe is the start itself and whose family is the queue the start's closure fills.
@@ -52,6 +55,8 @@ const scripts: Readonly<Record<WitnessId, Script>> = {
   called: { model: models.calledModel, perAdd: 16, probe: complete("probe", "call:10:Instance_1:4:Cell:1", "Sign", 1) },
   attached: { model: models.attachedModel, perAdd: 16, probe: complete("probe", "Instance_1", "Work", 1) },
   items: { model: models.itemsModel, perAdd: 1, probe: complete("probe", "Instance_1", "Spawn", 1) },
+  elements: { model: models.elementsModel, perAdd: 16, probe: setValue("probe", "Instance_1", "SWait", 1, "loopCounter", 5) },
+  reach: { model: models.reachModel, perAdd: 1, probe: complete("probe", "Instance_1", "Cell", 1) },
   queue: null,
 };
 
@@ -71,6 +76,8 @@ const familySizes: Readonly<Record<string, (state: State) => number>> = {
   activations: (state) => orderedEntries(state.activations).length,
   attached: (state) => orderedEntries(state.attached).length,
   refs: (state) => orderedEntries(state.refs).length,
+  elementItems: (state) => Math.max(0, ...orderedEntries(state.elements).map(([, items]) => orderedEntries(items).length)),
+  reachPositions: (state) => Math.max(0, ...orderedEntries(state.reachIn).map(([, keys]) => orderedEntries(keys).reduce((total, [, count]) => total + count, 0))),
 };
 
 async function programOf(model: string, id: WitnessId): Promise<Program> {
@@ -109,6 +116,7 @@ function measure(program: Program, state: State | null, json: unknown, name: str
 
 async function run(id: WitnessId, sizes: readonly number[]): Promise<Run> {
   const script = scripts[id];
+  await loadRecount();
   const names = Object.keys(mutants).filter((name) => mutants[name]!.witness === id);
   const probes: Probe[] = [];
   if (script === null) {

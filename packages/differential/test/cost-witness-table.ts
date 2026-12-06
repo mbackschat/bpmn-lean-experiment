@@ -35,6 +35,8 @@ export const witnesses = {
   called: { mechanisms: ["called-instance index", "activation index"], families: ["calledIn", "activations", "scopes"], per: "probe", n: 2048 },
   attached: { mechanisms: ["item index"], families: ["attached", "openItems"], per: "probe", n: 1024 },
   items: { mechanisms: ["reference index"], families: ["refs", "openItems", "occurrences"], per: "probe", n: 1024 },
+  elements: { mechanisms: ["element index"], families: ["elementItems", "openItems", "scopes"], per: "probe", n: 1024 },
+  reach: { mechanisms: ["reach index"], families: ["reachPositions", "openItems"], per: "probe", n: 1024 },
 } as const satisfies Record<string, Witness>;
 
 export type WitnessId = keyof typeof witnesses;
@@ -60,6 +62,10 @@ const scopeRange = "inside.reduce((held, scope) => eraseRange(held, occurrenceAn
 const keyedWithin = (family: string): string =>
   `rangeValues(state.slots.${family}, occurrenceAnchor(scope), (key) => atOrBelow(scope, occurrenceIdParts(key).scope), compareOccurrenceId)`;
 const keyedWithinWhole = (family: string): string => `__cw.valuesWhere(state.slots.${family}, (key) => atOrBelow(scope, occurrenceIdParts(key).scope))`;
+
+/** `itemKeysWithin`'s one key range of an element's set of open item keys. */
+const itemKeysRange =
+  "rangeKeys(items, { occurrence: occurrenceAnchor(scope), role: ItemRole.Wait, ordinal: 0 }, (key) => atOrBelow(scope, occurrenceIdParts(key.occurrence).scope), compareItemKey)";
 
 export const mutants: Readonly<Record<string, Mutant>> = {
   range: { mechanism: "range removal of scopes, occurrences, open items and ordinals", witness: "subtree", edits: wholeRange },
@@ -123,6 +129,14 @@ export const mutants: Readonly<Record<string, Mutant>> = {
   attached: {
     mechanism: "item index", witness: "attached",
     edits: [answered("attached", "state/busy.js", "orderedEntries(orderedGet(index, key, cmp) ?? null)", "orderedEntries(__cw.scanGet(index, key, cmp) ?? null)")],
+  },
+  elements: {
+    mechanism: "element index", witness: "elements",
+    edits: [answered("elements", "state/tree.js", itemKeysRange, "__cw.keysWhole(items, (key) => atOrBelow(scope, occurrenceIdParts(key.occurrence).scope))")],
+  },
+  reach: {
+    mechanism: "reach index", witness: "reach",
+    edits: [answered("reach", "feature/flow/reach.js", "reachKeys(state.reachIn, scope)", "__cw.reachKeysWhole(state, scope)")],
   },
   refs: {
     mechanism: "reference index", witness: "items",

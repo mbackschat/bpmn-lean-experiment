@@ -87,9 +87,10 @@ const killing = `<bpmn:userTask id="CKill" />
 /**
  * The process around a family: `Add` grows it by `n` members through `Spawn`, `Cell` is the probe's, and `Warm` does
  * nothing. Every one of them stands in the process root, so each `Add` enters one more Multi-Instance run there, beside
- * the cell's.
+ * the cell's. `cellTail` is what follows `Cell`: an End Event unless the witness reads what the cell's completion reaches.
  */
-const growing = (id: string, spawn: string, cell: string, more = ""): string => bpmn(id, `  <bpmn:process id="Process_${id}" isExecutable="true">
+const growing = (id: string, spawn: string, cell: string, more = "", cellTail = `<bpmn:endEvent id="CellEnd" />
+    ${flow("g4", "Cell", "CellEnd")}`): string => bpmn(id, `  <bpmn:process id="Process_${id}" isExecutable="true">
     <bpmn:property id="Property_Ctx" />
     <bpmn:startEvent id="Start" />
     <bpmn:parallelGateway id="Split" />
@@ -102,12 +103,11 @@ const growing = (id: string, spawn: string, cell: string, more = ""): string => 
     ${flow("a3", "Fork", "Spawn")}
     ${flow("a4", "Spawn", "SpawnEnd")}
     ${cell}
-    <bpmn:endEvent id="CellEnd" />
+    ${cellTail}
     <bpmn:userTask id="Warm" />
     ${flow("g0", "Start", "Split")}
     ${flow("g1", "Split", "Add")}
     ${flow("g3", "Split", "Cell")}
-    ${flow("g4", "Cell", "CellEnd")}
     ${flow("g5", "Split", "Warm")}
     ${flow("g6", "Warm", "Warm")}
   </bpmn:process>
@@ -209,3 +209,39 @@ export const queueModel = (n: number): string => bpmn("Queue", `  <bpmn:process 
  * member, so its command resolves one of N open items of one element by the reference it names.
  */
 export const itemsModel = growing("Items", `<bpmn:userTask id="Spawn" />`, `<bpmn:userTask id="Cell" />`);
+
+/**
+ * Members: Parallel Multi-Instance Sub-Process instances, each holding a Conditional Intermediate Catch Event on the
+ * instance's own `loopCounter` that never becomes true, so the one element `SWait` has an open item in each instance's
+ * scope occurrence. The probe writes `loopCounter` from the first member's catch: the write belongs to that instance's
+ * scope occurrence, whose one item the element index's key range for it finds among the N of the element.
+ */
+export const elementsModel = growing("Elements",
+  `<bpmn:subProcess id="Spawn">
+      ${parallel(members)}
+      <bpmn:startEvent id="SStart" />
+      <bpmn:intermediateCatchEvent id="SWait">
+        <bpmn:conditionalEventDefinition camunda:variableName="loopCounter">
+          <bpmn:condition xsi:type="bpmn:tFormalExpression">\${loopCounter == 1000}</bpmn:condition>
+        </bpmn:conditionalEventDefinition>
+      </bpmn:intermediateCatchEvent>
+      <bpmn:endEvent id="SEnd" />
+      ${flow("s0", "SStart", "SWait")}
+      ${flow("s1", "SWait", "SEnd")}
+    </bpmn:subProcess>`,
+  `<bpmn:userTask id="Cell" />`);
+
+/**
+ * Members: occurrences of the User Task `Spawn`, one per `Add`, each with its open item, as `itemsModel`'s, so the process
+ * root holds N positions of one element. The cell's completion reaches an Inclusive Gateway whose other incoming flow
+ * leaves the User Task `Rival`, which stays open: the join reads the root's positions to find whether one can still reach
+ * that flow, and N positions are two keys of the reach index.
+ */
+export const reachModel = growing("Reach", `<bpmn:userTask id="Spawn" />`, `<bpmn:userTask id="Cell" />`, "",
+  `<bpmn:inclusiveGateway id="Join" />
+    <bpmn:endEvent id="CellEnd" />
+    <bpmn:userTask id="Rival" />
+    ${flow("g4", "Cell", "Join")}
+    ${flow("g7", "Split", "Rival")}
+    ${flow("g8", "Rival", "Join")}
+    ${flow("g9", "Join", "CellEnd")}`);

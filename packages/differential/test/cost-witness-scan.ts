@@ -4,10 +4,24 @@
  * loader imports this module into each edited kernel module as `__cw`; the probe program switches one mutant on at a time
  * (`activate`), and every edited expression answers as the kernel does until its mutant is on.
  */
+import type { State } from "../../kernel/src/state.ts";
 import type * as RealMap from "../../kernel/src/state/map.ts";
+import type * as RealRename from "../../kernel/src/state/rename.ts";
 
 // This module's parent is not the counting substitute, so the loader resolves this import to the counting module.
 const map = await import(new URL("./state/map.js", import.meta.resolve("@bpmn-lean/kernel")).href) as typeof RealMap;
+
+let rename: typeof RealRename | null = null;
+
+/**
+ * Load the kernel's recount of the reach index, which a mutant reads in place of the index; its own import of `map.js`
+ * resolves to the counting module too, so the recount counts as the pass it is. Not at the top level: `state/rename.js`
+ * imports the modules some witnesses edit, which import this one, and a top-level wait on it never settles (node exits
+ * with 13, 2026-12-06). The probe program calls it once the kernel has loaded.
+ */
+export async function loadRecount(): Promise<void> {
+  rename = await import(new URL("./state/rename.js", import.meta.resolve("@bpmn-lean/kernel")).href) as typeof RealRename;
+}
 
 let active = "";
 
@@ -80,4 +94,13 @@ export function filterKeys<K, V>(entries: RealMap.OrderedMap<K, V>, gone: readon
 /** The values whose keys `inside` selects, in key order, read off the whole list view: `rangeValues`' answer. */
 export function valuesWhere<K, V>(entries: RealMap.OrderedMap<K, V>, inside: (key: K) => boolean): V[] {
   return map.orderedEntries(entries).filter(([key]) => inside(key)).map(([, value]) => value);
+}
+
+/**
+ * `reachKeys`' answer: the keys of the positions `scope` holds, recounted from every token, open item, scope occurrence,
+ * parked arrival and held occurrence of the state (`reachEntries`), as the kernel read them before the reach index.
+ */
+export function reachKeysWhole(state: State, scope: string): string[] {
+  if (rename === null) throw new Error("the cost-witness scan module's recount is not loaded: call loadRecount first");
+  return [...new Set(rename.reachEntries(state).filter(([at]) => at === scope).map(([, key]) => key))].sort();
 }

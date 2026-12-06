@@ -21,7 +21,7 @@
  * built module, so a kernel change that moves it fails the load instead of leaving a mutant that changes nothing.
  *
  * N is 1,024 or 2,048, the smaller at which each witness's mutants pass 1.6 to 1.8 (2026-12-05), against 1.1 to 1.3 for the
- * kernel; `record` takes 2,048 because only there did the kernel that read every run entered in a cleared scope's parent
+ * kernel (`elements` and `reach`: 1.76 and 1.79 against 1.09 and 1.05 at 1,024, 2026-12-06); `record` takes 2,048 because only there did the kernel that read every run entered in a cleared scope's parent
  * fail on its own (1.61, against 1.40 at 1,024; 2026-12-05). A mutant that reads the family a few times adds work in
  * proportion to N against a probe whose own count grows as log N, so a mechanism read few times needs N in the thousands.
  * The members stand in the process root beside the cell (`cost-witness-models.ts`), so a read of every entry under the
@@ -29,8 +29,22 @@
  * (`refOccurrences`, `hooks.ts`), whose witness (`items`) holds N open items of one element and one process instance:
  * listing and sorting every open item instead, as the kernel did before the index, measured 1.73 there (2026-12-05).
  *
- * Not witnessed: the Multi-Instance run lookup (`lookupRun`), whose mutant stays at 1.2 at N = 1,024 because the probe
- * looks one run up. The `elements` index is only maintained: no reader of the kernel consults it.
+ * The element index is read by the offer of a variable write to Conditional items (`candidateKeys`,
+ * `feature/subscriptions/conditions.ts`): one key range of each element's set of open item keys, within the write's scope
+ * occurrence. Its witness (`elements`) holds N Conditional catch items of one element, one in each Multi-Instance
+ * instance's scope occurrence, and the probe writes the `loopCounter` of the first instance, so the write finds one of the
+ * N items by that range; answering the range by a pass over the element's keys measured 1.76 (2026-12-06). The reach
+ * indexes are read by an Inclusive join for the flows its scope occurrence's positions continue on (`positions`,
+ * `feature/flow/reach.ts`). Their witness (`reach`) holds N open items of one element in the process root, one key of the
+ * root's few, and the probe's completion reaches a join; recounting the positions of every token, open item, scope
+ * occurrence, parked arrival and held occurrence instead (`reachEntries`), as the kernel did before the indexes, measured
+ * 1.79 (2026-12-06).
+ *
+ * Not witnessed: the Multi-Instance run lookup (`lookupRun`). A scan in its place adds one pass over the runs to each
+ * lookup, and a probe that looks a run up completes a Multi-Instance instance, whose micro-steps carry about 5,000
+ * operations of their own, so the mutant grows 1.25, 1.34 and 1.48 from 1,024, 2,048 and 4,096 runs to twice as many,
+ * under the bound at every size (2026-12-06). A chain of six nested instances reads six runs and carries six times the
+ * work (1.22 and 1.29 at 1,024 and 2,048).
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
