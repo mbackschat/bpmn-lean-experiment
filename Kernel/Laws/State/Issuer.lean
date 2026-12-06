@@ -108,6 +108,13 @@ theorem issue_wellFormed {s : State} (formed : WellFormed program s) (slot : Cla
   issuer_wellFormed formed s.issuing (s.issueNext + 1) _ (.insert formed.issuer.next rfl)
     (formed.issuer.issue rfl rfl rfl rfl) fun _ _ held => (activation_of_insert held).imp id (named _)
 
+/-- **Multiplicity of the issue table** (K0.14): taking the running unit's next issue adds one entry, which a fresh
+issuer does not hold (`IssuerFresh.next`). -/
+theorem issue_size {s : State} (fresh : IssuerFresh s) (slot : ClaimSlot) :
+    (s.issue slot).1.issued.size = s.issued.size + 1 := by
+  rw [issue_eq]
+  exact Keyed.size_insert_fresh fresh.next
+
 /-- `Step.microStep`'s issuer reset keeps a state well-formed (`Laws.Step.ClosurePhases.enterUnit`): its unit has not
 run, so it holds no issue, and the issuer it replaces holds none either. -/
 theorem enterUnit_wellFormed {s : State} (formed : WellFormed program s) {unit : UnitKey}

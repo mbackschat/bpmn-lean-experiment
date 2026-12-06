@@ -345,6 +345,69 @@ theorem Begins.occurrences {before after : State} {request : BeginRequest} {role
   generalize (o.id == begun.id) = same
   cases same <;> rfl
 
+/-- A filter that drops one entry of a duplicate-free list and keeps the rest shortens it by one. -/
+private theorem length_filter_drop {α : Type} {p : α → Bool} {x : α} :
+    ∀ {l : List α}, l.Nodup → x ∈ l → p x = false → (∀ y ∈ l, y ≠ x → p y = true) → (l.filter p).length + 1 = l.length
+  | [], _, member, _, _ => by cases member
+  | y :: rest, nodup, member, drops, keeps => by
+    rw [List.nodup_cons] at nodup
+    rcases List.mem_cons.mp member with rfl | later
+    · rw [List.filter_cons_of_neg (by simp [drops]), List.filter_eq_self.mpr fun z inside =>
+        keeps z (List.mem_cons_of_mem _ inside) fun same => nodup.1 (same ▸ inside), List.length_cons]
+    · have apart : y ≠ x := fun same => nodup.1 (same ▸ later)
+      rw [List.filter_cons_of_pos (keeps y (List.mem_cons_self ..) apart), List.length_cons, List.length_cons,
+        length_filter_drop nodup.2 later drops fun z inside => keeps z (List.mem_cons_of_mem _ inside)]
+
+/-- The occurrences after a begin, counted: the begun one and those of `before` the begin keeps. -/
+private theorem Begins.size_filter {before after : State} {request : BeginRequest} {role : ActivationRole}
+    {sourceType : String} {begun : Occurrence} (begins : Begins before after request role sourceType begun)
+    (keyed : OccurrencesKeyed before.occurrenceMap) :
+    after.occurrenceMap.size =
+      (before.occurrences.filter fun o => o.id != begun.id && request.reserved != some o.id).length + 1 := by
+  have counted := (begins.occurrences keyed).length_eq
+  rwa [List.length_append, List.length_singleton, occurrences_eq after, occurrenceList_eq, Keyed.length_values] at counted
+
+private theorem occurrences_length (s : State) : s.occurrences.length = s.occurrenceMap.size := by
+  rw [occurrences_eq, occurrenceList_eq, Keyed.length_values]
+
+/-- **Multiplicity of a begin** (K0.14): the begin of a standing reservation the request names keeps the number of
+occurrences: the begun occurrence takes the reservation's place, under its key or re-keyed (DC26), whose key no standing
+occurrence held. -/
+theorem Begins.size_reserved {before after : State} {request : BeginRequest} {role : ActivationRole}
+    {sourceType : String} {begun : Occurrence} (formed : WellFormed program before)
+    (begins : Begins before after request role sourceType begun) (stands : request.scope ∈ scopeIds before)
+    (named : ∃ reserved ∈ before.occurrences, request.reserved = some reserved.id) :
+    after.occurrenceMap.size = before.occurrenceMap.size := by
+  have ids := formed.distinct.occurrences
+  rw [begins.size_filter formed.distinct.occurrencesKeyed, ← occurrences_length]
+  rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | issued
+  · refine length_filter_drop (Keyed.nodup_of_map ids) reservation.member (by simp [reservation.id])
+      fun y inside other => ?_
+    have apart : y.id ≠ reserved.id := fun same => other (nodup_map_eq ids inside reservation.member same)
+    simp [reservation.id, reservation.named, apart, Ne.symm apart]
+  · have unissued := rekeyed.fresh formed.issuer stands
+    refine length_filter_drop (Keyed.nodup_of_map ids) rekeyed.member (by simp [rekeyed.named]) fun y inside other => ?_
+    have apart : y.id ≠ reserved.id := fun same => other (nodup_map_eq ids inside rekeyed.member same)
+    have fresh : y.id ≠ begun.id := fun same => unissued (same ▸ formed.issued.occurrences y inside)
+    simp [rekeyed.named, fresh, Ne.symm apart]
+  · obtain ⟨reserved, member, name⟩ := named
+    exact absurd rfl (issued.unreserved reserved.id name reserved member)
+
+/-- **Multiplicity of a begin** (K0.14): a begin that names no standing reservation adds one occurrence under a key
+never issued, so it displaces none. -/
+theorem Begins.size_fresh {before after : State} {request : BeginRequest} {role : ActivationRole}
+    {sourceType : String} {begun : Occurrence} (formed : WellFormed program before)
+    (begins : Begins before after request role sourceType begun) (stands : request.scope ∈ scopeIds before)
+    (unnamed : ∀ o ∈ before.occurrences, request.reserved ≠ some o.id) :
+    after.occurrenceMap.size = before.occurrenceMap.size + 1 := by
+  rcases begins.source with ⟨reserved, reservation⟩ | ⟨reserved, rekeyed⟩ | issued
+  · exact absurd reservation.named (unnamed reserved reservation.member)
+  · exact absurd rekeyed.named (unnamed reserved rekeyed.member)
+  have unissued := issued.fresh formed.issuer stands
+  rw [begins.size_filter formed.distinct.occurrencesKeyed, List.filter_eq_self.mpr fun y inside => ?_, occurrences_length]
+  have fresh : y.id ≠ begun.id := fun same => unissued (same ▸ formed.issued.occurrences y inside)
+  simp [fresh, unnamed y inside]
+
 /-- The item list stays: the item map does (`itemMap`). -/
 theorem Begins.items {before after : State} {request : BeginRequest} {role : ActivationRole} {sourceType : String}
     {begun : Occurrence} (frame : Begins before after request role sourceType begun) : itemList after.openItems = itemList before.openItems :=

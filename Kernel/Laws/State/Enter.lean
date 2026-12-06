@@ -419,6 +419,28 @@ theorem scopes_fresh {s : State} (formed : WellFormed program s) {parent : Scope
   fun entry inside same =>
     entered_unissued parent element formed.issuer.next (same ▸ formed.issued.scopes entry inside)
 
+/-- **Multiplicity of an entered scope occurrence** (K0.14): entering one under the running unit's next issue adds one
+scope occurrence and one variable set: no scope occurrence holds that key (`scopes_fresh`), so no variable set does
+(`Owned.variableScopes`). -/
+theorem enterScope_size {s : State} (formed : WellFormed program s) (element : ElementId) (parent : ScopeOccurrenceId)
+    (locals : List (String × Value)) (occurrence : Option OccurrenceId) :
+    (s.enterScope element parent locals occurrence).1.scopeMap.size = s.scopeMap.size + 1 ∧
+      (s.enterScope element parent locals occurrence).1.variables.size = s.variables.size + 1 := by
+  have fresh := scopes_fresh formed (parent := parent) (element := element)
+  have absent : s.scopeMap[parent.child element (.fresh s.issuing s.issueNext)]? = none := by
+    cases found : s.scopeMap[parent.child element (.fresh s.issuing s.issueNext)]? with
+    | none => rfl
+    | some entry => exact absurd (formed.distinct.scopesKeyed _ entry found) (fresh entry (mem_scopeList.mpr ⟨_, found⟩))
+  have unset : s.variables[parent.child element (.fresh s.issuing s.issueNext)]? = none := by
+    cases found : s.variables[parent.child element (.fresh s.issuing s.issueNext)]? with
+    | none => rfl
+    | some _ =>
+      obtain ⟨entry, inside, named⟩ := List.mem_map.mp
+        (formed.owned.variableScopes _ (Std.ExtTreeMap.mem_iff_isSome_getElem?.mpr (by rw [found]; rfl)))
+      exact absurd named (fresh entry inside)
+  rw [enterScope_eq]
+  exact ⟨Keyed.size_insert_fresh absent, Keyed.size_insert_fresh unset⟩
+
 /-- A Call entering its called root below its own scope occurrence, which stands, takes a key no history of the state
 held, and every history grows into one that holds it. -/
 theorem enterCalled_fresh {s : State} (formed : WellFormed program s) (called : Program) {call : Occurrence}

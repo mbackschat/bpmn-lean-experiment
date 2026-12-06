@@ -140,6 +140,17 @@ theorem Reserves.occurrences {before after : State} {element : ElementId} {scope
   rw [List.filter_eq_self.mpr fun o member => by
     simpa only [bne_iff_ne, ne_eq] using fresh o (by rw [occurrences_eq, occurrenceList_eq]; exact member)]
 
+/-- **Multiplicity of a reservation** (K0.14): a reservation in a scope occurrence that stands adds one occurrence and
+displaces none: its key was never issued (`Reserves.fresh`), and every standing occurrence's was. -/
+theorem Reserves.size {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
+    (formed : WellFormed program before) (reserves : Reserves before after element scope reserved)
+    (stands : scope ∈ scopeIds before) : after.occurrenceMap.size = before.occurrenceMap.size + 1 := by
+  have fresh := reserves.fresh formed.issuer (reserves.placed ▸ stands)
+  have counted := (reserves.occurrences formed.distinct.occurrencesKeyed fun occurrence member same =>
+    fresh (same ▸ formed.issued.occurrences occurrence member)).length_eq
+  rwa [List.length_append, List.length_singleton, occurrences_eq after, occurrences_eq before, occurrenceList_eq,
+    occurrenceList_eq, Keyed.length_values, Keyed.length_values] at counted
+
 /-- The item list stays: the item map does (`itemMap`). -/
 theorem Reserves.items {before after : State} {element : ElementId} {scope : ScopeOccurrenceId} {reserved : Occurrence}
     (frame : Reserves before after element scope reserved) : itemList after.openItems = itemList before.openItems :=

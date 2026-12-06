@@ -31,6 +31,13 @@ theorem mem_itemList_keyed {m : OpenItems} (keyed : KeyedBy m) {item : OpenItem}
   · rintro ⟨k, h⟩; rwa [keyed k item h]
   · exact fun h => ⟨_, h⟩
 
+/-- A key no open item carries keys no entry. -/
+theorem KeyedBy.absent {m : OpenItems} (keyed : KeyedBy m) {k : ItemKey} (unkeyed : ∀ item ∈ itemList m, item.id ≠ k) :
+    m[k]? = none := by
+  cases found : m[k]? with
+  | none => rfl
+  | some item => exact absurd (keyed k item found) (unkeyed item (mem_itemList.mpr ⟨k, found⟩))
+
 /-- Two items of the map with one key are one item. -/
 theorem KeyedBy.eq_of_id {m : OpenItems} (keyed : KeyedBy m) {a b : OpenItem} (first : a ∈ itemList m)
     (second : b ∈ itemList m) (same : a.id = b.id) : a = b := by

@@ -733,6 +733,33 @@ theorem nextItem_issued {s : State} (formed : WellFormed program s) (occurrence 
   · obtain ⟨rfl, rfl⟩ := Issue.fresh.inj named.symm
     simp
 
+/-- **Multiplicity of an opened item** (K0.14): an item opened under the running unit's next issue adds one open item,
+whose key no open item holds (`nextItem_issued`). -/
+theorem openItem_size {s : State} (formed : WellFormed program s) (kind : OpenKind) (occurrence : Occurrence) :
+    (s.openItem kind occurrence).openItems.size = s.openItems.size + 1 := by
+  rw [openItem_eq, putItem_eq]
+  have positioned := issue_wellFormed formed .position nofun
+  exact Keyed.size_insert_fresh (formed.distinct.items.absent (nextItem_issued positioned occurrence.id .wait).1)
+
+/-- **Multiplicity of an opened subscription** (K0.14): a subscription opened in a scope occurrence that stands adds one
+open item and one occurrence, its reservation (`Reserves.size`), whose key no open item names. -/
+theorem openSubscription_size {s : State} (formed : WellFormed program s) (kind : OpenKind) (element : ElementId)
+    {scope : ScopeOccurrenceId} (stands : scope ∈ scopeIds s) (host : Option OccurrenceId) (passive : Bool) :
+    (s.openSubscription kind element scope host passive).1.openItems.size = s.openItems.size + 1 ∧
+      (s.openSubscription kind element scope host passive).1.occurrenceMap.size = s.occurrenceMap.size + 1 := by
+  rw [openSubscription_eq, putItem_eq]
+  have reserves := reserve_reserves s element scope
+  generalize s.reserve element scope = pair at reserves ⊢
+  obtain ⟨t, reservation⟩ := pair
+  dsimp only at reserves ⊢
+  refine ⟨?_, reserves.size formed stands⟩
+  have fresh : ¬ OccurrenceIssued s reservation.id := reserves.fresh formed.issuer (reserves.placed ▸ stands)
+  rw [reserves.itemMap.1]
+  refine Keyed.size_insert_fresh (formed.distinct.items.absent fun other inside same => ?_)
+  obtain ⟨waited, present, named, _⟩ := formed.owned.itemOccurrences other inside
+  have occurrence : waited.id = reservation.id := named.trans (congrArg ItemKey.occurrence same)
+  exact fresh (occurrence ▸ formed.issued.occurrences waited present)
+
 /-- An item opened under the running unit's next issue for a begun occurrence that stands, of an element the program declares no start
 Event, keeps a state well-formed: it holds no reservation, so nothing queued begins what it waits for. -/
 theorem openItem_wellFormed {s : State} (formed : WellFormed program s) (kind : OpenKind) {occurrence : Occurrence}

@@ -126,6 +126,13 @@ theorem unparked_erase (m : ParkedMap) (consumed : List Parked) :
         exact ⟨⟨k, flow⟩, mem_unparkedOf.mpr ⟨listed, by simpa using inside⟩, rfl⟩
     rw [keyed]
 
+/-- **Multiplicity of the parked arrivals** (K0.14): parking an occurrence that is not parked adds one arrival; the one
+caller parks only then (`Feature.Flow`'s `contains` test). -/
+theorem park_size (state : State) (waiting : Parked) (unparked : state.slots.parkedMap.contains waiting.occurrence = false) :
+    (state.park waiting).slots.parkedMap.size = state.slots.parkedMap.size + 1 := by
+  rw [park_eq, Std.ExtTreeMap.size_insert, unparked]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+
 theorem unpark_eq (state : State) (consumed : List Parked) :
     state.unpark consumed =
       { state with

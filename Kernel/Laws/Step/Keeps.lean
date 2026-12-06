@@ -510,16 +510,18 @@ theorem microStep_concludes {side : Program → State → Prop} (phases : BodyPh
   exact ⟨absorbed, ⟨absorb_keeps phases pipeline kept.1 absorbed_, absorb_keeps sidePhases sidePipeline kept.2 absorbed_⟩,
     concluded⟩
 
-/-- **Multiplicity of the queues** (K0.14): a micro-step's conclusion grows the token queue, the signal queue and the
-outboxes by exactly the batches it moves (`written`'s, once the hooks ran), when its body began at `state`, whose queue
-keys belong to units that ran (`Laws.State.QueuesKeyed`), under a unit that had not run and is not the seed's: the
-body and the hooks queue only into the batches (`Laws.State.QueuedFrom`), so the unit's keys stay absent, and the
-group roots are fresh (`GroupsFresh`) and apart from every unit's signal step (`GroupsApart`). -/
+/-- **Multiplicity of the journal and the queues** (K0.14): a micro-step's conclusion adds one transition, and grows
+the token queue, the signal queue and the outboxes by exactly the batches it moves (`written`'s, once the hooks ran),
+when its body began at `state`, whose queue keys belong to units that ran (`Laws.State.QueuesKeyed`), under a unit that
+had not run and is not the seed's: the body and the hooks keep the transitions (`Framed`) and queue only into the
+batches (`Laws.State.QueuedFrom`), so the unit's keys stay absent, and the group roots are fresh (`GroupsFresh`) and
+apart from every unit's signal step (`GroupsApart`). -/
 theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKey} {cause : Cause}
     {element : Option ElementId} {owner : ScopeOccurrenceId} {state mid after : State}
     (framedMid : Framed base { state with issuing := unit, issueNext := 0 } ctx.program mid)
     (keyed : Laws.State.QueuesKeyed state) (unrun : state.transitions.contains unit = false)
     (unseeded : unit ≠ .ofRoot .seed) (concluded : conclude hooks ctx unit cause element owner mid = .ok after) :
+    after.transitions.size = state.transitions.size + 1 ∧
     ∃ written : State, after.queuedTokens.size = written.queuedTokens.size + written.batchTokens.length ∧
       after.queuedSignals.size = written.queuedSignals.size + written.batchSignals.length ∧
       after.outboxes.size = written.outboxes.size + if written.batchIntents.isEmpty then 0 else 1 := by
@@ -533,7 +535,10 @@ theorem conclude_grows (framing : Framing hooks base) {ctx : Ctx} {unit : UnitKe
   have absent := keyed.absent unrun unseeded
   have signal : ∀ index, unit.signalUnit index ∉ written.queuedSignals := fun index inside =>
     absent.2.1 index (queuedMid.2.1 _ (queuedWritten.2.1 _ inside))
-  refine ⟨written, Laws.State.queueBatch_tokens_size grouped fun index inside =>
+  have journal : (written.queueBatch unit grouped).transitions.size = state.transitions.size + 1 := by
+    rw [Laws.State.queueBatch_grouped_eq, (framing.written journalled notifying writing).2.1.1, ← transitions]
+    exact Laws.State.Keyed.size_insert_fresh (Laws.State.getElem?_of_contains unrunMid)
+  refine ⟨journal, written, Laws.State.queueBatch_tokens_size grouped fun index inside =>
       absent.1 index (queuedMid.1 _ (queuedWritten.1 _ inside)),
     Laws.State.queueBatch_signals_size (fun index _ => ?_) fun i _ j _ same => ?_,
     Laws.State.queueBatch_outboxes_size grouped fun inside => absent.2.2 (queuedMid.2.2 _ (queuedWritten.2.2 _ inside))⟩

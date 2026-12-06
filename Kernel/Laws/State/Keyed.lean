@@ -476,6 +476,17 @@ theorem mem_refold {f : ν → ν} {m : TreeMap κ ν compare}
   obtain ⟨other, otherIn, rfl⟩ := mem_refold_of inside
   rwa [apart other otherIn old member same] at inside
 
+omit [Std.LawfulEqOrd κ] in
+/-- Inserting under a key the map does not hold grows it by one (multiplicity, K0.14). -/
+theorem size_insert_fresh {μ : Type} {m : TreeMap κ μ compare} {k : κ} {v : μ} (absent : m[k]? = none) :
+    (m.insert k v).size = m.size + 1 := by
+  simp [Std.ExtTreeMap.size_insert, Std.ExtTreeMap.contains_eq_isSome_getElem?, absent]
+
+omit [Std.LawfulEqOrd κ] in
+/-- The list view holds one value per entry. -/
+theorem length_values (m : TreeMap κ ν compare) : (values m).length = m.size := by
+  simp [values, Std.ExtTreeMap.length_toList]
+
 /-- Inserting entries under distinct keys the map does not hold grows it by their number (multiplicity, K0.14). -/
 theorem size_foldl_insert {α μ : Type} (k : α → κ) (v : α → μ) :
     ∀ {l : List α} {m : TreeMap κ μ compare}, (∀ a ∈ l, k a ∉ m) → (l.map k).Nodup →
