@@ -162,7 +162,7 @@ The kernel states its rules declaratively in [`Kernel.Laws.State`](../../Kernel/
 
 | Lane | Covers | Reopen trigger |
 |---|---|---|
-| concurrency | order invariance of concurrent branches, regions, races and concurrent occurrences | `SchedulesAgree` resumes with [#163](https://github.com/mbackschat/bpmn-lean-experiment/issues/163) |
+| concurrency | order invariance of concurrent branches, regions, races and concurrent occurrences | `SchedulesAgree` resumes with [#163](https://github.com/mbackschat/bpmn-lean-experiment/issues/163); since K3 (2026-12-06) it is stated over `Step.enabledUnits` ([CIB-LIM-0061](../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0061--a-closure-runs-every-queued-signal-batch-whole-before-any-token-moves-or-idle-check-completes)), and the standing schedule sweep checks every admitted `orderInvariant` scenario against it |
 
 The rows that stay `done` closed on lanes of the deleted library; P7 restated their former theorems on the kernel or closed them as not applicable ([`Kernel.Proofs.Former`](../../Kernel/Proofs/Former.lean)), and one stays open with the concurrency lane ([#163](https://github.com/mbackschat/bpmn-lean-experiment/issues/163)):
 
