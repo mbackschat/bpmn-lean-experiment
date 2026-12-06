@@ -88,21 +88,16 @@ Module shape: rewrite-2 adds an estimated 15,000 or more proof lines, so about 2
 - H3's bound-time witness: 8–16 h plus two hosted cycles (H).
 - J's per-execution retry granularity: 2–4 h raw (H), 5–32 h at ×2.5–8.
 - K5's module splits: about 2–5 h at the proof wave's split rate (H).
-- DC26's Contract-side law sites (about 50 by T73's grep), 1.5–4 h raw (H): about 2–6 h at K0's ratio.
-- K0's priced unmeasured items at K0's ratio: DC12's `Phases.compacts` 4–16 h raw (**costly**), DC21's remaining linear sites 1–3 and unproved equivalences 0.5–1.5, DC25's `commitScopes` laws and witness 1–2.5, DC14's share 2.5–4: 9–27 h raw, 13–43 h.
-- K0's composed law port (T68's estimate 7–13 h raw, calibrated at K0.10): 10–21 h; DC24's activation-counter half, moved from K0.8 to K0.12 (K0.8 found that `StartsCounted` needs a completed call's counters until the input ends, so pruning at the leave needs either restated count invariants with an injectivity proof for called instance identifiers or a structural counter; **costly**, crosses Call, State and Step laws), H 4–10 h raw: 6–16 h.
 - K5b's L1 excess pairing, 2–5 h raw (unmeasured): 5–13 h.
-- K5a's items moved from K0.14 (2026-12-06), unmeasured and not yet in the sum below, which K0's landing ledger re-prices: DC18's waiting-Task clause 10–30 h raw (its (D) 6–16 h, **costly**), the parked record stands 4–10 h (**costly**), and the held, Multi-Instance-run and compensation-run creation laws 3.5–8 h: together 17.5–48 h raw.
+- K5a's items moved from K0.14 (2026-12-06), unmeasured: DC18's waiting-Task clause 10–30 h raw (its (D) 6–16 h, **costly**), the parked record stands 4–10 h (**costly**), and the held, Multi-Instance-run and compensation-run creation laws 3.5–8 h: together 17.5–48 h raw, about 44–120 h at ×2.5.
 - K0.10b's K5 inputs (2026-11-20; [record](REWRITE-2-PROPOSAL.md#k010b-breadth-probes-2026-11-20)): the generic diamond and its unit declarations about 16,300 lines (10,800–27,500), 5.7–8 h raw, replacing T4c's per-hook footprint figure rather than adding to it; the `Apart` bridge with per-kind profiles about 3,300–4,300 lines, 2–4 h raw, no per-pair proof; the `Frame` half of DC29 (restating the counted primitives content-only), the Inclusive join's readiness readers (0.5–1 h), `Caught.found`'s provenance, the progress half of a call's return and the contest laws of withdrawing Signal receivers, all unmeasured; per-class remainders 0.25–3 h raw each ([probes](REWRITE-2-PROPOSAL.md#k010b-breadth-probes-2026-11-20)); compensation's part about 4.7–26 h and the layered assembly's premises about 5–12 h, both at ×2.5 (P17, P18). Re-taken at K5's start with the unit count.
 - A3's K5b upkeep if A3 lands after K5b: 0.6–1.3 h.
 - HD7's host configuration pinned per instance (H3, with the `Bounds` record K0 already carries), 3–6 h raw estimated (dossier HD7), and H3's `cancelInstance` upkeep under 0.2 h: about 8–16 h at ×2.5.
-- K0.9's state-codec interning with its witness rework (T75), H 1.5–3 h raw TypeScript: about 2–5 h at K0's ratio.
-- The register's new K0 enforcers (the multiplicity law per writer with the ported mutant, the public-fields test, the exit `75` assertion, guard 7's repair): 0.5–1 h raw (H), about 1–2 h at K0's ratio.
 - The register's new small enforcers outside K0 (K1's dynamic-code scan, K2's comparator refusal, A1's moddle scan and warning data, J's empty-engine check, H3's locator test, P1's journey scan, R's readiness-report test): about 1–2 h raw TypeScript (H), 8–16 h at ×8.
 - K1's two new enforcers (the type-aware whole-value comparison scan and the hosted 70% timeout step): 1.5–3 h raw TypeScript (H), 12–24 h at ×8.
-- No estimate on file, each covered by its stage's stop condition (besides the items each stage row names in its Unmeasured column): K0's landing (review, hosted run and fix rounds, P8's reconciliation, and the two DC3 witnesses' disagreement-ledger entries once the hosted run retains their evidence); K0.9's spine hook in the state codec (T75); OD3's host-side raises' capacity witnesses (H3); DC16's pending-positions ghost, the U1 freshness invariants, one congruence lemma per recursive state reader and the footprint ratio over all 53 units (K5); K0's Signal witness scenario; K5a's Call-recursion account and #163's clauses; K5b's L2 assembly and unsampled `raise` paths (the class to watch); #75's evidence replay; K3's compensation priority.
+- No estimate on file, each covered by its stage's stop condition (besides the items each stage row names in its Unmeasured column): OD3's host-side raises' capacity witnesses (H3); DC16's pending-positions ghost, the U1 freshness invariants, one congruence lemma per recursive state reader and the footprint ratio over all 53 units (K5); K5a's Call-recursion account and #163's clauses; K5b's L2 assembly and unsampled `raise` paths (the class to watch); #75's evidence replay; K3's compensation priority.
 
-Provisional sum of the ranges on file: about 246–460 h, with `asyncAfter`'s upper end open, which would bring the plan to about **659–1,155 active hours** (2026-11-19, after K0.8: its probe procedure, DC3, DC19 and the held state's law are done and leave the list; DC24's counter half and T75's interning join it).
+Provisional sum of the ranges on file: about 256–487 h, with `asyncAfter`'s upper end open, which would bring the plan to about **669–1,182 active hours** (2026-12-06, at K0's landing: K0's priced items, its composed law port, DC24's counter half, DC26's Contract-side law sites, K0.9's interning and the register's K0 enforcers are spent and leave the list, and K5a's items from K0.14 join it; the [K0 landing ledger](#k0-landing-ledger) prices what remains).
 
 Designated behavior changes at K2: a never-issued key below a removed subtree reads stale (`interrupted-before-wait`) instead of failing an invariant (`lost_case`, KD1); under `orderInvariant`, Signal receivers and Conditional firings are ordered by structural key (KD1), so standards-profile scenarios are compared up to KD5's activation bijection, with one witness whose public numbering differs; a held activity is published as held, not active, after its interpretation review (PD2); the host view lists open waits by public reference instead of container order (KD1, `Host.lean:209`), with its own witness. The join keeps its public firing choice; only internal keys change (T4c), except that under `orderInvariant` an Inclusive firing's continuing occurrence is the consumed one with the greatest position (DC16), within KD5's bijection. At K3: the closure work measure counts created entries, so CIB-LIM-0016's twin witnesses are placed again (KD8). From the [K0 design revision](REWRITE-2-PROPOSAL.md#k0-design-revision-2026-11-18): under `orderInvariant`, 5 standards-profile journals gain one idle transition and 3 more plus 1 unit-replay case gain one transition (V1, DC16 and DC22); a Parallel join's excess consumption takes the least position, and the compensation records of one closure run in reverse structural order, those of one subject concurrently, a dependent pair the structural order cannot order being refused (DC15 (b), and (c) by candidate (iii)). The defect fixes DC3 and DC19 change CIB-profile results and are classified as current-kernel defects, each with its red/green witness and register entry. Landed in K0 besides, none in a member the CIB comparison reads (`packages/differential/src/comparator.ts`): under `orderInvariant`, 13 journals relabel a compensation run's readiness transition from `signal:complete` to `signal:compensationReady` and 2 Transaction cancellations gain one transition without facts (DC30, `8d5ed34bf`); under every profile, 27 results name a restored compensation context by its subject occurrence, its element and activation, a Multi-Instance body's with the role `multiInstanceBodyCompensationContext` (R12c, `7973c7470`); and one Script Task's effect arguments are listed in name order (P08, `99c5026d0`).
 
@@ -139,6 +134,7 @@ The owner decided every item on 2026-11-17 ([owner decisions](REWRITE-2-PROPOSAL
 | O-T65, the closure budget as an HD7 host capacity (decided 2026-11-18) | K0 builds the capacity's shape; H3 proposes its default from the hosted bound-time witness; the owner sets it if it would refuse a closure within today's `closureBound` and `closureWorkBound` (conditional item below) |
 | Tooling: the pinned pnpm 12.18.0 installed on the development machine (owner's choice 2026-11-18, installed 2026-11-19) | local; blocks nothing |
 | **Open (2026-11-19), blocking nothing:** six promises with no checkable form, each proposed for restatement to its checkable part with a recommendation in the [promise register](REWRITE-2-PROPOSAL.md#promise-register): the open-item publication as "one generic projection" (ARCHITECTURE-SPEC:60); no claim exceeds the declared evidence; the three denominators; product names and shapes out of the kernel; no CIB PVM transplant; EP:63's "every new projection first gets a verifier mutation" | the register; its current text stays in force until the owner decides |
+| **Open (2026-12-06), decided with K0's acceptance:** K0's exit promises DC21's cost witnesses for both kernels; they exist for the TypeScript kernel. Recommendation: restate it as TypeScript operation counts with the Lean kernel's cost bounded by the oracle's per-run deadline, since the Temporal Workflow runs TypeScript and Lean runs only in the oracle; the alternative is a Lean timing witness at N and 2N, 4–8 h raw and noisy. Dependabot PR #192 bumps `actions/upload-artifact` to 7.0.2; its Verify fails because `scripts/cib-evidence-shards.test.ts` pins `# v7.0.1`, so approving it needs that test's pin moved with it | owner decision |
 | **Conditional**, asked only if its trigger occurs: DC8's refusal of an uncovered asynchronous position under `orderInvariant` (if J's `asyncAfter` misses its budget, asked before K5b); V3's narrowing of FLOW-SEMANTICS-SPEC:52 and `CIB-DEV-0002` (if KD5's internal-state relation proof fails in K5b); O-T65's default (if the bound-time witness would refuse a closure within today's `closureBound` and `closureWorkBound`, the owner sets it, since lowering a ratified bound is the owner's call) | K5b; K5b; H3 |
 
 ## Proof wave
@@ -171,6 +167,53 @@ HIGH stage agents author kernel feature, admission and laws modules in Lean and 
 | Stage | Landed | Elapsed against budget | Stalls | Design risks found |
 |---|---|---|---|---|
 | Preparation (dossier, calibration, plan) | 2026-11-17, `c1c4eccfc` (PR #190) | about 14 h wall clock by the session's own record (not reproducible from git, whose history was rewritten when it landed: 38 of 49 commits carry 18:00 timestamps); no budget was set beyond 3 h per spike, which every spike kept | one usage-limit stop of the planning agent; one review round and one audit round | the comparison first misstated its own rows; K0 could not land while K4 re-proved the laws; J's shapes changed state under the proofs; all corrected before K0 |
+
+## K0 landing ledger
+
+What remains to the goal after K0, priced for K0's acceptance (2026-12-06; the [K0 reconciliation record](PRACTICAL-CIB7-COVERAGE-TARGET.md#k0-reconciliation-record) states what K0 changed). Prices are raw hours and unmeasured unless a calibration is named. They are priced here and not yet in the sum above: together about 57–112 h raw (proof and promise gaps 36–73, performance 18–33, evidence 3–5.5, without the owner's Lean timing witness and the held map's shape change), about 143–280 active hours at the Lean rate of ×2.5 and more where the work is TypeScript (×8).
+
+K0's own spend: K0.1–K0.7 took 19.2 agent-wall hours; K0.8–K0.14's figures are in the status paragraphs below, except K0.12, which was not tallied, so K0's total is unmeasured; P8's re-run, disclosed as costly at 5.5–10 h raw, was not tallied either. K0 spent the provisional items it owned (DC12's `Phases.compacts`, DC21's remaining linear sites and equivalences, DC25's `commitScopes` laws, DC14's share, the composed law port, DC24's counter half, DC26's Contract-side law sites, K0.9's interning and the register's K0 enforcers: 34–93 active hours on file), and moved three items to K5a (17.5–48 h raw), both reflected in the sum above. T75's spine hook in the state codec is not needed: the TypeScript scope key stayed canonical text (`9ecd2c357`), and the host refuses a committed state that holds a unit key (`packages/temporal-host/src/kernel-port.ts`).
+
+Proof and promise gaps:
+
+| Item | Price, raw | Lands in |
+|---|---|---|
+| Under `orderInvariant` no registered statement orders one Multi-Instance element's begins by activation (`registered_beginOrder` is stated for `declarationDepthFirst`, KD5); lift `assign_instances` (`NumberedCompacts.lean`) | 1–3 h | K5a |
+| The diamonds' bridge to the registered dispatch: T57's arrival path equals `arrival`'s body under element facts; T56 needs real bodies proved equal to its token and signal units and `offerWrites` quiet where no open Conditional item matches | T57 3–6 h; T56 1–2 agent-days (**costly**) | K5a |
+| `Laws.Step.compact_runs_size`'s premise that the commit's renaming maps no two runs onto one key, discharged for the real commit | 2–5 h | K5a |
+| The reference index's completeness: no law states that `Ctx.refOccurrences` and `itemDetail?` see every item the former scan saw (no admitted model gives an item a Multi-Instance body owner) | 2–4 h | K5a |
+| No theorem derives `ReferencesPlaced` from admission's reference check (DC18 default flow); whether DC18 needs a downstream-motion law is unverified | 2–4 h; unpriced | K5a |
+| #196: L1b (queued readiness signals fit their run: `compensation-join-unreadied`, `compensation-end-unheld`, `compensation-join-missing` for an unreadied join) and L3 (`advance_spec`'s progress clause) are open; L2 (`group-key-collision`) is open; runtime checks fail closed. `compensation-join-blocked` is excluded (`Proofs.Compensation.readied_join_unblocked`) | L1b 5–8 h; L3 unpriced; L2 2–4 h plus 4–8 h (**costly**, crosses admission, Multi-Instance and Step) | K5a |
+| `offerParked`'s two invariant failures are unproved unreachable; `UnitKey.offers` counts a readiness unit a parked occurrence triggers | 1–3 h | K5a |
+| #106: a Multi-Instance body's group record snapshots stale `nrOf*` counters; needs an interpretation and a CIB witness | 2–4 h and one probe | K5a |
+| Host decode checks: a widened `offerSeed` is checked by TypeScript only; `RenameCovered`'s standing, issued and fresh facts and `BodyOwns` are not checked at decode | 3–6 h | H |
+| `SchedulesAgree` (#163), `DTB-COMMUTE-01` and `SettleRuns` | **costly**, unpriced here (K5a's and K5b's rows carry their budgets) | K5 |
+| PLAN's K0 row promises DC21's cost witnesses for both kernels; they exist for TypeScript, and the Lean kernel's cost is bounded only by the oracle's per-run deadline. Restating the exit narrows a promise, so it is the owner's | restatement 0.2 h; a Lean timing witness at N and 2N 4–8 h | owner decision |
+| `lookupRun` has no cost witness: its whole-family mutant stays under the 1.5 bound at every measured size up to 4,096 runs (1.25, 1.34, 1.48 at 1,024, 2,048, 4,096; `3202dee2f`), and by extrapolation is not separable below about 8,000 | 1–2 h and lane time | when Multi-Instance run counts approach 8,000 |
+
+Performance and capacity:
+
+| Item | Measured | Price, raw | Trigger |
+|---|---|---|---|
+| The oracle's 10 s per-run deadline against `automatic-loop-tail-at-closure-bound` | about 4.3 s user at low load after `77a05ebbd`; failed once hosted on `2a30a8769` | compaction's position pass, 2–4 h | any closure-bound slowdown |
+| The Temporal Workflow task's 5,000 ms isolate timeout against `automatic-loop-tail-at-closure-bound` | 4.5 s test time hosted at `c0141a488`; six failures on the branch and one on a measurement branch; TD-008 open | unpriced; the same compaction pass as the row above | any closure-bound slowdown, H3 |
+| TypeScript keys compared by parsing text | `decimalAt` 34%, `compareScopeText` 22%, `issueEnd` 19% of a commit at N400 | a 2–4 h spike first (**costly** candidate) | O-T65's activation margin, H3 |
+| Rebuild cascades from realized equation lemmas (`simp [f]`) | one instance, 129 to 2 modules | about 4–5 h (**costly**) | a guard, structural class |
+| Guard 15 headroom | clean-build mean 192.1 s of 200 s at K0.14 (readings 182–203 s across K0) | none | each stage's growth |
+| Files at or near the 1,200-line ceiling (nonblank, at `7980bf35d`): `Laws/Compensation` 1,200, `Laws/Step/CompactedKeys` 1,167, `Laws/State` 1,114, `Laws/State/Slots` 1,099, `Laws/State/Frames` 1,093, `Laws/State/Invariant` 1,090, `Laws/Step` 1,069, `Laws/MultiInstance` 1,050, `Laws/Step/Covers` 1,003; `step.ts` 593 of its 600 | | a split along an owned contract when next grown | guard 10 |
+| `hostView`'s climb to the instance root; the retained and called-instance filters, renames per issuing commit and `instanceItem?` | 9.9–14.1% of a commit; below 5% each | 1–3 h; 9–17 h (**costly**) | a raised state bound; hundreds of called instances |
+
+Evidence and behavior:
+
+| Item | Price, raw | Lands in |
+|---|---|---|
+| Standards-profile (`orderInvariant`) outputs are retained nowhere, so a change in both kernels under it reaches no committed oracle | a retained standards dump with a guard, 2–4 h | K1 or K5 |
+| `662755da4` changed a CIB-profile Signal payload on source reading, without a retained CIB witness | one witness in the next batched CIB run | next CIB window |
+| A replay at `9e4cf2bff` failed before CIB answered, cause unknown; the re-dispatch passed | none until it recurs (`bcacd456c` then shows Maven's output) | — |
+| #187 (an over-refusal), #188 (documentation, 0.5 h), #197 (an activation default, 0.5–1 h) | as given | A or K5; docs; H |
+| The Conditional-lifetime record's open over-refusal: a Scope the walk enters without stopping reads its ending names, so a Sub-Process holding an `isPresent` boundary beside a concurrent writer is refused although its order is immaterial (conservative, standards profile only) | unpriced: no witness model measures its reach | K5a, with the order-invariance surface |
+
+Engineering smells reported and not fixed, none a behavior claim: comparators by `orientCmp` (`KeyOrder.lean`); duplicate fold-size lemmas (`Map.foldl_insert_size`, `Keyed.size_foldl_insert`); the `Framed` literal built three times and `compact_runs_perm`'s duplicated binder; dead replace-branch bookkeeping in `park` and `putItem`, paid for in proofs; the unused `WellFormed.itemBelow`; the held map storing a value its key determines (a 2–4 h shape change across Lean, TypeScript, the codec and the laws, so **costly** as non-local rework, and outside the totals above).
 
 ## Exact resume point
 
@@ -245,15 +288,17 @@ Moved to K5a (row above), each priced and unmeasured:
 - DC23's parked-record-stands form.
 - The creation laws for held, Multi-Instance-run and compensation-run records.
 
-The hosted Verify run on `2a30a8769` failed once, at the oracle's 10 s per-run floor, on the closure-bound witness `automatic-loop-tail-at-closure-bound`. Every unit-key comparison went through boxed closures. A plain comparator (`77a05ebbd`) cut that run's CPU by about 14% with byte-identical output, to about 4.3 s at low load. No bound changed.
+The hosted Verify run on `2a30a8769` failed once, at the oracle's 10 s per-run deadline, on the closure-bound witness `automatic-loop-tail-at-closure-bound`. Every unit-key comparison went through boxed closures. A plain comparator (`77a05ebbd`) cut that run's CPU by about 14% with byte-identical output, to about 4.3 s at low load. No bound changed.
 
 Owner decisions (2026-12-06):
 - DC21's indexes are bounded by guard 15's seconds alone.
 - The build-time review keeps three hosted threads and `-O3`. It admits only low-downside, high-gain levers, and no module merge met that bar.
 
-Next action: P8's re-run, then K0's landing (combined cold review, hosted run, priced ledger, owner acceptance).
+K0's landing (2026-12-06): P8's re-run is the [K0 reconciliation record](PRACTICAL-CIB7-COVERAGE-TARGET.md#k0-reconciliation-record), and the [K0 landing ledger](#k0-landing-ledger) prices what remains; code head `7980bf35d`, PR #195.
 
-Owner items: six proposed promise restatements and K0.10b's failure-code item (P13 F4), blocking nothing, and three conditional items ([owner-blocked work](#owner-blocked-work)); O-T65 and V1 were decided by the root under the owner's delegation on 2026-11-18, and the owner installed pnpm 12.18.0 on 2026-11-19.
+Next action: the owner's acceptance of K0 and the merge of PR #195; K1 follows.
+
+Owner items: DC21's cost witnesses for both kernels (a promise restatement from K0's landing ledger, decided with K0's acceptance); six other proposed promise restatements, K0.10b's failure-code item (P13 F4) and Dependabot PR #192 (`actions/upload-artifact` 7.0.2, a dependency change), blocking nothing; and three conditional items ([owner-blocked work](#owner-blocked-work)); O-T65 and V1 were decided by the root under the owner's delegation on 2026-11-18, and the owner installed pnpm 12.18.0 on 2026-11-19.
 
 Oracle: the guardrails, both kernels and the retained CIB evidence on every scenario.
 
