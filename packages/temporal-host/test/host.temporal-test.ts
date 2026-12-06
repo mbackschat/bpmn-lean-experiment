@@ -34,6 +34,8 @@ import { ScheduleCreation, timerFiringWorkflowType, type CommandAnswer } from "@
 import { createCachedLocalEnvironment, runScenario } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostWorker, replayHistory, type EffectRequest } from "@bpmn-lean/temporal-host/worker";
 
+import { firstDisagreement } from "./large-values.ts";
+
 const projectRoot = new URL("../../../", import.meta.url);
 const taskQueue = "bpmn-lean-temporal-host-test";
 const deadlineMs = 20_000;
@@ -225,7 +227,7 @@ test("chain handoff mid-population: Multi-Instance bodies continue as new with t
     const { program, scenario } = await retainedCase(path);
     const prefix = workflowId("mi-chain");
     const hosted = await runScenario(program, wire(scenario), { client, workflowIdPrefix: prefix, historyEventBudget: 12 });
-    assert.deepEqual(wire(hosted), wire(runKernelScenario(program, scenario)), path);
+    assert.equal(firstDisagreement(wire(hosted), wire(runKernelScenario(program, scenario))), null, path);
     let runs = 0;
     for (let runId: string | undefined = undefined; ; runs += 1) {
       const history = await environment.client.workflow.getHandle(`${prefix}-1`, runId).fetchHistory();
@@ -436,6 +438,6 @@ test("the scenario runner on external scheduling returns the kernel's canonical 
   ]) {
     const { program, scenario } = await retainedCase(path);
     const hosted = await runScenario(program, wire(scenario), { client, workflowIdPrefix: workflowId("scenario") });
-    assert.deepEqual(wire(hosted), wire(runKernelScenario(program, scenario)), path);
+    assert.equal(firstDisagreement(wire(hosted), wire(runKernelScenario(program, scenario))), null, path);
   }
 });

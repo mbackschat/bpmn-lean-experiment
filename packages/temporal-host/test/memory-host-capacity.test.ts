@@ -13,6 +13,7 @@ import type { HostConfig } from "../src/protocol.ts";
 import type { JsonValue } from "../src/port.ts";
 import type { MemoryProcessHost } from "../src/memory-host.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
+import { firstDisagreement } from "./large-values.ts";
 
 const { createMemoryProcessHost } = await import(new URL("../dist/memory-host.js", import.meta.url).href) as
   typeof import("../src/memory-host.ts");
@@ -62,9 +63,9 @@ async function pair(setup: () => Promise<Readonly<{ host: MemoryProcessHost; pro
   assert.equal(refused.outcome, outcome);
   assert.equal(refused.code, code);
   const after = await observed(overflowing.host);
-  assert.deepEqual((after as { state: JsonValue }).state, (before as { state: JsonValue }).state, "no commit");
-  assert.deepEqual((after as { page: JsonValue }).page, (before as { page: JsonValue }).page, "no publication");
-  assert.deepEqual(((after as { view: { view: JsonValue } }).view).view, ((before as { view: { view: JsonValue } }).view).view,
+  assert.equal(firstDisagreement((after as { state: JsonValue }).state, (before as { state: JsonValue }).state), null, "no commit");
+  assert.equal(firstDisagreement((after as { page: JsonValue }).page, (before as { page: JsonValue }).page), null, "no publication");
+  assert.equal(firstDisagreement(((after as { view: { view: JsonValue } }).view).view, ((before as { view: { view: JsonValue } }).view).view), null,
     "no effect or Timer");
   return fitting.host;
 }
@@ -108,7 +109,7 @@ test("committed state: exactly 256 KiB commits, one byte more refuses the sixtee
   const unchanged = await observed(over.host);
   assert.deepEqual(await over.host.command(workflowId, journey(knob + 1).compliance[15]!),
     { outcome: "rejected", code: "host.capacity.state", revision: null });
-  assert.deepEqual(await observed(over.host), unchanged, "no commit, publication, effect or Timer");
+  assert.equal(firstDisagreement(await observed(over.host), unchanged), null, "no commit, publication, effect or Timer");
 });
 
 test("publication batch: an input publishing exactly 64 KiB commits, one byte more is refused before it is published", async () => {
@@ -157,7 +158,7 @@ test("pending Activities: the thirty-second concurrent effect is planned, a thir
   const unchanged = await observed(host);
   assert.deepEqual(await host.command(workflowId, arm(chainCapacity.pendingActivities + 1)),
     { outcome: "rejected", code: "host.capacity.pendingActivities", revision: null });
-  assert.deepEqual(await observed(host), unchanged);
+  assert.equal(firstDisagreement(await observed(host), unchanged), null);
 });
 
 test("pending Timers: the sixty-fourth durable Timer is armed, a sixty-fifth is refused", async () => {
@@ -167,7 +168,7 @@ test("pending Timers: the sixty-fourth durable Timer is armed, a sixty-fifth is 
   const unchanged = await observed(host);
   assert.deepEqual(await host.command(workflowId, arm(chainCapacity.pendingTimers + 1)),
     { outcome: "rejected", code: "host.capacity.pendingTimers", revision: null });
-  assert.deepEqual(await observed(host), unchanged);
+  assert.equal(firstDisagreement(await observed(host), unchanged), null);
 });
 
 const sizingVariables = fx.sizingVariables;
@@ -195,7 +196,7 @@ test("effect request: an Activity request of exactly 64 KiB is planned, one byte
   const over = await before(knob + 1)();
   const unchanged = await observed(over.host);
   assert.deepEqual(await over.host.command(workflowId, open), { outcome: "rejected", code: "host.capacity.effectRequest", revision: null });
-  assert.deepEqual(await observed(over.host), unchanged);
+  assert.equal(firstDisagreement(await observed(over.host), unchanged), null);
 });
 
 test("effect result: a result of exactly 64 KiB is applied, one byte more halts the chain without applying it", async () => {
@@ -217,7 +218,7 @@ test("effect result: a result of exactly 64 KiB is applied, one byte more halts 
   const halted = await over.arrive(workflowId, sized(1));
   assert.deepEqual([halted.outcome, halted.code], ["unsupported", "host.capacity.effectResult"]);
   const after = await observed(over) as unknown as Readonly<{ state: JsonValue; page: JsonValue; view: { view: JsonValue; halt: { code: string } } }>;
-  assert.deepEqual([after.state, after.page, after.view.view], [unchanged.state, unchanged.page, unchanged.view.view]);
+  assert.equal(firstDisagreement([after.state, after.page, after.view.view], [unchanged.state, unchanged.page, unchanged.view.view]), null);
   assert.equal(after.view.halt.code, "host.capacity.effectResult");
   assert.deepEqual(await over.command(workflowId, fx.completeTask("final", "Final", 1)),
     { outcome: "rejected", code: "host-halted", revision: null }, "a halted chain takes no input");
@@ -338,7 +339,7 @@ test("an emitter whose deferred hand-offs fill its continuation row has its next
   const unchanged = await observed(over);
   assert.deepEqual(await over.command(workflowId, fx.emitterCompletion(last, knob + 1)),
     { outcome: "rejected", code: "host.capacity.continuation", revision: null });
-  assert.deepEqual(await observed(over), unchanged, "no commit, publication, effect or Timer");
+  assert.equal(firstDisagreement(await observed(over), unchanged), null, "no commit, publication, effect or Timer");
   assert.equal((await over.deliver("F", fx.fillerDelivery)).outcome, "committed");
   assert.ok((await over.hostView("R")).view?.openWaits.some((wait) => wait.id.elementId === "Hold"), "the first hand-off reached the receiver");
   assert.equal((await over.command(workflowId, fx.emitterCompletion(last, knob + 1))).outcome, "committed",

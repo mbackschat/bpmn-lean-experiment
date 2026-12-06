@@ -16,6 +16,7 @@ import {
 
 import type { PopulationChain } from "../src/population-memory.ts";
 import type { CommandView, JsonValue, PopulationPort, Wire } from "../src/port.ts";
+import { firstDisagreement } from "./large-values.ts";
 
 const population = await import(new URL("../dist/population.js", import.meta.url).href) as typeof import("../src/population.ts");
 const carry = await import(new URL("../dist/population-carry.js", import.meta.url).href) as typeof import("../src/population-carry.ts");
@@ -100,7 +101,7 @@ test("a fan-out machine of 10,000 pending items crosses the wire flat and comes 
   assert.ok(depth(wire) <= 8, `wire depth ${String(depth(wire))}`);
   // The decoded machine is a 10,000-deep stack, which a structural comparison would recurse through; its wire form is flat.
   const decoded = binding.machineFromWire(JSON.parse(JSON.stringify(wire)) as Wire);
-  assert.deepEqual(binding.machineToWire(decoded), wire);
+  assert.equal(firstDisagreement(binding.machineToWire(decoded), wire), null);
   assert.equal(decoded.budget, machine.budget);
 });
 

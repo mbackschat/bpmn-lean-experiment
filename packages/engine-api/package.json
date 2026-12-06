@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test:built": "node --test --test-concurrency=1 test/*.test.ts",
+    "test:built": "node --import ../../scripts/deep-assert-budget.ts --test --test-concurrency=1 test/*.test.ts",
     "test": "pnpm build && pnpm test:built"
   },
   "dependencies": {

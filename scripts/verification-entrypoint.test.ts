@@ -161,7 +161,7 @@ test("default verification runs every hosted Temporal gate exactly once, on prep
   await assertLineOccursOnce(verifyScriptPath, 'return "$temporal_status"');
   for (const gate of ["test:temporal-host:hosted:built", "test:differential:hosted:built", "test:engine-api:hosted:built"]) {
     await assertLineOccursOnce(verifyScriptPath, `./scripts/pnpm.sh run ${gate} || temporal_status=1`);
-    assert.match(manifest.scripts?.[gate] ?? "", /^node --test --test-concurrency=1 --test-timeout=\d+ --test-force-exit packages\/[\w-]+\/test\/\*\.temporal-test\.ts$/u, gate);
+    assert.match(manifest.scripts?.[gate] ?? "", /^node --import \.\/scripts\/deep-assert-budget\.ts --test --test-concurrency=1 --test-timeout=\d+ --test-force-exit packages\/[\w-]+\/test\/\*\.temporal-test\.ts$/u, gate);
   }
 });
 
@@ -171,7 +171,7 @@ test("the Temporal host gate typechecks its tests before running them", async ()
   ) as { scripts?: Record<string, string> };
   assert.equal(
     manifest.scripts?.["test:temporal-host"],
-    "pnpm build:temporal-host && tsc -p packages/temporal-host/tsconfig.test.json && node --test --test-concurrency=1 packages/temporal-host/test/*.test.ts",
+    "pnpm build:temporal-host && tsc -p packages/temporal-host/tsconfig.test.json && node --import ./scripts/deep-assert-budget.ts --test --test-concurrency=1 packages/temporal-host/test/*.test.ts",
   );
 });
 
@@ -395,7 +395,7 @@ test("the kernel behavior oracle runs in the restored-output integration lane", 
   ]);
   assert.match(
     manifest,
-    /"test:kernel-behavior-oracle:built": "node --test --test-concurrency=1 packages\/differential\/test\/kernel-behavior-oracle\.integration-test\.ts packages\/differential\/test\/row-fixtures\.integration-test\.ts packages\/differential\/test\/closure-reach\.integration-test\.ts packages\/differential\/test\/kernel-unit-pairing\.integration-test\.ts packages\/differential\/test\/opposite-key-order\.integration-test\.ts"/u,
+    /"test:kernel-behavior-oracle:built": "node --import \.\/scripts\/deep-assert-budget\.ts --test --test-concurrency=1 packages\/differential\/test\/kernel-behavior-oracle\.integration-test\.ts packages\/differential\/test\/row-fixtures\.integration-test\.ts packages\/differential\/test\/closure-reach\.integration-test\.ts packages\/differential\/test\/kernel-unit-pairing\.integration-test\.ts packages\/differential\/test\/opposite-key-order\.integration-test\.ts"/u,
   );
   assert.equal(
     verifyScript.split("\n").filter((line) =>

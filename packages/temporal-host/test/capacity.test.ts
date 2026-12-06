@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { JsonValue, PopulationPort, Wire } from "../src/port.ts";
+import { firstDisagreement } from "./large-values.ts";
 
 const capacity = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const publication = await import(new URL("../dist/publication.js", import.meta.url).href) as typeof import("../src/publication.ts");
@@ -108,7 +109,7 @@ test("a large Query answer travels in pages within the Query bound that join to 
     pages.push(page);
     return page;
   });
-  assert.deepEqual(joined, value);
+  assert.equal(firstDisagreement(joined, value), null);
   assert.ok(pages.length > 1);
   for (const page of pages) assert.ok(capacity.canonicalBytes(page) <= chainCapacity.queryBytes);
   // The largest prefix: one more code point would not fit.
