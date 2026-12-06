@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_SignalCalled"
+  targetNamespace="urn:bpmn-lean:test:signal-called">
+<bpmn:signal id="Signal_Go" name="go"/>
+<bpmn:process id="Process_Main" isExecutable="true">
+  <bpmn:startEvent id="S"/><bpmn:parallelGateway id="Fork"/>
+  <bpmn:callActivity id="Call" calledElement="Process_Called">
+    <bpmn:multiInstanceLoopCharacteristics><bpmn:loopCardinality>10</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>
+  </bpmn:callActivity>
+  <bpmn:endEvent id="E1"/>
+  <bpmn:userTask id="Release"/>
+  <bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition signalRef="Signal_Go"/></bpmn:intermediateThrowEvent>
+  <bpmn:endEvent id="E2"/>
+  <bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Fork"/>
+  <bpmn:sequenceFlow id="f2" sourceRef="Fork" targetRef="Call"/>
+  <bpmn:sequenceFlow id="f3" sourceRef="Call" targetRef="E1"/>
+  <bpmn:sequenceFlow id="f4" sourceRef="Fork" targetRef="Release"/>
+  <bpmn:sequenceFlow id="f5" sourceRef="Release" targetRef="Throw"/>
+  <bpmn:sequenceFlow id="f6" sourceRef="Throw" targetRef="E2"/>
+</bpmn:process>
+<bpmn:process id="Process_Called" isExecutable="true">
+  <bpmn:startEvent id="CS"/>
+  <bpmn:intermediateCatchEvent id="Wait"><bpmn:signalEventDefinition signalRef="Signal_Go"/></bpmn:intermediateCatchEvent>
+  <bpmn:userTask id="After"/><bpmn:endEvent id="CE"/>
+  <bpmn:sequenceFlow id="c1" sourceRef="CS" targetRef="Wait"/>
+  <bpmn:sequenceFlow id="c2" sourceRef="Wait" targetRef="After"/>
+  <bpmn:sequenceFlow id="c3" sourceRef="After" targetRef="CE"/>
+</bpmn:process></bpmn:definitions>

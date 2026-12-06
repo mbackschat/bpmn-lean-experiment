@@ -1,0 +1,48 @@
+{
+  "kind": "scenario",
+  "id": "mi-call-parallel-signal-receivers-ten-then-release",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "mi-call-parallel-signal-receivers",
+    "relativePath": "scenarios/open-rows/multi-instance-call-activity/parallel-signal-receivers.bpmn",
+    "sha256": "b1dfe93aad6930d02892cdcdf331215ab845e698edddb8c551c7120d4fd7c0f0",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "s02-complete-Release-1",
+      "occurrence": {
+        "processInstanceId": "Instance_1",
+        "elementId": "Release",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.8",
+      "BPMN 2.0.2 §13.3.7",
+      "BPMN 2.0.2 §10.3.6",
+      "BPMN 2.0.2 §13.3.4",
+      "BPMN 2.0.2 §10.5.4",
+      "BPMN 2.0.2 §10.5.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ParallelMultiInstanceActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ThrowSignalEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}
