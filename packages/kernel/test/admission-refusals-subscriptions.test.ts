@@ -5,13 +5,15 @@
  * writes its payload. A Signal catch names its Signal, and by a non-blank name where names address Signals; a Signal
  * boundary has no kernel meaning yet; a Conditional one is admitted except at a process start, with CIB's write filters only under the each-write reading; Error, Escalation, Compensation and
  * Cancel are caught by boundaries and Event Sub-Process starts only, and a start in an embedded Sub-Process or a Transaction waits for nothing.
+ * Every catching position carries a definition BPMN lists for it and a Timer a time, and an Event Sub-Process a triggered start.
  */
 import {
   activity, append, boundary, cancelTrigger, catchEvent, channel, compensationTrigger, condition, criterion, cycle, date, duration, end,
   errorTrigger, escalationTrigger, eventBased, eventSubProcess, flow, foreign, gateway, juel, literalValue, loop, bool, mapping, message,
-  qName, receiveWork, refusalTests, replace, scope, signal, simpleBoolean, start, task, userWork, variable, computed, text, withFlows,
-  withOptions,
+  qName, receiveWork, refusalTests, replace, scope, signal, simpleBoolean, start, task, unlisted, userWork, variable, computed, text,
+  withFlows, withOptions,
 } from "./admission-refusal-support.ts";
+import { UnlistedTrigger } from "./lean-paired.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
 type Placement = (trigger: Json | string, outputs?: Json[]) => (program: Json) => Json;
@@ -188,6 +190,15 @@ function marked(value: unknown, alternatives: Array<Json | string>, parallelMult
 const multiple = (placed: (program: Json) => Json, alternatives: Array<Json | string>, parallelMultiple = false) =>
   (program: Json): Json => marked(placed(program), alternatives, parallelMultiple) as Json;
 const key = criterion("k", variable("x"));
+
+/**
+ * `T` becomes an interrupting Event Sub-Process whose kind carries no trigger (`unlisted absent`), holding `children`;
+ * the reader writes that for a None start or no start at all.
+ */
+const untriggered = (...children: Json[]) => (program: Json): Json =>
+  append(task(scope("T", eventSubProcess(unlisted(UnlistedTrigger.Absent), true), { children: children.map((child) =>
+    ((Object.values(child)[0] as Json).header as Json).id as string) }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+  ...children);
 
 export const rows: readonly Row[] = [
   // Multiple and Parallel Multiple Events.
@@ -767,6 +778,60 @@ export const rows: readonly Row[] = [
       { dataOutputs: [{ id: "y", itemRef: "Invoice" }] }),
     control: (program) => subscribed(catching(message({ messageRef: "M", name: text("M"), itemRef: "Order" }), output)(program),
       { dataOutputs: [{ id: "y", itemRef: "Order" }] }),
+  },
+  // Definitions the BPMN 2.0.2 tables do not list for a catch (`UnlistedTrigger`), refused under every profile.
+  {
+    code: "event.catch.withoutDefinition",
+    description: "an intermediate catch Event without a definition (Table 10.89 defines a None intermediate Event as a throw)",
+    mutate: catching(unlisted(UnlistedTrigger.Absent)),
+    control: catching(duration("PT1S")),
+  },
+  { code: "event.catch.terminate", description: "a catch Terminate", mutate: catching(unlisted(UnlistedTrigger.Terminate)), control: catching(duration("PT1S")) },
+  { code: "event.catch.link", description: "a catch Link outside a lone Link catch", mutate: catching(unlisted(UnlistedTrigger.Link)), control: catching(duration("PT1S")) },
+  {
+    code: "event.multipleDefinitions",
+    description: "a Multiple catch with a Link (§10.5.1 lists no Multiple Link)",
+    mutate: multiple(catching(named), [unlisted(UnlistedTrigger.Link)]),
+    control: catching(named),
+  },
+  { code: "timer.withoutTime", description: "a catch Timer without a time", mutate: catching(unlisted(UnlistedTrigger.TimerWithoutTime)), control: catching(duration("PT1S")) },
+  { code: "boundary.withoutDefinition", description: "a boundary without a definition", mutate: bounded(unlisted(UnlistedTrigger.Absent)), control: bounded(duration("PT1S")) },
+  { code: "boundary.terminate", description: "a boundary Terminate", mutate: bounded(unlisted(UnlistedTrigger.Terminate)), control: bounded(duration("PT1S")) },
+  { code: "boundary.link", description: "a boundary Link (Table 10.89: not on a boundary)", mutate: bounded(unlisted(UnlistedTrigger.Link)), control: bounded(duration("PT1S")) },
+  { code: "timer.withoutTime", description: "a boundary Timer without a time", mutate: bounded(unlisted(UnlistedTrigger.TimerWithoutTime)), control: bounded(duration("PT1S")) },
+  {
+    code: "start.withoutDefinition",
+    description: "a start subscription without its trigger, which a None start, carrying none, never is",
+    mutate: starting(unlisted(UnlistedTrigger.Absent)),
+    control: (program) => program,
+  },
+  { code: "start.terminate", description: "a process start with a Terminate", mutate: starting(unlisted(UnlistedTrigger.Terminate)), control: starting(named) },
+  { code: "start.link", description: "a process start with a Link", mutate: starting(unlisted(UnlistedTrigger.Link)), control: starting(named) },
+  {
+    code: "timer.withoutTime",
+    description: "a process Timer start without a time",
+    mutate: starting(unlisted(UnlistedTrigger.TimerWithoutTime)),
+    control: starting(duration("PT1S")),
+  },
+  {
+    code: "scope.eventSubProcess.withoutTrigger",
+    description: "an Event Sub-Process whose one start Event has no definition",
+    mutate: untriggered(start("SS", null, [], "T")),
+    control: nested(duration("PT1S")),
+  },
+  {
+    code: "scope.eventSubProcess.withoutTrigger",
+    description: "an Event Sub-Process without a start Event, whose Task would otherwise begin implicitly",
+    mutate: untriggered(activity("U", "manual", { incoming: [], outgoing: [] }, "T")),
+    control: nested(duration("PT1S")),
+  },
+  { code: "start.terminate", description: "an Event Sub-Process started by a Terminate", mutate: nested(unlisted(UnlistedTrigger.Terminate)), control: nested(duration("PT1S")) },
+  { code: "start.link", description: "an Event Sub-Process started by a Link", mutate: nested(unlisted(UnlistedTrigger.Link)), control: nested(duration("PT1S")) },
+  {
+    code: "timer.withoutTime",
+    description: "an Event Sub-Process Timer start without a time",
+    mutate: nested(unlisted(UnlistedTrigger.TimerWithoutTime)),
+    control: nested(duration("PT1S")),
   },
 ];
 

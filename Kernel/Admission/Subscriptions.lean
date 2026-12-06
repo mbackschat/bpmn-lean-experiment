@@ -165,6 +165,21 @@ def definitions (subscription : Subscription) : Option String :=
   else if !subscription.alternatives.isEmpty then some "event.multipleDefinitions"
   else none
 
+/-- The codes of a definition the BPMN 2.0.2 tables do not list for a catch (`UnlistedTrigger`) at one site: none
+written, a Terminate and a Link. -/
+structure UnlistedCodes where
+  absent : String
+  terminate : String
+  link : String
+
+/-- The refusal of an unlisted definition, under every profile, by where it sits (`codes`); a Timer without a time is
+refused at every site, as CIB refuses it at parse (`BpmnParse.java:3595-3597`). -/
+def unlisted (codes : UnlistedCodes) : UnlistedTrigger → String
+  | .absent => codes.absent
+  | .terminate => codes.terminate
+  | .link => codes.link
+  | .timerWithoutTime => "timer.withoutTime"
+
 /-- A catching Event's carried job settings and Data Outputs (AD3). A Timer's `camunda:exclusive`
 (`BpmnParse.java:3602`) and the Event's `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:49-80`)
 are refused. A Data Output of a catch with a Message must be equivalent to the Message's ItemDefinition (BPMN 2.0.2
@@ -255,6 +270,11 @@ def eventSubProcessAfter (seen : Declared) (start : Subscription) (interrupting 
       .ok { seen with escalations }
     | .compensation => .ok seen
     | .cancel => .ok seen
+    -- BPMN 2.0.2 Table 10.86: an Event Sub-Process "MUST have a single Start Event", triggered; pinned CIB refuses
+    -- one without a start Event (`BpmnParse.java:966-968`) and a start without a trigger it reads (`:1149`).
+    | .unlisted form =>
+      .error (unlisted
+        { absent := "scope.eventSubProcess.withoutTrigger", terminate := "start.terminate", link := "start.link" } form)
 
 def eventSubProcess (start : Subscription) (interrupting : Bool) : Option String :=
   match eventSubProcessAfter {} start interrupting with
@@ -286,6 +306,10 @@ def caught (options : ProfileOptions) (reading : Reading) (subscription : Subscr
   | .escalation _ => refusing (some "event.catch.escalation")
   | .compensation => refusing (some "event.catch.compensation")
   | .cancel => refusing (some "event.catch.cancel")
+  -- Pinned CIB refuses a catch whose definitions hold no trigger it reads (`BpmnParse.java:1555`).
+  | .unlisted form =>
+    refusing (some (unlisted
+      { absent := "event.catch.withoutDefinition", terminate := "event.catch.terminate", link := "event.catch.link" } form))
 
 def catchEvent (options : ProfileOptions) (reading : Reading) (subscription : Subscription) : Option String :=
   definitions subscription <|> subscriptionOutputs subscription <|> (caught options reading subscription).refusal
@@ -336,6 +360,10 @@ def boundary (options : ProfileOptions) (reading : Reading) (host : Host) (seen 
         else if seen.cancel then some "boundary.cancel.duplicate"
         else none)
       .ok { seen with cancel := true }
+    -- Pinned CIB refuses a boundary whose definitions hold no trigger it reads (`BpmnParse.java:3347`).
+    | .unlisted form =>
+      .error (unlisted
+        { absent := "boundary.withoutDefinition", terminate := "boundary.terminate", link := "boundary.link" } form)
 
 /-- What a catcher's trigger is read for outside its admission: whether it catches a raised Error, Escalation or Cancel,
 whether that is Cancel, whether it starts a Compensation Event Sub-Process, and the code an Error catch takes, `some
@@ -356,6 +384,7 @@ def catchView (subscription : Subscription) : CatchView :=
   | .message _ => {}
   | .signal _ => {}
   | .condition _ => {}
+  | .unlisted _ => {}
 
 /-- Whether a subscription surely takes an Error of `code` (`none`: of any code, which only a catch-all takes). -/
 def catchesError (subscription : Subscription) (code : Option String) : Bool :=

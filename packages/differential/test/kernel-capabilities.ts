@@ -267,6 +267,9 @@ function throwClaims(thrown: Throw, end: boolean, claims: Claims): void {
     case ThrowTag.Escalation:
       claims.add(end ? "escalationEndEvent" : "escalationIntermediateThrowEvent");
       return;
+    case ThrowTag.Unlisted:
+      claims.unclassified(`unlisted ${thrown.form} ${site} throw`);
+      return;
   }
   assertNever(thrown);
 }
@@ -336,6 +339,9 @@ function subscriptionClaims(subscription: Subscription, site: Site, claims: Clai
     case TriggerTag.Escalation:
       if (site.at === "boundary") claims.add("escalationBoundaryEvent");
       else if (site.at !== "eventSubProcess") claims.unclassified(`escalation ${siteName(site)}`);
+      return false;
+    case TriggerTag.Unlisted:
+      claims.unclassified(`unlisted ${trigger.form} ${siteName(site)}`);
       return false;
   }
   return assertNever(trigger);

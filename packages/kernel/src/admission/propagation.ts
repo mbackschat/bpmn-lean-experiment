@@ -1,6 +1,7 @@
 /** Admission of throw Events, transcribed from `Kernel/Admission/Propagation.lean`. A refusal carries a stable code. */
 import {
-  CompensationReferenceScope, ExpressionTag, MappingDialect, MessageThrowForms, Placement, SignalPayload, ThrowTag, ValueSourceTag, assertNever,
+  CompensationReferenceScope, ExpressionTag, MappingDialect, MessageThrowForms, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
+  assertNever,
   type ElementId, type Expression,
   type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type ValueSource,
 } from "../il/types.js";
@@ -153,6 +154,23 @@ export type Thrown = Readonly<{
 const nothingThrown: Thrown = { refusal: null, endOnly: null, raises: false, compensates: false, errorCode: null, escalates: false };
 
 /**
+ * The refusal of a definition the BPMN 2.0.2 tables do not list for a throw (`UnlistedThrow`), under every profile:
+ * pinned CIB runs a Timer or Conditional throw, and a Link End Event, as a None throw (`BpmnParse.java:1670-1673`,
+ * `:3211-3213`, CIB-LIM-0065); a Link joins an intermediate throw only in a Multiple one (CIB-LIM-0008).
+ */
+export function unlistedThrow(form: UnlistedThrow): string {
+  switch (form) {
+    case UnlistedThrow.Timer:
+      return "throw.timer";
+    case UnlistedThrow.Condition:
+      return "throw.condition";
+    case UnlistedThrow.Link:
+      return "throw.link";
+  }
+  return assertNever(form);
+}
+
+/**
  * `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
  * §10.3.5, §10.5.5 Cancel Event; `BpmnParse#parseEndEvents` refuses it elsewhere), whose Cancel boundary directs the flow
  * after the cancellation (§10.3.5); CIB deploys one without the boundary and rolls back the command that reaches it
@@ -179,6 +197,8 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
       return { ...nothingThrown, compensates: true,
         refusal: (record.payload.activity === null ? null : compensationReference(options, site.reference(record.payload.activity))) ??
           (record.payload.waitForCompletion ? null : "throw.compensation.asynchronous") };
+    case ThrowTag.Unlisted:
+      return { ...nothingThrown, refusal: unlistedThrow(record.form) };
   }
   return assertNever(record);
 }

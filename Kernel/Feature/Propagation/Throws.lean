@@ -159,5 +159,7 @@ def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown :
   | .signal record => throwSignal ctx payload record origin occurrence state
   | .compensation record => throwCompensation header payload record occurrence state
   | .cancel => .ok ((leave state).signal (.raise .cancel origin))
+  -- Admission refuses every unlisted definition (`Kernel.Admission.Propagation.unlistedThrow`).
+  | .unlisted _ => .error (.semanticFailure .invariant "throw-unlisted")
 
 end Kernel.Feature.Propagation

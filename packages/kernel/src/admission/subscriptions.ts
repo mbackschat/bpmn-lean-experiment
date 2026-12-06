@@ -19,6 +19,7 @@ import {
   SignalNames,
   TimerScheduleTag,
   TriggerTag,
+  UnlistedTrigger,
   ValueSourceTag,
   assertNever,
   definitionRefEquals,
@@ -290,6 +291,27 @@ export function definitions(subscription: Subscription): string | null {
   return subscription.alternatives.length > 0 ? "event.multipleDefinitions" : null;
 }
 
+/** The codes of a definition the BPMN 2.0.2 tables do not list for a catch (`UnlistedTrigger`) at one site. */
+export type UnlistedCodes = Readonly<{ absent: string; terminate: string; link: string }>;
+
+/**
+ * The refusal of an unlisted definition, under every profile, by where it sits (`codes`); a Timer without a time is
+ * refused at every site, as CIB refuses it at parse (`BpmnParse.java:3595-3597`).
+ */
+export function unlisted(codes: UnlistedCodes, form: UnlistedTrigger): string {
+  switch (form) {
+    case UnlistedTrigger.Absent:
+      return codes.absent;
+    case UnlistedTrigger.Terminate:
+      return codes.terminate;
+    case UnlistedTrigger.Link:
+      return codes.link;
+    case UnlistedTrigger.TimerWithoutTime:
+      return "timer.withoutTime";
+  }
+  return assertNever(form);
+}
+
 /**
  * A catching Event's carried job settings and Data Outputs (AD3). A Timer's `camunda:exclusive`
  * (`BpmnParse.java:3602`) and the Event's `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:49-80`)
@@ -398,6 +420,10 @@ function eventSubProcessAfter(seen: Declared, start: Subscription, interrupting:
     case TriggerTag.Compensation:
     case TriggerTag.Cancel:
       return null;
+    // BPMN 2.0.2 Table 10.86: an Event Sub-Process "MUST have a single Start Event", triggered; pinned CIB refuses one
+    // without a start Event (`BpmnParse.java:966-968`) and a start without a trigger it reads (`:1149`).
+    case TriggerTag.Unlisted:
+      return unlisted({ absent: "scope.eventSubProcess.withoutTrigger", terminate: "start.terminate", link: "start.link" }, trigger.form);
   }
   return assertNever(trigger);
 }
@@ -447,6 +473,10 @@ export function caught(options: ProfileOptions, reading: Reading, subscription: 
       return refusing("event.catch.compensation");
     case TriggerTag.Cancel:
       return refusing("event.catch.cancel");
+    // Pinned CIB refuses a catch whose definitions hold no trigger it reads (`BpmnParse.java:1555`).
+    case TriggerTag.Unlisted:
+      return refusing(unlisted(
+        { absent: "event.catch.withoutDefinition", terminate: "event.catch.terminate", link: "event.catch.link" }, trigger.form));
   }
   return assertNever(trigger);
 }
@@ -504,6 +534,9 @@ function boundary(options: ProfileOptions, reading: Reading, host: Host, seen: D
       if (seen.cancels.length > 0) return "boundary.cancel.duplicate";
       seen.cancels.push(attached);
       return null;
+    // Pinned CIB refuses a boundary whose definitions hold no trigger it reads (`BpmnParse.java:3347`).
+    case TriggerTag.Unlisted:
+      return unlisted({ absent: "boundary.withoutDefinition", terminate: "boundary.terminate", link: "boundary.link" }, trigger.form);
   }
   return assertNever(trigger);
 }
@@ -532,6 +565,7 @@ export function catchView(subscription: Subscription): CatchView {
     case TriggerTag.Message:
     case TriggerTag.Signal:
     case TriggerTag.Condition:
+    case TriggerTag.Unlisted:
       return noCatch;
   }
   return assertNever(trigger);

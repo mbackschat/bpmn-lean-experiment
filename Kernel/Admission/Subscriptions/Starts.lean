@@ -45,6 +45,12 @@ def triggered (options : ProfileOptions) (reading : Reading) (nested : Bool) (tr
   | .escalation trigger => refusing (raised "start.escalation" <|> escalationTrigger variables trigger)
   | .compensation => refusing (raised "start.compensation")
   | .cancel => refusing (some "start.cancel")
+  -- A None start carries no subscription, so `absent` is a start subscription without its trigger. Pinned CIB runs a
+  -- root start with a Terminate or Link as a None start (`BpmnParse.java:1006-1048`, CIB-LIM-0065) and refuses an Event
+  -- Sub-Process start with one (`:1149`).
+  | .unlisted form =>
+    refusing (some (unlisted
+      { absent := "start.withoutDefinition", terminate := "start.terminate", link := "start.link" } form))
 
 /-- A triggered start's refusal. -/
 def start (options : ProfileOptions) (reading : Reading) (nested : Bool) (subscription : Subscription) :

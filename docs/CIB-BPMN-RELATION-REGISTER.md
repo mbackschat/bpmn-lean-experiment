@@ -28,7 +28,7 @@ The counts below cover only entries recorded by this project, including the sepa
 | CIB interpretations of BPMN gaps or inconsistencies | 41 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 47 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 58 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 59 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -1658,6 +1658,16 @@ BPMN 2.0.2 Table 10.29 makes a Multi-Instance loop's `inputDataItem` the single 
 **Evidence:** Pinned `bpmn/parser/BpmnParse.java:1863-1873` (the element variable, then the `inputDataItem`'s `name` set over it) and `:1881-1883` (the refusal when no collection is given); BPMN 2.0.2 Table 10.29. No retained model holds any of the forms (**H**: CIB binds no item for the unnamed form, read from the parser, not probed).
 
 **Boundary:** Multi-Instance loops on Activities and Sub-Processes counted by `loopCardinality` alone. A loop with neither count nor collection is refused as `multiInstance.withoutCount`, and a collection loop's item rules are [CIB-INT-0014](#cib-int-0014--a-multi-instance-loop-binds-its-collection-and-item-by-the-loops-own-references-not-by-data-associations)'s.
+
+### CIB-LIM-0065 — CIB runs a definition BPMN does not list for a start or throw as a None Event
+
+**Status:** Known limitation within reviewed scope; selected by no profile: admission refuses each form under every profile, as `start.terminate`, `start.link`, `throw.timer`, `throw.condition` and `throw.link`
+
+BPMN 2.0.2 lists the definitions each position takes: a top-level start no Terminate or Link (Table 10.84), an End Event no Timer, Conditional or Link (Table 10.88), and an intermediate throw no Timer or Conditional, which Table 10.89 lists as catches. CIB Seven `2.2.0` deploys each of these forms. A root start's parse reads only the Timer, Message, Signal and Conditional definitions and gives every start the None start behavior first, so a Terminate or Link start runs as a None start. An End Event's parse reads Error, Cancel, Terminate, Message, Signal, Compensation and Escalation and runs any other as a None end; an intermediate throw's reads Link, Signal, Compensation, Message and Escalation and runs any other as a None throw, the token passing through. The reader carries each form (`Trigger.unlisted`, `Throw.unlisted`) and admission refuses it, so a deployment CIB accepts is refused and no admitted model differs in behavior.
+
+**Evidence:** Pinned `bpmn/parser/BpmnParse.java:1006-1048` (`parseProcessDefinitionStartEvent`: the None start behavior at `:1015` and the four definitions it reads), `:3125-3213` (`parseEndEvents`: the definitions at `:3129-3135` and the `// default: none end event` branch at `:3211-3213`) and `:1603-1676` (`parseIntermediateThrowEvent`: the `// None intermediate event` branch at `:1670-1673`); BPMN 2.0.2 Tables 10.84, 10.88 and 10.89. No retained BPMN file holds any of the forms (probe of the 910 tracked BPMN files with the reader, 2026-12-06) (**H**: CIB runs each as a None Event, read from the parser, not probed).
+
+**Boundary:** Root start Events with a Terminate or Link definition, End Events with a Timer, Conditional or Link definition and intermediate throw Events with a Timer or Conditional definition, at every level, each alone (a Multiple one is refused first, `event.multipleDefinitions`; an intermediate Link throw beside others is [CIB-LIM-0008](#cib-lim-0008-pinned-cib-erases-referenced-and-multiple-event-definitions-parallel-multiple-instantiation-and-non-executable-processes)). Outside this entry, because CIB refuses them too: an Event Sub-Process start with no trigger CIB reads (`BpmnParse.java:1149`), an Event Sub-Process without a start (`:966-968`), a catch or boundary with none (`:1555`, `:3347`) and a Timer without a time (`:3595-3597`), which the kernel refuses as `start.terminate`, `start.link`, `scope.eventSubProcess.withoutTrigger`, the `event.catch.` and `boundary.` codes and `timer.withoutTime`.
 
 ## Extension register
 

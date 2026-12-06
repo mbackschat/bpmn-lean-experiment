@@ -183,6 +183,15 @@ export interface ErrorTrigger {
 /** `code = null` catches every Escalation. */
 export interface EscalationTrigger { readonly code: string | null; readonly codeVariable: string | null; }
 
+/**
+ * A catching Event's definition the BPMN 2.0.2 tables do not list for a catch, so it has no trigger: none written
+ * (`Absent`; a None Event throws, Table 10.89), a Terminate, which only ends (Table 10.88), a Link outside a lone
+ * intermediate catch, which `EventRoleTag.LinkCatch` carries (Tables 10.84, 10.86, 10.90; §10.5.1 lists no Multiple
+ * Link), and a Timer giving no `timeDate`, `timeDuration` or `timeCycle` (Table 10.101), which has no time to fire.
+ * Admission refuses each under every profile; a None start carries no subscription.
+ */
+export enum UnlistedTrigger { Absent = "absent", Terminate = "terminate", Link = "link", TimerWithoutTime = "timerWithoutTime" }
+
 /** Guarded type: `feature/subscriptions` owns matching on it. */
 export enum TriggerTag {
   Timer = "timer",
@@ -193,6 +202,7 @@ export enum TriggerTag {
   Escalation = "escalation",
   Compensation = "compensation",
   Cancel = "cancel",
+  Unlisted = "unlisted",
 }
 
 export type Trigger =
@@ -203,7 +213,8 @@ export type Trigger =
   | { readonly tag: TriggerTag.Error; readonly payload: ErrorTrigger }
   | { readonly tag: TriggerTag.Escalation; readonly payload: EscalationTrigger }
   | { readonly tag: TriggerTag.Compensation }
-  | { readonly tag: TriggerTag.Cancel };
+  | { readonly tag: TriggerTag.Cancel }
+  | { readonly tag: TriggerTag.Unlisted; readonly form: UnlistedTrigger };
 
 /**
  * `alternatives` are a Multiple Event's definitions after the first, in document order, and `parallelMultiple` its
@@ -258,6 +269,14 @@ export interface EscalationThrow { readonly code: string; }
 
 export interface CompensationThrow { readonly activity: ElementId | null; readonly waitForCompletion: boolean; }
 
+/**
+ * A throwing Event's definition the BPMN 2.0.2 tables do not list for a throw, so it has no result: a Timer or a
+ * Conditional, which only catch (Tables 10.88, 10.89), and a Link outside a lone intermediate throw, which
+ * `EventRoleTag.LinkThrow` carries (Table 10.88 lists no Link End; §10.5.1 no Multiple Link). Admission refuses each
+ * under every profile; what the definition holds has no meaning on a throw and is not read.
+ */
+export enum UnlistedThrow { Timer = "timer", Condition = "condition", Link = "link" }
+
 /** Guarded type: `feature/propagation` owns matching on it. */
 export enum ThrowTag {
   None = "none",
@@ -268,6 +287,7 @@ export enum ThrowTag {
   Compensation = "compensation",
   Cancel = "cancel",
   Terminate = "terminate",
+  Unlisted = "unlisted",
 }
 
 export type Throw =
@@ -278,7 +298,8 @@ export type Throw =
   | { readonly tag: ThrowTag.Escalation; readonly payload: EscalationThrow }
   | { readonly tag: ThrowTag.Compensation; readonly payload: CompensationThrow }
   | { readonly tag: ThrowTag.Cancel }
-  | { readonly tag: ThrowTag.Terminate };
+  | { readonly tag: ThrowTag.Terminate }
+  | { readonly tag: ThrowTag.Unlisted; readonly form: UnlistedThrow };
 
 // The shared activity envelope
 
@@ -606,7 +627,8 @@ export function throwView(thrown: Throw): ThrowView {
         installs: thrown.payload.payload.map((mapping) => mapping.target), installsAll: thrown.payload.propagateAll !== null,
       };
     case ThrowTag.Message: return { ...none, effect: thrown.payload.binding };
-    case ThrowTag.None: case ThrowTag.Error: case ThrowTag.Escalation: case ThrowTag.Compensation: case ThrowTag.Cancel: return none;
+    case ThrowTag.None: case ThrowTag.Error: case ThrowTag.Escalation: case ThrowTag.Compensation: case ThrowTag.Cancel:
+    case ThrowTag.Unlisted: return none;
   }
   return assertNever(thrown);
 }
@@ -684,7 +706,7 @@ export function triggerView(trigger: Trigger): TriggerView {
     case TriggerTag.Error:
       return { ...none, variables: [trigger.payload.codeVariable, trigger.payload.messageVariable].filter((name) => name !== null) };
     case TriggerTag.Escalation: return { ...none, variables: [trigger.payload.codeVariable].filter((name) => name !== null) };
-    case TriggerTag.Compensation: case TriggerTag.Cancel: return none;
+    case TriggerTag.Compensation: case TriggerTag.Cancel: case TriggerTag.Unlisted: return none;
   }
   return assertNever(trigger);
 }

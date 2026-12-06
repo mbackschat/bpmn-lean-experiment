@@ -192,13 +192,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.link"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.link"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.link"
         }
       }
     },
@@ -240,13 +240,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.terminate"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.terminate"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.terminate"
         }
       }
     },
@@ -423,13 +423,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.subProcessTrigger"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.subProcessTrigger"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.subProcessTrigger"
         }
       }
     },
@@ -453,13 +453,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.subProcessTrigger"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.subProcessTrigger"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.subProcessTrigger"
         }
       }
     },
@@ -498,13 +498,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventSubProcessStart"
+          "refused": "profile.abnormalScopeEnd.withoutOutflow"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventSubProcessStart"
+          "refused": "scope.eventSubProcess.withoutTrigger"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventSubProcessStart"
+          "refused": "scope.eventSubProcess.withoutTrigger"
         }
       }
     },
@@ -688,13 +688,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "profile.abnormalScopeEnd.withoutOutflow"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.link"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.link"
         }
       }
     },
@@ -732,13 +732,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "profile.abnormalScopeEnd.withoutOutflow"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.terminate"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.terminate"
         }
       }
     },
@@ -777,13 +777,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventSubProcessStart"
+          "refused": "scope.eventSubProcess.withoutTrigger"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventSubProcessStart"
+          "refused": "scope.eventSubProcess.withoutTrigger"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventSubProcessStart"
+          "refused": "scope.eventSubProcess.withoutTrigger"
         }
       }
     },
@@ -981,13 +981,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.link"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.link"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.link"
         }
       }
     },
@@ -1032,13 +1032,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.terminate"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.terminate"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "start.terminate"
         }
       }
     },
@@ -1077,13 +1077,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "event.catch.withoutDefinition"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "event.catch.withoutDefinition"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "event.catch.withoutDefinition"
         }
       }
     },
@@ -1317,13 +1317,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "event.catch.terminate"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "event.catch.terminate"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "event.catch.terminate"
         }
       }
     },
@@ -1422,13 +1422,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.timer"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.timer"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.timer"
         }
       }
     },
@@ -1548,13 +1548,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.condition"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.condition"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.condition"
         }
       }
     },
@@ -1659,13 +1659,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.withoutDefinition"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.withoutDefinition"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.withoutDefinition"
         }
       }
     },
@@ -1950,13 +1950,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.link"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.link"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.link"
         }
       }
     },
@@ -2001,13 +2001,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.terminate"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.terminate"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.terminate"
         }
       }
     },
@@ -2046,13 +2046,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.withoutDefinition"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.withoutDefinition"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.withoutDefinition"
         }
       }
     },
@@ -2292,13 +2292,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.link"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.link"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.link"
         }
       }
     },
@@ -2343,13 +2343,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.terminate"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.terminate"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "boundary.terminate"
         }
       }
     },
@@ -2448,13 +2448,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.timer"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.timer"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.timer"
         }
       }
     },
@@ -2616,13 +2616,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.condition"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.condition"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.condition"
         }
       }
     },
@@ -2631,13 +2631,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.link"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.link"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.eventDefinitionOnElement"
+          "refused": "throw.link"
         }
       }
     },

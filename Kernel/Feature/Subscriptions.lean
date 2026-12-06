@@ -146,6 +146,8 @@ def waitKind (ctx : Ctx) (arming : Arming) (subscription : Subscription) : Excep
   | .escalation _ => .ok none
   | .compensation => .ok none
   | .cancel => .ok none
+  -- Admission refuses every unlisted definition (`Kernel.Admission.Subscriptions.unlisted`).
+  | .unlisted _ => .error (.semanticFailure .invariant "subscription-unlisted-trigger")
 
 /-- Open a subscription's item and, when `evaluate`, evaluate it once if Conditional; the item comes back when that
 evaluation fired it. -/
@@ -275,7 +277,7 @@ def fires (ctx : Ctx) (input : StartInput) (subscription : Option Subscription) 
   match input.trigger, (subscription.map (·.trigger) : Option Trigger) with
   | .none, none | .none, some (.timer _) | .none, some (.message _) | .none, some (.signal _)
   | .none, some (.condition _) | .none, some (.error _) | .none, some (.escalation _) | .none, some .compensation
-  | .none, some .cancel => .ok true
+  | .none, some .cancel | .none, some (.unlisted _) => .ok true
   | _, none => .ok false
   | .timer _, some (.timer _) => .ok true
   | .message channel _, some (.message subscribed) => .ok (subscribed.channel == channel)
@@ -283,7 +285,7 @@ def fires (ctx : Ctx) (input : StartInput) (subscription : Option Subscription) 
     .ok ((startAddress ctx.program.options subscribed).any address.matches)
   | .condition, some (.condition trigger) => conditionHolds ctx input trigger
   | _, some (.timer _) | _, some (.message _) | _, some (.signal _) | _, some (.condition _) | _, some (.error _)
-  | _, some (.escalation _) | _, some .compensation | _, some .cancel => .ok false
+  | _, some (.escalation _) | _, some .compensation | _, some .cancel | _, some (.unlisted _) => .ok false
 
 /-! ## Firing -/
 
@@ -465,6 +467,7 @@ def catches (raised : Raised) (trigger : Trigger) : Option Catch :=
   | .timer _ => none
   | .message _ => none
   | .condition _ => none
+  | .unlisted _ => none
 
 /-- Whether an Event Sub-Process whose start is `start` and declares `isInterrupting` as `declared` interrupts its parent:
 as declared, except a Compensation start, to which the attribute "cannot be applied" ([BPMN 2.0.2 Table
@@ -482,5 +485,6 @@ def startInterrupts (start : Subscription) (declared : Bool) : Bool :=
   | .timer _ => declared
   | .message _ => declared
   | .condition _ => declared
+  | .unlisted _ => declared
 
 end Kernel.Feature.Subscriptions

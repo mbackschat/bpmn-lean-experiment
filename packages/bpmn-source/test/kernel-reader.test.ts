@@ -592,6 +592,59 @@ test("semantic choices are emitted in full shape and left to Kernel.Admission", 
   assert.deepEqual(element(compensationInput, "H").activity.payload.envelope.inputs, [{ target: "I", source: { variable: { name: "Prop" } }, dialect: "dataAssociation" }]);
 });
 
+test("a definition the BPMN tables do not list for its position is read as written, for admission to refuse", async () => {
+  const unlisted = (form: unknown): Json => ({ unlisted: { form } });
+  const xsi = `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"`;
+  const timer = `<bpmn:timerEventDefinition><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition>`;
+  const conditional = `<bpmn:conditionalEventDefinition><bpmn:condition xsi:type="bpmn:tFormalExpression" ${xsi}>\${a}</bpmn:condition></bpmn:conditionalEventDefinition>`;
+  const ended = async (definition: string): Promise<Json> =>
+    element(await program(model(`<bpmn:endEvent id="E">${definition}</bpmn:endEvent>`)), "E").event.payload.role.throw.record;
+  // The IL spells Terminate once, as a Terminate End Event's throw; an unlisted Terminate carries the same name.
+  const terminate = await ended("<bpmn:terminateEventDefinition/>");
+  assert.equal(typeof terminate, "string");
+  const caught = async (definitions: string): Promise<Json> =>
+    element(await program(model(`<bpmn:intermediateCatchEvent id="C">${definitions}</bpmn:intermediateCatchEvent>`, `<bpmn:message id="M"/>`)), "C")
+      .event.payload.role.catch.subscription;
+  assert.deepEqual((await caught("")).trigger, unlisted("absent"));
+  assert.deepEqual((await caught("<bpmn:timerEventDefinition/>")).trigger, unlisted("timerWithoutTime"));
+  assert.deepEqual((await caught("<bpmn:terminateEventDefinition/>")).trigger, unlisted(terminate));
+  const multiple = await caught(`<bpmn:messageEventDefinition messageRef="M"/><bpmn:linkEventDefinition name="L"/>`);
+  assert.deepEqual(multiple.alternatives, [unlisted("link")]);
+
+  const started = async (definition: string): Promise<Json> =>
+    element(await program(model(`<bpmn:startEvent id="S">${definition}</bpmn:startEvent>`)), "S").start.payload.subscription.trigger;
+  assert.deepEqual(await started("<bpmn:terminateEventDefinition/>"), unlisted(terminate));
+  assert.deepEqual(await started(`<bpmn:linkEventDefinition name="L"/>`), unlisted("link"));
+
+  const attached = async (definition: string): Promise<Json> =>
+    element(await program(model(`<bpmn:task id="T"/><bpmn:boundaryEvent id="B" attachedToRef="T">${definition}</bpmn:boundaryEvent>`)), "T")
+      .activity.payload.envelope.boundaries[0].subscription.trigger;
+  assert.deepEqual(await attached(""), unlisted("absent"));
+  assert.deepEqual(await attached(`<bpmn:linkEventDefinition name="L"/>`), unlisted("link"));
+
+  assert.deepEqual(await ended(timer), unlisted("timer"));
+  assert.deepEqual(await ended(conditional), unlisted("condition"));
+  assert.deepEqual(await ended(`<bpmn:linkEventDefinition name="L"/>`), unlisted("link"));
+  const thrown = element(await program(model(`<bpmn:intermediateThrowEvent id="I"><bpmn:linkEventDefinition name="L"/><bpmn:terminateEventDefinition/></bpmn:intermediateThrowEvent>`)), "I")
+    .event.payload;
+  assert.deepEqual([thrown.role.throw.record, thrown.alternativeThrows], [unlisted("link"), [terminate]]);
+});
+
+test("an Event Sub-Process carries its triggered start's subscription wherever that start stands, else none", async () => {
+  const kindOf = async (starts: string): Promise<Json> =>
+    element(await program(model(`<bpmn:subProcess id="ESP" triggeredByEvent="true">${starts}</bpmn:subProcess>`)), "ESP")
+      .scope.payload.kind.eventSubProcess;
+  const none = `<bpmn:startEvent id="N" isInterrupting="false"/>`;
+  const timed = `<bpmn:startEvent id="Z"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:startEvent>`;
+  const noneFirst = await kindOf(none + timed);
+  assert.deepEqual(noneFirst, await kindOf(timed + none));
+  assert.deepEqual(noneFirst.start.trigger, { timer: { payload: { schedule: { duration: { value: { literal: { value: "PT1S" } } } }, exclusive: null } } });
+  assert.equal(noneFirst.interrupting, true);
+  const untriggered = await kindOf(none);
+  assert.deepEqual([untriggered.start.trigger, untriggered.interrupting], [{ unlisted: { form: "absent" } }, false]);
+  assert.deepEqual((await kindOf("")).start.trigger, { unlisted: { form: "absent" } });
+});
+
 test("a compensation handler stays in the container that declares it", async () => {
   const compensable = `<bpmn:userTask id="U"/><bpmn:boundaryEvent id="B" attachedToRef="U"><bpmn:compensateEventDefinition/></bpmn:boundaryEvent>`;
   const handler = `<bpmn:manualTask id="H" isForCompensation="true"/>`;

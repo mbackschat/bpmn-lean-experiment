@@ -81,6 +81,8 @@ import {
   TriggerTag,
   UndeclaredWrite,
   UnhandledError,
+  UnlistedThrow,
+  UnlistedTrigger,
   ValueSourceTag,
   WorkTag,
   assertNever,
@@ -262,6 +264,7 @@ const trigger = inductive<Trigger>("Trigger", {
   [TriggerTag.Escalation]: { payload: struct("EscalationTrigger", { code: option(string), codeVariable: option(string) }) },
   [TriggerTag.Compensation]: {},
   [TriggerTag.Cancel]: {},
+  [TriggerTag.Unlisted]: { form: members("UnlistedTrigger", UnlistedTrigger) },
 });
 
 const subscription = struct<Subscription>("Subscription", {
@@ -302,6 +305,7 @@ const throwRecord = inductive<Throw>("Throw", {
   [ThrowTag.Compensation]: { payload: struct("CompensationThrow", { activity: option(string), waitForCompletion: bool }) },
   [ThrowTag.Cancel]: {},
   [ThrowTag.Terminate]: {},
+  [ThrowTag.Unlisted]: { form: members("UnlistedThrow", UnlistedThrow) },
 });
 
 const callBinding = inductive<CallBinding>("CallBinding", {

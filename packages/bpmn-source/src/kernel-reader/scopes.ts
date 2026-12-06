@@ -1,9 +1,7 @@
 import type { ElementRecord } from "../moddle-graph.js";
 import { envelopeFor, headerOf } from "./build.js";
-import { startSubscription } from "./events.js";
-import {
-  FlowElementKind, ReadRefusal, ReadRefusalCode, containerItems, list, optionalId, requireId, text,
-} from "./model.js";
+import { eventSubProcessSubscription, firstDefinition } from "./events.js";
+import { FlowElementKind, containerItems, list, requireId, text } from "./model.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
 import { inputOutputParameters } from "./data.js";
 import { readActivityData } from "./work.js";
@@ -21,13 +19,15 @@ export function childIds(ctx: ReadContext, container: ElementRecord): string[] {
     ...handled.filter((entry) => entry.boundary === null).map((entry) => entry.handler)];
 }
 
+/**
+ * An Event Sub-Process's kind, from its start Event with a definition wherever that start stands among its start Events,
+ * else from its first. Admission refuses one without a triggered start (`scope.eventSubProcess.withoutTrigger`) and one
+ * with a second start (`start.subProcessCombination`), so neither verdict depends on document order.
+ */
 function eventSubProcessKind(ctx: ReadContext, node: ModelNode): KernelJson {
-  const start = list(node.element, "flowElements").find((element) => element.$type === "bpmn:StartEvent");
-  const subscription = start === undefined ? null : startSubscription(ctx, start);
-  if (start === undefined || subscription === null) {
-    throw new ReadRefusal(ReadRefusalCode.EventSubProcessStart, optionalId(node.element), "no triggered start Event");
-  }
-  return ctor("eventSubProcess", { start: subscription, interrupting: start.isInterrupting !== false });
+  const starts = list(node.element, "flowElements").filter((element) => element.$type === "bpmn:StartEvent");
+  const start = starts.find((candidate) => firstDefinition(candidate) !== null) ?? starts[0];
+  return ctor("eventSubProcess", { start: eventSubProcessSubscription(ctx, start), interrupting: start?.isInterrupting !== false });
 }
 
 /**

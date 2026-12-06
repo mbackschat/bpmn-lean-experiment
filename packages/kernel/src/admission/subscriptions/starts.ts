@@ -28,6 +28,7 @@ import {
   signalAddress,
   subscriptionOutputs,
   timerAt,
+  unlisted,
   unread,
   type Admitted,
   type Reading,
@@ -83,6 +84,11 @@ export function triggered(options: ProfileOptions, reading: Reading, nested: boo
       return refusing(raised("start.compensation"));
     case TriggerTag.Cancel:
       return refusing("start.cancel");
+    // A None start carries no subscription, so `absent` is a start subscription without its trigger. Pinned CIB runs a
+    // root start with a Terminate or Link as a None start (`BpmnParse.java:1006-1048`, CIB-LIM-0065) and refuses an
+    // Event Sub-Process start with one (`:1149`).
+    case TriggerTag.Unlisted:
+      return refusing(unlisted({ absent: "start.withoutDefinition", terminate: "start.terminate", link: "start.link" }, trigger.form));
   }
   return assertNever(trigger);
 }

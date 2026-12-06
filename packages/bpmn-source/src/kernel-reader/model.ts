@@ -35,9 +35,7 @@ export enum ReadRefusalCode {
   UnknownProperty = "reader.unknownProperty",
   FactNotCarried = "reader.factNotCarried",
   EventDefinitionRef = "reader.eventDefinitionRef",
-  EventDefinitionOnElement = "reader.eventDefinitionOnElement",
   StandardLoop = "reader.standardLoop",
-  EventSubProcessStart = "reader.eventSubProcessStart",
   DataAssociationShape = "reader.dataAssociationShape",
   /** A Data Object Reference whose `dataObjectRef` names no Data Object, so it reads as no item. */
   DataObjectReferenceWithoutObject = "reader.dataObjectReferenceWithoutObject",

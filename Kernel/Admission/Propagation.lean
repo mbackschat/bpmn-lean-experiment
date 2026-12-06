@@ -105,6 +105,14 @@ structure Thrown where
   errorCode : Option (Option String) := none
   escalates : Bool := false
 
+/-- The refusal of a definition the BPMN 2.0.2 tables do not list for a throw (`UnlistedThrow`), under every profile:
+pinned CIB runs a Timer or Conditional throw, and a Link End Event, as a None throw (`BpmnParse.java:1670-1673`,
+`:3211-3213`, CIB-LIM-0065); a Link joins an intermediate throw only in a Multiple one (CIB-LIM-0008). -/
+def unlistedThrow : UnlistedThrow → String
+  | .timer => "throw.timer"
+  | .condition => "throw.condition"
+  | .link => "throw.link"
+
 /-- `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
 §10.3.5, §10.5.5 Cancel Event; `BpmnParse#parseEndEvents` refuses it elsewhere), whose Cancel boundary directs the flow
 after the cancellation (§10.3.5); CIB deploys one without the boundary and rolls back the command that reaches it
@@ -131,6 +139,7 @@ def throwReading (options : ProfileOptions) (site : ThrowSite) (cancelSite : Can
         | .outside => some "throw.cancel.outsideTransaction"
         | .uncaught => some "throw.cancel.uncaught"
         | .caught => none }
+  | .unlisted form => { refusal := some (unlistedThrow form) }
 
 /-- A throw's refusal where it sits: an intermediate one is refused first for what only an End Event throws. -/
 def throwRecord (options : ProfileOptions) (site : ThrowSite) (cancelSite : CancelSite) (placement : Placement)

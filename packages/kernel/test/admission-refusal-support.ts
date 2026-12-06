@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { admit, decodeProgram, ThrowTag } from "./lean-paired.ts";
+import { admit, decodeProgram, ThrowTag, UnlistedThrow, UnlistedTrigger } from "./lean-paired.ts";
 
 export type Json = Record<string, unknown>;
 
@@ -53,6 +53,8 @@ export const errorTrigger = (over: Json = {}): Json => ({ error: { payload: { co
 export const escalationTrigger = (over: Json = {}): Json => ({ escalation: { payload: { code: null, codeVariable: null, ...over } } });
 export const compensationTrigger = "compensation";
 export const cancelTrigger = "cancel";
+/** A definition the BPMN 2.0.2 tables do not list for its position: an `UnlistedTrigger` or `UnlistedThrow` form. */
+export const unlisted = (form: UnlistedTrigger | UnlistedThrow): Json => ({ unlisted: { form } });
 /** `alternatives` are a Multiple Event's definitions after the first; `parallelMultiple` its Parallel Multiple mark. */
 export const subscription = (trigger: Json | string, outputs: Json[] = [], alternatives: Array<Json | string> = [], parallelMultiple = false): Json =>
   ({ trigger, outputs, alternatives, parallelMultiple, dataOutputs: [], retryCycle: null });

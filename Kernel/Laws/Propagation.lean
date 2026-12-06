@@ -101,6 +101,7 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     · cases ran
       exact ops.compensate _ _ _ _ _ _ holds member begun begunFrom (throwLeave_unnamed payload) (by rw [named]; rfl)
   | cancel => cases ran; rw [named]; exact ops.raise _ _ _ complete left begun ⟨state, begunFrom, .inr ⟨_, rfl⟩⟩
+  | unlisted _ => cases ran
 
 /-! ### The search -/
 

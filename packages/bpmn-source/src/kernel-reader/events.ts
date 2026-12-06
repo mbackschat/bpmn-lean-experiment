@@ -43,21 +43,27 @@ export function firstDefinition(element: ElementRecord): ElementRecord | null {
 
 /**
  * A Multiple Event's definitions after the first, in document order (BPMN 2.0.2 §10.5.1), each read as it would be
- * alone; admission refuses them (`event.multipleDefinitions`). A Link never joins one: §10.5.1 lists no Multiple Link.
+ * alone; admission refuses them (`event.multipleDefinitions`). A Link among them reads as an unlisted definition, since
+ * §10.5.1 lists no Multiple Link.
  */
-function laterDefinitions(event: ElementRecord, first: ElementRecord): ReadonlyArray<ElementRecord> {
-  const later = list(event, "eventDefinitions").slice(1);
-  if (later.length > 0 && [first, ...later].some((definition) => definition.$type === EventDefinitionKind.Link)) {
-    throw new ReadRefusal(ReadRefusalCode.EventDefinitionOnElement, optionalId(event), "a Link in a Multiple Event");
-  }
-  return later;
-}
+const laterDefinitions = (event: ElementRecord): ReadonlyArray<ElementRecord> => list(event, "eventDefinitions").slice(1);
 
-/** The subscription of a catching Event whose first definition is `first`, with its Multiple and Parallel Multiple marks. */
-function catchSubscription(ctx: ReadContext, event: ElementRecord, first: ElementRecord): KernelJson {
+/**
+ * A definition the BPMN 2.0.2 tables do not list for its position, carried as the IL's `UnlistedTrigger` or
+ * `UnlistedThrow` for admission to refuse; `absent` is a catching Event written without one.
+ */
+const unlistedDefinition = (form: "absent" | "terminate" | "link" | "timerWithoutTime" | "timer" | "condition"): KernelJson =>
+  ctor("unlisted", { form });
+
+/**
+ * The subscription of a catching Event whose first definition is `first`, `null` when it has none, with its Multiple and
+ * Parallel Multiple marks.
+ */
+function catchSubscription(ctx: ReadContext, event: ElementRecord, first: ElementRecord | null): KernelJson {
+  const trigger = first === null ? unlistedDefinition("absent") : readTrigger(ctx, event, first);
   return {
-    ...(subscription(readTrigger(ctx, event, first), eventOutputs(ctx, event),
-      laterDefinitions(event, first).map((definition) => readTrigger(ctx, event, definition)), event.parallelMultiple === true) as
+    ...(subscription(trigger, eventOutputs(ctx, event),
+      laterDefinitions(event).map((definition) => readTrigger(ctx, event, definition)), event.parallelMultiple === true) as
       Record<string, KernelJson>),
     dataOutputs: list(event, "dataOutputs").map(dataOutputDecl),
     retryCycle: retryCycle(ctx, event),
@@ -131,7 +137,7 @@ export function messageTrigger(ctx: ReadContext, owner: ElementRecord, event: El
   };
 }
 
-function timerSchedule(definition: ElementRecord): KernelJson {
+function timerSchedule(definition: ElementRecord): KernelJson | null {
   const duration = asElement(definition.timeDuration);
   if (duration !== undefined) return ctor("duration", { value: valueSource(text(duration, "body") ?? "") });
   const date = asElement(definition.timeDate);
@@ -142,7 +148,7 @@ function timerSchedule(definition: ElementRecord): KernelJson {
     // CIB `CycleBusinessCalendar`: a cycle not starting with `R` is a cron expression.
     return ctor("cycle", { value: valueSource(body), dialect: body.startsWith("R") || /[#$]\{/u.test(body) ? "iso8601" : "cron" });
   }
-  throw new ReadRefusal(ReadRefusalCode.EventDefinitionOnElement, optionalId(definition), "timer without a time");
+  return null;
 }
 
 /** A Timer definition's `camunda:exclusive`, read as `BpmnParse.java:3602` reads it: exactly `true` is true. */
@@ -156,8 +162,12 @@ function readTrigger(ctx: ReadContext, event: ElementRecord, definition: Element
   switch (kind) {
     case EventDefinitionKind.Message:
       return ctor("message", { payload: messageTrigger(ctx, definition, event) });
-    case EventDefinitionKind.Timer:
-      return ctor("timer", { payload: { schedule: timerSchedule(definition), exclusive: timerExclusive(ctx, definition) } });
+    case EventDefinitionKind.Timer: {
+      const schedule = timerSchedule(definition);
+      return schedule === null
+        ? unlistedDefinition("timerWithoutTime")
+        : ctor("timer", { payload: { schedule, exclusive: timerExclusive(ctx, definition) } });
+    }
     case EventDefinitionKind.Signal:
       return ctor("signal", { payload: signalAddress(ctx, definition) });
     case EventDefinitionKind.Conditional:
@@ -182,8 +192,9 @@ function readTrigger(ctx: ReadContext, event: ElementRecord, definition: Element
     case EventDefinitionKind.Cancel:
       return "cancel";
     case EventDefinitionKind.Terminate:
+      return unlistedDefinition("terminate");
     case EventDefinitionKind.Link:
-      throw new ReadRefusal(ReadRefusalCode.EventDefinitionOnElement, optionalId(event), `${kind} as a trigger`);
+      return unlistedDefinition("link");
   }
   return assertNever(kind);
 }
@@ -300,9 +311,11 @@ function readThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRe
     case EventDefinitionKind.Terminate:
       return "terminate";
     case EventDefinitionKind.Timer:
+      return unlistedDefinition("timer");
     case EventDefinitionKind.Conditional:
+      return unlistedDefinition("condition");
     case EventDefinitionKind.Link:
-      throw new ReadRefusal(ReadRefusalCode.EventDefinitionOnElement, optionalId(event), `${kind} as a throw`);
+      return unlistedDefinition("link");
   }
   return assertNever(kind);
 }
@@ -316,10 +329,19 @@ function eventElement(ctx: ReadContext, node: ModelNode, sourceType: string, rol
   }));
 }
 
-/** The subscription of a triggered start, shared by its Start element and an Event Sub-Process's kind. */
-export function startSubscription(ctx: ReadContext, event: ElementRecord): KernelJson | null {
+/** The subscription of a triggered start Element, `null` for a None start. */
+function startSubscription(ctx: ReadContext, event: ElementRecord): KernelJson | null {
   const definition = firstDefinition(event);
   return definition === null ? null : catchSubscription(ctx, event, definition);
+}
+
+/**
+ * The subscription an Event Sub-Process's kind carries from its start Event `start`: an `absent` trigger when the start
+ * has no definition or there is no start, which admission refuses (`scope.eventSubProcess.withoutTrigger`).
+ */
+export function eventSubProcessSubscription(ctx: ReadContext, start: ElementRecord | undefined): KernelJson {
+  if (start !== undefined) return catchSubscription(ctx, start, firstDefinition(start));
+  return { ...(subscription(unlistedDefinition("absent")) as Record<string, KernelJson>), dataOutputs: [], retryCycle: null };
 }
 
 function readStart(ctx: ReadContext, node: ModelNode): Built {
@@ -338,7 +360,7 @@ function readStart(ctx: ReadContext, node: ModelNode): Built {
 /** A throw record and, for a Multiple throw Event, the records of its later definitions. */
 function throwRecords(ctx: ReadContext, event: ElementRecord, definition: ElementRecord | null): [KernelJson, KernelJson[]] {
   if (definition === null) return ["none", []];
-  return [readThrow(ctx, event, definition), laterDefinitions(event, definition).map((other) => readThrow(ctx, event, other))];
+  return [readThrow(ctx, event, definition), laterDefinitions(event).map((other) => readThrow(ctx, event, other))];
 }
 
 function readEnd(ctx: ReadContext, node: ModelNode): Built {
@@ -350,10 +372,7 @@ const linkName = (definition: ElementRecord): string => text(definition, "name")
 
 function readCatch(ctx: ReadContext, node: ModelNode): Built {
   const definition = firstDefinition(node.element);
-  if (definition === null) {
-    throw new ReadRefusal(ReadRefusalCode.EventDefinitionOnElement, optionalId(node.element), "catch Event without a definition");
-  }
-  const role = definition.$type === EventDefinitionKind.Link && laterDefinitions(node.element, definition).length === 0
+  const role = definition?.$type === EventDefinitionKind.Link && laterDefinitions(node.element).length === 0
     ? ctor("linkCatch", { name: linkName(definition) })
     : ctor("catch", { subscription: catchSubscription(ctx, node.element, definition) });
   return eventElement(ctx, node, FlowElementKind.IntermediateCatchEvent, role, "intermediate");
@@ -361,7 +380,7 @@ function readCatch(ctx: ReadContext, node: ModelNode): Built {
 
 function readIntermediateThrow(ctx: ReadContext, node: ModelNode): Built {
   const definition = firstDefinition(node.element);
-  if (definition?.$type === EventDefinitionKind.Link && laterDefinitions(node.element, definition).length === 0) {
+  if (definition?.$type === EventDefinitionKind.Link && laterDefinitions(node.element).length === 0) {
     return eventElement(ctx, node, FlowElementKind.IntermediateThrowEvent, ctor("linkThrow", { name: linkName(definition) }), "intermediate");
   }
   const [record, alternatives] = throwRecords(ctx, node.element, definition);
@@ -372,9 +391,7 @@ function readBoundary(ctx: ReadContext, node: ModelNode): Built {
   const id = requireId(node.element);
   const definition = firstDefinition(node.element);
   const host = asElement(node.element.attachedToRef);
-  if (definition === null || host === undefined) {
-    throw new ReadRefusal(ReadRefusalCode.EventDefinitionOnElement, id, "boundary Event without a definition or host");
-  }
+  if (host === undefined) throw new ReadRefusal(ReadRefusalCode.SourceReference, id, "attachedToRef resolves to no Activity");
   // BPMN 2.0.2 Table 10.86: a Compensation boundary interrupts nothing, whatever `cancelActivity` says.
   const interrupting = !isCompensationDefinition(definition) && node.element.cancelActivity !== false;
   return {

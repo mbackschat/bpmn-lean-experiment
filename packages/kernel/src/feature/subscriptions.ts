@@ -352,6 +352,9 @@ function waitKind(ctx: Ctx, arming: Arming, subscription: Subscription): Result<
     case TriggerTag.Compensation:
     case TriggerTag.Cancel:
       return committed(null);
+    // Admission refuses every unlisted definition (`admission/subscriptions.ts#unlisted`).
+    case TriggerTag.Unlisted:
+      return semanticFailure(SemanticCause.Invariant, "subscription-unlisted-trigger");
   }
   return assertNever(trigger);
 }
@@ -561,6 +564,7 @@ export function fires(ctx: Ctx, input: StartInput, subscription: Subscription | 
     case TriggerTag.Escalation:
     case TriggerTag.Compensation:
     case TriggerTag.Cancel:
+    case TriggerTag.Unlisted:
       return committed(false);
   }
   return assertNever(subscribed);
@@ -816,6 +820,7 @@ export function catches(raised: Raised, trigger: Trigger): Catch | null {
     case TriggerTag.Timer:
     case TriggerTag.Message:
     case TriggerTag.Condition:
+    case TriggerTag.Unlisted:
       return null;
   }
   return assertNever(trigger);
@@ -825,6 +830,7 @@ export function catches(raised: Raised, trigger: Trigger): Catch | null {
 const takesInterrupting: Record<TriggerTag, boolean> = {
   [TriggerTag.Timer]: true, [TriggerTag.Message]: true, [TriggerTag.Signal]: true, [TriggerTag.Condition]: true,
   [TriggerTag.Error]: true, [TriggerTag.Escalation]: true, [TriggerTag.Compensation]: false, [TriggerTag.Cancel]: true,
+  [TriggerTag.Unlisted]: true,
 };
 
 /**

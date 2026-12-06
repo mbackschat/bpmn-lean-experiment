@@ -91,6 +91,17 @@ structure EscalationTrigger where
   code : Option String
   codeVariable : Option String := none
 
+/-- A catching Event's definition the BPMN 2.0.2 tables do not list for a catch, so it has no trigger: none written
+(`absent`; a None Event throws, Table 10.89), a Terminate, which only ends (Table 10.88), a Link outside a lone
+intermediate catch, which `EventRole.linkCatch` carries (Tables 10.84, 10.86, 10.90; §10.5.1 lists no Multiple Link),
+and a Timer giving no `timeDate`, `timeDuration` or `timeCycle` (Table 10.101), which has no time to fire. Admission
+refuses each under every profile; a None start carries no subscription. -/
+inductive UnlistedTrigger where
+  | absent
+  | terminate
+  | link
+  | timerWithoutTime
+
 /-- Guarded type: `Kernel.Feature.Subscriptions` owns matching on it. -/
 inductive Trigger where
   | timer (payload : TimerTrigger)
@@ -101,6 +112,7 @@ inductive Trigger where
   | escalation (payload : EscalationTrigger)
   | compensation
   | cancel
+  | unlisted (form : UnlistedTrigger)
 
 /-- `alternatives` are a Multiple Event's definitions after the first, in document order, and `parallelMultiple` its
 Parallel Multiple mark (BPMN 2.0.2 §10.5.1); admission refuses both (CIB-LIM-0008). `dataOutputs` are the catching
@@ -153,6 +165,15 @@ structure CompensationThrow where
   activity : Option ElementId
   waitForCompletion : Bool
 
+/-- A throwing Event's definition the BPMN 2.0.2 tables do not list for a throw, so it has no result: a Timer or a
+Conditional, which only catch (Tables 10.88, 10.89), and a Link outside a lone intermediate throw, which
+`EventRole.linkThrow` carries (Table 10.88 lists no Link End; §10.5.1 no Multiple Link). Admission refuses each under
+every profile; what the definition holds has no meaning on a throw and is not read. -/
+inductive UnlistedThrow where
+  | timer
+  | condition
+  | link
+
 /-- Guarded type: `Kernel.Feature.Propagation` owns matching on it. -/
 inductive Throw where
   | none
@@ -163,6 +184,7 @@ inductive Throw where
   | compensation (payload : CompensationThrow)
   | cancel
   | terminate
+  | unlisted (form : UnlistedThrow)
 
 /-! ## The shared activity envelope -/
 
@@ -448,6 +470,7 @@ def throwView : Throw → ThrowView
   | .error _ => {}
   | .escalation _ => {}
   | .cancel => {}
+  | .unlisted _ => {}
 
 /-- The effect a bound Message throw opens, as a Service Task's. -/
 def Throw.effect? (thrown : Throw) : Option EffectBinding := (throwView thrown).effect
@@ -493,6 +516,7 @@ def triggerView : Trigger → TriggerView
   | .escalation payload => { variables := payload.codeVariable.toList }
   | .compensation => {}
   | .cancel => {}
+  | .unlisted _ => {}
 
 /-- The Timer of a trigger, if it is one. -/
 def Trigger.timer? (trigger : Trigger) : Option TimerTrigger := (triggerView trigger).timer

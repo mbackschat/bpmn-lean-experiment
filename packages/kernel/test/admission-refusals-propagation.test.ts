@@ -2,12 +2,13 @@
  * Refusal tests of `admission/propagation.ts`: an End Event throws only what `feature/propagation.ts` raises. An Error
  * message must be literal, a Compensation names an Activity visible from it and waits for its handlers, a Message throw runs only in
  * CIB's forms and carries no Data Input Associations, and a Signal throw carries `camunda:in` copies and a business key only where a Signal carries variables.
- * An intermediate throw raises no Error, ends no Process and cancels no Transaction.
+ * An intermediate throw raises no Error, ends no Process and cancels no Transaction, and no throw carries a definition BPMN does not list for its position.
  */
 import {
   activity, append, boundary, compensationTrigger, computed, duration, end, eventSubProcess, flow, literalValue, mapping, qName, refusalTests,
-  replace, scope, start, task, terminateThrow, text, throwing as intermediateThrow, variable, withFlows, withOptions,
+  replace, scope, start, task, terminateThrow, text, throwing as intermediateThrow, unlisted, variable, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
+import { UnlistedThrow } from "./lean-paired.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
 /** `E` becomes an End Event throwing `record`. */
@@ -71,6 +72,22 @@ export const rows: readonly Row[] = [
     description: "an intermediate Error throw",
     mutate: throwingOnTheWay(errorThrow(text("failed"))),
     control: throwing(errorThrow(text("failed"))),
+  },
+  // Definitions the BPMN 2.0.2 tables do not list for a throw (`UnlistedThrow`), refused under every profile.
+  { code: "throw.timer", description: "a Timer End Event (Table 10.88)", mutate: throwing(unlisted(UnlistedThrow.Timer)), control: throwing("none") },
+  { code: "throw.condition", description: "a Conditional End Event", mutate: throwing(unlisted(UnlistedThrow.Condition)), control: throwing("none") },
+  { code: "throw.link", description: "a Link End Event", mutate: throwing(unlisted(UnlistedThrow.Link)), control: throwing("none") },
+  {
+    code: "throw.timer",
+    description: "an intermediate Timer throw (Table 10.89 lists a Timer as a catch)",
+    mutate: throwingOnTheWay(unlisted(UnlistedThrow.Timer)),
+    control: throwingOnTheWay("none"),
+  },
+  {
+    code: "throw.condition",
+    description: "an intermediate Conditional throw",
+    mutate: throwingOnTheWay(unlisted(UnlistedThrow.Condition)),
+    control: throwingOnTheWay("none"),
   },
   {
     code: "throw.intermediate.terminate",

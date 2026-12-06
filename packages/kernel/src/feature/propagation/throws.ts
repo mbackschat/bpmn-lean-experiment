@@ -35,6 +35,7 @@ import {
   FiredTag,
   RaisedTag,
   ResumeTag,
+  SemanticCause,
   SignalReach,
   SignalTag,
   WriteRule,
@@ -50,6 +51,7 @@ import {
   openItem,
   openKindView,
   OpenKindTag,
+  semanticFailure,
   signal,
   signalAddressMatches,
   visible,
@@ -326,6 +328,9 @@ export function arriveThrow(ctx: Ctx, header: Header, payload: EventPayload, thr
       return throwCompensation(header, payload, thrown.payload, occurrence, state);
     case ThrowTag.Cancel:
       return raiseEvent({ tag: RaisedTag.Cancel });
+    // Admission refuses every unlisted definition (`admission/propagation.ts#unlistedThrow`).
+    case ThrowTag.Unlisted:
+      return semanticFailure(SemanticCause.Invariant, "throw-unlisted");
   }
   return assertNever(thrown);
 }

@@ -157,6 +157,11 @@ The boundary, Message start, Timer start and payload accounts select no CIB rela
 | `event.catch.error`, `event.catch.escalation`, `event.catch.compensation`, `event.catch.cancel` | an intermediate catch of a propagated trigger | BPMN gives none a normal-flow catch |
 | `start.error`, `start.escalation`, `start.compensation` | a root start of a propagated trigger | such a start is an Event Sub-Process start |
 | `start.cancel` | a Cancel start | BPMN defines none |
+| `event.catch.withoutDefinition`, `event.catch.terminate`, `event.catch.link` | an intermediate catch Event with no definition, a Terminate, or a Link inside a Multiple catch (`Trigger.unlisted`) | Table 10.89: a None intermediate Event throws and a Terminate only ends; §10.5.1 lists no Multiple Link; pinned CIB refuses a catch with no definition it reads (`BpmnParse.java:1555`) |
+| `boundary.withoutDefinition`, `boundary.terminate`, `boundary.link` | a boundary Event with no definition, a Terminate or a Link (`Trigger.unlisted`) | Table 10.90 lists none of them; pinned CIB refuses each (`BpmnParse.java:3347`) |
+| `start.withoutDefinition`, `start.terminate`, `start.link` | a triggered start whose subscription holds no definition, a Terminate or a Link (`Trigger.unlisted`); a None start carries no subscription | Tables 10.84 and 10.86 list neither; pinned CIB runs a root start with either as a None start ([CIB-LIM-0065][r-lim-0064]) and refuses an Event Sub-Process start with either (`BpmnParse.java:1149`) |
+| `scope.eventSubProcess.withoutTrigger` | an Event Sub-Process with no triggered start: none, or only a None start; with a None and a triggered start the reader carries the triggered one in either order and `start.subProcessCombination` refuses the pair | §10.5.2, Table 10.86 ("An Event Sub-Process MUST have a single Start Event"); pinned CIB refuses both forms (`BpmnParse.java:966-968`, `:1149`) |
+| `timer.withoutTime` | a Timer definition with no `timeDate`, `timeDuration` or `timeCycle`, in any catching position | Table 10.101 makes each optional, but without one there is nothing to fire on; pinned CIB refuses it (`BpmnParse.java:3595-3597`) |
 | `start.subProcessTrigger` | a triggered start Event in an embedded Sub-Process or a Transaction | Table 10.85 gives a Sub-Process only a None start; pinned CIB refuses every trigger there (`BpmnParse.java:1154-1176`); an Event Sub-Process's start is its trigger |
 | `event.error.codeVariable`, `event.error.messageVariable`, `event.escalation.codeVariable` | CIB catch variables | see [propagation](PROPAGATION-SEMANTICS-SPEC.md) |
 | `gateway.eventBased.receiveArm` | a Receive Task arm on an Event-Based Gateway | see [flow](FLOW-SEMANTICS-SPEC.md) |
@@ -207,6 +212,7 @@ None: every row this document owns is closed.
 [r-lim-0013]: ../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0013-pinned-cib-ignores-the-data-input-and-output-associations-of-an-activity-or-a-catch-event
 [r-ext-0044]: ../../CIB-BPMN-RELATION-REGISTER.md#cib-ext-0044--cib-evaluates-a-root-conditional-start-over-the-variables-a-request-submits
 [r-lim-0027]: ../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0027--the-kernel-compares-two-root-conditional-start-predicates-by-their-parsed-form-cib-by-their-text
+[r-lim-0064]: ../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0065--cib-runs-a-definition-bpmn-does-not-list-for-a-start-or-throw-as-a-none-event
 [r-dev-0005]: ../../CIB-BPMN-RELATION-REGISTER.md#cib-dev-0005--a-tasks-submitted-variables-reach-its-own-conditional-boundaries-before-it-leaves
 [r-int-0042]: ../../CIB-BPMN-RELATION-REGISTER.md#cib-int-0042--cib-offers-a-tasks-submitted-variables-to-its-own-conditional-boundaries-before-it-leaves
 [abmsg-select]: https://github.com/mbackschat/bpmn-lean-experiment/blob/38e4ba63/docs/capsules/ACTIVITY-BOUNDARY-MESSAGE-SPEC.md#selection-basis
