@@ -1,33 +1,52 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { unstableFinalState, type HostViewJson } from "./stable-state.ts";
+import { classifyFinalState, FinalState, unstablePopulationStates, type HostViewJson } from "./stable-state.ts";
 
-const occurrence = (elementId: string, role = "element") => ({ processInstanceId: "I", elementId, activation: 1, role });
-const started = (elementId: string, sourceType: string, role = "element") => ({ occurrence: occurrence(elementId, role), sourceType });
+const occurrence = (elementId: string, role = "element", processInstanceId = "I") => ({ processInstanceId, elementId, activation: 1, role });
+const started = (elementId: string, sourceType: string, role = "element", instance = "I") =>
+  ({ occurrence: occurrence(elementId, role, instance), sourceType });
 const view = (journal: HostViewJson["journal"], status = "running", openWaits: unknown[] = []): HostViewJson => ({ status, openWaits, journal });
+// Sub encloses T and Join; Other is a sibling container; the Call C's called process holds CT.
+const parents: Readonly<Record<string, string | null>> = { Sub: null, T: "Sub", Join: "Sub", A: null, Other: null, C: null, CT: null, B: null };
+const parentOf = (element: string): string | null => parents[element] ?? null;
+const classify = (views: HostViewJson[]) => classifyFinalState(views, parentOf);
+const reason = (views: HostViewJson[]): string => { const result = classify(views); return result.kind === FinalState.Unstable ? result.reason : result.kind; };
 
 test("a final state that ended or waits is stable", () => {
-  assert.equal(unstableFinalState([view([], "completed")]), null);
-  assert.equal(unstableFinalState([view([{ started: [started("T", "userTask")], ended: [] }], "running", [{}])]), null);
-  assert.equal(unstableFinalState([]), null);
+  assert.deepEqual(classify([view([], "completed")]), { kind: FinalState.Ended });
+  assert.deepEqual(classify([]), { kind: FinalState.Ended });
+  assert.deepEqual(classify([view([{ started: [started("T", "userTask")], ended: [] }], "running", [{}])]), { kind: FinalState.Waiting });
 });
 
-test("a held occurrence and a parked join arrival, beside their containers, are stable leftovers", () => {
-  const held = view([{ started: [started("T", "userTask")], ended: [], ready: [occurrence("T")] }]);
-  assert.equal(unstableFinalState([held]), null);
+test("a held occurrence and a parked join arrival, inside their containers, are stable leftovers", () => {
+  const held = view([{ started: [started("Sub", "subProcess"), started("T", "userTask")], ended: [], ready: [occurrence("T")] }]);
+  assert.deepEqual(classify([held]), { kind: FinalState.Leftover });
   // The leftover is folded over every view: the join's arrival began one input before the last view.
   const parked = [
     view([{ started: [started("Sub", "subProcess"), started("Join", "parallelGateway"), started("A", "userTask")], ended: [] }], "running", [{}]),
     view([{ started: [], ended: [{ occurrence: occurrence("A") }] }]),
   ];
-  assert.equal(unstableFinalState(parked), null);
+  assert.deepEqual(classify(parked), { kind: FinalState.Leftover });
+  // A Call encloses its called instance's held occurrence, named by `calledInstanceId`; a Multi-Instance body its element.
+  const called = view([{ started: [started("C", "callActivity"), started("CT", "userTask", "element", "call:1:I:1:C:1"),
+    started("B", "userTask", "multiInstanceBody"), started("B", "userTask")], ended: [],
+  ready: [occurrence("CT", "element", "call:1:I:1:C:1"), occurrence("B")] }]);
+  assert.deepEqual(classify([called]), { kind: FinalState.Leftover });
 });
 
-test("a task begun without its open wait, a dropped completion and a lone container are unstable", () => {
-  assert.match(unstableFinalState([view([{ started: [started("T", "userTask")], ended: [] }])]) ?? "", /leaving I\/T#1\/element \(userTask\)/u);
-  assert.match(unstableFinalState([view([{ started: [started("T", "userTask")], ended: [{ occurrence: occurrence("T") }] }])]) ?? "",
-    /nothing started left/u);
-  assert.match(unstableFinalState([view([{ started: [started("Sub", "subProcess"), started("B", "userTask", "multiInstanceBody")], ended: [] }])]) ?? "",
-    /only containers/u);
+test("a task begun without its open wait, a dropped completion and an empty container are unstable", () => {
+  assert.match(reason([view([{ started: [started("T", "userTask")], ended: [] }])]), /leaving I\/T#1\/element \(userTask\)/u);
+  assert.match(reason([view([{ started: [started("T", "userTask")], ended: [{ occurrence: occurrence("T") }] }])]), /nothing started left/u);
+  // A container beside a held occurrence it does not enclose is stranded.
+  assert.match(reason([view([{ started: [started("Other", "subProcess"), started("T", "userTask")], ended: [], ready: [occurrence("T")] }])]),
+    /leaving I\/Other#1\/element \(subProcess\)$/u);
+  assert.match(reason([view([{ started: [started("B", "userTask", "multiInstanceBody")], ended: [] }])]), /multiInstanceBody/u);
+  assert.match(reason([{ state: "running" } as unknown as HostViewJson]), /no readable final host view/u);
+});
+
+test("a population state that runs with no open wait is unstable", () => {
+  assert.deepEqual(unstablePopulationStates([{ instanceId: "P", status: "completed", openWaits: [] }, { instanceId: "Q", status: "running", openWaits: [{}] }]), []);
+  assert.deepEqual(unstablePopulationStates([{ instanceId: "R", status: "running", openWaits: [] }, { instanceId: "S", state: "running" }]),
+    ["R: running with no open wait", "S: undefined with no readable open wait"]);
 });
