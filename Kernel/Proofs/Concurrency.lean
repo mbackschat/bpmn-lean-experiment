@@ -261,8 +261,8 @@ Whether they must agree is the owner's open item P13 F4; the root recommends tha
 reporting one enabled failing unit's class and code, outside the order-invariant observation (BPMN orders no concurrent
 failures). Runs carry no bound, so `Step.settle`'s own refusal by its bounds is outside this statement: by `SettleRuns`
 a `settle` that fails where another schedule commits fails by its fuel or its work bound, and the work bound charges
-each micro-step the size of the whole state, so one schedule can exceed it where another commits (KD8 finding 1, until
-K3's created-entries measure). Not yet true of the kernel either: `Step.deferred` reads `State.crossed`, so whether a
+each micro-step the size of the whole state, so one schedule can exceed it where another commits (KD8 finding 1, an
+owner decision since K3 measured a closure's issued identities linear in its micro-steps, flat or growing). Not yet true of the kernel either: `Step.deferred` reads `State.crossed`, so whether a
 unit fails can depend on which boundary the schedule crossed first (probes P01 and P13; DC8, until J retires it). -/
 def FailureSideAgrees (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start : State) (committed : State × Step.RunLog)
@@ -275,7 +275,8 @@ def FailureSideAgrees (hooks : Hooks) : Prop :=
 /-- The bridge from `Step.settle` to the closure relation (probe P18's `settle_runs` and `settle_fails`): under
 `orderInvariant`, what `settle` commits from where an attempted input's closure begins is a complete run's outcome, and
 a failure it reports other than its bounds' `closure-bound` is a unit's failure on a run. So the runs `SchedulesAgree`
-compares include `settle`'s own. Statement only: open (#163). -/
+compares include `settle`'s own; its case to cover is a group-keyed signal (`Step.firstBreadth`) queued while another
+batch still holds signals. Statement only: open (#163). -/
 def SettleRuns (hooks : Hooks) : Prop :=
   ∀ (program : Program) (input : Input) (start : State) (fuel work : Nat),
     program.options.branchSchedule = .orderInvariant → OpensAttempt hooks program input start →

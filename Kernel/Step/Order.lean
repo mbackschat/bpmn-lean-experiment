@@ -204,14 +204,31 @@ def latest (log : RunLog) (queued : TreeMap UnitKey Token compare) : Option (Uni
 
 /-- The queued signal first in breadth-first key order (`UnitKey.breadth`): it reads no log. Signals drain before any
 other unit runs, so the queue holds one cascade, in which breadth-first order is the order the batches were queued in,
-and a batch's signals have one depth, so the batch runs whole before any signal it queued (KD3, T56 F2). -/
+and a batch's signals have one depth, so the batch runs whole before any signal it queued (KD3, T56 F2). A body's finish
+and a compensation readiness are keyed under a group root instead (`Step.groupKey?`), which may be shallower than the
+batch that queued them; that this order still keeps every batch whole is what `Proofs.Concurrency.SettleRuns`, open,
+needs, which a probe found so on every retained single-instance scenario (2026-12-06, CIB-LIM-0061). -/
 def firstBreadth (queued : TreeMap UnitKey Signal compare) : Option (UnitKey × Signal) :=
   least (fun a b => UnitKey.breadth.val a b == .lt) queued.toList
 
+/-- An Activity's local-variable scope occurrence: owned by an Activity that is no Multi-Instance body and calls no
+instance. -/
+def activityLocal (ctx : Ctx) (state : State) (scope : ScopeOccurrence) : Bool :=
+  scope.calledInstance.isNone && (scope.occurrence.bind state.occurrence?).any fun occurrence =>
+    (ctx.program.element? occurrence.element).any (·.activity?.isSome) && occurrence.role == .element
+
+/-- The scope occurrences an idle check may complete through their owners: idle by the busy index (`State.idle`), other
+than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is queued
+(`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one inside
+it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). -/
+def idleChecks (ctx : Ctx) (state : State) : List ScopeOccurrence :=
+  state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope
+
 /-- Which enabled unit a closure runs next (KD3, K3). `default` is the kernel's order, the only schedule a host runs;
 `choose pick` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists the one at
-`pick options round` modulo `options`, where `round` counts the units the closure ran. Tests sweep `choose`; the
-committed state is claimed the same under every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it.
+`pick options round` modulo `options`, where `round` is the closure's remaining fuel, which no two of its units share.
+Tests sweep `choose`; the committed state is claimed the same under every choice (K5b's settle-agreement), and
+`declarationDepthFirst` ignores it.
 `Step.settleUnder` runs it; `Step.settle` is its default (`Laws.Step.settleUnder_default`). -/
 inductive Schedule where
   | default

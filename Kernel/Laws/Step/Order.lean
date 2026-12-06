@@ -907,4 +907,15 @@ theorem chosenUnit_default {branches : BranchSchedule} {round : Nat} {batch : Op
     {idleScopes : List ScopeOccurrence} : chosenUnit branches .default round batch state idleScopes = none := by
   cases branches <;> rfl
 
+/-- `Step.idleChecks` restated, for the laws that read the idle check's filter. -/
+theorem idleChecks_eq (ctx : Ctx) (state : State) :
+    idleChecks ctx state = state.scopes.filter fun scope =>
+      scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope := by
+  simp only [idleChecks]
+
+/-- `Step.activityLocal` reads no context but the program. -/
+theorem activityLocal_program {ctx ctx' : Ctx} (same : ctx'.program = ctx.program) (state : State)
+    (scope : ScopeOccurrence) : activityLocal ctx' state scope = activityLocal ctx state scope := by
+  simp only [activityLocal, same]
+
 end Kernel.Laws.Step

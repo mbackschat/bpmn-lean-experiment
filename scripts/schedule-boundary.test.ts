@@ -11,14 +11,16 @@ import test from "node:test";
 type Source = Readonly<{ path: string; text: string }>;
 
 const sweep = "packages/differential/test/schedule-sweep.integration-test.ts";
+/** The checked-cache build replaces the kernel's `step.js` whole, so it forwards `stepUnder` without running a schedule. */
+const checkedStep = "packages/differential/test/checked-cache-step.ts";
 
 /** Each marker of a non-default schedule and the files that may name it. */
 const markers: ReadonlyArray<readonly [RegExp, (path: string) => boolean]> = [
   [/\brunHostViewScheduled\b/u, (path) => path === "packages/kernel/src/run.ts" || path === sweep],
   [/\bScheduleTag\b/u, (path) => ["packages/kernel/src/step/order.ts", "packages/kernel/src/run.ts", sweep].includes(path)],
-  [/\b(?:settleUnder|chosenUnit|Schedule\.choose)\b/u, (path) =>
+  [/\b(?:settleUnder|stepUnder|chosenUnit|Schedule\.choose)\b/u, (path) =>
     path === "Kernel/Step.lean" || path === "Kernel/Step/Order.lean" || path.startsWith("Kernel/Laws/")
-      || path.startsWith("Kernel/Proofs/") || path.startsWith("packages/kernel/src/")],
+      || path.startsWith("Kernel/Proofs/") || path.startsWith("packages/kernel/src/") || path === checkedStep],
 ];
 
 /** One finding per source that names a marker outside the files allowed it, and one when no source names any. */
@@ -54,7 +56,7 @@ test("the schedule boundary reports a host that names a schedule, and an empty s
     { path: "Kernel/Run.lean", text: "Step.settleUnder hooks ctx (.choose pick) none" },
   ]), [
     "packages/temporal-host/src/workflow.ts: names \\brunHostViewScheduled\\b, a non-default closure schedule outside K3's sweep",
-    "Kernel/Run.lean: names \\b(?:settleUnder|chosenUnit|Schedule\\.choose)\\b, a non-default closure schedule outside K3's sweep",
+    "Kernel/Run.lean: names \\b(?:settleUnder|stepUnder|chosenUnit|Schedule\\.choose)\\b, a non-default closure schedule outside K3's sweep",
   ]);
   assert.deepEqual(scheduleBoundaryFindings([]), ["no source names a closure schedule: the scan read nothing"]);
 });

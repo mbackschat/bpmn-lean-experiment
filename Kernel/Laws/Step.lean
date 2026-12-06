@@ -943,7 +943,8 @@ complete. -/
 theorem idleScope?_eq {ctx : Ctx} {state : State} :
     idleScope? ctx state = leastPosition ctx.positionLe (state.scopes.filter fun scope =>
       scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope) := by
-  unfold idleScope? idleChecks
+  unfold idleScope?
+  rw [idleChecks_eq]
   split
   · next rooted =>
     have empty : (state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id &&
@@ -963,10 +964,11 @@ theorem idleIndexed_eq {ctx : Ctx} {log : RunLog} {idle : IdleRanked} {state : S
 
 theorem idleScope_mem {ctx : Ctx} {state : State} {scope : ScopeOccurrence}
     (idle : idleScope? ctx state = some scope) : scope ∈ state.scopes := by
-  unfold idleScope? idleChecks at idle
+  unfold idleScope? at idle
   split at idle
   · simp at idle
-  · exact (List.mem_filter.mp (leastPosition_mem idle)).1
+  · rw [idleChecks_eq] at idle
+    exact (List.mem_filter.mp (leastPosition_mem idle)).1
 
 /-- The idle check reads no context but the program: a context of the same program finds no idle scope occurrence
 where another found none. -/
@@ -977,7 +979,7 @@ theorem idleScope?_program {ctx ctx' : Ctx} {state : State}
   rw [idleScope?_eq, leastPosition_eq, List.head?_eq_none_iff, nil] at found ⊢
   rw [← found]
   refine List.filter_congr fun scope _ => ?_
-  simp only [activityLocal, same]
+  simp only [activityLocal_program same]
 
 /-- The idle scope occurrence the closure completes has no child scope occurrence, since a parent is busy
 (`StateFacts.parentBusy`) in every state the busy index counts (`Laws.State.idle_busyScopes`): a nested Call's root
@@ -989,7 +991,8 @@ theorem idleScope?_childless (facts : StateFacts) {ctx : Ctx} {state : State} {s
   unfold idleScope? at idle
   split at idle
   · simp at idle
-  · have chosen := (List.mem_filter.mp (leastPosition_mem idle)).2
+  · rw [idleChecks_eq] at idle
+    have chosen := (List.mem_filter.mp (leastPosition_mem idle)).2
     rw [Laws.State.idle_busyScopes counted] at chosen
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at chosen
     have busy := facts.parentBusy state child member scope.id linked

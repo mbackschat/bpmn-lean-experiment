@@ -52,3 +52,20 @@ test("every orderInvariant scenario commits the same state under every schedule 
   assert.ok(choices > 0, "no schedule had a choice to make");
   assert.deepEqual(disagreements, []);
 });
+
+// Lean's `pick` returns a `Nat`, so a TypeScript pick outside it is a harness defect the kernel must not absorb by falling
+// back to its own order.
+test("a closure schedule that picks no natural number fails instead of falling back to the kernel's order", async () => {
+  for (const scenario of await discoverScenarios()) {
+    if (scenario.kind !== DiscoveredKind.Scenario) continue;
+    const input = await scenarioKernelInput(scenario.relativePath, scenario.document.bpmn, scenario.document.profile);
+    if (input.kind === "refused") continue;
+    if ((input.program as { options?: { branchSchedule?: unknown } }).options?.branchSchedule !== "orderInvariant") continue;
+    const document = withScriptResults(wire(input.program) as never, wire(scenario.document) as never, { timeoutMs: scriptTimeoutMs });
+    for (const picked of [-1, 0.5, Number.NaN]) {
+      assert.throws(() => runHostViewScheduled(input.program, document, { tag: ScheduleTag.Choose, pick: () => picked }), RangeError);
+    }
+    return;
+  }
+  assert.fail("discovery found no orderInvariant scenario");
+});

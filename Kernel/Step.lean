@@ -263,19 +263,6 @@ def moveToken (hooks : Hooks) (ctx : Ctx) (unit : UnitKey) (token : Token) (stat
     let next := Signal.begin request
     microStep hooks ctx unit (.signal (signalName next)) none State.root (dispatchSignal hooks ctx next) state
 
-/-- An Activity's local-variable scope occurrence: owned by an Activity that is no Multi-Instance body and calls no
-instance. -/
-def activityLocal (ctx : Ctx) (state : State) (scope : ScopeOccurrence) : Bool :=
-  scope.calledInstance.isNone && (scope.occurrence.bind state.occurrence?).any fun occurrence =>
-    (ctx.program.element? occurrence.element).any (·.activity?.isSome) && occurrence.role == .element
-
-/-- The scope occurrences an idle check may complete through their owners: idle by the busy index (`State.idle`), other
-than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is queued
-(`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one inside
-it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep). -/
-def idleChecks (ctx : Ctx) (state : State) : List ScopeOccurrence :=
-  state.scopes.filter fun scope => scope.id != State.root && state.idle scope.id && !activityLocal ctx state scope
-
 /-- Complete an idle scope occurrence through the occurrence that owns it: a Scope's by its hook, a called instance's
 root by its Call Activity's, a Multi-Instance body by its feature. -/
 def completeIdleScope (hooks : Hooks) (ctx : Ctx) (scope : ScopeOccurrence) (state : State) : Outcome :=

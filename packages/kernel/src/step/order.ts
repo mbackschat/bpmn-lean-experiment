@@ -8,10 +8,10 @@
  * key order, which reads no log. Every choice picks the least entry under a strict total order that ends in the unit key
  * itself, so no choice reads the iteration order of a unit-keyed map (KD7).
  */
-import { assertNever, BranchSchedule } from "../il/types.js";
+import { assertNever, BranchSchedule, elementActivity, programElement } from "../il/types.js";
 import { type Ctx } from "../hooks.js";
 import {
-  breadthUnitKey, compareOccurrenceId, compareUnitKey, freshIssue, type Issue, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
+  ActivationRole, breadthUnitKey, compareOccurrenceId, compareScopeOccurrenceId, compareUnitKey, idle, occurrenceOf, root, scopeList, freshIssue, type Issue, occurrenceIdParts, orderedEntries, orderedErase, orderedGet,
   orderedGetD, orderedHas, orderedInsert, orderedMaxKey, orderedMinKey, orderedSize, type OrderedMap, type Parked, parkedList,
   parkedReported, positionUnit, type Signal, type State, type Token, tokenUnit, type UnitKey, compareParkedPlace, type ParkedIndex,
   type ParkedPlace, placeOfArrival, type ScopeOccurrence,
@@ -234,8 +234,10 @@ export function unitCtx(ctx: Ctx, log: RunLog, runs: ParkedIndex): Ctx {
 /**
  * Lean's `Schedule`: which enabled unit a closure runs next (KD3, K3). `default` is the kernel's order, the only schedule a
  * host runs; `choose` picks, under `BranchSchedule.orderInvariant` only, among the units `enabledUnits` lists, the one at
- * `pick(options, round)` modulo `options`, where `round` is the closure's remaining fuel, which no two of its units share. Tests sweep `choose`; the
- * committed state is claimed the same under every choice (K5b's settle-agreement), and `declarationDepthFirst` ignores it.
+ * `pick(options, round)` modulo `options`, where `round` is the closure's remaining fuel, which no two of its units
+ * share. Tests sweep `choose`; the committed state is claimed the same under every choice (K5b's settle-agreement), and
+ * `declarationDepthFirst` ignores it. A TypeScript `pick` may keep state across calls, which Lean's pure `pick` cannot,
+ * so a sweep samples P6's relation (`Proofs.Concurrency.fire`), not Lean's `Schedule` values.
  */
 export enum ScheduleTag { Default = "default", Choose = "choose" }
 export type Schedule =
@@ -283,6 +285,26 @@ export function enabledUnits(state: State, batch: UnitKey | null, idleScopes: re
   return [...tokens, ...idleScopes.map((scope): Enabled => ({ tag: EnabledTag.Idle, scope }))];
 }
 
+/** Lean's `activityLocal`: an Activity's local-variable scope occurrence, owned by an Activity that is no Multi-Instance body and calls no instance. */
+export function activityLocal(ctx: Ctx, state: State, scope: ScopeOccurrence): boolean {
+  if (scope.calledInstance !== null || scope.occurrence === null) return false;
+  const occurrence = occurrenceOf(state, scope.occurrence);
+  if (occurrence === null) return false;
+  const element = programElement(ctx.program, occurrence.element);
+  return element !== null && elementActivity(element) !== null && occurrence.role === ActivationRole.Element;
+}
+
+/**
+ * Lean's `idleChecks`: the scope occurrences an idle check may complete through their owners, idle by the busy index
+ * (`idle`), other than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is
+ * queued (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one
+ * inside it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep).
+ */
+export function idleChecks(ctx: Ctx, state: State): readonly ScopeOccurrence[] {
+  return scopeList(state.scopes).filter((scope) =>
+    compareScopeOccurrenceId(scope.id, root) !== 0 && idle(state, scope.id) && !activityLocal(ctx, state, scope));
+}
+
 /**
  * Lean's `chosenUnit`: the unit a `choose` schedule picks among `enabledUnits` under `orderInvariant`, or `undefined` for
  * the kernel's own order: under the default schedule, under `declarationDepthFirst`, and once nothing before the
@@ -294,5 +316,9 @@ export function chosenUnit(
 ): Enabled | undefined {
   if (choice.tag === ScheduleTag.Default || branches !== BranchSchedule.OrderInvariant) return undefined;
   const options = enabledUnits(state, batch, idleScopes());
-  return options.length === 0 ? undefined : options[choice.pick(options.length, round) % options.length];
+  if (options.length === 0) return undefined;
+  // Lean's `pick` returns a `Nat`; a TypeScript pick outside it would index no option and fall back unseen.
+  const picked = choice.pick(options.length, round);
+  if (!Number.isSafeInteger(picked) || picked < 0) throw new RangeError(`a closure schedule picked ${String(picked)}, no natural number`);
+  return options[picked % options.length];
 }

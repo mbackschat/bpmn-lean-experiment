@@ -6,12 +6,11 @@
  * under its unit (`State.idled`), so no read passes over the scope occurrences; a read skips and drops a place whose
  * scope occurrence is gone, busy or moved.
  */
-import { type BranchSchedule, elementActivity, programElement } from "../il/types.js";
-import { type Ctx } from "../hooks.js";
+import { type BranchSchedule } from "../il/types.js";
 import {
-  ActivationRole, breadthUnitKey, compareScopeOccurrenceId, freshIssue, idle, occurrenceOf, orderedEntries, orderedErase, orderedGet, orderedInsert,
+  breadthUnitKey, compareScopeOccurrenceId, freshIssue, idle, orderedEntries, orderedErase, orderedGet, orderedInsert,
   orderedMinKey, type OrderedMap, positionUnit, root, type ScopeOccurrence, type ScopeOccurrenceId, seedUnit, type State, type UnitKey,
-  compareUnitKey, idleReportedScopes, scopeList,
+  compareUnitKey, idleReportedScopes,
 } from "../state.js";
 import { type RunLog } from "./order.js";
 import { issueRank } from "./commit.js";
@@ -91,24 +90,4 @@ export function idleRankedPick(
   }
   for (const place of skipped) places = orderedInsert(places, place, true, compareIdlePlace);
   return [found, { places }];
-}
-
-/** Lean's `activityLocal` (`Kernel/Step.lean`, kept here under `step.ts`'s ceiling): an Activity's local-variable scope occurrence, owned by an Activity that is no Multi-Instance body and calls no instance. */
-export function activityLocal(ctx: Ctx, state: State, scope: ScopeOccurrence): boolean {
-  if (scope.calledInstance !== null || scope.occurrence === null) return false;
-  const occurrence = occurrenceOf(state, scope.occurrence);
-  if (occurrence === null) return false;
-  const element = programElement(ctx.program, occurrence.element);
-  return element !== null && elementActivity(element) !== null && occurrence.role === ActivationRole.Element;
-}
-
-/**
- * Lean's `idleChecks` (`Kernel/Step.lean`): the scope occurrences an idle check may complete through their owners, idle by the busy index
- * (`idle`), other than the root and no Activity's local scope occurrence. Each check is enabled only once no signal is
- * queued (`enabledUnits`; `settle` reads idle checks only then), so no queued signal names the scope occurrence or one
- * inside it (DC5); an idle check beside a queued signal completes a scope the signal still needs (K3's sweep).
- */
-export function idleChecks(ctx: Ctx, state: State): readonly ScopeOccurrence[] {
-  return scopeList(state.scopes).filter((scope) =>
-    compareScopeOccurrenceId(scope.id, root) !== 0 && idle(state, scope.id) && !activityLocal(ctx, state, scope));
 }

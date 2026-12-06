@@ -61,7 +61,7 @@ import {
   type UserTaskDetail,
   type WaitView, instanceText, nameRef,
 } from "./state.js";
-import { step } from "./step.js";
+import { step, stepUnder } from "./step.js";
 import { defaultSchedule, type Schedule } from "./step/order.js";
 export { type Schedule, ScheduleTag } from "./step/order.js";
 import { publishedScopes, scopeRoleName, statusName, variables, type PublishedScope } from "./publish.js";
@@ -303,11 +303,14 @@ function commandJson(commandId: string, outcome: string, code: string | null): J
  * steps every input through it with the firing its stimulus stated, so its verdicts are the runner's. The codec reads
  * the firing from the stimulus, so nothing outside the step matches the input.
  */
-export function runStep(
-  program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule = defaultSchedule,
-): Outcome {
+export function runStep(program: Program, state: State | null, input: Input, firing: TimerFiring | null): Outcome {
+  return scheduledStep(program, state, input, firing, defaultSchedule);
+}
+
+/** `runStep` under the closure schedule `choice`, which only `runHostViewScheduled` passes other than the default (K3). */
+function scheduledStep(program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule): Outcome {
   const refusal = firing === null ? null : onTimeRefusal(program, firing.startEvent, firing.dueMs);
-  return refusal === null ? step(hooks, program, state, input, choice) : { ok: false, failure: { tag: FailureTag.Rejected, code: refusal } };
+  return refusal === null ? stepUnder(hooks, program, state, input, choice) : { ok: false, failure: { tag: FailureTag.Rejected, code: refusal } };
 }
 
 /** A scenario stimulus: its command identifier, its input and the Timer firing it states. */
@@ -317,7 +320,7 @@ type RunStimulus = readonly [string, Input, TimerFiring | null];
 function observedStep(
   program: Program, state: State | null, input: Input, firing: TimerFiring | null, choice: Schedule,
 ): Result<readonly [State, JsonValue]> {
-  const stepped = runStep(program, state, input, firing, choice);
+  const stepped = scheduledStep(program, state, input, firing, choice);
   if (!stepped.ok) return stepped;
   const observed = observationJson(program, stepped.value);
   return observed.ok ? committed([stepped.value, observed.value] as const) : observed;

@@ -46,14 +46,14 @@ import {
 } from "./hooks.js";
 import { boundIdentities, continuationBody, journalDraft, orderJournal } from "./step/commit.js";
 import {
-  batchOf, chosenUnit, defaultSchedule, type Enabled, EnabledTag, emptyRunLog, firstBreadth, rereadRuns, runRecord, type RunLog,
+  activityLocal, batchOf, chosenUnit, defaultSchedule, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
 } from "./step/order.js";
 import { deferred, effectContinuation, timerJob } from "./step/jobs.js";
 import { advanceClock, admitChoicesThen, command, deliverEffectResult } from "./step/inputs.js";
 import { perform, requireScope, type SignalRun } from "./step/stale.js";
 import { offerQueueMarkReported, offerQueuePending, reofferIndexed } from "./step/offer-queue.js";
-import { activityLocal, type IdleRanked, idleChecks, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
+import { type IdleRanked, idleRankedPick, idleRankedReported, idleRankedSeeded } from "./step/idle.js";
 import { finishOf, groupKey, groupsFresh, offerFiring } from "./step/finish.js";
 
 /** The name a transition records for a signal: its tag, which spells the Lean constructor. */
@@ -579,12 +579,16 @@ export function admittedStartsFired(hooks: Hooks, ctx: Ctx, input: StartInput): 
 }
 
 /**
- * One input. `null` is the state before the instance starts; only a start applies to it. The root's Event Sub-Process
- * starts are armed before the start Event's tokens move. Every hook of the input's closure reads its ranking of
- * competing Conditional items.
+ * One input, run on `before` in the kernel's own closure order. `null` is the state before the instance starts; only a
+ * start applies to it. The root's Event Sub-Process starts are armed before the start Event's tokens move. Every hook of
+ * the input's closure reads its ranking of competing Conditional items.
  */
-/** Run `input` on `before`. `choice` picks the closure's units (`Schedule`); hosts pass none, which is the kernel's order. */
-export function step(hooks: Hooks, program: Program, before: State | null, input: Input, choice: Schedule = defaultSchedule): Outcome {
+export function step(hooks: Hooks, program: Program, before: State | null, input: Input): Outcome {
+  return stepUnder(hooks, program, before, input, defaultSchedule);
+}
+
+/** `step` with the closure's units picked by `choice` (`Schedule`, K3), which no host passes and the package does not export. */
+export function stepUnder(hooks: Hooks, program: Program, before: State | null, input: Input, choice: Schedule): Outcome {
   const ctx = { ...context(hooks, program), conditionChoices: input.payload.conditionChoices };
   switch (input.tag) {
     case InputTag.Start: {
