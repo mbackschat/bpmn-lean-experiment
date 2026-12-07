@@ -304,11 +304,7 @@ function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<Ti
       const armedTimer = armTimer(arming.values.nowMs, classified.parsed);
       // dynamic-only: the deadline depends on the arming instant.
       if (armedTimer === null) return failed(FailureTag.Unsupported, "timer-deadline");
-      const recurrence = arming.repeats ? armedTimer.recurrence : null;
-      return committed({
-        deadlineMs: armedTimer.deadlineMs,
-        recurrence: recurrence === null ? null : { periodMs: recurrence.periodMs, cron: recurrence.cron, remaining: recurrence.remaining },
-      });
+      return committed({ deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null });
     }
     case ClassifiedTag.Outside:
       return failed(FailureTag.Unsupported, dynamicCode(classified.code));

@@ -9,6 +9,7 @@ public import Kernel.IL.Types.Reference
 public import Kernel.IL.Types.MultiInstance
 public import Kernel.IL.Types.Message
 public import Kernel.IL.Types.Work
+public import Kernel.IL.Types.Recurrence
 
 /-! # Kernel IL
 

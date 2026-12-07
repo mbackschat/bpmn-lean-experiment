@@ -81,7 +81,7 @@ def jobFields (job : JobDetail) : List (String × Json) :=
 def timerFields (deadlineMs : Nat) (recurrence : Option TimerRecurrence) : List (String × Json) :=
   [("deadlineMs", toJson deadlineMs),
     ("recurrence", nullable recurrence fun recurrence => Json.mkObj [
-      ("periodMs", nullable recurrence.periodMs toJson), ("cron", nullable recurrence.cron Json.str),
+      ("periodMs", nullable (Timer.periodMs? recurrence) toJson), ("cron", nullable (Timer.cron? recurrence) Json.str),
       ("remaining", nullable recurrence.remaining toJson)])]
 
 /-- What an incident's failure belongs to, published under its own member: `effect`, `job` or `timer`. -/
@@ -293,7 +293,7 @@ def waitJson (wait : Host.OpenWait) : Json :=
     optional "definition" wait.definition toJson ++
     optional "input" view.input (fun tag => Json.str (inputTagName tag)) ++
     optional "deadlineMs" view.deadlineMs toJson ++
-    optional "period" (view.recurrence.bind (·.periodMs)) toJson ++
+    optional "period" (view.recurrence.bind Timer.periodMs?) toJson ++
     optional "channel" view.channel Codec.channelToJson ++
     (if view.criteria.isEmpty then [] else [("criteria", Json.arr (view.criteria.map Json.str).toArray)]) ++
     optional "effect" view.effect (fun effect => Json.mkObj [("protocol", Json.str effect.protocol),
@@ -331,14 +331,17 @@ def requirementsJson (requirements : Host.Requirements) : Json :=
     ("calls", toJson requirements.calls),
     ("maxConcurrentWaits", match requirements.maxConcurrentWaits with | some value => toJson value | none => Json.null)]
 
-/-- A resolved Timer schedule: `{durationMs}` or `{cycle: {periodMs, repetitions}}`, `repetitions` null when
-unbounded. -/
+/-- A resolved Timer schedule: `{durationMs}`, `{instantMs}`, `{cron}`, or `{cycle: {periodMs, repetitions}}`,
+`repetitions` null when unbounded; `periodMs` is null only for an interval the kernel does not compute
+(`Timer.periodMs?`), which `Timer.resolve` never offers. -/
 def resolvedTimerJson : Timer.Resolved → Json
   | .duration ms => Json.mkObj [("durationMs", toJson ms)]
   | .date instantMs => Json.mkObj [("instantMs", toJson instantMs)]
-  | .cycle periodMs repetitions =>
-    Json.mkObj [("cycle", Json.mkObj [("periodMs", toJson periodMs), ("repetitions", nullable repetitions toJson)])]
-  | .cron text => Json.mkObj [("cron", Json.str text)]
+  | .cycle recurrence =>
+    match Timer.cron? recurrence with
+    | some text => Json.mkObj [("cron", Json.str text)]
+    | none => Json.mkObj [("cycle", Json.mkObj [("periodMs", nullable (Timer.periodMs? recurrence) toJson),
+        ("repetitions", nullable recurrence.remaining toJson)])]
 
 def correlatedChannelJson (group : Host.CorrelatedChannel) : Json :=
   Json.mkObj [("channel", Codec.channelToJson group.channel),

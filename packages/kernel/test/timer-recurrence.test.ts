@@ -35,7 +35,9 @@ function run(program: Program, state: State | null, stimulus: Json): Outcome {
   return step(program, state, input.value[1]);
 }
 
-type Timer = { deadlineMs: number; recurrence: { periodMs: number | null; cron: string | null; remaining: number | null } | null };
+type Timer = { deadlineMs: number; recurrence: { rule: Json; remaining: number | null; repeatOffsetMs: number } | null };
+
+const period = (over: Json): Json => ({ years: 0, months: 0, days: 0, hours: 0, minutes: 0, seconds: 0, millis: 0, ...over });
 
 function timers(state: State, element: string): Array<{ detail: Timer }> {
   return valuesOf(state.openItems)
@@ -73,12 +75,23 @@ test("a finite cycle fires n times, one period apart, counting down what remains
   assert.deepEqual(timers(state, "B"), []);
 });
 
+test("an armed cycle keeps its period's calendar components as CIB stores its repeat expression", () => {
+  const program = hostProgram("R2/PT1M30S", false);
+  assert.equal(admit(program), null);
+  assert.deepEqual(timers(started(program), "B").map((open) => open.detail), [{
+    deadlineMs: 90_000,
+    recurrence: {
+      rule: { tag: "interval", value: { period: period({ minutes: 1, seconds: 30 }), start: null, finish: null } }, remaining: 2, repeatOffsetMs: 0,
+    },
+  }]);
+});
+
 test("a Cron cycle fires at each next match after the deadline it fired at", () => {
   const program = hostProgram("0/30 * * * * ?", false);
   assert.equal(admit(program), null);
   let state = started(program);
   assert.deepEqual(timers(state, "B").map((open) => open.detail), [
-    { deadlineMs: 30_000, recurrence: { periodMs: null, cron: "0/30 * * * * ?", remaining: null } },
+    { deadlineMs: 30_000, recurrence: { rule: { tag: "cron", text: "0/30 * * * * ?" }, remaining: null, repeatOffsetMs: 0 } },
   ]);
   const fired = fire(program, state, "B", 30_000, 1);
   assert.ok(fired.ok, fired.ok ? "" : fired.failure.code);

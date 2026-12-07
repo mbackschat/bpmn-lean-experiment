@@ -9,7 +9,9 @@
  * date arithmetic runs on `bigint`, as Lean's `Nat` is unbounded, so an oversized result is refused by the bound rather
  * than rounded.
  */
-import { TimerScheduleTag, assertNever, valueSourceLiteral, type TimerSchedule } from "./types.js";
+import {
+  RecurrenceRuleTag, TimerScheduleTag, assertNever, durationExactMs, valueSourceLiteral, type Duration, type TimerRecurrence, type TimerSchedule,
+} from "./types.js";
 
 /** Java's `Integer.MAX_VALUE`. */
 export const maxComponent = 2_147_483_647;
@@ -42,17 +44,6 @@ export function dynamicCode(code: TimerCode): string {
   return assertNever(code);
 }
 
-/** Calendar duration components; `PnW` is `7n` days. */
-export interface Duration {
-  readonly years: number;
-  readonly months: number;
-  readonly days: number;
-  readonly hours: number;
-  readonly minutes: number;
-  readonly seconds: number;
-  readonly millis: number;
-}
-
 const zero: Duration = { years: 0, months: 0, days: 0, hours: 0, minutes: 0, seconds: 0, millis: 0 };
 
 /** The allowed values of each Cron field in ascending order; a day field is `null` when it does not restrict. */
@@ -67,11 +58,14 @@ export interface CronFields {
 
 export enum ParsedTag { Duration = "duration", Date = "date", Cycle = "cycle", Cron = "cron" }
 
-/** An admitted lexeme, independent of the arming instant; a cycle is undated with an exact period. */
+/**
+ * An admitted lexeme, independent of the arming instant; a cycle is undated, its `period` without years or months and at
+ * most `maxDeadlineMs`.
+ */
 export type Parsed =
   | { readonly tag: ParsedTag.Duration; readonly value: Duration }
   | { readonly tag: ParsedTag.Date; readonly instantMs: number }
-  | { readonly tag: ParsedTag.Cycle; readonly periodMs: number; readonly count: number | null }
+  | { readonly tag: ParsedTag.Cycle; readonly period: Duration; readonly count: number | null }
   | { readonly tag: ParsedTag.Cron; readonly text: string; readonly fields: CronFields };
 
 export enum ClassifiedTag { Admitted = "admitted", Outside = "outside", Malformed = "malformed" }
@@ -465,10 +459,10 @@ function classifyCycle(lexeme: string): Classified {
     case ClassifiedTag.Admitted: {
       if (classified.parsed.tag !== ParsedTag.Duration) return outside(TimerCode.Cycle);
       const value = classified.parsed.value;
-      const periodMs = addDuration(0, { ...value, years: 0, months: 0 });
+      const periodMs = durationExactMs(value);
       return value.years !== 0 || value.months !== 0 || periodMs === 0n || periodMs > BigInt(maxDeadlineMs)
         ? outside(TimerCode.Cycle)
-        : admitted({ tag: ParsedTag.Cycle, periodMs: Number(periodMs), count: repetitions });
+        : admitted({ tag: ParsedTag.Cycle, period: value, count: repetitions });
     }
     case ClassifiedTag.Outside:
       return outside(TimerCode.Cycle);
@@ -493,17 +487,44 @@ export function classify(kind: TimerKind, lexeme: string): Classified {
 
 // Arming
 
-/** How an armed Timer repeats; the fields of `TimerRecurrence`. `remaining` counts the firings left, `null` unbounded. */
-export interface Repeat {
-  readonly periodMs: number | null;
-  readonly cron: string | null;
-  readonly remaining: number | null;
-}
-
 export interface Armed {
   readonly deadlineMs: number;
-  readonly recurrence: Repeat | null;
+  readonly recurrence: TimerRecurrence | null;
 }
+
+/**
+ * The exact period of a recurrence the kernel computes: an undated interval without years or months and without a repeat
+ * offset, the only interval `classify` admits; `null` for any other, which nothing arms yet.
+ */
+export function periodMs(recurrence: TimerRecurrence): number | null {
+  const rule = recurrence.rule;
+  switch (rule.tag) {
+    case RecurrenceRuleTag.Interval:
+      return rule.value.start === null && rule.value.finish === null && rule.value.period.years === 0 &&
+        rule.value.period.months === 0 && recurrence.repeatOffsetMs === 0 ? Number(durationExactMs(rule.value.period)) : null;
+    case RecurrenceRuleTag.Cron:
+      return null;
+  }
+  return assertNever(rule);
+}
+
+/** The Cron expression of a recurrence the kernel computes: one without a repeat offset; `null` for any other. */
+export function cron(recurrence: TimerRecurrence): string | null {
+  const rule = recurrence.rule;
+  switch (rule.tag) {
+    case RecurrenceRuleTag.Cron:
+      return recurrence.repeatOffsetMs === 0 ? rule.text : null;
+    case RecurrenceRuleTag.Interval:
+      return null;
+  }
+  return assertNever(rule);
+}
+
+/** The recurrence `armAt` and `resolve` capture for an admitted cycle: an undated interval of `period`. */
+const interval = (period: Duration, remaining: number | null): TimerRecurrence =>
+  ({ rule: { tag: RecurrenceRuleTag.Interval, value: { period, start: null, finish: null } }, remaining, repeatOffsetMs: 0 });
+
+const cronRule = (text: string): TimerRecurrence => ({ rule: { tag: RecurrenceRuleTag.Cron, text }, remaining: null, repeatOffsetMs: 0 });
 
 function bounded(deadlineMs: bigint | number): number | null {
   return BigInt(deadlineMs) <= BigInt(maxDeadlineMs) ? Number(deadlineMs) : null;
@@ -521,27 +542,29 @@ export function armAt(now: number, parsed: Parsed): Armed | null {
       return deadlineMs === null ? null : { deadlineMs, recurrence: null };
     }
     case ParsedTag.Cycle: {
-      const deadlineMs = bounded(BigInt(now) + BigInt(parsed.periodMs));
-      return deadlineMs === null ? null : { deadlineMs, recurrence: { periodMs: parsed.periodMs, cron: null, remaining: parsed.count } };
+      const deadlineMs = bounded(BigInt(now) + durationExactMs(parsed.period));
+      return deadlineMs === null ? null : { deadlineMs, recurrence: interval(parsed.period, parsed.count) };
     }
     case ParsedTag.Cron: {
       const next = cronNext(parsed.fields, now);
       const deadlineMs = next === null ? null : bounded(next);
-      return deadlineMs === null ? null : { deadlineMs, recurrence: { periodMs: null, cron: parsed.text, remaining: null } };
+      return deadlineMs === null ? null : { deadlineMs, recurrence: cronRule(parsed.text) };
     }
   }
   return assertNever(parsed);
 }
 
 /** The successor of a repeating Timer that fired at `deadlineMs`; `null` when the cycle ends. */
-export function successor(deadlineMs: number, recurrence: Repeat): readonly [number, Repeat] | null {
+export function successor(deadlineMs: number, recurrence: TimerRecurrence): readonly [number, TimerRecurrence] | null {
   const remaining = recurrence.remaining === null ? null : Math.max(recurrence.remaining - 1, 0);
   if (remaining === 0) return null;
   let next: number | null = null;
-  if (recurrence.periodMs !== null) {
-    next = bounded(BigInt(deadlineMs) + BigInt(recurrence.periodMs));
-  } else if (recurrence.cron !== null) {
-    const classified = classifyCron(recurrence.cron);
+  const period = periodMs(recurrence);
+  const text = cron(recurrence);
+  if (period !== null) {
+    next = bounded(BigInt(deadlineMs) + BigInt(period));
+  } else if (text !== null) {
+    const classified = classifyCron(text);
     if (classified.tag === ClassifiedTag.Admitted && classified.parsed.tag === ParsedTag.Cron) {
       const found = cronNext(classified.parsed.fields, deadlineMs);
       next = found === null ? null : bounded(found);
@@ -552,18 +575,17 @@ export function successor(deadlineMs: number, recurrence: Repeat): readonly [num
 
 // Host offers
 
-export enum ResolvedTag { Duration = "duration", Date = "date", Cycle = "cycle", Cron = "cron" }
+export enum ResolvedTag { Duration = "duration", Date = "date", Cycle = "cycle" }
 
 /**
- * A Timer schedule resolved to what a host arms: one duration, an absolute instant, a cycle's period and its
- * repetitions (`null` unbounded), or a Cron expression. A duration, a cycle and a Cron expression count from their
- * deployment's deploy time, an instant does not (CIB-INT-0029).
+ * A Timer schedule resolved to what a host arms: one duration, an absolute instant, or a cycle, an ISO 8601 interval or
+ * a Cron expression with its repetitions (`TimerRecurrence.remaining`, `null` unbounded). A duration and a cycle count
+ * from their deployment's deploy time, an instant does not (CIB-INT-0029).
  */
 export type Resolved =
   | { readonly tag: ResolvedTag.Duration; readonly ms: number }
   | { readonly tag: ResolvedTag.Date; readonly instantMs: number }
-  | { readonly tag: ResolvedTag.Cycle; readonly periodMs: number; readonly repetitions: number | null }
-  | { readonly tag: ResolvedTag.Cron; readonly text: string };
+  | { readonly tag: ResolvedTag.Cycle; readonly recurrence: TimerRecurrence };
 
 /**
  * The resolution `host.ts#definitionCapabilities` offers for a Timer start: an exact literal duration (no years or
@@ -594,10 +616,10 @@ export function resolve(schedule: TimerSchedule): { readonly ok: true; readonly 
       const literal = valueSourceLiteral(schedule.value);
       const classified = literal === null ? null : classify(TimerKind.Cycle, literal);
       if (classified?.tag === ClassifiedTag.Admitted && classified.parsed.tag === ParsedTag.Cycle) {
-        return { ok: true, value: { tag: ResolvedTag.Cycle, periodMs: classified.parsed.periodMs, repetitions: classified.parsed.count } };
+        return { ok: true, value: { tag: ResolvedTag.Cycle, recurrence: interval(classified.parsed.period, classified.parsed.count) } };
       }
       if (classified?.tag === ClassifiedTag.Admitted && classified.parsed.tag === ParsedTag.Cron) {
-        return { ok: true, value: { tag: ResolvedTag.Cron, text: classified.parsed.text } };
+        return { ok: true, value: { tag: ResolvedTag.Cycle, recurrence: cronRule(classified.parsed.text) } };
       }
       const cron = classified !== null && classified.tag !== ClassifiedTag.Admitted && classified.code === TimerCode.Cron;
       return { ok: false, code: dynamicCode(cron ? TimerCode.Cron : TimerCode.Cycle) };
@@ -625,7 +647,8 @@ function cronOccurs(fields: CronFields, dueMs: number, fuel: number, afterMs: nu
  * Whether `dueMs` is an occurrence of a root Timer start resolved as `resolved` whose schedule counts from `originMs`,
  * its deployment's deploy time (CIB-INT-0029): a duration `originMs + d`; a date its own instant, also before the
  * origin; the `k`-th period after the origin for `1 ≤ k ≤ n`, every `k ≥ 1` when unbounded (CIB-INT-0008); a Cron match
- * strictly after the origin or after the match before it, as `successor` repeats it.
+ * strictly after the origin or after the match before it, as `successor` repeats it. A cycle the kernel does not compute
+ * (`periodMs`, `cron`) names no instant; `resolve` offers none.
  */
 export function occurs(originMs: number, dueMs: number, resolved: Resolved): boolean {
   switch (resolved.tag) {
@@ -634,12 +657,15 @@ export function occurs(originMs: number, dueMs: number, resolved: Resolved): boo
     case ResolvedTag.Date:
       return dueMs === resolved.instantMs;
     case ResolvedTag.Cycle: {
-      const elapsed = dueMs - originMs;
-      return resolved.periodMs > 0 && elapsed > 0 && elapsed % resolved.periodMs === 0 &&
-        (resolved.repetitions === null || Math.floor(elapsed / resolved.periodMs) <= resolved.repetitions);
-    }
-    case ResolvedTag.Cron: {
-      const classified = classifyCron(resolved.text);
+      const period = periodMs(resolved.recurrence);
+      const repetitions = resolved.recurrence.remaining;
+      if (period !== null) {
+        const elapsed = dueMs - originMs;
+        return period > 0 && elapsed > 0 && elapsed % period === 0 && (repetitions === null || Math.floor(elapsed / period) <= repetitions);
+      }
+      const text = cron(resolved.recurrence);
+      if (text === null) return false;
+      const classified = classifyCron(text);
       if (classified.tag !== ClassifiedTag.Admitted || classified.parsed.tag !== ParsedTag.Cron) return false;
       return dueMs > originMs && cronOccurs(classified.parsed.fields, dueMs, Math.floor((dueMs - originMs) / 1000) + 2, originMs);
     }
@@ -673,17 +699,20 @@ export function dueInstants(originMs: number, fromMs: number, limit: number, res
     case ResolvedTag.Date:
       return limit > 0 && resolved.instantMs >= fromMs ? [resolved.instantMs] : [];
     case ResolvedTag.Cycle: {
-      const { periodMs, repetitions } = resolved;
-      if (periodMs === 0) return [];
-      const first = Math.max(1, Math.floor((Math.max(fromMs - originMs, 0) + periodMs - 1) / periodMs));
-      const due: number[] = [];
-      for (let k = first; k < first + limit; k += 1) {
-        if (repetitions === null || k <= repetitions) due.push(originMs + k * periodMs);
+      const period = periodMs(resolved.recurrence);
+      const repetitions = resolved.recurrence.remaining;
+      if (period !== null) {
+        if (period === 0) return [];
+        const first = Math.max(1, Math.floor((Math.max(fromMs - originMs, 0) + period - 1) / period));
+        const due: number[] = [];
+        for (let k = first; k < first + limit; k += 1) {
+          if (repetitions === null || k <= repetitions) due.push(originMs + k * period);
+        }
+        return due;
       }
-      return due;
-    }
-    case ResolvedTag.Cron: {
-      const classified = classifyCron(resolved.text);
+      const text = cron(resolved.recurrence);
+      if (text === null) return [];
+      const classified = classifyCron(text);
       if (classified.tag !== ClassifiedTag.Admitted || classified.parsed.tag !== ParsedTag.Cron) return [];
       return cronMatches(classified.parsed.fields, limit, fromMs > originMs ? fromMs - 1 : originMs);
     }

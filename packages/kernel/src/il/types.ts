@@ -54,6 +54,7 @@ export {
 export { assertNever };
 export type { CorrelationCriterion, EffectBinding, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
 export { itemRefEquals } from "./types/message.js";
+export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {
   DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
   WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workResults,

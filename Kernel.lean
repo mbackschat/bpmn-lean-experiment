@@ -53,6 +53,7 @@ public import Kernel.IL.Types.Lexical
 public import Kernel.IL.Types.Message
 public import Kernel.IL.Types.MultiInstance
 public import Kernel.IL.Types.Options
+public import Kernel.IL.Types.Recurrence
 public import Kernel.IL.Types.Reference
 public import Kernel.IL.Types.Work
 public import Kernel.Laws.Admission.Profile

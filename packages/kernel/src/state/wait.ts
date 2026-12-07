@@ -3,7 +3,7 @@
  * one typed detail per `OpenKind`, and `WaitView`, the uniform reading of an open wait. Part of `state.ts`, which
  * re-exports it.
  */
-import { assertNever, type QName, type Value } from "../il/types.js";
+import { assertNever, type QName, type TimerRecurrence, type Value } from "../il/types.js";
 
 export type Binding = readonly [string, Value];
 
@@ -92,13 +92,6 @@ export interface ConditionalWaitDetail {
   readonly variableName: string | null;
   readonly variableEvents: readonly string[];
   readonly lastValue: boolean | null;
-}
-
-/** How a Timer repeats after it fires; `remaining = null` is unbounded (PC-TIMER-02). A cycle is captured once armed (PC-TIMER-03). */
-export interface TimerRecurrence {
-  readonly periodMs: number | null;
-  readonly cron: string | null;
-  readonly remaining: number | null;
 }
 
 export interface TimerDetail { readonly deadlineMs: number; readonly recurrence: TimerRecurrence | null; }

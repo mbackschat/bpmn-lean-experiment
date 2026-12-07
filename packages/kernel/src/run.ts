@@ -28,7 +28,7 @@
  * admission refusal, the published entry (`index.ts`) leaves it out: the package's test-only `./testing` export, this
  * module, offers it to the unit tests' pairing helper (`packages/kernel/test/lean-paired.ts`).
  */
-import { assertNever, compareStrings, defaultBounds, mergeSort, type DefinitionRef, type Program } from "./il/types.js";
+import { assertNever, compareStrings, defaultBounds, mergeSort, type DefinitionRef, type Program, type TimerRecurrence } from "./il/types.js";
 import {
   bindingsFromJson, bindingsToJson, decodeExpression, decodeProgram, encodeExpression, encodeProgram, parseStrict, valueCodec,
   type JsonValue,
@@ -47,7 +47,6 @@ import {
   type JobDetail,
   type JobSubject,
   JobSubjectTag,
-  type TimerRecurrence,
   type Input,
   type InstanceFailure,
   type OccurrenceKey,
@@ -79,7 +78,7 @@ import {
   type View,
   type WaitAddress,
 } from "./host.js";
-import { ResolvedTag, type Resolved } from "./il/timer.js";
+import { ResolvedTag, cron, periodMs, type Resolved } from "./il/timer.js";
 import { runStimuli as runInstances } from "./population.js";
 import { onTimeRefusal, timerOccurrences } from "./population/timers.js";
 import { deploymentSummary, registerSummary, type DeploymentSummary } from "./population/deploy.js";
@@ -147,8 +146,8 @@ function timerFields(deadlineMs: number, recurrence: TimerRecurrence | null): Re
   return {
     deadlineMs,
     recurrence: nullable(recurrence, (cycle) => ({
-      periodMs: nullable(cycle.periodMs, number),
-      cron: nullable(cycle.cron, jsonString),
+      periodMs: nullable(periodMs(cycle), number),
+      cron: nullable(cron(cycle), jsonString),
       remaining: nullable(cycle.remaining, number),
     })),
   };
@@ -448,7 +447,7 @@ function transitionJson(transition: Transition): JsonValue {
 
 function waitJson(wait: OpenWait): JsonValue {
   const view = wait.view;
-  const period = view.recurrence?.periodMs ?? null;
+  const period = view.recurrence === null ? null : periodMs(view.recurrence);
   return {
     id: referenceJson(wait.id),
     ...(wait.definition === null ? {} : { definition: { ...wait.definition } }),
@@ -506,8 +505,9 @@ function requirementsJson(requirements: Requirements): JsonValue {
 }
 
 /**
- * A resolved Timer schedule: `{durationMs}`, `{instantMs}`, `{cycle: {periodMs, repetitions}}` (`repetitions` null when
- * unbounded) or `{cron}`.
+ * A resolved Timer schedule: `{durationMs}`, `{instantMs}`, `{cron}`, or `{cycle: {periodMs, repetitions}}`
+ * (`repetitions` null when unbounded); `periodMs` is null only for an interval the kernel does not compute (`periodMs`),
+ * which `resolve` never offers.
  */
 function resolvedTimerJson(timer: Resolved): JsonValue {
   switch (timer.tag) {
@@ -515,10 +515,11 @@ function resolvedTimerJson(timer: Resolved): JsonValue {
       return { durationMs: timer.ms };
     case ResolvedTag.Date:
       return { instantMs: timer.instantMs };
-    case ResolvedTag.Cycle:
-      return { cycle: { periodMs: timer.periodMs, repetitions: nullable(timer.repetitions, number) } };
-    case ResolvedTag.Cron:
-      return { cron: timer.text };
+    case ResolvedTag.Cycle: {
+      const text = cron(timer.recurrence);
+      return text !== null ? { cron: text }
+        : { cycle: { periodMs: nullable(periodMs(timer.recurrence), number), repetitions: nullable(timer.recurrence.remaining, number) } };
+    }
   }
   return assertNever(timer);
 }

@@ -51,17 +51,6 @@ def Code.dynamic : Code → String
   | .cycle => "timer-cycle"
   | .cron => "timer-cron"
 
-/-- Calendar duration components; `PnW` is `7n` days. -/
-structure Duration where
-  years : Nat := 0
-  months : Nat := 0
-  days : Nat := 0
-  hours : Nat := 0
-  minutes : Nat := 0
-  seconds : Nat := 0
-  millis : Nat := 0
-  deriving DecidableEq
-
 /-- The allowed values of each Cron field in ascending order; a day field is `none` when it does not restrict. -/
 structure CronFields where
   seconds : List Nat
@@ -76,8 +65,9 @@ structure CronFields where
 inductive Parsed where
   | duration (value : Duration)
   | date (instantMs : Nat)
-  /-- An undated ISO 8601 cycle with an exact period; `count = none` is unbounded. -/
-  | cycle (periodMs : Nat) (count : Option Nat)
+  /-- An undated ISO 8601 cycle whose `period` has no years or months and is at most `maxDeadlineMs`; `count = none`
+  is unbounded. -/
+  | cycle (period : Duration) (count : Option Nat)
   | cron (text : String) (fields : CronFields)
 
 inductive Classified where
@@ -450,9 +440,9 @@ def classifyCycle (lexeme : String) : Classified :=
         | 'P' :: _ =>
           match classifyDuration (String.ofList period) with
           | .admitted (.duration value) =>
-            let periodMs := addDuration 0 { value with years := 0, months := 0 }
+            let periodMs := value.exactMs
             if value.years != 0 || value.months != 0 || periodMs == 0 || periodMs > maxDeadlineMs then .outside .cycle
-            else .admitted (.cycle periodMs count)
+            else .admitted (.cycle value count)
           | .admitted _ => .outside .cycle
           | .outside _ => .outside .cycle
           | .malformed _ => .malformed .cycle
@@ -469,16 +459,23 @@ def classify : Kind → String → Classified
 
 /-! ## Arming -/
 
-/-- How an armed Timer repeats; the fields of `TimerRecurrence`. `remaining` counts the firings left including the
-open one, `none` unbounded. -/
-structure Repeat where
-  periodMs : Option Nat := none
-  cron : Option String := none
-  remaining : Option Nat := none
-
 structure Armed where
   deadlineMs : Nat
-  recurrence : Option Repeat := none
+  recurrence : Option TimerRecurrence := none
+
+/-- The exact period of a recurrence the kernel computes: an undated interval without years or months and without a
+repeat offset, the only interval `classify` admits; `none` for any other, which nothing arms yet. -/
+def periodMs? (recurrence : TimerRecurrence) : Option Nat :=
+  match recurrence.rule with
+  | .interval { period, start := none, finish := none } =>
+    if period.years == 0 && period.months == 0 && recurrence.repeatOffsetMs == 0 then some period.exactMs else none
+  | .interval _ | .cron _ => none
+
+/-- The Cron expression of a recurrence the kernel computes: one without a repeat offset; `none` for any other. -/
+def cron? (recurrence : TimerRecurrence) : Option String :=
+  match recurrence.rule with
+  | .cron text => if recurrence.repeatOffsetMs == 0 then some text else none
+  | .interval _ => none
 
 def bounded (deadlineMs : Nat) : Option Nat := if deadlineMs ≤ maxDeadlineMs then some deadlineMs else none
 
@@ -487,18 +484,19 @@ run time. A date not after `now` is due at once and keeps its own instant (I2, i
 def armAt (now : Nat) : Parsed → Option Armed
   | .duration value => (bounded (addDuration now value)).map ({ deadlineMs := · })
   | .date instant => (bounded instant).map ({ deadlineMs := · })
-  | .cycle periodMs count =>
-    (bounded (now + periodMs)).map ({ deadlineMs := ·, recurrence := some { periodMs := some periodMs, remaining := count } })
+  | .cycle period count =>
+    (bounded (now + period.exactMs)).map
+      ({ deadlineMs := ·, recurrence := some { rule := .interval { period }, remaining := count } })
   | .cron text fields =>
-    ((cronNext fields now).bind bounded).map ({ deadlineMs := ·, recurrence := some { cron := some text } })
+    ((cronNext fields now).bind bounded).map ({ deadlineMs := ·, recurrence := some { rule := .cron text } })
 
 /-- The successor of a repeating Timer that fired at `deadlineMs`, one period or the next Cron match after it, never
 after the firing's own time (no drift); `none` when the cycle ends. -/
-def successor (deadlineMs : Nat) (recurrence : Repeat) : Option (Nat × Repeat) :=
+def successor (deadlineMs : Nat) (recurrence : TimerRecurrence) : Option (Nat × TimerRecurrence) :=
   let remaining := recurrence.remaining.map (· - 1)
   if remaining == some 0 then none
   else
-    let next := match recurrence.periodMs, recurrence.cron with
+    let next := match periodMs? recurrence, cron? recurrence with
       | some period, _ => bounded (deadlineMs + period)
       | none, some text =>
         match classifyCron text with
@@ -509,14 +507,13 @@ def successor (deadlineMs : Nat) (recurrence : Repeat) : Option (Nat × Repeat) 
 
 /-! ## Host offers -/
 
-/-- A Timer schedule resolved to what a host arms: one duration, an absolute instant, a cycle's period and its
-repetitions (`none` unbounded), or a Cron expression. A duration, a cycle and a Cron expression count from their
-deployment's deploy time, an instant does not (CIB-INT-0029). -/
+/-- A Timer schedule resolved to what a host arms: one duration, an absolute instant, or a cycle, an ISO 8601 interval
+or a Cron expression with its repetitions (`TimerRecurrence.remaining`, `none` unbounded). A duration and a cycle count
+from their deployment's deploy time, an instant does not (CIB-INT-0029). -/
 inductive Resolved where
   | duration (ms : Nat)
   | date (instantMs : Nat)
-  | cycle (periodMs : Nat) (repetitions : Option Nat)
-  | cron (text : String)
+  | cycle (recurrence : TimerRecurrence)
 
 /-- The resolution `Kernel.Host.definitionCapabilities` offers for a Timer start: an exact literal duration (no years
 or months), a literal date, an undated ISO cycle or a literal Cron expression; every other form yields its dynamic-only
@@ -535,8 +532,8 @@ def resolve : TimerSchedule → Except String Resolved
     | _ => .error Code.date.dynamic
   | .cycle value _ =>
     match (ValueSource.literal? value).map (classify .cycle) with
-    | some (.admitted (.cycle periodMs count)) => .ok (.cycle periodMs count)
-    | some (.admitted (.cron text _)) => .ok (.cron text)
+    | some (.admitted (.cycle period count)) => .ok (.cycle { rule := .interval { period }, remaining := count })
+    | some (.admitted (.cron text _)) => .ok (.cycle { rule := .cron text })
     | some (.outside .cron) | some (.malformed .cron) => .error Code.cron.dynamic
     | _ => .error Code.cycle.dynamic
 
@@ -552,17 +549,22 @@ def cronOccurs (fields : CronFields) (dueMs : Nat) : Nat → Nat → Bool
 /-- Whether `dueMs` is an occurrence of a root Timer start resolved as `resolved` whose schedule counts from
 `originMs`, its deployment's deploy time (CIB-INT-0029): a duration `originMs + d`; a date its own instant, also before
 the origin; the `k`-th period after the origin for `1 ≤ k ≤ n`, every `k ≥ 1` when unbounded (CIB-INT-0008); a Cron
-match strictly after the origin or after the match before it, as `successor` repeats it. -/
+match strictly after the origin or after the match before it, as `successor` repeats it. A cycle the kernel does not
+compute (`periodMs?`, `cron?`) names no instant; `resolve` offers none. -/
 def occurs (originMs dueMs : Nat) : Resolved → Bool
   | .duration ms => dueMs == originMs + ms
   | .date instantMs => dueMs == instantMs
-  | .cycle periodMs repetitions =>
-    periodMs > 0 && dueMs > originMs && (dueMs - originMs) % periodMs == 0 &&
-      repetitions.all ((dueMs - originMs) / periodMs ≤ ·)
-  | .cron text =>
-    match classifyCron text with
-    | .admitted (.cron _ fields) => dueMs > originMs && cronOccurs fields dueMs ((dueMs - originMs) / 1000 + 2) originMs
-    | .admitted _ | .outside _ | .malformed _ => false
+  | .cycle recurrence =>
+    match periodMs? recurrence, cron? recurrence with
+    | some periodMs, _ =>
+      periodMs > 0 && dueMs > originMs && (dueMs - originMs) % periodMs == 0 &&
+        recurrence.remaining.all ((dueMs - originMs) / periodMs ≤ ·)
+    | none, some text =>
+      match classifyCron text with
+      | .admitted (.cron _ fields) =>
+        dueMs > originMs && cronOccurs fields dueMs ((dueMs - originMs) / 1000 + 2) originMs
+      | .admitted _ | .outside _ | .malformed _ => false
+    | none, none => false
 
 /-- The `limit` Cron matches strictly after `afterMs`, each the next match after the one before. -/
 def cronMatches (fields : CronFields) : Nat → Nat → List Nat
@@ -579,14 +581,17 @@ since every match strictly after the origin is one `successor` reaches. -/
 def dueInstants (originMs fromMs limit : Nat) : Resolved → List Nat
   | .duration ms => if limit > 0 && originMs + ms ≥ fromMs then [originMs + ms] else []
   | .date instantMs => if limit > 0 && instantMs ≥ fromMs then [instantMs] else []
-  | .cycle periodMs repetitions =>
-    if periodMs == 0 then [] else
-    let first := max 1 ((fromMs - originMs + periodMs - 1) / periodMs)
-    ((List.range limit).map (first + ·)).filterMap fun k =>
-      if repetitions.all (k ≤ ·) then some (originMs + k * periodMs) else none
-  | .cron text =>
-    match classifyCron text with
-    | .admitted (.cron _ fields) => cronMatches fields limit (if fromMs > originMs then fromMs - 1 else originMs)
-    | .admitted _ | .outside _ | .malformed _ => []
+  | .cycle recurrence =>
+    match periodMs? recurrence, cron? recurrence with
+    | some periodMs, _ =>
+      if periodMs == 0 then [] else
+      let first := max 1 ((fromMs - originMs + periodMs - 1) / periodMs)
+      ((List.range limit).map (first + ·)).filterMap fun k =>
+        if recurrence.remaining.all (k ≤ ·) then some (originMs + k * periodMs) else none
+    | none, some text =>
+      match classifyCron text with
+      | .admitted (.cron _ fields) => cronMatches fields limit (if fromMs > originMs then fromMs - 1 else originMs)
+      | .admitted _ | .outside _ | .malformed _ => []
+    | none, none => []
 
 end Kernel.Timer

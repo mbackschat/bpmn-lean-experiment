@@ -119,8 +119,7 @@ def timerDetail (ctx : Ctx) (arming : Arming) (trigger : TimerTrigger) : Except 
   | .admitted parsed =>
     match Timer.armAt arming.values.nowMs parsed with
     | some armed =>
-      .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence.map fun recurrence =>
-        { periodMs := recurrence.periodMs, cron := recurrence.cron, remaining := recurrence.remaining } else none }
+      .ok { deadlineMs := armed.deadlineMs, recurrence := if arming.repeats then armed.recurrence else none }
     -- dynamic-only: the deadline depends on the arming instant.
     | none => .error (.unsupported "timer-deadline")
   | .outside code => .error (.unsupported code.dynamic)
@@ -341,8 +340,7 @@ def afterFiring (state : State) (item : OpenItem) : State × Option OccurrenceId
   match view.deadlineMs, view.recurrence with
   | some deadlineMs, some recurrence =>
     let closed := state.closeItem item.id
-    match Timer.successor deadlineMs
-        { periodMs := recurrence.periodMs, cron := recurrence.cron, remaining := recurrence.remaining } with
+    match Timer.successor deadlineMs recurrence with
     | none => (closed, some item.id.occurrence)
     | some (next, followed) =>
       let (state, _) := closed.openSubscription

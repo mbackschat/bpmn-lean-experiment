@@ -69,13 +69,6 @@ structure ConditionalWaitDetail where
   variableEvents : List String := []
   lastValue : Option Bool := none
 
-/-- How a Timer repeats after it fires; `remaining = none` is unbounded (PC-TIMER-02). A cycle is captured once armed
-(PC-TIMER-03). -/
-structure TimerRecurrence where
-  periodMs : Option Nat := none
-  cron : Option String := none
-  remaining : Option Nat := none
-
 structure TimerDetail where
   deadlineMs : Nat
   recurrence : Option TimerRecurrence := none
