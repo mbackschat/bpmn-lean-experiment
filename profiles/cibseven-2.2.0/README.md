@@ -16,6 +16,8 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `implicitCompensation` | `everySubProcess` | `CIB-INT-0036` |
 | `errorCatchVariables` | `eventScope` | `CIB-EXT-0028` |
 | `multiInstanceBinding` | `loopReferences` | `CIB-INT-0014` |
+| `multiInstanceFinalBody` | `modeSpecific` | `CIB-INT-0009` |
+| `multiInstanceOutputs` | `none` | `CIB-LIM-0001` |
 | `multiInstanceCounters` | `cibLocals` | `CIB-INT-0018` |
 | `multiInstanceInputFailure` | `rollback` | `CIB-INT-0019` |
 | `multiInstanceCount` | `javaInt` | `CIB-EXT-0033` |
@@ -47,6 +49,13 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `startForm` | `initialMetadata` | `CIB-EXT-0060` |
 | `implementationKeys` | `opaque` | `CIB-EXT-0061` |
 | `initiator` | `installsActor` | `CIB-EXT-0062` |
+| `taskDescription` | `published` | `CIB-EXT-0050` |
+| `deploymentErrors` | `cibDeployment` | `CIB-LIM-0075` |
+| `soleConditionalOutflow` | `evaluated` | `CIB-EXT-0053` |
+| `startOutflow` | `endsPath` | `CIB-EXT-0054` |
+| `levelEnd` | `implicit` | `CIB-EXT-0055` |
+| `linkCatchInflow` | `passesOn` | `CIB-EXT-0056` |
+| `gatewayFlows` | `passThrough` | `CIB-EXT-0057` |
 
 Every other option keeps the standards reading, including `scopeChainSubmissionBytes`, and the relationships the profile lists without an option row are provenance. A relationship whose option is mutually exclusive with one above is a decision point for a second cumulative profile, not a switch inside this one: the [scope-chain profile](../cibseven-2.2.0-scope-chain/README.md) is the first, because `CIB-EXT-0020` restricts User Task submissions that `CIB-EXT-0005` installs at the root.
 
