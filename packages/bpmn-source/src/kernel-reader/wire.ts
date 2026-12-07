@@ -227,14 +227,13 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     calledElementResolution: selects("CIB-EXT-0045") ? "cibKey" : "qualifiedName",
     messageThrowForms: selects("CIB-EXT-0039", "CIB-INT-0027") ? "cibForms" : "refused",
     deploymentErrors: selects("CIB-LIM-0075") ? "cibDeployment" : "bpmnValidity",
-    // No relation selects these yet: A4 the handler escalation reading, the job model's stage the engine-wide default
-    // cycle (AD8), A2 OD1's handler keys, a Call's business key, A2's initial start forms and its initiator variable; each
-    // alternative is refused at admission until then.
+    // No relation selects these yet: A4 the handler escalation reading and the job model's stage the engine-wide default
+    // cycle (AD8); each alternative is refused at admission until then.
     handlerEscalation: "passesHandler",
-    implementationKeys: "refused",
-    calledBusinessKey: "refused",
-    startForm: "refused",
-    initiator: "refused",
+    implementationKeys: selects("CIB-EXT-0061") ? "opaque" : "refused",
+    calledBusinessKey: selects("CIB-EXT-0059") ? "evaluated" : "refused",
+    startForm: selects("CIB-EXT-0060") ? "initialMetadata" : "refused",
+    initiator: selects("CIB-EXT-0062") ? "installsActor" : "refused",
     taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
     soleConditionalOutflow: selects("CIB-EXT-0053") ? "evaluated" : "refused",
     startOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",

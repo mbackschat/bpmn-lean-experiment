@@ -35,6 +35,9 @@
   "call-binding-versions": [
     "PC-SCOPE-03"
   ],
+  "call-business-key": [
+    "PC-SCOPE-04"
+  ],
   "call-counter-output": [
     "PC-SCOPE-04"
   ],
@@ -288,6 +291,9 @@
   "gateway-composition-matrix": [
     "PC-CF-08"
   ],
+  "human-task-description": [
+    "PC-HUM-02"
+  ],
   "human-task-field-expressions": [
     "PC-HUM-02"
   ],
@@ -304,6 +310,9 @@
     "PC-BASIC-03",
     "PC-CF-04",
     "PC-CF-08"
+  ],
+  "initiator": [
+    "PC-BASIC-01"
   ],
   "input-mapping-contexts": [
     "PC-DATA-05"
@@ -509,6 +518,9 @@
   ],
   "split-branch-order": [
     "PC-BASIC-03"
+  ],
+  "start-forms": [
+    "PC-HUM-02"
   ],
   "structured-order-values": [
     "PC-DATA-03"

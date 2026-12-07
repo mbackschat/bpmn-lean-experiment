@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_FormNotInitial"
+  targetNamespace="https://bpmn-lean.local/tests/start-forms">
+  <bpmn:message id="Message_Request" name="Request"/>
+  <bpmn:process id="Process_FormNotInitial" isExecutable="true">
+    <bpmn:startEvent id="Start_Message" camunda:formKey="embedded:app:forms/request.html">
+      <bpmn:extensionElements>
+        <camunda:formData>
+          <camunda:formField id="reason" type="string"/>
+        </camunda:formData>
+      </bpmn:extensionElements>
+      <bpmn:outgoing>Flow_FromMessage</bpmn:outgoing>
+      <bpmn:messageEventDefinition id="MessageEventDefinition_Request" messageRef="Message_Request"/>
+    </bpmn:startEvent>
+    <bpmn:startEvent id="Start_None" camunda:formKey="embedded:app:forms/request.html">
+      <bpmn:extensionElements>
+        <camunda:formData>
+          <camunda:formField id="reason" type="string"/>
+        </camunda:formData>
+      </bpmn:extensionElements>
+      <bpmn:outgoing>Flow_FromNone</bpmn:outgoing>
+    </bpmn:startEvent>
+    <bpmn:userTask id="Task_FromMessage" name="Review">
+      <bpmn:incoming>Flow_FromMessage</bpmn:incoming>
+      <bpmn:outgoing>Flow_MessageEnd</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_Message">
+      <bpmn:incoming>Flow_MessageEnd</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_FromMessage" sourceRef="Start_Message" targetRef="Task_FromMessage"/>
+    <bpmn:sequenceFlow id="Flow_MessageEnd" sourceRef="Task_FromMessage" targetRef="End_Message"/>
+    <bpmn:userTask id="Task_FromNone" name="Review">
+      <bpmn:incoming>Flow_FromNone</bpmn:incoming>
+      <bpmn:outgoing>Flow_NoneEnd</bpmn:outgoing>
+    </bpmn:userTask>
+    <bpmn:endEvent id="End_None">
+      <bpmn:incoming>Flow_NoneEnd</bpmn:incoming>
+    </bpmn:endEvent>
+    <bpmn:sequenceFlow id="Flow_FromNone" sourceRef="Start_None" targetRef="Task_FromNone"/>
+    <bpmn:sequenceFlow id="Flow_NoneEnd" sourceRef="Task_FromNone" targetRef="End_None"/>
+  </bpmn:process>
+</bpmn:definitions>

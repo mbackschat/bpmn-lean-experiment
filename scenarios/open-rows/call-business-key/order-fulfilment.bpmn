@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_CallBusinessKey" targetNamespace="urn:bpmn-lean:call-business-key">
+  <message id="Message_PaymentReceived" name="PaymentReceived" />
+  <process id="Process_PlaceOrder" name="Place an order" isExecutable="true">
+    <startEvent id="OrderPlaced" name="Order placed" />
+    <callActivity id="Fulfil" name="Fulfil the order" calledElement="Process_Fulfilment">
+      <extensionElements>
+        <camunda:in businessKey="${orderId}" />
+      </extensionElements>
+    </callActivity>
+    <endEvent id="OrderDone" name="Order done" />
+    <sequenceFlow id="Flow_PlacedToFulfil" sourceRef="OrderPlaced" targetRef="Fulfil" />
+    <sequenceFlow id="Flow_FulfilToDone" sourceRef="Fulfil" targetRef="OrderDone" />
+  </process>
+  <process id="Process_Fulfilment" name="Fulfil an order" isExecutable="true">
+    <startEvent id="FulfilmentStarted" name="Fulfilment started" />
+    <receiveTask id="AwaitPayment" name="Await payment" messageRef="Message_PaymentReceived" />
+    <endEvent id="FulfilmentDone" name="Fulfilment done" />
+    <sequenceFlow id="Flow_StartedToAwait" sourceRef="FulfilmentStarted" targetRef="AwaitPayment" />
+    <sequenceFlow id="Flow_AwaitToDone" sourceRef="AwaitPayment" targetRef="FulfilmentDone" />
+  </process>
+</definitions>

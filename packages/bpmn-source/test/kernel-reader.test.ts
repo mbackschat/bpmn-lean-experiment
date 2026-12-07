@@ -566,6 +566,13 @@ test("the profile options are the full record, each non-default selected by the 
       [field, (kernelProfileOptions([relation!]) as Record<string, unknown>)[field!]]),
     [["soleConditionalOutflow", "evaluated"], ["startOutflow", "endsPath"], ["levelEnd", "implicit"],
       ["linkCatchInflow", "passesOn"], ["gatewayFlows", "passThrough"]]);
+  // A2's window relations each select one option on its own.
+  assert.deepEqual(
+    [["CIB-EXT-0059", "calledBusinessKey"], ["CIB-EXT-0060", "startForm"], ["CIB-EXT-0061", "implementationKeys"],
+      ["CIB-EXT-0062", "initiator"]].map(([relation, field]) =>
+      [field, (kernelProfileOptions([relation!]) as Record<string, unknown>)[field!]]),
+    [["calledBusinessKey", "evaluated"], ["startForm", "initialMetadata"], ["implementationKeys", "opaque"],
+      ["initiator", "installsActor"]]);
   assert.equal(kernelProfileOptions(["CIB-EXT-0039"]).messageThrowForms, "cibForms");
   assert.equal(kernelProfileOptions(["CIB-LIM-0075"]).deploymentErrors, "cibDeployment");
   assert.equal(kernelProfileOptions(["CIB-INT-0027"]).messageThrowForms, "cibForms");

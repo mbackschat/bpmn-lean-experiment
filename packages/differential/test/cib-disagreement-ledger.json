@@ -179,9 +179,9 @@
   },
   {
     "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
+    "firstDifference": "trace[2].openWaits[0].detail.operation",
     "owners": [
-      "CIB-LIM-0051"
+      "CIB-EXT-0061"
     ]
   },
   {
@@ -968,6 +968,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/due-date-duration.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-EXT-0058"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/human-task-field-expressions/priority-long.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-EXT-0058"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/human-task-metadata-composition/task-metadata-condition.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -1049,6 +1063,20 @@
     "firstDifference": "trace[6].openWaits.length",
     "owners": [
       "CIB-DEV-0002"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/initiator/reserved-group.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-OP-0020"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/initiator/reserved-user.cibseven-evidence.json",
+    "firstDifference": "trace[1].outcome",
+    "owners": [
+      "CIB-OP-0020"
     ]
   },
   {
@@ -2311,6 +2339,13 @@
     "firstDifference": "result.processStates[0].openWaits[0].detail.assignee",
     "owners": [
       "CIB-INT-0035"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/start-forms/not-initial.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-EXT-0060"
     ]
   },
   {

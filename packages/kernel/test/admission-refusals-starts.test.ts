@@ -53,9 +53,9 @@ const requested = (): Json => message({ messageRef: "M", name: text("M") });
 const scopedStart = (kind: Json | string, trigger: Json | null) => (program: Json): Json =>
   endAfter(append(task(scope("T", kind))(program), withForm(start("XS", trigger, [], "T"), keyedForm)), "XS");
 
-/** `T` becomes a Scope of `kind` whose start `XS`, waiting for `trigger` and naming a `camunda:initiator`, ends at once. */
-const initiatedScopeStart = (kind: Json | string, trigger: Json | null) => (program: Json): Json =>
-  endAfter(append(task(scope("T", kind))(program), initiated(start("XS", trigger, [], "T"), { initiator: "starter" })), "XS");
+/** `T` becomes a Scope of `kind` whose start `XS`, waiting for `trigger` and naming the `camunda:initiator` `name`, ends at once. */
+const initiatedScopeStart = (kind: Json | string, trigger: Json | null, name = "starter") => (program: Json): Json =>
+  endAfter(append(task(scope("T", kind))(program), initiated(start("XS", trigger, [], "T"), { initiator: name })), "XS");
 
 /** The profile selection installing the issuing user into a process's `camunda:initiator` variable (Q10). */
 const installing = (placed: (program: Json) => Json) => (program: Json): Json =>
@@ -181,6 +181,25 @@ refusalTests("starts", [
     code: "start.condition.duplicate",
     description: "two Conditional root starts with one Simple Boolean predicate",
     mutate: (program) => secondStart(condition())(submitted(starting(condition()))(program)),
+  },
+  // An empty variable name is refused first, under every profile: CIB reads the attribute untrimmed and would install
+  // a variable named "" (`BpmnParse.java:1009-1012`), which no witness shows.
+  {
+    code: "start.initiator.blank",
+    description: "a root start naming an empty camunda:initiator variable under a profile that refuses initiators",
+    mutate: namedStarter(""),
+    control: installing(namedStarter()),
+  },
+  {
+    code: "start.initiator.blank",
+    description: "a root start naming an empty camunda:initiator variable under installsActor",
+    mutate: installing(namedStarter("")),
+    control: installing(namedStarter()),
+  },
+  {
+    code: "start.initiator.blank",
+    description: "a Sub-Process's start naming an empty camunda:initiator variable",
+    mutate: initiatedScopeStart("embedded", null, ""),
   },
   // Q10: refused unless the profile installs the issuing user (`Initiator.installsActor`).
   {

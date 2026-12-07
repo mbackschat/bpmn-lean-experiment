@@ -735,6 +735,7 @@ export const mvpBpmnRestrictions: ReadonlyArray<MvpBpmnRestriction> = Object.fre
   refusal("start.condition", "A root Conditional start under conditionalStart = refused: Table 10.84 puts its environment outside the standard.", "SUBSCRIPTIONS-SEMANTICS-SPEC"),
   refusal("start.condition.duplicate", "Two root Conditional starts of one process level with one parsed predicate.", "SUBSCRIPTIONS-SEMANTICS-SPEC; CIB-LIM-0027"),
   refusal("start.error.nonInterrupting", "A non-interrupting Error Event Sub-Process: an Error always interrupts (Tables 10.86 and 10.87, §13.5.4).", "PROPAGATION-SEMANTICS-SPEC; CIB-LIM-0018"),
+  refusal("start.form.notInitial", "A form on a start Event other than its process's initial start: pinned CIB reads a start's form on the initial start alone, the None or Timer start, else the only start (BpmnParse.java:984-1003), and drops any other without a trace.", "WORK-SEMANTICS-SPEC; CIB-EXT-0060"),
   refusal("start.messageNameExpression", "A root Message start whose name is an expression: CIB refuses it at deployment.", "SUBSCRIPTIONS-SEMANTICS-SPEC"),
   refusal("start.rootCombination", "A second None or Timer Start of a process: pinned CIB parses one.", "FLOW-SEMANTICS-SPEC"),
   refusal("start.subProcessCombination", "A second start of a Sub-Process: pinned CIB parses one.", "FLOW-SEMANTICS-SPEC"),

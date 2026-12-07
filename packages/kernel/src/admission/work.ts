@@ -477,15 +477,18 @@ export type InitiatorPlace = Readonly<{ processLevel: boolean; called: boolean; 
 
 /**
  * A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user and keeps on the process
- * definition from whichever start names it (`BpmnParse.java:1006-1012`). CIB reads it on a process-level start only and
- * ignores it on a Sub-Process's or an Event Sub-Process's (`BpmnParse.java:955-959`), which every profile refuses
- * (`start.initiatorScope`); on a process-level start it is admitted only under `Initiator.InstallsActor`
- * (`start.initiator`). A called process's is refused (`start.initiator.called`): CIB installs the user of whichever command
- * reaches the Call, which the kernel splits across inputs. Two starts of one process naming different variables are
- * refused (`start.initiator.conflicting`), since CIB keeps whichever it parses last.
+ * definition from whichever start names it (`BpmnParse.java:1006-1012`). An empty name is refused first, under every
+ * profile (`start.initiator.blank`): CIB reads the attribute untrimmed and would install a variable named `""`, which no
+ * witness shows. CIB reads it on a process-level start only and ignores it on a Sub-Process's or an Event Sub-Process's
+ * (`BpmnParse.java:955-959`), which every profile refuses (`start.initiatorScope`); on a process-level start it is
+ * admitted only under `Initiator.InstallsActor` (`start.initiator`). A called process's is refused
+ * (`start.initiator.called`): CIB installs the user of whichever command reaches the Call, which the kernel splits across
+ * inputs. Two starts of one process naming different variables are refused (`start.initiator.conflicting`), since CIB
+ * keeps whichever it parses last.
  */
 export function initiator(options: ProfileOptions, place: InitiatorPlace, name: string | null): string | null {
   if (name === null) return null;
+  if (name === "") return "start.initiator.blank";
   if (!place.processLevel) return "start.initiatorScope";
   if (options.initiator === Initiator.Refused) return "start.initiator";
   if (place.called) return "start.initiator.called";
