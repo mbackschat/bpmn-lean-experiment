@@ -78,6 +78,9 @@ test("a parser warning is admitted only under the relation that proves it safe, 
   // The same unparsable content outside a rendering refuses with both exceptions selected.
   const outside = await read(model(`<bpmn:userTask id="U">${form}</bpmn:userTask>`, "", lean));
   assert.ok(outside.kind === "refused" && outside.code === "parser.warning", JSON.stringify(outside));
+  // A warning of another kind, a duplicate identifier, also refuses with both selected: the loop has no third skip.
+  const duplicate = await read(model(`<bpmn:task id="D"/><bpmn:task id="D"/>`, "", lean));
+  assert.ok(duplicate.kind === "refused" && duplicate.code === "parser.warning", JSON.stringify(duplicate));
 });
 
 test("a warning's position is read as saxen reports it, zero-based, so content past a rendering is not taken for its own", async () => {

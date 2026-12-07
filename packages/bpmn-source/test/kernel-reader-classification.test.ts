@@ -48,19 +48,33 @@ test("every concrete schema type is a type the parser creates, or text content i
   assert.deepEqual(missing, []);
 });
 
+/** Every property of the given concrete types that `classify` leaves without a row, as `bpmn:Type.property`. */
+const unclassifiedOf = (types: ReadonlyArray<string>, classify: (element: Element, property: string) => unknown): string[] =>
+  types.flatMap((type) => {
+    const element = create(type);
+    return ownProperties(element).filter((property) => classify(element, property) === undefined).map((property) => `${type}.${property}`);
+  });
+
+/** Every row key that names no property of a type the parser creates. */
+const staleOf = (keys: Iterable<string>): string[] => [...keys].filter((key) => {
+  const [type = "", property = ""] = key.split(".");
+  return !creatable(`bpmn:${type}`) || !ownProperties(create(`bpmn:${type}`)).includes(property);
+});
+
 test("every property of every concrete BPMN 2.0.2 type has a classification row", () => {
   assert.ok(concrete.length > 100, `the parser declares ${concrete.length} concrete types`);
-  const unclassified = concrete.flatMap((type) => {
-    const element = create(type);
-    return ownProperties(element).filter((property) => propertyClass(element, property) === undefined).map((property) => `${type}.${property}`);
-  });
-  assert.deepEqual(unclassified, []);
+  assert.deepEqual(unclassifiedOf(concrete, propertyClass), []);
 });
 
 test("every classification row names a property of a BPMN 2.0.2 type", () => {
-  const stale = [...propertyClasses.keys()].filter((key) => {
-    const [type = "", property = ""] = key.split(".");
-    return !creatable(`bpmn:${type}`) || !ownProperties(create(`bpmn:${type}`)).includes(property);
-  });
-  assert.deepEqual(stale, []);
+  assert.deepEqual(staleOf(propertyClasses.keys()), []);
+});
+
+test("the completeness checks report a removed row and a misspelt one", () => {
+  // The seeded violations: one property's row withheld from the real lookup, and two rows naming nothing.
+  const withheld = (element: Element, property: string): unknown =>
+    element.$type === "bpmn:SequenceFlow" && property === "isImmediate" ? undefined : propertyClass(element, property);
+  assert.deepEqual(unclassifiedOf(["bpmn:SequenceFlow"], withheld), ["bpmn:SequenceFlow.isImmediate"]);
+  assert.deepEqual(staleOf(["SequenceFlow.isImmediat", "NoSuchType.name", "SequenceFlow.isImmediate"]),
+    ["SequenceFlow.isImmediat", "NoSuchType.name"]);
 });
