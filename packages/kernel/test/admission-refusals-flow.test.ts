@@ -7,7 +7,7 @@
  * the profile selects CIB's reading (CIB-EXT-0053..0056), and a flow that is not immediate is refused everywhere.
  */
 import {
-  activity, append, base, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
+  activity, append, base, elementId, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
   ruleWork, scope, signal, simpleBoolean, start, task, text, userWork, withFlows,
 } from "./admission-refusal-support.ts";
 import { grades, resource } from "./decision-support.ts";
@@ -43,6 +43,13 @@ const handled = (...more: Json[]) => (program: Json): Json =>
 const exclusive = (candidates: string[]): Json => gateway("T", { exclusive: { candidates, default: "fd" } });
 
 const linkThrow = (program: Json): Json => replace(program, "T", link("T", "linkThrow", "L"));
+
+/** `T` becomes a throwing Link of `L` and `catches` are appended, the first continuing to `E` by the flow `f2` the throw left. */
+const linkPair = (...catches: Json[]) => (program: Json): Json => {
+  const thrown = append(linkThrow(program), ...catches);
+  const continuing = elementId(catches[0]!);
+  return { ...thrown, flows: (thrown.flows as Json[]).map((entry) => (entry.id === "f2" ? { ...entry, source: continuing } : entry)) };
+};
 
 /** `T` becomes a diverging gateway of `kind` over `f2` and a second flow `f3` to `E`, with these conditions. */
 const diverging = (kind: "exclusive" | "inclusive", second: Json | null, defaultFlow: string | null = null) => (program: Json): Json =>
@@ -230,14 +237,22 @@ export const rows: readonly Row[] = [
   {
     code: "link.catch",
     description: "a throwing Link with no catching Link of its name",
-    mutate: linkThrow,
-    control: (program) => append(linkThrow(program), link("C", "linkCatch", "L")),
+    mutate: linkPair(link("C", "linkCatch", "Other")),
+    control: linkPair(link("C", "linkCatch", "L")),
   },
   {
     code: "link.catch",
     description: "a throwing Link with two catching Links of its name",
-    mutate: (program) => append(linkThrow(program), link("C1", "linkCatch", "L"), link("C2", "linkCatch", "L")),
-    control: (program) => append(linkThrow(program), link("C1", "linkCatch", "L"), link("C2", "linkCatch", "Other")),
+    mutate: linkPair(link("C1", "linkCatch", "L"), link("C2", "linkCatch", "L")),
+    control: linkPair(link("C1", "linkCatch", "L"), link("C2", "linkCatch", "Other")),
+  },
+  {
+    // BPMN 2.0.2 §10.5.4: an Intermediate Event "MUST be a target" and a Link "MUST NOT be both a target and a source"
+    // (`BPMN-2.0.2.md:7721`, `:7739`); CIB refuses the flow as an invalid source (`BpmnParse.java:4341`).
+    code: "link.throwWithOutgoing",
+    description: "a throwing Link a Sequence Flow leaves",
+    mutate: (program) => withFlows(linkPair(link("C", "linkCatch", "L"))(program), flow("ft", "T", "E")),
+    control: linkPair(link("C", "linkCatch", "L")),
   },
   {
     // BPMN 2.0.2 §10.6.6: an instantiating gateway starts the Process; pinned CIB reads neither attribute (CIB-LIM-0008).

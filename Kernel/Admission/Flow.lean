@@ -275,13 +275,15 @@ anywhere in the definition is refused as a restriction CIB shares, refusing a se
 the standard scopes the name to one Process level, so two levels may each hold one. A catching Link "is not allowed to
 have incoming Sequence Flows" (§10.5.2, `BPMN-2.0.2.md:7312`; §10.5.4, `:7739`), so one a flow enters is refused unless
 the profile selects CIB's reading (`LinkCatchInflow.passesOn`, CIB-EXT-0056), which passes that token on like any
-intermediate Event (PC-BASIC-02). -/
+intermediate Event (PC-BASIC-02). A throwing Link is a flow's target as every intermediate Event is (§10.5.4, `:7721`),
+so a flow leaving it would make it both a target and a source (`:7739`); that form is refused under every profile, as CIB
+refuses the flow at deployment as an invalid source (CIB-AGR-0018). -/
 def link (program : Program) (header : Header) (payload : EventPayload) : Option String :=
   let catches (name : String) (element : Element) : Bool := (element.event?.bind (·.2.linkCatch?)) == some name
   match payload.linkThrow?, payload.linkCatch? with
   | some name, _ =>
     match (program.siblings header).filter (catches name) with
-    | [_] => none
+    | [_] => if payload.outgoing.isEmpty then none else some "link.throwWithOutgoing"
     | [] => some "link.catch"
     | _ :: _ :: _ => some "link.catch"
   | none, some name =>

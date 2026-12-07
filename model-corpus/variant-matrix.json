@@ -2934,6 +2934,21 @@
       }
     },
     {
+      "id": "flow.linkThrow.withOutgoing",
+      "bpmn": "forbidden",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "link.throwWithOutgoing"
+        },
+        "cibseven-2.2.0": {
+          "refused": "link.throwWithOutgoing"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "link.throwWithOutgoing"
+        }
+      }
+    },
+    {
       "id": "flow.eventSubProcess.incoming",
       "bpmn": "forbidden",
       "outcomes": {

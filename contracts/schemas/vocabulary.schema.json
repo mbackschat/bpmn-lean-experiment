@@ -633,6 +633,7 @@
         "link.catch",
         "link.catchWithIncoming",
         "link.duplicateCatch",
+        "link.throwWithOutgoing",
         "mapping.expression",
         "mapping.local",
         "mapping.structuredParameter",

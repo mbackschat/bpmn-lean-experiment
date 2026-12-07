@@ -246,6 +246,11 @@ const flowVariants: readonly Variant[] = [
   { id: "flow.linkCatch.withIncoming", bpmn: "forbidden", admittedBy: "CIB-EXT-0056", body: () =>
     start("Start") + `<bpmn:intermediateCatchEvent id="Catch">${definitionXml("link", { standard: true })}</bpmn:intermediateCatchEvent>` +
     end("End") + flowsXml("Start", "Catch", "End") },
+  // §10.5.4 (:7721, :7739): a throwing Link is a flow's target, so a flow leaving it makes it both target and source.
+  { id: "flow.linkThrow.withOutgoing", bpmn: "forbidden", body: () =>
+    start("Start") + `<bpmn:intermediateThrowEvent id="Throw">${definitionXml("link", { standard: true })}</bpmn:intermediateThrowEvent>` +
+    end("After") + `<bpmn:intermediateCatchEvent id="Catch">${definitionXml("link", { standard: true })}</bpmn:intermediateCatchEvent>` +
+    end("End") + flowsXml("Start", "Throw", "After") + flowsXml("Catch", "End") },
   // §10.3.5: an Event Sub-Process MUST NOT have any incoming or outgoing Sequence Flow.
   { id: "flow.eventSubProcess.incoming", bpmn: "forbidden", body: () =>
     start("Start") + task("Task") + end("End") + flowsXml("Start", "Task", "End") + handler + flowXml("Flow_Task_Handler", "Task", "Handler") },

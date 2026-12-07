@@ -424,7 +424,9 @@ export function startCombination(program: Program, header: Header): string | nul
  * (CIB-AGR-0018); the standard scopes the name to one Process level, so two levels may each hold one. A catching Link
  * "is not allowed to have incoming Sequence Flows" (§10.5.2, `BPMN-2.0.2.md:7312`; §10.5.4, `:7739`), so one a flow
  * enters is refused unless the profile selects CIB's reading (`LinkCatchInflow.PassesOn`, CIB-EXT-0056), which passes
- * that token on like any intermediate Event (PC-BASIC-02).
+ * that token on like any intermediate Event (PC-BASIC-02). A throwing Link is a flow's target as every intermediate Event
+ * is (§10.5.4, `:7721`), so a flow leaving it would make it both a target and a source (`:7739`); that form is refused
+ * under every profile, as CIB refuses the flow at deployment as an invalid source (CIB-AGR-0018).
  */
 export function link(program: Program, header: Header, payload: EventPayload): string | null {
   const catches = (name: string) => (element: Element): boolean => {
@@ -432,7 +434,10 @@ export function link(program: Program, header: Header, payload: EventPayload): s
     return event !== null && eventPayloadLinkCatch(event[1]) === name;
   };
   const thrown = eventPayloadLinkThrow(payload);
-  if (thrown !== null) return programSiblings(program, header).filter(catches(thrown)).length === 1 ? null : "link.catch";
+  if (thrown !== null) {
+    if (programSiblings(program, header).filter(catches(thrown)).length !== 1) return "link.catch";
+    return payload.outgoing.length > 0 ? "link.throwWithOutgoing" : null;
+  }
   const caught = eventPayloadLinkCatch(payload);
   if (caught === null) return null;
   if (program.elements.filter(catches(caught)).length >= 2) return "link.duplicateCatch";
