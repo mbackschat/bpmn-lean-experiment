@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_TtlArabicIndicDigit" targetNamespace="urn:bpmn-lean:scenarios:inert-extensions:ttl-arabic-indic-digit">
+  <process id="Process_TtlArabicIndicDigit" name="Review with a history time to live" isExecutable="true"
+           camunda:historyTimeToLive="٣">
+    <startEvent id="RequestReceived" name="Request received" />
+    <userTask id="Review" name="Review request" />
+    <endEvent id="RequestClosed" name="Request closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="RequestReceived" targetRef="Review" />
+    <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="RequestClosed" />
+  </process>
+</definitions>

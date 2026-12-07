@@ -194,7 +194,9 @@ structure Ctx where
   evaluate : EvalContext → Expression → Evaluation
   /-- The value a structured mapping source builds from its node table (`MappingSource`), which `evaluateSource` reads;
   by default `unsupported` (`mapping.structuredParameter`), the answer of a registry that builds none. -/
-  construct : EvalContext → List ParameterNode → Evaluation := fun _ _ => .unsupported "mapping.structuredParameter"
+  construct : EvalContext → List ParameterNode → Evaluation :=
+    -- dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
+    fun _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: how a catch trigger catches a raised event (an exact Error or Escalation code before a catch-all),
   or `none` when it does not catch it. -/
   catches : Raised → Trigger → Option Catch
@@ -530,6 +532,7 @@ structure Hooks where
   /-- `Ctx.construct`, given the issuer as `evaluate` is: a structured value's leaves are expressions, which read the
   authenticated user as any other expression does. -/
   construct : Option Issuer → EvalContext → List ParameterNode → Evaluation :=
+    -- dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
     fun _ _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: `Ctx.catches`. -/
   catches : Raised → Trigger → Option Catch := fun _ _ => none

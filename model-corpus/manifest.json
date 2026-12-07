@@ -4111,14 +4111,11 @@
         "sha256": "5868192ac735538edc6b087e72459d63e20261f2854057c4c0216f30414377d6"
       },
       "profile": "cibseven-2.2.0",
-      "admission": {
-        "kind": "rejected",
-        "diagnosticDigest": "59f8a4821aa2e0680b1698c66a8c2589fc0b058f206f31ebb7f09e09ff8c3123"
-      },
+      "admission": { "kind": "accepted" },
       "pipelineCaseId": null,
       "product2": {
         "kind": "notCatalogReady",
-        "reason": "The exact external model is rejected at admission and remains outside the distributable repository."
+        "reason": "The exact external model is admitted but remains outside the distributable repository, so no browser journey can ship it."
       }
     },
     {
@@ -4151,7 +4148,7 @@
       "profile": "cibseven-2.2.0",
       "admission": {
         "kind": "rejected",
-        "diagnosticDigest": "59f8a4821aa2e0680b1698c66a8c2589fc0b058f206f31ebb7f09e09ff8c3123"
+        "diagnosticDigest": "df43dabc8352e96b450840d3d7511febaa4f9d856880a81fbcc8b76030628059"
       },
       "pipelineCaseId": null,
       "product2": {

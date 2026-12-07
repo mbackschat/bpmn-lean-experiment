@@ -51,6 +51,96 @@ def evaluate (context : EvalContext) : Expression → Evaluation
   | .foreign _ _ => .unsupported "expression.outsideSimpleBoolean"
   | .unread form => .unsupported form.refusal
 
+/-! ## Structured parameters (CIB-EXT-0063) -/
+
+/-- A member of a built List or Map: a String List is the `ArrayList` of Strings CIB nests, a `list`, as the value domain
+has no String List below the root (DATA-SEMANTICS-SPEC "Values"). -/
+def memberValue : Value → Value
+  | .stringList items => .list (items.map .string)
+  | .null => .null
+  | .bool value => .bool value
+  | .int value => .int value
+  | .decimal coefficient scale => .decimal coefficient scale
+  | .double value => .double value
+  | .date value => .date value
+  | .string value => .string value
+  | .list items => .list items
+  | .map entries => .map entries
+
+/-- Whether `left` precedes `right` in Java's `String.compareTo`, the code-unit order of their UTF-16 forms. -/
+def utf16Before : List Nat → List Nat → Bool
+  | [], [] => false
+  | [], _ :: _ => true
+  | _ :: _, [] => false
+  | left :: lefts, right :: rights => left < right || (left == right && utf16Before lefts rights)
+
+/-- A map's entries as CIB's parse keeps them in its `TreeMap` (`BpmnParseUtil.java:182-190`): one per key text, the
+last in document order, since `put` replaces an equal key's value, ordered by Java's `String.compareTo` of the key texts
+(`ElValueProvider.java:51-54`). -/
+def evaluationOrder (entries : List ParameterEntry) : List ParameterEntry :=
+  let kept := (entries.zipIdx.filter fun (entry, index) => !((entries.drop (index + 1)).any (·.key == entry.key))).map (·.1)
+  kept.mergeSort fun left right => !utf16Before (Juel.utf16 right.key) (Juel.utf16 left.key)
+
+/-- `TreeMap.put` on String keys: an equal key's value is replaced in place, another key is added. -/
+def putEntry (entries : List (String × Value)) (key : String) (value : Value) : List (String × Value) :=
+  if entries.any (·.1 == key) then entries.map fun entry => if entry.1 == key then (key, value) else entry
+  else entries ++ [(key, value)]
+
+/-- An evaluation as a construction step: a failure or `unsupported` ends the construction with its own code. -/
+def fromEvaluation : Evaluation → Juel.Eval Value
+  | .value value => .ok value
+  | .failure code => .error (.failure code)
+  | .unsupported code => .error (.unsupported code)
+
+/-- A built Map's key: a String; admission admits a literal String key alone
+(`mapping.structuredParameter.keyExpression`). -/
+def mapKey : Value → Option String
+  | .string key => some key
+  | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => none
+
+def malformedTable {α : Type} : Juel.Eval α := .error (.unsupported "mapping.structuredParameter.malformed")
+
+/-- Node `position` of a structured value's table, built as CIB's providers build it: a leaf by the evaluator, a List's
+items in document order (`ListValueProvider.java:36-42`), a Map's entries in `evaluationOrder`, each key before its
+value (`MapValueProvider.java:37-43`), so an earlier duplicate's value is never evaluated. The first failure ends the
+construction. Every child is an earlier node, so the recursion ends. -/
+def parameterNode (evaluate : EvalContext → Expression → Evaluation) (context : EvalContext) (nodes : Array ParameterNode)
+    (position : Nat) : Juel.Eval Value :=
+  match nodes[position]? with
+  | none => malformedTable
+  | some node =>
+    let child (index : Nat) : Juel.Eval Value :=
+      if index < position then parameterNode evaluate context nodes index else malformedTable
+    match node with
+    | .value body => fromEvaluation (evaluate context body)
+    | .list items => do return .list ((← items.mapM child).map memberValue)
+    | .map entries => do
+      let built ← (evaluationOrder entries).foldlM (init := []) fun built entry => do
+        let key ← fromEvaluation (evaluate context entry.keyValue)
+        let value ← child entry.value
+        match mapKey key with
+        | some name => pure (putEntry built name (memberValue value))
+        -- dynamic-only: admission admits a literal String key alone (`mapping.structuredParameter.keyExpression`).
+        | none => .error (.unsupported "mapping.structuredParameter.keyExpression")
+      return .map (built.mergeSort fun left right => decide (left.1 ≤ right.1))
+    | .script _ => .error (.unsupported "mapping.structuredParameter.script")
+    | .several _ => .error (.unsupported "mapping.structuredParameter.severalValues")
+termination_by position
+
+/-- `Hooks.construct`: the value a structured mapping source builds (CIB-EXT-0063), its root the table's last node,
+which must lie in the value domain under the program's bounds as every variable value does. -/
+def construct (evaluate : EvalContext → Expression → Evaluation) (context : EvalContext) (nodes : List ParameterNode) :
+    Evaluation :=
+  if nodes.isEmpty then .unsupported "mapping.structuredParameter.malformed"
+  else
+    match parameterNode evaluate context nodes.toArray (nodes.length - 1) with
+    | .error (.failure code) => .failure code
+    | .error (.unsupported code) => .unsupported code
+    | .ok value =>
+      if inValueDomain context.bounds value then .value value
+      -- dynamic-only: a leaf embedding a context List or Map can carry the built value past the bounds (CIB-LIM-0084).
+      else .unsupported "mapping.valueOutsideDomain"
+
 /-- Where a write or removal of `name` from `scope` acts by element identity: for an item a Scope declares, the nearest
 occurrence of that Scope (`State.declaring?`), set or unset, never another frame's binding of the identifier
 ([BPMN 2.0.2 §10.4.1](../../docs/reference/bpmn-2.0.2/README.md)); `none` for any other name, or for a site no

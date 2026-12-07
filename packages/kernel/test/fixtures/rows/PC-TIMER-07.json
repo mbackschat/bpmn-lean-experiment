@@ -34,6 +34,10 @@
       "CIB-AGR-0024",
       "CIB-AGR-0025",
       "CIB-AGR-0026",
+      "CIB-AGR-0034",
+      "CIB-AGR-0035",
+      "CIB-AGR-0036",
+      "CIB-AGR-0037",
       "CIB-CFG-0001",
       "CIB-CFG-0002",
       "CIB-CFG-0006",
@@ -97,6 +101,7 @@
       "CIB-EXT-0060",
       "CIB-EXT-0061",
       "CIB-EXT-0062",
+      "CIB-EXT-0063",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -149,6 +154,8 @@
       "CIB-LIM-0052",
       "CIB-LIM-0054",
       "CIB-LIM-0075",
+      "CIB-LIM-0084",
+      "CIB-LIM-0085",
       "CIB-OP-0001",
       "CIB-OP-0005",
       "CIB-OP-0006",
@@ -229,7 +236,176 @@
     "startForm": "initialMetadata",
     "initiator": "installsActor",
     "defaultRetryCycle": null,
-    "inertExtensions": []
+    "inertExtensions": [
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "isStartableInTasklist"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/modeler/1.0",
+          "localName": "executionPlatform"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/modeler/1.0",
+          "localName": "executionPlatformVersion"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:ScriptTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "properties"
+        },
+        "form": "element"
+      }
+    ]
   },
   "elements": [
     {

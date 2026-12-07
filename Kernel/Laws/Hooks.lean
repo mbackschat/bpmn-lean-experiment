@@ -552,18 +552,30 @@ theorem lastWrites_eq (bindings : List (String × Value)) :
     lastWrites bindings = (keyed bindings).mergeSort fun left right => decide (left.1 ≤ right.1) := by
   simp only [lastWrites]
 
-/-- One mapping whose expression source fails to evaluate with `code` reads by its dialect: a Data Association's leaves
-the set unavailable, an input or output parameter's rolls back with the code, and a Call variable's binds its target
-to null. -/
-theorem evaluateMappings_failed {ctx : Ctx} {context : EvalContext} {mapping : Mapping} {body : Expression}
-    {code : String} (source : mapping.source = .expression body) (unresolved : ctx.evaluate context body = .failure code) :
+/-- One mapping whose source, an expression or a structured value, fails to evaluate with `code` reads by its
+dialect: a Data Association's leaves the set unavailable, an input or output parameter's rolls back with the code
+(CIB-EXT-0024, a structured value's failing leaf included, CIB-EXT-0063), and a Call variable's binds its target to
+null. -/
+theorem evaluateMappings_failed {ctx : Ctx} {context : EvalContext} {mapping : Mapping} {code : String}
+    (unresolved : ctx.evaluateSource context mapping.source = .failure code) :
     ctx.evaluateMappings context [mapping] = match mapping.dialect with
       | .dataAssociation => .ok none
       | .ioParameter => .error (.rolledBack code)
       | .callVariable => .ok (some (lastWrites [(mapping.target, .null)])) := by
   unfold Ctx.evaluateMappings Ctx.evaluateMappingsWith
-  simp only [List.foldlM_cons, List.foldlM_nil, source, Ctx.evaluateSource, unresolved]
+  simp only [List.foldlM_cons, List.foldlM_nil, unresolved]
   cases mapping.dialect <;> rfl
+
+/-- An expression source evaluates by the profile's evaluator, so `evaluateMappings_failed` reads a failing expression
+as before structured sources were carried. -/
+theorem evaluateSource_expression {ctx : Ctx} {context : EvalContext} {body : Expression} :
+    ctx.evaluateSource context (.expression body) = ctx.evaluate context body := by
+  unfold Ctx.evaluateSource; rfl
+
+/-- A structured source evaluates by `Ctx.construct`. -/
+theorem evaluateSource_structured {ctx : Ctx} {context : EvalContext} {nodes : List ParameterNode} :
+    ctx.evaluateSource context (.structured nodes) = ctx.construct context nodes := by
+  unfold Ctx.evaluateSource; rfl
 
 /-- The bindings an evaluation that ends available makes are the last writes of what its mappings bound. -/
 theorem evaluateMappings_some {ctx : Ctx} {context : EvalContext} {mappings : List Mapping}

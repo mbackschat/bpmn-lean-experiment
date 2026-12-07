@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_NestedKinds" targetNamespace="urn:bpmn-lean:scenarios:structured-parameters:nested-kinds">
+  <process id="Process_NestedKinds" name="Build a nested list input" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Observe" sourceRef="StartEvent_Start" targetRef="UserTask_Observe" />
+    <userTask id="UserTask_Observe" name="Observe the built input">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="items">
+            <camunda:list>
+              <camunda:value>a</camunda:value>
+              <camunda:value />
+              <camunda:value>   </camunda:value>
+              <camunda:value>${n}</camunda:value>
+              <camunda:value>5</camunda:value>
+              <camunda:list>
+                <camunda:value>x</camunda:value>
+                <camunda:value>x</camunda:value>
+              </camunda:list>
+              <camunda:map>
+                <camunda:entry key="k">v</camunda:entry>
+              </camunda:map>
+            </camunda:list>
+          </camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <sequenceFlow id="Flow_Observe_Done" sourceRef="UserTask_Observe" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

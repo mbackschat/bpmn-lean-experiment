@@ -5,6 +5,7 @@ public import Kernel.Laws.State.Derived
 public import Kernel.Laws.Data.Values
 public import Kernel.Feature.Data
 import all Kernel.Feature.Data
+import Kernel.Laws.Hooks
 
 /-! # Laws of Data
 
@@ -265,6 +266,46 @@ theorem write_outward {ctx : Ctx} {scope : ScopeOccurrenceId} {writes : List (St
           simp only [found] at wrote
           repeat' split at wrote
           all_goals first | (simp at wrote; done) | exact (Except.ok.inj wrote).symm
+
+/-! ## Structured parameters (CIB-EXT-0063)
+
+A structured parameter's value is built by `Feature.Data.construct`; how its failure reads is
+`Laws.Hooks.evaluateMappings_failed`, shared with an expression source. -/
+
+/-- A built value is a variable value: a construction answers a value only inside the value domain under the context's
+bounds (`Laws.Data.InDomain`, DATA-SEMANTICS-SPEC "Values"), and is `unsupported` past it (CIB-LIM-0084). -/
+theorem construct_inDomain {evaluate : EvalContext → Expression → Evaluation} {context : EvalContext}
+    {nodes : List ParameterNode} {value : Value} (built : Feature.Data.construct evaluate context nodes = .value value) :
+    InDomain context.bounds value := by
+  unfold Feature.Data.construct at built
+  split at built
+  · cases built
+  · split at built
+    · cases built
+    · cases built
+    · split at built
+      · cases built
+        exact Laws.Hooks.inValueDomain_sound (by assumption)
+      · cases built
+
+/-- A Map evaluates one entry per key text, the last of that text in document order, as CIB's parse-time `TreeMap.put`
+keeps it (`BpmnParseUtil.java:182-190`): an entry a later namesake follows is never evaluated. -/
+theorem evaluationOrder_last {entries : List ParameterEntry} {entry : ParameterEntry}
+    (kept : entry ∈ Feature.Data.evaluationOrder entries) :
+    ∃ before after, entries = before ++ entry :: after ∧ ∀ later ∈ after, later.key ≠ entry.key := by
+  unfold Feature.Data.evaluationOrder at kept
+  simp only [List.mem_mergeSort, List.mem_map, List.mem_filter] at kept
+  obtain ⟨⟨found, index⟩, ⟨member, last⟩, rfl⟩ := kept
+  have at_index := List.mem_zipIdx member
+  obtain ⟨_, bound, named⟩ := at_index
+  simp only [Nat.zero_add] at bound named
+  refine ⟨entries.take index, entries.drop (index + 1), ?_, ?_⟩
+  · dsimp only
+    simp only [named, Nat.sub_zero]
+    rw [← List.drop_eq_getElem_cons bound, List.take_append_drop]
+  · intro later mem same
+    simp only [Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_false, beq_iff_eq] at last
+    exact last later mem same
 
 /-! ## Non-vacuity
 

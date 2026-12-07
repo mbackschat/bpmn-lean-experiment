@@ -167,6 +167,41 @@ const valueBounds: KernelBounds = {
   containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
 };
 
+/** CIB's extension namespace (`BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS`). */
+export const camundaNamespace = "http://camunda.org/schema/1.0/bpmn";
+/** The Camunda Modeler's namespace, which CIB never reads (`util/xml/Element.java:130-136`). */
+const modelerNamespace = "http://camunda.org/schema/modeler/1.0";
+
+type InertExtensionJson = KernelProfileOptions["inertExtensions"][number];
+const inertEntry = (form: InertExtensionJson["form"], elementType: string, namespace: string, localName: string): InertExtensionJson =>
+  ({ elementType, name: { namespace, localName }, form });
+
+/**
+ * The element types whose `camunda:properties` CIB never reads (CIB-AGR-0037): it reads them only for an external task,
+ * from a Service, Send or Business Rule Task or a Message throw's Event (`BpmnParse.java:2264-2283`, `:2553-2561`), and
+ * this table cannot tell an external binding apart, so those five types stay refused.
+ */
+const propertiesInertTypes = [
+  "bpmn:Process", "bpmn:SubProcess", "bpmn:Transaction", "bpmn:CallActivity", "bpmn:Task", "bpmn:UserTask",
+  "bpmn:ManualTask", "bpmn:ScriptTask", "bpmn:ReceiveTask", "bpmn:StartEvent", "bpmn:IntermediateCatchEvent",
+  "bpmn:BoundaryEvent", "bpmn:ExclusiveGateway", "bpmn:ParallelGateway", "bpmn:InclusiveGateway",
+  "bpmn:EventBasedGateway", "bpmn:SequenceFlow",
+] as const;
+
+/**
+ * AD1's inert table of the selected relations, one register entry per item: each lists the element types, expanded
+ * names and forms CIB gives no effect at the observation boundary.
+ */
+function inertExtensions(selects: (id: string) => boolean): InertExtensionJson[] {
+  return [
+    ...(selects("CIB-AGR-0034") ? [inertEntry("attribute", "bpmn:Process", camundaNamespace, "historyTimeToLive")] : []),
+    ...(selects("CIB-AGR-0035") ? [inertEntry("attribute", "bpmn:Process", camundaNamespace, "isStartableInTasklist")] : []),
+    ...(selects("CIB-AGR-0036") ? [inertEntry("attribute", "bpmn:Definitions", modelerNamespace, "executionPlatform"),
+      inertEntry("attribute", "bpmn:Definitions", modelerNamespace, "executionPlatformVersion")] : []),
+    ...(selects("CIB-AGR-0037") ? propertiesInertTypes.map((type) => inertEntry("element", type, camundaNamespace, "properties")) : []),
+  ];
+}
+
 /**
  * The kernel options a profile selects, derived from its CIB relation identifiers
  * ([register](../../../../docs/CIB-BPMN-RELATION-REGISTER.md)), never from its identity. A field takes its
@@ -241,7 +276,7 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     linkCatchInflow: selects("CIB-EXT-0056") ? "passesOn" : "refused",
     gatewayFlows: selects("CIB-EXT-0057") ? "passThrough" : "mergeOrSplit",
     defaultRetryCycle: null,
-    inertExtensions: [],
+    inertExtensions: inertExtensions(selects),
   };
 }
 

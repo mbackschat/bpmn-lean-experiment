@@ -311,8 +311,8 @@ type HookLanguage = "lean" | "typeScript";
 /**
  * What each query answers when its feature is absent (OD2 (1), docs/REWRITE-2-PROPOSAL.md, "Hook defaults"), as the
  * token text after the default's `=>`. `select`, `correlates` and `delivered` answer an invariant error instead, because
- * a registry without them is a wiring defect, so the registry must fill them (`fails`). `construct` answers `unsupported`:
- * admission refuses every structured mapping source until a feature builds one (`mapping.structuredParameter`).
+ * a registry without them is a wiring defect, so the registry must fill them (`fails`). `construct` answers `unsupported`
+ * (`mapping.structuredParameter`): a registry may build no structured value, and the reference registry builds them.
  */
 const invariantError: Readonly<Record<HookLanguage, RegExp>> = {
   lean: /^\.error \( \.semanticFailure \.invariant(?: |$)/u,

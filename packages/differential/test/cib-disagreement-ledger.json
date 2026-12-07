@@ -178,6 +178,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate-standards.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0051"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate.cibseven-evidence.json",
     "firstDifference": "trace[2].openWaits[0].detail.operation",
     "owners": [
@@ -1066,6 +1073,20 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/inert-extensions/ttl-arabic-indic-digit.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0081"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/inert-extensions/ttl-trailing-line-feed.cibseven-evidence.json",
+    "firstDifference": "trace[0].outcome",
+    "owners": [
+      "CIB-LIM-0081"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/initiator/reserved-group.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
@@ -1203,13 +1224,6 @@
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0010"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/juel-core-table/collection-parameter.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0009"
     ]
   },
   {
