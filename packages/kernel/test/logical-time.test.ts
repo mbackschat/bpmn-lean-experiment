@@ -53,9 +53,9 @@ const decoded = decodeProgram({
     { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
   ],
   flows: [
-    { id: "To_Task", source: "Start", target: "Task", condition: null },
-    { id: "To_Timer", source: "Task", target: "Timer", condition: null },
-    { id: "To_End", source: "Timer", target: "End", condition: null },
+    { id: "To_Task", source: "Start", target: "Task", condition: null, immediate: true },
+    { id: "To_Timer", source: "Task", target: "Timer", condition: null, immediate: true },
+    { id: "To_End", source: "Timer", target: "End", condition: null, immediate: true },
   ],
 });
 assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);

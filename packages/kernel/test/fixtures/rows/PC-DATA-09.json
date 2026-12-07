@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -323,19 +328,22 @@
       "id": "begin",
       "source": "start",
       "target": "assess",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "handoff",
       "source": "assess",
       "target": "archive",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "finish",
       "source": "archive",
       "target": "end",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [

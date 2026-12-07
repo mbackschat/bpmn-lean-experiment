@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -1494,163 +1504,190 @@
       "id": "Flow_Inner_Start_Review",
       "source": "StartEvent_Inner",
       "target": "UserTask_Review",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inner_Review_Approve",
       "source": "UserTask_Review",
       "target": "CallActivity_Approve",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inner_Approve_End",
       "source": "CallActivity_Approve",
       "target": "EndEvent_Approved",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inner_Timeout_Escalate",
       "source": "Boundary_Approve_Timeout",
       "target": "UserTask_Escalate",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inner_Escalate_End",
       "source": "UserTask_Escalate",
       "target": "EndEvent_Escalated",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_Start_Fork",
       "source": "StartEvent_Region",
       "target": "Gateway_RegionFork",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_Fork_Draft",
       "source": "Gateway_RegionFork",
       "target": "UserTask_Draft",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_Fork_Inner",
       "source": "Gateway_RegionFork",
       "target": "SubProcess_Inner",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_Fork_Quote",
       "source": "Gateway_RegionFork",
       "target": "ReceiveTask_Quote",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_Draft_Publish",
       "source": "UserTask_Draft",
       "target": "ServiceTask_Publish",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_Publish_End",
       "source": "ServiceTask_Publish",
       "target": "EndEvent_Published",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_Inner_End",
       "source": "SubProcess_Inner",
       "target": "EndEvent_InnerDone",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_Quote_End",
       "source": "ReceiveTask_Quote",
       "target": "EndEvent_Quoted",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Fork",
       "source": "StartEvent_Launched",
       "target": "Gateway_Fork",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_North",
       "source": "Gateway_Fork",
       "target": "UserTask_IntakeNorth",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_South",
       "source": "Gateway_Fork",
       "target": "UserTask_IntakeSouth",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Outside",
       "source": "Gateway_Fork",
       "target": "UserTask_Outside",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Outside_End",
       "source": "UserTask_Outside",
       "target": "EndEvent_Outside",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_North_Merge",
       "source": "UserTask_IntakeNorth",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_South_Merge",
       "source": "UserTask_IntakeSouth",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Merge_Region",
       "source": "Gateway_Merge",
       "target": "SubProcess_Region",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_After",
       "source": "SubProcess_Region",
       "target": "UserTask_AfterRegion",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Abort_Record",
       "source": "Boundary_Region_Abort",
       "target": "UserTask_Aborted",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_After_End",
       "source": "UserTask_AfterRegion",
       "target": "EndEvent_Closed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Aborted_End",
       "source": "UserTask_Aborted",
       "target": "EndEvent_Aborted",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Approve_Start_Sign",
       "source": "StartEvent_Approve",
       "target": "UserTask_Sign",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Approve_Sign_End",
       "source": "UserTask_Sign",
       "target": "EndEvent_Signed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

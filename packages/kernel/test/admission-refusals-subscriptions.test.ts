@@ -8,7 +8,7 @@
  * Every catching position carries a definition BPMN lists for it and a Timer a time, and an Event Sub-Process a triggered start.
  */
 import {
-  activity, append, boundary, cancelTrigger, catchEvent, channel, compensationTrigger, condition, criterion, cycle, date, duration, end,
+  activity, append, boundary, cancelTrigger, endAfter, catchEvent, channel, compensationTrigger, condition, criterion, cycle, date, duration, end,
   errorTrigger, escalationTrigger, eventBased, eventSubProcess, flow, foreign, gateway, itemDecl, itemRef, juel, literalValue, loop, bool,
   mapping, message,
   qName, receiveWork, refusalTests, replace, scope, signal, simpleBoolean, start, task, unlisted, userWork, variable, computed, text,
@@ -32,16 +32,19 @@ const bounded = (trigger: Json | string, over: Json = {}, outputs: Json[] = []) 
 const starting: Placement = (trigger, outputs = []) => (program) => replace(program, "S", start("S", trigger, outputs));
 
 /**
- * `T` becomes an interrupting Event Sub-Process whose own start Event `SS` waits for `trigger`, under the profile whose
- * abnormal scope end completes normally (see `eventSubProcessOn`).
+ * `T` becomes an interrupting Event Sub-Process whose own start Event `SS` waits for `trigger` and flows to its End
+ * `SSEnd`, under the profile whose abnormal scope end completes normally (see `eventSubProcessOn`).
  */
 const nested: Placement = (trigger, outputs = []) => (program) =>
-  append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
-    start("SS", trigger, outputs, "T"));
+  endAfter(append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+    start("SS", trigger, outputs, "T")), "SS");
 
-/** `T` becomes an embedded Sub-Process whose own start Event `SS` waits for `trigger`, which BPMN gives no meaning. */
+/**
+ * `T` becomes an embedded Sub-Process whose own start Event `SS` waits for `trigger`, which BPMN gives no meaning, and
+ * flows to its End `SSEnd`.
+ */
 const embeddedStart: Placement = (trigger, outputs = []) => (program) =>
-  append(task(scope("T", "embedded", { children: ["SS"] }))(program), start("SS", trigger, outputs, "T"));
+  endAfter(append(task(scope("T", "embedded", { children: ["SS"] }))(program), start("SS", trigger, outputs, "T")), "SS");
 
 /**
  * `T` becomes an Event Sub-Process started by `trigger`. An interrupting one is an abnormal scope end, which the base
@@ -107,10 +110,13 @@ const hostAndHandler = (env: Json = {}, attached: Json = named, started: Json = 
   append(task(scope("T", "embedded", {}, { boundaries: [boundary("B", attached)], ...env }))(program),
     activity("C", "manual", { incoming: [], outgoing: [] }, "T"), handler("H", started, "T"));
 
-/** `T` becomes an Event-Based Gateway whose arm `E` catches `first` and, unless `second` is null, whose arm `E2` catches it. */
+/**
+ * `T` becomes an Event-Based Gateway whose arm `E` catches `first` and, unless `second` is null, whose arm `E2` catches
+ * it; each arm flows to an End of its own.
+ */
 const arms = (first: Json, second: Json | null) => (program: Json): Json => {
-  const gated = replace(replace(program, "T", gateway("T", eventBased())), "E", catchEvent("E", first));
-  return second === null ? gated : withFlows(append(gated, catchEvent("E2", second)), flow("f3", "T", "E2"));
+  const gated = endAfter(replace(replace(program, "T", gateway("T", eventBased())), "E", catchEvent("E", first)), "E");
+  return second === null ? gated : endAfter(withFlows(append(gated, catchEvent("E2", second)), flow("f3", "T", "E2")), "E2");
 };
 
 /**
@@ -124,8 +130,8 @@ const namedBy = (first: Json, second: Json, secondRef = "M2") => task(activity("
 /** The name expression `${order.<property>}`. */
 const orderField = (property: string): Json => computed(juel({ identifier: { name: "order" } }, { dot: { base: 0, property } }));
 
-/** `T` and `E` become two catch Events in sequence of one name. */
-const twoCatches = (program: Json): Json => replace(replace(program, "T", catchEvent("T", named)), "E", catchEvent("E", sameName));
+/** `T` and `E` become two catch Events in sequence of one name, before the End `EEnd`. */
+const twoCatches = (program: Json): Json => endAfter(replace(replace(program, "T", catchEvent("T", named)), "E", catchEvent("E", sameName)), "E");
 
 /** `T` becomes a Receive Task of `named` with a boundary `B` of its name; `env` adds to its envelope. */
 const receiving = (env: Json = {}) =>
@@ -142,9 +148,9 @@ const signalOn = (ref: string, name: Json): Json => ({ signal: { payload: { sign
 const twoSignalStarts = (first: Json, second: Json) => (program: Json): Json =>
   withFlows(append(replace(program, "S", start("S", first)), start("X", second)), flow("fX", "X", "E"));
 
-/** `T` and `E` become two catch Events in sequence, each its own event scope, on `first` and `second`. */
+/** `T` and `E` become two catch Events in sequence, each its own event scope, on `first` and `second`, before the End `EEnd`. */
 const signalCatches = (first: Json, second: Json) => (program: Json): Json =>
-  replace(replace(program, "T", catchEvent("T", first)), "E", catchEvent("E", second));
+  endAfter(replace(replace(program, "T", catchEvent("T", first)), "E", catchEvent("E", second)), "E");
 
 /** `T` becomes a catch Event on `caught` and `E` an End Event throwing the Signal `ref` named `name`. */
 const catchAndThrow = (caught: Json, ref: string, name: Json) => (program: Json): Json =>
@@ -562,9 +568,9 @@ export const rows: readonly Row[] = [
     description: "a process Compensation start",
     mutate: starting(compensationTrigger),
     // A Compensation Event Sub-Process sits in a Sub-Process (`compensation.processEventSubProcess`).
-    control: (program) => withFlows(append(task(scope("T", "embedded"))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+    control: (program) => endAfter(withFlows(append(task(scope("T", "embedded"))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
       start("XS", null, [], "T"), end("XE", "none", "T"), scope("K", eventSubProcess(compensationTrigger, true), {}, {}, "T"),
-      start("KS", compensationTrigger, [], "K")), flow("xx", "XS", "XE")),
+      start("KS", compensationTrigger, [], "K")), flow("xx", "XS", "XE")), "KS"),
   },
   { code: "start.cancel", description: "a Cancel start", mutate: nested(cancelTrigger) },
   {

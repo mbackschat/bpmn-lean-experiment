@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, callWork, computed, criterion, definitionRef, itemDecl, itemRef, loop, mapping, qName, receiveWork, refusalOf, refusalTests,
-  ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withOptions, withOrigin,
+  activity, append, base, callWork, computed, criterion, definitionRef, end, flow, itemDecl, itemRef, loop, mapping, qName, receiveWork, refusalOf,
+  refusalTests, ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -20,12 +20,18 @@ const secondHandlerTask = activity("H2", "manual", { incoming: [], outgoing: [],
 const withTask = (work: Json | string, env: Json = {}) => task(activity("T", work, env));
 
 /**
- * The process-level element `CT` of the called process `Called`, a Task unless a row names another, beside its start
- * `CS` (every process level holds a start Event, `process.withoutStart`).
+ * The process-level element `CT` of the called process `Called`, a Task unless a row names another, between its start
+ * `CS` and its End `CE` (every process level holds a start Event, `process.withoutStart`, which a flow leaves,
+ * `start.withoutOutflow`, and an End Event beside it, `start.withoutEnd`).
  */
 const calledChild = activity("CT", "manual", { incoming: [], outgoing: [] });
+/** `program` with the process-level `start`, `child` and `end` of a called process, joined by flows in that order. */
+const level = (program: Json, first: string, child: Json, last: string): Json => {
+  const childId = ((Object.values(child)[0] as Json).header as Json).id as string;
+  return withFlows(append(program, start(first), child, end(last)), flow(`${first}_out`, first, childId), flow(`${last}_in`, childId, last));
+};
 const withCalled = (child: Json = calledChild) => (program: Json): Json =>
-  ({ ...append(program, start("CS"), child), processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true, declarations: [] }] });
+  ({ ...level(program, "CS", child, "CE"), processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [] }] });
 
 /** `T` becomes a Call Activity of the called process `Called`. */
 const calling = (over: Json = {}, child?: Json) => (program: Json): Json =>
@@ -34,9 +40,9 @@ const calling = (over: Json = {}, child?: Json) => (program: Json): Json =>
 const foreignNamespace = "urn:example:foreign";
 const cibKey = { calledElementResolution: "cibKey" };
 
-/** A second process declaring the same definition as `Called`, with its own process-level start `CUS` and Task `CU`. */
+/** A second process declaring the same definition as `Called`, with its own process-level start `CUS`, Task `CU` and End `CUE`. */
 const secondCalledChild = activity("CU", "manual", { incoming: [], outgoing: [] });
-const secondCalled: Json = { definition: definitionRef("Called"), children: ["CUS", "CU"], variables: [], executable: true, declarations: [] };
+const secondCalled: Json = { definition: definitionRef("Called"), children: ["CUS", "CU", "CUE"], variables: [], executable: true, declarations: [] };
 
 const dataAssociation = (target: string) => mapping(target, variable("source"), "dataAssociation");
 const callVariable = (target: string) => mapping(target, variable("source"), "callVariable");
@@ -50,10 +56,10 @@ const keyed = (over: Json = {}) => (program: Json): Json => calling(over)(withOp
 
 /** Two carried versions of `Called` (`CT` version 1, `CU` version 2) tagged `first` and `second`. */
 const versions = (first: string, second: string) => (program: Json): Json => ({
-  ...append(program, start("CUS"), secondCalledChild),
+  ...level(program, "CUS", secondCalledChild, "CUE"),
   processes: [
-    { definition: definitionRef("Called", { version: 1, versionTag: first }), children: ["CS", "CT"], variables: [], executable: true, declarations: [] },
-    { definition: definitionRef("Called", { version: 2, versionTag: second }), children: ["CUS", "CU"], variables: [], executable: true, declarations: [] },
+    { definition: definitionRef("Called", { version: 1, versionTag: first }), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [] },
+    { definition: definitionRef("Called", { version: 2, versionTag: second }), children: ["CUS", "CU", "CUE"], variables: [], executable: true, declarations: [] },
   ],
 });
 const tagged = (tag: Json) => (program: Json): Json => versions("gold", "silver")(keyed({ binding: { versionTag: { value: tag } } })(program));
@@ -66,17 +72,18 @@ const chain = (next: string, back = false) => (program: Json): Json => {
   const called = calling({}, activity("CT", callWork({ calledElement: text(next) }), { incoming: [], outgoing: [] }))(program);
   if (next === "Called") return called;
   return {
-    ...append(called, start("CNS"), activity("CN", back ? callWork() : "manual", { incoming: [], outgoing: [] })),
-    processes: [...(called.processes as Json[]), { definition: definitionRef(next), children: ["CNS", "CN"], variables: [], executable: true, declarations: [] }],
+    ...level(called, "CNS", activity("CN", back ? callWork() : "manual", { incoming: [], outgoing: [] }), "CNE"),
+    processes: [...(called.processes as Json[]), { definition: definitionRef(next), children: ["CNS", "CN", "CNE"], variables: [], executable: true, declarations: [] }],
   };
 };
 /** `T` calls `Called` with `mapped`; `Called` is a copy of deployment 2 under the unstamped root, its element `CT@2`. */
 const copiedCallee = (program: Json): Json => {
   const called = task(activity("T", callWork(mapped)))(program);
   return {
-    ...append(called, withOrigin(start("CS@2"), { definition: null, sourceId: "CS" }),
-      withOrigin(activity("CT@2", "manual", { incoming: [], outgoing: [] }), { definition: null, sourceId: "CT" })),
-    processes: [{ definition: definitionRef("Called", { deployment: 2 }), children: ["CS@2", "CT@2"], variables: [], executable: true, declarations: [] }],
+    ...withFlows(append(called, withOrigin(start("CS@2"), { definition: null, sourceId: "CS" }),
+      withOrigin(activity("CT@2", "manual", { incoming: [], outgoing: [] }), { definition: null, sourceId: "CT" }),
+      withOrigin(end("CE@2"), { definition: null, sourceId: "CE" })), flow("CS_out@2", "CS@2", "CT@2"), flow("CE_in@2", "CT@2", "CE@2")),
+    processes: [{ definition: definitionRef("Called", { deployment: 2 }), children: ["CS@2", "CT@2", "CE@2"], variables: [], executable: true, declarations: [] }],
   };
 };
 
@@ -255,7 +262,7 @@ export const rows: readonly Row[] = [
     description: "a Call Activity whose selector two carried processes answer",
     mutate: (program) => {
       const called = calling()(program);
-      return { ...append(called, start("CUS"), secondCalledChild), processes: [...(called.processes as Json[]), secondCalled] };
+      return { ...level(called, "CUS", secondCalledChild, "CUE"), processes: [...(called.processes as Json[]), secondCalled] };
     },
     control: calling(),
   },

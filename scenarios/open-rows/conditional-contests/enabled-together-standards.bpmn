@@ -8,7 +8,6 @@
   <bpmn:process id="Process_EnabledTogetherStandards" name="A host whose boundary and inner Event Sub-Process start one activation enables (Simple Boolean)" isExecutable="true">
     <bpmn:property id="level" name="Alert level" />
     <bpmn:startEvent id="Start_Enabled" />
-    <bpmn:parallelGateway id="Fork_Enabled" gatewayDirection="Diverging" />
     <bpmn:userTask id="Enter_Sub" name="Open the sub work" />
     <bpmn:subProcess id="Host_Sub" name="Do the sub work">
       <bpmn:startEvent id="Sub_Start" />
@@ -36,8 +35,7 @@
     </bpmn:boundaryEvent>
     <bpmn:userTask id="Handle_Sub_Stop" name="Handle the sub stop" />
     <bpmn:endEvent id="End_Handle_Sub_Stop" />
-    <bpmn:sequenceFlow id="Flow_Start_Enabled_Fork_Enabled" sourceRef="Start_Enabled" targetRef="Fork_Enabled" />
-    <bpmn:sequenceFlow id="Flow_Fork_Enabled_Enter_Sub" sourceRef="Fork_Enabled" targetRef="Enter_Sub" />
+    <bpmn:sequenceFlow id="Flow_Start_Enabled_Enter_Sub" sourceRef="Start_Enabled" targetRef="Enter_Sub" />
     <bpmn:sequenceFlow id="Flow_Enter_Sub_Host_Sub" sourceRef="Enter_Sub" targetRef="Host_Sub" />
     <bpmn:sequenceFlow id="Flow_Host_Sub_End_Sub" sourceRef="Host_Sub" targetRef="End_Sub" />
     <bpmn:sequenceFlow id="Flow_Sub_Stop_Handle_Sub_Stop" sourceRef="Sub_Stop" targetRef="Handle_Sub_Stop" />

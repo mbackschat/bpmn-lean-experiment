@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -494,19 +504,22 @@
       "id": "Flow_Start_Loop_Merge_Loop",
       "source": "Start_Loop",
       "target": "Merge_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Merge_Loop_Host_Loop",
       "source": "Merge_Loop",
       "target": "Host_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Host_Loop_Gateway_Again",
       "source": "Host_Loop",
       "target": "Gateway_Again",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Again_Merge_Loop",
@@ -536,25 +549,29 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Again_End_Loop",
       "source": "Gateway_Again",
       "target": "End_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Ping_Loop_Handler_Loop",
       "source": "Ping_Loop",
       "target": "Handler_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Handler_Loop_End_Handler_Loop",
       "source": "Handler_Loop",
       "target": "End_Handler_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

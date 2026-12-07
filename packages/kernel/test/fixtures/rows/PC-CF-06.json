@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -289,19 +294,22 @@
       "id": "Flow_Start",
       "source": "Start",
       "target": "Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Merge_Review",
       "source": "Merge",
       "target": "Review",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Review_Choice",
       "source": "Review",
       "target": "Choice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Repeat",
@@ -316,7 +324,8 @@
             }
           }
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Rework",
@@ -331,13 +340,15 @@
             }
           }
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Exit",
       "source": "Choice",
       "target": "End",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [

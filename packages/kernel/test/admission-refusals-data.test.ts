@@ -287,7 +287,8 @@ export const rows: readonly Row[] = [
   {
     code: "element.origin.sourceId",
     description: "a root process element renamed as a copy's would be",
-    mutate: task(withOrigin(activity("T@2", "manual"), { definition: null, sourceId: "T" })),
+    mutate: (program) => withFlows(task(withOrigin(activity("T@2", "manual"), { definition: null, sourceId: "T" }))(program),
+      flow("f1@2", "S", "T@2"), flow("f2@2", "T@2", "E")),
   },
   {
     code: "element.origin.sourceId",

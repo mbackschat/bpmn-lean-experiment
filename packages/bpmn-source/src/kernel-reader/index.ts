@@ -202,6 +202,8 @@ function readFlow(ctx: ReadContext, flow: ElementRecord): KernelJson {
     source: endpoint(flow, "sourceRef"),
     target: endpoint(flow, "targetRef"),
     condition: condition === undefined ? null : flowCondition(ctx, condition),
+    // BPMN 2.0.2 §10.9 (`BPMN-2.0.2.md:9254`): an executable Process reads an absent `isImmediate` as true.
+    immediate: flow.isImmediate !== false,
   };
 }
 

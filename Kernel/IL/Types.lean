@@ -379,6 +379,9 @@ structure Flow where
   source : ElementId
   target : ElementId
   condition : Option Expression := none
+  /-- BPMN 2.0.2 `isImmediate` (Table 8.51): an executable process reads an absent value as true and "cannot have a
+  false value" (§10.9, `BPMN-2.0.2.md:9254`), so admission refuses false (`flow.notImmediate`). -/
+  immediate : Bool := true
 
 /-- A process the program carries besides its root process, for a Call Activity to call: its bound definition and
 its process-level elements, which have no parent. -/

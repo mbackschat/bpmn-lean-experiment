@@ -170,12 +170,16 @@ def exclusive (program : Program) (payload : GatewayPayload) (candidates : List 
     some "gateway.exclusive.singleConditionWithoutDefault"
   else none
 
-/-- An Inclusive Gateway joins by `Kernel.Feature.Flow`'s reachability rule wherever it converges, and a split that
-selects nothing rolls back (CIB-INT-0012). One without an outgoing flow would consume every token it takes, where CIB
-deploys it and rolls back each activation (`InclusiveGatewayActivityBehavior#execute`, `stuckExecutionException`), so it
-is refused (PC-CF-04). An instantiating Event-Based Gateway starts its Process (BPMN 2.0.2 §10.6.6), which pinned CIB
-never reads (CIB-LIM-0008) (PC-BASIC-04). -/
-def gateway (program : Program) (payload : GatewayPayload) : Option String :=
+/-- A Gateway "MUST have either multiple incoming Sequence Flows or multiple outgoing Sequence Flows" (BPMN 2.0.2 §10.6.1,
+`BPMN-2.0.2.md:8723`), so one with at most one of each is refused unless the profile selects CIB's pass-through
+(`GatewayFlows.passThrough`, CIB-EXT-0057), which runs it by its kind's own rule. -/
+def mergeOrSplit (options : ProfileOptions) (payload : GatewayPayload) : Option String :=
+  if options.gatewayFlows == .mergeOrSplit && payload.incoming.length ≤ 1 && payload.outgoing.length ≤ 1 then
+    some "gateway.neitherMergeNorSplit"
+  else none
+
+/-- The refusal a Gateway's kind owes. -/
+def gatewayKind (program : Program) (payload : GatewayPayload) : Option String :=
   match payload.kind with
   | .exclusive candidates default => exclusive program payload candidates default
   | .parallel => none
@@ -184,12 +188,22 @@ def gateway (program : Program) (payload : GatewayPayload) : Option String :=
   | .eventBased .exclusive => some "gateway.eventBased.instantiate"
   | .eventBased .parallel => some "gateway.eventBased.instantiate"
 
+/-- An Inclusive Gateway joins by `Kernel.Feature.Flow`'s reachability rule wherever it converges, and a split that
+selects nothing rolls back (CIB-INT-0012). One without an outgoing flow would consume every token it takes, where CIB
+deploys it and rolls back each activation (`InclusiveGatewayActivityBehavior#execute`, `stuckExecutionException`), so it
+is refused (PC-CF-04). An instantiating Event-Based Gateway starts its Process (BPMN 2.0.2 §10.6.6), which pinned CIB
+never reads (CIB-LIM-0008) (PC-BASIC-04). A kind's own refusal comes before `mergeOrSplit`. -/
+def gateway (program : Program) (payload : GatewayPayload) : Option String :=
+  gatewayKind program payload <|> mergeOrSplit program.options payload
+
 /-- A condition is read on a conditional Gateway's candidates and on an Activity's or Scope's flows other than its
 default (BPMN 2.0.2 §13.3.1). Elsewhere it is refused: BPMN gives it no meaning on a default (§10.3.1 "SHALL be
 ignored"), a Parallel Gateway's flows (§13.4.1 "without checking any conditions"), an Event-Based Gateway's (§10.6.6
 "MUST NOT") or a Start Event's (§10.5.2 "MUST be set to None"), and pinned CIB evaluates it on a Start, intermediate or
 Boundary Event's flows (`BpmnActivityBehavior#performOutgoingBehavior`), outside the admitted surface: a
-restriction, not a reading (PC-CF-07, PC-BASIC-01). -/
+restriction, not a reading (PC-CF-07, PC-BASIC-01). A conditional flow from an Activity "MUST" have "at least one other
+outgoing Sequence Flow" (§8.4.13, `BPMN-2.0.2.md:3025`), so an Activity's sole outgoing flow is refused conditioned unless the
+profile selects CIB's reading (`SoleConditionalOutflow.evaluated`, CIB-EXT-0053). -/
 def conditionalOutflow (program : Program) (flow : Flow) : Option String :=
   let refused : Option String := some "flow.conditionalOutflow"
   match flow.condition, program.element? flow.source with
@@ -198,8 +212,18 @@ def conditionalOutflow (program : Program) (flow : Flow) : Option String :=
   | some _, some source =>
     match source.gateway?, source.envelope? with
     | some (_, payload), _ => if (routing payload).conditional.any (·.1.contains flow.id) then none else refused
-    | none, some envelope => if envelope.defaultFlow == some flow.id then refused else none
+    | none, some envelope =>
+      if envelope.defaultFlow == some flow.id then refused
+      else if envelope.outgoing == [flow.id] && program.options.soleConditionalOutflow == .refused then
+        some "flow.soleConditionalOutflow"
+      else none
     | none, none => refused
+
+/-- A Sequence Flow of an executable Process is immediate: BPMN 2.0.2 reads an absent `isImmediate` as true and
+"Executable Processes cannot have a false value" (§10.9, `BPMN-2.0.2.md:9254`; Table 8.51). Pinned CIB never reads the
+attribute and deploys a false one (CIB-LIM-0073), so it is refused under every profile. -/
+def immediate (flow : Flow) : Option String :=
+  if flow.immediate then none else some "flow.notImmediate"
 
 /-- An End Event ends its path: BPMN 2.0.2 §10.5.3 "MUST NOT be a source for Sequence Flows". Pinned CIB deploys one
 and never takes the flow (CIB-LIM-0062). -/
@@ -216,6 +240,20 @@ def awaitsStimulus (element : Element) : Bool :=
 /-- The elements `flows` lead to. -/
 def flowTargets (program : Program) (flows : List FlowId) : List Element :=
   flows.filterMap fun flow => (program.target? flow).bind program.element?
+
+/-- A Start Event "MUST be a source for a Sequence Flow" (BPMN 2.0.2 §10.5.2, `BPMN-2.0.2.md:7430`), and "If there is a
+Start Event, then there MUST be at least one End Event" at its level, a Process or an expanded Sub-Process (§10.5.3,
+`:7490`). Pinned CIB checks neither: a start without an outgoing flow ends its path at once and a level without an End
+Event ends each path where no flow leaves (`BpmnActivityBehavior.java:118-127`), as the kernel does, so each form is
+refused unless the profile selects CIB's reading (`StartOutflow.endsPath`, CIB-EXT-0054; `LevelEnd.implicit`,
+CIB-EXT-0055). -/
+def startFlows (program : Program) (header : Header) (payload : StartPayload) : Option String :=
+  let here := place program header.id
+  let ends := program.elements.any fun element =>
+    element.event?.any fun (other, event) => event.placement == .finish && place program other.id == here
+  if program.options.startOutflow == .required && payload.outgoing.isEmpty then some "start.withoutOutflow"
+  else if program.options.levelEnd == .required && !ends then some "start.withoutEnd"
+  else none
 
 /-- Pinned CIB parses one initial start per process, a None or Timer Start (`BpmnParse#selectInitial`), and one start
 per Sub-Process (`BpmnParse#parseScopeStartEvent`); BPMN 2.0.2 §10.5.2 admits several, which lie outside the target
@@ -234,8 +272,10 @@ def startCombination (program : Program) (header : Header) : Option String :=
 /-- A throwing Link has exactly one catching Link of its name among its siblings: BPMN 2.0.2 §10.5.4 (Table 10.89) and
 §10.5.5 keep a Link within one Process level and give a name one target there. A second catching Link of one name
 anywhere in the definition is refused as a restriction CIB shares, refusing a second catch resource-wide (CIB-AGR-0018);
-the standard scopes the name to one Process level, so two levels may each hold one. A catching Link that a flow also
-reaches passes that token on like any intermediate Event (PC-BASIC-02). -/
+the standard scopes the name to one Process level, so two levels may each hold one. A catching Link "is not allowed to
+have incoming Sequence Flows" (§10.5.2, `BPMN-2.0.2.md:7312`; §10.5.4, `:7739`), so one a flow enters is refused unless
+the profile selects CIB's reading (`LinkCatchInflow.passesOn`, CIB-EXT-0056), which passes that token on like any
+intermediate Event (PC-BASIC-02). -/
 def link (program : Program) (header : Header) (payload : EventPayload) : Option String :=
   let catches (name : String) (element : Element) : Bool := (element.event?.bind (·.2.linkCatch?)) == some name
   match payload.linkThrow?, payload.linkCatch? with
@@ -244,7 +284,10 @@ def link (program : Program) (header : Header) (payload : EventPayload) : Option
     | [_] => none
     | [] => some "link.catch"
     | _ :: _ :: _ => some "link.catch"
-  | none, some name => if (program.elements.filter (catches name)).length ≥ 2 then some "link.duplicateCatch" else none
+  | none, some name =>
+    if (program.elements.filter (catches name)).length ≥ 2 then some "link.duplicateCatch"
+    else if program.options.linkCatchInflow == .refused && !payload.incoming.isEmpty then some "link.catchWithIncoming"
+    else none
   | none, none => none
 
 end Kernel.Admission.Flow

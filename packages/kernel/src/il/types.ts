@@ -37,7 +37,8 @@ export {
   MultiInstanceBinding, ResultValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount,
   CollectionRead, multiInstanceCounterNames, BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames,
   ScopeStart, SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms,
-  DeploymentErrors, HandlerEscalation, TaskDescription, defaultBounds, type Bounds, type InertExtension, type QName,
+  DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows,
+  defaultBounds, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {
   ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
@@ -530,6 +531,11 @@ export interface Flow {
   readonly source: ElementId;
   readonly target: ElementId;
   readonly condition: Expression | null;
+  /**
+   * BPMN 2.0.2 `isImmediate` (Table 8.51): an executable process reads an absent value as true and "cannot have a false
+   * value" (§10.9, `BPMN-2.0.2.md:9254`), so admission refuses false (`flow.notImmediate`).
+   */
+  readonly immediate: boolean;
 }
 
 /**

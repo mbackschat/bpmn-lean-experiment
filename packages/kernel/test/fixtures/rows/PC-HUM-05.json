@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -509,43 +519,50 @@
       "id": "Flow_Scheduled",
       "source": "VisitScheduled",
       "target": "PrepareSite",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToRoof",
       "source": "PrepareSite",
       "target": "InspectRoof",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToCellar",
       "source": "PrepareSite",
       "target": "InspectCellar",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_RoofDone",
       "source": "InspectRoof",
       "target": "RecordFindings",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_CellarDone",
       "source": "InspectCellar",
       "target": "RecordFindings",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Recorded",
       "source": "RecordFindings",
       "target": "SignOff",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Closed",
       "source": "SignOff",
       "target": "VisitClosed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

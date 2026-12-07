@@ -460,7 +460,7 @@ export const propertyClasses: ReadonlyMap<string, PropertyClass> = new Map([
   ["SequenceFlow.conditionExpression", consumed],
   ["SequenceFlow.extensionElements", consumed],
   ["SequenceFlow.id", consumed],
-  ["SequenceFlow.isImmediate", refused],
+  ["SequenceFlow.isImmediate", consumed],
   ["SequenceFlow.sourceRef", consumed],
   ["SequenceFlow.targetRef", consumed],
   ["ServiceTask.extensionElements", consumed],

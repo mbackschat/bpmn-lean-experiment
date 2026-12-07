@@ -14,7 +14,7 @@ import { test } from "node:test";
 import { fixture, runPopulation } from "./lean-paired.ts";
 
 import {
-  activity, base, catchEvent, criterion, end, eventBased, flow, gateway, message, qName, signal, start, text, userWork, variable, wired,
+  activity, base, catchEvent, criterion, end, eventBased, flow, gateway, message, qName, signal, simpleBoolean, start, text, userWork, variable, wired,
   withOptions,
 } from "./admission-refusal-support.ts";
 
@@ -41,12 +41,17 @@ const starter = (key: string, localName = "Sig"): Json => model(key,
   [start("S", signalOf(localName)), activity("T", userWork()), end("E")], [flow("f1", "S", "T"), flow("f2", "T", "E")]);
 /** A root Signal start of `Go` whose instance ends at once throwing `Sig`. */
 const relay = (key: string): Json => model(key, [start("S", signalOf("Go")), end("E", throwOf("Sig"))], [flow("f1", "S", "E")]);
-/** Catches `Sig` at `C`, throws `Sig` at `Th` and waits at `C` again, so two instances relay one Signal forever. */
+/**
+ * Catches `Sig` at `C`, throws `Sig` at `Th` and waits at `C` again, so two instances relay one Signal forever; the
+ * Exclusive Gateway `G` between them always routes on to `Th`, its default to the End `E` the level needs
+ * (`start.withoutEnd`) never taken.
+ */
 const echo = (key: string): Json => {
   const header = { id: "Th", origin: { definition: null, sourceId: "Th" }, sourceType: "intermediateThrowEvent", parent: null };
   const role = { throw: { record: throwOf("Sig") } };
   const rethrow = { event: { header, payload: { role, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] } } };
-  return model(key, [start("S"), catchEvent("C", signal()), rethrow], [flow("f1", "S", "C"), flow("f2", "C", "Th"), flow("f3", "Th", "C")]);
+  return model(key, [start("S"), catchEvent("C", signal()), gateway("G", { exclusive: { candidates: ["g1"], default: "gd" } }), rethrow, end("E")],
+    [flow("f1", "S", "C"), flow("f2", "C", "G"), flow("g1", "G", "Th", simpleBoolean()), flow("gd", "G", "E"), flow("f3", "Th", "C")]);
 };
 /** A none start that ends at once throwing `Sig`. */
 const thrower = (key: string): Json => model(key, [start("S"), end("E", throwOf("Sig"))], [flow("f1", "S", "E")]);

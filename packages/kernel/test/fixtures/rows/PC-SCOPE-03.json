@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -377,31 +382,36 @@
       "id": "Flow_Caller_Start_Call",
       "source": "CallerStart",
       "target": "Call_CalledProcess",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Caller_Call_Task",
       "source": "Call_CalledProcess",
       "target": "CallerTask",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Caller_Task_End",
       "source": "CallerTask",
       "target": "CallerEnd",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Called_Start_Task",
       "source": "CalledStart",
       "target": "CalledTask",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Called_Task_End",
       "source": "CalledTask",
       "target": "CalledEnd",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

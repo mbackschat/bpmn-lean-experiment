@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { decodeProgram, fixture, runPopulation, step, stimulusFromJson } from "./lean-paired.ts";
 
 import {
-  activity, append, base, catchEvent, end, flow, juel, qName, replace, signal, start, text, userWork, withFlows, withOptions, wired,
+  activity, append, base, catchEvent, end, flow, gateway, juel, qName, replace, signal, start, text, userWork, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 
 type Json = Record<string, unknown>;
@@ -27,10 +27,16 @@ const condition = (name: string, threshold = true): Json => {
   return { condition: { payload: { condition: predicate, variableName: null, variableEvents: [] } } };
 };
 
-/** `key`'s process: root starts `starts` (identifier and trigger, the first replacing `S`), each leading to a User Task. */
+/**
+ * `key`'s process: root starts `starts` (identifier and trigger, the first replacing `S` and taking its flow `f1`), each
+ * leading to a User Task.
+ */
 const processModel = (key: string, starts: readonly (readonly [string, Json | null])[]): Json => {
   const [first, ...rest] = starts;
-  let program = withOptions(replace(replace(base(), "S", start(first?.[0] ?? "S", first?.[1] ?? null)), "T", activity("T", userWork())), conditional);
+  const firstId = first?.[0] ?? "S";
+  const replaced = replace(replace(base(), "S", start(firstId, first?.[1] ?? null)), "T", activity("T", userWork()));
+  let program = withOptions({ ...replaced, flows: (replaced.flows as Json[]).map((entry) => (entry.id === "f1" ? { ...entry, source: firstId } : entry)) },
+    conditional);
   for (const [index, [id, trigger]] of rest.entries()) program = withFlows(append(program, start(id, trigger)), flow(`g${String(index)}`, id, "T"));
   const shaped = wired(program);
   return { ...shaped, identity: { ...(shaped.identity as Json), processId: key, sourceSha256: `${key}-sha` } };
@@ -150,12 +156,17 @@ const model = (key: string, elements: Json[], flows: Json[]): Json => {
   return { ...shaped, identity: { ...(shaped.identity as Json), processId: key, sourceSha256: `${key}-sha` } };
 };
 
-/** Catches `Sig` at `C`, throws `Sig` at `Th` and waits at `C` again, so two instances relay one Signal forever. */
+/**
+ * Catches `Sig` at `C`, throws `Sig` at `Th` and waits at `C` again, so two instances relay one Signal forever; the
+ * Exclusive Gateway `G` between them always routes on to `Th`, its default to the End `E` the level needs
+ * (`start.withoutEnd`) never taken.
+ */
 const echo = (key: string): Json => {
   const header = { id: "Th", origin: { definition: null, sourceId: "Th" }, sourceType: "intermediateThrowEvent", parent: null };
   const role = { throw: { record: throwOf("Sig") } };
   const rethrow = { event: { header, payload: { role, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] } } };
-  return model(key, [start("S"), catchEvent("C", signal()), rethrow], [flow("f1", "S", "C"), flow("f2", "C", "Th"), flow("f3", "Th", "C")]);
+  return model(key, [start("S"), catchEvent("C", signal()), gateway("G", { exclusive: { candidates: ["g1"], default: "gd" } }), rethrow, end("E")],
+    [flow("f1", "S", "C"), flow("f2", "C", "G"), flow("g1", "G", "Th", juel({ bool: { value: true } })), flow("gd", "G", "E"), flow("f3", "Th", "C")]);
 };
 
 test("a Conditional start's cascade stops at the cascade bound, the start spending one receiver and later starts unreached", () => {

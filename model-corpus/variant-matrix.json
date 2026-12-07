@@ -2796,13 +2796,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "admitted": [
-            "noneEndEvent",
-            "noneStartEvent",
-            "process",
-            "sequenceFlow",
-            "userTask"
-          ]
+          "refused": "flow.soleConditionalOutflow"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -2829,10 +2823,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "admitted": [
-            "noneStartEvent",
-            "process"
-          ]
+          "refused": "start.withoutOutflow"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -2883,13 +2874,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "admitted": [
-            "linkIntermediateEventPair",
-            "noneEndEvent",
-            "noneStartEvent",
-            "process",
-            "sequenceFlow"
-          ]
+          "refused": "link.catchWithIncoming"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -2961,13 +2946,7 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "admitted": [
-            "exclusiveGateway",
-            "noneEndEvent",
-            "noneStartEvent",
-            "process",
-            "sequenceFlow"
-          ]
+          "refused": "gateway.neitherMergeNorSplit"
         },
         "cibseven-2.2.0": {
           "admitted": [
@@ -2994,31 +2973,13 @@
       "bpmn": "allowed",
       "outcomes": {
         "bpmn-2.0.2": {
-          "admitted": [
-            "noneEndEvent",
-            "noneStartEvent",
-            "parallelGateway",
-            "process",
-            "sequenceFlow"
-          ]
+          "refused": "source.gatewayDirection"
         },
         "cibseven-2.2.0": {
-          "admitted": [
-            "noneEndEvent",
-            "noneStartEvent",
-            "parallelGateway",
-            "process",
-            "sequenceFlow"
-          ]
+          "refused": "source.gatewayDirection"
         },
         "cibseven-2.2.0-scope-chain": {
-          "admitted": [
-            "noneEndEvent",
-            "noneStartEvent",
-            "parallelGateway",
-            "process",
-            "sequenceFlow"
-          ]
+          "refused": "source.gatewayDirection"
         }
       }
     },
@@ -3057,13 +3018,13 @@
       "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
-          "refused": "reader.unknownProperty"
+          "refused": "flow.notImmediate"
         },
         "cibseven-2.2.0": {
-          "refused": "reader.unknownProperty"
+          "refused": "flow.notImmediate"
         },
         "cibseven-2.2.0-scope-chain": {
-          "refused": "reader.unknownProperty"
+          "refused": "flow.notImmediate"
         }
       }
     }

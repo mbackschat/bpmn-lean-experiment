@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -487,31 +497,36 @@
       "id": "Flow_PricingOpened",
       "source": "PricingOpened",
       "target": "Discount",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Discounted",
       "source": "Discount",
       "target": "PricingClosed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Received",
       "source": "OrderReceived",
       "target": "Pricing",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Priced",
       "source": "Pricing",
       "target": "Inspect",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inspected",
       "source": "Inspect",
       "target": "OrderClosed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

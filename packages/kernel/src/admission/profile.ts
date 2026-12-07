@@ -16,7 +16,8 @@ import {
   MalformedTimer, MessageCorrelation, MessageNames, MessageThrowForms, MultiInstanceBinding, MultiInstanceCompensation,
   MultiInstanceCount, MultiInstanceCounters, MultiInstanceFinalBody, MultiInstanceInputFailure, MultiInstanceOutputs,
   OutputContext, RaisedCallOutputs, ResultValues, ScopeStart, ScriptTask, SignalDelivery, SignalNames, SignalPayload,
-  SubmissionRule, TaskDescription, TechnicalFailure, TransactionMethods, UndeclaredWrite, UnhandledError, assertNever,
+  SubmissionRule, TaskDescription, TechnicalFailure, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow,
+  GatewayFlows, TransactionMethods, UndeclaredWrite, UnhandledError, assertNever,
   type CompensationHandlerFailure, type ProfileOptions,
 } from "../il/types.js";
 
@@ -138,6 +139,11 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.deploymentErrors === DeploymentErrors.CibDeployment, needs: null },
   { selects: (selected) => selected.handlerEscalation === HandlerEscalation.ReentersHandler, needs: null },
   { selects: (selected) => selected.taskDescription === TaskDescription.Published, needs: null },
+  { selects: (selected) => selected.soleConditionalOutflow === SoleConditionalOutflow.Evaluated, needs: null },
+  { selects: (selected) => selected.startOutflow === StartOutflow.EndsPath, needs: null },
+  { selects: (selected) => selected.levelEnd === LevelEnd.Implicit, needs: null },
+  { selects: (selected) => selected.linkCatchInflow === LinkCatchInflow.PassesOn, needs: null },
+  { selects: (selected) => selected.gatewayFlows === GatewayFlows.PassThrough, needs: null },
 ];
 
 /** The first selected option value whose meaning needs another run order than `selected.branchSchedule`. */

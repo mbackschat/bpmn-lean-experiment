@@ -30,7 +30,7 @@ The wire form is Lean's derived JSON encoding of the IL types ([`Kernel/IL/Codec
 | `identity` | `processId`, `sourceSha256` of the exact bytes, `profile` (an identifier the kernel never reads) |
 | `options` | the profile's `ProfileOptions` ([below](#profile-options)) |
 | `elements` | the flat element table, every element and boundary of the root and called processes |
-| `flows` | Sequence Flows: `id`, `source`, `target`, optional `condition` expression |
+| `flows` | Sequence Flows: `id`, `source`, `target`, optional `condition` expression, `immediate` (BPMN's `isImmediate`, absent read as true; `false` is refused under every profile as `flow.notImmediate`, CIB-LIM-0073) |
 | `variables` | the item names the root process declares (Properties, Data Objects, its own Data Inputs and Outputs; a Data Object reference declares none), declared at the instance root before any value is bound (BPMN 2.0.2 §10.4.1) |
 | `processes` | the called processes the program carries: bound `definition` (`DefinitionRef`), process-level `children`, declared `variables`, `executable`, `declarations` |
 | `executable` | the root process's `isExecutable` (Table 10.1), absent read as `false` |
@@ -109,6 +109,11 @@ One enumerated field per decision point the kernel branches on, each defaulting 
 | `deploymentErrors` | `bpmnValidity`, `cibDeployment` (refused as `profile.deploymentErrors.cibDeployment` until CIB's deployment errors are classified, AD7) |
 | `handlerEscalation` | `passesHandler`, `reentersHandler` (refused as `profile.handlerEscalation.reentersHandler`; both readings stay refused at run time as `escalation-rethrow-reenters-handler`) |
 | `taskDescription` | `informational`, `published` (CIB-EXT-0050: a User Task's `documentation`, carried as `UserWork.description`, is refused as `work.user.description`) |
+| `soleConditionalOutflow` | `refused` (as `flow.soleConditionalOutflow`), `evaluated` (CIB-EXT-0053) |
+| `startOutflow` | `required` (a start Event no flow leaves is refused as `start.withoutOutflow`), `endsPath` (CIB-EXT-0054) |
+| `levelEnd` | `required` (a level with a start Event and no End Event is refused as `start.withoutEnd`), `implicit` (CIB-EXT-0055) |
+| `linkCatchInflow` | `refused` (as `link.catchWithIncoming`), `passesOn` (CIB-EXT-0056) |
+| `gatewayFlows` | `mergeOrSplit` (a Gateway that neither merges nor splits is refused as `gateway.neitherMergeNorSplit`), `passThrough` (CIB-EXT-0057) |
 | `defaultRetryCycle` | `null` or CIB's engine-wide `failedJobRetryTimeCycle` text (refused as `profile.defaultRetryCycle` until the job model reads it, AD8) |
 | `inertExtensions` | AD1's inert table: the element type and expanded name of each retained extension attribute admission lets pass, empty in every profile (a non-empty table is refused as `profile.inertExtensions` until the extension stage admits its first item with its register entry) |
 

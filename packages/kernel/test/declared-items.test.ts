@@ -49,8 +49,8 @@ function program(target: string, declared: readonly string[]): Json {
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
     flows: [
-      { id: "To_Task", source: "Start", target: "Task", condition: null },
-      { id: "To_End", source: "Task", target: "End", condition: null },
+      { id: "To_Task", source: "Start", target: "Task", condition: null, immediate: true },
+      { id: "To_End", source: "Task", target: "End", condition: null, immediate: true },
     ],
   };
 }

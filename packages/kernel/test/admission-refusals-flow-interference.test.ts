@@ -12,7 +12,7 @@ import { test } from "node:test";
 
 import {
   activity, append, base, boundary, catchEvent, end, errorTrigger, eventSubProcess, escalationTrigger, flow, gateway, loop, refusalOf, refusalTests,
-  replace, scope, signal, signalThrow, start, terminateThrow, throwing, userWork, variable, withOptions,
+  replace, scope, signal, signalThrow, start, terminateThrow, throwing, userWork, variable, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -69,12 +69,12 @@ const rows: Row[] = [
     code: "flow.concurrentInterference",
     description: "a branch whose Error an interrupting Event Sub-Process of R catches beside a sibling's User Task",
     // The standards profile refuses every interrupting Event Sub-Process (`profile.abnormalScopeEnd.withoutOutflow`).
-    mutate: (program) => withOptions(append(forkIn(branch("a", end("A", raiseError, "R")), waiting("U"))(program),
+    mutate: (program) => withOptions(withFlows(append(forkIn(branch("a", end("A", raiseError, "R")), waiting("U"))(program),
       scope("H", eventSubProcess(errorTrigger({ code: "E" }), true), {}, {}, "R"),
-      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), { abnormalScopeEnd: "completesNormally" }),
-    control: (program) => withOptions(append(forkIn(branch("a", end("A", "none", "R")), waiting("U"))(program),
+      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { abnormalScopeEnd: "completesNormally" }),
+    control: (program) => withOptions(withFlows(append(forkIn(branch("a", end("A", "none", "R")), waiting("U"))(program),
       scope("H", eventSubProcess(errorTrigger({ code: "E" }), true), {}, {}, "R"),
-      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), { abnormalScopeEnd: "completesNormally" }),
+      start("HS", errorTrigger({ code: "E" }), [], "H"), end("HE", "none", "H")), flow("hs", "HS", "HE")), { abnormalScopeEnd: "completesNormally" }),
   },
   {
     code: "flow.concurrentInterference",
@@ -87,12 +87,14 @@ const rows: Row[] = [
   {
     code: "flow.concurrentInterference",
     description: "a branch whose Compensation throw may find the record of a Sub-Process a sibling completes",
-    mutate: (program) => append(forkIn(branch("a", throwing("A", compensateAll, "R"), end("AEnd", "none", "R")),
+    mutate: (program) => withFlows(append(forkIn(branch("a", throwing("A", compensateAll, "R"), end("AEnd", "none", "R")),
       branch("b", scope("B", "embedded", {}, { compensationHandlers: ["HB"] }, "R"), end("BEnd", "none", "R")))(program),
     start("BS", null, [], "B"), end("BE", "none", "B"), activity("HB", userWork(), { incoming: [], outgoing: [], forCompensation: true }, "R")),
-    control: (program) => append(forkIn(branch("a", throwing("A", "none", "R"), end("AEnd", "none", "R")),
+    flow("bs", "BS", "BE")),
+    control: (program) => withFlows(append(forkIn(branch("a", throwing("A", "none", "R"), end("AEnd", "none", "R")),
       branch("b", scope("B", "embedded", {}, { compensationHandlers: ["HB"] }, "R"), end("BEnd", "none", "R")))(program),
     start("BS", null, [], "B"), end("BE", "none", "B"), activity("HB", userWork(), { incoming: [], outgoing: [], forCompensation: true }, "R")),
+    flow("bs", "BS", "BE")),
   },
   {
     code: "flow.concurrentInterference",
@@ -135,7 +137,7 @@ test("flow interference: CIB's declaration-order schedule admits every interferi
 });
 
 /**
- * A parallel Multi-Instance Sub-Process `M` over `items` inside `R`, each instance running `MS -> body...`, closed by the
+ * `S -> M -> E`, a parallel Multi-Instance Sub-Process `M` over `items`, each instance running `MS -> body...`, closed by the
  * body's own End Event or else by `ME`: an instance's removal of the body or resumption of what a sibling instance opens
  * is `multiInstance.concurrentInstances`.
  */
@@ -149,7 +151,7 @@ const looping = (...body: Json[]) => (program: Json): Json => {
   const ids = ["MS", ...body.map(idOf), ...closing.map(idOf)];
   return {
     ...append(instance, start("MS", null, [], "M"), ...body, ...closing, activity("HO", userWork()), end("HOE")),
-    flows: [...(instance.flows as Json[]), ...ids.slice(1).map((next, index) => flow(`m${String(index)}`, ids[index] as string, next)),
+    flows: [flow("f1", "S", "M"), flow("f2", "M", "E"), ...ids.slice(1).map((next, index) => flow(`m${String(index)}`, ids[index] as string, next)),
       flow("toBE", "BE", "HO"), flow("ho", "HO", "HOE")],
   };
 };

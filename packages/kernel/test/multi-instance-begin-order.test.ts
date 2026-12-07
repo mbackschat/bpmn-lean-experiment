@@ -42,7 +42,7 @@ const end = (id: string, incoming: string, parent: string | null = null): Json =
     incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [] } } });
 const task = (id: string, incoming: string, outgoing: string, outputs: Json[], parent: string | null = null): Json =>
   ({ activity: { header: header(id, "task", parent), payload: { work: "none", envelope: envelope([incoming], [outgoing], { outputs }) } } });
-const flow = (id: string, source: string, target: string): Json => ({ id, source, target, condition: null });
+const flow = (id: string, source: string, target: string): Json => ({ id, source, target, condition: null, immediate: true });
 /** `nrOfCompletedInstances >= 1`. */
 const firstCompletion: Json = { juel: { nodes: [{ identifier: { name: "nrOfCompletedInstances" } }, { integer: { digits: "1" } },
   { binary: { payload: { op: "ge", left: 0, right: 1 } } }] } };

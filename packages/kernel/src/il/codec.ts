@@ -49,6 +49,11 @@ import {
   MultiInstanceCount,
   BusinessRuleTask,
   TaskDescription,
+  SoleConditionalOutflow,
+  StartOutflow,
+  LevelEnd,
+  LinkCatchInflow,
+  GatewayFlows,
   ScriptTask,
   ConfiguredTask,
   InclusiveJoinReach,
@@ -560,7 +565,7 @@ const element = inductive<Element>("Element", {
   },
 });
 
-const flow = struct<Flow>("Flow", { id: string, source: string, target: string, condition: option(expression) });
+const flow = struct<Flow>("Flow", { id: string, source: string, target: string, condition: option(expression), immediate: bool });
 
 const compensationHandlerFailure = inductive<CompensationHandlerFailure>("CompensationHandlerFailure", {
   [CompensationHandlerFailureTag.FailsInstance]: {},
@@ -624,6 +629,11 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   deploymentErrors: members("DeploymentErrors", DeploymentErrors),
   handlerEscalation: members("HandlerEscalation", HandlerEscalation),
   taskDescription: members("TaskDescription", TaskDescription),
+  soleConditionalOutflow: members("SoleConditionalOutflow", SoleConditionalOutflow),
+  startOutflow: members("StartOutflow", StartOutflow),
+  levelEnd: members("LevelEnd", LevelEnd),
+  linkCatchInflow: members("LinkCatchInflow", LinkCatchInflow),
+  gatewayFlows: members("GatewayFlows", GatewayFlows),
   defaultRetryCycle: option(string),
   inertExtensions: list(struct("InertExtension", { elementType: string, name: qName })),
 });

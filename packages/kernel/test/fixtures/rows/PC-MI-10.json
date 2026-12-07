@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -347,19 +352,22 @@
       "id": "Flow_Start_Review",
       "source": "StartEvent_Start",
       "target": "UserTask_Review",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Review_Publish",
       "source": "UserTask_Review",
       "target": "UserTask_Publish",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Publish_End",
       "source": "UserTask_Publish",
       "target": "EndEvent_Done",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [

@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -730,55 +740,64 @@
       "id": "Flow_Started_Review",
       "source": "ReviewStarted",
       "target": "Review",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Review_Reviewed",
       "source": "Review",
       "target": "Reviewed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Due_Send",
       "source": "ReminderDue",
       "target": "SendReminder",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Send_Reminded",
       "source": "SendReminder",
       "target": "Reminded",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Passed_Raise",
       "source": "DeadlinePassed",
       "target": "RaiseDeadline",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Scheduled_Review",
       "source": "CaseScheduled",
       "target": "ReviewCase",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Review_Closed",
       "source": "ReviewCase",
       "target": "CaseClosed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Escalated_Handle",
       "source": "DeadlineEscalated",
       "target": "HandleOverdue",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Handle_Escalated",
       "source": "HandleOverdue",
       "target": "CaseEscalated",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

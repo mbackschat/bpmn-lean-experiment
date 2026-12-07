@@ -3,9 +3,9 @@
   "id": "compensation-order-and-multiplicity-later-handler-first-standards",
   "profile": "bpmn-2.0.2",
   "bpmn": {
-    "id": "compensation-order-and-multiplicity-path-without-handler",
-    "relativePath": "scenarios/open-rows/compensation-order-and-multiplicity/path-without-handler.bpmn",
-    "sha256": "f2c2cd74e35ad70c065c2fbf835f0e1dfd3bc4ca6620976e4a28d4854b1bbb4a",
+    "id": "compensation-order-and-multiplicity-path-without-handler-standards",
+    "relativePath": "scenarios/open-rows/compensation-order-and-multiplicity/path-without-handler-standards.bpmn",
+    "sha256": "3733f53a30094a529c82c377cb10cd9f512a9d3ef2f749bafdc989fe4e2aa445",
     "sourceOverlay": null
   },
   "stimuli": [

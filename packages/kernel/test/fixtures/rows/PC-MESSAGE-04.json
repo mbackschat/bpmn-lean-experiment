@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -382,31 +387,36 @@
       "id": "Flow_Start",
       "source": "Start",
       "target": "ReviewApplication",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Normal",
       "source": "ReviewApplication",
       "target": "RecordReviewCompletion",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Normal_End",
       "source": "RecordReviewCompletion",
       "target": "NormalEnd",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Boundary",
       "source": "Withdrawal",
       "target": "HandleWithdrawal",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Boundary_End",
       "source": "HandleWithdrawal",
       "target": "BoundaryEnd",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

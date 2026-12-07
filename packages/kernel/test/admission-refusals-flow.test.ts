@@ -3,10 +3,11 @@
  * Activity's non-default flows, an Event-Based Gateway arms at least two catch Events, each through its one incoming flow,
  * no flow enters or leaves an Event Sub-Process or leaves an End Event, an Exclusive Gateway refuses the
  * unconditioned flows CIB refuses to parse, an Exclusive or Inclusive Gateway needs an outgoing flow, a process has one initial start and a Sub-Process one start, and a throwing
- * Link needs exactly one catching Link of its name.
+ * Link needs exactly one catching Link of its name. Five forms BPMN 2.0.2 forbids and pinned CIB runs are refused unless
+ * the profile selects CIB's reading (CIB-EXT-0053..0056), and a flow that is not immediate is refused everywhere.
  */
 import {
-  activity, append, base, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
+  activity, append, base, mapping, variable, withOptions, catchEvent, conditionOn, duration, end, endAfter, eventBased, eventSubProcess, flow, gateway, link, loop, message, receiveWork, refusalOf, refusalTests, replace,
   ruleWork, scope, signal, simpleBoolean, start, task, text, userWork, withFlows,
 } from "./admission-refusal-support.ts";
 import { grades, resource } from "./decision-support.ts";
@@ -23,9 +24,12 @@ const taskWithDefault = (flowId: string) => (program: Json): Json =>
   conditionOn(withFlows(replace(program, "T", activity("T", "manual", { outgoing: ["f2", "fd"], defaultFlow: "fd" })),
     flow("fd", "T", "E")), flowId, simpleBoolean());
 
-/** `T` becomes an Event-Based Gateway of `instantiation` and `E` the one arm `arm` its outgoing flow `f2` reaches. */
+/**
+ * `T` becomes an Event-Based Gateway of `instantiation` and `E` the one arm `arm` its outgoing flow `f2` reaches, which
+ * flows to the End `EEnd`.
+ */
 const armedBy = (arm: Json, instantiation = "none") => (program: Json): Json =>
-  replace(replace(program, "T", gateway("T", eventBased(instantiation))), "E", arm);
+  endAfter(replace(replace(program, "T", gateway("T", eventBased(instantiation))), "E", arm), "E");
 
 /** `armedBy` `arm`, beside a second arm `X`, a Timer catch whose flow `fx` reaches its own End `XE`; `more` adds flows. */
 const twoArmed = (arm: Json, ...more: Json[]) => (program: Json): Json =>
@@ -65,6 +69,34 @@ const subProcessStarts = (count: number) => (program: Json): Json => {
 const soleCandidate = (conditionExpression: Json | null) => (program: Json): Json =>
   conditionOn(replace(program, "T", gateway("T", { exclusive: { candidates: ["f2"], default: null } })), "f2", conditionExpression);
 
+/**
+ * The profile selection that runs a Gateway neither merging nor splitting by its kind (CIB-EXT-0057), under which a
+ * gateway row's one-in, one-out control is admitted (`gateway.neitherMergeNorSplit`).
+ */
+const passThrough = (shape: (program: Json) => Json) => (program: Json): Json => shape(withOptions(program, { gatewayFlows: "passThrough" }));
+
+/** `shape` under the profile selection `over`, CIB's reading of a form BPMN 2.0.2 forbids. */
+const selecting = (over: Json, shape: (program: Json) => Json = (program) => program) => (program: Json): Json => shape(withOptions(program, over));
+
+/** The program without its flow `id`. */
+const without = (id: string) => (program: Json): Json => ({ ...program, flows: (program.flows as Json[]).filter((entry) => entry.id !== id) });
+
+/** `T` becomes an embedded Sub-Process whose start `XS` flows to its Task `XT`, which ends the path without an End. */
+const endlessSubProcess = (program: Json): Json =>
+  withFlows(append(task(scope("T", "embedded"))(program), start("XS", null, [], "T"), activity("XT", "manual", {}, "T")), flow("xs", "XS", "XT"));
+
+/** The base program with a catching Link `C` of `L` that the Task's second flow `fc` enters. */
+const linkEntered = (program: Json): Json => withFlows(append(program, link("C", "linkCatch", "L")), flow("fc", "T", "C"));
+
+/** The program with its flow `f2` marked not immediate (`isImmediate="false"`). */
+const notImmediate = (program: Json): Json =>
+  ({ ...program, flows: (program.flows as Json[]).map((entry) => (entry.id === "f2" ? { ...entry, immediate: false } : entry)) });
+
+/** Every profile selection that admits a form BPMN 2.0.2 forbids. */
+const everyCibReading = {
+  soleConditionalOutflow: "evaluated", startOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
+};
+
 /** `T` becomes a gateway of `kind` with no candidate and no default; `outflow` keeps its flow `f2` to `E` or drops it. */
 const routeless = (kind: "exclusive" | "inclusive", outflow: boolean) => (program: Json): Json => {
   const gatewayAt = replace(program, "T", gateway("T", { [kind]: { candidates: outflow ? ["f2"] : [], default: null } }));
@@ -74,7 +106,8 @@ const routeless = (kind: "exclusive" | "inclusive", outflow: boolean) => (progra
 /**
  * `Start -> T (Parallel fork) -> A, B -> J (Parallel join) -> End`, where the plain Tasks `A` and `B` write `first` and
  * `second` from the variable `read` (CIB-EXT-0031's output context, so their outputs are admitted under the standards
- * schedule), and `B`'s flow to the join is conditioned on `condition` when one is named.
+ * schedule), and `B`'s flow to the join is conditioned on `condition` when one is named, beside a flow from `B` to the
+ * End `BE`, as a conditioned flow from an Activity has a sibling (`flow.soleConditionalOutflow`).
  */
 const racing = (first: string, second: string, read = "source", condition: string | null = null) => (program: Json): Json => {
   const written = (name: string, source: string): Json => ({ outputs: [mapping(name, variable(source))] });
@@ -82,9 +115,9 @@ const racing = (first: string, second: string, read = "source", condition: strin
     activity("A", "none", written(first, "source")), activity("B", "none", written(second, read)), gateway("J", "parallel"));
   const tested = condition === null ? null : { simpleBoolean: { body: { isPresent: { name: condition } } } };
   return withOptions({
-    ...forked,
+    ...(tested === null ? forked : append(forked, end("BE"))),
     flows: [flow("f1", "S", "T"), flow("a", "T", "A"), flow("b", "T", "B"), flow("ja", "A", "J"), flow("jb", "B", "J", tested),
-      flow("f2", "J", "E")],
+      flow("f2", "J", "E"), ...(tested === null ? [] : [flow("be", "B", "BE")])],
   }, { outputContext: "activityScope" });
 };
 
@@ -241,21 +274,21 @@ export const rows: readonly Row[] = [
     code: "gateway.exclusive.singleConditionWithoutDefault",
     description: "an Exclusive Gateway whose one flow is conditioned and which has no default",
     mutate: soleCandidate(simpleBoolean()),
-    control: soleCandidate(null),
+    control: passThrough(soleCandidate(null)),
   },
   {
     // CIB refuses it at deployment (`BpmnParse#validateExclusiveGateway`).
     code: "gateway.exclusive.noOutgoingFlow",
     description: "an Exclusive Gateway without an outgoing flow",
     mutate: routeless("exclusive", false),
-    control: routeless("exclusive", true),
+    control: passThrough(routeless("exclusive", true)),
   },
   {
     // CIB deploys it and rolls back every activation (`InclusiveGatewayActivityBehavior#execute`, `stuckExecutionException`).
     code: "gateway.inclusive.noOutgoingFlow",
     description: "an Inclusive Gateway without an outgoing flow",
     mutate: routeless("inclusive", false),
-    control: routeless("inclusive", true),
+    control: passThrough(routeless("inclusive", true)),
   },
   {
     // BPMN 2.0.2 Table 13.1, §13.3.1: the branches interleave in any order, so which write is left is undefined.
@@ -309,6 +342,66 @@ export const rows: readonly Row[] = [
     mutate: (program) => append(program, link("C1", "linkCatch", "L"), link("C2", "linkCatch", "L")),
     control: (program) => append(program, link("C1", "linkCatch", "L"), link("C2", "linkCatch", "M")),
   },
+  {
+    // BPMN 2.0.2 §8.4.13 (`BPMN-2.0.2.md:3025`); CIB evaluates it and rolls back when it is false (CIB-EXT-0053).
+    code: "flow.soleConditionalOutflow",
+    description: "a conditioned flow that is its Activity's only outgoing flow",
+    mutate: (program) => conditionOn(program, "f2", simpleBoolean()),
+    control: selecting({ soleConditionalOutflow: "evaluated" }, (program) => conditionOn(program, "f2", simpleBoolean())),
+  },
+  {
+    // BPMN 2.0.2 §10.5.2 (`BPMN-2.0.2.md:7430`); CIB ends the path at once (CIB-EXT-0054).
+    code: "start.withoutOutflow",
+    description: "a start Event no flow leaves",
+    mutate: without("f1"),
+    control: selecting({ startOutflow: "endsPath" }, without("f1")),
+  },
+  {
+    // BPMN 2.0.2 §10.5.3 (`BPMN-2.0.2.md:7490`); CIB ends each path where no flow leaves (CIB-EXT-0055).
+    code: "start.withoutEnd",
+    description: "a process level with a start Event and no End Event",
+    mutate: (program) => replace(program, "E", activity("E", "manual", { outgoing: [] })),
+    control: selecting({ levelEnd: "implicit" }, (program) => replace(program, "E", activity("E", "manual", { outgoing: [] }))),
+  },
+  {
+    code: "start.withoutEnd",
+    description: "a Sub-Process with a start Event and no End Event",
+    mutate: endlessSubProcess,
+    control: (program) => withFlows(append(endlessSubProcess(program), end("XE", "none", "T")), flow("xe", "XT", "XE")),
+  },
+  {
+    // BPMN 2.0.2 §10.5.2 and §10.5.4 (`BPMN-2.0.2.md:7312`, `:7739`); CIB passes the token on (CIB-EXT-0056).
+    code: "link.catchWithIncoming",
+    description: "a catching Link a flow enters",
+    mutate: linkEntered,
+    control: selecting({ linkCatchInflow: "passesOn" }, linkEntered),
+  },
+  {
+    // BPMN 2.0.2 §10.6.1 (`BPMN-2.0.2.md:8723`); CIB runs it by its kind (CIB-EXT-0057).
+    code: "gateway.neitherMergeNorSplit",
+    description: "a Parallel Gateway with one incoming and one outgoing flow",
+    mutate: task(gateway("T", "parallel")),
+    control: passThrough(task(gateway("T", "parallel"))),
+  },
+  {
+    code: "gateway.neitherMergeNorSplit",
+    description: "an Inclusive Gateway with one incoming and one outgoing flow, under CIB's other readings",
+    mutate: selecting({ ...everyCibReading, gatewayFlows: "mergeOrSplit" }, task(gateway("T", { inclusive: { candidates: [], default: null } }))),
+    control: selecting({ ...everyCibReading, gatewayFlows: "mergeOrSplit" }, diverging("inclusive", simpleBoolean())),
+  },
+  {
+    // BPMN 2.0.2 §10.9 (`BPMN-2.0.2.md:9254`); pinned CIB never reads `isImmediate` (CIB-LIM-0073).
+    code: "flow.notImmediate",
+    description: "a flow that is not immediate",
+    mutate: notImmediate,
+    control: (program) => program,
+  },
+  {
+    code: "flow.notImmediate",
+    description: "a flow that is not immediate, under every CIB reading of a forbidden form",
+    mutate: selecting(everyCibReading, notImmediate),
+    control: selecting(everyCibReading),
+  },
 ];
 
 refusalTests("flow", rows);
@@ -322,11 +415,10 @@ test("flow: a branch that reads a name a sibling branch writes is refused as flo
   assert.equal(refusalOf(racing("x", "y", "source", "z")(base())), null);
 });
 
-test("flow: Inclusive joins and splits of any shape and a catching Link with an incoming flow are admitted", () => {
+test("flow: Inclusive joins and splits of any shape are admitted", () => {
   assert.equal(refusalOf(diverging("inclusive", simpleBoolean())(base())), null, "a split that may select nothing rolls back");
   assert.equal(refusalOf(region("manual")(base())), null, "a branch no work arms");
   assert.equal(refusalOf(region(userWork(), crossEntry)(base())), null, "an incoming flow from outside the region");
-  assert.equal(refusalOf(withFlows(append(base(), link("C", "linkCatch", "L")), flow("fc", "T", "C"))), null);
 });
 
 test("flow: a dangling flow, list or default reference is refused as il.reference", () => {
@@ -335,7 +427,7 @@ test("flow: a dangling flow, list or default reference is refused as il.referenc
   const unlisted = withFlows(base(), flow("fx", "S", "E"));
   assert.equal(refusalOf(unlisted, true), "il.reference");
   assert.equal(refusalOf(unlisted), null, "listing the flow at both ends admits it");
-  const scoped = append(task(scope("T", "embedded"))(base()), start("XS", null, [], "T"));
+  const scoped = endAfter(append(task(scope("T", "embedded"))(base()), start("XS", null, [], "T")), "XS");
   assert.equal(refusalOf(scoped), null);
   assert.equal(refusalOf(withFlows(scoped, flow("fx", "XS", "E"))), "il.reference", "a flow from a Scope's child to an element outside it");
   const outsideDefault = replace(base(), "T", gateway("T", { exclusive: { candidates: ["f2"], default: "f1" } }));

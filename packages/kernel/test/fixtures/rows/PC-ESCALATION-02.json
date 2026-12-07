@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -1876,187 +1886,218 @@
       "id": "Flow_ParallelBatch_Start_Check",
       "source": "StartEvent_ParallelBatch",
       "target": "Check",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ParallelBatch_Check_Raise",
       "source": "Check",
       "target": "Raise_Overdue",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ParallelBatch_Raise_Finish",
       "source": "Raise_Overdue",
       "target": "FinishCheck",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ParallelBatch_Finish_End",
       "source": "FinishCheck",
       "target": "EndEvent_ParallelBatch",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_SequentialBatch_Start_Verify",
       "source": "StartEvent_SequentialBatch",
       "target": "Verify",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_SequentialBatch_Verify_Raise",
       "source": "Verify",
       "target": "Raise_Late",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_SequentialBatch_Raise_Finish",
       "source": "Raise_Late",
       "target": "FinishVerify",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_SequentialBatch_Finish_End",
       "source": "FinishVerify",
       "target": "EndEvent_SequentialBatch",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Wave_Start_Step",
       "source": "StartEvent_Wave",
       "target": "Step",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Wave_Step_Raise",
       "source": "Step",
       "target": "Raise_Stalled",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Wave_Raise_Finish",
       "source": "Raise_Stalled",
       "target": "FinishStep",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Wave_Finish_End",
       "source": "FinishStep",
       "target": "EndEvent_Wave",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Campaign_Start_Wave",
       "source": "StartEvent_Campaign",
       "target": "Wave",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Campaign_Wave_End",
       "source": "Wave",
       "target": "EndEvent_Campaign",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Campaign_Stalled_Replan",
       "source": "Start_Campaign_Stalled",
       "target": "Replan",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Campaign_Stalled_End",
       "source": "Replan",
       "target": "End_Campaign_Stalled",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Fork",
       "source": "StartEvent_BatchesReceived",
       "target": "Gateway_Fork",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Parallel",
       "source": "Gateway_Fork",
       "target": "ReviewParallelBatch",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Sequential",
       "source": "Gateway_Fork",
       "target": "ReviewSequentialBatch",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Approve",
       "source": "Gateway_Fork",
       "target": "Approve",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Campaign",
       "source": "Gateway_Fork",
       "target": "Campaign",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Parallel_End",
       "source": "ReviewParallelBatch",
       "target": "EndEvent_ParallelBatchesReviewed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Overdue_Reschedule",
       "source": "Boundary_ReviewParallelBatch_Overdue",
       "target": "RescheduleBatch",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Reschedule_End",
       "source": "RescheduleBatch",
       "target": "EndEvent_ParallelBatchesRescheduled",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Sequential_End",
       "source": "ReviewSequentialBatch",
       "target": "EndEvent_SequentialBatchesReviewed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Late_Triage",
       "source": "Boundary_ReviewSequentialBatch_Late",
       "target": "TriageBatch",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Triage_End",
       "source": "TriageBatch",
       "target": "EndEvent_SequentialBatchesTriaged",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Approve_End",
       "source": "Approve",
       "target": "EndEvent_Approved",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Help_Assist",
       "source": "Boundary_Approve_Help",
       "target": "Assist",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Assist_End",
       "source": "Assist",
       "target": "EndEvent_Assisted",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Campaign_End",
       "source": "Campaign",
       "target": "EndEvent_CampaignDone",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

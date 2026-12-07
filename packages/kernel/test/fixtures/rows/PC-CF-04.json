@@ -86,6 +86,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -207,6 +212,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -821,25 +831,29 @@
       "id": "Flow_Requested",
       "source": "EventRequested",
       "target": "QuoteEvent",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Quoted",
       "source": "QuoteEvent",
       "target": "PrepareEvent",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToVenue",
       "source": "PrepareEvent",
       "target": "BookVenue",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToExtras",
       "source": "PrepareEvent",
       "target": "OrderExtras",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Catering",
@@ -869,7 +883,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Technology",
@@ -899,79 +914,92 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_AttendeeList",
       "source": "OrderExtras",
       "target": "ConfirmAttendeeList",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToProjector",
       "source": "ArrangeTechnology",
       "target": "RentProjector",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToTechnician",
       "source": "ArrangeTechnology",
       "target": "BookTechnician",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ProjectorRented",
       "source": "RentProjector",
       "target": "TechnologyArranged",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_TechnicianBooked",
       "source": "BookTechnician",
       "target": "TechnologyArranged",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_CateringOrdered",
       "source": "OrderCatering",
       "target": "ExtrasOrdered",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_TechnologyDone",
       "source": "TechnologyArranged",
       "target": "ExtrasOrdered",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_AttendeeListConfirmed",
       "source": "ConfirmAttendeeList",
       "target": "ExtrasOrdered",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_VenueBooked",
       "source": "BookVenue",
       "target": "EventReady",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ExtrasDone",
       "source": "ExtrasOrdered",
       "target": "EventReady",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Ready",
       "source": "EventReady",
       "target": "SendConfirmation",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Confirmed",
       "source": "SendConfirmation",
       "target": "EventBooked",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

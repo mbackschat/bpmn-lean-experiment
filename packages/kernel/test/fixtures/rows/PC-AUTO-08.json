@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -462,7 +472,8 @@
       "id": "Flow_Received",
       "source": "ApplicantReceived",
       "target": "Assess",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Review",
@@ -492,19 +503,22 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Done",
       "source": "Assess",
       "target": "ApplicantDone",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Reviewed",
       "source": "ManualReview",
       "target": "ApplicantReviewed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

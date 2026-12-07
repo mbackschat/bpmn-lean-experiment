@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -576,49 +586,57 @@
       "id": "Flow_ChildStartToFork",
       "source": "StartEvent_Child",
       "target": "Gateway_ChildFork",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ChildForkToA",
       "source": "Gateway_ChildFork",
       "target": "UserTask_ChildA",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ChildForkToB",
       "source": "Gateway_ChildFork",
       "target": "UserTask_ChildB",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ChildAToEnd",
       "source": "UserTask_ChildA",
       "target": "EndEvent_ChildA",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ChildBToEnd",
       "source": "UserTask_ChildB",
       "target": "EndEvent_ChildB",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_OuterStartToScope",
       "source": "StartEvent_Outer",
       "target": "SubProcess_Work",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ScopeToAfter",
       "source": "SubProcess_Work",
       "target": "UserTask_AfterScope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_AfterToOuterEnd",
       "source": "UserTask_AfterScope",
       "target": "EndEvent_Outer",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

@@ -276,6 +276,67 @@ export enum TaskDescription {
   Published = "published",
 }
 
+/** What an Activity whose one outgoing flow is conditional means. */
+export enum SoleConditionalOutflow {
+  /**
+   * BPMN 2.0.2's Sequence Flow rules (§8.4.13, `BPMN-2.0.2.md:3025`): a conditional flow from an Activity needs another outgoing
+   * flow, so the form is refused (`flow.soleConditionalOutflow`).
+   */
+  Refused = "refused",
+  /**
+   * CIB-EXT-0053: CIB deploys it and evaluates the condition like any outgoing condition, rolling the command back when
+   * it fails (`BpmnActivityBehavior.java:115-116`).
+   */
+  Evaluated = "evaluated",
+}
+
+/** What a Start Event that no Sequence Flow leaves means. */
+export enum StartOutflow {
+  /**
+   * BPMN 2.0.2 §10.5.2 (`BPMN-2.0.2.md:7430`): a Start Event is a source of a Sequence Flow, so the form is refused
+   * (`start.withoutOutflow`).
+   */
+  Required = "required",
+  /** CIB-EXT-0054: CIB deploys it and ends the path at the start (`BpmnActivityBehavior.java:118-127`). */
+  EndsPath = "endsPath",
+}
+
+/** What a process level or Sub-Process with a Start Event and no End Event means. */
+export enum LevelEnd {
+  /**
+   * BPMN 2.0.2 §10.5.3 (`BPMN-2.0.2.md:7490`): a level with a Start Event has an End Event, so the form is refused
+   * (`start.withoutEnd`).
+   */
+  Required = "required",
+  /** CIB-EXT-0055: CIB deploys it and ends each path where no flow leaves, as BPMN's implicit End Event does. */
+  Implicit = "implicit",
+}
+
+/** What a catching Link Event that a Sequence Flow enters means. */
+export enum LinkCatchInflow {
+  /**
+   * BPMN 2.0.2 §10.5.2 and §10.5.4 (`BPMN-2.0.2.md:7312`, `:7739`): a catching Link has no incoming flow, so the form
+   * is refused (`link.catchWithIncoming`).
+   */
+  Refused = "refused",
+  /**
+   * CIB-EXT-0056: CIB deploys it and passes a token arriving by the flow on
+   * (`IntermediateCatchLinkEventActivityBehavior.java:29-31`).
+   */
+  PassesOn = "passesOn",
+}
+
+/** What a Gateway with at most one incoming and at most one outgoing flow means. */
+export enum GatewayFlows {
+  /**
+   * BPMN 2.0.2 §10.6.1 (`BPMN-2.0.2.md:8723`): a Gateway merges or splits, so the form is refused
+   * (`gateway.neitherMergeNorSplit`).
+   */
+  MergeOrSplit = "mergeOrSplit",
+  /** CIB-EXT-0057: CIB deploys it and runs it by its kind's own rule, a token passing through. */
+  PassThrough = "passThrough",
+}
+
 /** What a Business Rule Task executes. */
 export enum BusinessRuleTask {
   /** BPMN 2.0.2 §10.3.3 leaves the rule engine open, so a Business Rule Task has no meaning the kernel executes. */
@@ -572,6 +633,11 @@ export interface ProfileOptions {
   readonly deploymentErrors: DeploymentErrors;
   readonly handlerEscalation: HandlerEscalation;
   readonly taskDescription: TaskDescription;
+  readonly soleConditionalOutflow: SoleConditionalOutflow;
+  readonly startOutflow: StartOutflow;
+  readonly levelEnd: LevelEnd;
+  readonly linkCatchInflow: LinkCatchInflow;
+  readonly gatewayFlows: GatewayFlows;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8); admission
    * refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it.

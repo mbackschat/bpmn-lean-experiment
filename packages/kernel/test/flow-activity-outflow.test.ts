@@ -81,10 +81,10 @@ function program(shape: Shape): Json {
       ]),
     ],
     flows: [
-      { id: "To_Review", source: "Start", target: "Review", condition: null },
+      { id: "To_Review", source: "Start", target: "Review", condition: null, immediate: true },
       ...branches.flatMap((branch, index) => [
-        { id: `To_${branch}`, source: "Review", target: branch, condition: shape.conditions[index] },
-        { id: `End_${branch}_In`, source: branch, target: `End_${branch}`, condition: null },
+        { id: `To_${branch}`, source: "Review", target: branch, condition: shape.conditions[index], immediate: true },
+        { id: `End_${branch}_In`, source: branch, target: `End_${branch}`, condition: null, immediate: true },
       ]),
     ],
   };

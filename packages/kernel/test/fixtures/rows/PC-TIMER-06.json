@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -2415,247 +2425,288 @@
       "id": "Flow_Start_Inner_Fork_Inner",
       "source": "Start_Inner",
       "target": "Fork_Inner",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Inner_Scope_A",
       "source": "Fork_Inner",
       "target": "Scope_A",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Inner_Scope_B",
       "source": "Fork_Inner",
       "target": "Scope_B",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Scope_A_End_Inner_A",
       "source": "Scope_A",
       "target": "End_Inner_A",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Scope_B_End_Inner_B",
       "source": "Scope_B",
       "target": "End_Inner_B",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Hosts_Fork_Hosts",
       "source": "Start_Hosts",
       "target": "Fork_Hosts",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Soft_User_Nudge_User",
       "source": "Soft_User",
       "target": "Nudge_User",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Nudge_User_End_Nudge_User",
       "source": "Nudge_User",
       "target": "End_Nudge_User",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Hard_User_Escalate_User",
       "source": "Hard_User",
       "target": "Escalate_User",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Escalate_User_End_Escalate_User",
       "source": "Escalate_User",
       "target": "End_Escalate_User",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Final_User_Abandon_User",
       "source": "Final_User",
       "target": "Abandon_User",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Abandon_User_End_Abandon_User",
       "source": "Abandon_User",
       "target": "End_Abandon_User",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Host_User_After_User",
       "source": "Host_User",
       "target": "After_User",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_After_User_End_User",
       "source": "After_User",
       "target": "End_User",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Hosts_Host_User",
       "source": "Fork_Hosts",
       "target": "Host_User",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Remind_Receive_Ping_Receive",
       "source": "Remind_Receive",
       "target": "Ping_Receive",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Ping_Receive_End_Ping_Receive",
       "source": "Ping_Receive",
       "target": "End_Ping_Receive",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Late_Receive_Chase_Receive",
       "source": "Late_Receive",
       "target": "Chase_Receive",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Chase_Receive_End_Chase_Receive",
       "source": "Chase_Receive",
       "target": "End_Chase_Receive",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Host_Receive_End_Receive",
       "source": "Host_Receive",
       "target": "End_Receive",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Hosts_Host_Receive",
       "source": "Fork_Hosts",
       "target": "Host_Receive",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Remind_Call_Ping_Call",
       "source": "Remind_Call",
       "target": "Ping_Call",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Ping_Call_End_Ping_Call",
       "source": "Ping_Call",
       "target": "End_Ping_Call",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Late_Call_Chase_Call",
       "source": "Late_Call",
       "target": "Chase_Call",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Chase_Call_End_Chase_Call",
       "source": "Chase_Call",
       "target": "End_Chase_Call",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Host_Call_After_Call",
       "source": "Host_Call",
       "target": "After_Call",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_After_Call_End_Call",
       "source": "After_Call",
       "target": "End_Call",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Hosts_Host_Call",
       "source": "Fork_Hosts",
       "target": "Host_Call",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Soft_Scope_Nudge_Scope",
       "source": "Soft_Scope",
       "target": "Nudge_Scope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Nudge_Scope_End_Nudge_Scope",
       "source": "Nudge_Scope",
       "target": "End_Nudge_Scope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Hard_Scope_Escalate_Scope",
       "source": "Hard_Scope",
       "target": "Escalate_Scope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Escalate_Scope_End_Escalate_Scope",
       "source": "Escalate_Scope",
       "target": "End_Escalate_Scope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Host_Scope_After_Scope",
       "source": "Host_Scope",
       "target": "After_Scope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_After_Scope_End_Host_Scope",
       "source": "After_Scope",
       "target": "End_Host_Scope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Hosts_Host_Scope",
       "source": "Fork_Hosts",
       "target": "Host_Scope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Hosts_Merge_Loop",
       "source": "Fork_Hosts",
       "target": "Merge_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Merge_Loop_Host_Loop",
       "source": "Merge_Loop",
       "target": "Host_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Deadline_Loop_Late_Loop",
       "source": "Deadline_Loop",
       "target": "Late_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Late_Loop_End_Late_Loop",
       "source": "Late_Loop",
       "target": "End_Late_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Host_Loop_Review_Loop",
       "source": "Host_Loop",
       "target": "Review_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Review_Loop_Gateway_Loop",
       "source": "Review_Loop",
       "target": "Gateway_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Loop_Merge_Loop",
@@ -2685,25 +2736,29 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Loop_End_Loop",
       "source": "Gateway_Loop",
       "target": "End_Loop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Child_Child_Work",
       "source": "Start_Child",
       "target": "Child_Work",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Child_Work_End_Child",
       "source": "Child_Work",
       "target": "End_Child",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

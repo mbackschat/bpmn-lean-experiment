@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             id="Definitions_EchoRelayStandards" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:echo-relay"
+             expressionLanguage="urn:bpmn-lean:expression:simple-boolean:v1">
+  <signal id="Signal_Echo" name="echo" />
+  <process id="Process_EchoRelay" name="Answer every echo with an echo" isExecutable="true">
+    <startEvent id="StartEcho" name="Echo opened" />
+    <intermediateCatchEvent id="CatchEcho" name="Echo heard">
+      <signalEventDefinition id="CatchEcho_Signal" signalRef="Signal_Echo" />
+    </intermediateCatchEvent>
+    <exclusiveGateway id="Gateway_Answer" name="Answer the echo?" default="Flow_Silent" />
+    <intermediateThrowEvent id="ThrowEcho" name="Echo answered">
+      <signalEventDefinition id="ThrowEcho_Signal" signalRef="Signal_Echo" />
+    </intermediateThrowEvent>
+    <endEvent id="EndSilent" name="Echo left unanswered" />
+    <sequenceFlow id="Flow_Opened" sourceRef="StartEcho" targetRef="CatchEcho" />
+    <sequenceFlow id="Flow_Heard" sourceRef="CatchEcho" targetRef="Gateway_Answer" />
+    <sequenceFlow id="Flow_Answer" sourceRef="Gateway_Answer" targetRef="ThrowEcho">
+      <conditionExpression xsi:type="tFormalExpression">true</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_Silent" sourceRef="Gateway_Answer" targetRef="EndSilent" />
+    <sequenceFlow id="Flow_Again" sourceRef="ThrowEcho" targetRef="CatchEcho" />
+  </process>
+</definitions>

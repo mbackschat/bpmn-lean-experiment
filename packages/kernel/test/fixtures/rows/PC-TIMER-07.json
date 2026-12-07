@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -1310,85 +1320,99 @@
       "id": "Flow_Start_Inner_Inner",
       "source": "Start_Inner",
       "target": "Inner",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inner_End_Inner",
       "source": "Inner",
       "target": "End_Inner",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Region_Note_Note_Region",
       "source": "Start_Region_Note",
       "target": "Note_Region",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Note_Region_End_Note_Region",
       "source": "Note_Region",
       "target": "End_Note_Region",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Handlers_Work",
       "source": "Start_Handlers",
       "target": "Work",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Work_Region",
       "source": "Work",
       "target": "Region",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_Finish",
       "source": "Region",
       "target": "Finish",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Finish_End_Handlers",
       "source": "Finish",
       "target": "End_Handlers",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Reminder_Remind",
       "source": "Start_Reminder",
       "target": "Remind",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Remind_End_Remind",
       "source": "Remind",
       "target": "End_Remind",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Dated_Dated_Note",
       "source": "Start_Dated",
       "target": "Dated_Note",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Dated_Note_End_Dated_Note",
       "source": "Dated_Note",
       "target": "End_Dated_Note",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Abort_Abort_Handler",
       "source": "Start_Abort",
       "target": "Abort_Handler",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Abort_Handler_End_Abort",
       "source": "Abort_Handler",
       "target": "End_Abort",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

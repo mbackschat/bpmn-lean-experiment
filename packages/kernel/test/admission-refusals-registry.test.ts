@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, compensationTrigger, conditionOn, definitionRef, elementId, end, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
+  activity, append, base, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
   refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -19,25 +19,28 @@ const handledBy = (handler: Json) => (program: Json): Json =>
 const handler = (work: Json | string, env: Json = {}): Json => activity("H", work, { incoming: [], outgoing: [], forCompensation: true, ...env });
 
 /**
- * `T` becomes an embedded Sub-Process `XS -> XE` holding the Compensation Event Sub-Process `K`, or `K` sits beside it at
- * Process level.
+ * `T` becomes an embedded Sub-Process `XS -> XE` holding the Compensation Event Sub-Process `K`, `KS -> KSEnd`, or `K`
+ * sits beside it at Process level.
  */
 const compensationEventSubProcess = (atProcessLevel: boolean) => (program: Json): Json =>
-  withFlows(append(task(scope("T", "embedded"))(program), start("XS", null, [], "T"), end("XE", "none", "T"),
+  endAfter(withFlows(append(task(scope("T", "embedded"))(program), start("XS", null, [], "T"), end("XE", "none", "T"),
     scope("K", eventSubProcess(compensationTrigger, true), {}, {}, atProcessLevel ? null : "T"), start("KS", compensationTrigger, [], "K")),
-  flow("xx", "XS", "XE"));
+  flow("xx", "XS", "XE")), "KS");
 
-/** The program calling nothing yet declares the called process `Q`, whose level holds the start `QS` and the `others`. */
+/**
+ * The program calling nothing yet declares the called process `Q`, whose level holds the start `QS`, which flows to the
+ * End `QSEnd`, and the `others`.
+ */
 const calledProcess = (over: Json = {}, executable = true, others: Json[] = []) => (program: Json): Json => {
   const elements = [start("QS"), ...others];
-  return { ...append(program, ...elements), processes: [{ definition: definitionRef("Q", over),
-    children: elements.map((entry) => ((Object.values(entry)[0] as Json).header as Json).id), variables: [], executable, declarations: [] }] };
+  return { ...endAfter(append(program, ...elements), "QS"), processes: [{ definition: definitionRef("Q", over),
+    children: [...elements.map((entry) => ((Object.values(entry)[0] as Json).header as Json).id), "QSEnd"], variables: [], executable, declarations: [] }] };
 };
 
 /** `calledProcess` whose level holds only the Task `QT`, no start Event. */
 const calledWithoutStart = (program: Json): Json => {
   const called = calledProcess({}, true, [activity("QT", "manual")])(program);
-  return { ...called, elements: (called.elements as Json[]).filter((entry) => elementId(entry) !== "QS"),
+  return { ...called, elements: (called.elements as Json[]).filter((entry) => elementId(entry) !== "QS" && elementId(entry) !== "QSEnd"),
     processes: (called.processes as Json[]).map((process) => ({ ...process, children: ["QT"] })) };
 };
 
@@ -151,10 +154,12 @@ test("registry: a compensation handler with input mappings, or one that waits fo
 });
 
 test("registry: a called process's population stamps are admitted, since the population validates them", () => {
-  // A copy of deployment 1 carries its start renamed by that deployment, as assembly emits it.
+  // A copy of deployment 1 carries its elements and flows renamed by that deployment, as assembly emits them.
   const stamped = calledProcess({ deployment: 1, version: 2, versionTag: "stable" })(base());
-  const renamed = { ...replace(stamped, "QS", withOrigin(start("QS@1"), { definition: null, sourceId: "QS" })),
-    processes: (stamped.processes as Json[]).map((process) => ({ ...process, children: ["QS@1"] })) };
+  const copied = replace(replace(stamped, "QS", withOrigin(start("QS@1"), { definition: null, sourceId: "QS" })), "QSEnd",
+    withOrigin(end("QSEnd@1"), { definition: null, sourceId: "QSEnd" }));
+  const renamed = { ...copied, flows: (copied.flows as Json[]).map((entry) => (entry.id === "QS_toEnd" ? flow("QS_toEnd@1", "QS@1", "QSEnd@1") : entry)),
+    processes: (stamped.processes as Json[]).map((process) => ({ ...process, children: ["QS@1", "QSEnd@1"] })) };
   assert.equal(refusalOf(renamed), null);
 });
 
@@ -187,5 +192,6 @@ test("registry: the first refused element in program order is reported", () => {
   const send = activity("T", sendWork());
   const script = activity("X", scriptWork(), { incoming: [], outgoing: [] });
   assert.equal(refusalOf(append(task(send)(base()), script)), "work.send");
-  assert.equal(refusalOf(append(replace(base(), "T", script), activity("Y", sendWork(), { incoming: [], outgoing: [] }))), "work.script");
+  assert.equal(refusalOf(withFlows(append(replace(base(), "T", script), activity("Y", sendWork(), { incoming: [], outgoing: [] })),
+    flow("sx", "S", "X"), flow("xe", "X", "E"))), "work.script");
 });

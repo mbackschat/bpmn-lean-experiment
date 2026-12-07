@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -913,67 +923,78 @@
       "id": "Flow_Item_Book",
       "source": "ItemStarted",
       "target": "BookItem",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Book_Booked",
       "source": "BookItem",
       "target": "ItemBooked",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Due_Send",
       "source": "ItemReminderDue",
       "target": "SendItemReminder",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Send_Reminded",
       "source": "SendItemReminder",
       "target": "ItemReminded",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Booking_Items",
       "source": "BookingStarted",
       "target": "BookItems",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Items_Done",
       "source": "BookItems",
       "target": "BookingDone",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Booking",
       "source": "Start",
       "target": "Booking",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Booking_Confirm",
       "source": "Booking",
       "target": "Confirm",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Confirm_End",
       "source": "Confirm",
       "target": "End",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Deadline_Expire",
       "source": "BookingDeadline",
       "target": "Expire",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Expire_Expired",
       "source": "Expire",
       "target": "Expired",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

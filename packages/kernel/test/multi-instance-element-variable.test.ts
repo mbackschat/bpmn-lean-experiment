@@ -41,7 +41,7 @@ function program(loop: Json): Json {
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
         incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
-    flows: [{ id: "To_T", source: "Start", target: "T", condition: null }, { id: "To_End", source: "T", target: "End", condition: null }],
+    flows: [{ id: "To_T", source: "Start", target: "T", condition: null, immediate: true }, { id: "To_End", source: "T", target: "End", condition: null, immediate: true }],
   };
 }
 

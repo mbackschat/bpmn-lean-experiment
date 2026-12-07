@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -518,31 +528,36 @@
       "id": "Flow_Start_Item",
       "source": "StartEvent_Start",
       "target": "SubProcess_Item",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Item_Inspect",
       "source": "StartEvent_Item",
       "target": "UserTask_Inspect",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inspect_End",
       "source": "UserTask_Inspect",
       "target": "EndEvent_Item",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Item_Publish",
       "source": "SubProcess_Item",
       "target": "UserTask_Publish",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Publish_End",
       "source": "UserTask_Publish",
       "target": "EndEvent_Done",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

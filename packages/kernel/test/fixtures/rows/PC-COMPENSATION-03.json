@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -827,19 +837,22 @@
       "id": "Flow_InspectOpened",
       "source": "InspectOpened",
       "target": "Measure",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Measured",
       "source": "Measure",
       "target": "InspectClosed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Opened",
       "source": "CaseOpened",
       "target": "ChooseWork",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToScope",
@@ -849,7 +862,8 @@
         "variable": {
           "name": "scoped"
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToCall",
@@ -859,7 +873,8 @@
         "variable": {
           "name": "called"
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToBatch",
@@ -869,61 +884,71 @@
         "variable": {
           "name": "batched"
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Plain",
       "source": "ChooseWork",
       "target": "PlainCheck",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ScopeDone",
       "source": "Inspect",
       "target": "WorkDone",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_CallDone",
       "source": "AuditCall",
       "target": "WorkDone",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_BatchDone",
       "source": "NotifyItem",
       "target": "WorkDone",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_PlainDone",
       "source": "PlainCheck",
       "target": "WorkDone",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_WorkDone",
       "source": "WorkDone",
       "target": "Decide",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Decided",
       "source": "Decide",
       "target": "CaseDecided",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_AuditOpened",
       "source": "AuditOpened",
       "target": "Audit",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Audited",
       "source": "Audit",
       "target": "AuditClosed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -816,73 +821,85 @@
       "id": "Flow_UndoGroundTravel_Start_Task",
       "source": "Start_UndoGroundTravel",
       "target": "Task_UndoGroundTravel",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_UndoGroundTravel_Task_End",
       "source": "Task_UndoGroundTravel",
       "target": "End_UndoGroundTravel",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ArrangeGroundTravel_Start_Task",
       "source": "Start_ArrangeGroundTravel",
       "target": "Task_ArrangeGroundTravel",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ArrangeGroundTravel_Task_End",
       "source": "Task_ArrangeGroundTravel",
       "target": "End_ArrangeGroundTravel",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Split",
       "source": "Start_Travel",
       "target": "Gateway_Split",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Split_ReserveHotel",
       "source": "Gateway_Split",
       "target": "Task_ReserveHotel",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ReserveHotel_ArrangeGroundTravel",
       "source": "Task_ReserveHotel",
       "target": "SubProcess_ArrangeGroundTravel",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ArrangeGroundTravel_Join",
       "source": "SubProcess_ArrangeGroundTravel",
       "target": "Gateway_Join",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Split_IssueInsurance",
       "source": "Gateway_Split",
       "target": "Task_IssueInsurance",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_IssueInsurance_Join",
       "source": "Task_IssueInsurance",
       "target": "Gateway_Join",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Join_Compensate",
       "source": "Gateway_Join",
       "target": "Throw_Compensate",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Compensate_End",
       "source": "Throw_Compensate",
       "target": "End_Done",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [

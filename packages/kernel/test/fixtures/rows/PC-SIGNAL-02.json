@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -425,43 +430,50 @@
       "id": "Flow_Start",
       "source": "Start",
       "target": "Race",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Message_Config",
       "source": "Race",
       "target": "MessageCatch",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Timer_Config",
       "source": "Race",
       "target": "TimerCatch",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Message_Task",
       "source": "MessageCatch",
       "target": "MessageTask",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Timer_Task",
       "source": "TimerCatch",
       "target": "TimerTask",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Message_End",
       "source": "MessageTask",
       "target": "MessageEnd",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Timer_End",
       "source": "TimerTask",
       "target": "TimerEnd",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

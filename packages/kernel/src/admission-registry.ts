@@ -506,6 +506,7 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
           ? null
           : Starts.start(program.options, subscriptionReading(program, header.id), header.parent !== null, subscription) ??
             subscriptionData(program, header, header.id, subscription)),
+        () => FlowAdmission.startFlows(program, header, entry.payload),
       );
     }
   }
@@ -626,13 +627,14 @@ function loopInstances(program: Program, entry: Element): string | null {
 }
 
 /**
- * A flow's condition, evaluated in its source's enclosing scope, then where it may sit, then whether its branch
- * conflicts with a sibling's.
+ * Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, then where it may sit, then
+ * whether its branch conflicts with a sibling's.
  */
 function flow(program: Program, entry: Flow): string | null {
   const source = programElement(program, entry.source);
   const here = site(program, source === null ? null : source.header.parent);
-  return Data.flowCondition(program.options.evaluator, here, entry) ?? FlowAdmission.conditionalOutflow(program, entry) ??
+  return FlowAdmission.immediate(entry) ?? Data.flowCondition(program.options.evaluator, here, entry) ??
+    FlowAdmission.conditionalOutflow(program, entry) ??
     Scopes.eventSubProcessFlow(program, entry) ?? Concurrency.concurrentBranches(reading(program), program, entry);
 }
 

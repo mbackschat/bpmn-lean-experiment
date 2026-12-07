@@ -74,6 +74,7 @@ order-dependent ones:
   not confluent (KD3, T4a F6).
 
 `branchSchedule = declarationDepthFirst` is the run order itself. -/
+-- guard-exception(6): a classification table, not an IL or state literal; guard 12 reads it as one declaration
 def orderClasses : List OrderClass := [
   ⟨(·.evaluator == .juel), none⟩,
   ⟨(·.submission == .installsVariables), none⟩,
@@ -123,7 +124,12 @@ def orderClasses : List OrderClass := [
   ⟨(·.messageThrowForms == .cibForms), none⟩,
   ⟨(·.deploymentErrors == .cibDeployment), none⟩,
   ⟨(·.handlerEscalation == .reentersHandler), none⟩,
-  ⟨(·.taskDescription == .published), none⟩]
+  ⟨(·.taskDescription == .published), none⟩,
+  ⟨(·.soleConditionalOutflow == .evaluated), none⟩,
+  ⟨(·.startOutflow == .endsPath), none⟩,
+  ⟨(·.levelEnd == .implicit), none⟩,
+  ⟨(·.linkCatchInflow == .passesOn), none⟩,
+  ⟨(·.gatewayFlows == .passThrough), none⟩]
 
 /-- The first selected option value whose meaning needs another run order than `selected.branchSchedule`. -/
 def orderDependent (selected : ProfileOptions) : Option String :=

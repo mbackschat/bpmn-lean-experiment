@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -695,79 +705,92 @@
       "id": "Flow_Ready",
       "source": "ParcelReady",
       "target": "SplitParcel",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToCarrier",
       "source": "SplitParcel",
       "target": "AwaitCarrier",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToPayment",
       "source": "SplitParcel",
       "target": "AwaitPayment",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToArrived",
       "source": "AwaitCarrier",
       "target": "CarrierArrived",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToOverdue",
       "source": "AwaitCarrier",
       "target": "CarrierOverdue",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Arrived",
       "source": "CarrierArrived",
       "target": "LoadParcel",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Overdue",
       "source": "CarrierOverdue",
       "target": "ReassignCarrier",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Loaded",
       "source": "LoadParcel",
       "target": "Collected",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Reassigned",
       "source": "ReassignCarrier",
       "target": "Collected",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Collected",
       "source": "Collected",
       "target": "ParcelSettled",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Paid",
       "source": "AwaitPayment",
       "target": "ParcelSettled",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Settled",
       "source": "ParcelSettled",
       "target": "CloseOrder",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Closed",
       "source": "CloseOrder",
       "target": "OrderClosed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

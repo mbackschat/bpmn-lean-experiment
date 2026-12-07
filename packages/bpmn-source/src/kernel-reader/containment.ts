@@ -128,11 +128,13 @@ function check(element: ElementRecord, property: string, which: Check): void {
     case Check.GatewayDirection: {
       // BPMN 2.0.2 contradicts itself on what a direction requires (`MAY` at its attribute table, `MUST` in 10.6); only the
       // prohibitions both readings share are enforced: a Converging gateway has at most one outgoing flow, a Diverging one
-      // at most one incoming flow.
+      // at most one incoming flow, and a Mixed one multiple of both (Table 8.46 "contains", `BPMN-2.0.2.md:8729` "MUST").
+      // Pinned CIB never reads the direction (CIB-LIM-0069).
       const direction = element[property];
       const outgoing = incident(element, "sourceRef").length;
       const incoming = incident(element, "targetRef").length;
-      if ((direction === "Converging" && outgoing > 1) || (direction === "Diverging" && incoming > 1)) {
+      if ((direction === "Converging" && outgoing > 1) || (direction === "Diverging" && incoming > 1) ||
+        (direction === "Mixed" && (incoming < 2 || outgoing < 2))) {
         throw new ReadRefusal(ReadRefusalCode.SourceGatewayDirection, id, `${String(direction)} with ${incoming} in, ${outgoing} out`);
       }
       return;

@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -954,31 +964,36 @@
       "id": "Flow_Start_Visits",
       "source": "StartEvent_Start",
       "target": "SubProcess_Visits",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Visit_Work",
       "source": "StartEvent_Visit",
       "target": "UserTask_Visit",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Visit_End",
       "source": "UserTask_Visit",
       "target": "EndEvent_Visit",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Esp_Undo",
       "source": "StartEvent_EspVisit",
       "target": "UserTask_UndoVisitParent",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Undo_Route",
       "source": "UserTask_UndoVisitParent",
       "target": "Gateway_Rethrow",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Rethrow_Throw",
@@ -988,43 +1003,50 @@
         "variable": {
           "name": "rethrow"
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Rethrow_Stop",
       "source": "Gateway_Rethrow",
       "target": "EndEvent_EspStop",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_FromEsp_End",
       "source": "IntermediateThrow_FromEsp",
       "target": "EndEvent_EspRethrown",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Visits_Pause",
       "source": "SubProcess_Visits",
       "target": "UserTask_Pause",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Pause_Throw",
       "source": "UserTask_Pause",
       "target": "IntermediateThrow_All",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Throw_After",
       "source": "IntermediateThrow_All",
       "target": "UserTask_After",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_After_End",
       "source": "UserTask_After",
       "target": "EndEvent_Done",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

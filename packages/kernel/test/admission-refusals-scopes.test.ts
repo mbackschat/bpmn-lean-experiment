@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, boundary, compensationTrigger, definitionRef, duration, elementId, end, eventSubProcess, flow, gateway, loop,
-  mapping, receiveWork, refusalOf, refusalTests, replace, scope, start, task, userWork, variable, wired, withFlows, withOptions,
+  activity, append, base, boundary, compensationTrigger, definitionRef, duration, elementId, end, endAfter, eventSubProcess, flow, gateway, loop,
+  mapping, receiveWork, refusalOf, refusalTests, replace, scope, simpleBoolean, start, task, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -53,10 +53,10 @@ const associating = (container: Json | null) => (program: Json): Json => {
   const retained = retaining()(program);
   const root = { process: { id: (retained.identity as Json).processId as string } };
   return {
-    ...append(replace(retained, "U", activity("U", userWork(), {
+    ...endAfter(append(replace(retained, "U", activity("U", userWork(), {
       compensationHandlers: ["H"], compensationAssociations: [{ handler: "H", declaredIn: container ?? root }],
-    }, "T")), scope("P", "embedded"), start("QS")),
-    processes: [{ definition: definitionRef("Q"), children: ["QS"], variables: [], executable: true, declarations: [] }],
+    }, "T")), scope("P", "embedded"), start("QS")), "QS"),
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QSEnd"], variables: [], executable: true, declarations: [] }],
   };
 };
 
@@ -82,14 +82,15 @@ const handledScope = (record: Json | string) => (program: Json): Json =>
 /**
  * `T` becomes a User Task compensable by `HT`, whose Timer boundary `BT` leads to `B`, a User Task compensable by `HB`
  * that leads to `E`; `alsoFromTask` adds a flow from `T` itself to `B`. Under `merging` both lead to an Exclusive Gateway
- * `G` that leads to `B`.
+ * `G` that leads to `B`, or to `E` when its condition holds, so it splits where only the boundary enters it.
  */
 const boundaryConnected = (alsoFromTask: boolean, merging = false) => (program: Json): Json => {
   const into = merging ? "G" : "B";
   return withFlows(append(task(activity("T", userWork(), { compensationHandlers: ["HT"], boundaries: [boundary("BT", duration("PT1S"))] }))(program),
     activity("B", userWork(), { compensationHandlers: ["HB"] }), activity("HT", "manual", { compensationAssociations: [], forCompensation: true }), activity("HB", "manual", { compensationAssociations: [], forCompensation: true }),
-    ...(merging ? [gateway("G", { exclusive: { candidates: [], default: "gb" } })] : [])),
-  flow("bb", "BT", into), flow("be", "B", "E"), ...(merging ? [flow("gb", "G", "B")] : []), ...(alsoFromTask ? [flow("tb", "T", into)] : []));
+    ...(merging ? [gateway("G", { exclusive: { candidates: ["ge"], default: "gb" } })] : [])),
+  flow("bb", "BT", into), flow("be", "B", "E"), ...(merging ? [flow("gb", "G", "B"), flow("ge", "G", "E", simpleBoolean())] : []),
+  ...(alsoFromTask ? [flow("tb", "T", into)] : []));
 };
 
 /**
@@ -97,9 +98,9 @@ const boundaryConnected = (alsoFromTask: boolean, merging = false) => (program: 
  * `T` under `beside`.
  */
 const calledHandler = (beside: boolean) => (program: Json): Json => ({
-  ...append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), activity("H", "manual", { compensationAssociations: [], forCompensation: true }),
-    start("QS")),
-  processes: [{ definition: definitionRef("Q"), children: beside ? ["QS"] : ["QS", "H"], variables: [], executable: true, declarations: [] }],
+  ...endAfter(append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), activity("H", "manual", { compensationAssociations: [], forCompensation: true }),
+    start("QS")), "QS"),
+  processes: [{ definition: definitionRef("Q"), children: beside ? ["QS", "QSEnd"] : ["QS", "QSEnd", "H"], variables: [], executable: true, declarations: [] }],
 });
 
 /** The program with its handler `H` moved to Process level. */
@@ -115,19 +116,24 @@ const nestedHandler = (beside: boolean) => (program: Json): Json =>
   append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program),
     scope("P", "embedded", {}, { forCompensation: true }), activity("H", "manual", { forCompensation: true }, beside ? null : "P"));
 
-/** `T` becomes an embedded Sub-Process `XS -> XE` whose handler is the Compensation Event Sub-Process `K` inside it. */
+/**
+ * `T` becomes an embedded Sub-Process `XS -> XE` whose handler is the Compensation Event Sub-Process `K` inside it,
+ * `KS -> KSEnd`.
+ */
 const compensationEventSubProcess = (program: Json): Json =>
-  withFlows(append(task(scope("T", "embedded", {}, { compensationHandlers: ["K"] }))(program),
+  endAfter(withFlows(append(task(scope("T", "embedded", {}, { compensationHandlers: ["K"] }))(program),
     start("XS", null, [], "T"), end("XE", "none", "T"),
     scope("K", eventSubProcess(compensationTrigger, true), {}, {}, "T"), start("KS", compensationTrigger, [], "K")),
-  flow("xx", "XS", "XE"));
+  flow("xx", "XS", "XE")), "KS");
 
 export const rows: readonly Row[] = [
   {
     code: "scope.implicitStart",
     description: "a Scope whose implicit start would begin a Gateway",
     mutate: embedding(gateway("G", "parallel", unconnected, "T")),
-    control: embedding(gateway("G", "parallel", unconnected, "T"), noneStart),
+    // Under the start Event the Gateway splits to two Ends, as a Gateway merges or splits (`gateway.neitherMergeNorSplit`).
+    control: (program) => withFlows(embedding(gateway("G", "parallel", unconnected, "T"), noneStart, end("GA", "none", "T"), end("GB", "none", "T"))(program),
+      flow("sg", "SS", "G"), flow("ga", "G", "GA"), flow("gb", "G", "GB")),
   },
   {
     code: "scope.implicitStart",
@@ -280,26 +286,26 @@ test("scopes: a Sub-Process whose handler throws Compensation over the records i
 });
 
 test("scopes: an element its parent does not list, or a child naming another parent, is refused as il.reference", () => {
-  const wiredScope = wired(append(task(scope("T", "embedded"))(base()), start("XS", null, [], "T")));
+  const wiredScope = wired(endAfter(append(task(scope("T", "embedded"))(base()), start("XS", null, [], "T")), "XS"));
   const listing = (children: string[]): Json => replace(wiredScope, "T", (() => {
     const element = (wiredScope.elements as Json[]).find((entry) => elementId(entry) === "T") as Json;
     const body = element.scope as Json;
     return { scope: { ...body, payload: { ...(body.payload as Json), children } } };
   })());
-  assert.equal(refusalOf(listing(["XS"]), true), null);
+  assert.equal(refusalOf(listing(["XS", "XSEnd"]), true), null);
   assert.equal(refusalOf(listing([]), true), "il.reference");
-  assert.equal(refusalOf(listing(["XS", "E"]), true), "il.reference");
+  assert.equal(refusalOf(listing(["XS", "XSEnd", "E"]), true), "il.reference");
   // A dangling handler is malformed IL; a misplaced one that resolves is `compensation.handlerPlacement`.
   assert.equal(refusalOf(task(activity("T", userWork(), { compensationHandlers: ["Missing"] }))(base())), "il.reference");
 });
 
 test("scopes: a process-level child two called processes list is refused as il.reference", () => {
   // The premise `Proofs.Former.ReferencesPlaced.processChildren`, which assembly alone used to give.
-  const calling = (...lists: string[][]) => (program: Json): Json => ({ ...append(program, start("QS"), start("RS")),
+  const calling = (...lists: string[][]) => (program: Json): Json => ({ ...endAfter(endAfter(append(program, start("QS"), start("RS")), "QS"), "RS"),
     processes: lists.map((children, index) => ({ definition: definitionRef(index === 0 ? "Q" : "R"), children, variables: [], declarations: [],
       executable: true })) });
-  assert.equal(refusalOf(calling(["QS", "RS"], ["RS"])(base())), "il.reference");
-  assert.equal(refusalOf(calling(["QS"], ["RS"])(base())), null);
+  assert.equal(refusalOf(calling(["QS", "QSEnd", "RS"], ["RS", "RSEnd"])(base())), "il.reference");
+  assert.equal(refusalOf(calling(["QS", "QSEnd"], ["RS", "RSEnd"])(base())), null);
 });
 
 test("scopes: a Compensation Event Sub-Process handling the Sub-Process holding it is admitted", () => {

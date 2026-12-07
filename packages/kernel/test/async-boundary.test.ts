@@ -55,10 +55,10 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [flowInto("End"), "Spare"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
     flows: [
-      { id: flowInto(first), source: "Start", target: first, condition: null },
-      { id: flowInto(second), source: first, target: second, condition: condition(first) },
-      { id: flowInto("End"), source: second, target: "End", condition: condition(second) },
-      { id: "Spare", source: "Choice", target: "End", condition: condition("Choice") },
+      { id: flowInto(first), source: "Start", target: first, condition: null, immediate: true },
+      { id: flowInto(second), source: first, target: second, condition: condition(first), immediate: true },
+      { id: flowInto("End"), source: second, target: "End", condition: condition(second), immediate: true },
+      { id: "Spare", source: "Choice", target: "End", condition: condition("Choice"), immediate: true },
     ],
   };
 }

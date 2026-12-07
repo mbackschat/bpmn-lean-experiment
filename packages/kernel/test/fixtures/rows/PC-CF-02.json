@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -435,7 +445,8 @@
       "id": "Flow_Opened",
       "source": "TicketOpened",
       "target": "RouteTicket",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_High",
@@ -465,7 +476,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Low",
@@ -495,25 +507,29 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Escalated",
       "source": "Escalate",
       "target": "TicketRouted",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Closed",
       "source": "CloseTicket",
       "target": "TicketRouted",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Routed",
       "source": "TicketRouted",
       "target": "TicketDone",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -461,31 +466,36 @@
       "id": "Flow_Onboarding_Call",
       "source": "Start_Onboarding",
       "target": "Call_DueDiligence",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Call_FinalReview",
       "source": "Call_DueDiligence",
       "target": "Task_FinalReview",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_FinalReview_Complete",
       "source": "Task_FinalReview",
       "target": "End_Onboarding",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_DueDiligence_Assess",
       "source": "Start_DueDiligence",
       "target": "Task_AssessSupplier",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Assess_Return",
       "source": "Task_AssessSupplier",
       "target": "End_DueDiligence",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [

@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -226,13 +231,15 @@
       "id": "Flow_Application_Decide",
       "source": "StartEvent_Application",
       "target": "UserTask_Decide",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Decide_Recorded",
       "source": "UserTask_Decide",
       "target": "EndEvent_Recorded",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [

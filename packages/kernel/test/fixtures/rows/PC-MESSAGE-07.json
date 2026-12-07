@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -1946,163 +1956,190 @@
       "id": "Flow_Start_Handlers_Fork_Handlers",
       "source": "Start_Handlers",
       "target": "Fork_Handlers",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Handlers_Work",
       "source": "Fork_Handlers",
       "target": "Work",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Work_Finish",
       "source": "Work",
       "target": "Finish",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Finish_End_Handlers",
       "source": "Finish",
       "target": "End_Handlers",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Inner_Inner",
       "source": "Start_Inner",
       "target": "Inner",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inner_End_Inner",
       "source": "Inner",
       "target": "End_Inner",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_RegionNotice_Handle_RegionNotice",
       "source": "Start_RegionNotice",
       "target": "Handle_RegionNotice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Handle_RegionNotice_End_RegionNotice",
       "source": "Handle_RegionNotice",
       "target": "End_RegionNotice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Handlers_Region",
       "source": "Fork_Handlers",
       "target": "Region",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Region_End_Region_Outer",
       "source": "Region",
       "target": "End_Region_Outer",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Par_Inner_Par",
       "source": "Start_Par",
       "target": "Inner_Par",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inner_Par_End_Inner_Par",
       "source": "Inner_Par",
       "target": "End_Inner_Par",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_ParNotice_Handle_ParNotice",
       "source": "Start_ParNotice",
       "target": "Handle_ParNotice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Handle_ParNotice_End_ParNotice",
       "source": "Handle_ParNotice",
       "target": "End_ParNotice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Handlers_Bodies_Par",
       "source": "Fork_Handlers",
       "target": "Bodies_Par",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Bodies_Par_End_Par_Outer",
       "source": "Bodies_Par",
       "target": "End_Par_Outer",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Seq_Inner_Seq",
       "source": "Start_Seq",
       "target": "Inner_Seq",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Inner_Seq_End_Inner_Seq",
       "source": "Inner_Seq",
       "target": "End_Inner_Seq",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_SeqNotice_Handle_SeqNotice",
       "source": "Start_SeqNotice",
       "target": "Handle_SeqNotice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Handle_SeqNotice_End_SeqNotice",
       "source": "Handle_SeqNotice",
       "target": "End_SeqNotice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Fork_Handlers_Bodies_Seq",
       "source": "Fork_Handlers",
       "target": "Bodies_Seq",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Bodies_Seq_End_Seq_Outer",
       "source": "Bodies_Seq",
       "target": "End_Seq_Outer",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Notice_Handle_Notice",
       "source": "Start_Notice",
       "target": "Handle_Notice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Handle_Notice_Await_Ack",
       "source": "Handle_Notice",
       "target": "Await_Ack",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Await_Ack_End_Notice",
       "source": "Await_Ack",
       "target": "End_Notice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Ack_Deadline_Ack_Late",
       "source": "Ack_Deadline",
       "target": "Ack_Late",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Ack_Late_End_Ack_Late",
       "source": "Ack_Late",
       "target": "End_Ack_Late",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

@@ -48,10 +48,10 @@ function program(mode: string, kind: Json | string = "embedded", loop: Json = {}
         incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
     flows: [
-      { id: "To_S", source: "Start", target: "S", condition: null },
-      { id: "To_Review", source: "Inner", target: "Review", condition: null },
-      { id: "To_InnerEnd", source: "Review", target: "InnerEnd", condition: null },
-      { id: "To_End", source: "S", target: "End", condition: null },
+      { id: "To_S", source: "Start", target: "S", condition: null, immediate: true },
+      { id: "To_Review", source: "Inner", target: "Review", condition: null, immediate: true },
+      { id: "To_InnerEnd", source: "Review", target: "InnerEnd", condition: null, immediate: true },
+      { id: "To_End", source: "S", target: "End", condition: null, immediate: true },
     ],
   };
 }

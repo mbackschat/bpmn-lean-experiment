@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -862,61 +872,71 @@
       "id": "Flow_Item_Check",
       "source": "ItemStarted",
       "target": "CheckItem",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Check_Stopped",
       "source": "CheckItem",
       "target": "ItemStopped",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Due_Review",
       "source": "AbandonDue",
       "target": "ReviewAbandon",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Review_Abandoned",
       "source": "ReviewAbandon",
       "target": "Abandoned",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Call",
       "source": "Start",
       "target": "CallChild",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Call_Items",
       "source": "CallChild",
       "target": "CheckItems",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Items_Close",
       "source": "CheckItems",
       "target": "Close",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Close_End",
       "source": "Close",
       "target": "End",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Child_Work",
       "source": "ChildStarted",
       "target": "ChildWork",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Work_Stopped",
       "source": "ChildWork",
       "target": "ChildStopped",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

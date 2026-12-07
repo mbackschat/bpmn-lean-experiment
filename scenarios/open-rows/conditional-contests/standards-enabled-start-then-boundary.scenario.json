@@ -5,7 +5,7 @@
   "bpmn": {
     "id": "conditional-contests-enabled-together-standards",
     "relativePath": "scenarios/open-rows/conditional-contests/enabled-together-standards.bpmn",
-    "sha256": "badf38d9b2bb5bbcface45e93dc576bd757163f29fb7746fee476b39e2873031",
+    "sha256": "6d28ee3b14fed78f1d6b28f521ca271f877b1803e3a6e6c53722827611f58d4b",
     "sourceOverlay": null
   },
   "stimuli": [

@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -528,37 +538,43 @@
       "id": "Flow_Weigh_Start_Place",
       "source": "StartEvent_Weigh",
       "target": "Place",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Weigh_Place_Error",
       "source": "Place",
       "target": "EndError_WeighFailed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start_Weigh",
       "source": "StartEvent_ParcelArrived",
       "target": "Weigh",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Weigh_End",
       "source": "Weigh",
       "target": "EndEvent_Weighed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_WeighFailure_Review",
       "source": "Boundary_Weigh_WeighFailed",
       "target": "ReviewWeigh",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ReviewWeigh_End",
       "source": "ReviewWeigh",
       "target": "EndEvent_WeighReviewed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

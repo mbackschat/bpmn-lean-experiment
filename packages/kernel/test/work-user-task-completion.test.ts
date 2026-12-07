@@ -69,10 +69,10 @@ function program(shape: Shape): Json {
       ]),
     ],
     flows: [
-      { id: "To_Review", source: "Start", target: "Review", condition: null },
-      { id: "To_A", source: "Review", target: "A", condition: shape.toA ?? null },
-      { id: "To_D", source: "Review", target: "D", condition: null },
-      ...branches.map((branch) => ({ id: `End_${branch}_In`, source: branch, target: `End_${branch}`, condition: null })),
+      { id: "To_Review", source: "Start", target: "Review", condition: null, immediate: true },
+      { id: "To_A", source: "Review", target: "A", condition: shape.toA ?? null, immediate: true },
+      { id: "To_D", source: "Review", target: "D", condition: null, immediate: true },
+      ...branches.map((branch) => ({ id: `End_${branch}_In`, source: branch, target: `End_${branch}`, condition: null, immediate: true })),
     ],
   };
 }

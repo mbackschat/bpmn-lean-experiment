@@ -6,7 +6,7 @@
  * only with the Error catch variables (PC-ESCALATION-01, CIB-EXT-0028).
  */
 import {
-  activity, append, boundary, callWork, definitionRef, end, escalationTrigger, eventSubProcess, flow, receiveWork, refusalTests, scope,
+  activity, append, boundary, callWork, definitionRef, end, endAfter, escalationTrigger, eventSubProcess, flow, receiveWork, refusalTests, scope,
   serviceWork, start, task, text, userWork, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -33,12 +33,12 @@ const escalationOnCall = (program: Json): Json => ({
 });
 
 /**
- * `T` becomes an interrupting Event Sub-Process whose own start Event `SS` waits for `trigger`, under the profile whose
- * abnormal scope end completes normally.
+ * `T` becomes an interrupting Event Sub-Process whose own start Event `SS` waits for `trigger` and flows to its End
+ * `SSEnd`, under the profile whose abnormal scope end completes normally.
  */
 const nested = (trigger: Json) => (program: Json): Json =>
-  append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
-    start("SS", trigger, [], "T"));
+  endAfter(append(task(scope("T", eventSubProcess(trigger, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+    start("SS", trigger, [], "T")), "SS");
 
 const coded = escalationTrigger({ code: "OVERRUN", codeVariable: "code" });
 const catchVariables = (placement: (program: Json) => Json) => (program: Json): Json =>

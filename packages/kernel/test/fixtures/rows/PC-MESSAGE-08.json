@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -357,25 +362,29 @@
       "id": "Flow_Instructed_InitialSettlement",
       "source": "StartEvent_PaymentInstructed",
       "target": "MessageCatch_InitialSettlement",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Initial_Correlated",
       "source": "MessageCatch_InitialSettlement",
       "target": "MessageCatch_CorrelatedSettlement",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Correlated_Review",
       "source": "MessageCatch_CorrelatedSettlement",
       "target": "UserTask_ReviewSettlement",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Review_Recorded",
       "source": "UserTask_ReviewSettlement",
       "target": "EndEvent_SettlementRecorded",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [

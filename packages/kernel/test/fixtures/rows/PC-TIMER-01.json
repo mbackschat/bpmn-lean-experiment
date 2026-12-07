@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -871,7 +881,8 @@
       "id": "Flow_Start_Dates_Gateway_Delay",
       "source": "Start_Dates",
       "target": "Gateway_Delay",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Delay_Catch_Delay",
@@ -901,37 +912,43 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Delay_Gateway_Merge_Delay",
       "source": "Gateway_Delay",
       "target": "Gateway_Merge_Delay",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Delay_Gateway_Merge_Delay",
       "source": "Catch_Delay",
       "target": "Gateway_Merge_Delay",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Merge_Delay_Gateway_Pick",
       "source": "Gateway_Merge_Delay",
       "target": "Gateway_Pick",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Merge_Dates_Proceed",
       "source": "Gateway_Merge_Dates",
       "target": "Proceed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Proceed_End_Dates",
       "source": "Proceed",
       "target": "End_Dates",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Future",
@@ -961,13 +978,15 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Future_Gateway_Merge_Dates",
       "source": "Catch_Future",
       "target": "Gateway_Merge_Dates",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Fraction",
@@ -997,13 +1016,15 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Fraction_Gateway_Merge_Dates",
       "source": "Catch_Fraction",
       "target": "Gateway_Merge_Dates",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Pick_Catch_UtcOffset",
@@ -1033,13 +1054,15 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Catch_UtcOffset_Gateway_Merge_Dates",
       "source": "Catch_UtcOffset",
       "target": "Gateway_Merge_Dates",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Far",
@@ -1069,13 +1092,15 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Far_Gateway_Merge_Dates",
       "source": "Catch_Far",
       "target": "Gateway_Merge_Dates",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Now",
@@ -1105,13 +1130,15 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Now_Gateway_Merge_Dates",
       "source": "Catch_Now",
       "target": "Gateway_Merge_Dates",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Malformed",
@@ -1141,13 +1168,15 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Malformed_Gateway_Merge_Dates",
       "source": "Catch_Malformed",
       "target": "Gateway_Merge_Dates",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Pick_Catch_Lowercase",
@@ -1177,13 +1206,15 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Lowercase_Gateway_Merge_Dates",
       "source": "Catch_Lowercase",
       "target": "Gateway_Merge_Dates",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

@@ -75,20 +75,20 @@ function program(shape: Shape = {}): Json {
       incoming: [...(shape.failingAfter === true ? [] : [outOf]), ...(shape.failingSibling === true || shape.failingAfter === true ? ["Never", "Nor"] : [])],
       outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
   ];
-  const flows: Json[] = [{ id: outOf, source: "T", target: shape.failingAfter === true ? "Choice" : "End", condition: null }];
+  const flows: Json[] = [{ id: outOf, source: "T", target: shape.failingAfter === true ? "Choice" : "End", condition: null, immediate: true }];
   if (shape.failingSibling === true) {
     elements.push(
       { gateway: { header: header("Fork", "parallelGateway"), payload: { kind: "parallel", incoming: ["To_Fork"], outgoing: ["To_T", "To_Z"] } } },
       choice("To_Z"));
-    flows.push({ id: "To_Fork", source: "Start", target: "Fork", condition: null },
-      { id: "To_T", source: "Fork", target: "T", condition: null },
-      { id: "To_Z", source: "Fork", target: "Choice", condition: null });
+    flows.push({ id: "To_Fork", source: "Start", target: "Fork", condition: null, immediate: true },
+      { id: "To_T", source: "Fork", target: "T", condition: null, immediate: true },
+      { id: "To_Z", source: "Fork", target: "Choice", condition: null, immediate: true });
   } else {
-    flows.push({ id: "To_T", source: "Start", target: "T", condition: null });
+    flows.push({ id: "To_T", source: "Start", target: "T", condition: null, immediate: true });
   }
   if (shape.failingAfter === true) elements.push(choice("To_Choice"));
   if (shape.failingSibling === true || shape.failingAfter === true) {
-    flows.push({ id: "Never", source: "Choice", target: "End", condition: never }, { id: "Nor", source: "Choice", target: "End", condition: never });
+    flows.push({ id: "Never", source: "Choice", target: "End", condition: never, immediate: true }, { id: "Nor", source: "Choice", target: "End", condition: never, immediate: true });
   }
   return {
     ...slice,

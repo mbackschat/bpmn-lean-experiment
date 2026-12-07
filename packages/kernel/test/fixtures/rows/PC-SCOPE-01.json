@@ -86,6 +86,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -207,6 +212,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -539,31 +549,36 @@
       "id": "Flow_ReviewOpened",
       "source": "ReviewOpened",
       "target": "ReviewClaim",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Reviewed",
       "source": "ReviewClaim",
       "target": "RecordClaim",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Recorded",
       "source": "RecordClaim",
       "target": "ReviewClosed",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Submitted",
       "source": "ClaimSubmitted",
       "target": "ClaimReview",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Settled",
       "source": "ClaimReview",
       "target": "ClaimSettled",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

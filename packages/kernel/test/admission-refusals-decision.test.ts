@@ -4,8 +4,8 @@
  * the subset reaches its stable code; each control is the same construct in its admitted form.
  */
 import {
-  activity, append, computed, conditionOn, definitionRef, juel, mapping, refusalTests, ruleWork, start, task, userWork, variable,
-  withOptions, withOrigin,
+  activity, append, computed, conditionOn, definitionRef, end, flow, juel, mapping, refusalTests, ruleWork, start, task, userWork, variable,
+  withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import {
@@ -34,20 +34,23 @@ const juelReads = (name: string): Json => juel({ identifier: { name } });
 const underJuel = (program: Json): Json => withOptions(program, { evaluator: "juel" });
 const outputReads = (name: string) => (program: Json): Json =>
   underJuel(task(activity("T", userWork(), { outputs: [mapping("copy", juelReads(name))] }))(program));
-const conditionReads = (name: string) => (program: Json): Json => underJuel(conditionOn(program, "f2", juelReads(name)));
+/** `T`'s flow `f2` conditioned on `name`, beside an unconditioned flow `fs`, as a conditioned flow from an Activity has a sibling. */
+const conditionReads = (name: string) => (program: Json): Json =>
+  underJuel(conditionOn(withFlows(program, flow("fs", "T", "E")), "f2", juelReads(name)));
 
 /**
- * The admitted decision task with a carried process `Called` whose element is a decision task too: a copy of deployment 2
- * (`CT@2`) when `copied`, else the root's own document's (`CT`).
+ * The admitted decision task with a carried process `Called`, `CS -> CT -> CE`, whose element `CT` is a decision task
+ * too: a copy of deployment 2 (`CT@2`) when `copied`, else the root's own document's (`CT`).
  */
 const inCalled = (copied: boolean) => (program: Json): Json => {
-  const element = activity(copied ? "CT@2" : "CT", ruleWork(), { incoming: [], outgoing: [] });
-  const started = start(copied ? "CS@2" : "CS");
+  const suffix = copied ? "@2" : "";
+  const copy = (element: Json, sourceId: string): Json => (copied ? withOrigin(element, { definition: null, sourceId }) : element);
   return {
-    ...append(admitted(program), copied ? withOrigin(started, { definition: null, sourceId: "CS" }) : started,
-      copied ? withOrigin(element, { definition: null, sourceId: "CT" }) : element),
+    ...withFlows(append(admitted(program), copy(start(`CS${suffix}`), "CS"),
+      copy(activity(`CT${suffix}`, ruleWork(), { incoming: [], outgoing: [] }), "CT"), copy(end(`CE${suffix}`), "CE")),
+    flow(`cs${suffix}`, `CS${suffix}`, `CT${suffix}`), flow(`ce${suffix}`, `CT${suffix}`, `CE${suffix}`)),
     processes: [{ definition: definitionRef("Called", { deployment: copied ? 2 : null }),
-      children: copied ? ["CS@2", "CT@2"] : ["CS", "CT"], variables: [], executable: true, declarations: [] }],
+      children: [`CS${suffix}`, `CT${suffix}`, `CE${suffix}`], variables: [], executable: true, declarations: [] }],
   };
 };
 

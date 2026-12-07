@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -586,43 +596,50 @@
       "id": "Flow_Start_Book",
       "source": "StartEvent_BookingRequested",
       "target": "Book",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Book_Confirm",
       "source": "Book",
       "target": "Confirm",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Confirm_End",
       "source": "Confirm",
       "target": "EndEvent_Booked",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Reserve_Start",
       "source": "StartEvent_ReserveRequested",
       "target": "Reserve",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Reserve_Raise",
       "source": "Reserve",
       "target": "RaiseSlow",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Raise_Settle",
       "source": "RaiseSlow",
       "target": "Settle",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Settle_End",
       "source": "Settle",
       "target": "EndEvent_Reserved",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

@@ -418,6 +418,52 @@ inductive TaskDescription where
   | published
   deriving DecidableEq
 
+/-- What an Activity whose one outgoing flow is conditional means. -/
+inductive SoleConditionalOutflow where
+  /-- BPMN 2.0.2's Sequence Flow rules (§8.4.13, `BPMN-2.0.2.md:3025`): a conditional flow from an Activity needs another outgoing
+  flow, so the form is refused (`flow.soleConditionalOutflow`). -/
+  | refused
+  /-- CIB-EXT-0053: CIB deploys it and evaluates the condition like any outgoing condition, rolling the command back
+  when it fails (`BpmnActivityBehavior.java:115-116`). -/
+  | evaluated
+  deriving DecidableEq
+
+/-- What a Start Event that no Sequence Flow leaves means. -/
+inductive StartOutflow where
+  /-- BPMN 2.0.2 §10.5.2 (`BPMN-2.0.2.md:7430`): a Start Event is a source of a Sequence Flow, so the form is refused
+  (`start.withoutOutflow`). -/
+  | required
+  /-- CIB-EXT-0054: CIB deploys it and ends the path at the start (`BpmnActivityBehavior.java:118-127`). -/
+  | endsPath
+  deriving DecidableEq
+
+/-- What a process level or Sub-Process with a Start Event and no End Event means. -/
+inductive LevelEnd where
+  /-- BPMN 2.0.2 §10.5.3 (`BPMN-2.0.2.md:7490`): a level with a Start Event has an End Event, so the form is refused
+  (`start.withoutEnd`). -/
+  | required
+  /-- CIB-EXT-0055: CIB deploys it and ends each path where no flow leaves, as BPMN's implicit End Event does. -/
+  | implicit
+  deriving DecidableEq
+
+/-- What a catching Link Event that a Sequence Flow enters means. -/
+inductive LinkCatchInflow where
+  /-- BPMN 2.0.2 §10.5.2 and §10.5.4 (`BPMN-2.0.2.md:7312`, `:7739`): a catching Link has no incoming flow, so the form
+  is refused (`link.catchWithIncoming`). -/
+  | refused
+  /-- CIB-EXT-0056: CIB deploys it and passes a token arriving by the flow on (`IntermediateCatchLinkEventActivityBehavior.java:29-31`). -/
+  | passesOn
+  deriving DecidableEq
+
+/-- What a Gateway with at most one incoming and at most one outgoing flow means. -/
+inductive GatewayFlows where
+  /-- BPMN 2.0.2 §10.6.1 (`BPMN-2.0.2.md:8723`): a Gateway merges or splits, so the form is refused
+  (`gateway.neitherMergeNorSplit`). -/
+  | mergeOrSplit
+  /-- CIB-EXT-0057: CIB deploys it and runs it by its kind's own rule, a token passing through. -/
+  | passThrough
+  deriving DecidableEq
+
 /-- Where the search for an Escalation raised deeper inside an Event Sub-Process that matches that same handler goes.
 Both readings are refused at run time today (`escalation-rethrow-reenters-handler`). -/
 inductive HandlerEscalation where
@@ -516,6 +562,11 @@ structure ProfileOptions where
   deploymentErrors : DeploymentErrors := .bpmnValidity
   handlerEscalation : HandlerEscalation := .passesHandler
   taskDescription : TaskDescription := .informational
+  soleConditionalOutflow : SoleConditionalOutflow := .refused
+  startOutflow : StartOutflow := .required
+  levelEnd : LevelEnd := .required
+  linkCatchInflow : LinkCatchInflow := .refused
+  gatewayFlows : GatewayFlows := .mergeOrSplit
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
   admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
   defaultRetryCycle : Option String := none

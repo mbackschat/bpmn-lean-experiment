@@ -37,12 +37,12 @@ function programJson(schedule: Json, delay: string | null): Json {
     { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["f2"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
   ];
   const flows: Json[] = [
-    { id: "f0", source: "Start", target: delay === null ? "Wait" : "Delay", condition: null },
-    { id: "f2", source: "Wait", target: "End", condition: null },
+    { id: "f0", source: "Start", target: delay === null ? "Wait" : "Delay", condition: null, immediate: true },
+    { id: "f2", source: "Wait", target: "End", condition: null, immediate: true },
   ];
   if (delay !== null) {
     elements.push(catchEvent("Delay", { duration: { value: literal(delay) } }, "f0", "f1"));
-    flows.push({ id: "f1", source: "Delay", target: "Wait", condition: null });
+    flows.push({ id: "f1", source: "Delay", target: "Wait", condition: null, immediate: true });
   }
   return { ...slice, variables: [], processes: [], elements, flows };
 }

@@ -47,8 +47,8 @@ function subProcess(id: string, parent: string | null, mode: string, collection:
         incoming: [`${id}_out`], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
     flows: [
-      { id: `${id}_in`, source: `${id}Start`, target: innerId, condition: null },
-      { id: `${id}_out`, source: innerId, target: `${id}End`, condition: null },
+      { id: `${id}_in`, source: `${id}Start`, target: innerId, condition: null, immediate: true },
+      { id: `${id}_out`, source: innerId, target: `${id}End`, condition: null, immediate: true },
     ],
   };
 }
@@ -74,8 +74,8 @@ function program(mode: string, nested = false): Json {
         incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
     flows: [
-      { id: "To_S", source: "Start", target: "S", condition: null },
-      { id: "To_End", source: "S", target: "End", condition: null },
+      { id: "To_S", source: "Start", target: "S", condition: null, immediate: true },
+      { id: "To_End", source: "S", target: "End", condition: null, immediate: true },
       ...outer.flows, ...inner.flows,
     ],
   };

@@ -328,9 +328,10 @@ def element (program : Program) (throws : List Element) : Element → Option Str
     Admission.Data.origin program header <|> Admission.Flow.gateway program payload
   | .start header payload =>
     Admission.Data.origin program header <|> Admission.Work.startExtensions payload <|> Admission.Flow.startCombination program header <|>
-      Admission.Scopes.subProcessStart program header payload <|> payload.subscription.bind fun subscription =>
+      Admission.Scopes.subProcessStart program header payload <|> (payload.subscription.bind fun subscription =>
         Admission.Subscriptions.start program.options (subscriptionReading program (some header.id)) header.parent.isSome subscription <|>
-          subscriptionData program header (some header.id) subscription
+          subscriptionData program header (some header.id) subscription) <|>
+      Admission.Flow.startFlows program header payload
 
 /-- Whether the program's shape reaches an abnormal scope end: a Terminate in a Sub-Process or at a called process's
 level (which ends the called instance, not the caller), or an interrupting Event Sub-Process. -/
@@ -396,11 +397,12 @@ def loopInstances (program : Program) (element : Element) : Option String :=
     let closure := Admission.Flow.Concurrency.instanceClosure (reading program) program element
     Admission.MultiInstance.concurrentInstances program.options loop closure.races closure.completes
 
-/-- A flow's condition, evaluated in its source's enclosing scope, then where it may sit, then whether its branch
-conflicts with a sibling's. -/
+/-- Whether a flow is immediate, then its condition, evaluated in its source's enclosing scope, then where it may sit,
+then whether its branch conflicts with a sibling's. -/
 def flow (program : Program) (entry : Flow) : Option String :=
   let here := site program ((program.element? entry.source).bind (·.header.parent))
-  Admission.Data.flowCondition program.options.evaluator here entry <|> Admission.Flow.conditionalOutflow program entry <|>
+  Admission.Flow.immediate entry <|> Admission.Data.flowCondition program.options.evaluator here entry <|>
+    Admission.Flow.conditionalOutflow program entry <|>
     Admission.Scopes.eventSubProcessFlow program entry <|> Admission.Flow.Concurrency.concurrentBranches (reading program) program entry
 
 /-- A called process's deployment, version and version tag are the population's stamps, which `Population.deploy`

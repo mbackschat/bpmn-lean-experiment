@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { runScenario } from "./lean-paired.ts";
 
 import {
-  activity, base, envelope, flow, gateway, juel, mapping, scope, start, userWork, withOptions,
+  activity, base, end, envelope, flow, gateway, juel, mapping, scope, start, userWork, withOptions,
 } from "./admission-refusal-support.ts";
 
 type Json = Record<string, any>;
@@ -21,6 +21,13 @@ type Json = Record<string, any>;
 const begin = (outgoing: string): Json => {
   const element = start("Start");
   (element.start as Json).payload.outgoing = [outgoing];
+  return element;
+};
+
+/** The End Event `id` in `parent`, entered by `incoming`: every level with a start Event holds one (`start.withoutEnd`). */
+const finish = (id: string, incoming: string, parent: string | null = null): Json => {
+  const element = end(id, "none", parent);
+  (element.event as Json).payload.incoming = [incoming];
   return element;
 };
 
@@ -40,7 +47,10 @@ const timed = (program: Json): readonly [Json, number] => {
 
 const promptly = 10_000;
 
-/** `Loop` (manual) leaves through `Back` to itself and through `To_Wait` to `wait`, so every pass leaves one more wait. */
+/**
+ * `Loop` (manual) leaves through `Back` to itself and through `To_Wait` to `wait`, so every pass leaves one more wait,
+ * which leaves through `To_Done` to the End `Done`.
+ */
 function selfFeeding(wait: Json[], waitFlowTarget: string): Json {
   return {
     ...base(),
@@ -48,13 +58,15 @@ function selfFeeding(wait: Json[], waitFlowTarget: string): Json {
       begin("To_Loop"),
       activity("Loop", "manual", envelope({ incoming: ["To_Loop", "Back"], outgoing: ["Back", "To_Wait"] })),
       ...wait,
+      finish("Done", "To_Done"),
     ],
-    flows: [flow("To_Loop", "Start", "Loop"), flow("Back", "Loop", "Loop"), flow("To_Wait", "Loop", waitFlowTarget)],
+    flows: [flow("To_Loop", "Start", "Loop"), flow("Back", "Loop", "Loop"), flow("To_Wait", "Loop", waitFlowTarget),
+      flow("To_Done", waitFlowTarget, "Done")],
   };
 }
 
 test("a closure that leaves a waiting User Task at every pass answers closure-bound promptly", () => {
-  const [outcome, elapsed] = timed(selfFeeding([activity("Wait", userWork(), { incoming: ["To_Wait"], outgoing: [] })], "Wait"));
+  const [outcome, elapsed] = timed(selfFeeding([activity("Wait", userWork(), { incoming: ["To_Wait"], outgoing: ["To_Done"] })], "Wait"));
   assert.deepEqual(outcome, refused);
   assert.ok(elapsed < promptly, `answered after ${Math.round(elapsed)} ms`);
 });
@@ -63,11 +75,12 @@ test("a closure that leaves a waiting Sub-Process at every pass answers closure-
   const inner = start("SubStart", null, [], "Sub");
   (inner.start as Json).payload.outgoing = ["To_SubWait"];
   const program = selfFeeding([
-    scope("Sub", "embedded", { children: ["SubStart", "SubWait"] }, { incoming: ["To_Wait"], outgoing: [] }),
+    scope("Sub", "embedded", { children: ["SubStart", "SubWait", "SubEnd"] }, { incoming: ["To_Wait"], outgoing: ["To_Done"] }),
     inner,
-    activity("SubWait", userWork(), { incoming: ["To_SubWait"], outgoing: [] }, "Sub"),
+    activity("SubWait", userWork(), { incoming: ["To_SubWait"], outgoing: ["To_SubEnd"] }, "Sub"),
+    finish("SubEnd", "To_SubEnd", "Sub"),
   ], "Sub");
-  const [outcome, elapsed] = timed({ ...program, flows: [...program.flows, flow("To_SubWait", "SubStart", "SubWait")] });
+  const [outcome, elapsed] = timed({ ...program, flows: [...program.flows, flow("To_SubWait", "SubStart", "SubWait"), flow("To_SubEnd", "SubWait", "SubEnd")] });
   assert.deepEqual(outcome, refused);
   assert.ok(elapsed < promptly, `answered after ${Math.round(elapsed)} ms`);
 });
@@ -78,7 +91,7 @@ const n = { identifier: { name: "n" } };
  * The retained `automatic-loop` cycle (`LoopStart → Count → More`, `Count` raising `n` by one, `More` looping while
  * `n < limit`), whose loop flow passes the manual `Again`, which also opens the User Task `Pending` (a plain Task reading its own scope, CIB-EXT-0031): a finite closure
  * of about five micro-steps a pass whose state grows by two entries a pass, so its work grows with the square of
- * `limit` while its length stays far inside `closureBound`.
+ * `limit` while its length stays far inside `closureBound`. `Report` leads to the End `End`.
  */
 function growingLoop(): Json {
   return withOptions({
@@ -93,13 +106,15 @@ function growingLoop(): Json {
         { incoming: ["Flow_Counted"], outgoing: ["Flow_More", "Flow_Done"] }),
       activity("Again", "manual", envelope({ incoming: ["Flow_More"], outgoing: ["Flow_Again", "Flow_Pend"] })),
       activity("Pending", userWork(), { incoming: ["Flow_Pend"], outgoing: [] }),
-      activity("Report", userWork(), { incoming: ["Flow_Done"], outgoing: [] }),
+      activity("Report", userWork(), { incoming: ["Flow_Done"], outgoing: ["Flow_Reported"] }),
+      finish("End", "Flow_Reported"),
     ],
     flows: [
       flow("Flow_Started", "Start", "LoopStart"), flow("Flow_LoopStarted", "LoopStart", "Count"),
       flow("Flow_Counted", "Count", "More"),
       flow("Flow_More", "More", "Again", juel(n, { identifier: { name: "limit" } }, { binary: { payload: { op: "lt", left: 0, right: 1 } } })),
       flow("Flow_Done", "More", "Report"), flow("Flow_Again", "Again", "LoopStart"), flow("Flow_Pend", "Again", "Pending"),
+      flow("Flow_Reported", "Report", "End"),
     ],
   }, { evaluator: "juel", outputContext: "activityScope" });
 }

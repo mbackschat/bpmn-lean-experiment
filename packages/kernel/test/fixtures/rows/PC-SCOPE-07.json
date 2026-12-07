@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -476,43 +481,50 @@
       "id": "Flow_Child",
       "source": "ChildStart",
       "target": "ChildTask",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Child_End",
       "source": "ChildTask",
       "target": "ChildEnd",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start",
       "source": "Start",
       "target": "Scope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Normal",
       "source": "Scope",
       "target": "AfterScope",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Normal_End",
       "source": "AfterScope",
       "target": "NormalEnd",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Boundary",
       "source": "Deadline",
       "target": "EscalationTask",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Boundary_End",
       "source": "EscalationTask",
       "target": "BoundaryEnd",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

@@ -11,8 +11,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, callWork, definitionRef, end, loop, mapping, refusalOf, refusalTests, replace, serviceWork, start, task,
-  userWork, variable, withOptions,
+  activity, append, base, callWork, definitionRef, end, flow, loop, mapping, refusalOf, refusalTests, replace, serviceWork, start, task,
+  userWork, variable, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 import { grades, resource, ruleProgram } from "./decision-support.ts";
@@ -33,9 +33,9 @@ const user = (env: (name: string) => Json, over: (name: string) => Json = () => 
   task(activity("T", userWork(over(name)), env(name)));
 
 const called = (name: string) => (program: Json): Json => ({
-  ...append(task(activity("T", callWork({ inputs: [mapping(name, variable("source"), "callVariable")] })))(program),
-    start("CS"), activity("CT", "manual", { incoming: [], outgoing: [] })),
-  processes: [{ definition: definitionRef("Called"), children: ["CS", "CT"], variables: [], executable: true, declarations: [] }],
+  ...withFlows(append(task(activity("T", callWork({ inputs: [mapping(name, variable("source"), "callVariable")] })))(program),
+    start("CS"), activity("CT", "manual", { incoming: [], outgoing: [] }), end("CE")), flow("cs", "CS", "CT"), flow("ce", "CT", "CE")),
+  processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true, declarations: [] }],
 });
 
 const declarations: ReadonlyArray<readonly [string, (name: string) => (program: Json) => Json]> = [

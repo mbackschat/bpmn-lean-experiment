@@ -180,7 +180,7 @@ export const eventSubProcess = (trigger: Json | string, interrupting: boolean): 
   ({ eventSubProcess: { start: subscription(trigger), interrupting } });
 
 export const flow = (id: string, source: string, target: string, conditionExpression: Json | null = null): Json =>
-  ({ id, source, target, condition: conditionExpression });
+  ({ id, source, target, condition: conditionExpression, immediate: true });
 
 /** The throw record of a Signal `signal()` names, sent to every receiver. */
 export const signalThrow: Json = { signal: { payload: { ...(signal() as { signal: { payload: Json } }).signal.payload,
@@ -240,6 +240,17 @@ export const append = (program: Json, ...elements: Json[]): Json => ({ ...progra
 
 /** The program with `flows` added. */
 export const withFlows = (program: Json, ...flows: Json[]): Json => ({ ...program, flows: [...(program.flows as Json[]), ...flows] });
+
+/**
+ * `program` with an End Event `<id>End` beside the element `id`, entered by a flow from it: a level whose End a row
+ * replaced keeps one, as BPMN 2.0.2 requires of a level with a start Event (`start.withoutEnd`).
+ */
+export function endAfter(program: Json, id: string): Json {
+  const element = (program.elements as Json[]).find((entry) => elementId(entry) === id);
+  assert.ok(element !== undefined, `the program has no element ${id}`);
+  const parent = ((Object.values(element)[0] as Json).header as Json).parent as string | null;
+  return withFlows(append(program, end(`${id}End`, "none", parent)), flow(`${id}_toEnd`, id, `${id}End`));
+}
 
 /**
  * `T` becomes an Exclusive Gateway choosing among `candidates` with the default `fd`, a second flow to `E`: a sole

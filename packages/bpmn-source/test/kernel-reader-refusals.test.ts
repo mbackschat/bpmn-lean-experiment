@@ -63,6 +63,9 @@ const complexBehavior = (definitions: string): string =>
   `<bpmn:complexBehaviorDefinition id="CB"><bpmn:condition xsi:type="bpmn:tFormalExpression">\${true}</bpmn:condition><bpmn:event id="CE">${definitions}</bpmn:event></bpmn:complexBehaviorDefinition>`;
 const forked = (attributes: string): string =>
   `<bpmn:parallelGateway id="G" ${attributes}/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>${flow("F1", "G", "E1")}${flow("F2", "G", "E2")}`;
+/** `forked`'s gateway marked Mixed, which `incoming` Tasks enter. */
+const mixed = (incoming: number): string => forked(`gatewayDirection="Mixed"`) + Array.from({ length: incoming }, (_, index) =>
+  `<bpmn:task id="A${String(index)}"/>${flow(`I${String(index)}`, `A${String(index)}`, "G")}`).join("");
 /** A Task whose `ioSpecification` holds `sets` and no Data Input. */
 const specified = (sets: string): string =>
   `<bpmn:task id="T"><bpmn:ioSpecification id="IO">${sets}<bpmn:outputSet id="OS"/></bpmn:ioSpecification></bpmn:task>`;
@@ -414,6 +417,19 @@ export const rows: readonly Row[] = [
     description: "a Converging gateway with two outgoing Sequence Flows",
     refused: { xml: model(forked(`gatewayDirection="Converging"`)) },
     control: { xml: model(forked(`gatewayDirection="Diverging"`)) },
+  },
+  {
+    // BPMN 2.0.2 §10.6.1 (`BPMN-2.0.2.md:8729`); pinned CIB never reads the direction (CIB-LIM-0069).
+    code: "source.gatewayDirection",
+    description: "a Mixed gateway with one incoming Sequence Flow",
+    refused: { xml: model(mixed(1)) },
+    control: { xml: model(mixed(2)) },
+  },
+  {
+    code: "source.gatewayDirection",
+    description: "a Mixed gateway with no incoming Sequence Flow",
+    refused: { xml: model(forked(`gatewayDirection="Mixed"`)) },
+    control: { xml: model(forked(`gatewayDirection="Unspecified"`)) },
   },
   {
     code: "source.dataSets",

@@ -464,6 +464,36 @@
             "informational",
             "published"
           ]
+        },
+        "soleConditionalOutflow": {
+          "enum": [
+            "refused",
+            "evaluated"
+          ]
+        },
+        "startOutflow": {
+          "enum": [
+            "required",
+            "endsPath"
+          ]
+        },
+        "levelEnd": {
+          "enum": [
+            "required",
+            "implicit"
+          ]
+        },
+        "linkCatchInflow": {
+          "enum": [
+            "refused",
+            "passesOn"
+          ]
+        },
+        "gatewayFlows": {
+          "enum": [
+            "mergeOrSplit",
+            "passThrough"
+          ]
         }
       }
     },
@@ -565,6 +595,8 @@
         "flow.condition.foreign",
         "flow.conditionalOutflow",
         "flow.eventSubProcess",
+        "flow.notImmediate",
+        "flow.soleConditionalOutflow",
         "gateway.eventBased.fewerArms",
         "gateway.eventBased.instantiate",
         "gateway.eventBased.linkArm",
@@ -574,11 +606,13 @@
         "gateway.exclusive.singleConditionWithoutDefault",
         "gateway.exclusive.unconditionedFlow",
         "gateway.inclusive.noOutgoingFlow",
+        "gateway.neitherMergeNorSplit",
         "il.reference",
         "job.exclusive",
         "job.retryCycle",
         "job.retryCycleRepeated",
         "link.catch",
+        "link.catchWithIncoming",
         "link.duplicateCatch",
         "mapping.expression",
         "mapping.local",
@@ -693,6 +727,8 @@
         "start.subProcessTrigger",
         "start.terminate",
         "start.withoutDefinition",
+        "start.withoutEnd",
+        "start.withoutOutflow",
         "throw.cancel.outsideTransaction",
         "throw.cancel.uncaught",
         "throw.compensation.activityLevel",

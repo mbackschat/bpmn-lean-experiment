@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -648,61 +653,71 @@
       "id": "Flow_ChildStart",
       "source": "Start_Reservation",
       "target": "Split_Work",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Reserve",
       "source": "Split_Work",
       "target": "Task_Reserve",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Prepare",
       "source": "Task_Reserve",
       "target": "Task_Prepare",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Prepared",
       "source": "Task_Prepare",
       "target": "End_Prepared",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Withdraw",
       "source": "Split_Work",
       "target": "Task_Withdraw",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Cancel",
       "source": "Task_Withdraw",
       "target": "End_Cancel",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start",
       "source": "Start_Request",
       "target": "Transaction_Reservation",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Normal",
       "source": "Transaction_Reservation",
       "target": "End_Normal",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Boundary",
       "source": "Boundary_Cancel",
       "target": "Task_Acknowledge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Done",
       "source": "Task_Acknowledge",
       "target": "End_Withdrawal",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

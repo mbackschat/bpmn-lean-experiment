@@ -6,9 +6,9 @@
     {
       "definitionRef": "echo-relay",
       "bpmn": {
-        "id": "signal-broadcast-population-echo-relay",
-        "relativePath": "scenarios/open-rows/signal-broadcast-population/echo-relay.bpmn",
-        "sha256": "eccb58eb90a1d095d786ec36eace44137380417931eacf2ca36b0a01db1b556f",
+        "id": "signal-broadcast-population-echo-relay-standards",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/echo-relay-standards.bpmn",
+        "sha256": "e0c35f64660041e74022ced236a5a6f4990aeb8b296559a720a52365c62e8786",
         "sourceOverlay": null
       }
     }

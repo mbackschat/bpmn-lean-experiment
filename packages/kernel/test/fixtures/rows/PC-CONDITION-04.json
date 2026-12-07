@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -329,25 +334,29 @@
       "id": "Flow_Start_Edge_Host",
       "source": "Start_Edge",
       "target": "Host",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Host_End_Host",
       "source": "Host",
       "target": "End_Host",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Cond_Level_Handle_Level",
       "source": "Cond_Level",
       "target": "Handle_Level",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Handle_Level_End_Level",
       "source": "Handle_Level",
       "target": "End_Level",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [

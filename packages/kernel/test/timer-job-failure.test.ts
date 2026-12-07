@@ -52,10 +52,10 @@ const decode = (continuationFailure: string) => decodeProgram({
     end("End_B", "To_B"),
   ],
   flows: [
-    { id: "To_Timer", source: "Start", target: "Timer", condition: null },
-    { id: "To_Check", source: "Timer", target: "Check", condition: null },
-    { id: "To_A", source: "Check", target: "End_A", condition: never },
-    { id: "To_B", source: "Check", target: "End_B", condition: never },
+    { id: "To_Timer", source: "Start", target: "Timer", condition: null, immediate: true },
+    { id: "To_Check", source: "Timer", target: "Check", condition: null, immediate: true },
+    { id: "To_A", source: "Check", target: "End_A", condition: never, immediate: true },
+    { id: "To_B", source: "Check", target: "End_B", condition: never, immediate: true },
   ],
 });
 

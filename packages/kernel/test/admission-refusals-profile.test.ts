@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, compensationTrigger, definitionRef, duration, end, eventSubProcess, flow, loop, refusalOf, refusalTests, scope,
+  activity, append, base, compensationTrigger, definitionRef, duration, end, endAfter, eventSubProcess, flow, loop, refusalOf, refusalTests, scope,
   start, task, terminateThrow, userWork, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -153,10 +153,10 @@ refusalTests("profile order", orderRows);
 // Compensation Event Sub-Process whose start carries the attribute's default, `true`, reaches no abnormal scope end.
 test("profile: a Compensation Event Sub-Process is no abnormal scope end, whatever its start declares", () => {
   const compensated = (declared: boolean) => (program: Json): Json =>
-    withFlows(append(task(scope("T", "embedded", {}, { compensationHandlers: ["K"] }))(program),
+    endAfter(withFlows(append(task(scope("T", "embedded", {}, { compensationHandlers: ["K"] }))(program),
       start("XS", null, [], "T"), end("XE", "none", "T"),
       scope("K", eventSubProcess(compensationTrigger, declared), {}, {}, "T"), start("KS", compensationTrigger, [], "K")),
-    flow("xx", "XS", "XE"));
+    flow("xx", "XS", "XE")), "KS");
   const standards = withOptions(base(), { abnormalScopeEnd: "withoutOutflow" });
   assert.equal(refusalOf(compensated(true)(standards)), null);
   assert.equal(refusalOf(compensated(false)(standards)), null);

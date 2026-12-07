@@ -104,6 +104,11 @@ export type KernelProfileOptions = Readonly<{
   deploymentErrors: "bpmnValidity" | "cibDeployment";
   handlerEscalation: "passesHandler" | "reentersHandler";
   taskDescription: "informational" | "published";
+  soleConditionalOutflow: "refused" | "evaluated";
+  startOutflow: "required" | "endsPath";
+  levelEnd: "required" | "implicit";
+  linkCatchInflow: "refused" | "passesOn";
+  gatewayFlows: "mergeOrSplit" | "passThrough";
   defaultRetryCycle: string | null;
   inertExtensions: { elementType: string; name: { namespace: string | null; localName: string } }[];
 }>;
@@ -191,6 +196,11 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     deploymentErrors: "bpmnValidity",
     handlerEscalation: "passesHandler",
     taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
+    soleConditionalOutflow: selects("CIB-EXT-0053") ? "evaluated" : "refused",
+    startOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",
+    levelEnd: selects("CIB-EXT-0055") ? "implicit" : "required",
+    linkCatchInflow: selects("CIB-EXT-0056") ? "passesOn" : "refused",
+    gatewayFlows: selects("CIB-EXT-0057") ? "passThrough" : "mergeOrSplit",
     defaultRetryCycle: null,
     inertExtensions: [],
   };

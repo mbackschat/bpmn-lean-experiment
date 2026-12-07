@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -1650,7 +1660,8 @@
       "id": "Flow_Start_Select",
       "source": "StartEvent_Start",
       "target": "Gateway_Select",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_ToSizeMethod",
@@ -1680,7 +1691,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToStructuredCount",
@@ -1710,7 +1722,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToNumericTextCount",
@@ -1740,7 +1753,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToNonNumericTextCount",
@@ -1770,7 +1784,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToBooleanCount",
@@ -1800,7 +1815,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToNegativeComputedCount",
@@ -1830,7 +1846,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToFractionalComputedCount",
@@ -1860,7 +1877,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToNullCount",
@@ -1890,7 +1908,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToNestedListCollection",
@@ -1920,7 +1939,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToMapCollection",
@@ -1950,7 +1970,8 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_ToNullCollection",
@@ -1980,85 +2001,99 @@
             }
           ]
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_NoProbe",
       "source": "Gateway_Select",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_SizeMethod_Merge",
       "source": "UserTask_SizeMethod",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_StructuredCount_Merge",
       "source": "UserTask_StructuredCount",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_NumericTextCount_Merge",
       "source": "UserTask_NumericTextCount",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_NonNumericTextCount_Merge",
       "source": "UserTask_NonNumericTextCount",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_BooleanCount_Merge",
       "source": "UserTask_BooleanCount",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_NegativeComputedCount_Merge",
       "source": "UserTask_NegativeComputedCount",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_FractionalComputedCount_Merge",
       "source": "UserTask_FractionalComputedCount",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_NullCount_Merge",
       "source": "UserTask_NullCount",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_NestedListCollection_Merge",
       "source": "UserTask_NestedListCollection",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_MapCollection_Merge",
       "source": "UserTask_MapCollection",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_NullCollection_Merge",
       "source": "UserTask_NullCollection",
       "target": "Gateway_Merge",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Merge_Done",
       "source": "Gateway_Merge",
       "target": "EndEvent_Done",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

@@ -44,6 +44,16 @@ const element = (p: Json, id: string): Json => {
   return found;
 };
 
+// BPMN 2.0.2 §10.9 (`BPMN-2.0.2.md:9254`): an executable Process reads an absent `isImmediate` as true; a false one is
+// carried for admission to refuse under every profile (`flow.notImmediate`, CIB-LIM-0073).
+test("a Sequence Flow's isImmediate is carried, an absent one as true", async () => {
+  const p = await program(model(`<bpmn:startEvent id="S"/><bpmn:task id="T"/><bpmn:task id="U"/><bpmn:endEvent id="E"/>
+    <bpmn:sequenceFlow id="absent" sourceRef="S" targetRef="T"/>
+    <bpmn:sequenceFlow id="held" sourceRef="T" targetRef="U" isImmediate="true"/>
+    <bpmn:sequenceFlow id="released" sourceRef="U" targetRef="E" isImmediate="false"/>`));
+  assert.deepEqual(p.flows.map((entry: Json) => [entry.id, entry.immediate]), [["absent", true], ["held", true], ["released", false]]);
+});
+
 test("exclusive and inclusive gateways keep document order of their candidates", async () => {
   const p = await program(declared(model(`<bpmn:startEvent id="S"/>
     <bpmn:exclusiveGateway id="X" default="z"/><bpmn:inclusiveGateway id="I"/><bpmn:endEvent id="E"/>
@@ -414,6 +424,11 @@ test("the profile options are the full record, each non-default selected by the 
     deploymentErrors: "bpmnValidity",
     handlerEscalation: "passesHandler",
     taskDescription: "informational",
+    soleConditionalOutflow: "refused",
+    startOutflow: "required",
+    levelEnd: "required",
+    linkCatchInflow: "refused",
+    gatewayFlows: "mergeOrSplit",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
@@ -473,10 +488,22 @@ test("the profile options are the full record, each non-default selected by the 
     deploymentErrors: "bpmnValidity",
     handlerEscalation: "passesHandler",
     taskDescription: "informational",
+    soleConditionalOutflow: "refused",
+    startOutflow: "required",
+    levelEnd: "required",
+    linkCatchInflow: "refused",
+    gatewayFlows: "mergeOrSplit",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
   assert.equal(kernelProfileOptions(["CIB-EXT-0031"]).outputContext, "activityScope");
+  // CIB-EXT-0053..0056 each admit one form BPMN 2.0.2 forbids; a profile selects each on its own.
+  assert.deepEqual(
+    [["CIB-EXT-0053", "soleConditionalOutflow"], ["CIB-EXT-0054", "startOutflow"], ["CIB-EXT-0055", "levelEnd"],
+      ["CIB-EXT-0056", "linkCatchInflow"], ["CIB-EXT-0057", "gatewayFlows"]].map(([relation, field]) =>
+      [field, (kernelProfileOptions([relation!]) as Record<string, unknown>)[field!]]),
+    [["soleConditionalOutflow", "evaluated"], ["startOutflow", "endsPath"], ["levelEnd", "implicit"],
+      ["linkCatchInflow", "passesOn"], ["gatewayFlows", "passThrough"]]);
   assert.equal(kernelProfileOptions(["CIB-EXT-0039"]).messageThrowForms, "cibForms");
   assert.equal(kernelProfileOptions(["CIB-INT-0027"]).messageThrowForms, "cibForms");
   assert.equal(kernelProfileOptions(["CIB-INT-0014"]).multiInstanceBinding, "loopReferences");

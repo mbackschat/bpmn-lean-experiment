@@ -85,6 +85,11 @@
       "CIB-EXT-0049",
       "CIB-EXT-0050",
       "CIB-EXT-0051",
+      "CIB-EXT-0053",
+      "CIB-EXT-0054",
+      "CIB-EXT-0055",
+      "CIB-EXT-0056",
+      "CIB-EXT-0057",
       "CIB-INT-0001",
       "CIB-INT-0003",
       "CIB-INT-0004",
@@ -206,6 +211,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
+    "soleConditionalOutflow": "evaluated",
+    "startOutflow": "endsPath",
+    "levelEnd": "implicit",
+    "linkCatchInflow": "passesOn",
+    "gatewayFlows": "passThrough",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -739,67 +749,78 @@
       "id": "Flow_Start_Race_Prepare",
       "source": "Start_Race",
       "target": "Prepare",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Prepare_Gateway_Race",
       "source": "Prepare",
       "target": "Gateway_Race",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Race_Catch_Approved",
       "source": "Gateway_Race",
       "target": "Catch_Approved",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Race_Catch_Rejected",
       "source": "Gateway_Race",
       "target": "Catch_Rejected",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Gateway_Race_Catch_Expired",
       "source": "Gateway_Race",
       "target": "Catch_Expired",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Approved_Approved",
       "source": "Catch_Approved",
       "target": "Approved",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Rejected_Rejected",
       "source": "Catch_Rejected",
       "target": "Rejected",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Catch_Expired_Expired",
       "source": "Catch_Expired",
       "target": "Expired",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Approved_End_Approved",
       "source": "Approved",
       "target": "End_Approved",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Rejected_End_Rejected",
       "source": "Rejected",
       "target": "End_Rejected",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Expired_End_Expired",
       "source": "Expired",
       "target": "End_Expired",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

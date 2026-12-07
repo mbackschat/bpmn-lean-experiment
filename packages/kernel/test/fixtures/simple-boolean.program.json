@@ -70,6 +70,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -379,13 +384,15 @@
       "id": "Flow_Default",
       "source": "Choice",
       "target": "Task_Default",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Default_End",
       "source": "Task_Default",
       "target": "End_Default",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_First",
@@ -399,13 +406,15 @@
             }
           }
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_First_End",
       "source": "Task_First",
       "target": "End_First",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Second",
@@ -419,19 +428,22 @@
             }
           }
         }
-      }
+      },
+      "immediate": true
     },
     {
       "id": "Flow_Second_End",
       "source": "Task_Second",
       "target": "End_Second",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_Start",
       "source": "Start",
       "target": "Choice",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],

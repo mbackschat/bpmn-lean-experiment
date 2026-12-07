@@ -99,6 +99,11 @@
     "deploymentErrors": "bpmnValidity",
     "handlerEscalation": "passesHandler",
     "taskDescription": "informational",
+    "soleConditionalOutflow": "refused",
+    "startOutflow": "required",
+    "levelEnd": "required",
+    "linkCatchInflow": "refused",
+    "gatewayFlows": "mergeOrSplit",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -264,19 +269,22 @@
       "id": "Flow_StartToMessage",
       "source": "StartEvent_1",
       "target": "MessageCatch_ApprovalRequest",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_MessageToTask",
       "source": "MessageCatch_ApprovalRequest",
       "target": "UserTask_Approve",
-      "condition": null
+      "condition": null,
+      "immediate": true
     },
     {
       "id": "Flow_TaskToEnd",
       "source": "UserTask_Approve",
       "target": "EndEvent_1",
-      "condition": null
+      "condition": null,
+      "immediate": true
     }
   ],
   "variables": [],
