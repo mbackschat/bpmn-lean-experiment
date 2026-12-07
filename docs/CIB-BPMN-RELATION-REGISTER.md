@@ -1781,7 +1781,7 @@ BPMN 2.0.2 lists the definitions each position takes: a top-level start no Termi
 
 ### CIB-LIM-0066 — the kernel checks ItemDefinition typing statically and no value against its ItemDefinition
 
-**Status:** Profile limitation of the standards profile, inert under the cibseven profiles; not a deviation; selected by no profile
+**Status:** Profile limitation of the standards profile, inert under the cibseven profiles; not a deviation; selected by the standards profile
 
 BPMN 2.0.2 gives every ItemAwareElement the data structure of the ItemDefinition it references (§10.4.1), and an ItemDefinition whose `isCollection` is true over a type that is no collection makes the model invalid (§8.4.10). The kernel holds no structure: `structureRef`, `import` and `itemKind` are read and never compared, and the portable value domain has no ItemDefinition. Admission enforces, under every profile, the two typing rules that compare declarations only: an ItemAwareElement's `isCollection` equals its ItemDefinition's (Tables 10.52, 10.59, 10.60; `data.itemCollection`), and a Data Association whose two ends both name an ItemDefinition names one (§10.4.1; `data.associationItem`). No value a start, completion, delivery, effect result or variable command carries is checked against the ItemDefinition of the item it fills, so a value of any kind the portable domain admits fills a typed item, as an untyped one. CIB Seven `2.2.0` reads none of the typing attributes, so under the cibseven profiles the limit changes no observation; under the standards profile it is a limit of the kernel's reading of BPMN.
 
@@ -1833,7 +1833,7 @@ BPMN 2.0.2 makes an InputOutputSpecification's InputSets alternatives: they are 
 
 ### CIB-LIM-0071 — the kernel takes a modeled key's value from the delivery, never from a Correlation Property's retrieval expression
 
-**Status:** Profile limitation of the standards profile's key correlation, inert under the cibseven profiles; not a deviation; selected by no profile (`InertGroup.Correlation`, `packages/bpmn-source/src/kernel-reader/classification.ts`)
+**Status:** Profile limitation of the standards profile's key correlation, inert under the cibseven profiles; not a deviation; selected by the standards profile (`InertGroup.Correlation`, `packages/bpmn-source/src/kernel-reader/classification.ts`)
 
 BPMN 2.0.2 extracts a Correlation Property from a Message's payload by the `messagePath` of the property's retrieval expression for that Message (§8.4.2, Table 8.33, `BPMN-2.0.2.md:2579-2580`), so a key-based receive matches the Message whose extracted key equals the instance's. Under `ProfileOptions.messageCorrelation = modeledKey`, the standards reading, the kernel compares the key criterion a delivery or publication carries, supplied by its caller with the Message, with the waiting instance's context binding ([population](kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation)), and evaluates no `messagePath`: the caller owns the extraction, and a criterion that differs from what the expression would extract from the payload routes by the criterion. A retrieval expression therefore changes nothing at the kernel's observation boundary, and the reader admits it in any language. CIB Seven `2.2.0` executes no modeled key (CIB-LIM-0002) and the cibseven profiles refuse one (`message.correlation.modeled`), so under them no retrieval expression is reached.
 
