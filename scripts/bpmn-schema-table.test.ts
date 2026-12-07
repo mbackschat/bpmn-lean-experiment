@@ -26,10 +26,14 @@ test("the table reads every pinned XSD, so Diagram Interchange is checked like t
 
 test("a schema construct the table cannot express fails generation instead of being skipped", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "bpmn-schema-table-"));
+  const schema = (type: string): string => `<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="urn:t"
+  targetNamespace="urn:t" elementFormDefault="qualified">${type}</xsd:schema>`;
   try {
-    writeFileSync(path.join(directory, "BPMN20.xsd"), `<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="urn:t"
-  targetNamespace="urn:t" elementFormDefault="qualified"><xsd:complexType name="t"><xsd:all/></xsd:complexType></xsd:schema>`);
+    writeFileSync(path.join(directory, "BPMN20.xsd"), schema(`<xsd:complexType name="t"><xsd:all/></xsd:complexType>`));
     assert.throws(() => renderTable(directory), /xsd:all is not supported/u);
+    // A blocked derivation would make the reader's `xsi:type` rule, any derived type, too wide.
+    writeFileSync(path.join(directory, "BPMN20.xsd"), schema(`<xsd:complexType name="t" block="extension"/>`));
+    assert.throws(() => renderTable(directory), /block is not supported/u);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

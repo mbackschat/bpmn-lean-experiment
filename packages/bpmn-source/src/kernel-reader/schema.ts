@@ -9,12 +9,12 @@
  * BPMN model namespace and in Diagram Interchange (`BPMNDI.xsd`, `DI.xsd`, `DC.xsd`) alike. It covers: the root
  * element, each element's place in its parent's content model (order, cardinality, substitution groups, wildcards
  * with their namespace constraint and strict or lax processing), attribute presence and form (undeclared, required,
- * foreign-namespace wildcard), text in element-only content, abstract types and `xsi:type`, and the lexical form of
- * `xsd:ID`, `xsd:IDREF`, `xsd:QName` (its prefix bound in scope), `xsd:boolean`, `xsd:integer`, `xsd:int`,
- * `xsd:double` and the enumerations. Earlier codes refuse some of these facets first and cover the rest of the
- * schema: well-formedness by `parser.failure`; an unknown unqualified attribute or element, an illegal or duplicate
- * identifier, body text and an unknown `xsi:type` by `parser.warning`; an `xsd:IDREF` or reference that names no
- * identifier by `source.reference`. Not covered: the value range of `xsd:int`.
+ * foreign-namespace wildcard), text in element-only content, abstract types, `xsi:type` (a schema type derived from
+ * the declared one), and the lexical form of `xsd:ID`, `xsd:IDREF`, `xsd:QName` (its prefix bound in scope),
+ * `xsd:boolean`, `xsd:integer`, `xsd:int`, `xsd:double` and the enumerations. Earlier codes refuse some of these
+ * facets first and cover the rest of the schema: well-formedness by `parser.failure`; an unknown unqualified attribute
+ * or element, an illegal or duplicate identifier, body text and an unknown `xsi:type` by `parser.warning`; an
+ * `xsd:IDREF` or reference that names no identifier by `source.reference`. Not covered: the value range of `xsd:int`.
  */
 import tableJson from "../bpmn-2.0.2-schema-table.json" with { type: "json" };
 
@@ -237,6 +237,14 @@ export function declaredDefault(typeName: string, attribute: string): string | u
   return flattened.get(typeName)?.attributes.get(attribute)?.default;
 }
 
+/** Whether complex type `type` is `ancestor` or extends it; the schemas block no derivation (no `block` or `final`). */
+function derives(type: string, ancestor: string): boolean {
+  for (let current: string | null = type; current !== null; current = table.types[current]?.base ?? null) {
+    if (current === ancestor) return true;
+  }
+  return false;
+}
+
 /** Whether the global element `member` may stand where `head` is expected, through its substitution groups. */
 function substitutes(member: string, head: string): boolean {
   for (let current: string | null = member; current !== null; current = table.elements[current]?.substitutionGroup ?? null) {
@@ -332,6 +340,7 @@ function validate(element: XmlElement, declared: string): void {
     const [prefix, local] = split(xsiType.value.trim());
     const key = keyOf(element.scope.get(prefix ?? "") ?? null, local);
     if (key === null || table.types[key] === undefined) violate(element, `xsi:type "${xsiType.value}" names no schema type`);
+    if (!derives(key, declared)) violate(element, `xsi:type "${xsiType.value}" is not derived from ${declared}`);
     name = key;
   }
   const type = flatten(name);

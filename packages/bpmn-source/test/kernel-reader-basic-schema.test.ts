@@ -77,6 +77,8 @@ const cases: ReadonlyArray<readonly [string, string]> = [
   ["invalid-qname-expression", model(`<bpmn:callActivity id="C" calledElement="\${key}"/>`)],
   ["invalid-text", model(`<bpmn:task id="T">stray</bpmn:task>`)],
   ["invalid-xsi-type", model(`${flow}<bpmn:endEvent id="E"/><bpmn:sequenceFlow id="G" sourceRef="T" targetRef="E"><bpmn:conditionExpression xsi:type="bpmn:tNothing">a</bpmn:conditionExpression></bpmn:sequenceFlow>`)],
+  ["invalid-xsi-type-underived", model(`${flow}<bpmn:endEvent id="E"/><bpmn:sequenceFlow id="G" sourceRef="T" targetRef="E"><bpmn:conditionExpression xsi:type="bpmn:tDocumentation">a</bpmn:conditionExpression></bpmn:sequenceFlow>`)],
+  ["invalid-di-xsi-type-underived", model(flow, "", diagram(shape(`<dc:Bounds xsi:type="dc:Point" x="0" y="0"/>`)))],
   ["invalid-abstract-type", model(`${flow}<bpmn:endEvent id="E"/><bpmn:sequenceFlow id="G" sourceRef="T" targetRef="E"><bpmn:conditionExpression xsi:type="bpmn:tBaseElementWithMixedContent">a</bpmn:conditionExpression></bpmn:sequenceFlow>`)],
 ];
 

@@ -74,9 +74,11 @@ function readDocuments(directory: string): Document[] {
       if (!supportedTop.has(node.name)) throw new Error(`${file}: top-level xsd:${node.name} is not supported`);
       if (node.name === "include" || node.name === "import") pending.push(node.attributes["schemaLocation"] ?? "");
     }
-    for (const node of descendants(schema)) {
+    // The reader accepts every `xsi:type` derived from the declared type, which holds only while no derivation is blocked.
+    for (const node of [schema, ...descendants(schema)]) {
       if (!supportedNodes.has(node.name)) throw new Error(`${file}: xsd:${node.name} is not supported`);
-      if (node.attributes["form"] !== undefined) throw new Error(`${file}: a local form attribute is not supported`);
+      const unsupported = ["form", "block", "final", "blockDefault", "finalDefault"].find((name) => node.attributes[name] !== undefined);
+      if (unsupported !== undefined) throw new Error(`${file}: xsd:${node.name} ${unsupported} is not supported`);
     }
   }
   return documents;
