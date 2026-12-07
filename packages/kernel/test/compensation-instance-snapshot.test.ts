@@ -33,7 +33,7 @@ const looping = (mode: string, binding: Json): Json => loop({
 /** A User Task `id` in `parent` capturing `reads` (input name to variable name); `handler` marks it for compensation. */
 const reader = (id: string, reads: [string, string][], parent: string | null, handler: boolean): Json =>
   activity(id, userWork(), {
-    ...(handler ? { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true } : {}),
+    ...(handler ? { incoming: [], outgoing: [], forCompensation: true } : {}),
     inputs: reads.map(([seen, name]) => mapping(seen, variable(name))),
   }, parent);
 
@@ -50,7 +50,7 @@ function program(form: Form, mode: string, binding: Json, reads: [string, string
   const handler: Json[] = form === "group" ? [reader("HT", reads, "A", true)]
     : form === "boundary" ? [reader("HT", reads, null, true)]
     : [
-      scope("H", eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, "A"),
+      scope("H", eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], forCompensation: true }, "A"),
       start("HS", "compensation", [], "H"), reader("HT", reads, "H", false), end("HE", "none", "H"),
     ];
   if (form === "eventSubProcess") flows.push(flow("h0", "HS", "HT"), flow("h1", "HT", "HE"));

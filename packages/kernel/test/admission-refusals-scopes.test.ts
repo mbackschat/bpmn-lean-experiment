@@ -43,7 +43,7 @@ const outputParameter: Json = { outputs: [mapping("out", variable("y"))] };
 const retaining = (over: Json = {}) => (program: Json): Json =>
   withFlows(append(task(scope("T", "embedded", {}, over))(program),
     start("XS", null, [], "T"), activity("U", userWork(), { compensationHandlers: ["H"] }, "T"), end("XE", "none", "T"),
-    activity("H", "manual", { compensationAssociations: [], forCompensation: true }, "T")), flow("xu", "XS", "U"), flow("ux", "U", "XE"));
+    activity("H", "manual", { forCompensation: true }, "T")), flow("xu", "XS", "U"), flow("ux", "U", "XE"));
 
 /**
  * `retaining`, its subject `U`'s Association to `H` declared in `container`, or in the program's root Process; beside
@@ -71,13 +71,13 @@ const cancellingAfterRetaining = (program: Json): Json =>
   withFlows(append(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { boundaries: [boundary("XB", "cancel")] }))(program),
     start("XS", null, [], "T"), scope("P", "embedded", {}, {}, "T"), end("X", "cancel", "T"),
     start("PS", null, [], "P"), activity("W", userWork(), { compensationHandlers: ["HW"] }, "P"), end("PE", "none", "P"),
-    activity("HW", "manual", { compensationAssociations: [], forCompensation: true }, "P")),
+    activity("HW", "manual", { forCompensation: true }, "P")),
   flow("xp", "XS", "P"), flow("px", "P", "X"), flow("pw", "PS", "W"), flow("wp", "W", "PE"));
 
 /** `T` hands its records to its handler `K`, a Sub-Process `KS -> KE` whose End throws `record`. */
 const handledScope = (record: Json | string) => (program: Json): Json =>
   withFlows(append(retaining({ compensationHandlers: ["K"] })(program),
-    scope("K", "embedded", {}, { compensationAssociations: [], forCompensation: true }), start("KS", null, [], "K"), end("KE", record, "K")), flow("kk", "KS", "KE"));
+    scope("K", "embedded", {}, { forCompensation: true }), start("KS", null, [], "K"), end("KE", record, "K")), flow("kk", "KS", "KE"));
 
 /**
  * `T` becomes a User Task compensable by `HT`, whose Timer boundary `BT` leads to `B`, a User Task compensable by `HB`
@@ -105,7 +105,7 @@ const calledHandler = (beside: boolean) => (program: Json): Json => ({
 /** The program with its handler `H` moved to Process level. */
 const handlerOutside = (program: Json): Json =>
   append({ ...program, elements: (program.elements as Json[]).filter((entry) => elementId(entry) !== "H") },
-    activity("H", "manual", { compensationAssociations: [], forCompensation: true }));
+    activity("H", "manual", { forCompensation: true }));
 
 /** `retaining`, with its handler `H` moved out of `T` to Process level. */
 const outerHandler = (program: Json): Json => handlerOutside(retaining()(program));
@@ -113,7 +113,7 @@ const outerHandler = (program: Json): Json => handlerOutside(retaining()(program
 /** `T` becomes a User Task compensable by `H`, which sits in the Sub-Process `P` beside `T`, or beside `T` under `beside`. */
 const nestedHandler = (beside: boolean) => (program: Json): Json =>
   append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program),
-    scope("P", "embedded", {}, { compensationAssociations: [], forCompensation: true }), activity("H", "manual", { compensationAssociations: [], forCompensation: true }, beside ? null : "P"));
+    scope("P", "embedded", {}, { forCompensation: true }), activity("H", "manual", { forCompensation: true }, beside ? null : "P"));
 
 /** `T` becomes an embedded Sub-Process `XS -> XE` whose handler is the Compensation Event Sub-Process `K` inside it. */
 const compensationEventSubProcess = (program: Json): Json =>
@@ -140,7 +140,7 @@ export const rows: readonly Row[] = [
     code: "scope.implicitStart",
     description: "a Scope whose implicit start would begin a Receive Task not marked for compensation",
     mutate: embedding(activity("R", receiveWork(), unconnected, "T")),
-    control: embedding(activity("R", receiveWork(), { ...unconnected, compensationAssociations: [], forCompensation: true }, "T")),
+    control: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T")),
   },
   {
     code: "scope.transaction.method",

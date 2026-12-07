@@ -36,12 +36,12 @@ const completesNormally = { abnormalScopeEnd: "completesNormally" };
 const compensableScope = (program: Json): Json =>
   withFlows(append(task(scope("T", "embedded"))(program),
     start("XS", null, [], "T"), activity("U", userWork(), { compensationHandlers: ["H"] }, "T"), end("XE", "none", "T"),
-    activity("H", "manual", { compensationAssociations: [], forCompensation: true }, "T")), flow("xu", "XS", "U"), flow("ux", "U", "XE"));
+    activity("H", "manual", { forCompensation: true }, "T")), flow("xu", "XS", "U"), flow("ux", "U", "XE"));
 
 /** `T` becomes a Multi-Instance User Task compensable by the unconnected handler `H`. */
 const loopedHandler = (program: Json): Json =>
   append(task(activity("T", userWork(), { compensationHandlers: ["H"], multiInstance: loop() }))(program),
-    activity("H", "manual", { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }));
+    activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true }));
 
 export const rows: readonly Row[] = [
   {

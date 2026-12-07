@@ -24,7 +24,7 @@ export const userTask = (id: string, handler: string | null = null, parent: stri
 
 /** An unconnected User Task `id` in `parent`, marked for compensation. */
 export const handlerTask = (id: string, parent: string | null = null): Json =>
-  activity(id, userWork(), { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, parent);
+  activity(id, userWork(), { incoming: [], outgoing: [], forCompensation: true }, parent);
 
 /** An Intermediate throw Event `id` in `parent` throwing `record`. */
 export const throwing = (id: string, record: Json, parent: string | null = null): Json => ({
@@ -47,7 +47,7 @@ const sequence = (prefix: string, ids: string[]): Json[] =>
 export function handlerScope(id: string, body: Json[], endRecord: Json | string = "none", parent: string | null = null): Part {
   return {
     elements: [
-      scope(id, "embedded", {}, { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, parent),
+      scope(id, "embedded", {}, { incoming: [], outgoing: [], forCompensation: true }, parent),
       start(`${id}S`, null, [], id), ...body, end(`${id}E`, endRecord, id),
     ],
     flows: sequence(`${id}f`, [`${id}S`, ...body.map(idOf), `${id}E`]),

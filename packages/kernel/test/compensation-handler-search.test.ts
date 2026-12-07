@@ -37,7 +37,7 @@ const catching = (id: string, parent: string | null, trigger: Json = undo, inter
 /** `P`'s Compensation Event Sub-Process `H`, running `HS -> HR -> HX`, where `HX` raises `UNDO`. */
 const compensationEsp: Part = {
   elements: [
-    scope("H", eventSubProcess(compensationTrigger, true), {}, { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, "P"),
+    scope("H", eventSubProcess(compensationTrigger, true), {}, { incoming: [], outgoing: [], forCompensation: true }, "P"),
     start("HS", compensationTrigger, [], "H"), userTask("HR", null, "H"), end("HX", raiseUndo, "H"),
   ],
   flows: [flow("h0", "HS", "HR"), flow("h1", "HR", "HX")],

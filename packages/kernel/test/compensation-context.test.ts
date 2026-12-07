@@ -48,7 +48,7 @@ test("a boundary handler of a Sub-Process restores no context", () => {
   ], compensateAll, parts({
     elements: [
       start("PS", null, [], "P"), userTask("PT", null, "P"), end("PE", "none", "P"),
-      activity("HB", userWork(), { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true, inputs: [mapping("seenOuter", variable("x"))] }),
+      activity("HB", userWork(), { incoming: [], outgoing: [], forCompensation: true, inputs: [mapping("seenOuter", variable("x"))] }),
     ],
     flows: [flow("p0", "PS", "PT"), flow("p1", "PT", "PE")],
   }), { submission: "installsVariables", undeclaredWrite: "atInstanceRoot" });

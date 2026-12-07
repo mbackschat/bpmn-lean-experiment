@@ -18,7 +18,7 @@ import {
 const compensating = (handler: Json): Json =>
   chain([userTask("A", "HA")], compensateAll, parts({ elements: [handler], flows: [] }));
 
-const unconnected = { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true };
+const unconnected = { incoming: [], outgoing: [], forCompensation: true };
 
 test("a Receive Task handler waits for its Message", () => {
   const program = compensating(activity("HA", receiveWork({ messageRef: "M" }), unconnected));

@@ -89,10 +89,10 @@ const rows: Row[] = [
     description: "a branch whose Compensation throw may find the record of a Sub-Process a sibling completes",
     mutate: (program) => append(forkIn(branch("a", throwing("A", compensateAll, "R"), end("AEnd", "none", "R")),
       branch("b", scope("B", "embedded", {}, { compensationHandlers: ["HB"] }, "R"), end("BEnd", "none", "R")))(program),
-    start("BS", null, [], "B"), end("BE", "none", "B"), activity("HB", userWork(), { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, "R")),
+    start("BS", null, [], "B"), end("BE", "none", "B"), activity("HB", userWork(), { incoming: [], outgoing: [], forCompensation: true }, "R")),
     control: (program) => append(forkIn(branch("a", throwing("A", "none", "R"), end("AEnd", "none", "R")),
       branch("b", scope("B", "embedded", {}, { compensationHandlers: ["HB"] }, "R"), end("BEnd", "none", "R")))(program),
-    start("BS", null, [], "B"), end("BE", "none", "B"), activity("HB", userWork(), { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, "R")),
+    start("BS", null, [], "B"), end("BE", "none", "B"), activity("HB", userWork(), { incoming: [], outgoing: [], forCompensation: true }, "R")),
   },
   {
     code: "flow.concurrentInterference",

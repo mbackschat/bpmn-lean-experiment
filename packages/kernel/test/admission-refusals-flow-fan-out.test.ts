@@ -123,7 +123,7 @@ const conditionPair = (writes: boolean) => {
  * Compensation boundary `C<id>` the reader keeps beside it, which does not interrupt and has no outgoing flow.
  */
 const boundaryHandled = (id: string, name: string, value: string): [Json[], Json[]] => {
-  const [undo, undoInner] = writer(`H${id}`, name, value, null, { compensationAssociations: [], forCompensation: true, incoming: [], outgoing: [] });
+  const [undo, undoInner] = writer(`H${id}`, name, value, null, { forCompensation: true, incoming: [], outgoing: [] });
   return [[activity(id, userWork(), { compensationHandlers: [`H${id}`],
     boundaries: [boundary(`C${id}`, compensationTrigger, { interrupting: false })] }), ...undo], undoInner];
 };
@@ -199,7 +199,7 @@ const handlersInReenteredScope = (reenters: boolean) => {
   return model(...joinAll(selfHandled("A", "outcome", "a", "R"), selfHandled("B", "outcome", "b", "R"),
     [[start("S"), scope("P", "embedded", {}, { compensationHandlers: ["HP"] }), start("PS", null, [], "P"), scope("R", "embedded", {}, {}, "P"),
       start("RS", null, [], "R"), end("RE", "none", "R"), activity("C", userWork(), { boundaries: [boundary("CB", signal())] }, "P"),
-      ...caught, end("PE", "none", "P"), scope("HP", "embedded", {}, { compensationAssociations: [], forCompensation: true, incoming: [], outgoing: [] }),
+      ...caught, end("PE", "none", "P"), scope("HP", "embedded", {}, { forCompensation: true, incoming: [], outgoing: [] }),
       start("HPS", null, [], "HP"), throwing("HX", compensateAll, "HP"), end("HPE", "none", "HP")],
     [flow("f1", "S", "P"), flow("ps", "PS", "R"), flow("rs", "RS", "A"), flow("ab", "A", "B"), flow("br", "B", "RE"),
       flow("rc", "R", "C"), flow("cp", "C", "PE"), flow("px", "P", "X"), flow("hs", "HPS", "HX"), flow("hx", "HX", "HPE"), ...back]],
@@ -220,7 +220,7 @@ const sharedHandler = (shared: boolean, writes = true) => {
   const [written, writtenInner] = writer("HW", "outcome", "undone", "H", writes ? {} : { outputs: [] });
   const [tail, tailFlows] = undoAll();
   return model([start("S"), gateway("F", "parallel"), subject("A", true), subject("B", shared), gateway("J", "parallel"),
-    scope("H", "embedded", {}, { compensationAssociations: [], forCompensation: true, incoming: [], outgoing: [] }), start("HS", null, [], "H"), ...read,
+    scope("H", "embedded", {}, { forCompensation: true, incoming: [], outgoing: [] }), start("HS", null, [], "H"), ...read,
     ...written, end("HE", "none", "H"), ...tail],
   [flow("f1", "S", "F"), flow("fa", "F", "A"), flow("fb", "F", "B"), flow("aj", "A", "J"), flow("bj", "B", "J"),
     flow("jx", "J", "X"), flow("hs", "HS", "HR"), flow("hr", "HR", "HW"), flow("hw", "HW", "HE"), ...readInner,

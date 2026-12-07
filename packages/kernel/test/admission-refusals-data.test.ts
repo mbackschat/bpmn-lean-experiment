@@ -102,7 +102,7 @@ export const rows: readonly Row[] = [
   {
     code: "data.scopedItem",
     description: "a compensation handler's Data Output Association target naming its Sub-Process's Property",
-    mutate: declaring(["P"], reviewWith({ compensationAssociations: [], forCompensation: true, outputs: [association("P", "y")] })),
+    mutate: declaring(["P"], reviewWith({ forCompensation: true, outputs: [association("P", "y")] })),
     control: declaring(["P"], reviewWith({ outputs: [association("P", "y")] })),
   },
   {

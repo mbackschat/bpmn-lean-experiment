@@ -23,7 +23,7 @@ function program(implicitCompensation: string): Json {
     elements: [
       start("OS", null, [], "O"), scope("A", "embedded", {}, {}, "O"), userTask("B", "HB", "O"), end("OE", "none", "O"),
       start("AS", null, [], "A"), userTask("T1", "H1", "A"), userTask("T2", "H2", "A"), end("AE", "none", "A"),
-      scope("H", eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, "O"),
+      scope("H", eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], forCompensation: true }, "O"),
       start("HS", "compensation", [], "H"), throwing("HC", compensateAll, "H"), end("HE", "none", "H"),
       handlerTask("H1", "A"), handlerTask("H2", "A"), handlerTask("HB", "O"),
     ],

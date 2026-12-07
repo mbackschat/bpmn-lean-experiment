@@ -91,7 +91,7 @@ function wIdle(fresh: boolean): Json {
       ...(fresh ? [userTask("U", null, "O")] : []), scope("SS", "embedded", {}, {}, "O"), start("SSS", null, [], "SS"), first,
       ...["P1", "P2", "P3"].map((id) => activity(id, "manual", {}, "SS")), ...x, end("SSE", "none", "SS"), ...b,
       end("OE", "none", "O"),
-      scope("HO", eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, "O"),
+      scope("HO", eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], forCompensation: true }, "O"),
       start("HOS", "compensation", [], "HO"), throwing("HOT", compensateAll, "HO"), end("HOE", "none", "HO"),
       userTask("W"), throwing("Undo", compensateAll), userTask("Inspect"), end("E"),
     ],
@@ -118,7 +118,7 @@ const holder = (id: string, parent: string | null): [Json[], Json[]] => {
   const [kept, keptFlows] = quick(`I${id}`, id);
   return [[
     scope(id, "embedded", {}, { compensationHandlers: [`H${id}`] }, parent), start(`${id}S`, null, [], id), ...kept, end(`${id}E`, "none", id),
-    scope(`H${id}`, eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, id),
+    scope(`H${id}`, eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], forCompensation: true }, id),
     start(`H${id}S`, "compensation", [], `H${id}`), throwing(`H${id}T`, compensateAll, `H${id}`), end(`H${id}E`, "none", `H${id}`),
   ], [
     flow(`${id}0`, `${id}S`, `I${id}`), flow(`${id}1`, `I${id}`, `${id}E`), flow(`H${id}0`, `H${id}S`, `H${id}T`),
@@ -135,7 +135,7 @@ test("records kept by records of one closure go back to their own holder", () =>
     [
       start("S"), scope("O", "embedded", {}, { compensationHandlers: ["HO"] }), start("OS", null, [], "O"), ...a, ...b,
       end("OE", "none", "O"),
-      scope("HO", eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, "O"),
+      scope("HO", eventSubProcess("compensation", true), {}, { incoming: [], outgoing: [], forCompensation: true }, "O"),
       start("HOS", "compensation", [], "HO"), throwing("HOT", compensateAll, "HO"), end("HOE", "none", "HO"),
       userTask("W"), end("E", compensateAll),
     ],
