@@ -78,7 +78,7 @@ JUEL is treated like BPMN. The Expression Language specification at the grammar 
 | Level | Milestone | Language added | Sites added | Rows |
 |---|---|---|---|---|
 | Core | M2 | `${}` and `#{}`, composite text, literals, variables, `.` and `[]` access on plain data, arithmetic, relational and logical operators, `empty`, ternary, EL coercion over the portable value domain, read-only methods on String, List and Map values from a closed list | conditions, input and output mappings | PC-DATA-05, PC-DATA-07, PC-DATA-08, PC-DATA-09, and PC-CF-02 in M1 once it lands |
-| Task fields | M3 (delivered in A2) | none | a User Task's name, assignee, candidate users and groups, due and follow-up dates and priority, evaluated when the task opens; its description once the kernel publishes one (CIB-EXT-0050) | the expression-valued User Task fields of AD3 ([Task fields level](semantics/EXPRESSION-SEMANTICS-SPEC.md#task-fields-level)) |
+| Task fields | M3 (delivered in A2) | none | a User Task's name, assignee, candidate users and groups, due and follow-up dates and priority, evaluated when the task opens, and its description where the profile publishes it (CIB-EXT-0050) | the expression-valued User Task fields of AD3 ([Task fields level](semantics/EXPRESSION-SEMANTICS-SPEC.md#task-fields-level)) |
 | Multi-Instance | M2 (delivered with the data rows, `991cd4a6`) | the Multi-Instance counters in context | collection, cardinality, completion condition | PC-DATA-08, PC-MI-07, PC-MI-09 |
 | Events | M6 | `dateTime()` chains and coercion to dates and durations | timer definitions, Message names, conditional event predicates | PC-TIMER-03, PC-MESSAGE-01, PC-CONDITION-01 |
 | Throw | M7 | none | Signal names | PC-SIGNAL-01 |

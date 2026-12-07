@@ -744,8 +744,10 @@ public final class ScenarioProtocol {
 
   public record FormField(String key, String type) {}
 
+  /** `description` is omitted when null, as the kernel publishes a description only where its profile selects one. */
   public record UserTaskDetail(
       String name,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String description,
       String assignee,
       List<String> candidateUsers,
       List<String> candidateGroups,

@@ -270,8 +270,8 @@ export enum TaskDescription {
   Informational = "informational",
   /**
    * CIB-EXT-0050: CIB evaluates the joined documentation as an expression and publishes it as the task's description
-   * (`BpmnParse.java:2833-2836`, `TaskDecorator#initializeTaskDescription`); the kernel publishes no description, so
-   * admission refuses a User Task carrying one (`work.user.description`).
+   * (`BpmnParse.java:2833-2836`, `TaskDecorator#initializeTaskDescription`) when the task opens; the kernel evaluates it
+   * after the name as a Task field and publishes it, refusing an expression under Simple Boolean (`work.user.description`).
    */
   Published = "published",
 }

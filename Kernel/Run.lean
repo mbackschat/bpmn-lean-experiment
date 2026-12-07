@@ -91,7 +91,8 @@ def subjectFields : IncidentSubject → List (String × Json)
   | .job (.timer timer) => [("timer", Json.mkObj (timerFields timer.deadlineMs timer.recurrence))]
 
 def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
-  [("name", nullable task.name Json.str), ("assignee", nullable task.assignee Json.str),
+  [("name", nullable task.name Json.str)] ++ (task.description.map fun text => ("description", Json.str text)).toList ++
+  [("assignee", nullable task.assignee Json.str),
     ("candidateUsers", toJson task.candidateUsers), ("candidateGroups", toJson task.candidateGroups),
     ("formKey", nullable task.formKey Json.str),
     ("formFields", Json.arr (task.formFields.map fun (key, type) =>
@@ -301,9 +302,10 @@ def waitJson (wait : Host.OpenWait) : Json :=
       ("failures", toJson effect.failures)]) ++
     optional "incident" view.incident (fun incident => Json.mkObj [("generation", toJson incident.generation),
       ("cancellable", toJson incident.cancellable)]) ++
-    optional "userTask" view.userTask (fun task => Json.mkObj [
-      ("name", match task.name with | some name => Json.str name | none => Json.null),
-      ("inputs", Codec.bindingsToJson task.inputs)]))
+    optional "userTask" view.userTask (fun task => Json.mkObj (
+      [("name", match task.name with | some name => Json.str name | none => Json.null)] ++
+      optional "description" task.description Json.str ++
+      [("inputs", Codec.bindingsToJson task.inputs)])))
 
 def failureViewJson (failure : InstanceFailure) : Json :=
   Json.mkObj [("code", Json.str failure.code),

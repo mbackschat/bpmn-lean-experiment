@@ -512,8 +512,9 @@ export function startExtensions(options: ProfileOptions, place: InitiatorPlace, 
 /**
  * The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a literal
  * date outside `utcInstant` and a literal priority outside `taskPriority` stay refused. The name is one of them: pinned
- * CIB evaluates it (`BpmnParse.java:2829-2831`). A literal candidate entry CIB splits into an empty entry, one Java's
- * `trim` left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
+ * CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.Published`
+ * (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim`
+ * left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
  * (CIB-EXT-0011).
  */
 function userTask(options: ProfileOptions, reading: (expression: Expression) => string | null, task: UserWork): string | null {
@@ -536,6 +537,9 @@ function userTask(options: ProfileOptions, reading: (expression: Expression) => 
   const priority = field("work.user.priority", (value) => taskPriority(value) !== null, task.priority);
   const groups = task.candidateGroups.reduce<string | null>(
     (found, group) => found ?? field("work.user.candidateGroupExpression", always, group), null);
+  const description = options.taskDescription === TaskDescription.Published
+    ? field("work.user.description", always, task.description)
+    : null;
   if (assignee !== null) return assignee;
   if ([...task.candidateUsers, ...task.candidateGroups].some(splitsEmpty)) return "work.user.emptyCandidate";
   if (users !== null) return users;
@@ -545,7 +549,7 @@ function userTask(options: ProfileOptions, reading: (expression: Expression) => 
   if (followUpDate !== null) return followUpDate;
   if (priority !== null) return priority;
   if (groups !== null) return groups;
-  if (options.taskDescription === TaskDescription.Published && task.description !== null) return "work.user.description";
+  if (description !== null) return description;
   return field("work.user.name", always, task.name);
 }
 

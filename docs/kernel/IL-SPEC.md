@@ -115,7 +115,7 @@ One enumerated field per decision point the kernel branches on, each defaulting 
 | `configuredTask` | `externalWork`, `refused` |
 | `deploymentErrors` | `bpmnValidity`, `cibDeployment`: whether admission also refuses the forms CIB refuses deploying although BPMN 2.0.2 or the Camunda schema allows them (AD7), the facts of `Program.deploymentFacts` and the empty `source`, `sourceExpression` or `target` of a `camunda:in` or `camunda:out` copy, each with its own `deployment.` code; selected by CIB-LIM-0075 |
 | `handlerEscalation` | `passesHandler`, `reentersHandler` (refused as `profile.handlerEscalation.reentersHandler`; both readings stay refused at run time as `escalation-rethrow-reenters-handler`) |
-| `taskDescription` | `informational`, `published` (CIB-EXT-0050: a User Task's `documentation`, carried as `UserWork.description`, is refused as `work.user.description`) |
+| `taskDescription` | `informational`, `published` (CIB-EXT-0050: a User Task's `documentation`, carried as `UserWork.description`, is evaluated as a Task field when the task opens and published as its description; an expression is refused as `work.user.description` under Simple Boolean) |
 | `soleConditionalOutflow` | `refused` (as `flow.soleConditionalOutflow`), `evaluated` (CIB-EXT-0053) |
 | `startOutflow` | `required` (a start Event no flow leaves is refused as `start.withoutOutflow`), `endsPath` (CIB-EXT-0054) |
 | `levelEnd` | `required` (a level with a start Event and no End Event is refused as `start.withoutEnd`), `implicit` (CIB-EXT-0055) |

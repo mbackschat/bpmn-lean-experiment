@@ -628,6 +628,10 @@
             "null"
           ]
         },
+        "description": {
+          "description": "Present exactly when the task has a description, which only a profile selecting CIB-EXT-0050 publishes.",
+          "type": "string"
+        },
         "assignee": {
           "type": [
             "string",

@@ -179,11 +179,14 @@ def candidates (ctx : Ctx) (context : EvalContext) (entries : List ValueSource) 
   if found.any String.isEmpty then .error (.unsupported "task-candidate-empty") else .ok found
 
 /-- What an open User Task publishes, with the inputs it was given: each field read in CIB's order
-(`TaskDecorator.java:48-64`, `:145-152`), from `context`, the task's own scope. A description is never read: it is
-inert or refused (`TaskDescription`). -/
+(`TaskDecorator.java:48-64`, `:145-152`), from `context`, the task's own scope. The description is read only where the
+profile publishes it (`TaskDescription.published`, CIB-EXT-0050); an informational one is never evaluated. -/
 def userTaskDetail (ctx : Ctx) (context : EvalContext) (task : UserWork) (inputs : List (String × Value)) :
     Except Failure UserTaskDetail := do
   let name ← declaredField ctx context (textField "task-name-type") task.name
+  let description ← match ctx.program.options.taskDescription with
+    | .published => declaredField ctx context (textField "task-description-type") task.description
+    | .informational => .ok none
   let dueDate ← declaredField ctx context (dateField "task-date-type") task.dueDate
   let followUpDate ← declaredField ctx context (dateField "task-date-type") task.followUpDate
   let priority ← declaredField ctx context priorityField task.priority
@@ -193,7 +196,7 @@ def userTaskDetail (ctx : Ctx) (context : EvalContext) (task : UserWork) (inputs
   .ok
     { name := name, assignee := assignee, candidateUsers := candidateUsers, candidateGroups := candidateGroups
       formKey := task.form.key.bind ValueSource.literal?, formFields := task.form.fields
-      dueDate := dueDate, followUpDate := followUpDate, priority := priority, inputs := inputs }
+      dueDate := dueDate, followUpDate := followUpDate, priority := priority, inputs := inputs, description := description }
 
 /-- Enter the Activity's local-variable scope when it has inputs (CIB-EXT-0015): the completion pipeline disposes of it
 with the Activity. -/

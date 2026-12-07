@@ -499,15 +499,15 @@ const rows: readonly Row[] = [
   },
   {
     code: "work.user.description",
-    description: "a User Task with documentation under a profile that publishes it as the task's description",
-    mutate: (program) => withOptions(user({ description: text("Review the claim.") })(program), published),
-    control: (program) => withOptions(user({})(program), published),
+    description: "under Simple Boolean, a published User Task description that is an expression, which CIB evaluates",
+    mutate: (program) => withOptions(user({ description: computed(variable("summary")) })(program), published),
+    control: (program) => withOptions(user({ description: text("Review the claim.") })(program), published),
   },
   {
     code: "work.user.description",
-    description: "a User Task's documentation is refused only where a profile publishes it",
-    mutate: (program) => withOptions(user({ description: text("Review the claim.") })(program), published),
-    control: user({ description: text("Review the claim.") }),
+    description: "a User Task's documentation expression is refused only where a profile publishes it",
+    mutate: (program) => withOptions(user({ description: computed(variable("summary")) })(program), published),
+    control: user({ description: computed(variable("summary")) }),
   },
   {
     code: "work.user.candidateGroupExpression",
@@ -697,6 +697,12 @@ for (const [code, fields] of expressionFields) {
     assert.equal(refusalOf(program), code);
   });
 }
+
+test("work: a published description expression does not fire work.user.description under Evaluator.juel, and fires under Simple Boolean", () => {
+  const program = withOptions(user({ description: reviewCase })(base()), published);
+  assert.equal(refusalOf(withOptions(program, { evaluator: "juel" })), null);
+  assert.equal(refusalOf(program), "work.user.description");
+});
 
 test("work: a task field expression is read as JUEL at the Task fields level, so an engine-context name is refused", () => {
   assert.equal(refusalOf(withOptions(user({ assignee: computed(variable("task")) })(base()), { evaluator: "juel" })), "expression.juel.engineContext");

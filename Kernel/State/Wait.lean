@@ -13,8 +13,9 @@ public section
 namespace Kernel
 
 /-- What an open User Task publishes besides its identity. Metadata is published only when the task carries
-candidate groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which no feature fills
-and nothing publishes until a row reads it. -/
+candidate groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which only a profile
+publishing it fills (`TaskDescription.published`, CIB-EXT-0050), and a task without one publishes no `description`
+member. -/
 structure UserTaskDetail where
   name : Option String
   assignee : Option String := none

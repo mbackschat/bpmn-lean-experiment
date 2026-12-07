@@ -3,21 +3,29 @@
  * dates, priority, assignee and candidates are evaluated when the task opens, after its input mappings and in its own
  * scope, in CIB's order and with CIB's result rules (`TaskDecorator#decorate`). The oracle is the CIB answer of each
  * `scenarios/open-rows/human-task-field-expressions` witness this file names; where the kernel declares a restriction
- * (`unsupported`) the witness pins what CIB does instead.
+ * (`unsupported`) the witness pins what CIB does instead. Under `TaskDescription.published` (CIB-EXT-0050) the joined
+ * documentation is one more such field, read after the name; its witnesses are the `description-*` probes of A2's U5b.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import { admit, decodeProgram, hostViewJson, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 import { activity, base, computed, juel, mapping, task, text, userWork, variable, wired, withOptions } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
 const string = (value: string): Json => ({ kind: "string", value });
 
+/** The profile selection that publishes a User Task's documentation as its description (CIB-EXT-0050). */
+const published = { taskDescription: "published" };
+
+/** `Start → T → End` with `T`'s fields under JUEL and `options`. */
+const program = (fields: Json, env: Json = {}, options: Json = {}): Json =>
+  wired(withOptions(task(activity("T", userWork(fields), env))(base()), { evaluator: "juel", ...options }));
+
 /** What starting an instance of `Start → T → End` with `variables` answers: `T`'s published detail, or the failure. */
-function opened(fields: Json, variables: ReadonlyArray<readonly [string, Json]>, env: Json = {}): Json {
-  const decoded = decodeProgram(wired(withOptions(task(activity("T", userWork(fields), env))(base()), { evaluator: "juel" })));
+function opened(fields: Json, variables: ReadonlyArray<readonly [string, Json]>, env: Json = {}, options: Json = {}): Json {
+  const decoded = decodeProgram(program(fields, env, options));
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), null);
   const stimulus = stimulusFromJson({
@@ -31,6 +39,9 @@ function opened(fields: Json, variables: ReadonlyArray<readonly [string, Json]>,
 }
 
 const failure = (tag: string, code: string): Json => ({ failure: { tag, code } });
+
+/** `Review ${caseId}`, a composite JUEL text. */
+const reviewCase = computed(juel({ text: { value: "Review " } }, { identifier: { name: "caseId" } }, { composite: { parts: [0, 1] } }));
 
 test("an assignee expression reads a task input parameter in the task's own scope (assignee-local-input)", () => {
   const detail = opened({ assignee: computed(variable("reviewer")) }, [["requester", string("ada")]],
@@ -105,4 +116,60 @@ test("fields are read in CIB's order: a failing name stops before a failing assi
 
 test("an expression naming an unknown variable rolls back", () => {
   assert.deepEqual(opened({ assignee: computed(variable("missing")) }, []), failure("rolledBack", "unknown-variable"));
+});
+
+test("a literal description is published as written (description-literal)", () => {
+  assert.equal(opened({ description: text("Review the claim.") }, [], {}, published).description, "Review the claim.");
+});
+
+test("a description expression is evaluated in the task's own scope (description-expression)", () => {
+  const detail = opened({ description: reviewCase }, [["requested", string("C-7")]],
+    { inputs: [mapping("caseId", variable("requested"))] }, published);
+  assert.equal(detail.description, "Review C-7");
+});
+
+test("a description expression yielding null leaves the description unset (description-null)", () => {
+  assert.equal(opened({ description: computed(variable("none")) }, [["none", { kind: "null" }]], {}, published).description, null);
+});
+
+test("a description expression yielding an Integer rolls back (description-integer)", () => {
+  assert.deepEqual(opened({ description: computed(variable("count")) }, [["count", { kind: "integer", value: 3 }]], {}, published),
+    failure("rolledBack", "task-description-type"));
+});
+
+test("an informational description is never read, so an expression naming no variable opens the task undescribed", () => {
+  assert.equal(opened({ description: computed(variable("missing")) }, []).description, null);
+});
+
+test("the description is read after the name and before the due date", () => {
+  const count: readonly [string, Json] = ["count", { kind: "integer", value: 1 }];
+  assert.deepEqual(opened({ name: computed(variable("count")), description: computed(variable("count")) }, [count], {}, published),
+    failure("rolledBack", "task-name-type"));
+  assert.deepEqual(opened({ description: computed(variable("count")), dueDate: computed(variable("count")) }, [count], {}, published),
+    failure("rolledBack", "task-description-type"));
+});
+
+/** `T`'s open wait in the canonical result and in the host view once the instance started. */
+function publishedWait(fields: Json): Readonly<{ detail: Json; view: Json }> {
+  const stimuli = [{ kind: "start", commandId: "start", instanceId: "I", variables: [] }];
+  const { trace } = runScenario(program(fields, {}, published), { kind: "scenario", id: "described", profile: "p", stimuli }) as
+    { trace: Json[] };
+  const [wait] = trace.find((entry) => entry["kind"] === "state")!["openWaits"] as Json[];
+  const decoded = decodeProgram(program(fields, {}, published));
+  assert.ok(decoded.ok);
+  const stimulus = stimulusFromJson(stimuli[0]);
+  assert.ok(stimulus.ok);
+  const started = step(decoded.value, null, stimulus.value[1]);
+  assert.ok(started.ok);
+  const [viewed] = (hostViewJson(decoded.value, started.value) as { openWaits: Json[] }).openWaits;
+  return { detail: wait!["detail"] as Json, view: viewed!["userTask"] as Json };
+}
+
+test("a task's description is published in its canonical detail and host view, and an undescribed task publishes no member", () => {
+  const described = publishedWait({ name: text("Review"), description: text("Review the claim.") });
+  assert.equal(described.detail["description"], "Review the claim.");
+  assert.deepEqual(described.view, { name: "Review", description: "Review the claim.", inputs: [] });
+  const undescribed = publishedWait({ name: text("Review") });
+  assert.equal("description" in undescribed.detail, false);
+  assert.deepEqual(undescribed.view, { name: "Review", inputs: [] });
 });

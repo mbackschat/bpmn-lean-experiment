@@ -9,8 +9,8 @@ export type Binding = readonly [string, Value];
 
 /**
  * What an open User Task publishes besides its identity. Metadata is published only when the task carries candidate
- * groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which no feature fills and
- * nothing publishes until a row reads it.
+ * groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which only a profile publishing
+ * it fills (`TaskDescription.Published`, CIB-EXT-0050), and a task without one publishes no `description` member.
  */
 export interface UserTaskDetail {
   readonly name: string | null;

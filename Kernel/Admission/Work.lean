@@ -345,9 +345,9 @@ def startExtensions (options : ProfileOptions) (place : InitiatorPlace) (initial
 
 /-- The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a
 literal date outside `utcInstant` and a literal priority outside `taskPriority?` stay refused. The name is one of them:
-pinned CIB evaluates it (`BpmnParse.java:2829-2831`). A literal candidate entry CIB splits into an empty entry, one Java's
-`trim` left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
-(CIB-EXT-0011). -/
+pinned CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.published`
+(CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim` left
+empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011). -/
 def userTask (options : ProfileOptions) (reading : Expression → Option String) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
   let field := taskField options reading
@@ -360,6 +360,8 @@ def userTask (options : ProfileOptions) (reading : Expression → Option String)
   let followUpDate := field "work.user.followUpDate" utcInstant task.followUpDate
   let priority := field "work.user.priority" (fun value => (taskPriority? value).isSome) task.priority
   let groups := task.candidateGroups.findSome? (field "work.user.candidateGroupExpression" always ∘ some)
+  let description := if options.taskDescription == .published then
+    field "work.user.description" always task.description else none
   if assignee.isSome then assignee
   else if (task.candidateUsers ++ task.candidateGroups).any splitsEmpty then some "work.user.emptyCandidate"
   else if users.isSome then users
@@ -368,7 +370,7 @@ def userTask (options : ProfileOptions) (reading : Expression → Option String)
   else if followUpDate.isSome then followUpDate
   else if priority.isSome then priority
   else if groups.isSome then groups
-  else if options.taskDescription == .published && task.description.isSome then some "work.user.description"
+  else if description.isSome then description
   else field "work.user.name" always task.name
 
 /-- The `scriptFormat` names CIB runs on its JavaScript engine, compared ignoring ASCII case: `javascript` and `ecmascript`

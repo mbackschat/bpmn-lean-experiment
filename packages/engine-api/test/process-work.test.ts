@@ -16,7 +16,9 @@ import {
   startBpmnDefinitionVersion,
 } from "@bpmn-lean/engine-api";
 
-import { deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
+import type { EngineProfile } from "@bpmn-lean/engine-api";
+
+import { cibProfile, deployed, limits, scenarioBytes, sha256, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
 
 const taskId = { processInstanceId: "work-instance", elementId: "UserTask_Approve", activation: 1 };
 const locator = engineProcessLocatorForCanonicalProcess(testPopulation, "work-instance");
@@ -102,4 +104,31 @@ test("completion through a locator the host holds no chain for is processUnknown
   assert.deepEqual(await completeWork({
     host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, "nobody"), hostingProcessInstanceId: "nobody", completion }),
     { kind: "processUnknown", commandId: "complete-1", processInstanceId: "nobody" });
+});
+
+const documented = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions" targetNamespace="urn:documented">
+<bpmn:process id="Documented" isExecutable="true">
+  <bpmn:startEvent id="Start"/>
+  <bpmn:userTask id="Review"><bpmn:documentation>Review the claim.</bpmn:documentation></bpmn:userTask>
+  <bpmn:endEvent id="End"/>
+  <bpmn:sequenceFlow id="f1" sourceRef="Start" targetRef="Review"/><bpmn:sequenceFlow id="f2" sourceRef="Review" targetRef="End"/>
+</bpmn:process></bpmn:definitions>`);
+
+/** The documented task's open-work detail when its model runs under `profile`. */
+async function reviewDetail(profile: EngineProfile): Promise<Readonly<Record<string, unknown>>> {
+  const host = testHost();
+  const start = await startBpmnDefinitionVersion(await deployed({
+    host, bytes: documented, sourceId: "documented", expectedSha256: await sha256(documented), profile,
+    expectedProcessId: "Documented", version: 1, processInstanceId: "work-instance", initialVariables: [], limits,
+  }));
+  assert.equal(start.status, EngineDefinitionStartStatus.Started);
+  const work = await observeOpenWork({ host, locator, hostingProcessInstanceId: "work-instance" });
+  assert.equal(work.status, EngineOpenWorkStatus.Open);
+  return work.status === EngineOpenWorkStatus.Open ? work.openUserTasks[0]!.detail : {};
+}
+
+test("an open task carries its documentation as its description only under a profile that publishes it (CIB-EXT-0050)", async () => {
+  assert.equal((await reviewDetail(await cibProfile()))["description"], "Review the claim.");
+  assert.equal("description" in await reviewDetail(standardProfile), false);
 });

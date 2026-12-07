@@ -20,6 +20,7 @@ import {
   ResultValues,
   OutputContext,
   SubmissionRule,
+  TaskDescription,
   TechnicalFailure,
   ValueSourceTag,
   ValueTag,
@@ -377,12 +378,16 @@ function candidates(ctx: Ctx, context: EvalContext, entries: readonly ValueSourc
 
 /**
  * What an open User Task publishes, with the inputs it was given: each field read in CIB's order
- * (`TaskDecorator.java:48-64`, `:145-152`), from `context`, the task's own scope. A description is never read: it is
- * inert or refused (`TaskDescription`).
+ * (`TaskDecorator.java:48-64`, `:145-152`), from `context`, the task's own scope. The description is read only where the
+ * profile publishes it (`TaskDescription.Published`, CIB-EXT-0050); an informational one is never evaluated.
  */
 function userTaskDetail(ctx: Ctx, context: EvalContext, task: UserWork, inputs: readonly Binding[]): Result<UserTaskDetail> {
   const name = declaredField(ctx, context, textField("task-name-type"), task.name);
   if (!name.ok) return name;
+  const description = ctx.program.options.taskDescription === TaskDescription.Published
+    ? declaredField(ctx, context, textField("task-description-type"), task.description)
+    : committed(null);
+  if (!description.ok) return description;
   const dueDate = declaredField(ctx, context, dateField("task-date-type"), task.dueDate);
   if (!dueDate.ok) return dueDate;
   const followUpDate = declaredField(ctx, context, dateField("task-date-type"), task.followUpDate);
@@ -406,7 +411,7 @@ function userTaskDetail(ctx: Ctx, context: EvalContext, task: UserWork, inputs: 
     followUpDate: followUpDate.value,
     priority: priority.value,
     inputs,
-    description: null,
+    description: description.value,
   });
 }
 

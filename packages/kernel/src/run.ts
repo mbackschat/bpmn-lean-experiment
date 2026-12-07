@@ -124,6 +124,7 @@ function effectFields(effect: EffectDetail): Record<string, JsonValue> {
 function userTaskFields(task: UserTaskDetail): Record<string, JsonValue> {
   return {
     name: nullable(task.name, jsonString),
+    ...(task.description === null ? {} : { description: task.description }),
     assignee: nullable(task.assignee, jsonString),
     candidateUsers: [...task.candidateUsers],
     candidateGroups: [...task.candidateGroups],
@@ -465,7 +466,13 @@ function waitJson(wait: OpenWait): JsonValue {
       },
     }),
     ...(view.incident === null ? {} : { incident: { generation: view.incident.generation, cancellable: view.incident.cancellable } }),
-    ...(view.userTask === null ? {} : { userTask: { name: view.userTask.name, inputs: bindingsToJson(view.userTask.inputs) } }),
+    ...(view.userTask === null ? {} : {
+      userTask: {
+        name: view.userTask.name,
+        ...(view.userTask.description === null ? {} : { description: view.userTask.description }),
+        inputs: bindingsToJson(view.userTask.inputs),
+      },
+    }),
   };
 }
 

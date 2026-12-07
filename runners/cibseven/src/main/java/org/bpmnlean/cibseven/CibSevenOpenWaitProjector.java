@@ -215,6 +215,7 @@ final class CibSevenOpenWaitProjector {
     var candidates = links.stream().filter(link -> "candidate".equals(link.type())).toList();
     return new UserTaskDetail(
         task.getName(),
+        task.getDescription(),
         task.getAssignee(),
         // CIB lists candidate identity links in no stable order (two runs of one scenario in one engine differ), and
         // the canonical result compares candidates as multisets, so the projection fixes one order for its evidence.
