@@ -2430,9 +2430,9 @@ BPMN 2.0.2 §8.3.1 gives every element `documentation` to document it, with no e
 
 ### CIB-EXT-0051 — an Activiti extension name reads as its Camunda name
 
-**Status:** Classified source-reading extension, read under every profile; selected by no profile
+**Status:** Classified source-reading extension; selected by the cibseven profiles, under which the reader reads it (`ActivitiAlias`); under any other profile `activiti:` is a foreign namespace, refused as unknown content (`reader.unknownAttribute`, `reader.unknownExtension`)
 
-BPMN 2.0.2 §8.2.3 leaves extension namespaces to their definers. CIB Seven `2.2.0` declares the Camunda extension namespace with the Activiti namespace `http://activiti.org/bpmn` as its alternative (`BpmnParse.java:258`) and reads an attribute or extension element under the alternative only when the Camunda name is absent (`util/xml/Element.java:77-83`, `:130-136`). The source reader does the same for every Camunda attribute and extension element it reads, so a model written for Activiti or for Camunda reads alike, and refuses an element carrying one name in both namespaces (`source.extensionAlias`), since CIB would drop the Activiti value without a trace.
+BPMN 2.0.2 §8.2.3 leaves extension namespaces to their definers. CIB Seven `2.2.0` declares the Camunda extension namespace with the Activiti namespace `http://activiti.org/bpmn` as its alternative (`BpmnParse.java:258`) and reads an attribute or extension element under the alternative only when the Camunda name is absent (`util/xml/Element.java:77-83`, `:130-136`). Under a profile selecting this relation the source reader does the same for every Camunda attribute and extension element it reads, so a model written for Activiti or for Camunda reads alike, and refuses an element carrying one name in both namespaces (`source.extensionAlias`), since CIB would drop the Activiti value without a trace.
 
 **Evidence:** The cited source; the reader's alias cases in `packages/bpmn-source/test/kernel-reader.test.ts` and `packages/bpmn-source/test/kernel-reader-refusals.test.ts`.
 

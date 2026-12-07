@@ -1,9 +1,9 @@
 /**
  * Emits the kernel IL ([architecture](../../../../docs/kernel/ARCHITECTURE-SPEC.md#il)) directly from the parsed BPMN,
  * one module per mechanism. The reader chooses no semantics: it refuses only what it cannot read faithfully (parse,
- * preservation, unknown or unrepresentable source), and every semantic refusal belongs to `Kernel.Admission`. Its one
- * profile input is the selected relation set, read only for source-reading relations such as the parser warnings a
- * relation proves safe; it never reads a profile identifier.
+ * preservation, unknown or unrepresentable source), and every semantic refusal belongs to `Kernel.Admission`. A profile
+ * decides only what counts as readable source: the parser warnings a relation proves safe (`ParserWarningException`)
+ * and whether the Activiti namespace reads as Camunda's (`ActivitiAlias`); it never reads a profile identifier.
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
@@ -18,6 +18,7 @@ import {
   byId,
   containerItems,
   createExtensionTracker,
+  extensionNamespacesOf,
   flowElementKind,
   list,
   namesElement,
@@ -91,12 +92,13 @@ function selectRootProcess(definitions: ElementRecord, processes: ReadonlyArray<
 }
 
 function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<typeof parseKernelSource>>, scan: Scan,
-  processes: ReadonlyArray<ElementRecord>, notCarried: SourceFactNotCarried[]): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
+  processes: ReadonlyArray<ElementRecord>, notCarried: SourceFactNotCarried[], namespaces: ReadonlySet<string | undefined>,
+): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
   const compensation = indexCompensation(scan.nodes, scan.containers);
   // Flows keep document order, never the identifiers', so every `outgoing` list is declaration order: CIB's branch
   // schedule (CIB-OP-0016) and Exclusive candidate order read it, and a renaming cannot change either (PC-BASIC-03).
   const flows = scan.flows;
-  const tracker = createExtensionTracker(definitions);
+  const tracker = createExtensionTracker(definitions, namespaces);
   return {
     ...tracker,
     definitions,
@@ -228,8 +230,10 @@ async function readDecisionResources(source: KernelSource): Promise<KernelJson[]
   return resources;
 }
 
-/** Reads one BPMN source to the kernel IL; `options` are copied into the Program, and only their source-reading relations
- * act here. */
+/**
+ * Reads one BPMN source to the kernel IL; `options` are copied into the Program, and their relations select here only
+ * what counts as readable source (the parser-warning exceptions and the extension namespaces).
+ */
 export async function readKernelProgram(source: KernelSource, options: KernelProfileOptions = defaultKernelProfileOptions): Promise<KernelRead> {
   try {
     const parsed = await parseKernelSource(source, options.relations);
@@ -241,7 +245,8 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const scan: Scan = { nodes: new Map(), flows: [], containers: [] };
     for (const process of processes) scanContainer(scan, process, null);
     const notCarried: SourceFactNotCarried[] = [];
-    const ctx = createContext(parsed.definitions, parsed, scan, processes, notCarried);
+    const extensionNamespaces = extensionNamespacesOf(options.relations);
+    const ctx = createContext(parsed.definitions, parsed, scan, processes, notCarried, extensionNamespaces);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
     const elements = buildProgramElements(ctx);
     // Read before the classification check, which refuses what no reading consumed (a condition's `camunda:resource`).
@@ -252,7 +257,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
         declarations: processDeclarations(process) }));
-    requireClassified({ definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes });
+    requireClassified({ definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes, extensionNamespaces });
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,

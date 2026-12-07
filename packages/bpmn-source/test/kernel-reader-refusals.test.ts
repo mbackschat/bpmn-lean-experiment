@@ -11,7 +11,8 @@ import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source"
 import type { KernelRead, KernelSource } from "@bpmn-lean/bpmn-source";
 
 type Bytes = string | Uint8Array;
-type Case = Readonly<{ xml: Bytes; source?: Partial<KernelSource> }>;
+/** `relations` are the selected profile's, none unless given. */
+type Case = Readonly<{ xml: Bytes; source?: Partial<KernelSource>; relations?: readonly string[] }>;
 type Row = Readonly<{
   code: string;
   description: string;
@@ -31,6 +32,8 @@ function model(body: string, roots = ""): string {
 ${roots}<bpmn:process id="P" isExecutable="true">${body}</bpmn:process></bpmn:definitions>`;
 }
 
+/** The relation reading the Activiti namespace as Camunda's. */
+const activitiAlias = "CIB-EXT-0051";
 /** `model` with the Activiti extension namespace bound to `activiti`. */
 const activitiModel = (body: string): string =>
   model(body).replace("<bpmn:definitions ", `<bpmn:definitions xmlns:activiti="http://activiti.org/bpmn" `);
@@ -38,14 +41,14 @@ const activitiModel = (body: string): string =>
 const bytesOf = (xml: Bytes): Uint8Array => (typeof xml === "string" ? new TextEncoder().encode(xml) : xml);
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
-function read({ xml, source = {} }: Case): Promise<KernelRead> {
+function read({ xml, source = {}, relations = [] }: Case): Promise<KernelRead> {
   return readKernelProgram({
     bytes: bytesOf(xml),
     overlay: null,
     profile: "refusal-profile",
     limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
     ...source,
-  }, kernelProfileOptions([]));
+  }, kernelProfileOptions(relations));
 }
 
 const timer = (duration = "PT1S"): string =>
@@ -433,8 +436,25 @@ export const rows: readonly Row[] = [
   {
     code: "source.extensionAlias",
     description: "an assignee in both the Camunda and the Activiti namespace, of which CIB reads only the Camunda one",
-    refused: { xml: activitiModel(`<bpmn:userTask id="T" camunda:assignee="ann" activiti:assignee="bob"/>`) },
-    control: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`) },
+    refused: { xml: activitiModel(`<bpmn:userTask id="T" camunda:assignee="ann" activiti:assignee="bob"/>`), relations: [activitiAlias] },
+    control: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`), relations: [activitiAlias] },
+  },
+  {
+    code: "reader.unknownAttribute",
+    description: "an Activiti attribute under a profile not selecting CIB-EXT-0051, where the namespace is foreign",
+    evidence: "activiti:assignee",
+    refused: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`) },
+    control: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`), relations: [activitiAlias] },
+  },
+  {
+    code: "reader.unknownExtension",
+    description: "an Activiti extension element under a profile not selecting CIB-EXT-0051, where the namespace is foreign",
+    evidence: "activiti:formData",
+    refused: { xml: activitiModel(`<bpmn:userTask id="T"><bpmn:extensionElements><activiti:formData><activiti:formField id="route" type="string"/></activiti:formData></bpmn:extensionElements></bpmn:userTask>`) },
+    control: {
+      xml: activitiModel(`<bpmn:userTask id="T"><bpmn:extensionElements><activiti:formData><activiti:formField id="route" type="string"/></activiti:formData></bpmn:extensionElements></bpmn:userTask>`),
+      relations: [activitiAlias],
+    },
   },
 ];
 

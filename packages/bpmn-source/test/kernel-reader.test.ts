@@ -19,15 +19,15 @@ ${roots}<bpmn:process id="P" isExecutable="true">${body}</bpmn:process></bpmn:de
 /** The same model with its Definitions naming the Simple Boolean language, the only one the reader parses. */
 const declared = (xml: string): string => xml.replace(`id="D"`, `id="D" expressionLanguage="urn:bpmn-lean:expression:simple-boolean:v1"`);
 
-const read = (xml: string, profile = "any-profile"): Promise<KernelRead> => readKernelProgram({
+const read = (xml: string, profile = "any-profile", relations: readonly string[] = []): Promise<KernelRead> => readKernelProgram({
   bytes: new TextEncoder().encode(xml),
   overlay: null,
   profile,
   limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
-}, kernelProfileOptions([]));
+}, kernelProfileOptions(relations));
 
-async function program(xml: string): Promise<Json> {
-  const result = await read(xml);
+async function program(xml: string, relations: readonly string[] = []): Promise<Json> {
+  const result = await read(xml, "any-profile", relations);
   assert.equal(result.kind, "read", JSON.stringify(result));
   return (result as Extract<KernelRead, { kind: "read" }>).program as Json;
 }
@@ -562,10 +562,10 @@ test("every User Task assignment and date attribute the BPMN sets is populated",
   });
 });
 
-test("an Activiti extension attribute and element read as their Camunda names, as CIB reads them when those are absent", async () => {
+test("under CIB-EXT-0051 an Activiti extension attribute and element read as their Camunda names, as CIB reads them when those are absent", async () => {
   const p = await program(model(`<bpmn:userTask id="U" activiti:assignee="ann" xmlns:activiti="http://activiti.org/bpmn">
     <bpmn:extensionElements><activiti:formData><activiti:formField id="route" type="string"/></activiti:formData></bpmn:extensionElements>
-  </bpmn:userTask>`));
+  </bpmn:userTask>`), ["CIB-EXT-0051"]);
   const work = element(p, "U").activity.payload.work.user.payload;
   assert.deepEqual(work.assignee, { literal: { value: "ann" } });
   assert.deepEqual(work.formFields, [["route", "string"]]);

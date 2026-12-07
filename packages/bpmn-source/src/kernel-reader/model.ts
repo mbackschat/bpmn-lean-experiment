@@ -247,7 +247,13 @@ export const camundaNamespace = "http://camunda.org/schema/1.0/bpmn";
  * (`BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS`, `util/xml/Element.java:77-83,130-136`; CIB-EXT-0051).
  */
 const activitiNamespace = "http://activiti.org/bpmn";
-const extensionNamespaces: ReadonlySet<string | undefined> = new Set([camundaNamespace, activitiNamespace]);
+/** The relation that reads the Activiti namespace as Camunda's; a profile not selecting it leaves `activiti:` foreign. */
+export const ActivitiAlias = "CIB-EXT-0051";
+
+/** The namespaces whose attributes and extension elements read as CIB's: Camunda's, and Activiti's under `ActivitiAlias`. */
+export function extensionNamespacesOf(relations: readonly string[]): ReadonlySet<string | undefined> {
+  return new Set(relations.includes(ActivitiAlias) ? [camundaNamespace, activitiNamespace] : [camundaNamespace]);
+}
 const xsiNamespace = "http://www.w3.org/2001/XMLSchema-instance";
 
 /** The namespace URI of an extension element's or attribute's prefix, resolved from its own inherited declarations. */
@@ -300,8 +306,11 @@ function aliased<T>(element: ElementRecord, localName: string, camunda: Readonly
   return camunda.length > 0 ? camunda : activiti;
 }
 
-/** Tracks which CIB attributes and extension elements of each element the reader consumed. */
-export function createExtensionTracker(definitions: ElementRecord): Pick<
+/**
+ * Tracks which CIB attributes and extension elements of each element the reader consumed; `namespaces` decides whether
+ * an Activiti name reads at all (`extensionNamespacesOf`).
+ */
+export function createExtensionTracker(definitions: ElementRecord, namespaces: ReadonlySet<string | undefined>): Pick<
   ReadContext,
   "attribute" | "extensions"
 > & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
@@ -314,7 +323,7 @@ export function createExtensionTracker(definitions: ElementRecord): Pick<
   return {
     consumedBy: (element) => consumed.get(element) ?? new Set<string>(),
     attribute: (element, localName) => {
-      const values = (namespace: string): ReadonlyArray<string> => Object.entries(asElement(element.$attrs) ?? {})
+      const values = (namespace: string): ReadonlyArray<string> => !namespaces.has(namespace) ? [] : Object.entries(asElement(element.$attrs) ?? {})
         .filter(([qualifiedName, value]) => localNameOf(qualifiedName) === localName && typeof value === "string" &&
           namespaceOf(element, definitions, prefixOf(qualifiedName)) === namespace)
         .map(([, value]) => String(value));
@@ -324,7 +333,7 @@ export function createExtensionTracker(definitions: ElementRecord): Pick<
       return value;
     },
     extensions: (element, localName) => {
-      const values = (namespace: string): ReadonlyArray<ElementRecord> => extensionValues(element).filter((value) =>
+      const values = (namespace: string): ReadonlyArray<ElementRecord> => !namespaces.has(namespace) ? [] : extensionValues(element).filter((value) =>
         extensionLocalName(value) === localName && namespaceOf(value, definitions, prefixOf(String(value.$type))) === namespace);
       const matches = aliased(element, localName, values(camundaNamespace), values(activitiNamespace));
       if (matches.length > 0) consume(element, localName);
@@ -336,13 +345,14 @@ export function createExtensionTracker(definitions: ElementRecord): Pick<
 /**
  * Refuses the foreign material of one element the IL does not carry: an unconsumed CIB attribute or extension element,
  * which CIB may act on, has no reading on this element and no profile rule yet proves safe to drop
- * (`reader.unknownExtension`), and anything outside the CIB and project namespaces, which has no reader.
+ * (`reader.unknownExtension`), and anything outside the CIB `namespaces` and the project's, which has no reader.
  */
 export function requireCarried(
   element: ElementRecord,
   definitions: ElementRecord,
   consumed: ReadonlySet<string>,
   inertAttributes: ReadonlySet<string>,
+  namespaces: ReadonlySet<string | undefined>,
 ): void {
   const id = optionalId(element);
   for (const qualifiedName of Object.keys(asElement(element.$attrs) ?? {})) {
@@ -350,9 +360,9 @@ export function requireCarried(
     const prefix = prefixOf(qualifiedName);
     const namespace = namespaceOf(element, definitions, prefix);
     const localName = localNameOf(qualifiedName);
-    const read = namespace === activitiNamespace ? camundaNamespace : namespace;
+    const read = namespace === activitiNamespace && namespaces.has(namespace) ? camundaNamespace : namespace;
     if (namespace === xsiNamespace || inertAttributes.has(`${read}#${localName}`)) continue;
-    if (!extensionNamespaces.has(namespace)) {
+    if (!namespaces.has(namespace)) {
       throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, id, qualifiedName);
     }
     if (!consumed.has(localName)) throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, `camunda:${localName}`);
@@ -360,7 +370,7 @@ export function requireCarried(
   for (const value of extensionValues(element)) {
     const type = String(value.$type);
     if (type === "bpmnLean:TaskDefinition") continue;
-    if (!extensionNamespaces.has(namespaceOf(value, definitions, prefixOf(type)))) {
+    if (!namespaces.has(namespaceOf(value, definitions, prefixOf(type)))) {
       throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, type);
     }
     const localName = extensionLocalName(value);

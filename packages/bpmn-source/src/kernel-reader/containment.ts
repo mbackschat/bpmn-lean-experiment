@@ -34,6 +34,8 @@ export interface Classified {
   readonly definitions: ElementRecord;
   readonly consumedBy: (element: ElementRecord) => ReadonlySet<string>;
   readonly inertAttributes: ReadonlySet<string>;
+  /** The namespaces read as CIB's (`extensionNamespacesOf`). */
+  readonly extensionNamespaces: ReadonlySet<string | undefined>;
 }
 
 const descriptorOf = (element: ElementRecord): ElementDescriptor => element.$descriptor as ElementDescriptor;
@@ -70,7 +72,7 @@ export function requireClassified(classified: Classified): void {
 }
 
 function walk(classified: Classified, element: ElementRecord): void {
-  requireCarried(element, classified.definitions, classified.consumedBy(element), classified.inertAttributes);
+  requireCarried(element, classified.definitions, classified.consumedBy(element), classified.inertAttributes, classified.extensionNamespaces);
   const descriptor = descriptorOf(element);
   for (const property of Object.getOwnPropertyNames(element)) {
     if (parserKeys.has(property)) continue;

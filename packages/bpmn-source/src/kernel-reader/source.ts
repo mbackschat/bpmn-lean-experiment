@@ -221,7 +221,7 @@ export const ParserWarningException = {
 
 /**
  * Reads bytes to a parsed tree, refusing only what cannot be read faithfully; exact bytes stay with the caller.
- * `relations` are the selected profile's, which decide only the parser-warning exceptions.
+ * `relations` are the selected profile's, which decide here only the parser-warning exceptions.
  */
 export async function parseKernelSource(source: KernelSource, relations: readonly string[]): Promise<ParsedSource> {
   if (source.bytes.byteLength > source.limits.maxBytes) {
