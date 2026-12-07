@@ -4,8 +4,8 @@
  * shipped profile. A variant records whether the tables allow it and, per profile, the catalog capabilities its admitted
  * program claims (`programCapabilities`) or the code that refuses it. `variant-matrix.test.ts` holds the committed
  * `model-corpus/variant-matrix.json` to this generator's output, so a variant whose outcome changes shows in review, and
- * checks that no form BPMN forbids is admitted, that every admitted variant is classified and that every refusal is a
- * vocabulary code.
+ * checks that a form BPMN forbids is admitted exactly where a profile selects the register relation the variant names
+ * (`verdictFindings`), that every admitted variant is classified and that every refusal is a vocabulary code.
  *
  * Run it after `./scripts/pnpm.sh run build:differential` as `node model-corpus/test/variant-matrix.ts --write`.
  *
@@ -13,6 +13,7 @@
  * that file rewritten, none when generation fails, and the file left untouched when it is already current.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,12 +35,16 @@ export type Outcome =
   | Readonly<{ refused: string }>
   | Readonly<{ unclassified: string }>;
 
-export type MatrixEntry = Readonly<{ id: string; bpmn: Bpmn; outcomes: Readonly<Record<ProfileId, Outcome>> }>;
+/**
+ * One variant's verdicts. `admittedBy` names the register relation under which a profile admits a form BPMN forbids
+ * (a CIB extension the profile selects); a forbidden form without it is refused under every profile.
+ */
+export type MatrixEntry = Readonly<{ id: string; bpmn: Bpmn; admittedBy?: string; outcomes: Readonly<Record<ProfileId, Outcome>> }>;
 
 /** The expression flavor a profile reads: the standards profile's Simple Boolean language, or CIB's JUEL. */
 type Flavor = Readonly<{ standard: boolean }>;
 
-type Variant = Readonly<{ id: string; bpmn: Bpmn; body: (flavor: Flavor) => string }>;
+type Variant = Readonly<{ id: string; bpmn: Bpmn; admittedBy?: string; body: (flavor: Flavor) => string }>;
 
 const definitions = [
   "none", "message", "timer", "error", "escalation", "cancel", "compensation", "conditional", "link", "signal", "terminate",
@@ -206,19 +211,28 @@ const flowVariants: readonly Variant[] = [
   { id: "flow.eventBasedGateway.twoArms", bpmn: "allowed", body: () =>
     start("Start") + `<bpmn:eventBasedGateway id="Gate"/>` + timerCatch("Arm") + messageCatch("Other") + end("End") + end("OtherEnd") +
     flowsXml("Start", "Gate", "Arm", "End") + flowsXml("Gate", "Other", "OtherEnd") },
-  // §13.3.1: an Activity whose only outflow is conditional is allowed; the token stays when the condition is false.
-  { id: "flow.activity.onlyConditionalOutflow", bpmn: "allowed", body: (flavor) =>
+  // §8.4.13 (:3025): a conditional Sequence Flow from an Activity MUST have another outgoing flow beside it. CIB
+  // evaluates the sole condition and rolls back when it is false (CIB-EXT-0053), as the kernel does under that relation
+  // with `activity-no-outgoing-flow`.
+  { id: "flow.activity.onlyConditionalOutflow", bpmn: "forbidden", admittedBy: "CIB-EXT-0053", body: (flavor) =>
     start("Start") + task("Task") + end("End") + flowsXml("Start", "Task") + flowXml("Flow_Task_End", "Task", "End", conditionExpression(flavor)) },
-  // §10.5.2 sets no MUST for a start Event's outgoing flow.
-  { id: "flow.startEvent.withoutOutgoing", bpmn: "allowed", body: () => start("Start") },
+  // §10.5.2 (:7430): a Start Event MUST be a source for a Sequence Flow; CIB ends the path at once (CIB-EXT-0054). The
+  // Message start's path holds the level's End Event, so only the missing outflow decides.
+  { id: "flow.startEvent.withoutOutgoing", bpmn: "forbidden", admittedBy: "CIB-EXT-0054", body: (flavor) =>
+    start("Start") + start("Other", definitionXml("message", flavor)) + task("Task") + end("End") + flowsXml("Other", "Task", "End") },
+  // §10.5.3 (:7490): if there is a Start Event, there MUST be at least one End Event; CIB ends each path where no flow
+  // leaves (CIB-EXT-0055).
+  { id: "flow.level.withoutEnd", bpmn: "forbidden", admittedBy: "CIB-EXT-0055", body: () =>
+    start("Start") + task("Task") + flowsXml("Start", "Task") },
   // §10.5.3 (:7538): an End Event MUST NOT be a source of a Sequence Flow.
   { id: "flow.endEvent.withOutgoing", bpmn: "forbidden", body: () =>
     start("Start") + end("Early") + task("Task") + end("End") + flowsXml("Start", "Early", "Task", "End") },
   // §10.5.2 (:7424): a Start Event MUST NOT be a target for Sequence Flows.
   { id: "flow.startEvent.withIncoming", bpmn: "forbidden", body: () =>
     start("Start") + task("Task") + start("Late") + end("End") + flowsXml("Start", "Task", "Late") + flowsXml("Late", "End") },
-  // §10.5.4 describes a catching Link without incoming flow but sets no MUST against one.
-  { id: "flow.linkCatch.withIncoming", bpmn: "allowed", body: () =>
+  // §10.5.2 (:7312): a catching Link is not allowed incoming Sequence Flows; §10.5.4 (:7739): a Link MUST NOT be both
+  // target and source of one. CIB passes the token on (CIB-EXT-0056).
+  { id: "flow.linkCatch.withIncoming", bpmn: "forbidden", admittedBy: "CIB-EXT-0056", body: () =>
     start("Start") + `<bpmn:intermediateCatchEvent id="Catch">${definitionXml("link", { standard: true })}</bpmn:intermediateCatchEvent>` +
     end("End") + flowsXml("Start", "Catch", "End") },
   // §10.3.5: an Event Sub-Process MUST NOT have any incoming or outgoing Sequence Flow.
@@ -229,10 +243,13 @@ const flowVariants: readonly Variant[] = [
     flowXml("Flow_Handler_After", "Handler", "After") },
   // §10.5.2 (:7302): a process with an End Event MUST have a start Event.
   { id: "flow.process.withoutStart", bpmn: "forbidden", body: () => task("Task") + end("End") + flowsXml("Task", "End") },
-  // Table 8.46 (:2878): gatewayDirection Unspecified and Mixed constrain no flows.
-  { id: "flow.gateway.unspecified", bpmn: "allowed", body: () =>
+  // §10.6.1 (:8723): a Gateway MUST merge or split, whatever its direction; CIB runs one that does neither by its kind
+  // (CIB-EXT-0057).
+  { id: "flow.gateway.unspecified", bpmn: "forbidden", admittedBy: "CIB-EXT-0057", body: () =>
     start("Start") + `<bpmn:exclusiveGateway id="Gate" gatewayDirection="Unspecified"/>` + end("End") + flowsXml("Start", "Gate", "End") },
-  { id: "flow.gateway.mixed", bpmn: "allowed", body: () =>
+  // §10.6.1 (:8729): a Mixed Gateway MUST have multiple incoming and multiple outgoing flows; CIB never reads the
+  // direction (CIB-LIM-0073), so the form is refused under every profile.
+  { id: "flow.gateway.mixed", bpmn: "forbidden", body: () =>
     start("Start") + `<bpmn:parallelGateway id="Gate" gatewayDirection="Mixed"/>` + end("End") + end("Other") +
     flowsXml("Start", "Gate", "End") + flowsXml("Gate", "Other") },
   // Table 8.46 (:2878): a Diverging Gateway MUST have no more than one incoming flow.
@@ -243,7 +260,7 @@ const flowVariants: readonly Variant[] = [
   { id: "flow.gateway.convergingTwoOutgoing", bpmn: "forbidden", body: () =>
     start("Start") + `<bpmn:parallelGateway id="Gate" gatewayDirection="Converging"/>` + end("End") + end("Other") +
     flowsXml("Start", "Gate", "End") + flowsXml("Gate", "Other") },
-  // §13.3.1 (:9254): executable Processes cannot have a false value for a Sequence Flow's isImmediate.
+  // §10.9 (:9254): executable Processes cannot have a false value for a Sequence Flow's isImmediate.
   { id: "flow.sequenceFlow.isImmediateFalse", bpmn: "forbidden", body: () =>
     start("Start") + task("Task") + end("End") + `<bpmn:sequenceFlow id="Flow_Start_Task" sourceRef="Start" targetRef="Task" isImmediate="false"/>` +
     flowsXml("Task", "End") },
@@ -292,9 +309,32 @@ export async function computeVariantMatrix(): Promise<readonly MatrixEntry[]> {
   for (const variant of variants()) {
     const outcomes = {} as Record<ProfileId, Outcome>;
     for (const profile of matrixProfiles) outcomes[profile] = await outcome(variant, profile);
-    entries.push({ id: variant.id, bpmn: variant.bpmn, outcomes });
+    entries.push({ id: variant.id, bpmn: variant.bpmn, ...(variant.admittedBy === undefined ? {} : { admittedBy: variant.admittedBy }), outcomes });
   }
   return entries;
+}
+
+/** The register relations each matrix profile selects, read from its `profile.json`. */
+export function matrixRelations(): Readonly<Record<ProfileId, readonly string[]>> {
+  const read = (profile: ProfileId): readonly string[] => (JSON.parse(readFileSync(
+    new URL(`../../profiles/${profile}/profile.json`, import.meta.url), "utf8")) as { bpmn?: { relationships?: string[] } }).bpmn?.relationships ?? [];
+  return Object.fromEntries(matrixProfiles.map((profile) => [profile, read(profile)])) as Record<ProfileId, readonly string[]>;
+}
+
+/**
+ * The guard's findings over `entries`: a form BPMN forbids that a profile admits without selecting the relation the
+ * variant names, or that a profile selecting that relation refuses, and a relation named on a form BPMN allows.
+ */
+export function verdictFindings(entries: readonly MatrixEntry[], relations: Readonly<Record<ProfileId, readonly string[]>>): string[] {
+  return entries.flatMap(({ id, bpmn, admittedBy, outcomes }) => {
+    if (bpmn === "allowed") return admittedBy === undefined ? [] : [`${id}: allowed by BPMN, yet admitted only by ${admittedBy}`];
+    return matrixProfiles.flatMap((profile) => {
+      const admitted = admittedBy !== undefined && relations[profile].includes(admittedBy);
+      const refused = "refused" in outcomes[profile];
+      if (admitted === !refused) return [];
+      return [`${profile} ${id}: ${admitted ? `refused although the profile selects ${admittedBy!}` : "admitted although BPMN forbids it"}`];
+    });
+  });
 }
 
 /** The committed file's text for `entries`. */

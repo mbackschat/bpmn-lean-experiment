@@ -2793,7 +2793,8 @@
     },
     {
       "id": "flow.activity.onlyConditionalOutflow",
-      "bpmn": "allowed",
+      "bpmn": "forbidden",
+      "admittedBy": "CIB-EXT-0053",
       "outcomes": {
         "bpmn-2.0.2": {
           "refused": "flow.soleConditionalOutflow"
@@ -2820,21 +2821,56 @@
     },
     {
       "id": "flow.startEvent.withoutOutgoing",
-      "bpmn": "allowed",
+      "bpmn": "forbidden",
+      "admittedBy": "CIB-EXT-0054",
       "outcomes": {
         "bpmn-2.0.2": {
           "refused": "start.withoutOutflow"
         },
         "cibseven-2.2.0": {
           "admitted": [
+            "messageStartEvent",
+            "noneEndEvent",
             "noneStartEvent",
-            "process"
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "admitted": [
+            "messageStartEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        }
+      }
+    },
+    {
+      "id": "flow.level.withoutEnd",
+      "bpmn": "forbidden",
+      "admittedBy": "CIB-EXT-0055",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "start.withoutEnd"
+        },
+        "cibseven-2.2.0": {
+          "admitted": [
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
           ]
         },
         "cibseven-2.2.0-scope-chain": {
           "admitted": [
             "noneStartEvent",
-            "process"
+            "process",
+            "sequenceFlow",
+            "userTask"
           ]
         }
       }
@@ -2871,7 +2907,8 @@
     },
     {
       "id": "flow.linkCatch.withIncoming",
-      "bpmn": "allowed",
+      "bpmn": "forbidden",
+      "admittedBy": "CIB-EXT-0056",
       "outcomes": {
         "bpmn-2.0.2": {
           "refused": "link.catchWithIncoming"
@@ -2943,7 +2980,8 @@
     },
     {
       "id": "flow.gateway.unspecified",
-      "bpmn": "allowed",
+      "bpmn": "forbidden",
+      "admittedBy": "CIB-EXT-0057",
       "outcomes": {
         "bpmn-2.0.2": {
           "refused": "gateway.neitherMergeNorSplit"
@@ -2970,7 +3008,7 @@
     },
     {
       "id": "flow.gateway.mixed",
-      "bpmn": "allowed",
+      "bpmn": "forbidden",
       "outcomes": {
         "bpmn-2.0.2": {
           "refused": "source.gatewayDirection"
