@@ -146,7 +146,7 @@ function sourceNames(entry: Mapping): readonly string[] {
  * builds yet (`mapping.structuredParameter`); outside `ioParameter` no syntax writes one
  * (`mapping.structuredParameter.dialect`).
  */
-function structuredSource(entry: Mapping): string {
+function structured(entry: Mapping): string {
   return entry.dialect === MappingDialect.IoParameter ? "mapping.structuredParameter" : "mapping.structuredParameter.dialect";
 }
 
@@ -157,7 +157,7 @@ function structuredSource(entry: Mapping): string {
  */
 function foldedAssociation(entry: Mapping): string | null {
   const source = mappingExpression(entry.source);
-  if (source === null) return structuredSource(entry);
+  if (source === null) return structured(entry);
   switch (source.tag) {
     case ExpressionTag.Variable:
       return null;
@@ -378,12 +378,12 @@ function juelCall(target: JuelCall, count: number): string | null {
  * an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
  * `camunda:out` copy marked `local="true"` reads only the source scope's own variables
  * (`CallableElementParameter.java:54-55`), a scope the kernel's variable model does not name, so it is refused under
- * every profile. A structured source is refused before anything else of its mapping is read (`structuredSource`).
+ * every profile. A structured source is refused before anything else of its mapping is read (`structured`).
  */
 export function mapping(evaluator: Evaluator, site: Site, entry: Mapping): string | null {
   switch (entry.source.tag) {
     case MappingSourceTag.Structured:
-      return structuredSource(entry);
+      return structured(entry);
     case MappingSourceTag.Expression:
       if (entry.scopeLocal) return "mapping.local";
       return scopedReference(site, entry) ?? associationItem(site, entry) ??

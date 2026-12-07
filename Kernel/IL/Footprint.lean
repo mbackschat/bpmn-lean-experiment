@@ -79,12 +79,13 @@ def conditionNames (retrigger : ConditionalRetrigger) (opening : Bool) (trigger 
   | .edge, false => expressionReads trigger.condition
 
 /-- What a structured value's node reads: a leaf's expression, a map's keys, and every name for a `camunda:script` node,
-which may read any variable. -/
+which may read any variable; a container's children are nodes of their own. -/
 def parameterNodeReads : ParameterNode → NameSet
   | .value body => expressionReads body
   | .list _ => {}
   | .map entries => entries.foldl (fun found entry => found.union (expressionReads entry.keyValue)) {}
   | .script _ => { all := true }
+  | .several _ => {}
 
 /-- What a mapping's source reads: an expression's reads (`expressionReads`), and a structured value's, its leaves and
 its map keys (`parameterNodeReads`). -/

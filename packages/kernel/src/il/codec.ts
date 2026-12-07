@@ -258,6 +258,7 @@ const parameterNode = inductive<ParameterNode>("ParameterNode", {
   [ParameterNodeTag.Script]: {
     payload: struct<ParameterScript>("ParameterScript", { format: string, source: option(string), resource: option(string) }),
   },
+  [ParameterNodeTag.Several]: { values: list(nat) },
 });
 
 const mappingSource = inductive<MappingSource>("MappingSource", {

@@ -715,6 +715,33 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
     [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false, unboundReference: false, unassociated: false }]);
 });
 
+// BpmnParseUtil.java:152-215: a holder of several child elements is a deployment error CIB raises, so it is carried for
+// admission to refuse; what CIB's parse ignores is refused by the reader, naming the element holding the parameters.
+test("a structured parameter's holder of several values is carried, and the content CIB ignores is refused", async () => {
+  const io = (parameter: string): string =>
+    model(`<bpmn:userTask id="U"><bpmn:extensionElements><camunda:inputOutput>${parameter}</camunda:inputOutput></bpmn:extensionElements></bpmn:userTask>`);
+  const nodes = async (parameter: string): Promise<unknown> =>
+    element(await program(io(parameter)), "U").activity.payload.envelope.inputs[0].source.structured.nodes;
+  const text = (value: string): Json => ({ value: { body: { literal: { value: { kind: "string", value } } } } });
+  assert.deepEqual(await nodes(`<camunda:inputParameter name="p"><camunda:list/><camunda:value>b</camunda:value></camunda:inputParameter>`),
+    [{ list: { items: [] } }, text("b"), { several: { values: [0, 1] } }]);
+  assert.deepEqual(await nodes(`<camunda:inputParameter name="p"><camunda:map><camunda:entry><camunda:value>a</camunda:value><camunda:value>b</camunda:value></camunda:entry></camunda:map></camunda:inputParameter>`),
+    [text("a"), text("b"), { several: { values: [0, 1] } },
+      { map: { entries: [{ key: "", keyValue: { literal: { value: { kind: "string", value: "" } } }, value: 2 }] } }]);
+  const refused = async (parameter: string): Promise<unknown> => {
+    const result = await read(io(parameter));
+    assert.equal(result.kind, "refused", JSON.stringify(result));
+    const { code, element: named } = result as Extract<KernelRead, { kind: "refused" }>;
+    return [code, named];
+  };
+  for (const parameter of [
+    `<camunda:inputParameter name="p"><camunda:map><camunda:entry key="k">v</camunda:entry><camunda:other/></camunda:map></camunda:inputParameter>`,
+    `<camunda:inputParameter name="p"><camunda:list><camunda:value>a<camunda:list/></camunda:value></camunda:list></camunda:inputParameter>`,
+    `<camunda:inputParameter name="p"><camunda:list>stray<camunda:value>a</camunda:value></camunda:list></camunda:inputParameter>`,
+    `<camunda:inputParameter name="p">stray<camunda:list/></camunda:inputParameter>`,
+  ]) assert.deepEqual(await refused(parameter), [ReadRefusalCode.UnknownExtension, "U"], parameter);
+});
+
 test("a candidate list's entries are trimmed as Java's String.trim trims them, and a bare last comma ends the list", async () => {
   const p = await program(model(`<bpmn:userTask id="U" camunda:candidateUsers="&#160;a ,b," camunda:candidateGroups=" g , h&#8195;"/>`));
   const user = element(p, "U").activity.payload.work.user.payload;

@@ -193,7 +193,7 @@ structure Ctx where
   program : Program
   evaluate : EvalContext → Expression → Evaluation
   /-- The value a structured mapping source builds from its node table (`MappingSource`), which `evaluateSource` reads;
-  `unsupported` until a feature builds one, as admission refuses every one (`mapping.structuredParameter`). -/
+  by default `unsupported` (`mapping.structuredParameter`), the answer of a registry that builds none. -/
   construct : EvalContext → List ParameterNode → Evaluation := fun _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: how a catch trigger catches a raised event (an exact Error or Escalation code before a catch-all),
   or `none` when it does not catch it. -/
@@ -296,8 +296,8 @@ def Ctx.evaluateSource (ctx : Ctx) (context : EvalContext) : MappingSource → E
 (`IoMapping.java:38-48`), against `reads earlier`, the context given the bindings `earlier` the mappings before it
 made. A failed source is read by the mapping's dialect: a Data Association's source is unavailable (`none`,
 BPMN 2.0.2 §10.4.2, which the caller decides on) and the later sources are still evaluated, an `ioParameter`
-expression rolls the command back with the evaluation's own code (CIB-EXT-0024), and a `callVariable` copy reads null
-(CIB-EXT-0021). The first rollback or `unsupported` ends the evaluation, so a later mapping is never reached, as in
+source, an expression or a structured value, rolls the command back with the evaluation's own code (CIB-EXT-0024),
+and a `callVariable` copy reads null (CIB-EXT-0021). The first rollback or `unsupported` ends the evaluation, so a later mapping is never reached, as in
 CIB, where the first throwing parameter ends the command. A target bound twice keeps its last value (`lastWrites`).
 Features share it here because they never import each other. -/
 def Ctx.evaluateMappingsWith (ctx : Ctx) (reads : List (String × Value) → EvalContext) (mappings : List Mapping) :

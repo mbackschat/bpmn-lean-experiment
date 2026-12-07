@@ -137,11 +137,13 @@ export function sourceReads(source: MappingSource): NameSet {
   return assertNever(source);
 }
 
+/** A container's children are nodes of their own, so it reads nothing itself. */
 function parameterNodeReads(node: ParameterNode): NameSet {
   switch (node.tag) {
     case ParameterNodeTag.Value:
       return expressionReads(node.body);
     case ParameterNodeTag.List:
+    case ParameterNodeTag.Several:
       return noNames;
     case ParameterNodeTag.Map:
       return node.entries.reduce((found, entry) => union(found, expressionReads(entry.keyValue)), noNames);

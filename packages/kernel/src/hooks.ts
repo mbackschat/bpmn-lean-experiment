@@ -390,7 +390,8 @@ export interface Ctx {
   readonly evaluate: (context: EvalContext, expression: Expression) => Evaluation;
   /**
    * The value a structured mapping source builds from its node table (`MappingSource`), which `ctxEvaluateSource`
-   * reads; `Hooks.construct`'s default is `unsupported` `mapping.structuredParameter`, as admission refuses every one.
+   * reads; `Hooks.construct`'s default is `unsupported` `mapping.structuredParameter`, the answer of a registry that
+   * builds none.
    */
   readonly construct: (context: EvalContext, nodes: readonly ParameterNode[]) => Evaluation;
   /** Subscriptions: how a catch trigger catches a raised event, or `null` when it does not catch it. */
@@ -537,11 +538,11 @@ export function ctxEvaluateSource(ctx: Ctx, context: EvalContext, source: Mappin
  * Evaluate each mapping's source in document order, as CIB runs a parameter list one at a time (`IoMapping.java:38-48`),
  * against `reads(earlier)`, the context given the bindings `earlier` the mappings before it made. A failed source is
  * read by the mapping's dialect: a Data Association's source is unavailable (`null`, BPMN 2.0.2 §10.4.2, which the
- * caller decides on) and the later sources are still evaluated, an `ioParameter` expression rolls the command back with
- * the evaluation's own code (CIB-EXT-0024), and a `callVariable` copy reads null (CIB-EXT-0021). The first rollback or
- * `unsupported` ends the evaluation, so a later mapping is never reached, as in CIB, where the first throwing parameter
- * ends the command. A target bound twice keeps its last value (`lastWrites`). Features share it here because they
- * never import each other.
+ * caller decides on) and the later sources are still evaluated, an `ioParameter` source, an expression or a structured
+ * value, rolls the command back with the evaluation's own code (CIB-EXT-0024), and a `callVariable` copy reads null
+ * (CIB-EXT-0021). The first rollback or `unsupported` ends the evaluation, so a later mapping is never reached, as in
+ * CIB, where the first throwing parameter ends the command. A target bound twice keeps its last value (`lastWrites`).
+ * Features share it here because they never import each other.
  */
 export function ctxEvaluateMappingsWith(
   ctx: Ctx,

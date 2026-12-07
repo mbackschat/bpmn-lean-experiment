@@ -112,7 +112,7 @@ def scopedReference (site : Site) (entry : Mapping) : Option String :=
 its value is built from a `camunda:list`, `map` or `script` (`BpmnParseUtil.java:152-239`), which no kernel mapping
 builds yet (`mapping.structuredParameter`); outside `ioParameter` no syntax writes one
 (`mapping.structuredParameter.dialect`). -/
-def structuredSource (entry : Mapping) : String :=
+def structured (entry : Mapping) : String :=
   if entry.dialect == .ioParameter then "mapping.structuredParameter" else "mapping.structuredParameter.dialect"
 
 /-- A Data Association folded into a Multi-Instance loop, whose names take its first source: one with several sources
@@ -120,7 +120,7 @@ or none (`data.associationSources`, BPMN 2.0.2 §10.4.2) or a transformation (`m
 a Data Association's) would be read as something it does not say. -/
 def foldedAssociation (entry : Mapping) : Option String :=
   match entry.source with
-  | .structured _ => some (structuredSource entry)
+  | .structured _ => some (structured entry)
   | .expression (.variable _) => none
   | .expression (.unread form) => some form.refusal
   | .expression (.foreign _ _) => some "mapping.expression"
@@ -268,10 +268,10 @@ def valueSource (evaluator : Evaluator) (site : Site) (cib : Bool) : Expression 
 an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
 `camunda:out` copy marked `local="true"` reads only the source scope's own variables (`CallableElementParameter.java:54-55`),
 a scope the kernel's variable model does not name, so it is refused under every profile. A structured source is refused
-before anything else of its mapping is read (`structuredSource`). -/
+before anything else of its mapping is read (`structured`). -/
 def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option String :=
   match entry.source with
-  | .structured _ => some (structuredSource entry)
+  | .structured _ => some (structured entry)
   | .expression body =>
     let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
     scopeLocal <|> scopedReference site entry <|> associationItem site entry <|>
