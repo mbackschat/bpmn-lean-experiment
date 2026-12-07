@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:manual-task-split-merge:site-visit",
     "sourceSha256": "d6fef30be2019d7155eec039ea5f1913925d9e196d34ca1f0867c3b1e96d209c",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

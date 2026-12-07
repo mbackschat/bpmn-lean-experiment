@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:escalation-multi-instance:batches",
     "sourceSha256": "6148b18f7af87419f2cc4f033520de03a8bbd7a24b6041d2c6aa570b8bee7432",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

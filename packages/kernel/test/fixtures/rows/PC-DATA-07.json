@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:account-opening",
     "sourceSha256": "d8b65bf011e7b3798a7013b3ce92285ecac45353db5fa5af620a70316f8fbc78",
     "profile": "cibseven-2.2.0-scope-chain",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

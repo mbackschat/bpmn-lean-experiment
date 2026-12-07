@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.local/tests/message-start",
     "sourceSha256": "41901ab8ce778e33daa143af1d2a23e4ef42916fa5181801cdf3df825f9389a4",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

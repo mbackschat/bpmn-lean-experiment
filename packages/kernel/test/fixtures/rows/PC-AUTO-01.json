@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:configured-task",
     "sourceSha256": "0e50a82a24ac4f2a61e1ddafcc2cf4d2e71b7beffcfb6c06bd5120ce100934ba",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

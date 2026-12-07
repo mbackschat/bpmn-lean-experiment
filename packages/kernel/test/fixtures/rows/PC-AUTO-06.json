@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:script-scoped-subprocess",
     "sourceSha256": "8bc046f4aa2e62be1198667df1c0e3fd97c80a86d7b9d2858ac217b71dccbbeb",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

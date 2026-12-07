@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.org/transaction-withdrawal",
     "sourceSha256": "9cbf9d029ef1246b55b3429160fafaac4786dd1b99e41a827c8fcf41414632ee",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

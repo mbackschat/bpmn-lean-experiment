@@ -13,6 +13,7 @@
  * block is refused, `reader.unknownAttribute` or `reader.unknownExtension`, although CIB ignores it.
  */
 import { asElementArray } from "../moddle-graph.js";
+import { valueSource } from "./data.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { ReadRefusal, ReadRefusalCode, extensionLocalName, extensionNamespaceOf, optionalId } from "./model.js";
 import type { ReadContext } from "./model.js";
@@ -104,7 +105,11 @@ function formRef(ctx: ReadContext, element: ElementRecord): KernelJson {
   return { key, binding: ctx.attribute(element, "formRefBinding"), version: ctx.attribute(element, "formRefVersion") };
 }
 
-/** `element`'s form (`Kernel.FormMetadata`): its `camunda:formKey`, its fields and its `camunda:formRef`. */
+/**
+ * `element`'s form (`Kernel.FormMetadata`): its `camunda:formKey`, a literal or, holding an expression marker, an
+ * expression as CIB evaluates it (`BpmnParse.java:2850-2858`), its fields and its `camunda:formRef`.
+ */
 export function formMetadata(ctx: ReadContext, element: ElementRecord): KernelJson {
-  return { key: ctx.attribute(element, "formKey"), fields: formFields(ctx, element), ref: formRef(ctx, element) };
+  const key = ctx.attribute(element, "formKey");
+  return { key: key === null ? null : valueSource(key), fields: formFields(ctx, element), ref: formRef(ctx, element) };
 }

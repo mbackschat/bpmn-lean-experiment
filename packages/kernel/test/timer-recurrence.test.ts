@@ -35,7 +35,7 @@ function run(program: Program, state: State | null, stimulus: Json): Outcome {
   return step(program, state, input.value[1]);
 }
 
-type Timer = { deadlineMs: number; recurrence: { rule: Json; remaining: number | null; repeatOffsetMs: number } | null };
+type Timer = { deadlineMs: number; recurrence: { rule: Json; remaining: number | null; repeatOffsetMs: number } | null; retries: number | null };
 
 const period = (over: Json): Json => ({ years: 0, months: 0, days: 0, hours: 0, minutes: 0, seconds: 0, millis: 0, ...over });
 
@@ -83,6 +83,7 @@ test("an armed cycle keeps its period's calendar components as CIB stores its re
     recurrence: {
       rule: { tag: "interval", value: { period: period({ minutes: 1, seconds: 30 }), start: null, finish: null } }, remaining: 2, repeatOffsetMs: 0,
     },
+    retries: null,
   }]);
 });
 
@@ -91,7 +92,7 @@ test("a Cron cycle fires at each next match after the deadline it fired at", () 
   assert.equal(admit(program), null);
   let state = started(program);
   assert.deepEqual(timers(state, "B").map((open) => open.detail), [
-    { deadlineMs: 30_000, recurrence: { rule: { tag: "cron", text: "0/30 * * * * ?" }, remaining: null, repeatOffsetMs: 0 } },
+    { deadlineMs: 30_000, recurrence: { rule: { tag: "cron", text: "0/30 * * * * ?" }, remaining: null, repeatOffsetMs: 0 }, retries: null },
   ]);
   const fired = fire(program, state, "B", 30_000, 1);
   assert.ok(fired.ok, fired.ok ? "" : fired.failure.code);
@@ -102,7 +103,7 @@ test("a Cron cycle fires at each next match after the deadline it fired at", () 
 test("a cycle on an interrupting boundary waits for its first occurrence only", () => {
   const program = hostProgram("R3/PT10S", true);
   assert.equal(admit(program), null);
-  assert.deepEqual(timers(started(program), "B").map((open) => open.detail), [{ deadlineMs: 10_000, recurrence: null }]);
+  assert.deepEqual(timers(started(program), "B").map((open) => open.detail), [{ deadlineMs: 10_000, recurrence: null, retries: null }]);
 });
 
 test("a cycle on a catch Event waits for its first occurrence only", () => {
@@ -112,7 +113,7 @@ test("a cycle on a catch Event waits for its first occurrence only", () => {
   const decoded = decodeProgram(json);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.equal(admit(decoded.value), null);
-  assert.deepEqual(timers(started(decoded.value), "T").map((open) => open.detail), [{ deadlineMs: 10_000, recurrence: null }]);
+  assert.deepEqual(timers(started(decoded.value), "T").map((open) => open.detail), [{ deadlineMs: 10_000, recurrence: null, retries: null }]);
 });
 
 const refused: ReadonlyArray<readonly [string, string]> = [

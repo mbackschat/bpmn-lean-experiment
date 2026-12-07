@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:exclusive-choice-compositions:no-default-split",
     "sourceSha256": "667433a5930cb2bfb90ffa39d71ed01bede27b40d9563000b9a4d90faba95007",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

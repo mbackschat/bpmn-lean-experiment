@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:compensation-handler-form-refusals:esp-at-process-level",
     "sourceSha256": "6bdeef46ecf2edfd9c728a065954f7ef259ad87484376e583245979c0310393f",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

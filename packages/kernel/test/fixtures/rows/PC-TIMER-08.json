@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:row-fixtures:PC-TIMER-08",
     "sourceSha256": "1d117e14af53296303eb2e0475d0e7fe6874212dcd3998064eb21a6054d3bec1",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

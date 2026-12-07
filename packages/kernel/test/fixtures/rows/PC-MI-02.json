@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:multi-instance-service-task:parallel-cardinality",
     "sourceSha256": "f6bab8130cc4892dc26ba7942276d8f1864ab8ad50afd2ab55f0871f18a27aa9",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

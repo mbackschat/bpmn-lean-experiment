@@ -134,11 +134,13 @@ export enum CommandActionTag {
 
 /**
  * An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a command
- * issued against an incident that has since been resolved or reopened is rejected rather than applied to another one.
+ * issued against an incident that has since been resolved or reopened is rejected rather than applied to another one. A
+ * retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry and no
+ * due date are accepted until the job model's stage reads them (`step/inputs.ts`).
  */
 export type CommandAction =
   | { readonly tag: CommandActionTag.CompleteUserTask; readonly values: readonly Binding[] }
-  | { readonly tag: CommandActionTag.RetryIncident; readonly generation: number }
+  | { readonly tag: CommandActionTag.RetryIncident; readonly generation: number; readonly retries: number; readonly dueMs: number | null }
   | { readonly tag: CommandActionTag.CancelIncidentProcess; readonly generation: number }
   | { readonly tag: CommandActionTag.SetVariables; readonly values: readonly Binding[] }
   | { readonly tag: CommandActionTag.RemoveVariables; readonly names: readonly string[] };
@@ -182,7 +184,7 @@ export type EffectOutcome =
       readonly message: string | null;
       readonly outputs: readonly Binding[];
     }
-  | { readonly tag: EffectOutcomeTag.TechnicalFailure }
+  | { readonly tag: EffectOutcomeTag.TechnicalFailure; readonly message: string | null }
   | { readonly tag: EffectOutcomeTag.Unsupported; readonly code: string };
 
 export interface EffectInput {

@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:terminate-end",
     "sourceSha256": "dc1626de4e85d318ad99c4e0841e2b25dd1e09dadea09bc1ab84384dcf1f7e8c",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

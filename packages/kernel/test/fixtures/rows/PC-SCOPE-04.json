@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:test:supplier-onboarding",
     "sourceSha256": "5a34dfb4272520cecf3c23971f295bcf44a8bc27a5513166d0c0c8cc56d828f1",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

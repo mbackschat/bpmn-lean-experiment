@@ -270,8 +270,13 @@ const commandActions = kindTable<CommandActionTag, (json: unknown) => CommandAct
     return { tag: CommandActionTag.CompleteUserTask, values: bindingsAt(json, "values") };
   },
   [CommandActionTag.RetryIncident]: (json) => {
-    fields(json, ["kind", "generation"]);
-    return { tag: CommandActionTag.RetryIncident, generation: get(nat.decode(objValD(json, "generation"))) };
+    fields(json, ["kind", "generation"], ["retries", "dueMs"]);
+    const retries = optionalField(json, "retries");
+    const dueMs = optionalField(json, "dueMs");
+    return {
+      tag: CommandActionTag.RetryIncident, generation: get(nat.decode(objValD(json, "generation"))),
+      retries: retries === undefined ? 1 : get(nat.decode(retries)), dueMs: dueMs === undefined ? null : get(nat.decode(dueMs)),
+    };
   },
   [CommandActionTag.CancelIncidentProcess]: (json) => {
     fields(json, ["kind", "generation"]);
@@ -364,8 +369,8 @@ const effectOutcomes = kindTable<EffectOutcomeTag, (json: unknown) => EffectOutc
     return { tag: EffectOutcomeTag.BusinessFailure, code, message, outputs: bindingsAt(json, "outputs") };
   },
   [EffectOutcomeTag.TechnicalFailure]: (json) => {
-    fields(json, ["kind"]);
-    return { tag: EffectOutcomeTag.TechnicalFailure };
+    fields(json, ["kind"], ["message"]);
+    return { tag: EffectOutcomeTag.TechnicalFailure, message: optionalString(json, "message") };
   },
   [EffectOutcomeTag.Unsupported]: (json) => {
     fields(json, ["kind", "code"]);

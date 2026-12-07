@@ -109,7 +109,13 @@ def startTriggerFromJson (json : Json) : Except String StartTrigger := do
 def commandActionFromJson (json : Json) : Except String CommandAction := do
   match ← kindOf json with
   | "completeUserTask" => fields json ["kind", "values"]; pure (.completeUserTask (← bindingsAt json "values"))
-  | "retryIncident" => fields json ["kind", "generation"]; pure (.retryIncident (← json.getObjValAs? Nat "generation"))
+  | "retryIncident" =>
+    fields json ["kind", "generation"] ["retries", "dueMs"]
+    let generation ← json.getObjValAs? Nat "generation"
+    -- Read through the bounded `FromJson Nat` (guard 11), only when the member is present.
+    let retries ← if (optionalField json "retries").isSome then json.getObjValAs? Nat "retries" else pure 1
+    let dueMs ← if (optionalField json "dueMs").isSome then some <$> json.getObjValAs? Nat "dueMs" else pure none
+    pure (.retryIncident generation retries dueMs)
   | "cancelIncidentProcess" =>
     fields json ["kind", "generation"]
     pure (.cancelIncidentProcess (← json.getObjValAs? Nat "generation"))
@@ -145,7 +151,7 @@ def effectOutcomeFromJson (json : Json) : Except String EffectOutcome := do
     fields json ["kind", "code", "outputs"] ["message"]
     pure (.businessFailure (← json.getObjValAs? String "code") (← optionalString json "message")
       (← bindingsAt json "outputs"))
-  | "technicalFailure" => fields json ["kind"]; pure .technicalFailure
+  | "technicalFailure" => fields json ["kind"] ["message"]; pure (.technicalFailure (← optionalString json "message"))
   | "unsupported" => fields json ["kind", "code"]; pure (.unsupported (← json.getObjValAs? String "code"))
   | other => throw s!"unknown effect outcome kind {other}"
 

@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.local/addressless-receive-task",
     "sourceSha256": "8cd4ab3670897b60e8a68152e5021bc5f684c5522115a28a2fa46621d68ba3aa",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

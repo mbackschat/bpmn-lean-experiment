@@ -93,7 +93,7 @@ test("every element header names its source identifier, and a called process its
   }]);
 });
 
-test("a process's camunda:versionTag is carried: a called process's in its definition, the root's beside the program", async () => {
+test("a process's camunda:versionTag is carried: a called process's in its definition, the root's in the program's identity", async () => {
   const xml = (rootTag: string): string => `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="${camunda}" id="D" targetNamespace="urn:t">
 <bpmn:process id="P" isExecutable="true"${rootTag}><bpmn:callActivity id="Call" calledElement="Q"/></bpmn:process>
@@ -102,8 +102,10 @@ test("a process's camunda:versionTag is carried: a called process's in its defin
   assert.equal(tagged.kind, "read", JSON.stringify(tagged));
   const { program: p, versionTag } = tagged as Extract<KernelRead, { kind: "read" }>;
   assert.equal(versionTag, "v7");
+  assert.deepEqual([(p as Json).identity.version, (p as Json).identity.versionTag], [null, "v7"]);
   assert.equal((p as Json).processes[0].definition.versionTag, "stable");
-  assert.equal(((await read(xml(""))) as Extract<KernelRead, { kind: "read" }>).versionTag, null);
+  const untagged = (await read(xml(""))) as Extract<KernelRead, { kind: "read" }>;
+  assert.deepEqual([untagged.versionTag, (untagged.program as Json).identity.versionTag], [null, null]);
 });
 
 test("each process and Sub-Process declares its Properties, Data Objects and a process its Data Inputs and Outputs", async () => {
@@ -639,7 +641,7 @@ test("every User Task assignment and date attribute the BPMN sets is populated",
     assignee: { expression: { body: { variable: { name: "who" } } } },
     candidateUsers: [{ literal: { value: "a" } }, { literal: { value: "b" } }],
     candidateGroups: [{ literal: { value: "g" } }],
-    form: { key: "form", fields: [], ref: null },
+    form: { key: { literal: { value: "form" } }, fields: [], ref: null },
     dueDate: { literal: { value: "2030-01-01" } },
     followUpDate: { expression: { body: { variable: { name: "later" } } } },
     priority: { literal: { value: "7" } },

@@ -74,7 +74,16 @@ test("a Start Event's form is read as a User Task's is, on every start, for admi
   const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
   assert.deepEqual(program.retainedExtensions, []);
   const element = program.elements.find((entry: Json) => (Object.values(entry)[0] as Json).header.id === "U");
-  assert.deepEqual(element.start.payload.form, { key: "embedded:app:forms/request.html", fields: [["order", "string"]], ref: null });
+  assert.deepEqual(element.start.payload.form,
+    { key: { literal: { value: "embedded:app:forms/request.html" } }, fields: [["order", "string"]], ref: null });
+});
+
+test("a form key holding an expression marker is read as the expression CIB evaluates it as", async () => {
+  const result = await readOf(`<bpmn:startEvent id="U" camunda:formKey="\${form}"/>`);
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+  const element = program.elements.find((entry: Json) => (Object.values(entry)[0] as Json).header.id === "U");
+  assert.deepEqual(element.start.payload.form.key, { expression: { body: { variable: { name: "form" } } } });
 });
 
 test("a Start Event's camunda:formHandlerClass stays unconsumed, so admission refuses it as a retained extension", async () => {

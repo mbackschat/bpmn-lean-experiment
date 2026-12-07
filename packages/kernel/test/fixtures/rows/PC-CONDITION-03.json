@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:conditional-catch:race",
     "sourceSha256": "b580076d2de9e75d6c6c7e9ca911397773a8f145f678284bb99574de72e53dd2",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

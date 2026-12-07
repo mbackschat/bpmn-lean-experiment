@@ -20,7 +20,7 @@ export interface FormRef { readonly key: string; readonly binding: string | null
  * (`Admission.Work.form`); every other detail of the form is inert (`bpmn-source`'s `form.ts`).
  */
 export interface FormMetadata {
-  readonly key: string | null;
+  readonly key: ValueSource | null;
   readonly fields: readonly (readonly [string, string])[];
   readonly ref: FormRef | null;
 }

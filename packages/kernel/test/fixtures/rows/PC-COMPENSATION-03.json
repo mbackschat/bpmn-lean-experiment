@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:inclusive-join-compositions:scoped-join-counted",
     "sourceSha256": "e9aef1fbf668ad03dcf6186c68c55abf1fca540082a37ec8f890082da705c753",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

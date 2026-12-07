@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.local/cibseven-probes/service-task-effect",
     "sourceSha256": "669083696c1706836fcaa487f7f5623408f658fb721145a8111a8b00b7fd7c7d",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

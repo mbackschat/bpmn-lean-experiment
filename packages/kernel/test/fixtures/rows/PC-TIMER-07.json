@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:timer-event-subprocess",
     "sourceSha256": "45e8cdfd85dd9f039a519866746558abdccfe41b60264e5d787400b255260656",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.local/scenarios/sequential-user-task",
     "sourceSha256": "b5704a6d526ce5029e21b2de214653860bb23f7ed6169c4d912cd2412486378d",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

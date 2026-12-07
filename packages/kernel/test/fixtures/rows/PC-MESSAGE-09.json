@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:message-throw-retry",
     "sourceSha256": "d8a8ff312f334a31adeaa4390409248472ab60c4b0abde9ea7055ee6fd94c383",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

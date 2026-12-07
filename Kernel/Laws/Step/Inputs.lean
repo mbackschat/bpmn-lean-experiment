@@ -146,7 +146,7 @@ theorem step_unknown {hooks : Hooks} {program : Program} {state : State} {input 
     simp only [inputCtx] at items details occurrences
     cases data.action with
     | completeUserTask values => simp [items]
-    | retryIncident generation => simp [details]
+    | retryIncident generation retries dueMs => simp [details]
     | cancelIncidentProcess generation => simp [details]
     | setVariables values =>
       simp only [occurrences, SeqRight.seqRight, Except.bind]
@@ -210,11 +210,15 @@ theorem command_ok {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state afte
       split at ran
       · exact .completeUserTask (Laws.Hooks.item?_mem found) ‹_› ran
       · simp at ran
-  | retryIncident generation =>
+  | retryIncident generation retries dueMs =>
     simp only [action] at ran
     split at ran
     · simp at ran
-    · exact .retryIncident (Laws.Hooks.itemDetail?_mem ‹_›) (Laws.Hooks.itemDetail?_view ‹_›) ran
+    · split at ran
+      · simp at ran
+      · split at ran
+        · simp at ran
+        · exact .retryIncident (Laws.Hooks.itemDetail?_mem ‹_›) (Laws.Hooks.itemDetail?_view ‹_›) ran
   | cancelIncidentProcess generation =>
     simp only [action] at ran
     split at ran

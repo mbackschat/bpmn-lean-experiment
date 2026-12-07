@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:conditional-esp:called",
     "sourceSha256": "22885dd1f103458d6ae63c4f9996860dc9b5679c991860addc6475b385a1c726",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

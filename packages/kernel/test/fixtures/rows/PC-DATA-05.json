@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.org/scenarios/activity-data-input-review",
     "sourceSha256": "d495a656950873515d17b25f4dd8a45bd4edcaceea85a30695b3d217d37e779d",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

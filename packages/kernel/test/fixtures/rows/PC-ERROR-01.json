@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:error-null-message:weigh-parcel",
     "sourceSha256": "b2ced7947386c190256a5160edeec67257b1b215042bd813c39c922d8ed84486",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

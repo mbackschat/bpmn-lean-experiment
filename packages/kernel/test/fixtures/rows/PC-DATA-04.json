@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:scope-data-visibility:repeated-lifetimes",
     "sourceSha256": "01e8be009f5b868452466db1a6219266c1204e786dec642a197f3bf1318b563f",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

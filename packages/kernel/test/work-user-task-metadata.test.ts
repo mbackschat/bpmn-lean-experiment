@@ -29,19 +29,19 @@ test("a User Task publishes its literal assignment and form metadata", () => {
   assert.deepEqual(published({
     name: text("Triage case"), assignee: text("alice"), candidateUsers: [text("bob"), text("carol")],
     candidateGroups: [text("triagers"), text("leads")],
-    form: { key: "embedded:app:forms/triage.html", fields: [["route", "string"], ["urgent", "boolean"]], ref: null },
+    form: { key: text("embedded:app:forms/triage.html"), fields: [["route", "string"], ["urgent", "boolean"]], ref: null },
     dueDate: text("2026-12-31T00:00:00Z"), followUpDate: text("2026-12-24T00:00:00Z"), priority: text("070"), description: null,
   }), {
     name: "Triage case", assignee: "alice", candidateUsers: ["bob", "carol"], candidateGroups: ["triagers", "leads"],
     formKey: "embedded:app:forms/triage.html", formFields: [["route", "string"], ["urgent", "boolean"]],
-    dueDate: "2026-12-31T00:00:00Z", followUpDate: "2026-12-24T00:00:00Z", priority: 70, inputs: [],
+    dueDate: "2026-12-31T00:00:00Z", followUpDate: "2026-12-24T00:00:00Z", priority: 70, inputs: [], description: null,
   });
 });
 
 test("a metadata-free User Task publishes no metadata", () => {
   assert.deepEqual(published({}), {
     name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-    followUpDate: null, priority: null, inputs: [],
+    followUpDate: null, priority: null, inputs: [], description: null,
   });
 });
 

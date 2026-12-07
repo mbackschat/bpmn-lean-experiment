@@ -281,7 +281,7 @@ function throwMessage(ctx: Ctx, record: MessageThrow, occurrence: Occurrence, le
   if (!issuer.ok) return failedWith(issuer.failure);
   return committed(openItem(state, {
     tag: OpenKindTag.Effect,
-    detail: { protocol: record.binding.protocol, operation: record.binding.operation, arguments: [], failures: 0, send: null, issuer: issuer.value },
+    detail: { protocol: record.binding.protocol, operation: record.binding.operation, arguments: [], failures: 0, send: null, issuer: issuer.value, retries: null },
   }, occurrence));
 }
 

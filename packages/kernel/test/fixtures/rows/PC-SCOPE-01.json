@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:expense-claim-review",
     "sourceSha256": "9bf2da91734cbabcec42d0dca35ce4a2f24d2e8030dea94a197b5656ab1706bb",
     "profile": "cibseven-2.2.0-scope-chain",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:timer-boundary-hosts",
     "sourceSha256": "fae4eee5320401362b09e472fd29c55f6e014f7f4e0038cef14a532fdc949e67",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

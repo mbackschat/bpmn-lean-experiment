@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:expression-cardinality-and-collections:expression-probes",
     "sourceSha256": "00af21f167758bc5f997c8d55c947826457228d82e5641fb62b9f86ac11d844f",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

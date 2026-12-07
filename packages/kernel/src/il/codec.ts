@@ -387,7 +387,7 @@ const callBinding = inductive<CallBinding>("CallBinding", {
 });
 
 const formRef = struct<FormRef>("FormRef", { key: string, binding: option(string), version: option(string) });
-const formMetadata = struct<FormMetadata>("FormMetadata", { key: option(string), fields: list(pair(string, string)), ref: option(formRef) });
+const formMetadata = struct<FormMetadata>("FormMetadata", { key: option(valueSource), fields: list(pair(string, string)), ref: option(formRef) });
 
 const work = inductive<Work>("Work", {
   [WorkTag.None]: {},
@@ -673,6 +673,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
 const program = struct<Program>("Program", {
   identity: struct("ProgramIdentity", {
     processId: string, namespace: option(string), sourceSha256: string, profile: string, deployment: option(nat),
+    version: option(nat), versionTag: option(string),
   }),
   options: profileOptions,
   elements: list(element),

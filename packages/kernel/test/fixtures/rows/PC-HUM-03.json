@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.local/receive-task-phase-zero",
     "sourceSha256": "2793f384239ccc0cc4fd9a6d558b53f97c8a3ec724083cf1702d684861397b2a",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:row-fixtures:PC-JOURNEY-01",
     "sourceSha256": "5061d26e638050a2ef728527c2c4bf8a6abcb290dc5b95d96edd02b87a6b7a7b",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

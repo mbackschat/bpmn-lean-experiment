@@ -69,6 +69,7 @@ import {
   copiedMappings,
   itemRefEquals,
   mappingExpression,
+  valueSourceLiteral,
 } from "../il/types.js";
 import * as Decision from "./work/decision.js";
 
@@ -425,11 +426,6 @@ function ruleAcrossDeployments(program: Program, header: Header): string | null 
   return deployment !== null && deployment !== program.identity.deployment ? "work.rule.acrossDeployments" : null;
 }
 
-/** A model string CIB evaluates as an expression: it holds `${` or `#{`, the reader's own marker. */
-function expressionText(value: string): boolean {
-  return value.includes("${") || value.includes("#{");
-}
-
 /**
  * A User Task field under the profile's evaluator: a literal `admitted` reads, or under `Evaluator.Juel` an expression the
  * Task fields level reads (`reading`), which `userTaskDetail` in `feature/work.ts` evaluates when the task opens; under
@@ -466,7 +462,7 @@ const startFormCodes: FormCodes = { key: "start.formKey", ref: "start.formRef", 
  * a reference names a deployed form the kernel has none of (OD6), and a field needs an id and one of `formFieldTypes`.
  */
 function form(codes: FormCodes, metadata: FormMetadata): string | null {
-  if (metadata.key !== null && expressionText(metadata.key)) return codes.key;
+  if (metadata.key !== null && valueSourceLiteral(metadata.key) === null) return codes.key;
   if (metadata.ref !== null) return codes.ref;
   if (metadata.fields.some(([key, type]) => key.length === 0 || !formFieldTypes.includes(type))) return codes.field;
   return null;

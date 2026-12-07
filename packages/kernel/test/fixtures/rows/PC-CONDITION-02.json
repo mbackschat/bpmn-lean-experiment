@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:call-binding-population:review",
     "sourceSha256": "ff3eccd836de2d17499c0a26353010a0748891e6e0c7017d693018afc78c046e",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

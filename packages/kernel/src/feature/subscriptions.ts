@@ -304,7 +304,7 @@ function timerDetail(ctx: Ctx, arming: Arming, trigger: TimerTrigger): Result<Ti
       const armedTimer = armTimer(arming.values.nowMs, classified.parsed);
       // dynamic-only: the deadline depends on the arming instant.
       if (armedTimer === null) return failed(FailureTag.Unsupported, "timer-deadline");
-      return committed({ deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null });
+      return committed({ deadlineMs: armedTimer.deadlineMs, recurrence: arming.repeats ? armedTimer.recurrence : null, retries: null });
     }
     case ClassifiedTag.Outside:
       return failed(FailureTag.Unsupported, dynamicCode(classified.code));
@@ -651,7 +651,7 @@ function afterFiring(state: State, item: OpenItem): readonly [State, OccurrenceI
   if (followed === null) return [closed, item.id.occurrence];
   const next: OpenKind = {
     tag: OpenKindTag.Timer,
-    detail: { deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining } },
+    detail: { deadlineMs: followed[0], recurrence: { ...recurrence, remaining: followed[1].remaining }, retries: null },
   };
   return [openSubscription(closed, next, item.element, item.scope, item.attachedTo, item.passive)[0], item.id.occurrence];
 }

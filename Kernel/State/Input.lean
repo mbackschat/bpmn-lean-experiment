@@ -110,10 +110,11 @@ structure StartInput where
 
 /-- An incident command names the incident's `generation` (`IncidentDetail.generation`) beside its occurrence, so a
 command issued against an incident that has since been resolved or reopened is rejected rather than applied to another
-one. -/
+one. A retry carries the retries CIB's `setJobRetries` sets and the due date it may move the job to; only one retry
+and no due date are accepted until the job model's stage reads them (`Step.command`). -/
 inductive CommandAction where
   | completeUserTask (values : List (String × Value))
-  | retryIncident (generation : Nat)
+  | retryIncident (generation : Nat) (retries : Nat := 1) (dueMs : Option Nat := none)
   | cancelIncidentProcess (generation : Nat)
   | setVariables (values : List (String × Value))
   | removeVariables (names : List String)
@@ -145,7 +146,7 @@ reports a transport or infrastructure failure through it: those are host outcome
 inductive EffectOutcome where
   | success (outputs : List (String × Value))
   | businessFailure (code : String) (message : Option String) (outputs : List (String × Value))
-  | technicalFailure
+  | technicalFailure (message : Option String := none)
   | unsupported (code : String)
 
 structure EffectInput where

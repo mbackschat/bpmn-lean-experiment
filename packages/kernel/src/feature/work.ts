@@ -47,6 +47,7 @@ import {
   type Value,
   type ValueSource,
   workResults,
+  valueSourceLiteral,
 } from "../il/types.js";
 import {
   EffectOutcomeTag,
@@ -399,12 +400,13 @@ function userTaskDetail(ctx: Ctx, context: EvalContext, task: UserWork, inputs: 
     assignee: assignee.value,
     candidateUsers: candidateUsers.value,
     candidateGroups: candidateGroups.value,
-    formKey: task.form.key,
+    formKey: task.form.key === null ? null : valueSourceLiteral(task.form.key),
     formFields: task.form.fields,
     dueDate: dueDate.value,
     followUpDate: followUpDate.value,
     priority: priority.value,
     inputs,
+    description: null,
   });
 }
 
@@ -492,7 +494,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       return committed(openWork({
         tag: OpenKindTag.Effect,
         detail: {
-          protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value,
+          protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value, retries: null,
         },
       }, header, payload, occurrence, entered));
     }
@@ -506,7 +508,7 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
         tag: OpenKindTag.Effect,
         detail: {
           protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0,
-          send: null, issuer: issuer.value,
+          send: null, issuer: issuer.value, retries: null,
         },
       }, header, payload, occurrence, entered));
     }
@@ -726,7 +728,7 @@ export function effectResult(ctx: Ctx, item: OpenItem, outcome: EffectOutcome, s
       }));
     }
     case EffectOutcomeTag.TechnicalFailure:
-      return technicalFailure(ctx, item, state);
+      return technicalFailure(ctx, item, outcome.message, state);
     case EffectOutcomeTag.Unsupported:
       // dynamic-only: what a host could not represent is known only once the effect ran
       return failed(FailureTag.Unsupported, outcome.code);
@@ -790,7 +792,7 @@ export function mappedErrorOutputs(write: WriteOutputs, ctx: Ctx, origin: Origin
   return left.ok ? committed(signal(left.value, completeSignal(host, leaveRaised, [], WriteRule.Outward))) : left;
 }
 
-function technicalFailure(ctx: Ctx, item: OpenItem, state: State): Outcome {
+function technicalFailure(ctx: Ctx, item: OpenItem, message: string | null, state: State): Outcome {
   const detail = openKindView(item.kind).effect;
   switch (ctx.program.options.technicalFailure) {
     case TechnicalFailure.HostFailure:
@@ -804,7 +806,7 @@ function technicalFailure(ctx: Ctx, item: OpenItem, state: State): Outcome {
       const cancellable = ctx.program.options.incidentProcessCancellation;
       return committed(rekindItem(state, item.id, {
         tag: OpenKindTag.Incident,
-        detail: { subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures, cancellable },
+        detail: { subject: { tag: IncidentSubjectTag.Effect, detail: effect }, generation: effect.failures, cancellable, cause: message },
       }));
     }
   }

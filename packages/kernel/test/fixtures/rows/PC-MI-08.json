@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:multi-instance-user-task:parallel-output-collection",
     "sourceSha256": "e84c49f6d965b6dc0e980ee31dd7117dee8dd907a921000c7110222d4318d8e0",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

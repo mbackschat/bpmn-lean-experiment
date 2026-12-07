@@ -277,14 +277,6 @@ def ruleAcrossDeployments (program : Program) (header : Header) : Option String 
     some "work.rule.acrossDeployments"
   else none
 
-/-- A model string CIB evaluates as an expression: it holds `${` or `#{`, the reader's own marker. -/
-def expressionText (value : String) : Bool :=
-  let rec go : List Char → Bool
-    | marker :: rest@('{' :: _) => marker == '$' || marker == '#' || go rest
-    | _ :: rest => go rest
-    | [] => false
-  go value.toList
-
 /-- A User Task field under the profile's evaluator: a literal `admitted` reads, or under `Evaluator.juel` an expression
 the Task fields level reads (`reading`), which `Kernel.Feature.Work.userTaskDetail` evaluates when the task opens; under
 Simple Boolean an expression is refused as `refusal`. -/
@@ -312,7 +304,7 @@ def startFormCodes : FormCodes := { key := "start.formKey", ref := "start.formRe
 `DefaultFormHandler` (`DefaultFormHandler.java:76-200`): an expression-valued key waits for the Task fields JUEL level, a
 reference names a deployed form the kernel has none of (OD6), and a field needs an id and one of `formFieldTypes`. -/
 def form (codes : FormCodes) (metadata : FormMetadata) : Option String :=
-  if (metadata.key.map expressionText).getD false then some codes.key
+  if metadata.key.any (·.literal?.isNone) then some codes.key
   else if metadata.ref.isSome then some codes.ref
   else if metadata.fields.any (fun (key, type) => key.isEmpty || !formFieldTypes.contains type) then some codes.field
   else none

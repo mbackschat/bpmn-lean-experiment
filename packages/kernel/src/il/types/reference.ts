@@ -54,7 +54,9 @@ export interface DefinitionRef {
 
 /**
  * `namespace` is the root process's Definitions' `targetNamespace`, so that a Call resolved by QName can tell the root
- * process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal.
+ * process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal. `version` is the
+ * version a host's deployment gives the root's process definition and `versionTag` its `camunda:versionTag`, as
+ * `DefinitionRef` carries a called process's; nothing reads either until a row selects the root by them.
  */
 export interface ProgramIdentity {
   readonly processId: string;
@@ -62,6 +64,8 @@ export interface ProgramIdentity {
   readonly sourceSha256: string;
   readonly profile: string;
   readonly deployment: number | null;
+  readonly version: number | null;
+  readonly versionTag: string | null;
 }
 
 /** Lean's derived `DecidableEq DefinitionRef`. */

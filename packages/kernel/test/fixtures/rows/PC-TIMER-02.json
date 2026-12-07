@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:timer-recurrence:cycle-forms",
     "sourceSha256": "a0178bf52b97afb72199fa526d7a45316dd7674070f2b1798d0b591f9a82e939",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

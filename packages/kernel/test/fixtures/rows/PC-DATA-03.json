@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:structured-value-bounds:bounded-value",
     "sourceSha256": "2bf978d15b499af18d1d661dee8fdc65627b4d9723c2fd00f433aed61c5c9a93",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

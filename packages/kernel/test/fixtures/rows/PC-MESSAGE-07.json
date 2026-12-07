@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:message-esp-repeatable",
     "sourceSha256": "a7a86ca8f685442072f68fe2449b36884764ee9e09cf872a17e7e6afc0030b71",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

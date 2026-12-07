@@ -4,7 +4,9 @@
     "namespace": "urn:invoice",
     "sourceSha256": "401a62e88bb93fe0d0f5bd32628800b269cc601bca9e6bcad601075aa9a80ec7",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

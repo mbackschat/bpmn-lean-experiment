@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:escalation-called-uncaught",
     "sourceSha256": "c0b34ddb0aa3e13cad186de8b5f85115ec13022f8699f71400ccc7cd1b82b01f",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:error-multi-instance",
     "sourceSha256": "a3989454b9b51b51e032ffdabeaa8f223f87a8de98ba2487f65b1b5870b72d4c",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

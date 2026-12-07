@@ -47,7 +47,7 @@ export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
 
 /**
- * `versionTag` is the root process's `camunda:versionTag`, which `ProgramIdentity` has no field for; `assembly.ts`
+ * `versionTag` is the root process's `camunda:versionTag`, as `ProgramIdentity.versionTag` carries it; `assembly.ts`
  * stamps it on a copy of the root another deployment's program carries (PC-SCOPE-03).
  */
 export type KernelRead =
@@ -351,7 +351,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,
-        deployment: null,
+        deployment: null, version: null, versionTag,
       },
       options,
       elements,

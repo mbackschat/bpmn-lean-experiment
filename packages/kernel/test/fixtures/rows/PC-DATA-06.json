@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.org/scenarios/activity-data-output-underwriting",
     "sourceSha256": "de5a4f547f30a2137f8836130f2bbf6156bed14ca8d172d4effd80de2dac0b1b",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

@@ -32,7 +32,7 @@ const secondStart = (trigger: Json | string) => (program: Json): Json =>
   withFlows(append(program, start("S2", trigger)), flow("f9", "S2", "T"));
 
 /** A literal start form key. */
-const keyedForm = form({ key: "embedded:app:forms/request.html" });
+const keyedForm = form({ key: text("embedded:app:forms/request.html") });
 
 /** A start element carrying the form `metadata`. */
 const withForm = (element: Json, metadata: Json): Json => initiated(element, { form: metadata });
@@ -194,7 +194,7 @@ refusalTests("starts", [
   {
     code: "start.formKey",
     description: "an initial start whose form key is an expression",
-    mutate: startForms(formed(form({ key: "embedded:app:${form}.html" }))),
+    mutate: startForms(formed(form({ key: computed(variable("form")) }))),
     control: startForms(formed(keyedForm)),
   },
   {

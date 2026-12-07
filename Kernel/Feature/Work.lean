@@ -192,7 +192,7 @@ def userTaskDetail (ctx : Ctx) (context : EvalContext) (task : UserWork) (inputs
   let candidateGroups ← candidates ctx context task.candidateGroups
   .ok
     { name := name, assignee := assignee, candidateUsers := candidateUsers, candidateGroups := candidateGroups
-      formKey := task.form.key, formFields := task.form.fields
+      formKey := task.form.key.bind ValueSource.literal?, formFields := task.form.fields
       dueDate := dueDate, followUpDate := followUpDate, priority := priority, inputs := inputs }
 
 /-- Enter the Activity's local-variable scope when it has inputs (CIB-EXT-0015): the completion pipeline disposes of it
@@ -419,7 +419,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
     .ok (state.signal (.raise (.error code message)
       { element := item.element, scope := item.scope, activation, thrower := item.id.occurrence, host := some item.id.occurrence
         patch }))
-  | .technicalFailure =>
+  | .technicalFailure message =>
     match ctx.program.options.technicalFailure, item.kind.view.effect with
     -- Dynamic-only: a host failure is an input; no admission can tell whether it will arrive.
     | .hostFailure, _ => .error (.unsupported "effect-technical-failure")
@@ -430,7 +430,7 @@ def effectResult (ctx : Ctx) (item : OpenItem) (outcome : EffectOutcome) (state 
       let effect := { detail with failures := detail.failures + 1 }
       .ok (state.rekindItem item.id
         (.incident { subject := .effect effect, generation := effect.failures
-                     cancellable := ctx.program.options.incidentProcessCancellation }))
+                     cancellable := ctx.program.options.incidentProcessCancellation, cause := message }))
   -- Dynamic-only: what a host could not represent is known only once the effect ran.
   | .unsupported code => .error (.unsupported code)
 

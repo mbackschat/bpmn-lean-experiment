@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:escalation-call-relay:double-pass-claim",
     "sourceSha256": "0742fd6e44f52c7e350b8f75b5210c6cb8da4038af99d575f1a7bfe97db56155",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

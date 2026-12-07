@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:message-boundary-repeated:reentered-host",
     "sourceSha256": "1eb968ed9bf1d521bb3b3e889c56069e70b15f243d72cfa05197e37340231d86",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

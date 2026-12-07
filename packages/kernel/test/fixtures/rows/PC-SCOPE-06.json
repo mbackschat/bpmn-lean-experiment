@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:call-raised-outputs:catch-shares-out-target",
     "sourceSha256": "f85ccf50c03b00149cabd4d47013dad20840de829c8c009ae7fb20f40be81906",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

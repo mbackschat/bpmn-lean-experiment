@@ -27,7 +27,7 @@ structure FormRef where
 document order and its `camunda:formRef`. One admission rule reads it for both holders (`Admission.Work.form`); every
 other detail of the form is inert (`bpmn-source`'s `form.ts`). -/
 structure FormMetadata where
-  key : Option String := none
+  key : Option ValueSource := none
   fields : List (String × String) := []
   ref : Option FormRef := none
 

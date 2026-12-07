@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:transaction-cancel-refusals:cancel-end-without-boundary",
     "sourceSha256": "c1b303116e4a5a625c075a4c281e4852bfa3fdb368e300c74454b2b82297f02f",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

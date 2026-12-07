@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:timer-catch-cycles",
     "sourceSha256": "bab58016dfe9023861e38761297c38e3d0dc720c5ae5f540c68288f6c7420076",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

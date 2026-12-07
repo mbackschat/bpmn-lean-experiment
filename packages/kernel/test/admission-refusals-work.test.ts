@@ -422,8 +422,8 @@ const rows: readonly Row[] = [
   {
     code: "work.user.formKey",
     description: "a User Task whose form key is an expression",
-    mutate: user({ form: form({ key: "embedded:app:${form}.html" }) }),
-    control: user({ form: form({ key: "embedded:app:forms/review.html" }) }),
+    mutate: user({ form: form({ key: computed(variable("form")) }) }),
+    control: user({ form: form({ key: text("embedded:app:forms/review.html") }) }),
   },
   {
     code: "work.user.dueDate",

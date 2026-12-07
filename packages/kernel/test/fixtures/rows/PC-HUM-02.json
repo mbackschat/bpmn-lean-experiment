@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.local/scenarios/user-task-metadata",
     "sourceSha256": "ee52c64a7365c47ba95a520b19a2d91ae37fe224e526473c4ebec46bb8af1aaf",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

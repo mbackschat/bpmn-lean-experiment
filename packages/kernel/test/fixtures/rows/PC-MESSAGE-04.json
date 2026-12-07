@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.local/scenarios/activity-boundary-message",
     "sourceSha256": "5481e9dd1639c9bdf5b640b7cbeff7b6d44c6b6b661756c743b50efa7319fd16",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

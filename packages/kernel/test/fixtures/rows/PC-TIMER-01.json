@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:timer-date-forms",
     "sourceSha256": "af8a7bf4c0ff90209c07a97ae9dee7c6ae00f6149b2df4aa49f1bf952400e0a0",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

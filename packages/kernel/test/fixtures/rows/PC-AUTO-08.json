@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:business-rule-condition-order",
     "sourceSha256": "6d298d26587c36253935dde8ec701ec584f986c7359ae1ced35c41a78730290d",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

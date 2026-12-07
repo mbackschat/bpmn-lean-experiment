@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:row-fixtures:PC-BASIC-03",
     "sourceSha256": "6add8b99a8af76cefcab073da84ec0b3afebc1fc810ffbdfd0d6c3c04b266560",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

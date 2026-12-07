@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:message-name-addressing:esp-root-name",
     "sourceSha256": "4f834b82419ee3afec7f6b2d65b219a00c968acd567565ef94a6a4dc6f650446",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:event-race-compositions:parallel-race",
     "sourceSha256": "1d326be3769a18eab9728c62228b41bc25af38ad4cdc32b439881d5452441672",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

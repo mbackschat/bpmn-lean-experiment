@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:equipment-dispatch",
     "sourceSha256": "dfbd69e8140d4e465b2dd02daad584801121d3e66b73af729dad661a0a3544ed",
     "profile": "cibseven-2.2.0-scope-chain",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

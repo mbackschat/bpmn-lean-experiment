@@ -51,8 +51,8 @@ reading (`ContinuationFailure.incident`, CIB-EXT-0026, the boundary of CIB-INT-0
 effect into a technical failure, the path a real job's retry and incident follow. -/
 def effectContinuation (ctx : Ctx) (data : EffectInput) (run : EffectInput → Outcome) : Outcome :=
   match run data, ctx.program.options.continuationFailure, data.outcome with
-  | .error (.rolledBack _), .incident, .success _ => run { data with outcome := .technicalFailure }
-  | .error (.rolledBack _), .incident, .businessFailure _ _ _ => run { data with outcome := .technicalFailure }
+  | .error (.rolledBack _), .incident, .success _ => run { data with outcome := .technicalFailure none }
+  | .error (.rolledBack _), .incident, .businessFailure _ _ _ => run { data with outcome := .technicalFailure none }
   | result, _, _ => result
 
 end Kernel.Step

@@ -74,7 +74,7 @@ test("a bound throw waits for one effect with no arguments and a success passes 
   const program = flat(bound);
   const opened = run(program);
   assert.deepEqual(valuesOf(opened.openItems).map((item) => item.kind),
-    [{ tag: "effect", detail: { protocol: "urn:p", operation: "urn:send", arguments: [], failures: 0, send: null, issuer: null } }]);
+    [{ tag: "effect", detail: { protocol: "urn:p", operation: "urn:send", arguments: [], failures: 0, send: null, issuer: null, retries: null } }]);
   assert.deepEqual(items(opened), ["T:effect"]);
   assert.deepEqual(items(run(program, success("T"))), ["E:effect"]);
   const ended = run(program, success("T"), success("E"));

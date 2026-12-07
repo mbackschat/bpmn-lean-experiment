@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:event-booking",
     "sourceSha256": "00ecb20622358a77dc0669d2f80ad95291a8dae3710348a096ad3d047b2a2b24",
     "profile": "cibseven-2.2.0-scope-chain",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

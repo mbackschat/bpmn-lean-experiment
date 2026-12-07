@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.local/scenarios/embedded-subprocess-completion",
     "sourceSha256": "6ca0aa3bccb005de1ac4b6ef6283f2a29c4f4ef7c3e8aff6bf29d79247f09a36",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

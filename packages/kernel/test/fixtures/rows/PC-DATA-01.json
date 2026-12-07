@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.org/scenarios/shipment-manifest-intake",
     "sourceSha256": "47aa6df25976ca893a218083b5553b922334d4466aae98bbb4aaf8ab54b6f64d",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

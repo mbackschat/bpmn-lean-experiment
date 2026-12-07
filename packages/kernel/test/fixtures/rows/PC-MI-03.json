@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:multi-instance-expression-results:completion-counter-equals",
     "sourceSha256": "e9786e92dd1aa829c9cfbc9830f5199b845adf743492080a2eb8670ec65be7ea",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

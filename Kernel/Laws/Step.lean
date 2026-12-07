@@ -500,7 +500,10 @@ theorem command_eq {hooks : Hooks} {ctx : Ctx} {data : CommandInput} {state : St
           match (ctx.program.element? item.element).bind (·.activity?) with
           | some (header, payload) => hooks.completeUserTask ctx header payload item values state
           | none => .error (.semanticFailure .invariant "activity-item-without-activity")
-      | .retryIncident generation => incident fun item detail => hooks.retryIncident ctx item detail generation state
+      | .retryIncident generation retries dueMs => incident fun item detail =>
+        if retries != 1 then .error (.rejected "incident-retry-count")
+        else if dueMs.isSome then .error (.rejected "incident-retry-due")
+        else hooks.retryIncident ctx item detail generation state
       | .cancelIncidentProcess generation => incident fun _ detail => hooks.cancelIncidentProcess ctx detail generation state
       | .setVariables values =>
         admitValues ctx.program.options.bounds (values.map (·.2)) *> variables fun scope => .write scope values .outward

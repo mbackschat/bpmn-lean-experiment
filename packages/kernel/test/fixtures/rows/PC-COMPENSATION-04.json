@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:region-interruption-subtree",
     "sourceSha256": "1c17cd70d6d0f6469fbb3de1e241c9649da963c011a4dd7410b8b97888fe095f",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

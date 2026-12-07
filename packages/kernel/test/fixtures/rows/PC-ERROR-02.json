@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:error-event-subprocess-recovery:process",
     "sourceSha256": "1e2f6769c2094eddc801c7f6e2af3d7ad95202c4cc8b1062d3f530ba123add8d",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.org/scenarios/compensation-source-checkpoint",
     "sourceSha256": "6c1256cf8a820c273ec7910480dc23c9c66089b569d4c875cd2023f4762212df",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

@@ -9,7 +9,8 @@ export type Binding = readonly [string, Value];
 
 /**
  * What an open User Task publishes besides its identity. Metadata is published only when the task carries candidate
- * groups; form fields are `(key, type)` pairs.
+ * groups; form fields are `(key, type)` pairs. `description` is CIB's task description, which no feature fills and
+ * nothing publishes until a row reads it.
  */
 export interface UserTaskDetail {
   readonly name: string | null;
@@ -22,6 +23,7 @@ export interface UserTaskDetail {
   readonly followUpDate: string | null;
   readonly priority: number | null;
   readonly inputs: readonly Binding[];
+  readonly description: string | null;
 }
 
 /**
@@ -94,7 +96,11 @@ export interface ConditionalWaitDetail {
   readonly lastValue: boolean | null;
 }
 
-export interface TimerDetail { readonly deadlineMs: number; readonly recurrence: TimerRecurrence | null; }
+/**
+ * `retries` is the executions left once the Timer's job failed, as CIB counts a timer job's retries; nothing fills it until
+ * the job model's stage does.
+ */
+export interface TimerDetail { readonly deadlineMs: number; readonly recurrence: TimerRecurrence | null; readonly retries: number | null; }
 
 /** What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). */
 export interface SendDescriptor { readonly recipient: string | null; readonly correlation: readonly Binding[]; }
@@ -114,7 +120,8 @@ export interface Issuer {
  * `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. `issuer`
  * is the issuer of the unit that opened it (`ctxRecordedIssuer`), as CIB runs a synchronous delegate and its
  * continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it
- * until the stage that reads the issuer does.
+ * until the stage that reads the issuer does. `retries` is the executions left once one failed, as CIB counts an
+ * external job's retries; nothing fills it until the job model's stage does.
  */
 export interface EffectDetail {
   readonly protocol: string;
@@ -123,6 +130,7 @@ export interface EffectDetail {
   readonly failures: number;
   readonly send: SendDescriptor | null;
   readonly issuer: Issuer | null;
+  readonly retries: number | null;
 }
 
 /**
@@ -161,11 +169,15 @@ export type IncidentSubject =
   | { readonly tag: IncidentSubjectTag.Effect; readonly detail: EffectDetail }
   | { readonly tag: IncidentSubjectTag.Job; readonly job: JobSubject };
 
-/** `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. */
+/**
+ * `cancellable` publishes the `cancelIncidentProcess` interaction beside `retryIncident`. `cause` is the failure's message
+ * as its host reported it (`EffectOutcome` technical failure), CIB's incident message; nothing publishes it yet.
+ */
 export interface IncidentDetail {
   readonly subject: IncidentSubject;
   readonly generation: number;
   readonly cancellable: boolean;
+  readonly cause: string | null;
 }
 
 /**

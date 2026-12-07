@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:onboarding-milestones-links",
     "sourceSha256": "70c4842b74b704ee4d5ced2cd8bf1d6e3e73b3ce3111f4465f189705a765d11e",
     "profile": "cibseven-2.2.0-scope-chain",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

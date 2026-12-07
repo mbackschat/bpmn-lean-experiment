@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:message-name-addressing:mi-subprocess-boundary-and-handler",
     "sourceSha256": "651a5cae8489e27d69ea4c188857b1b81d36e8fed59ab4f3b2603c2fc1b20b65",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

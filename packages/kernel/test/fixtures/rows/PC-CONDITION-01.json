@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:conditional-evaluation:edge-each-write-standards",
     "sourceSha256": "666de899b1bd1e8d3653d7a622bcdb26cc0d647301f0db695f4f6c5caf337d62",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

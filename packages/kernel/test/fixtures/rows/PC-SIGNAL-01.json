@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:signal-broadcast-population:confirmation-signal-relay",
     "sourceSha256": "a4807c9299293714d34cf760e053a8de70f89144e8cb90565a20f8fbbadccc64",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

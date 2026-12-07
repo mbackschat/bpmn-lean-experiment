@@ -4,7 +4,9 @@
     "namespace": "urn:invoice-rework",
     "sourceSha256": "9f3aa0845c7faf28267c3f82bd5d4b9d413895e3e87fb3475505b98593d3b0a4",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

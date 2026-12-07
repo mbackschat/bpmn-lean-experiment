@@ -4,7 +4,9 @@
     "namespace": "https://bpmn-lean.local/scenarios/intermediate-catch-message",
     "sourceSha256": "53ea724c542089fbba498714a896901de22b3edf9f005c284aaabbdcaa232e4c",
     "profile": "bpmn-2.0.2",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

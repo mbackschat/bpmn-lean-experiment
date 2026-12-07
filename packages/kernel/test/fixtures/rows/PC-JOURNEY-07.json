@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:transaction-paths",
     "sourceSha256": "d7e9d6c8432fbb1d77ad3669920ae5eeead438b8b4d92f4f7c5f2701561ba309",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

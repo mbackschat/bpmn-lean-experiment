@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:scenarios:timer-data-derived",
     "sourceSha256": "b2d986fb6397ce5082b19754d86a39fa74ee4143a1f0810dfe5e4361c75f9ebb",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

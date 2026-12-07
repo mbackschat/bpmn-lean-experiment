@@ -4,7 +4,9 @@
     "namespace": "urn:bpmn-lean:send-message-flow-only",
     "sourceSha256": "804ce5e97706970351742666c7de20a9ceac47ae5b150362db3046ff3c3a2254",
     "profile": "cibseven-2.2.0",
-    "deployment": null
+    "deployment": null,
+    "version": null,
+    "versionTag": null
   },
   "options": {
     "relations": [

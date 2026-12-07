@@ -48,13 +48,17 @@ structure DefinitionRef where
   deriving DecidableEq
 
 /-- `namespace` is the root process's Definitions' `targetNamespace`, so that a Call resolved by QName can tell the root
-process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal. -/
+process from a same-id process of another namespace; `deployment` is the root's own deploy ordinal. `version` is the
+version a host's deployment gives the root's process definition and `versionTag` its `camunda:versionTag`, as
+`DefinitionRef` carries a called process's; nothing reads either until a row selects the root by them. -/
 structure ProgramIdentity where
   processId : String
   «namespace» : Option String := none
   sourceSha256 : String
   profile : String
   deployment : Option Nat := none
+  version : Option Nat := none
+  versionTag : Option String := none
 
 /-- Whether `definition` belongs to a deployment no later than the caller's: every carried definition when the caller
 has no deploy ordinal, and an unstamped definition always (PC-SCOPE-03: a Call binds among callees deployed at or
