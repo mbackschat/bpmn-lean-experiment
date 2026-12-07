@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
 
+import { collectIntegerSchemas } from "./contract-artifact-test-fixtures.ts";
 import { declaredConstObjectValues, isRecord } from "./schema-structure.ts";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -99,7 +100,7 @@ test("publishes every kernel cause as a role, with the vocabulary's input kinds"
   assert.deepEqual(input?.input, inputKinds(vocabulary));
   const integers = collectIntegerSchemas(schema);
   assert.ok(integers.length >= 2, "publication schema lost safe-integer definitions");
-  for (const integer of integers) {
+  for (const { schema: integer } of integers) {
     assert.equal(typeof integer.maximum, "number");
     assert.ok(Number(integer.maximum) <= Number.MAX_SAFE_INTEGER);
   }
@@ -183,18 +184,4 @@ function roleArms(schema: Readonly<Record<string, unknown>>): ReadonlyArray<Read
     assert.ok(Array.isArray(input.enum));
     return { kind: kind.const, input: input.enum };
   });
-}
-
-function collectIntegerSchemas(value: unknown): Array<{ maximum?: unknown }> {
-  if (Array.isArray(value)) {
-    return value.flatMap(collectIntegerSchemas);
-  }
-  if (typeof value !== "object" || value === null) {
-    return [];
-  }
-  const record = value as Record<string, unknown>;
-  return [
-    ...(record.type === "integer" ? [record] : []),
-    ...Object.values(record).flatMap(collectIntegerSchemas),
-  ];
 }
