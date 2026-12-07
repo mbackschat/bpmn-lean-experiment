@@ -3,7 +3,7 @@
  * one module per mechanism. The reader chooses no semantics: it refuses only what it cannot read faithfully (parse,
  * preservation, unknown or unrepresentable source), and every semantic refusal belongs to `Kernel.Admission`. A profile
  * decides only what counts as readable source: the parser warnings a relation proves safe (`ParserWarningException`)
- * and whether the Activiti namespace reads as Camunda's (`ActivitiAlias`); it never reads a profile identifier.
+ * and whether the Activiti namespace reads as Camunda's (`ActivitiAlias`); the reader never reads a profile identifier.
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
