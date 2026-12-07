@@ -449,8 +449,8 @@ test("guard 12's reader-code scan admits an admission code, the three source pre
   Warning = "parser.warning",
   Element = "reader.unknownElement",
   Shared = "work.user.assignee",
-  // guard-exception(12): a seeded member whose class awaits a decision
-  Pending = "reader.pendingShape",
+  // guard-exception(12): a semantic-looking member the scan admits on this mark alone
+  Justified = "reader.justifiedShape",
 }
 `,
   })), []);
