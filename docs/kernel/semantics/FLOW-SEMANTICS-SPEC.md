@@ -154,7 +154,7 @@ The kernel reader admits inert notation under every profile and never executes i
 - a Process's `processType` (BPMN 2.0.2 §10.2: informational) and `definitionalCollaborationRef`;
 - a `name` the IL does not carry, `gatewayDirection` and the Definitions' `exporter` and `exporterVersion` attributes; a User Task's name is published metadata, and a Signal's and a Link's name address their Event;
 - a User Task's opaque `rendering` content inside its `extensionElements`;
-- a root-level EventDefinition, which acts only through an `eventDefinitionRef` the reader refuses.
+- a root-level EventDefinition, which acts only through an `eventDefinitionRef`, which admission refuses (`event.definitionRef`).
 
 A construct that has execution meaning in BPMN 2.0.2 or in pinned CIB is never inert: it is either read into the IL or refused with a stable code. An unknown element, attribute or extension stays refused (`reader.unknownElement`, `reader.unknownAttribute`, `reader.unknownExtension`).
 
@@ -173,7 +173,7 @@ Every `bpmn-moddle` warning blocks admission as `parser.warning`, with two excep
 - a warning raised inside a User Task's opaque `rendering`;
 - an unresolved reference, which the QName rule above either binds or refuses as `source.reference`.
 
-Only reviewed reader rules, shared by every profile, make a warning safe.
+Only a reviewed source-reading relation the profile selects makes a warning safe ([CIB-AGR-0025](../../CIB-BPMN-RELATION-REGISTER.md#cib-agr-0025--content-inside-a-user-task-rendering-is-opaque-to-execution), [CIB-AGR-0026](../../CIB-BPMN-RELATION-REGISTER.md#cib-agr-0026--a-prefixed-message-or-signal-reference-names-the-in-document-element-by-its-identifier)).
 
 ### XSD validity
 
@@ -271,7 +271,7 @@ A model with a single defect therefore refuses with one stable code, and a consi
 | `gateway.eventBased.receiveArm` | An Event-Based Gateway arm that is not a catch Event: a Receive Task, which §10.6.6 admits, or any other element | Pinned CIB refuses every arm that is not an intermediate catch at parse (`BpmnParse#parseEventBasedGateway`) (PC-CF-05) |
 | `gateway.eventBased.linkArm` | An Event-Based Gateway arm that is a catching Link | §10.6.6 lists Link among the invalid triggers, and CIB refuses it at parse (`BpmnParse#parseIntermediateCatchEvent`) (PC-CF-05, PC-BASIC-02) |
 | `gateway.eventBased.fewerArms` | An Event-Based Gateway with fewer than two outgoing flows | §10.6.6 "MUST have two or more outgoing Sequence Flows"; pinned CIB deploys it ([CIB-LIM-0062](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0062--cib-deploys-an-end-event-with-outgoing-flows-and-an-event-based-gateway-with-fewer-than-two-arms)) |
-| `gateway.eventBased.sharedTarget` | An Event-Based Gateway arm that another flow also enters, a second flow of the same gateway included | §10.6.6 "MUST NOT have any additional incoming Sequence Flows"; CIB refuses both at parse: a flow from elsewhere (`BpmnParse.java:4346-4350`), a second flow of the gateway by parsing the arm twice (`ScopeImpl.java:156-157`) |
+| `gateway.eventBased.sharedTarget` | An Event-Based Gateway arm that another flow also enters, a second flow of the same gateway included | §10.6.6 "MUST NOT have any additional incoming Sequence Flows"; by reading its source, not yet by a run, CIB refuses both at parse: a flow from elsewhere (`BpmnParse.java:4346-4350`), a second flow of the gateway by parsing the arm twice (`ScopeImpl.java:156-157`) |
 | `event.definitionRef` | An Event naming a root-level EventDefinition by `eventDefinitionRef`, in any position | Pinned CIB never resolves the reference ([CIB-LIM-0008](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0008-pinned-cib-erases-referenced-and-multiple-event-definitions-parallel-multiple-instantiation-and-non-executable-processes)) |
 | `event.parallelMultiple.withoutDefinition` | A catching Event marked `parallelMultiple` with no definition | §10.5.1 gives Parallel Multiple meaning only over several definitions; CIB never reads the mark ([CIB-LIM-0008](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0008-pinned-cib-erases-referenced-and-multiple-event-definitions-parallel-multiple-instantiation-and-non-executable-processes)) |
 | `event.end.outgoing` | An End Event with an outgoing flow | §10.5.3 "MUST NOT be a source for Sequence Flows"; pinned CIB deploys it and never takes the flow (CIB-LIM-0062) |

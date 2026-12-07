@@ -1,8 +1,9 @@
 /**
  * Emits the kernel IL ([architecture](../../../../docs/kernel/ARCHITECTURE-SPEC.md#il)) directly from the parsed BPMN,
- * one module per mechanism. The reader chooses no semantics and never branches on a profile: it refuses only what it
- * cannot read faithfully (parse, preservation, unknown or unrepresentable source), and every semantic refusal belongs
- * to `Kernel.Admission`.
+ * one module per mechanism. The reader chooses no semantics: it refuses only what it cannot read faithfully (parse,
+ * preservation, unknown or unrepresentable source), and every semantic refusal belongs to `Kernel.Admission`. Its one
+ * profile input is the selected relation set, read only for source-reading relations such as the parser warnings a
+ * relation proves safe; it never reads a profile identifier.
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
@@ -227,7 +228,8 @@ async function readDecisionResources(source: KernelSource): Promise<KernelJson[]
   return resources;
 }
 
-/** Reads one BPMN source to the kernel IL; `options` are copied into the Program and select nothing here. */
+/** Reads one BPMN source to the kernel IL; `options` are copied into the Program, and only their source-reading relations
+ * act here. */
 export async function readKernelProgram(source: KernelSource, options: KernelProfileOptions = defaultKernelProfileOptions): Promise<KernelRead> {
   try {
     const parsed = await parseKernelSource(source, options.relations);
