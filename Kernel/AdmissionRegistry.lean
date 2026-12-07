@@ -507,7 +507,7 @@ end Check
 def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :=
   let elementId (element : Element) : String := element.header.id.value
   match check with
-  | .references => unlocated (Admission.Flow.references program)
+  | .references => (Admission.Flow.references program).map fun (code, element) => { code, element }
   | .membership => unlocated (Admission.Scopes.membership program)
   | .options => unlocated (Admission.Profile.options
       { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
@@ -527,7 +527,7 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
   | .fanOut => located program.elements elementId (Admission.Flow.Concurrency.fanOutConflict (reading program) program)
   | .compensationOrder => (Admission.Flow.Order.unorderedRecords (reading program) program).toList.map
       fun (code, subject, others) => { code, element := some subject.value, related := others.map (·.value) }
-  | .startConditions => unlocated (Admission.Subscriptions.startConditions program)
+  | .startConditions => levelRefusals program fun elements _ => Admission.Subscriptions.startConditions program.options elements
   | .messageNames =>
     unlocated (Admission.Subscriptions.messageNames program.options (program.elements.flatMap (sites program messages)))
   | .signalDeclarations => unlocated (AdmissionRegistry.signalDeclarations program)

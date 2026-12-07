@@ -813,7 +813,8 @@ function prerequisites(check: Check): readonly Check[] {
 function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
   const elementId = (entry: Element): string => elementHeader(entry).id;
   switch (check) {
-    case Check.References: return unlocated(FlowAdmission.references(program));
+    case Check.References:
+      return FlowAdmission.references(program).map(([code, element]) => ({ code, element, related: [], property: null }));
     case Check.Membership: return unlocated(Scopes.membership(program));
     case Check.Options: return unlocated(Profile.options({
       abnormalScope: abnormalScope(program), loops: loops(program), errorExit: errorExit(program),
@@ -842,7 +843,7 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
       const refused = Order.unorderedRecords(reading(program), program);
       return refused === null ? [] : [{ code: refused[0], element: refused[1], related: refused[2], property: null }];
     }
-    case Check.StartConditions: return unlocated(Starts.startConditions(program));
+    case Check.StartConditions: return levelRefusals(program, (elements) => Starts.startConditions(program.options, elements));
     case Check.MessageNames:
       return unlocated(Subscriptions.messageNames(program.options, program.elements.flatMap((entry) => sites(program, messages, entry))));
     case Check.SignalDeclarations: return unlocated(signalDeclarations(program));

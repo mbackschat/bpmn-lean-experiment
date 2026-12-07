@@ -116,18 +116,22 @@ def gatewayReference (payload : GatewayPayload) : Bool :=
 resolves where it is used: a dangling or misplaced reference would be read as no reference at all (`il.reference`).
 Once they resolve, a compensation Association declared where CIB does not link it is `compensation.associationScope`
 (`associationScope`), and a compensation handler outside its subject's place and children is
-`compensation.handlerPlacement`, a placement restriction on a well-formed program rather than malformed IL. Scope
+`compensation.handlerPlacement`, a placement restriction on a well-formed program rather than malformed IL. Each is
+one refusal: malformed IL names no element, since no source reads to it, and a placement refusal names each element
+refused, the handler placements only once every Association is in scope, which `handlerReference` reads. Scope
 membership is `Kernel.Admission.Scopes.membership`. -/
-def references (program : Program) : Option String :=
+def references (program : Program) : List (String × Option String) :=
   let elements := program.elements.map (·.header.id)
   let boundaries := program.elements.flatMap fun element => (element.envelope?.map (·.boundaries.map (·.id))).getD []
   if distinct (elements ++ boundaries) && distinct (program.flows.map (·.id)) &&
       program.flows.all (flowReference program) && program.elements.all (listReference program) &&
       program.elements.all (handlerResolves program) &&
       program.elements.all fun element => element.gateway?.all fun (_, payload) => gatewayReference payload then
-    if !program.elements.all (associationScope program) then some "compensation.associationScope"
-    else if program.elements.all (handlerReference program) then none else some "compensation.handlerPlacement"
-  else some "il.reference"
+    let named (code : String) (elements : List Element) := elements.map fun element => (code, some element.header.id.value)
+    let unscoped := program.elements.filter fun element => !associationScope program element
+    if !unscoped.isEmpty then named "compensation.associationScope" unscoped
+    else named "compensation.handlerPlacement" (program.elements.filter fun element => !handlerReference program element)
+  else [("il.reference", none)]
 
 /-! ## Gateways -/
 

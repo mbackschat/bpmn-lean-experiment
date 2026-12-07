@@ -8,12 +8,9 @@ import {
   TriggerTag,
   assertNever,
   elementStart,
-  programChildren,
-  programProcessChildren,
   type ConditionTrigger,
   type Element,
   type Expression,
-  type Program,
   type ProfileOptions,
   type Subscription,
   type Trigger,
@@ -104,18 +101,14 @@ export function start(options: ProfileOptions, reading: Reading, nested: boolean
  * predicate's parsed form, not its text. Parsed forms compare structurally (`sameData`), without a dispatch over the
  * guarded JUEL types (guards 2 and 18).
  */
-export function startConditions(program: Program): string | null {
-  if (program.options.conditionalStart === ConditionalStart.Refused) return null;
-  const level = (elements: readonly Element[]): string | null => {
-    const predicates = elements.flatMap((element) => {
-      const subscription = elementStart(element)?.[1].subscription ?? null;
-      const predicate = subscription === null ? null : triggered(program.options, unread, false, subscription.trigger).predicate;
-      return predicate === null ? [] : [predicate];
-    });
-    return predicates.some((predicate, index) => predicates.slice(0, index).some((earlier) => sameData(earlier, predicate)))
-      ? "start.condition.duplicate"
-      : null;
-  };
-  return level(programChildren(program, null)) ??
-    program.processes.reduce<string | null>((found, process) => found ?? level(programProcessChildren(program, process)), null);
+export function startConditions(options: ProfileOptions, elements: readonly Element[]): string | null {
+  if (options.conditionalStart === ConditionalStart.Refused) return null;
+  const predicates = elements.flatMap((element) => {
+    const subscription = elementStart(element)?.[1].subscription ?? null;
+    const predicate = subscription === null ? null : triggered(options, unread, false, subscription.trigger).predicate;
+    return predicate === null ? [] : [predicate];
+  });
+  return predicates.some((predicate, index) => predicates.slice(0, index).some((earlier) => sameData(earlier, predicate)))
+    ? "start.condition.duplicate"
+    : null;
 }

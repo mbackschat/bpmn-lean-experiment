@@ -203,7 +203,7 @@ function associationScope(program: Program, element: Element): boolean {
  * `compensation.handlerPlacement`, a placement restriction on a well-formed program rather than malformed IL. Scope
  * membership is `scopes.ts` `membership`.
  */
-export function references(program: Program): string | null {
+export function references(program: Program): ReadonlyArray<readonly [string, string | null]> {
   const elements = program.elements.map((element) => elementHeader(element).id);
   const boundaries = program.elements.flatMap((element) => (elementEnvelope(element)?.boundaries ?? []).map((boundary) => boundary.id));
   const resolved = distinct([...elements, ...boundaries]) && distinct(program.flows.map((flow) => flow.id)) &&
@@ -214,10 +214,11 @@ export function references(program: Program): string | null {
       const gateway = elementGateway(element);
       return gateway === null || gatewayReference(gateway[1]);
     });
-  if (!resolved) return "il.reference";
-  if (!program.elements.every((element) => associationScope(program, element))) return "compensation.associationScope";
-  const placed = program.elements.every((element) => handlerReference(program, element));
-  return placed ? null : "compensation.handlerPlacement";
+  if (!resolved) return [["il.reference", null]];
+  const named = (code: string, elements: readonly Element[]) => elements.map((element) => [code, elementHeader(element).id] as const);
+  const unscoped = program.elements.filter((element) => !associationScope(program, element));
+  if (unscoped.length > 0) return named("compensation.associationScope", unscoped);
+  return named("compensation.handlerPlacement", program.elements.filter((element) => !handlerReference(program, element)));
 }
 
 // Gateways.

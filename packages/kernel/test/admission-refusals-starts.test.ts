@@ -10,9 +10,10 @@ import { test } from "node:test";
 
 import {
   append, base, computed, condition, cycle, date, duration, flow, juel, mapping, message, qName, refusalOf, refusalTests, replace, signal,
-  start, text, variable, withFlows, withOptions,
+  start, text, variable, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
+import { admitAll, decodeProgram } from "./lean-paired.ts";
 
 /** A start element with `over` merged into its payload. */
 const initiated = (element: Json, over: Json): Json => {
@@ -155,4 +156,12 @@ test("starts: a root Message start writing its payload and a root Signal start a
   const named = message({ messageRef: "M", name: text("M") });
   assert.equal(refusalOf(starting(named, [mapping("x", variable("y"))])(base())), null);
   assert.equal(refusalOf(starting(signal())(base())), null);
+});
+
+test("starts: a duplicate Conditional start is refused once for its process level, named by its process", () => {
+  const program = twoConditions(atLeast("1000"), atLeast("1000"))(base());
+  const decoded = decodeProgram(wired(program));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.deepEqual(admitAll(decoded.value).refusals.map((refusal) => [refusal.code, refusal.element]),
+    [["start.condition.duplicate", (base().identity as Json).processId as string]]);
 });
