@@ -100,12 +100,11 @@ test("a process's camunda:versionTag is carried: a called process's in its defin
 <bpmn:process id="Q" isExecutable="true" camunda:versionTag="stable"><bpmn:task id="Inner"/></bpmn:process></bpmn:definitions>`;
   const tagged = await read(xml(` camunda:versionTag="v7"`));
   assert.equal(tagged.kind, "read", JSON.stringify(tagged));
-  const { program: p, versionTag } = tagged as Extract<KernelRead, { kind: "read" }>;
-  assert.equal(versionTag, "v7");
+  const { program: p } = tagged as Extract<KernelRead, { kind: "read" }>;
   assert.deepEqual([(p as Json).identity.version, (p as Json).identity.versionTag], [null, "v7"]);
   assert.equal((p as Json).processes[0].definition.versionTag, "stable");
   const untagged = (await read(xml(""))) as Extract<KernelRead, { kind: "read" }>;
-  assert.deepEqual([untagged.versionTag, (untagged.program as Json).identity.versionTag], [null, null]);
+  assert.equal((untagged.program as Json).identity.versionTag, null);
 });
 
 test("each process and Sub-Process declares its Properties, Data Objects and a process its Data Inputs and Outputs", async () => {

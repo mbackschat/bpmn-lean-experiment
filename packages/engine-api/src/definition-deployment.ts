@@ -140,15 +140,14 @@ export async function compileDefinitionForDeployment(
 
 /**
  * Whether kernel admission accepts `program` assembled, as the population's next deployment, with every registered
- * deployment's processes. A registered program does not carry its root's version tag (the reader returns it beside the
- * program), so a copy of another deployment's root has none, and a Call binding a root by version tag stays refused.
+ * deployment's processes, each copy stamped with the version tag its program's identity carries.
  */
 async function admittedWithRegistered(host: EngineHost, program: JsonValue): Promise<boolean> {
   const registered = await host.population.deployments();
   if (registered.length === 0) return false;
   const deploymentId = Math.max(...registered.map((deployment) => deployment.deploymentId)) + 1;
   const assembled = assembleProgram([...registered, { deploymentId, program }].map((deployment) =>
-    ({ deploymentId: deployment.deploymentId, program: deployment.program as KernelJson, versionTag: null })), deploymentId);
+    ({ deploymentId: deployment.deploymentId, program: deployment.program as KernelJson })), deploymentId);
   const decoded = decodeProgram(JSON.parse(JSON.stringify(assembled)) as JsonValue);
   return decoded.ok && admit(decoded.value) === null;
 }

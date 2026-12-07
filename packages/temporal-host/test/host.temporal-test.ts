@@ -339,7 +339,7 @@ const caller = (calledElement: string): Promise<JsonValue> => callsProgram(`<bpm
 function assembledRefusal(registered: readonly Readonly<{ deploymentId: number; program: JsonValue }>[], program: JsonValue): string | null {
   const deploymentId = Math.max(...registered.map((deployment) => deployment.deploymentId)) + 1;
   const assembled = assembleProgram([...registered, { deploymentId, program }].map((deployment) =>
-    ({ deploymentId: deployment.deploymentId, program: deployment.program as KernelJson, versionTag: null })), deploymentId);
+    ({ deploymentId: deployment.deploymentId, program: deployment.program as KernelJson })), deploymentId);
   const decoded = decodeProgram(wire(assembled));
   if (!decoded.ok) throw new Error(decoded.refusal);
   return admit(decoded.value);

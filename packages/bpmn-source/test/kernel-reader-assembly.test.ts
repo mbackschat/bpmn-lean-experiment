@@ -50,8 +50,7 @@ async function deployment(deploymentId: number, xml: string): Promise<AssemblyDe
     bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
   }, kernelProfileOptions([]));
   assert.equal(read.kind, "read", JSON.stringify(read));
-  const { program, versionTag } = read as Extract<KernelRead, { kind: "read" }>;
-  return { deploymentId, program, versionTag };
+  return { deploymentId, program: (read as Extract<KernelRead, { kind: "read" }>).program };
 }
 
 /** The caller deployed as 1, the callee as 2 and 3, the leaf as 4; the program of deployment 1. */

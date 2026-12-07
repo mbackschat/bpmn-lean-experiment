@@ -13,8 +13,8 @@
 import { assertNever, compareIds } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
-/** One deployment of the population: its deploy ordinal, its reader program and its root process's version tag. */
-export type AssemblyDeployment = Readonly<{ deploymentId: number; program: KernelJson; versionTag: string | null }>;
+/** One deployment of the population: its deploy ordinal and its reader program, whose identity holds its root's version tag. */
+export type AssemblyDeployment = Readonly<{ deploymentId: number; program: KernelJson }>;
 
 type Fields = { [key: string]: KernelJson };
 type Rename = (id: string) => string;
@@ -217,7 +217,7 @@ function sourceProcess(deployment: AssemblyDeployment, key: string): Source | nu
       .filter((header) => header["parent"] === null && !called.has(string(header["id"], "element id")))
       .map((header) => string(header["id"], "element id"));
     return {
-      definition: stamp(deployment.versionTag), topLevel, variables: program["variables"] ?? [], executable: program["executable"] ?? false,
+      definition: stamp(identity["versionTag"] ?? null), topLevel, variables: program["variables"] ?? [], executable: program["executable"] ?? false,
       declarations: program["declarations"] ?? [],
     };
   }

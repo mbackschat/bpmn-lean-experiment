@@ -15,10 +15,11 @@ import {
   EngineDeploymentStatus,
 } from "@bpmn-lean/engine-api";
 
-import { limits, sha256, standardProfile, testHost, type TestHost } from "./support.ts";
+import { cibProfile, limits, sha256, standardProfile, testHost, type TestHost } from "./support.ts";
 
 const definitions = (body: string): Uint8Array => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions" targetNamespace="urn:calls">${body}</bpmn:definitions>`);
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions" targetNamespace="urn:calls">${body}</bpmn:definitions>`);
 
 const callee = definitions(`<bpmn:process id="Callee" isExecutable="true">
   <bpmn:startEvent id="Start"/><bpmn:endEvent id="End"/><bpmn:sequenceFlow id="f" sourceRef="Start" targetRef="End"/>
@@ -65,4 +66,28 @@ test("a document admitted on its own compiles for deployment as it compiles alon
   const alone = await compileBpmnDefinition({ bytes: callee, sourceId: "callee-again", profile: standardProfile, limits });
   assert.deepEqual(
     await compileDefinitionForDeployment({ host, bytes: callee, sourceId: "callee-again", profile: standardProfile, limits }), alone);
+});
+
+test("a Call binding another registered deployment's root by its version tag is the host's cross-deployment refusal", async () => {
+  const profile = await cibProfile();
+  const tagged = definitions(`<bpmn:process id="Callee" isExecutable="true" camunda:versionTag="t1">
+  <bpmn:startEvent id="Start"/><bpmn:endEvent id="End"/><bpmn:sequenceFlow id="f" sourceRef="Start" targetRef="End"/>
+</bpmn:process>`);
+  const host = testHost();
+  const registered = await registerEngineDeployment({
+    host, bytes: tagged, sourceId: "callee", expectedSha256: await sha256(tagged), profile, expectedProcessId: "Callee", version: 1, limits,
+  });
+  assert.equal(registered.status, EngineDeploymentStatus.Registered);
+  const byTag = (tag: string): Uint8Array => definitions(`<bpmn:process id="Caller" isExecutable="true">
+  <bpmn:startEvent id="Start"/>
+  <bpmn:callActivity id="Call" calledElement="Callee" camunda:calledElementBinding="versionTag" camunda:calledElementVersionTag="${tag}"/>
+  <bpmn:endEvent id="End"/>
+  <bpmn:sequenceFlow id="f1" sourceRef="Start" targetRef="Call"/><bpmn:sequenceFlow id="f2" sourceRef="Call" targetRef="End"/>
+</bpmn:process>`);
+  const codeUnder = async (bytes: Uint8Array): Promise<string | null> => {
+    const result = await compileDefinitionForDeployment({ host, bytes, sourceId: "caller", profile, limits });
+    return result.status === EngineDefinitionCompilationStatus.Rejected ? result.diagnostics[0].code : null;
+  };
+  assert.equal(await codeUnder(byTag("t1")), engineCrossDeploymentCallCode);
+  assert.equal(await codeUnder(byTag("t2")), "work.call.calledProcessMissing", "no registered root carries the tag t2");
 });

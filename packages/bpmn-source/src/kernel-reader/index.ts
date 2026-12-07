@@ -46,12 +46,8 @@ export type { SourceFactNotCarried } from "./model.js";
 export { declaredSourceEncoding, ParserWarningException } from "./source.js";
 export type { KernelSource } from "./source.js";
 
-/**
- * `versionTag` is the root process's `camunda:versionTag`, as `ProgramIdentity.versionTag` carries it; `assembly.ts`
- * stamps it on a copy of the root another deployment's program carries (PC-SCOPE-03).
- */
 export type KernelRead =
-  | Readonly<{ kind: "read"; program: KernelJson; notCarried: ReadonlyArray<SourceFactNotCarried>; versionTag: string | null }>
+  | Readonly<{ kind: "read"; program: KernelJson; notCarried: ReadonlyArray<SourceFactNotCarried> }>
   | Readonly<{ kind: "refused"; code: ReadRefusalCode; element: string | null; evidence: string }>;
 
 type Scan = Readonly<{
@@ -365,7 +361,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       declarations: processDeclarations(ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
     };
-    return { kind: "read", program, notCarried, versionTag };
+    return { kind: "read", program, notCarried };
   } catch (error: unknown) {
     if (error instanceof ReadRefusal) return { kind: "refused", code: error.code, element: error.element, evidence: error.evidence };
     throw error;
