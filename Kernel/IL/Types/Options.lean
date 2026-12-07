@@ -627,7 +627,9 @@ structure ProfileOptions where
   defaultRetryCycle : Option String := none
   /-- AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass; every other is
   refused (`extension.retained`). The reader derives it from the selected relations, one register entry per item, each
-  stating why the item has no effect at the observation boundary. -/
+  stating why the item has no effect at the observation boundary: CIB-AGR-0034 (a Process's `historyTimeToLive`),
+  CIB-AGR-0035 (its `isStartableInTasklist`), CIB-AGR-0036 (the Definitions' `executionPlatform` and its version) and
+  CIB-AGR-0037 (`camunda:properties` on the element types CIB never reads it on). -/
   inertExtensions : List InertExtension := []
 
 end Kernel
