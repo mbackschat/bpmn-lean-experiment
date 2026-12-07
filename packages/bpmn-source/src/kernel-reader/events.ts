@@ -91,14 +91,23 @@ function enclosingProcess(element: ElementRecord): ElementRecord | null {
   return current ?? null;
 }
 
-function conversationKeys(ctx: ReadContext, ownerId: string): ReadonlyArray<ElementRecord> {
+/**
+ * The keys of every container that groups a Message Flow into this element: its Collaboration, and each Conversation
+ * Node that references the flow together with the Sub-Conversations around it (BPMN 2.0.2 §8.4.2, "the keys of
+ * containers or groupings of the Message Flow").
+ */
+function messageFlowKeys(ctx: ReadContext, ownerId: string): ReadonlyArray<ElementRecord> {
   return list(ctx.definitions, "rootElements")
     .filter((root) => root.$type === "bpmn:Collaboration")
     .flatMap((collaboration) => {
       const flows = list(collaboration, "messageFlows").filter((flow) => optionalId(asElement(flow.targetRef) ?? {}) === ownerId);
-      return list(collaboration, "conversations")
-        .filter((conversation) => list(conversation, "messageFlowRef").some((flow) => flows.includes(flow)))
-        .flatMap((conversation) => list(conversation, "correlationKeys"));
+      if (flows.length === 0) return [];
+      const grouped = (node: ElementRecord, around: ReadonlyArray<ElementRecord>): ReadonlyArray<ElementRecord> => {
+        const keys = [...around, ...list(node, "correlationKeys")];
+        const own = list(node, "messageFlowRef").some((flow) => flows.includes(flow)) ? keys : [];
+        return [...own, ...list(node, "conversationNodes").flatMap((inner) => grouped(inner, keys))];
+      };
+      return [...list(collaboration, "correlationKeys"), ...list(collaboration, "conversations").flatMap((node) => grouped(node, []))];
     });
 }
 
@@ -116,7 +125,7 @@ function bindingValue(binding: ElementRecord): KernelJson {
  * reads initializes the key from the Message itself (BPMN 2.0.2 §8.4.2) and carries no criterion for that binding.
  */
 function correlationCriteria(ctx: ReadContext, owner: ElementRecord, ownerId: string): KernelJson[] {
-  const keys = conversationKeys(ctx, ownerId);
+  const keys = messageFlowKeys(ctx, ownerId);
   if (keys.length === 0) return [];
   const written = new Set(list(owner, "dataOutputAssociations").map((association) => optionalId(asElement(association.targetRef) ?? {})));
   const subscriptions = list(enclosingProcess(owner) ?? {}, "correlationSubscriptions");

@@ -825,3 +825,31 @@ test("the reader imports nothing from semantic-core", async () => {
     assert.doesNotMatch(source, /@bpmn-lean\/semantic-core/u, name);
   }
 });
+
+test("a correlation key applies to a Message Flow from every container that groups it, the Collaboration and Sub-Conversations included", async () => {
+  // BPMN 2.0.2 §8.4.2 (BPMN-2.0.2.md:2541): "The keys applying to a Message Flow are the keys of containers or
+  // groupings of the Message Flow, such as Collaborations ... and Conversation Nodes".
+  const original = await readFile(new URL("../../../scenarios/message-key-correlation/process.bpmn", import.meta.url), "utf8");
+  const key = /\s*<bpmn:correlationKey[\s\S]*?<\/bpmn:correlationKey>/u.exec(original)?.[0] ?? "";
+  const conversation = /<bpmn:conversation id="Conversation_Settlement">[\s\S]*?<\/bpmn:conversation>/u.exec(original)?.[0] ?? "";
+  assert.ok(key !== "" && conversation !== "");
+  const onCollaboration = original.replace(key, "").replace("</bpmn:collaboration>", `${key}</bpmn:collaboration>`);
+  const onSubConversation = original.replace(conversation,
+    `<bpmn:subConversation id="SubConversation_Settlement">${key}${conversation.replace(key, "")}</bpmn:subConversation>`);
+  const criteria = async (xml: string): Promise<string> => {
+    const result = await read(xml);
+    assert.equal(result.kind, "read", JSON.stringify(result));
+    const found: unknown[] = [];
+    const visit = (node: unknown): void => {
+      if (node === null || typeof node !== "object") return;
+      if ("correlation" in node) found.push((node as { correlation: unknown }).correlation);
+      for (const value of Object.values(node)) visit(value);
+    };
+    visit(result.kind === "read" ? result.program : null);
+    return JSON.stringify(found);
+  };
+  const expected = await criteria(original);
+  assert.match(expected, /CorrelationKey_SettlementReference/u);
+  assert.equal(await criteria(onCollaboration), expected);
+  assert.equal(await criteria(onSubConversation), expected);
+});
