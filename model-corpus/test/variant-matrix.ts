@@ -1,7 +1,7 @@
 /**
  * The variant matrix (A1, AD7): every event definition in every event position BPMN 2.0.2 Tables 10.84 to 10.90 name,
- * and the flow shapes BPMN constrains around them, each written as a minimal model and read and admitted under every
- * shipped profile. A variant records whether the tables allow it and, per profile, the catalog capabilities its admitted
+ * the flow shapes BPMN constrains around them, and the forms BPMN allows that CIB refuses deploying, each written as a
+ * minimal model and read and admitted under every shipped profile. A variant records whether the tables allow it and, per profile, the catalog capabilities its admitted
  * program claims (`programCapabilities`) or the code that refuses it. `variant-matrix.test.ts` holds the committed
  * `model-corpus/variant-matrix.json` to this generator's output, so a variant whose outcome changes shows in review, and
  * checks that a form BPMN forbids is admitted exactly where a profile selects the register relation the variant names
@@ -44,7 +44,18 @@ export type MatrixEntry = Readonly<{ id: string; bpmn: Bpmn; admittedBy?: string
 /** The expression flavor a profile reads: the standards profile's Simple Boolean language, or CIB's JUEL. */
 type Flavor = Readonly<{ standard: boolean }>;
 
-type Variant = Readonly<{ id: string; bpmn: Bpmn; admittedBy?: string; body: (flavor: Flavor) => string }>;
+/**
+ * `body` is the content of the process `Process_Variant`; `roots`, written before it, are further root elements and
+ * `after`, written after it, the Definitions' diagrams.
+ */
+type Variant = Readonly<{
+  id: string;
+  bpmn: Bpmn;
+  admittedBy?: string;
+  body: (flavor: Flavor) => string;
+  roots?: string;
+  after?: string;
+}>;
 
 const definitions = [
   "none", "message", "timer", "error", "escalation", "cancel", "compensation", "conditional", "link", "signal", "terminate",
@@ -266,8 +277,62 @@ const flowVariants: readonly Variant[] = [
     flowsXml("Task", "End") },
 ];
 
+const userTask = (id: string, extensions: string): string =>
+  `<bpmn:userTask id="${id}"><bpmn:extensionElements>${extensions}</bpmn:extensionElements></bpmn:userTask>`;
+const taskWith = (extensions: string): string => start("Start") + userTask("Task", extensions) + end("End") + flowsXml("Start", "Task", "End");
+const plain = (): string => start("Start") + task("Task") + end("End") + flowsXml("Start", "Task", "End");
+const calledProcess = `<bpmn:process id="Process_Called" isExecutable="true">${start("CalledStart")}${end("CalledEnd")}` +
+  `${flowsXml("CalledStart", "CalledEnd")}</bpmn:process>`;
+const callWith = (extensions: string): string => start("Start") +
+  `<bpmn:callActivity id="Call" calledElement="Process_Called"><bpmn:extensionElements>${extensions}</bpmn:extensionElements></bpmn:callActivity>` +
+  end("End") + flowsXml("Start", "Call", "End");
+const formField = (constraint: string): string =>
+  `<camunda:formData><camunda:formField id="Field" type="string"><camunda:validation>${constraint}</camunda:validation></camunda:formField></camunda:formData>`;
+const diagram = (plane: string, shown: string): string =>
+  `<bpmndi:BPMNDiagram id="Diagram"><bpmndi:BPMNPlane id="Plane"${plane}>${shown}</bpmndi:BPMNPlane></bpmndi:BPMNDiagram>`;
+const collaboration = (id: string): string =>
+  `<bpmn:collaboration id="${id}"><bpmn:participant id="${id}_Participant" processRef="Process_Variant"/></bpmn:collaboration>`;
+const eventSubProcessWith = (extensions: string): string => plain() +
+  `<bpmn:subProcess id="Handler" triggeredByEvent="true"><bpmn:extensionElements>${extensions}</bpmn:extensionElements>` +
+  `${start("HandlerStart", definitionXml("signal", { standard: true }), ` isInterrupting="false"`)}${end("HandlerEnd")}` +
+  `${flowsXml("HandlerStart", "HandlerEnd")}</bpmn:subProcess>`;
+
+/**
+ * Forms BPMN 2.0.2 allows, the Camunda extension schema's included, that CIB Seven refuses deploying (AD7): each is
+ * refused under the CIB profiles through `DeploymentErrors.cibDeployment` (CIB-LIM-0075 and the entries it lists), or
+ * under every profile where no profile gives it a meaning (CIB-LIM-0074's copy without a source and parameter without a
+ * name).
+ */
+const deploymentVariants: readonly Variant[] = [
+  { id: "deployment.signal.nameRepeated", bpmn: "allowed", body: plain,
+    roots: `<bpmn:signal id="Signal_A" name="S"/><bpmn:signal id="Signal_B" name="S"/>` },
+  { id: "deployment.signal.withoutId", bpmn: "allowed", body: plain, roots: `<bpmn:signal name="S"/>` },
+  { id: "deployment.signal.withoutName", bpmn: "allowed", body: plain, roots: `<bpmn:signal id="Signal_S"/>` },
+  { id: "deployment.error.withoutId", bpmn: "allowed", body: plain, roots: `<bpmn:error errorCode="E1"/>` },
+  { id: "deployment.escalation.withoutId", bpmn: "allowed", body: plain, roots: `<bpmn:escalation escalationCode="C1"/>` },
+  { id: "deployment.message.nameUnparsed", bpmn: "allowed", body: plain, roots: `<bpmn:message id="Message_M" name="\${a +}"/>` },
+  { id: "deployment.signal.nameUnparsed", bpmn: "allowed", body: plain, roots: `<bpmn:signal id="Signal_S" name="\${a +}"/>` },
+  { id: "deployment.collaboration.repeated", bpmn: "allowed", body: plain, roots: collaboration("Collaboration_A") + collaboration("Collaboration_B") },
+  { id: "deployment.diagram.planeWithoutElement", bpmn: "allowed", body: plain, after: diagram("", "") },
+  { id: "deployment.diagram.shapeWithoutElement", bpmn: "allowed", body: plain,
+    after: diagram(` bpmnElement="Process_Variant"`, `<bpmndi:BPMNShape id="Shape"><dc:Bounds x="0" y="0" width="10" height="10"/></bpmndi:BPMNShape>`) },
+  { id: "deployment.diagram.edgeWithoutElement", bpmn: "allowed", body: plain,
+    after: diagram(` bpmnElement="Process_Variant"`, `<bpmndi:BPMNEdge id="Edge"><di:waypoint x="0" y="0"/><di:waypoint x="1" y="0"/></bpmndi:BPMNEdge>`) },
+  { id: "deployment.inputOutput.repeated", bpmn: "allowed", body: () => taskWith(`<camunda:inputOutput/><camunda:inputOutput/>`) },
+  { id: "deployment.inputOutput.eventSubProcess", bpmn: "allowed", body: () => eventSubProcessWith(`<camunda:inputOutput/>`) },
+  { id: "deployment.formData.repeated", bpmn: "allowed", body: () => taskWith(`<camunda:formData/><camunda:formData/>`) },
+  { id: "deployment.formField.validatorWithoutConfig", bpmn: "allowed", body: () => taskWith(formField(`<camunda:constraint name="validator"/>`)) },
+  { id: "deployment.formField.constraintUnregistered", bpmn: "allowed", body: () => taskWith(formField(`<camunda:constraint name="pattern" config="x"/>`)) },
+  { id: "deployment.copy.emptySource", bpmn: "allowed", body: () => callWith(`<camunda:in source="" target="x"/>`), roots: calledProcess },
+  { id: "deployment.copy.emptySourceExpression", bpmn: "allowed", body: () => callWith(`<camunda:in sourceExpression="" target="x"/>`), roots: calledProcess },
+  { id: "deployment.copy.emptyTarget", bpmn: "allowed", body: () => callWith(`<camunda:in source="x" target=""/>`), roots: calledProcess },
+  { id: "deployment.copy.withoutSource", bpmn: "allowed", body: () => callWith(`<camunda:in target="x"/>`), roots: calledProcess },
+  { id: "deployment.parameter.withoutName", bpmn: "allowed",
+    body: () => taskWith(`<camunda:inputOutput><camunda:inputParameter>1</camunda:inputParameter></camunda:inputOutput>`) },
+];
+
 /** Every variant of the matrix in a stable order. */
-export const variants = (): readonly Variant[] => [...eventVariants(), ...flowVariants];
+export const variants = (): readonly Variant[] => [...eventVariants(), ...flowVariants, ...deploymentVariants];
 
 /** The declarations a body refers to, so a variant declares nothing it does not use. */
 function rootDeclarations(body: string): string {
@@ -279,14 +344,26 @@ function rootDeclarations(body: string): string {
   ].join("");
 }
 
+/** The namespace declarations of the prefixes beyond `bpmn:` and `xsi:` that `text` uses, so other documents keep their bytes. */
+function extensionNamespaces(text: string): string {
+  return [
+    ["camunda", "http://camunda.org/schema/1.0/bpmn"],
+    ["bpmndi", "http://www.omg.org/spec/BPMN/20100524/DI"],
+    ["dc", "http://www.omg.org/spec/DD/20100524/DC"],
+    ["di", "http://www.omg.org/spec/DD/20100524/DI"],
+  ].filter(([prefix]) => text.includes(`<${prefix!}:`)).map(([prefix, uri]) => `xmlns:${prefix!}="${uri!}" `).join("");
+}
+
 /** The whole document of `variant` in `flavor`. */
 export function variantDocument(variant: Variant, flavor: Flavor): string {
   const body = variant.body(flavor);
+  const roots = variant.roots ?? "";
+  const after = variant.after ?? "";
   const language = flavor.standard ? ` expressionLanguage="urn:bpmn-lean:expression:simple-boolean:v1"` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>\n<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" ` +
-    `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_Variant" ` +
-    `targetNamespace="https://bpmn-lean.local/variant-matrix"${language}>${rootDeclarations(body)}` +
-    `<bpmn:process id="Process_Variant" isExecutable="true">${body}</bpmn:process></bpmn:definitions>\n`;
+    `${extensionNamespaces(roots + body + after)}xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_Variant" ` +
+    `targetNamespace="https://bpmn-lean.local/variant-matrix"${language}>${rootDeclarations(body)}${roots}` +
+    `<bpmn:process id="Process_Variant" isExecutable="true">${body}</bpmn:process>${after}</bpmn:definitions>\n`;
 }
 
 /** The kernel's reading and admission of one variant under one profile. */

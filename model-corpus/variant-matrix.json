@@ -3065,6 +3065,436 @@
           "refused": "flow.notImmediate"
         }
       }
+    },
+    {
+      "id": "deployment.signal.nameRepeated",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.signal.nameRepeated"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.signal.nameRepeated"
+        }
+      }
+    },
+    {
+      "id": "deployment.signal.withoutId",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.signal.withoutId"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.signal.withoutId"
+        }
+      }
+    },
+    {
+      "id": "deployment.signal.withoutName",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.signal.unnamed"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.signal.unnamed"
+        }
+      }
+    },
+    {
+      "id": "deployment.error.withoutId",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.error.withoutId"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.error.withoutId"
+        }
+      }
+    },
+    {
+      "id": "deployment.escalation.withoutId",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.escalation.withoutId"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.escalation.withoutId"
+        }
+      }
+    },
+    {
+      "id": "deployment.message.nameUnparsed",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.message.nameSyntax"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.message.nameSyntax"
+        }
+      }
+    },
+    {
+      "id": "deployment.signal.nameUnparsed",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.signal.nameSyntax"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.signal.nameSyntax"
+        }
+      }
+    },
+    {
+      "id": "deployment.collaboration.repeated",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.collaboration.repeated"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.collaboration.repeated"
+        }
+      }
+    },
+    {
+      "id": "deployment.diagram.planeWithoutElement",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.diagram.planeWithoutElement"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.diagram.planeWithoutElement"
+        }
+      }
+    },
+    {
+      "id": "deployment.diagram.shapeWithoutElement",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.diagram.shapeWithoutElement"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.diagram.shapeWithoutElement"
+        }
+      }
+    },
+    {
+      "id": "deployment.diagram.edgeWithoutElement",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.diagram.edgeWithoutElement"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.diagram.edgeWithoutElement"
+        }
+      }
+    },
+    {
+      "id": "deployment.inputOutput.repeated",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.inputOutput.repeated"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.inputOutput.repeated"
+        }
+      }
+    },
+    {
+      "id": "deployment.inputOutput.eventSubProcess",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "eventSubProcess",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.inputOutput.eventSubProcess"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.inputOutput.eventSubProcess"
+        }
+      }
+    },
+    {
+      "id": "deployment.formData.repeated",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.formData.repeated"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.formData.repeated"
+        }
+      }
+    },
+    {
+      "id": "deployment.formField.validatorWithoutConfig",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.formField.validatorWithoutConfig"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.formField.validatorWithoutConfig"
+        }
+      }
+    },
+    {
+      "id": "deployment.formField.constraintUnregistered",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow",
+            "userTask"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.formField.constraintUnregistered"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.formField.constraintUnregistered"
+        }
+      }
+    },
+    {
+      "id": "deployment.copy.emptySource",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "callActivityVariableMappings",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.copy.emptySource"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.copy.emptySource"
+        }
+      }
+    },
+    {
+      "id": "deployment.copy.emptySourceExpression",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "callActivityVariableMappings",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.copy.emptySourceExpression"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.copy.emptySourceExpression"
+        }
+      }
+    },
+    {
+      "id": "deployment.copy.emptyTarget",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "callActivityVariableMappings",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "deployment.copy.emptyTarget"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "deployment.copy.emptyTarget"
+        }
+      }
+    },
+    {
+      "id": "deployment.copy.withoutSource",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "reader.unknownAttributeValue"
+        },
+        "cibseven-2.2.0": {
+          "refused": "reader.unknownAttributeValue"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "reader.unknownAttributeValue"
+        }
+      }
+    },
+    {
+      "id": "deployment.parameter.withoutName",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "reader.unknownAttributeValue"
+        },
+        "cibseven-2.2.0": {
+          "refused": "reader.unknownAttributeValue"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "reader.unknownAttributeValue"
+        }
+      }
     }
   ]
 }
