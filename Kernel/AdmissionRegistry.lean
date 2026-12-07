@@ -319,11 +319,9 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       | .catch subscription =>
         Admission.Subscriptions.catchEvent program.options (subscriptionReading program (some header.id)) subscription <|>
           subscriptionData program header (some header.id) subscription
-      -- A Multiple throw Event (BPMN 2.0.2 §10.5.1); pinned CIB keeps one definition (CIB-LIM-0008) (PC-BASIC-04).
       | .throw record =>
-        (if payload.alternativeThrows.isEmpty then none else some "event.multipleDefinitions") <|>
-          Admission.Propagation.throwRecord program.options (throwSite program header) (cancelSite program header)
-            payload.placement record
+        Admission.Propagation.throwRecord program.options (throwSite program header) (cancelSite program header)
+          payload.placement record payload.alternativeThrows
       | .linkCatch _ => Admission.Flow.link program header payload
       | .linkThrow _ => Admission.Flow.link program header payload
   | .gateway header payload =>

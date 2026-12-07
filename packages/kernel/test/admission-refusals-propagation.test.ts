@@ -4,9 +4,13 @@
  * CIB's forms and carries no Data Input Associations, and a Signal throw carries `camunda:in` copies and a business key only where a Signal carries variables.
  * An intermediate throw raises no Error, ends no Process and cancels no Transaction, and no throw carries a definition BPMN does not list for its position.
  */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
 import {
-  activity, append, boundary, compensationTrigger, computed, duration, end, eventSubProcess, flow, literalValue, mapping, qName, refusalTests,
-  replace, scope, start, task, terminateThrow, text, throwing as intermediateThrow, unlisted, variable, withFlows, withOptions,
+  activity, append, base, boundary, compensationTrigger, computed, duration, end, eventSubProcess, flow, literalValue, mapping, qName,
+  refusalOf, refusalTests, replace, scope, start, task, terminateThrow, text, throwing as intermediateThrow, unlisted, variable,
+  withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import { UnlistedThrow } from "./lean-paired.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -272,3 +276,19 @@ export const rows: readonly Row[] = [
 ];
 
 refusalTests("propagation", rows);
+
+/** `T` becomes a Multiple intermediate throw Event of `record` and then `alternatives`. */
+const throwingMultiple = (record: Json | string, alternatives: Array<Json | string>) => (program: Json): Json => {
+  const element = intermediateThrow("T", record);
+  const body = element.event as Json;
+  return task({ event: { ...body, payload: { ...(body.payload as Json), alternativeThrows: alternatives } } })(program);
+};
+
+// Every definition of a Multiple intermediate throw is read for what only an End may throw, not only the first, so a
+// Terminate among its later definitions is named as such rather than as one more definition.
+test("propagation: a Multiple intermediate throw is refused for an End-only definition wherever it stands among its definitions", () => {
+  const signalled = signalThrow({});
+  assert.equal(refusalOf(throwingMultiple(terminateThrow, [signalled])(base())), "throw.intermediate.terminate");
+  assert.equal(refusalOf(throwingMultiple(signalled, [terminateThrow])(base())), "throw.intermediate.terminate");
+  assert.equal(refusalOf(throwingMultiple(signalled, [signalled])(base())), "event.multipleDefinitions");
+});

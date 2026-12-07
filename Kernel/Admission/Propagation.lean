@@ -153,10 +153,15 @@ def throwReading (options : ProfileOptions) (site : ThrowSite) (cancelSite : Can
         | .caught => none }
   | .unlisted form => { refusal := some (unlistedThrow form) }
 
-/-- A throw's refusal where it sits: an intermediate one is refused first for what only an End Event throws. -/
+/-- A throw's refusal where it sits. An intermediate one is refused first for what only an End Event throws, checked on
+every definition of a Multiple throw (BPMN 2.0.2 §10.5.1), its `alternatives` included; then a Multiple throw, of which
+pinned CIB keeps one definition (`event.multipleDefinitions`, CIB-LIM-0008) (PC-BASIC-04); then its own refusal. -/
 def throwRecord (options : ProfileOptions) (site : ThrowSite) (cancelSite : CancelSite) (placement : Placement)
-    (record : Throw) : Option String :=
-  let thrown := throwReading options site cancelSite record
-  (if placement == .intermediate then thrown.endOnly else none) <|> thrown.refusal
+    (record : Throw) (alternatives : List Throw) : Option String :=
+  let endOnly (each : Throw) : Option String :=
+    if placement == .intermediate then (throwReading options site cancelSite each).endOnly else none
+  (record :: alternatives).findSome? endOnly <|>
+    (if alternatives.isEmpty then none else some "event.multipleDefinitions") <|>
+    (throwReading options site cancelSite record).refusal
 
 end Kernel.Admission.Propagation

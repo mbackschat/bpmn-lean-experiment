@@ -217,8 +217,20 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
   return assertNever(record);
 }
 
-/** A throw's refusal where it sits: an intermediate one is refused first for what only an End Event throws. */
-export function throwRecord(options: ProfileOptions, site: ThrowSite, cancelSite: CancelSite, placement: Placement, record: Throw): string | null {
-  const thrown = throwReading(options, site, cancelSite, record);
-  return (placement === Placement.Intermediate ? thrown.endOnly : null) ?? thrown.refusal;
+/**
+ * A throw's refusal where it sits. An intermediate one is refused first for what only an End Event throws, checked on
+ * every definition of a Multiple throw (BPMN 2.0.2 §10.5.1), its `alternatives` included; then a Multiple throw, of which
+ * pinned CIB keeps one definition (`event.multipleDefinitions`, CIB-LIM-0008) (PC-BASIC-04); then its own refusal.
+ */
+export function throwRecord(
+  options: ProfileOptions, site: ThrowSite, cancelSite: CancelSite, placement: Placement, record: Throw, alternatives: readonly Throw[],
+): string | null {
+  const endOnly = (each: Throw): string | null =>
+    placement === Placement.Intermediate ? throwReading(options, site, cancelSite, each).endOnly : null;
+  for (const each of [record, ...alternatives]) {
+    const refusal = endOnly(each);
+    if (refusal !== null) return refusal;
+  }
+  if (alternatives.length > 0) return "event.multipleDefinitions";
+  return throwReading(options, site, cancelSite, record).refusal;
 }
