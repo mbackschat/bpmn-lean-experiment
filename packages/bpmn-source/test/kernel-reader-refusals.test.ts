@@ -480,8 +480,9 @@ test("an external Service Task's topic is part of its declared implementation, w
   const with_ = await read({ xml: task(` camunda:topic="t"`) });
   assert.equal(without.kind, "read", JSON.stringify(without));
   assert.equal(with_.kind, "read", JSON.stringify(with_));
-  const program = (read: KernelRead): unknown => read.kind === "read" && { ...read.program, identity: { ...read.program.identity, sourceSha256: "" } };
-  assert.deepEqual(program(with_), program(without));
+  const program = (read: KernelRead): string =>
+    read.kind === "read" ? JSON.stringify(read.program).replace(/"sourceSha256":"[0-9a-f]{64}"/u, "") : read.code;
+  assert.equal(program(with_), program(without));
   const mail = await read({ xml: task(` camunda:topic="t"`).replace(`camunda:type="external"`, `camunda:type="mail"`) });
   assert.deepEqual(mail.kind === "refused" && [mail.code, mail.evidence], ["reader.unknownExtension", "camunda:topic"]);
 });
