@@ -67,7 +67,7 @@ import {
   allVariables,
   copiedMappings,
   itemRefEquals,
-  MappingSourceTag,
+  mappingExpression,
 } from "../il/types.js";
 import * as Decision from "./work/decision.js";
 
@@ -235,7 +235,7 @@ function receive(options: ProfileOptions, work: ReceiveWork, envelope: Envelope)
   if (work.dataOutputs.length > 1 || work.outputSets > 1) return "work.receive.dataOutputs";
   if (envelope.inputs.length > 0) return "activity.inputMappings";
   const readsDataOutput = (mapping: Mapping): boolean => {
-    const source = mapping.source.tag === MappingSourceTag.Expression ? mapping.source.body : null;
+    const source = mappingExpression(mapping.source);
     return mapping.dialect === MappingDialect.DataAssociation && source?.tag === ExpressionTag.Variable &&
       work.dataOutputs.some((output) => output.id === source.name);
   };

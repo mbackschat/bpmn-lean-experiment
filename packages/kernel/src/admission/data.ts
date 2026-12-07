@@ -156,8 +156,8 @@ function structuredSource(entry: Mapping): string {
  * Data Association's) would be read as something it does not say.
  */
 function foldedAssociation(entry: Mapping): string | null {
-  if (entry.source.tag === MappingSourceTag.Structured) return structuredSource(entry);
-  const source = entry.source.body;
+  const source = mappingExpression(entry.source);
+  if (source === null) return structuredSource(entry);
   switch (source.tag) {
     case ExpressionTag.Variable:
       return null;

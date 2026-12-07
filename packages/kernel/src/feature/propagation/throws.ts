@@ -131,7 +131,15 @@ function throwCompensation(header: Header, payload: EventPayload, thrown: Compen
  * `lastWrites` keeps it.
  */
 function signalPayload(ctx: Ctx, context: EvalContext, seen: readonly Binding[], record: SignalThrow): Result<readonly Binding[]> {
-  const last = record.payload.findLastIndex((entry) => entry.tag === VariableCopyTag.AllVariables);
+  const last = record.payload.reduce((found, entry, index) => {
+    switch (entry.tag) {
+      case VariableCopyTag.AllVariables:
+        return index;
+      case VariableCopyTag.Copy:
+        return found;
+    }
+    return assertNever(entry);
+  }, -1);
   const position = last === -1 ? record.payload.length : last;
   const before = ctxRequireMappings(ctx, context, copiedMappings(record.payload.slice(0, position)));
   if (!before.ok) return failedWith(before.failure);
