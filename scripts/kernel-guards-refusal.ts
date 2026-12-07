@@ -54,6 +54,27 @@ export function readerCodes(tree: KernelTree): RefusalCode[] {
   return [...refusal.members.values()].map((code) => ({ code, source, line: refusal.line }));
 }
 
+/** A reader code's prefixes that mark a parse, preservation or unknown-source refusal (ARCHITECTURE-SPEC guard 12). */
+const readerPrefixes: ReadonlyArray<string> = ["source.", "parser.", "reader.unknown"];
+
+/**
+ * Guard 12's reader-code scan: `bpmn-source` refuses only parse, preservation and unknown source, so every
+ * `ReadRefusalCode` value begins `source.`, `parser.` or `reader.unknown`, or is also an admission code (a shape the
+ * reader cannot carry that admission names alike). Any other is a semantic refusal the reader took from admission.
+ */
+export function readerCodeFindings(tree: KernelTree): string[] {
+  const codes = readerCodes(tree);
+  if (codes.length === 0) return [emptyInputFinding(12, "reader refusal codes")];
+  const admitted = new Set(admissionCodes(tree).map(({ code }) => code));
+  if (admitted.size === 0) return [emptyInputFinding(12, "admission refusal codes")];
+  return codes.flatMap(({ code, source }) => {
+    const line = source.tokens.find((token) => token.kind === TokenKind.String && token.text === code)?.line ?? 0;
+    return readerPrefixes.some((prefix) => code.startsWith(prefix)) || admitted.has(code) || isJustified(source, line, 12)
+      ? []
+      : [finding(12, source, line, `reader code ${code} is semantic: it is neither a source, parser or unknown refusal nor an admission code`)];
+  });
+}
+
 export const codecFiles: ReadonlyArray<string> = ["Kernel/IL/Codec.lean", "packages/kernel/src/il/codec.ts"];
 
 /** The strict-decoding codes (`codec.*`) the Lean and TypeScript IL codecs declare. */

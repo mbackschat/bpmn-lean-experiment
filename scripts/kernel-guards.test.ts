@@ -50,6 +50,7 @@ import {
   coverageRows,
   orderClassFindings,
   orderTableFiles,
+  readerCodeFindings,
   refusalParityFindings,
   refusalTestFindings,
   rowFixtureFindings,
@@ -435,6 +436,25 @@ test("guard 10 reports functions above 80 lines in both languages", () => {
 holdsItsGround("guard 12 (admission refusal tests)", refusalTestFindings, {
   "Kernel/Admission/Work.lean": "module\ndef work (value : Nat) : Option String := if value == 0 then some \"work.user.untested\" else none\n",
 }, /refusal code work\.user\.untested has no refusal test/u);
+
+holdsItsGround("guard 12 (reader codes)", readerCodeFindings, {
+  "packages/bpmn-source/src/kernel-reader/model.ts":
+    "export enum ReadRefusalCode {\n  ParserFailure = \"parser.failure\",\n  Semantic = \"reader.semanticShape\",\n}\n",
+}, /reader code reader\.semanticShape is semantic/u);
+
+test("guard 12's reader-code scan admits an admission code, the three source prefixes and a justified member", () => {
+  assert.deepEqual(readerCodeFindings(fixture({
+    "packages/bpmn-source/src/kernel-reader/model.ts": `export enum ReadRefusalCode {
+  Size = "source.tooLarge",
+  Warning = "parser.warning",
+  Element = "reader.unknownElement",
+  Shared = "work.user.assignee",
+  // guard-exception(12): a seeded member whose class awaits a decision
+  Pending = "reader.pendingShape",
+}
+`,
+  })), []);
+});
 
 holdsItsGround("guard 13 (single entry)", singleEntryFindings, {
   "Kernel/Feature/Flow.lean": "module\ndef step (x : Nat) : Nat := x\ndef isProgramMode (x : Nat) : Bool := true\n",
@@ -1029,6 +1049,7 @@ for (const [name, guard] of [
   ["guard 6", proofPlacementFindings],
   ["guard 9", shapeLimitFindings],
   ["guard 12", refusalTestFindings],
+  ["guard 12 (reader codes)", readerCodeFindings],
   ["guard 13", singleEntryFindings],
   ["guard 13 (dynamic code)", dynamicCodeFindings],
   ["guard 14", discoveryFindings],
