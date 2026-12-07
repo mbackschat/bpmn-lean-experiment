@@ -43,6 +43,10 @@ The [profile artifact](profile.json) is the CIB Seven 2.2.0 compatibility profil
 | `signalPayload` | `variables` | `CIB-EXT-0040`, `CIB-EXT-0043` |
 | `signalDelivery` | `occurrenceTargeted` | `CIB-EXT-0042` |
 | `transactionMethods` | `compatibilityAsCompensate` | `CIB-INT-0039` |
+| `calledBusinessKey` | `evaluated` | `CIB-EXT-0059` |
+| `startForm` | `initialMetadata` | `CIB-EXT-0060` |
+| `implementationKeys` | `opaque` | `CIB-EXT-0061` |
+| `initiator` | `installsActor` | `CIB-EXT-0062` |
 
 Every other option keeps the standards reading, including `scopeChainSubmissionBytes`, and the relationships the profile lists without an option row are provenance. A relationship whose option is mutually exclusive with one above is a decision point for a second cumulative profile, not a switch inside this one: the [scope-chain profile](../cibseven-2.2.0-scope-chain/README.md) is the first, because `CIB-EXT-0020` restricts User Task submissions that `CIB-EXT-0005` installs at the root.
 

@@ -775,6 +775,7 @@
         "start.formKey",
         "start.formRef",
         "start.initiator",
+        "start.initiator.blank",
         "start.initiator.called",
         "start.initiator.conflicting",
         "start.initiatorScope",

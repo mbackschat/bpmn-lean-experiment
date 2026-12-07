@@ -1,0 +1,36 @@
+{
+  "kind": "scenario",
+  "id": "start-forms-initial-message-only",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "start-forms-initial-message-only",
+    "relativePath": "scenarios/open-rows/start-forms/initial-message-only.bpmn",
+    "sha256": "c2dc04bf844912248fc15354f644bd314d3beb06f182c282c9e0221bf477ae97",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start-by-message",
+      "instanceId": "Request_1",
+      "startEvent": "Start_Message",
+      "trigger": {
+        "kind": "message",
+        "channel": {
+          "kind": "directMessage",
+          "messageId": "Message_Request"
+        }
+      },
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.5.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

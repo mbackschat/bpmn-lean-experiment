@@ -179,9 +179,9 @@
   },
   {
     "evidence": "scenarios/open-rows/automation-handler-reuse/unknown-delegate.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
+    "firstDifference": "trace[2].openWaits[0].detail.operation",
     "owners": [
-      "CIB-LIM-0051"
+      "CIB-EXT-0061"
     ]
   },
   {

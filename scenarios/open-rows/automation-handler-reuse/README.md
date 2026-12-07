@@ -19,7 +19,7 @@ The other models bind the same handler in the remaining bodies:
 
 Notes for the target runners:
 
-- In `unknown-delegate` the kernel refuses the deployment (`work.service.unboundImplementation`), while CIB deploys the model and fails the job when it resolves the token ([CIB-LIM-0051](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0051--cib-deploys-a-service-task-whose-implementation-no-binding-matches)); the CIB runner projects the wait at an effect whose delegate token it does not know.
+- In `unknown-delegate` CIB deploys the model and fails the job when it resolves the token, and the CIB runner projects the wait at an effect whose delegate token it does not know. Under the standards reading the kernel refuses the deployment (`work.service.unboundImplementation`, [CIB-LIM-0051](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0051--cib-deploys-a-service-task-whose-implementation-no-binding-matches)); under the `cibseven-2.2.0` profile it admits the token as an opaque handler key and publishes it as the wait's operation ([CIB-EXT-0061](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0061--a-cib-implementation-without-a-binding-is-carried-as-an-opaque-handler-key)), where the difference begins.
 - Per-instance effects of a Multi-Instance Service Task are not authored: the kernel reader refuses the `asyncBefore` attribute on the loop element, and `asyncBefore` on the Service Task itself places one job before the whole body.
 - "Occurrence keys survive recovery" is a host property with no schedule here.
 - No Integer, Decimal or collection value appears: the typed-input witnesses carry Strings, a Boolean and a present Null.
