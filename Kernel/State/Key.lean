@@ -43,25 +43,25 @@ namespace Spine
 variable {α : Type}
 
 /-- The steps from this node up to the root, innermost first. -/
-def path : Spine α → List α
+@[inline] def path : Spine α → List α
   | .root => []
   | .node _ path _ _ _ _ => path
 
 /-- The node's depth, cached: its path's length (`Kernel.Laws.State.Spine.level_eq`). -/
-def level : Spine α → Nat
+@[inline] def level : Spine α → Nat
   | .root => 0
   | .node _ _ depth _ _ _ => depth
 
-def fingerprint : Spine α → UInt64
+@[inline] def fingerprint : Spine α → UInt64
   | .root => 0
   | .node _ _ _ fingerprint _ _ => fingerprint
 
 /-- The node the node was pushed onto; the root's is the root. -/
-def parentNode : Spine α → Spine α
+@[inline] def parentNode : Spine α → Spine α
   | .root => .root
   | .node _ _ _ _ parent _ => parent
 
-def jump : Spine α → Spine α
+@[inline] def jump : Spine α → Spine α
   | .root => .root
   | .node _ _ _ _ _ jump => jump
 
@@ -139,10 +139,23 @@ def ofPath [SpineStep α] : (path : List α) → { spine : Spine α // spine.Goo
     let pushed := pushGood step ⟨parent.val, parent.property.1⟩
     ⟨pushed.val, pushed.property.1, by rw [pushed.property.2, parent.property.2]⟩
 
+/-- Whether two paths are one, step by step: `List`'s decision specialized at the step's, so a comparison allocates no
+boxed instance closure (2026-12-07: `sameNode` allocated one per call on the Signal cascade population). -/
+@[specialize] def decPath [DecidableEq α] : (a b : List α) → Decidable (a = b)
+  | [], [] => isTrue rfl
+  | x :: xs, y :: ys =>
+    if heads : x = y then
+      match decPath xs ys with
+      | isTrue tails => isTrue (heads ▸ tails ▸ rfl)
+      | isFalse tails => isFalse fun same => tails (List.cons.inj same).2
+    else isFalse fun same => heads (List.cons.inj same).1
+  | [], _ :: _ => isFalse nofun
+  | _ :: _, [] => isFalse nofun
+
 /-- Whether two nodes are one: depth and fingerprint first, then the path, a shared path at once. -/
 def sameNode [DecidableEq α] (a b : Spine α) : Bool :=
   a.level == b.level && a.fingerprint == b.fingerprint &&
-    @decide (a.path = b.path) (withPtrEqDecEq a.path b.path fun _ => inferInstance)
+    @decide (a.path = b.path) (withPtrEqDecEq a.path b.path fun _ => decPath a.path b.path)
 
 /-- The ancestor of a node at depth `target`, at most its own: by jump where it does not pass `target`, else by parent;
 `fuel` (the depths between) bounds the climb. -/
@@ -531,17 +544,17 @@ inductive Issue where
 namespace Issue
 
 /-- Committed before fresh. -/
-def tag : Issue → Nat
+@[inline] def tag : Issue → Nat
   | .committed _ => 0
   | .fresh _ _ => 1
 
 /-- A committed issue's ordinal, a fresh one's index in its unit. -/
-def number : Issue → Nat
+@[inline] def number : Issue → Nat
   | .committed ordinal => ordinal
   | .fresh _ index => index
 
 /-- A fresh issue's unit. -/
-def unit? : Issue → Option UnitKey
+@[inline] def unit? : Issue → Option UnitKey
   | .committed _ => none
   | .fresh unit _ => some unit
 
@@ -653,7 +666,7 @@ instance : Inhabited ScopeOccurrenceId := ⟨.ofSegments []⟩
 an unshared equal path walks it. No derived walk: a derived instance would also compare the spines. -/
 instance : DecidableEq ScopeOccurrenceId := fun a b =>
   if cached : a.spine.level = b.spine.level ∧ a.spine.fingerprint = b.spine.fingerprint then
-    match withPtrEqDecEq a.segments b.segments (fun _ => inferInstance) with
+    match withPtrEqDecEq a.segments b.segments (fun _ => Spine.decPath a.segments b.segments) with
     | isTrue same => isTrue <| by
         obtain ⟨segments, spine, ok⟩ := a
         obtain ⟨segments', spine', ok'⟩ := b
