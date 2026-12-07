@@ -10,6 +10,7 @@
 import {
   ConditionalRetrigger,
   CycleDialect,
+  DeploymentErrors,
   ErrorCatchVariables,
   Evaluator,
   ExpressionTag,
@@ -510,8 +511,9 @@ export function catchEvent(options: ProfileOptions, reading: Reading, subscripti
  * What a boundary's admission reads of its host: whether it is a Transaction, and whether an Escalation boundary may
  * hang on it. Pinned CIB admits an Escalation boundary only on a Sub-Process (a Transaction counts as one,
  * `BpmnParse.java:3879`, `:3908`), a Call Activity or a User Task and refuses the deployment otherwise
- * (`BpmnParse.java:3335-3342`). BPMN 2.0.2 §10.5.6 restricts no host, so another host lies outside the target and is
- * refused under every profile (`boundary.escalation.host`, PC-ESCALATION-02).
+ * (`BpmnParse.java:3335-3342`). BPMN 2.0.2 §10.5.4 attaches an Escalation boundary to any Activity, where on a host
+ * nothing inside can raise one it never fires, so only a profile selecting CIB's deployment errors refuses another host
+ * (`boundary.escalation.host`, `DeploymentErrors.cibDeployment`, CIB-LIM-0080; PC-ESCALATION-02).
  */
 export interface Host {
   readonly transaction: boolean;
@@ -544,9 +546,11 @@ function boundary(options: ProfileOptions, reading: Reading, host: Host, seen: D
       if (declared !== null) return declared;
       return errorDeclared("boundary.error.duplicateCode", seen.errorCodes, trigger.payload.code);
     }
-    case TriggerTag.Escalation:
-      return (host.escalation ? null : "boundary.escalation.host") ?? escalationTrigger(variables, trigger.payload) ??
+    case TriggerTag.Escalation: {
+      const hosted = host.escalation || options.deploymentErrors !== DeploymentErrors.CibDeployment;
+      return (hosted ? null : "boundary.escalation.host") ?? escalationTrigger(variables, trigger.payload) ??
         escalationDeclared("boundary.escalation.duplicate", seen.escalations, trigger.payload.code);
+    }
     case TriggerTag.Compensation:
       return null;
     case TriggerTag.Cancel:

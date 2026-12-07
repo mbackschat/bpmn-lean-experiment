@@ -334,8 +334,9 @@ def catchEvent (options : ProfileOptions) (reading : Reading) (subscription : Su
 /-- What a boundary's admission reads of its host: whether it is a Transaction, and whether an Escalation boundary may
 hang on it. Pinned CIB admits an Escalation boundary only on a Sub-Process (a Transaction counts as one,
 `BpmnParse.java:3879`, `:3908`), a Call Activity or a User Task and refuses the deployment otherwise
-(`BpmnParse.java:3335-3342`). BPMN 2.0.2 §10.5.6 restricts no host, so another host lies outside the target and is
-refused under every profile (`boundary.escalation.host`, PC-ESCALATION-02). -/
+(`BpmnParse.java:3335-3342`). BPMN 2.0.2 §10.5.4 attaches an Escalation boundary to any Activity, where on a host
+nothing inside can raise one it never fires, so only a profile selecting CIB's deployment errors refuses another host
+(`boundary.escalation.host`, `DeploymentErrors.cibDeployment`, CIB-LIM-0080; PC-ESCALATION-02). -/
 structure Host where
   transaction : Bool
   escalation : Bool
@@ -366,7 +367,8 @@ def boundary (options : ProfileOptions) (reading : Reading) (host : Host) (seen 
       let errorCodes ← errorDeclared "boundary.error.duplicateCode" seen.errorCodes trigger.code
       .ok { seen with errorCodes }
     | .escalation trigger => do
-      let seen ← check ((if host.escalation then none else some "boundary.escalation.host") <|>
+      let seen ← check ((if host.escalation || options.deploymentErrors != .cibDeployment then none
+        else some "boundary.escalation.host") <|>
         escalationTrigger variables trigger)
       let escalations ← escalationDeclared "boundary.escalation.duplicate" seen.escalations trigger.code
       .ok { seen with escalations }

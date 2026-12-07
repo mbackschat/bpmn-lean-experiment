@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 44 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 53 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 75 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 76 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -802,7 +802,7 @@ The kernel reader carries both readings: `MultiInstance.count` and `inputDataIte
 
 **Status:** Selected bounded interpretation from the pinned source; the standards profile and the CIB profiles agree
 
-BPMN 2.0.2 §10.6.2 and Table 13.2 route a diverging Exclusive Gateway by its conditions and its default and say nothing of an unconditioned output that is not the default. CIB Seven `2.2.0` treats a flow without a condition as one whose condition holds, tried in declaration order (`ExclusiveGatewayActivityBehavior#doLeave`), and its parser refuses a second unconditioned flow, an unconditioned flow beside a default, and a sole conditioned flow without default (`BpmnParse#validateExclusiveGateway`). The kernel reads the sole unconditioned flow the same way, as `CIB-INT-0005` reads an Inclusive output, and refuses the shapes CIB's parser refuses as `gateway.exclusive.unconditionedFlow` and `gateway.exclusive.singleConditionWithoutDefault`.
+BPMN 2.0.2 §10.6.2 and Table 13.2 route a diverging Exclusive Gateway by its conditions and its default and say nothing of an unconditioned output that is not the default. CIB Seven `2.2.0` treats a flow without a condition as one whose condition holds, tried in declaration order (`ExclusiveGatewayActivityBehavior#doLeave`), and its parser refuses a second unconditioned flow, an unconditioned flow beside a default, and a sole conditioned flow without default (`BpmnParse#validateExclusiveGateway`). The kernel reads the sole unconditioned flow the same way, as `CIB-INT-0005` reads an Inclusive output, and, under a profile selecting CIB's deployment errors only, refuses the shapes CIB's parser refuses as `gateway.exclusive.unconditionedFlow` and `gateway.exclusive.singleConditionWithoutDefault` (CIB-LIM-0080).
 
 **Evidence:** Pinned `ExclusiveGatewayActivityBehavior#doLeave` and `BpmnParse#validateExclusiveGateway`; the kernel's `Admission.Flow.exclusive`; the witness [exclusive-sole-unconditioned-condition-holds](../scenarios/open-rows/flow-simple-boolean-outflow/README.md) (Lean and TypeScript agree; no retained CIB answer yet).
 
@@ -1875,7 +1875,7 @@ BPMN 2.0.2 lets a Sequence Flow whose `isImmediate` is false admit unmodeled Act
 
 **Status:** Known CIB limitation within reviewed scope; selected by the [`cibseven-2.2.0`](../profiles/cibseven-2.2.0/profile.json) and [`cibseven-2.2.0-scope-chain`](../profiles/cibseven-2.2.0-scope-chain/profile.json) profiles, which it gives `DeploymentErrors.cibDeployment`; not a deviation
 
-BPMN 2.0.2 decides what a conforming model is, and CIB Seven `2.2.0` refuses deploying some models it allows: forms BPMN leaves optional or unbounded, and forms of the Camunda extension schema its parser refuses. Each such class is classified in its own entry (CIB-LIM-0059's empty block, CIB-LIM-0074's empty copies, CIB-LIM-0076 to CIB-LIM-0079), and none is a deviation: CIB executes nothing for a model it refuses. A profile selecting this relation refuses each class at admission with that class's own code; the standards profile admits each, with the meaning BPMN gives it (an unreferenced declaration, a diagram, a form constraint are inert at the observation boundary). A form neither BPMN nor the Camunda schema defines is refused under every profile and is no entry of this relation.
+BPMN 2.0.2 decides what a conforming model is, and CIB Seven `2.2.0` refuses deploying some models it allows: forms BPMN leaves optional or unbounded, and forms of the Camunda extension schema its parser refuses. Each such class is classified in its own entry (CIB-LIM-0059's empty block, CIB-LIM-0074's empty copies, CIB-LIM-0076 to CIB-LIM-0080), and none is a deviation: CIB executes nothing for a model it refuses. A profile selecting this relation refuses each class at admission with that class's own code; the standards profile admits each, with the meaning BPMN gives it (an unreferenced declaration, a diagram, a form constraint are inert at the observation boundary). A form neither BPMN nor the Camunda schema defines is refused under every profile and is no entry of this relation.
 
 **Evidence:** The kernel's `deploymentFact` (`Kernel/AdmissionRegistry.lean`, `packages/kernel/src/admission-registry.ts`) and `Admission.Data.copies`, checked last so a form another rule refuses keeps that rule's code; the `deployment.*` rows of the kernel's admission refusal tests, each admitted under `bpmnValidity`; the census of CIB's `addError` sites of A1, whose remaining class B, C and D rows over admitted forms are the entries listed above.
 
@@ -1920,6 +1920,16 @@ BPMN 2.0.2 lets a Definitions hold any number of root elements, Collaborations i
 **Evidence:** Pinned `impl/form/validator/FormValidators.java:47-90` (the `validator` constraint at `:52-57`, an unregistered name at `:79-82`), `impl/cfg/ProcessEngineConfigurationImpl.java:2645-2654` (the default registry), reached from `form/handler/DefaultFormHandler.java:177`; the reader's facts (`noteConstraints`, `packages/bpmn-source/src/kernel-reader/work.ts`; `kernel-reader-deployment-facts.test.ts`); census probes L1g and L1h of A1, which the CIB profiles now refuse (**H**: read from the parser, not probed).
 
 **Boundary:** The constraints of a User Task's form fields under the pinned default validator registry; an engine configuring further validators is outside the profile's declared environment.
+
+### CIB-LIM-0080 — CIB refuses deploying Exclusive Gateway outflows and Escalation boundary hosts BPMN gives meaning
+
+**Status:** Known CIB limitation within reviewed scope; selected by no profile itself, refused through CIB-LIM-0075 (`gateway.exclusive.unconditionedFlow`, `gateway.exclusive.singleConditionWithoutDefault`, `boundary.escalation.host`); not a deviation
+
+BPMN 2.0.2 routes a diverging Exclusive Gateway by trying its conditions in order, taking the default only when none holds and throwing an exception when no condition holds and no default exists (Table 13.2, `BPMN-2.0.2.md:12527`), and attaches an Escalation boundary to any Activity (§10.5.4, `:7641`). CIB Seven `2.2.0` refuses deploying a diverging Exclusive Gateway with two unconditioned non-default flows or one beside a default, an Exclusive Gateway whose one outgoing flow is conditioned and which has no default, and an Escalation boundary on a host other than a Sub-Process, a Call Activity or a User Task. The standards profile admits each with the meaning the kernel already gives it: an unconditioned flow is a candidate whose condition holds (CIB-INT-0015), so the first in declaration order is taken; a false sole condition rolls the command back as any unmatched Choice does; and an Escalation boundary on a host nothing inside can raise an Escalation never fires, as on a User Task.
+
+**Evidence:** Pinned `5a45b47` `BpmnParse.java:1469` (a sole conditioned flow), `:1495` (unconditioned flows) and `:3341` (the host); the kernel's `Admission.Flow.exclusive` and `Admission.Subscriptions.boundary`, which read `DeploymentErrors.cibDeployment`; the `admitted under BPMN validity` rows of the kernel's flow and escalation admission tests; census sites `:1469`, `:1495` and `:3341` of A1 (**H**: read from the parser, not probed).
+
+**Boundary:** The three forms above. Not covered: an Exclusive Gateway without an outgoing flow (`BpmnParse.java:1464`), which the kernel refuses under every profile as a restriction (`gateway.exclusive.noOutgoingFlow`), since Table 13.2's exception and §10.5.3's implicit end give it two readings; a condition on a default flow (`:1486`), which BPMN ignores and the kernel refuses as `flow.conditionalOutflow`.
 
 ## Extension register
 

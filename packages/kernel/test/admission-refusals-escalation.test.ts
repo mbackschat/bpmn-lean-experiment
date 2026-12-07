@@ -55,31 +55,41 @@ const handlers = (first: [Json, boolean], second: [Json, boolean], parent: strin
   return parent === null ? append(task(h1)(profiled), h2) : append(task(scope("T", "embedded"))(profiled), h1, h2);
 };
 
+/** `shape` under CIB's deployment errors, which refuse the forms CIB refuses deploying (CIB-LIM-0080). */
+const underCib = (shape: (program: Json) => Json) => (program: Json): Json =>
+  shape(withOptions(program, { deploymentErrors: "cibDeployment" }));
+
 refusalTests("escalation declarations", [
   // Pinned CIB admits an Escalation boundary only on a Sub-Process, a Transaction, a Call Activity or a User Task
-  // (`BpmnParse.java:3335-3342`).
+  // (`BpmnParse.java:3335-3342`); BPMN 2.0.2 §10.5.4 attaches one to any Activity, so the standards reading admits it.
+  {
+    code: "boundary.escalation.host",
+    description: "an Escalation boundary on a Service Task, admitted under BPMN validity",
+    mutate: underCib(escalationOn(serviceWork())),
+    control: escalationOn(serviceWork()),
+  },
   {
     code: "boundary.escalation.host",
     description: "an Escalation boundary on a manual Task",
-    mutate: escalationOn("manual"),
+    mutate: underCib(escalationOn("manual")),
     control: escalationOn(userWork()),
   },
   {
     code: "boundary.escalation.host",
     description: "an Escalation boundary on a Service Task",
-    mutate: escalationOn(serviceWork()),
+    mutate: underCib(escalationOn(serviceWork())),
     control: escalationOnScope("embedded"),
   },
   {
     code: "boundary.escalation.host",
     description: "an Escalation boundary on a Task without a type",
-    mutate: escalationOn("none"),
+    mutate: underCib(escalationOn("none")),
     control: escalationOnCall,
   },
   {
     code: "boundary.escalation.host",
     description: "an Escalation boundary on a Receive Task",
-    mutate: escalationOn(receiveWork({ messageRef: "M" })),
+    mutate: underCib(escalationOn(receiveWork({ messageRef: "M" }))),
     control: escalationOnScope({ transaction: { payload: { method: "compensate" } } }),
   },
   {

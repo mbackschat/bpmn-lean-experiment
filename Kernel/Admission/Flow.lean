@@ -157,12 +157,16 @@ def eventBasedArms (program : Program) (payload : GatewayPayload) : Option Strin
 unconditioned non-default flow is a candidate whose condition always holds, tried in declaration order like the others
 (the reading CIB-INT-0005 gives an Inclusive output, which CIB's `ExclusiveGatewayActivityBehavior#doLeave` applies);
 CIB refuses to parse a second unconditioned flow, an unconditioned flow beside a default, and a sole conditioned flow
-without a default (`BpmnParse#validateExclusiveGateway`), and so one without an outgoing flow. A converging gateway's
-one unconditioned flow is its merge (PC-CF-02). -/
+without a default (`BpmnParse#validateExclusiveGateway`), forms BPMN gives that meaning, so only a profile selecting CIB's
+deployment errors refuses them (`DeploymentErrors.cibDeployment`, CIB-LIM-0080). A gateway without an outgoing flow is
+refused under every profile as a restriction: §13.4.2 would raise its exception on every arrival, while §10.5.3 ends a
+path at a flow object no flow leaves only in a level without End Events; CIB refuses it too. A converging gateway's one
+unconditioned flow is its merge (PC-CF-02). -/
 def exclusive (program : Program) (payload : GatewayPayload) (candidates : List FlowId) (default : Option FlowId) :
     Option String :=
   let unconditioned := (candidates.filter (!conditioned program ·)).length
   if payload.outgoing.isEmpty then some "gateway.exclusive.noOutgoingFlow"
+  else if program.options.deploymentErrors != .cibDeployment then none
   else if payload.outgoing.length ≥ 2 && (unconditioned ≥ 2 || (default.isSome && unconditioned ≥ 1)) then
     some "gateway.exclusive.unconditionedFlow"
   else if default.isNone && payload.outgoing.length == 1 && candidates.all (conditioned program) &&

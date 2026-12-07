@@ -92,6 +92,10 @@ const without = (id: string) => (program: Json): Json => ({ ...program, flows: (
 const endlessSubProcess = (program: Json): Json =>
   withFlows(append(task(scope("T", "embedded"))(program), start("XS", null, [], "T"), activity("XT", "manual", {}, "T")), flow("xs", "XS", "XT"));
 
+/** `shape` under CIB's deployment errors, which refuse the forms CIB refuses deploying (CIB-LIM-0080). */
+const underCib = (shape: (program: Json) => Json) => (program: Json): Json =>
+  shape(withOptions(program, { deploymentErrors: "cibDeployment" }));
+
 /** The base program with a catching Link `C` of `L` that the Task's second flow `fc` enters. */
 const linkEntered = (program: Json): Json => withFlows(append(program, link("C", "linkCatch", "L")), flow("fc", "T", "C"));
 
@@ -276,20 +280,34 @@ export const rows: readonly Row[] = [
   {
     code: "gateway.exclusive.unconditionedFlow",
     description: "a diverging Exclusive Gateway with two unconditioned non-default flows",
-    mutate: (program) => conditionOn(diverging("exclusive", null)(program), "f2", null),
+    mutate: underCib((program) => conditionOn(diverging("exclusive", null)(program), "f2", null)),
     control: diverging("exclusive", null),
+  },
+  {
+    // BPMN 2.0.2 §13.4.2 tries the flows in order and an unconditioned one always holds; CIB refuses it (CIB-LIM-0080).
+    code: "gateway.exclusive.unconditionedFlow",
+    description: "a diverging Exclusive Gateway with two unconditioned non-default flows, admitted under BPMN validity",
+    mutate: underCib((program) => conditionOn(diverging("exclusive", null)(program), "f2", null)),
+    control: (program) => conditionOn(diverging("exclusive", null)(program), "f2", null),
   },
   {
     code: "gateway.exclusive.unconditionedFlow",
     description: "a diverging Exclusive Gateway with an unconditioned flow beside its default",
-    mutate: besideDefault(null),
+    mutate: underCib(besideDefault(null)),
     control: besideDefault(simpleBoolean()),
   },
   {
     code: "gateway.exclusive.singleConditionWithoutDefault",
     description: "an Exclusive Gateway whose one flow is conditioned and which has no default",
-    mutate: soleCandidate(simpleBoolean()),
+    mutate: underCib(soleCandidate(simpleBoolean())),
     control: passThrough(soleCandidate(null)),
+  },
+  {
+    // BPMN 2.0.2 §13.4.2: a false condition without a default is the gateway's exception; CIB refuses it (CIB-LIM-0080).
+    code: "gateway.exclusive.singleConditionWithoutDefault",
+    description: "an Exclusive Gateway whose one flow is conditioned and which has no default, admitted under BPMN validity",
+    mutate: underCib(passThrough(soleCandidate(simpleBoolean()))),
+    control: passThrough(soleCandidate(simpleBoolean())),
   },
   {
     // CIB refuses it at deployment (`BpmnParse#validateExclusiveGateway`).

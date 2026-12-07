@@ -3510,6 +3510,92 @@
           "refused": "reader.unknownAttributeValue"
         }
       }
+    },
+    {
+      "id": "deployment.exclusive.unconditionedFlows",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "exclusiveGateway",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "gateway.exclusive.unconditionedFlow"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "gateway.exclusive.unconditionedFlow"
+        }
+      }
+    },
+    {
+      "id": "deployment.exclusive.unconditionedBesideDefault",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "exclusiveGateway",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "gateway.exclusive.unconditionedFlow"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "gateway.exclusive.unconditionedFlow"
+        }
+      }
+    },
+    {
+      "id": "deployment.exclusive.soleConditionWithoutDefault",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "exclusiveGateway",
+            "noneEndEvent",
+            "noneStartEvent",
+            "parallelGateway",
+            "process",
+            "sequenceFlow"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "gateway.exclusive.singleConditionWithoutDefault"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "gateway.exclusive.singleConditionWithoutDefault"
+        }
+      }
+    },
+    {
+      "id": "deployment.escalationBoundary.taskHost",
+      "bpmn": "allowed",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "admitted": [
+            "abstractTask",
+            "escalationBoundaryEvent",
+            "noneEndEvent",
+            "noneStartEvent",
+            "process",
+            "sequenceFlow"
+          ]
+        },
+        "cibseven-2.2.0": {
+          "refused": "boundary.escalation.host"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "boundary.escalation.host"
+        }
+      }
     }
   ]
 }

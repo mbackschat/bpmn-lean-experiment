@@ -334,6 +334,22 @@ const deploymentVariants: readonly Variant[] = [
   { id: "deployment.copy.withoutSource", bpmn: "allowed", body: () => callWith(`<camunda:in target="x"/>`), roots: calledProcess },
   { id: "deployment.parameter.withoutName", bpmn: "allowed",
     body: () => taskWith(`<camunda:inputOutput><camunda:inputParameter>1</camunda:inputParameter></camunda:inputOutput>`) },
+  // Table 13.2 tries an Exclusive Gateway's flows in order, an unconditioned one holding (CIB-LIM-0080).
+  { id: "deployment.exclusive.unconditionedFlows", bpmn: "allowed", body: () =>
+    start("Start") + `<bpmn:exclusiveGateway id="Gate"/>` + end("A") + end("B") + flowsXml("Start", "Gate", "A") + flowsXml("Gate", "B") },
+  { id: "deployment.exclusive.unconditionedBesideDefault", bpmn: "allowed", body: () =>
+    start("Start") + `<bpmn:exclusiveGateway id="Gate" default="Flow_Gate_B"/>` + end("A") + end("B") + flowsXml("Start", "Gate", "A") +
+    flowsXml("Gate", "B") },
+  // A merging Exclusive Gateway whose one outgoing flow is conditioned rolls back when it is false (CIB-LIM-0080).
+  { id: "deployment.exclusive.soleConditionWithoutDefault", bpmn: "allowed", body: (flavor) =>
+    start("Start") + `<bpmn:parallelGateway id="Fork"/>` + `<bpmn:exclusiveGateway id="Gate"/>` + end("End") + flowsXml("Start", "Fork") +
+    flowXml("Flow_Fork_Gate_1", "Fork", "Gate") + flowXml("Flow_Fork_Gate_2", "Fork", "Gate") +
+    flowXml("Flow_Gate_End", "Gate", "End", conditionExpression(flavor)) },
+  // §10.5.4 attaches an Escalation boundary to any Activity; on a Task it never fires (CIB-LIM-0080).
+  { id: "deployment.escalationBoundary.taskHost", bpmn: "allowed", body: () =>
+    start("Start") + `<bpmn:task id="Task"/>` + end("End") + flowsXml("Start", "Task", "End") +
+    `<bpmn:boundaryEvent id="Caught" attachedToRef="Task">${definitionXml("escalation", { standard: true })}</bpmn:boundaryEvent>` +
+    end("Escalated") + flowsXml("Caught", "Escalated") },
 ];
 
 /** Every variant of the matrix in a stable order. */

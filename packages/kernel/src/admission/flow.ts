@@ -4,6 +4,7 @@
  */
 import {
   AssociationContainerTag,
+  DeploymentErrors,
   EventGatewayInstantiation,
   GatewayFlows,
   GatewayKindTag,
@@ -263,12 +264,16 @@ function eventBasedArms(program: Program, payload: GatewayPayload): string | nul
  * unconditioned non-default flow is a candidate whose condition always holds, tried in declaration order like the others
  * (the reading CIB-INT-0005 gives an Inclusive output, which CIB's `ExclusiveGatewayActivityBehavior#doLeave` applies);
  * CIB refuses to parse a second unconditioned flow, an unconditioned flow beside a default, and a sole conditioned flow
- * without a default (`BpmnParse#validateExclusiveGateway`), and so one without an outgoing flow. A converging gateway's
- * one unconditioned flow is its merge (PC-CF-02).
+ * without a default (`BpmnParse#validateExclusiveGateway`), forms BPMN gives that meaning, so only a profile selecting
+ * CIB's deployment errors refuses them (`DeploymentErrors.cibDeployment`, CIB-LIM-0080). A gateway without an outgoing
+ * flow is refused under every profile as a restriction: §13.4.2 would raise its exception on every arrival, while
+ * §10.5.3 ends a path at a flow object no flow leaves only in a level without End Events; CIB refuses it too. A
+ * converging gateway's one unconditioned flow is its merge (PC-CF-02).
  */
 function exclusive(program: Program, payload: GatewayPayload, candidates: readonly FlowId[], defaultFlow: FlowId | null): string | null {
   const unconditioned = candidates.filter((flow) => !conditioned(program, flow)).length;
   if (payload.outgoing.length === 0) return "gateway.exclusive.noOutgoingFlow";
+  if (program.options.deploymentErrors !== DeploymentErrors.CibDeployment) return null;
   if (payload.outgoing.length >= 2 && (unconditioned >= 2 || (defaultFlow !== null && unconditioned >= 1))) {
     return "gateway.exclusive.unconditionedFlow";
   }
