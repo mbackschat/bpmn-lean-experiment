@@ -20,7 +20,7 @@ const header = (id: string, sourceType: string, parent: string | null): Json =>
   ({ id, origin: { definition: null, sourceId: id }, sourceType, parent });
 const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json => ({
   incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, ...over,
 });
 const loop = (mode: string, collection: string, item: string): Json => ({
   mode, count: { collection: { items: { variable: { name: collection } } } }, elementVariable: null,
@@ -29,7 +29,7 @@ const loop = (mode: string, collection: string, item: string): Json => ({
   behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [],
 });
 const read = (target: string, name: string): Json =>
-  ({ target, source: { juel: { nodes: [{ identifier: { name } }] } }, dialect: "ioParameter", sources: [], scopeLocal: false });
+  ({ target, source: { expression: { body: { juel: { nodes: [{ identifier: { name } }] } } } }, dialect: "ioParameter", sources: [], scopeLocal: false });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
   dueDate: null, followUpDate: null, priority: null, description: null } } };
 

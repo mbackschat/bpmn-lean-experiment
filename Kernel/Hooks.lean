@@ -192,6 +192,9 @@ which `Step` fills from the `Hooks` field of the same name. -/
 structure Ctx where
   program : Program
   evaluate : EvalContext → Expression → Evaluation
+  /-- The value a structured mapping source builds from its node table (`MappingSource`), which `evaluateSource` reads;
+  `unsupported` until a feature builds one, as admission refuses every one (`mapping.structuredParameter`). -/
+  construct : EvalContext → List ParameterNode → Evaluation := fun _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: how a catch trigger catches a raised event (an exact Error or Escalation code before a catch-all),
   or `none` when it does not catch it. -/
   catches : Raised → Trigger → Option Catch
@@ -266,6 +269,11 @@ a publication shows them in. -/
 def lastWrites (bindings : List (String × Value)) : List (String × Value) :=
   (keyed bindings).mergeSort fun left right => decide (left.1 ≤ right.1)
 
+/-- A mapping source's evaluation: an expression's by the profile's evaluator, a structured value's by `construct`. -/
+def Ctx.evaluateSource (ctx : Ctx) (context : EvalContext) : MappingSource → Evaluation
+  | .expression body => ctx.evaluate context body
+  | .structured nodes => ctx.construct context nodes
+
 /-- Evaluate each mapping's source in document order, as CIB runs a parameter list one at a time
 (`IoMapping.java:38-48`), against `reads earlier`, the context given the bindings `earlier` the mappings before it
 made. A failed source is read by the mapping's dialect: a Data Association's source is unavailable (`none`,
@@ -277,7 +285,7 @@ Features share it here because they never import each other. -/
 def Ctx.evaluateMappingsWith (ctx : Ctx) (reads : List (String × Value) → EvalContext) (mappings : List Mapping) :
     Except Failure (Option (List (String × Value))) := do
   let (made, available) ← mappings.foldlM (init := ([], true)) fun (made, available) mapping =>
-    match ctx.evaluate (reads made) mapping.source with
+    match ctx.evaluateSource (reads made) mapping.source with
     | .value value => .ok (made ++ [(mapping.target, value)], available)
     | .unsupported code => .error (.unsupported code)
     | .failure code =>
@@ -499,6 +507,8 @@ structure Hooks where
   written : Ctx → List WriteEvent → State → Outcome := fun _ _ state => .ok state
   -- Queries and the evaluator
   evaluate : EvalContext → Expression → Evaluation := fun _ _ => .failure "no-evaluator"
+  /-- `Ctx.construct`. -/
+  construct : EvalContext → List ParameterNode → Evaluation := fun _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: `Ctx.catches`. -/
   catches : Raised → Trigger → Option Catch := fun _ _ => none
   /-- Scopes: `Ctx.eventStart`. -/

@@ -167,20 +167,17 @@ structure MessageThrow where
   resultVariable : Option String := none
   inputs : List Mapping := []
   outputs : List Mapping := []
-  structuredInputs : List StructuredParameter := []
-  structuredOutputs : List StructuredParameter := []
   asyncBefore : Bool := false
   asyncAfter : Bool := false
   listeners : List ExecutionListener := []
 
-/-- `signalRef` and `name` as `SignalTrigger`'s; `propagateAll` is the position among `payload` at which
-`camunda:in variables="all"` copies every visible variable (PC-SIGNAL-01). -/
+/-- `signalRef` and `name` as `SignalTrigger`'s; `payload` is the throw's copy list in document order, its Data Input
+Associations, then the `camunda:in` entries of its definition, a `variables="all"` one copying every visible variable
+where it stands (PC-SIGNAL-01). -/
 structure SignalThrow where
   signalRef : Option QName := none
   name : Option ValueSource := none
-  payload : List Mapping := []
-  propagateAll : Option Nat := none
-  localOnly : Bool := false
+  payload : List VariableCopy := []
   businessKey : Option Expression := none
   asynchronous : Bool := false
 
@@ -269,9 +266,6 @@ structure Envelope where
   (`job.exclusive`, `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`). -/
   exclusive : Option Bool := none
   retryCycles : List String := []
-  /-- The parameters of `camunda:inputOutput` with a structured value, which `inputs` and `outputs` cannot hold. -/
-  structuredInputs : List StructuredParameter := []
-  structuredOutputs : List StructuredParameter := []
   /-- The element's Standard Loop, beside which `multiInstance` is `none`. -/
   standardLoop : Option StandardLoop := none
 
@@ -577,7 +571,7 @@ def EventPayload.linkCatch? (payload : EventPayload) : Option String :=
 
 /-- What a throw is read for outside its owners: whether it terminates its scope, the Signal it
 references, whose name `Kernel.Admission.Subscriptions.signalDefinitionNames` compares, what that Signal's receivers
-install (its payload targets, and every visible name under `propagateAll`), and the effect a bound Message throw opens
+install (its payload's copy targets, and every visible name under a `variables="all"` entry), and the effect a bound Message throw opens
 (PC-MESSAGE-09). The IL's one match on `Throw`. -/
 structure ThrowView where
   terminates : Bool := false
@@ -590,8 +584,8 @@ def throwView : Throw → ThrowView
   | .terminate => { terminates := true }
   | .compensation _ => {}
   | .signal record =>
-    { signal := some { signalRef := record.signalRef, name := record.name }, installs := record.payload.map (·.target)
-      installsAll := record.propagateAll.isSome }
+    { signal := some { signalRef := record.signalRef, name := record.name },
+      installs := (copiedMappings record.payload).map (·.target), installsAll := !(allVariables record.payload).isEmpty }
   | .message record => { effect := record.binding }
   | .none => {}
   | .error _ => {}

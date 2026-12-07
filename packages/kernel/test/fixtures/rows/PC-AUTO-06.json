@@ -282,8 +282,12 @@
               {
                 "target": "lineTotal",
                 "source": {
-                  "variable": {
-                    "name": "price"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "price"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -295,8 +299,12 @@
               {
                 "target": "total",
                 "source": {
-                  "variable": {
-                    "name": "lineTotal"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "lineTotal"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -314,8 +322,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -387,8 +393,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -475,8 +479,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

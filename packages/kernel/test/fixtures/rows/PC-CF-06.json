@@ -214,8 +214,12 @@
               {
                 "target": "route",
                 "source": {
-                  "variable": {
-                    "name": "Review_route"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "Review_route"
+                      }
+                    }
                   }
                 },
                 "dialect": "dataAssociation",
@@ -235,8 +239,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

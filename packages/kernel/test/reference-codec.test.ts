@@ -1,6 +1,6 @@
 /**
  * The wire forms of references between definitions and of Signal addresses: a program carrying a QName on a Call and on
- * a Signal, a namespaced and deployed identity and definition, a `propagateAll` position, every profile option at its
+ * a Signal, a namespaced and deployed identity and definition, a `variables="all"` copy entry, every profile option at its
  * non-default value, a retained extension attribute and a literal Double and Date (the largest bit pattern, a negative
  * epoch) encodes back to the JSON it decoded from; a stimulus addresses a Signal by exactly one of `name` and
  * `signalRef`.
@@ -21,7 +21,7 @@ const signalTrigger: Json = { signal: { payload: { signalRef: qName("Sig", names
 const signalThrow: Json = {
   signal: {
     payload: {
-      signalRef: qName("Sig", namespace), name: null, payload: [], propagateAll: 1, localOnly: false, businessKey: null,
+      signalRef: qName("Sig", namespace), name: null, payload: [{ allVariables: { scopeLocal: false } }], businessKey: null,
       asynchronous: false,
     },
   },
@@ -54,7 +54,7 @@ function referencing(): Json {
   });
 }
 
-test("a program's QNames, namespaces, deploy ordinals, propagateAll position and new options encode back unchanged", () => {
+test("a program's QNames, namespaces, deploy ordinals, copy entries and new options encode back unchanged", () => {
   const program = referencing();
   const decoded = decodeProgram(program);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);

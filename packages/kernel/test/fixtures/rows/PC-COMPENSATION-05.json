@@ -319,8 +319,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -432,8 +430,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -520,8 +516,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -617,8 +611,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -702,8 +694,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -788,8 +778,12 @@
               {
                 "target": "seenParent",
                 "source": {
-                  "variable": {
-                    "name": "stop"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "stop"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -808,8 +802,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -977,8 +969,12 @@
               {
                 "target": "seenStop",
                 "source": {
-                  "variable": {
-                    "name": "stop"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "stop"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -997,8 +993,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

@@ -240,8 +240,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -289,8 +287,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -375,8 +371,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -490,8 +484,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -631,8 +623,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -708,8 +698,12 @@
               {
                 "target": "DataInput_TravelDetails",
                 "source": {
-                  "variable": {
-                    "name": "Property_TravelDetails"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "Property_TravelDetails"
+                      }
+                    }
                   }
                 },
                 "dialect": "dataAssociation",
@@ -730,8 +724,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -805,8 +797,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -853,8 +843,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

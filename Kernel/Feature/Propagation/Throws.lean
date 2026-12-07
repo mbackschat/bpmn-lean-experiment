@@ -49,17 +49,21 @@ Signal's address in its own State, the root instance tree, before it leaves, and
 other States (CIB-OP-0019): receivers are listed before any is delivered, so one armed during the delivery is not, an
 item gone by its turn is skipped (`Step`'s `fire`), and the thrower leaves before any receiver's cancellation (#151). -/
 
-/-- The payload (CIB-EXT-0040): the `camunda:in` copies in document order, `variables="all"` copying every variable
-`visible` from the throw at its position, a later target replacing an earlier (`VariableMap.put`). `visible` lists the
-innermost frame first, and CIB collects a name from the nearest frame that holds it
+/-- The payload (CIB-EXT-0040): the copy list in document order, a `variables="all"` entry copying every variable
+`visible` from the throw where it stands, a later target replacing an earlier (`VariableMap.put`). Every such entry
+copies the same names (a `local="true"` one is refused, `throw.signal.localVariables`), so only the last one's place
+decides what stays. `visible` lists the innermost frame first, and CIB collects a name from the nearest frame that holds it
 (`AbstractVariableScope.java:110-125`), so the copy is reversed: a shadowed name's innermost binding comes last and
 `lastWrites` keeps it. -/
 def signalPayload (ctx : Ctx) (context : EvalContext) (visible : List (String × Value)) (record : SignalThrow) :
     Except Failure (List (String × Value)) := do
-  let position := record.propagateAll.getD record.payload.length
-  let before ← ctx.requireMappings context (record.payload.take position)
-  let after ← ctx.requireMappings context (record.payload.drop position)
-  pure (lastWrites (before ++ (if record.propagateAll.isSome then visible.reverse else []) ++ after))
+  let last := (record.payload.zipIdx.filterMap fun
+    | (.allVariables _, index) => some index
+    | (.copy _, _) => none).getLast?
+  let position := last.getD record.payload.length
+  let before ← ctx.requireMappings context (copiedMappings (record.payload.take position))
+  let after ← ctx.requireMappings context (copiedMappings (record.payload.drop position))
+  pure (lastWrites (before ++ (if last.isSome then visible.reverse else []) ++ after))
 
 /-- The address a throw broadcasts to: its `signalRef` under `SignalNames.identifier`, else its name (CIB-INT-0028),
 an expression's evaluated at the throw (CIB-EXT-0041). A `null` name matches nothing in CIB or fails on an earlier

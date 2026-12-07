@@ -278,34 +278,46 @@
                 "businessKeys": [],
                 "inputs": [
                   {
-                    "target": "dossier",
-                    "source": {
-                      "variable": {
-                        "name": "claim"
+                    "copy": {
+                      "mapping": {
+                        "target": "dossier",
+                        "source": {
+                          "expression": {
+                            "body": {
+                              "variable": {
+                                "name": "claim"
+                              }
+                            }
+                          }
+                        },
+                        "dialect": "callVariable",
+                        "sources": [],
+                        "scopeLocal": false
                       }
-                    },
-                    "dialect": "callVariable",
-                    "sources": [],
-                    "scopeLocal": false
+                    }
                   }
                 ],
                 "outputs": [
                   {
-                    "target": "relayedStatus",
-                    "source": {
-                      "variable": {
-                        "name": "status"
+                    "copy": {
+                      "mapping": {
+                        "target": "relayedStatus",
+                        "source": {
+                          "expression": {
+                            "body": {
+                              "variable": {
+                                "name": "status"
+                              }
+                            }
+                          }
+                        },
+                        "dialect": "callVariable",
+                        "sources": [],
+                        "scopeLocal": false
                       }
-                    },
-                    "dialect": "callVariable",
-                    "sources": [],
-                    "scopeLocal": false
+                    }
                   }
-                ],
-                "propagateAllInputs": false,
-                "propagateAllOutputs": false,
-                "propagateAllInputsLocal": false,
-                "propagateAllOutputsLocal": false
+                ]
               }
             }
           },
@@ -353,8 +365,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -414,8 +424,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -554,8 +562,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -678,8 +684,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -779,8 +783,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

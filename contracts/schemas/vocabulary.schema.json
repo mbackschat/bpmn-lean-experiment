@@ -656,6 +656,7 @@
         "mapping.expression",
         "mapping.local",
         "mapping.structuredParameter",
+        "mapping.structuredParameter.dialect",
         "message.correlation",
         "message.correlation.channel",
         "message.correlation.keys",

@@ -40,8 +40,8 @@ function program(target: string, declared: readonly string[]): Json {
             },
             envelope: {
               incoming: ["To_Task"], outgoing: ["To_End"], inputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-              outputs: [{ target, source: { variable: { name: "Output_Decision" } }, dialect: "dataAssociation", sources: ["Output_Decision"], scopeLocal: false }],
-              defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
+              outputs: [{ target, source: { expression: { body: { variable: { name: "Output_Decision" } } } }, dialect: "dataAssociation", sources: ["Output_Decision"], scopeLocal: false }],
+              defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
             },
           },
         },

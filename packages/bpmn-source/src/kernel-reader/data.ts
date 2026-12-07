@@ -6,7 +6,7 @@ import {
 } from "./model.js";
 import type { ReadContext } from "./model.js";
 import {
-  compareIds, ctor, DeploymentForm, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, unread,
+  compareIds, ctor, DeploymentForm, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, structuredMapping, unread,
   variable,
 } from "./wire.js";
 import type { KernelJson } from "./wire.js";
@@ -172,8 +172,11 @@ function parameterNode(parameter: string, provider: ElementRecord, nodes: Kernel
       return append(ctor("list", { items }));
     }
     case "map": {
-      const entries = childrenOf(provider).filter((entry) => tagOf(entry) === "entry")
-        .map((entry) => ({ key: typeof entry.key === "string" ? entry.key : "", value: nested(entry) }));
+      // CIB evaluates the key as EL, untrimmed (`BpmnParseUtil.java:185-190`); the raw text stays beside its reading.
+      const entries = childrenOf(provider).filter((entry) => tagOf(entry) === "entry").map((entry) => {
+        const key = typeof entry.key === "string" ? entry.key : "";
+        return { key, keyValue: valueExpression(key), value: nested(entry) };
+      });
       return append(ctor("map", { entries }));
     }
     case "script":
@@ -199,8 +202,8 @@ function parameterName(owner: string | null, parameter: ElementRecord): string {
   throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, owner, `${String(parameter.$type)} without a name`);
 }
 
-/** A structured parameter: its target, its index among its direction's scalar parameters, and its node table. */
-function structuredParameter(target: string, parameter: ElementRecord, position: number): KernelJson {
+/** A structured parameter: a mapping of its target from its node table. */
+function structuredParameter(target: string, parameter: ElementRecord): KernelJson {
   const children = childrenOf(parameter);
   const only = children[0];
   if (children.length !== 1 || only === undefined) {
@@ -208,34 +211,28 @@ function structuredParameter(target: string, parameter: ElementRecord, position:
   }
   const nodes: KernelJson[] = [];
   parameterNode(target, only, nodes);
-  return { target, position, nodes };
+  return structuredMapping(target, nodes);
 }
 
 export type ParameterMappings = Readonly<{
   inputs: KernelJson[];
   outputs: KernelJson[];
-  structuredInputs: KernelJson[];
-  structuredOutputs: KernelJson[];
   targets: string[];
 }>;
 
-/** One direction's scalar mappings and, apart, its structured parameters, each at the scalar position it precedes. */
-function direction(owner: string | null, parameters: ReadonlyArray<ElementRecord>): Readonly<{ scalar: KernelJson[]; structured: KernelJson[] }> {
-  const scalar: KernelJson[] = [];
-  const nested: KernelJson[] = [];
-  for (const parameter of parameters) {
+/** One direction's parameters in document order, scalar and structured alike. */
+function direction(owner: string | null, parameters: ReadonlyArray<ElementRecord>): KernelJson[] {
+  return parameters.map((parameter) => {
     const target = parameterName(owner, parameter);
-    if (structured(parameter)) nested.push(structuredParameter(target, parameter, scalar.length));
-    else scalar.push(mapping(target, parameterText(parameter), MappingSyntax.IoParameter));
-  }
-  return { scalar, structured: nested };
+    return structured(parameter) ? structuredParameter(target, parameter) : mapping(target, parameterText(parameter), MappingSyntax.IoParameter);
+  });
 }
 
 /**
  * `camunda:inputOutput`, each direction in document order: CIB runs the parameters one at a time in that order
  * (`BpmnParseUtil.java:89-110`, `IoMapping.java:38-48`), so which failure ends an entry, which value a repeated target
  * keeps and what a later output reads of an earlier one depend on it (`Ctx.evaluateMappingsWith`). A parameter with a
- * structured value keeps its place among them by its position.
+ * structured value is one of them, its source the node table (`MappingSource.structured`).
  */
 export function inputOutputParameters(ctx: ReadContext, element: ElementRecord): ParameterMappings {
   const blocks = ctx.extensions(element, "inputOutput");
@@ -245,13 +242,9 @@ export function inputOutputParameters(ctx: ReadContext, element: ElementRecord):
   const named = (localName: string): ElementRecord[] => parameters
     .filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
   const owner = optionalId(element);
-  const inputs = direction(owner, named("inputParameter"));
-  const outputs = direction(owner, named("outputParameter"));
   return {
-    inputs: inputs.scalar,
-    outputs: outputs.scalar,
-    structuredInputs: inputs.structured,
-    structuredOutputs: outputs.structured,
+    inputs: direction(owner, named("inputParameter")),
+    outputs: direction(owner, named("outputParameter")),
     targets: named("inputParameter").map((parameter) => parameterName(owner, parameter)),
   };
 }
@@ -414,32 +407,25 @@ export const businessKeyExpression = (source: string): KernelJson =>
   expressionMarkerPattern.test(source) ? valueExpression(source) : stringLiteral(source);
 
 export type VariableCopies = Readonly<{
-  mappings: KernelJson[];
-  /** A `variables="all"` entry copies every variable. */
-  propagateAll: boolean;
   /**
-   * The number of `mappings` before the last `variables="all"` entry, `null` without one: a later copy of every
-   * variable re-copies what an earlier one did, so the last one's position is the copy's place in the order.
+   * The copy list (`Kernel.VariableCopy`) in document order: each value copy, and each `variables="all"` entry with its
+   * own `local` flag, repeated entries kept, as CIB applies them (`BpmnParse.java:4070-4093`, `CallableElement.java:127-135`).
    */
-  propagateAllAt: number | null;
-  /** That entry also carries `local="true"`, so it copies only the local variables. */
-  localOnly: boolean;
+  copies: KernelJson[];
   /** Each nonempty `businessKey` entry in document order; CIB keeps the last (`BpmnParse.java:4078-4083`). */
   businessKeys: KernelJson[];
 }>;
 
+/** A value copy in a copy list. */
+export const valueCopy = (mapping: KernelJson): KernelJson => ctor("copy", { mapping });
+
 /** CIB `camunda:in`/`camunda:out` copies (`BpmnParse#parseInputParameter`, `#parseCallableElementProvider`). */
 export function variableCopies(element: ElementRecord, entries: ReadonlyArray<ElementRecord>): VariableCopies {
-  const mappings: KernelJson[] = [];
-  let propagateAll = false;
-  let propagateAllAt: number | null = null;
-  let localOnly = false;
+  const copies: KernelJson[] = [];
   const businessKeys: KernelJson[] = [];
   for (const entry of entries) {
     if (entry.variables === "all") {
-      propagateAll = true;
-      propagateAllAt = mappings.length;
-      localOnly ||= entry.local === "true";
+      copies.push(ctor("allVariables", { scopeLocal: entry.local === "true" }));
     } else if (typeof entry.businessKey === "string" && entry.businessKey.length > 0) {
       // An empty one is an ordinary copy to CIB, which reads it for its source and target (`BpmnParse.java:4080-4086`).
       businessKeys.push(businessKeyExpression(entry.businessKey));
@@ -451,9 +437,9 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
       // copy is carried as `scopeLocal` for admission to refuse.
       const local = entry.local === "true";
       if (typeof entry.source === "string") {
-        mappings.push(mapping(entry.target, variable(entry.source), MappingSyntax.CallVariable, [], local));
+        copies.push(valueCopy(mapping(entry.target, variable(entry.source), MappingSyntax.CallVariable, [], local)));
       } else if (typeof entry.sourceExpression === "string") {
-        mappings.push(mapping(entry.target, valueExpression(entry.sourceExpression), MappingSyntax.IoParameter, [], local));
+        copies.push(valueCopy(mapping(entry.target, valueExpression(entry.sourceExpression), MappingSyntax.IoParameter, [], local)));
       } else {
         throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, optionalId(element), "camunda variable copy without a source");
       }
@@ -461,5 +447,5 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
       throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, optionalId(element), "camunda variable copy without a target");
     }
   }
-  return { mappings, propagateAll, propagateAllAt, localOnly, businessKeys };
+  return { copies, businessKeys };
 }

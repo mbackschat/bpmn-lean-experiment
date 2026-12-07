@@ -274,8 +274,6 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "boundaries": []
           }
         }
@@ -335,8 +333,6 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "boundaries": []
           }
         }
@@ -396,8 +392,6 @@
             "exclusive": null,
             "retryCycles": [],
             "standardLoop": null,
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "boundaries": []
           }
         }

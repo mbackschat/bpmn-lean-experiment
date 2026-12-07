@@ -38,7 +38,7 @@ def delivered (ctx : Ctx) (data : DeliveryInput) (state : State) : Except Failur
 def payloadBindings (ctx : Ctx) (nowMs : Nat) (outputs : List Mapping) (payload : Value) :
     Except Failure (List (String × Value)) :=
   let outputsRead := outputs.filterMap fun mapping =>
-    match mapping.source with
+    mapping.source.expression?.bind fun
     | .variable name => some (name, payload)
     | .literal _ => none
     | .simpleBoolean _ => none

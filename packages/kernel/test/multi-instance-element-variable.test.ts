@@ -37,7 +37,7 @@ function program(loop: Json): Json {
           outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [],
           loopDataInputRef: null, inputDataItemName: null, associations: [],
           behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [], ...loop,
-        }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null } } } },
+        }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
         incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],

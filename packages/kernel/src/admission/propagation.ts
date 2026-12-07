@@ -1,7 +1,7 @@
 /** Admission of throw Events, transcribed from `Kernel/Admission/Propagation.lean`. A refusal carries a stable code. */
 import {
   CompensationReferenceScope, ExpressionTag, MappingDialect, MessageThrowForms, ImplementationKeys, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
-  assertNever,
+  allVariables, assertNever, copiedMappings,
   type ElementId, type Expression,
   type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type ValueSource,
 } from "../il/types.js";
@@ -50,19 +50,20 @@ function businessKey(site: ThrowSite, expression: Expression): string | null {
  */
 function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThrow): string | null {
   if (record.asynchronous) return "throw.signal.asynchronous";
-  if (record.localOnly) return "throw.signal.localVariables";
-  if (record.payload.some((entry) => entry.dialect === MappingDialect.DataAssociation)) return "throw.signal.dataInput";
+  if (allVariables(record.payload).some((scopeLocal) => scopeLocal)) return "throw.signal.localVariables";
+  const copies = copiedMappings(record.payload);
+  if (copies.some((entry) => entry.dialect === MappingDialect.DataAssociation)) return "throw.signal.dataInput";
   const carried = ((): string | null => {
     switch (options.signalPayload) {
       case SignalPayload.None:
-        if (record.payload.length > 0 || record.propagateAll !== null) return "throw.signal.payload";
+        if (record.payload.length > 0) return "throw.signal.payload";
         return record.businessKey === null ? null : "throw.signal.businessKey";
       case SignalPayload.Variables:
         return null;
     }
     return assertNever(options.signalPayload);
   })();
-  return carried ?? site.signalAddress(record.signalRef, record.name) ?? site.mappings(record.payload) ??
+  return carried ?? site.signalAddress(record.signalRef, record.name) ?? site.mappings(copies) ??
     (record.businessKey === null ? null : businessKey(site, record.businessKey));
 }
 
@@ -80,9 +81,7 @@ function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThr
 function messageThrow(options: ProfileOptions, site: ThrowSite, record: MessageThrow): string | null {
   if (record.implementation !== null) return "throw.message.implementation";
   if (record.resultVariable !== null) return "throw.message.resultVariable";
-  if (record.inputs.length + record.outputs.length + record.structuredInputs.length + record.structuredOutputs.length > 0) {
-    return "throw.message.ioMapping";
-  }
+  if (record.inputs.length + record.outputs.length > 0) return "throw.message.ioMapping";
   if (record.asyncBefore || record.asyncAfter) return "throw.message.asynchronous";
   if (record.listeners.length > 0) return "throw.message.listener";
   if (record.fields.length > 0) return "throw.message.field";

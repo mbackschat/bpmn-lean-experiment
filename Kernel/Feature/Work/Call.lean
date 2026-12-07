@@ -18,12 +18,13 @@ public section
 
 namespace Kernel.Feature.Work.Call
 
-/-- Evaluate a Call's mappings against `variables`, each by its dialect (`Ctx.evaluateMappings`). A Data Association's
-unavailable source makes the set unavailable, which the state cannot hold at a Call yet, so the step is refused as
-`unsupported` with `unavailable` (dynamic-only: whether a source variable is set depends on the run). -/
-def copy (ctx : Ctx) (unavailable : String) (context : EvalContext) (mappings : List Mapping) :
+/-- Evaluate a Call's copy list against `variables`, each value copy by its dialect (`Ctx.evaluateMappings`); its
+`variables="all"` entries are refused at admission (`work.call.propagateAll`). A Data Association's unavailable source
+makes the set unavailable, which the state cannot hold at a Call yet, so the step is refused as `unsupported` with
+`unavailable` (dynamic-only: whether a source variable is set depends on the run). -/
+def copy (ctx : Ctx) (unavailable : String) (context : EvalContext) (copies : List VariableCopy) :
     Except Failure (List (String × Value)) := do
-  match ← ctx.evaluateMappings context mappings with
+  match ← ctx.evaluateMappings context (copiedMappings copies) with
   | some bindings => .ok bindings
   | none => .error (.unsupported unavailable) -- dynamic-only: whether a source is set is the run's data
 
@@ -100,8 +101,8 @@ def submissionNames (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : Li
   match work with
   | none => []
   | some work =>
-    work.inputs.map (·.target) ++ work.outputs.filterMap fun mapping =>
-      match mapping.source with
+    (copiedMappings work.inputs).map (·.target) ++ (copiedMappings work.outputs).filterMap fun mapping =>
+      mapping.source.expression?.bind fun
       | .variable name => some name
       | .literal _ => none
       | .simpleBoolean _ => none

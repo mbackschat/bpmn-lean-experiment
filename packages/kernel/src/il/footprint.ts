@@ -8,6 +8,12 @@
  * pair (`QueuingMechanism`) are listed here once.
  */
 import {
+  allVariables,
+  copiedMappings,
+  MappingSourceTag,
+  ParameterNodeTag,
+  type MappingSource,
+  type ParameterNode,
   ConditionalRetrigger,
   DeliveryVariables,
   ExpressionTag,
@@ -117,8 +123,36 @@ export function conditionNames(retrigger: ConditionalRetrigger, opening: boolean
   return assertNever(retrigger);
 }
 
+/**
+ * What a mapping's source reads: an expression's reads (`expressionReads`), and a structured value's, its leaves and its
+ * map keys, every name under a `camunda:script` node, which may read any variable.
+ */
+export function sourceReads(source: MappingSource): NameSet {
+  switch (source.tag) {
+    case MappingSourceTag.Expression:
+      return expressionReads(source.body);
+    case MappingSourceTag.Structured:
+      return source.nodes.reduce((found, node) => union(found, parameterNodeReads(node)), noNames);
+  }
+  return assertNever(source);
+}
+
+function parameterNodeReads(node: ParameterNode): NameSet {
+  switch (node.tag) {
+    case ParameterNodeTag.Value:
+      return expressionReads(node.body);
+    case ParameterNodeTag.List:
+      return noNames;
+    case ParameterNodeTag.Map:
+      return node.entries.reduce((found, entry) => union(found, expressionReads(entry.keyValue)), noNames);
+    case ParameterNodeTag.Script:
+      return { names: [], all: true };
+  }
+  return assertNever(node);
+}
+
 export const mappingReads = (mappings: readonly Mapping[]): NameSet =>
-  mappings.reduce((found, mapping) => union(found, expressionReads(mapping.source)), noNames);
+  mappings.reduce((found, mapping) => union(found, sourceReads(mapping.source)), noNames);
 
 /**
  * What `element` reads when it begins: its input mappings, and every name for a Multi-Instance definition, whose count,
@@ -207,10 +241,10 @@ export function footprint(program: Program, element: Element): Footprint {
     return condition === null ? [] : [condition];
   }).reduce((found, condition) => union(found, expressionReads(condition)), noNames);
   return {
-    reads: union(union(beginReads(program, element), mappingReads(outputs)), union(call === null ? noNames : mappingReads(call.inputs), conditions)),
+    reads: union(union(beginReads(program, element), mappingReads(outputs)), union(call === null ? noNames : mappingReads(copiedMappings(call.inputs)), conditions)),
     writes: {
-      names: [...outputs.map((mapping) => mapping.target), ...(call?.outputs ?? []).map((mapping) => mapping.target)],
-      all: call?.propagateAllOutputs === true || deliveredWrites(program, element),
+      names: [...outputs.map((mapping) => mapping.target), ...copiedMappings(call?.outputs ?? []).map((mapping) => mapping.target)],
+      all: allVariables(call?.outputs ?? []).length > 0 || deliveredWrites(program, element),
     },
   };
 }

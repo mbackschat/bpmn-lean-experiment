@@ -174,8 +174,12 @@
                   {
                     "target": "Property_ShipmentManifest",
                     "source": {
-                      "variable": {
-                        "name": "Received manifest"
+                      "expression": {
+                        "body": {
+                          "variable": {
+                            "name": "Received manifest"
+                          }
+                        }
                       }
                     },
                     "dialect": "dataAssociation",
@@ -271,8 +275,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

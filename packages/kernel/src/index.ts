@@ -44,7 +44,7 @@ export { step } from "./step.js";
 export { definitionCapabilities, hostRequirements, hostView, refusesSignalVariables, rootStarts } from "./host.js";
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
-  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, assertNever, elementActivity, elementHeader, elementScope, programBoundary,
+  TimerScheduleTag, TriggerTag, UnlistedThrow, UnlistedTrigger, WorkTag, allVariables, assertNever, copiedMappings, elementActivity, elementHeader, elementScope, programBoundary,
   programElement, programTarget, utf8ByteSize,
 } from "./il/types.js";
 export type {

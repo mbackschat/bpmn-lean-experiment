@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, callWork, computed, criterion, definitionRef, end, flow, foreign, form, itemDecl, itemRef, juel, loop, mapping, qName, receiveWork,
+  activity, allVariables, append, base, callWork, computed, criterion, definitionRef, end, flow, foreign, form, itemDecl, itemRef, juel, loop, mapping, qName, receiveWork,
   refusalOf, refusalTests, ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -384,27 +384,27 @@ const rows: readonly Row[] = [
   {
     code: "work.call.propagateAll",
     description: "a Call Activity propagating all input variables",
-    mutate: calling({ propagateAllInputs: true }),
+    mutate: calling({ inputs: [allVariables()] }),
     control: calling(),
   },
   {
     code: "work.call.propagateAll",
     description: "a Call Activity propagating all output variables",
-    mutate: calling({ propagateAllOutputs: true }),
+    mutate: calling({ outputs: [allVariables()] }),
     control: calling(),
   },
   {
     // `BpmnParse.java:4088-4090` and `CallableElementParameter.java:54-55`: only the caller's own variables are copied.
     code: "mapping.local",
     description: "a Call Activity propagating all its local input variables",
-    mutate: calling({ propagateAllInputs: true, propagateAllInputsLocal: true }),
+    mutate: calling({ inputs: [allVariables(true)] }),
     control: calling(),
   },
   {
     // `BpmnParse.java:4107-4108` and `CallableElementActivityBehavior.java:136-139`: the outputs are written locally.
     code: "mapping.local",
     description: "a Call Activity propagating all output variables locally",
-    mutate: calling({ propagateAllOutputs: true, propagateAllOutputsLocal: true }),
+    mutate: calling({ outputs: [allVariables(true)] }),
     control: calling(),
   },
   {

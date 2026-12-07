@@ -64,7 +64,10 @@ import {
   type ValueSource,
   type Expression,
   type Work,
+  allVariables,
+  copiedMappings,
   itemRefEquals,
+  MappingSourceTag,
 } from "../il/types.js";
 import * as Decision from "./work/decision.js";
 
@@ -133,7 +136,7 @@ export function traits(work: Work): Traits {
  */
 export function workNames(work: Work): readonly string[] {
   const call = workCall(work);
-  return [...workResults(work), ...(call === null ? [] : writtenTargets([...call.inputs, ...call.outputs]))];
+  return [...workResults(work), ...(call === null ? [] : writtenTargets(copiedMappings([...call.inputs, ...call.outputs])))];
 }
 
 /** The work one instance of a Multi-Instance Activity may do: whether it submits the output data item, else `null`. */
@@ -232,8 +235,8 @@ function receive(options: ProfileOptions, work: ReceiveWork, envelope: Envelope)
   if (work.dataOutputs.length > 1 || work.outputSets > 1) return "work.receive.dataOutputs";
   if (envelope.inputs.length > 0) return "activity.inputMappings";
   const readsDataOutput = (mapping: Mapping): boolean => {
-    const source = mapping.source;
-    return mapping.dialect === MappingDialect.DataAssociation && source.tag === ExpressionTag.Variable &&
+    const source = mapping.source.tag === MappingSourceTag.Expression ? mapping.source.body : null;
+    return mapping.dialect === MappingDialect.DataAssociation && source?.tag === ExpressionTag.Variable &&
       work.dataOutputs.some((output) => output.id === source.name);
   };
   if (!envelope.outputs.every(readsDataOutput)) return "activity.outputMappings";
@@ -256,8 +259,10 @@ function receive(options: ProfileOptions, work: ReceiveWork, envelope: Envelope)
  */
 function dataCorrespondence(work: CallWork): string | null {
   const isData = (mapping: Mapping): boolean => mapping.dialect === MappingDialect.DataAssociation;
-  const mappings = [...work.inputs, ...work.outputs];
-  const exact = work.inputs.length === 1 && work.outputs.length === 1 && mappings.every(isData);
+  const inputs = copiedMappings(work.inputs);
+  const outputs = copiedMappings(work.outputs);
+  const mappings = [...inputs, ...outputs];
+  const exact = inputs.length === 1 && outputs.length === 1 && mappings.every(isData);
   return mappings.some(isData) && !exact ? "work.call.dataCorrespondence" : null;
 }
 
@@ -360,7 +365,7 @@ function cycle(program: Program, header: Header, work: CallWork): string | null 
  */
 function dataAcrossDeployments(program: Program, header: Header, work: CallWork): string | null {
   const callee = boundProcess(program, header, work);
-  const data = [...work.inputs, ...work.outputs].some((mapping) => mapping.dialect === MappingDialect.DataAssociation);
+  const data = copiedMappings([...work.inputs, ...work.outputs]).some((mapping) => mapping.dialect === MappingDialect.DataAssociation);
   return data && callee !== null && callee.definition.deployment !== programCallerDeployment(program, header)
     ? "work.call.dataAcrossDeployments" : null;
 }
@@ -381,12 +386,13 @@ function call(program: Program, header: Header, work: CallWork): string | null {
   const refused = calledElement(program, header, work) ?? callBinding(program.options.calledElementResolution, work.binding) ??
     calledProcess(program, header, work) ?? cycle(program, header, work);
   if (refused !== null) return refused;
-  if (work.outputs.some((mapping) => multiInstanceCounters.includes(mapping.target))) return "work.call.multiInstanceCounterOutput";
+  if (copiedMappings(work.outputs).some((mapping) => multiInstanceCounters.includes(mapping.target))) return "work.call.multiInstanceCounterOutput";
   if (work.businessKeys.length > 0 && program.options.calledBusinessKey === CalledBusinessKey.Refused) return "work.call.businessKey";
   if (work.businessKeys.length > 1) return "work.call.businessKeyRepeated";
   if (work.tenant !== null) return "work.call.tenant";
-  if (work.propagateAllInputsLocal || work.propagateAllOutputsLocal) return "mapping.local";
-  if (work.propagateAllInputs || work.propagateAllOutputs) return "work.call.propagateAll";
+  const everything = allVariables([...work.inputs, ...work.outputs]);
+  if (everything.some((scopeLocal) => scopeLocal)) return "mapping.local";
+  if (everything.length > 0) return "work.call.propagateAll";
   return dataCorrespondence(work) ?? dataAcrossDeployments(program, header, work);
 }
 
@@ -581,7 +587,7 @@ function service(options: ProfileOptions, work: ServiceWork): string | null {
  * (CIB-LIM-0013).
  */
 function loopedCallInputs(envelope: Envelope, work: CallWork): string | null {
-  return envelope.multiInstance !== null && work.inputs.some((mapping) => mapping.dialect === MappingDialect.DataAssociation)
+  return envelope.multiInstance !== null && copiedMappings(work.inputs).some((mapping) => mapping.dialect === MappingDialect.DataAssociation)
     ? "work.call.multiInstanceDataInput"
     : null;
 }

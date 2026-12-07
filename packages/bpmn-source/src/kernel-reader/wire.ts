@@ -56,8 +56,12 @@ export type DeploymentFactJson = Readonly<{ kind: DeploymentForm; element: strin
 
 /** An expression the kernel reads no text of (`Kernel.UnreadExpression`), which admission refuses. */
 export const unread = (form: KernelJson): KernelJson => ctor("unread", { form });
-export const mapping = (target: string, source: KernelJson, dialect: MappingSyntax, sources: readonly string[] = [],
-  scopeLocal = false): KernelJson => ({ target, source, dialect, sources: [...sources], scopeLocal });
+/** A mapping whose source is the expression `body` (`Kernel.MappingSource.expression`). */
+export const mapping = (target: string, body: KernelJson, dialect: MappingSyntax, sources: readonly string[] = [],
+  scopeLocal = false): KernelJson => ({ target, source: ctor("expression", { body }), dialect, sources: [...sources], scopeLocal });
+/** A `camunda:inputParameter` or `outputParameter` whose value is built from the node table `nodes`, root last. */
+export const structuredMapping = (target: string, nodes: KernelJson[]): KernelJson =>
+  ({ target, source: ctor("structured", { nodes }), dialect: MappingSyntax.IoParameter, sources: [], scopeLocal: false });
 export const subscription = (trigger: KernelJson, outputs: KernelJson[] = [], alternatives: KernelJson[] = [],
   parallelMultiple = false, definitionRefs: readonly string[] = []): KernelJson =>
   ({ trigger, outputs, alternatives, parallelMultiple, definitionRefs: [...definitionRefs] });

@@ -278,8 +278,6 @@
                     "resultVariable": null,
                     "inputs": [],
                     "outputs": [],
-                    "structuredInputs": [],
-                    "structuredOutputs": [],
                     "asyncBefore": false,
                     "asyncAfter": false,
                     "listeners": []
@@ -329,8 +327,6 @@
                     "resultVariable": null,
                     "inputs": [],
                     "outputs": [],
-                    "structuredInputs": [],
-                    "structuredOutputs": [],
                     "asyncBefore": false,
                     "asyncAfter": false,
                     "listeners": []

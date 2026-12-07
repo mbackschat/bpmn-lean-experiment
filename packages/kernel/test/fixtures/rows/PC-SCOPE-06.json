@@ -279,21 +279,25 @@
                 "inputs": [],
                 "outputs": [
                   {
-                    "target": "reason",
-                    "source": {
-                      "variable": {
-                        "name": "note"
+                    "copy": {
+                      "mapping": {
+                        "target": "reason",
+                        "source": {
+                          "expression": {
+                            "body": {
+                              "variable": {
+                                "name": "note"
+                              }
+                            }
+                          }
+                        },
+                        "dialect": "callVariable",
+                        "sources": [],
+                        "scopeLocal": false
                       }
-                    },
-                    "dialect": "callVariable",
-                    "sources": [],
-                    "scopeLocal": false
+                    }
                   }
-                ],
-                "propagateAllInputs": false,
-                "propagateAllOutputs": false,
-                "propagateAllInputsLocal": false,
-                "propagateAllOutputsLocal": false
+                ]
               }
             }
           },
@@ -342,8 +346,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -403,8 +405,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -464,8 +464,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -604,8 +602,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

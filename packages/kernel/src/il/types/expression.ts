@@ -129,6 +129,47 @@ export enum MappingDialect {
 }
 
 /**
+ * A `camunda:script` value of a structured parameter (`BpmnParseUtil.java:224-239`): its `scriptFormat`, its inline
+ * text, `null` when absent, and the `resource` it names instead, as `ScriptWork` carries a Script Task's.
+ */
+// guard-exception(19): held only by a structured source, refused at its mapping (`mapping.structuredParameter`).
+export interface ParameterScript { readonly format: string; readonly source: string | null; readonly resource: string | null; }
+
+/**
+ * A `camunda:map` entry: its `key` attribute's raw text, by which CIB orders and de-duplicates the entries
+ * (`BpmnParseUtil.java:182-190`, `ElValueProvider.java:51-54`), the key's reading as the EL expression CIB evaluates
+ * (`keyValue`), and the index of the node holding its value.
+ */
+// guard-exception(19): held only by a structured source, refused at its mapping (`mapping.structuredParameter`).
+export interface ParameterEntry { readonly key: string; readonly keyValue: Expression; readonly value: number; }
+
+export enum ParameterNodeTag { Value = "value", List = "list", Map = "map", Script = "script" }
+
+/**
+ * One node of a structured parameter value, the value provider CIB parses (`BpmnParseUtil.java:152-222`): a flat table
+ * in post-order, each child the index of an earlier node, the root last. A `value` is a text leaf read as a scalar
+ * parameter's text is; list items and map entries keep document order.
+ */
+export type ParameterNode =
+  | { readonly tag: ParameterNodeTag.Value; readonly body: Expression }
+  | { readonly tag: ParameterNodeTag.List; readonly items: readonly number[] }
+  | { readonly tag: ParameterNodeTag.Map; readonly entries: readonly ParameterEntry[] }
+  | { readonly tag: ParameterNodeTag.Script; readonly payload: ParameterScript };
+
+export enum MappingSourceTag { Expression = "expression", Structured = "structured" }
+
+/**
+ * What a mapping's target receives: an expression's value, or, for a `camunda:inputParameter` or `outputParameter`
+ * whose value is a `camunda:list`, `map` or `script`, the value built from its node table, root last. Both share one
+ * parameter list in document order (`BpmnParseUtil.java:89-110`). Admission refuses a structured source at its mapping
+ * (`mapping.structuredParameter`), and outside `ioParameter`, where no syntax writes one
+ * (`mapping.structuredParameter.dialect`).
+ */
+export type MappingSource =
+  | { readonly tag: MappingSourceTag.Expression; readonly body: Expression }
+  | { readonly tag: MappingSourceTag.Structured; readonly nodes: readonly ParameterNode[] };
+
+/**
  * `target := source`, evaluated in the scope the owning element names. `sources` are a Data Association's `sourceRef`
  * items in document order, `[]` for any other dialect: `source` reads the one source, or is the transformation, or,
  * with neither, is `unread unsourced` (BPMN 2.0.2 §10.4.2). `scopeLocal` marks a `camunda:in` or `camunda:out` copy
@@ -138,42 +179,52 @@ export enum MappingDialect {
  */
 export interface Mapping {
   readonly target: string;
-  readonly source: Expression;
+  readonly source: MappingSource;
   readonly dialect: MappingDialect;
   readonly sources: readonly string[];
   readonly scopeLocal: boolean;
 }
 
-/**
- * A `camunda:script` value of a structured parameter (`BpmnParseUtil.java:224-239`): its `scriptFormat`, its inline
- * text, `null` when absent, and the `resource` it names instead, as `ScriptWork` carries a Script Task's.
- */
-export interface ParameterScript { readonly format: string; readonly source: string | null; readonly resource: string | null; }
+/** The expression a mapping's source evaluates, `null` for a structured source. */
+export function mappingExpression(source: MappingSource): Expression | null {
+  switch (source.tag) {
+    case MappingSourceTag.Expression: return source.body;
+    case MappingSourceTag.Structured: return null;
+  }
+  return assertNever(source);
+}
 
-/** A `camunda:map` entry: its `key` attribute's text and the index of the node holding its value. */
-export interface ParameterEntry { readonly key: string; readonly value: number; }
-
-export enum ParameterNodeTag { Value = "value", List = "list", Map = "map", Script = "script" }
-
-/**
- * One node of a structured parameter value, the value provider CIB parses (`BpmnParseUtil.java:152-222`): a flat table
- * in post-order, each child the index of an earlier node, the root last. A `value` is a text leaf read as a scalar
- * parameter's text is (`Mapping.source`); list items and map entries keep document order.
- */
-export type ParameterNode =
-  | { readonly tag: ParameterNodeTag.Value; readonly body: Expression }
-  | { readonly tag: ParameterNodeTag.List; readonly items: readonly number[] }
-  | { readonly tag: ParameterNodeTag.Map; readonly entries: readonly ParameterEntry[] }
-  | { readonly tag: ParameterNodeTag.Script; readonly payload: ParameterScript };
+export enum VariableCopyTag { Copy = "copy", AllVariables = "allVariables" }
 
 /**
- * A `camunda:inputParameter` or `outputParameter` whose value is a `camunda:list`, `map` or `script`, beside the scalar
- * ones its direction's mappings carry: `position` is the index among those mappings before which it runs, in document
- * order (`BpmnParseUtil.java:89-110`). Admission refuses every one (`mapping.structuredParameter`).
+ * One entry of a Call's or a Signal throw's copy list in document order: a copy of one value (a Data Association or a
+ * `camunda:in`/`out` entry), or a `variables="all"` entry copying every variable, only the source execution's own
+ * variables (input) or each written local to the Call's execution (output) when `scopeLocal` (`BpmnParse.java:4070-4093`).
+ * CIB applies the entries in order, each `variables="all"` one where it stands with its own flag
+ * (`CallableElement.java:127-135`, `CallableElementParameter.java:54-64`), so repeated entries are kept.
  */
-export interface StructuredParameter {
-  readonly target: string;
-  // guard-exception(19): a structured parameter is refused whole (`mapping.structuredParameter`, admission/data.ts).
-  readonly position: number;
-  readonly nodes: readonly ParameterNode[];
+export type VariableCopy =
+  | { readonly tag: VariableCopyTag.Copy; readonly mapping: Mapping }
+  | { readonly tag: VariableCopyTag.AllVariables; readonly scopeLocal: boolean };
+
+/** The value copies of a copy list, in order, without its `variables="all"` entries. */
+export function copiedMappings(copies: readonly VariableCopy[]): readonly Mapping[] {
+  return copies.flatMap((entry): readonly Mapping[] => {
+    switch (entry.tag) {
+      case VariableCopyTag.Copy: return [entry.mapping];
+      case VariableCopyTag.AllVariables: return [];
+    }
+    return assertNever(entry);
+  });
+}
+
+/** The `scopeLocal` flag of each `variables="all"` entry of a copy list, in order. */
+export function allVariables(copies: readonly VariableCopy[]): readonly boolean[] {
+  return copies.flatMap((entry): readonly boolean[] => {
+    switch (entry.tag) {
+      case VariableCopyTag.Copy: return [];
+      case VariableCopyTag.AllVariables: return [entry.scopeLocal];
+    }
+    return assertNever(entry);
+  });
 }

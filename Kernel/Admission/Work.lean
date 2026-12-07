@@ -61,7 +61,7 @@ def traits : Work → Traits
 /-- The names CIB installs from a work: its results (`Work.results`) and a Call's mapping targets, those of its input
 mappings among them, which the called instance receives. -/
 def workNames (work : Work) : List String :=
-  work.results ++ ((work.call?).map fun call => writtenTargets (call.inputs ++ call.outputs)).getD []
+  work.results ++ ((work.call?).map fun call => writtenTargets (copiedMappings (call.inputs ++ call.outputs))).getD []
 
 /-- The work one instance of a Multi-Instance Activity may do: `some submits`, where `submits` says whether its
 completion submits the loop's output data item, or `none` for work no instance may do. -/
@@ -132,7 +132,7 @@ so a missing or blank name is refused (CIB-LIM-0022). -/
 def receive (options : ProfileOptions) (work : ReceiveWork) (envelope : Envelope) : Option String :=
   let unnamed := options.messageNames == .addresses && work.message.messageRef.isSome
   let readsDataOutput (mapping : Mapping) : Bool :=
-    mapping.dialect == .dataAssociation && match mapping.source with
+    mapping.dialect == .dataAssociation && mapping.source.expression?.any fun
       | .variable name => work.dataOutputs.any (·.id == name)
       | .juel _ => false
       | .simpleBoolean _ => false
@@ -157,8 +157,10 @@ exactly one input and one output Data Association, the scalar interface the read
 with CIB variable mappings, has no correspondence it could read. -/
 def dataCorrespondence (work : CallWork) : Option String :=
   let isData (mapping : Mapping) : Bool := mapping.dialect == .dataAssociation
-  let mappings := work.inputs ++ work.outputs
-  if mappings.any isData && (work.inputs.length != 1 || work.outputs.length != 1 || !mappings.all isData) then
+  let inputs := copiedMappings work.inputs
+  let outputs := copiedMappings work.outputs
+  let mappings := inputs ++ outputs
+  if mappings.any isData && (inputs.length != 1 || outputs.length != 1 || !mappings.all isData) then
     some "work.call.dataCorrespondence"
   else none
 
@@ -216,7 +218,7 @@ only within the caller's document; a callee of another deployment has no corresp
 (CIB-LIM-0035). -/
 def dataAcrossDeployments (program : Program) (header : Header) (work : CallWork) : Option String :=
   let deployment := program.callerDeployment header
-  if (work.inputs ++ work.outputs).any (·.dialect == .dataAssociation) &&
+  if (copiedMappings (work.inputs ++ work.outputs)).any (·.dialect == .dataAssociation) &&
       ((boundProcess program header work).map (·.definition.deployment)).any (· != deployment) then
     some "work.call.dataAcrossDeployments"
   else none
@@ -245,12 +247,13 @@ def call (program : Program) (header : Header) (work : CallWork) : Option String
     | [] => some "work.call.calledProcessMissing"
     | _ :: _ :: _ => some "work.call.ambiguous"
   element <|> callBinding resolution work.binding <|> selected <|> cycle program header work <|>
-    (if work.outputs.any (multiInstanceCounters.contains ·.target) then some "work.call.multiInstanceCounterOutput"
+    (if (copiedMappings work.outputs).any (multiInstanceCounters.contains ·.target) then
+       some "work.call.multiInstanceCounterOutput"
      else if !work.businessKeys.isEmpty && program.options.calledBusinessKey == .refused then some "work.call.businessKey"
      else if work.businessKeys.length > 1 then some "work.call.businessKeyRepeated"
      else if work.tenant.isSome then some "work.call.tenant"
-     else if work.propagateAllInputsLocal || work.propagateAllOutputsLocal then some "mapping.local"
-     else if work.propagateAllInputs || work.propagateAllOutputs then some "work.call.propagateAll"
+     else if (allVariables (work.inputs ++ work.outputs)).any id then some "mapping.local"
+     else if !(allVariables (work.inputs ++ work.outputs)).isEmpty then some "work.call.propagateAll"
      else dataCorrespondence work <|> dataAcrossDeployments program header work)
 
 /-- A Business Rule Task names a decision among the DMN resources deployed with its own document, which a copy of
@@ -398,7 +401,7 @@ Table 10.29, §10.3.6), and it reads the collection's association as a second in
 receive the item (`call-input-unavailable`). A forward-compatible restriction; CIB performs no Data Association
 (CIB-LIM-0013). -/
 def loopedCallInputs (envelope : Envelope) (work : CallWork) : Option String :=
-  if envelope.multiInstance.isSome && work.inputs.any (·.dialect == .dataAssociation) then
+  if envelope.multiInstance.isSome && (copiedMappings work.inputs).any (·.dialect == .dataAssociation) then
     some "work.call.multiInstanceDataInput"
   else none
 

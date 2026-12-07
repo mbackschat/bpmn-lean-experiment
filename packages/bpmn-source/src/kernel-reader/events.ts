@@ -4,7 +4,7 @@ import { asyncContinuations, fixed, headerOf, retryCycles } from "./build.js";
 import { formMetadata } from "./form.js";
 import { declaredImplementation, delegateRoot, effectBinding, fieldInjections, keyed } from "./binding.js";
 import {
-  conditionExpression, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueSource, variableCopies,
+  conditionExpression, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueCopy, valueSource, variableCopies,
 } from "./data.js";
 import { FlowElementKind, ReadRefusal, ReadRefusalCode, list, optionalId, reference, requireId, targetNamespaceOf, text } from "./model.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
@@ -292,8 +292,6 @@ function messageThrow(ctx: ReadContext, event: ElementRecord, definition: Elemen
     resultVariable: ctx.attribute(definition, "resultVariable"),
     inputs: parameters.inputs,
     outputs: parameters.outputs,
-    structuredInputs: parameters.structuredInputs,
-    structuredOutputs: parameters.structuredOutputs,
     ...asyncContinuations(ctx, event),
     listeners: ctx.extensions(event, "executionListener").map(executionListener),
   };
@@ -308,9 +306,7 @@ function signalThrow(ctx: ReadContext, event: ElementRecord, definition: Element
   const inputs = eventInputs(ctx, event);
   return {
     ...signalAddress(ctx, definition),
-    payload: [...inputs, ...copies.mappings],
-    propagateAll: copies.propagateAllAt === null ? null : inputs.length + copies.propagateAllAt,
-    localOnly: copies.localOnly,
+    payload: [...inputs.map(valueCopy), ...copies.copies],
     businessKey: copies.businessKeys.at(-1) ?? null,
     asynchronous: ctx.attribute(definition, "async") === "true",
   };

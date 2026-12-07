@@ -321,8 +321,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -393,8 +391,12 @@
               {
                 "target": "sku",
                 "source": {
-                  "variable": {
-                    "name": "loopCounter"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "loopCounter"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -406,8 +408,12 @@
               {
                 "target": "fetched",
                 "source": {
-                  "variable": {
-                    "name": "result"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "result"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -425,8 +431,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

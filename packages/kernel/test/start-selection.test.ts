@@ -103,7 +103,7 @@ const throwing = admitted({ ...append(replace(base(), "T", activity("T", userWor
     header: { id: "Th", origin: { definition: null, sourceId: "Th" }, sourceType: "intermediateThrowEvent", parent: null },
     payload: {
       role: { throw: { record: { signal: { payload: {
-        signalRef: qName("Sig"), name: text("S"), payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false,
+        signalRef: qName("Sig"), name: text("S"), payload: [], businessKey: null, asynchronous: false,
       } } } } },
       placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [],
     },

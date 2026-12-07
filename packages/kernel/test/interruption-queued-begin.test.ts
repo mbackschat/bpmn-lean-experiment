@@ -111,7 +111,7 @@ test("an interrupting Event Sub-Process that removes the Activity whose boundari
 const throwerModel = (oneVariable: boolean): Json => {
   const throwSignal: Json = {
     signal: {
-      payload: { signalRef: qName("Sig"), name: text("S"), payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false },
+      payload: { signalRef: qName("Sig"), name: text("S"), payload: [], businessKey: null, asynchronous: false },
     },
   };
   const stop = oneVariable ? holds("a", false) : holds("b");

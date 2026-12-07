@@ -547,10 +547,10 @@ theorem work_call {work : Work} {call : CallWork} (named : work.call? = some cal
   | script _ => rw [Laws.IL.call?_script] at named; cases named
   | rule _ => rw [Laws.IL.call?_rule] at named; cases named
 
-/-- A Call's mappings copied are the mappings evaluated, all available. -/
-theorem copy_ok {ctx : Ctx} {unavailable : String} {context : EvalContext} {mappings : List Mapping}
-    {bindings : List (String × Value)} (copied : Feature.Work.Call.copy ctx unavailable context mappings = .ok bindings) :
-    ctx.evaluateMappings context mappings = .ok (some bindings) := by
+/-- A Call's copy list copied is its value copies evaluated, all available. -/
+theorem copy_ok {ctx : Ctx} {unavailable : String} {context : EvalContext} {copies : List VariableCopy}
+    {bindings : List (String × Value)} (copied : Feature.Work.Call.copy ctx unavailable context copies = .ok bindings) :
+    ctx.evaluateMappings context (copiedMappings copies) = .ok (some bindings) := by
   unfold Feature.Work.Call.copy at copied
   simp only [bind, Except.bind] at copied
   split at copied
@@ -570,7 +570,8 @@ theorem arriveActivity_call {hooks : Feature.Work.WorkHooks} {ctx : Ctx} {header
     (ran : Feature.Work.arriveActivity hooks ctx header payload occurrence state = .ok after) :
     (∃ held, after = state.hold held) ∨
       ∃ inputs entered installed definition start key, entered = Feature.Work.enterLocal header inputs occurrence state ∧
-        ctx.evaluateMappings (entered.evalContext ctx.program occurrence.scope) work.inputs = .ok (some installed) ∧
+        ctx.evaluateMappings (entered.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
+          .ok (some installed) ∧
         ∃ armed, (armed = (entered.enterCalled ctx.program occurrence installed definition key).1 ∨
             armed = (entered.enterCalled ctx.program occurrence installed definition key).1.signal
               (.arm occurrence.id header.id occurrence.scope)) ∧

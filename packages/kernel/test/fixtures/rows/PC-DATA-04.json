@@ -284,10 +284,14 @@
               {
                 "target": "attempt",
                 "source": {
-                  "literal": {
-                    "value": {
-                      "kind": "string",
-                      "value": "fresh"
+                  "expression": {
+                    "body": {
+                      "literal": {
+                        "value": {
+                          "kind": "string",
+                          "value": "fresh"
+                        }
+                      }
                     }
                   }
                 },
@@ -298,8 +302,12 @@
               {
                 "target": "carry",
                 "source": {
-                  "variable": {
-                    "name": "carried"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "carried"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -311,8 +319,12 @@
               {
                 "target": "carried",
                 "source": {
-                  "variable": {
-                    "name": "attempt"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "attempt"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -330,8 +342,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -408,8 +418,12 @@
               {
                 "target": "seen",
                 "source": {
-                  "variable": {
-                    "name": "attempt"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "attempt"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -419,8 +433,12 @@
               {
                 "target": "seenCarry",
                 "source": {
-                  "variable": {
-                    "name": "carry"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "carry"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -439,8 +457,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -527,8 +543,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

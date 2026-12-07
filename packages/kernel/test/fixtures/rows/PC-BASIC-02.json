@@ -304,8 +304,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -370,8 +368,12 @@
               {
                 "target": "account",
                 "source": {
-                  "variable": {
-                    "name": "employee"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "employee"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -383,8 +385,12 @@
               {
                 "target": "employeeAccount",
                 "source": {
-                  "variable": {
-                    "name": "account"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "account"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -402,8 +408,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -488,8 +492,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -674,8 +676,12 @@
               {
                 "target": "employee",
                 "source": {
-                  "variable": {
-                    "name": "employee"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "employee"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -687,8 +693,12 @@
               {
                 "target": "laptopOrder",
                 "source": {
-                  "variable": {
-                    "name": "order"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "order"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -706,8 +716,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

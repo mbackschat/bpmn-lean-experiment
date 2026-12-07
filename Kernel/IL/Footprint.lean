@@ -78,8 +78,22 @@ def conditionNames (retrigger : ConditionalRetrigger) (opening : Bool) (trigger 
   | .edge, true => if unfiltered then falsifiable trigger.condition else expressionReads trigger.condition
   | .edge, false => expressionReads trigger.condition
 
+/-- What a structured value's node reads: a leaf's expression, a map's keys, and every name for a `camunda:script` node,
+which may read any variable. -/
+def parameterNodeReads : ParameterNode → NameSet
+  | .value body => expressionReads body
+  | .list _ => {}
+  | .map entries => entries.foldl (fun found entry => found.union (expressionReads entry.keyValue)) {}
+  | .script _ => { all := true }
+
+/-- What a mapping's source reads: an expression's reads (`expressionReads`), and a structured value's, its leaves and
+its map keys (`parameterNodeReads`). -/
+def sourceReads : MappingSource → NameSet
+  | .expression body => expressionReads body
+  | .structured nodes => nodes.foldl (fun found node => found.union (parameterNodeReads node)) {}
+
 def mappingReads (mappings : List Mapping) : NameSet :=
-  mappings.foldl (fun found mapping => found.union (expressionReads mapping.source)) {}
+  mappings.foldl (fun found mapping => found.union (sourceReads mapping.source)) {}
 
 /-- The variable inputs of the decision table a Business Rule Task's work names, or `none` where a name cannot be told:
 a decision key that is an expression or names no decision, a decision without a table, an input that is no variable.
@@ -130,11 +144,11 @@ def footprint (program : Program) (element : Element) : Footprint :=
   let call := element.activity?.bind fun (_, payload) => payload.work.call?
   let conditions := (element.outgoing.filterMap fun flow => (program.flow? flow).bind (·.condition)).foldl
     (fun found condition => found.union (expressionReads condition)) {}
-  let callOutputs := (call.map fun work => work.outputs.map (·.target)).getD []
+  let callOutputs := (call.map fun work => (copiedMappings work.outputs).map (·.target)).getD []
   { reads := ((beginReads program element).union (mappingReads outputs)).union
-      (((call.map fun work => mappingReads work.inputs).getD {}).union conditions),
+      (((call.map fun work => mappingReads (copiedMappings work.inputs)).getD {}).union conditions),
     writes := { names := outputs.map (·.target) ++ callOutputs,
-                all := call.any (·.propagateAllOutputs) || deliveredWrites program element } }
+                all := call.any (fun work => !(allVariables work.outputs).isEmpty) || deliveredWrites program element } }
 
 /-- The names a catch writes when it fires: its output mappings' targets and the variables its trigger sets from what
 it caught, an Error's code and message and an Escalation's code (CIB-EXT-0028). -/

@@ -327,8 +327,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -388,8 +386,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -449,8 +445,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -552,10 +546,14 @@
               {
                 "target": "scratch",
                 "source": {
-                  "literal": {
-                    "value": {
-                      "kind": "string",
-                      "value": "none"
+                  "expression": {
+                    "body": {
+                      "literal": {
+                        "value": {
+                          "kind": "string",
+                          "value": "none"
+                        }
+                      }
                     }
                   }
                 },
@@ -608,8 +606,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -718,8 +714,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -773,8 +767,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -859,8 +851,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -936,8 +926,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1022,8 +1010,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1058,34 +1044,46 @@
                 "businessKeys": [],
                 "inputs": [
                   {
-                    "target": "memo",
-                    "source": {
-                      "variable": {
-                        "name": "scratch"
+                    "copy": {
+                      "mapping": {
+                        "target": "memo",
+                        "source": {
+                          "expression": {
+                            "body": {
+                              "variable": {
+                                "name": "scratch"
+                              }
+                            }
+                          }
+                        },
+                        "dialect": "callVariable",
+                        "sources": [],
+                        "scopeLocal": false
                       }
-                    },
-                    "dialect": "callVariable",
-                    "sources": [],
-                    "scopeLocal": false
+                    }
                   }
                 ],
                 "outputs": [
                   {
-                    "target": "approval",
-                    "source": {
-                      "variable": {
-                        "name": "verdict"
+                    "copy": {
+                      "mapping": {
+                        "target": "approval",
+                        "source": {
+                          "expression": {
+                            "body": {
+                              "variable": {
+                                "name": "verdict"
+                              }
+                            }
+                          }
+                        },
+                        "dialect": "callVariable",
+                        "sources": [],
+                        "scopeLocal": false
                       }
-                    },
-                    "dialect": "callVariable",
-                    "sources": [],
-                    "scopeLocal": false
+                    }
                   }
-                ],
-                "propagateAllInputs": false,
-                "propagateAllOutputs": false,
-                "propagateAllInputsLocal": false,
-                "propagateAllOutputsLocal": false
+                ]
               }
             }
           },
@@ -1141,8 +1139,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1202,8 +1198,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1344,8 +1338,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1405,8 +1397,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -1545,8 +1535,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

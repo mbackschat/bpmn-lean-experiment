@@ -16,7 +16,9 @@ import {
   ThrowTag,
   ValueSourceTag,
   ValueTag,
+  VariableCopyTag,
   assertNever,
+  copiedMappings,
   BranchSchedule,
   compareStrings,
   mergeSort,
@@ -121,19 +123,21 @@ function throwCompensation(header: Header, payload: EventPayload, thrown: Compen
 // item gone by its turn is skipped (`step.ts`'s `fire`), and the thrower leaves before any receiver's cancellation (#151).
 
 /**
- * The payload (CIB-EXT-0040): the `camunda:in` copies in document order, `variables="all"` copying every variable
- * `seen` from the throw at its position, a later target replacing an earlier (`VariableMap.put`). `seen` lists the
- * innermost frame first, and CIB collects a name from the nearest frame that holds it
+ * The payload (CIB-EXT-0040): the copy list in document order, a `variables="all"` entry copying every variable `seen`
+ * from the throw where it stands, a later target replacing an earlier (`VariableMap.put`). Every such entry copies the
+ * same names (a `local="true"` one is refused, `throw.signal.localVariables`), so only the last one's place decides what
+ * stays. `seen` lists the innermost frame first, and CIB collects a name from the nearest frame that holds it
  * (`AbstractVariableScope.java:110-125`), so the copy is reversed: a shadowed name's innermost binding comes last and
  * `lastWrites` keeps it.
  */
 function signalPayload(ctx: Ctx, context: EvalContext, seen: readonly Binding[], record: SignalThrow): Result<readonly Binding[]> {
-  const position = record.propagateAll ?? record.payload.length;
-  const before = ctxRequireMappings(ctx, context, record.payload.slice(0, position));
+  const last = record.payload.findLastIndex((entry) => entry.tag === VariableCopyTag.AllVariables);
+  const position = last === -1 ? record.payload.length : last;
+  const before = ctxRequireMappings(ctx, context, copiedMappings(record.payload.slice(0, position)));
   if (!before.ok) return failedWith(before.failure);
-  const after = ctxRequireMappings(ctx, context, record.payload.slice(position));
+  const after = ctxRequireMappings(ctx, context, copiedMappings(record.payload.slice(position)));
   if (!after.ok) return failedWith(after.failure);
-  return committed(lastWrites([...before.value, ...(record.propagateAll === null ? [] : [...seen].reverse()), ...after.value]));
+  return committed(lastWrites([...before.value, ...(last === -1 ? [] : [...seen].reverse()), ...after.value]));
 }
 
 /**

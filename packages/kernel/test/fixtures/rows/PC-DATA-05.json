@@ -182,8 +182,12 @@
               {
                 "target": "DataInput_ReviewContext",
                 "source": {
-                  "variable": {
-                    "name": "Property_ReviewContext"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "Property_ReviewContext"
+                      }
+                    }
                   }
                 },
                 "dialect": "dataAssociation",
@@ -204,8 +208,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

@@ -552,16 +552,17 @@ theorem lastWrites_eq (bindings : List (String × Value)) :
     lastWrites bindings = (keyed bindings).mergeSort fun left right => decide (left.1 ≤ right.1) := by
   simp only [lastWrites]
 
-/-- One mapping whose source fails to evaluate with `code` reads by its dialect: a Data Association's leaves the set
-unavailable, an input or output parameter's rolls back with the code, and a Call variable's binds its target to null. -/
-theorem evaluateMappings_failed {ctx : Ctx} {context : EvalContext} {mapping : Mapping} {code : String}
-    (unresolved : ctx.evaluate context mapping.source = .failure code) :
+/-- One mapping whose expression source fails to evaluate with `code` reads by its dialect: a Data Association's leaves
+the set unavailable, an input or output parameter's rolls back with the code, and a Call variable's binds its target
+to null. -/
+theorem evaluateMappings_failed {ctx : Ctx} {context : EvalContext} {mapping : Mapping} {body : Expression}
+    {code : String} (source : mapping.source = .expression body) (unresolved : ctx.evaluate context body = .failure code) :
     ctx.evaluateMappings context [mapping] = match mapping.dialect with
       | .dataAssociation => .ok none
       | .ioParameter => .error (.rolledBack code)
       | .callVariable => .ok (some (lastWrites [(mapping.target, .null)])) := by
   unfold Ctx.evaluateMappings Ctx.evaluateMappingsWith
-  simp only [List.foldlM_cons, List.foldlM_nil, unresolved]
+  simp only [List.foldlM_cons, List.foldlM_nil, source, Ctx.evaluateSource, unresolved]
   cases mapping.dialect <;> rfl
 
 /-- The bindings an evaluation that ends available makes are the last writes of what its mappings bound. -/

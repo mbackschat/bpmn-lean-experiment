@@ -48,8 +48,9 @@ def PublicIdsApart (program : Program) : Prop :=
     (program.processOf first.header).map (·.definition) = (program.processOf second.header).map (·.definition) →
     first.header.origin.sourceId = second.header.origin.sourceId → first.header.id = second.header.id
 
-/-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly its input
-mappings (`CallWork.inputs`) evaluated against what the Call's scope occurrence sees. Stated of `Hooks.arriveActivity`,
+/-- PC-SCOPE-04 (`CVM-IN-01`): a Call's invocation installs a called root whose variable set is exactly the value copies
+of its input list (`copiedMappings`, its `variables="all"` entries being refused at admission) evaluated against what
+the Call's scope occurrence sees. Stated of `Hooks.arriveActivity`,
 which `Step` calls when the Call's occurrence begins; the failed-source half is `FailedSourcesRead`.
 
 P0 stated it for some mappings, which any list of literal mappings rebuilding the installed frame witnesses, so it is
@@ -64,7 +65,8 @@ def CallInstallsSnapshot (hooks : Hooks) : Prop :=
     WellFormed ctx.program state → occurrence ∈ state.occurrences → payload.work.call? = some work →
     hooks.arriveActivity ctx header payload occurrence state = .ok after →
     root ∈ after.scopes → root.calledInstance.isSome → root.occurrence = some occurrence.id → root ∉ state.scopes →
-    ∃ installed, ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) work.inputs = .ok (some installed) ∧
+    ∃ installed, ctx.evaluateMappings (state.evalContext ctx.program occurrence.scope) (copiedMappings work.inputs) =
+        .ok (some installed) ∧
       after.variables[root.id]? = some (Variables.ofBindings installed)
 
 /-- PC-SCOPE-05 (`CALLN-RETURN-01`, `CALLN-OUTSIDE-01`): a called root that is idle continues exactly the Call

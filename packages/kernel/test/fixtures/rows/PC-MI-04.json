@@ -315,8 +315,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -393,8 +391,12 @@
               {
                 "target": "position",
                 "source": {
-                  "variable": {
-                    "name": "loopCounter"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "loopCounter"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -404,8 +406,12 @@
               {
                 "target": "instances",
                 "source": {
-                  "variable": {
-                    "name": "nrOfInstances"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "nrOfInstances"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -424,8 +430,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -512,8 +516,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

@@ -340,8 +340,12 @@
                 {
                   "target": "DataInput_Recipients",
                   "source": {
-                    "variable": {
-                      "name": "DataObject_Recipients"
+                    "expression": {
+                      "body": {
+                        "variable": {
+                          "name": "DataObject_Recipients"
+                        }
+                      }
                     }
                   },
                   "dialect": "dataAssociation",
@@ -353,8 +357,12 @@
                 {
                   "target": "DataInput_Recipient",
                   "source": {
-                    "variable": {
-                      "name": "InputDataItem_Recipient"
+                    "expression": {
+                      "body": {
+                        "variable": {
+                          "name": "InputDataItem_Recipient"
+                        }
+                      }
                     }
                   },
                   "dialect": "dataAssociation",
@@ -377,8 +385,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -438,8 +444,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

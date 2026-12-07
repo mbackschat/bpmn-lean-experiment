@@ -290,8 +290,12 @@
               {
                 "target": "order",
                 "source": {
-                  "variable": {
-                    "name": "order"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "order"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -303,8 +307,12 @@
               {
                 "target": "reservation",
                 "source": {
-                  "variable": {
-                    "name": "reservation"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "reservation"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -322,8 +330,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -362,8 +368,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -423,8 +427,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -484,8 +486,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

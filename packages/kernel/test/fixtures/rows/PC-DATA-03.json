@@ -295,8 +295,12 @@
               {
                 "target": "payload",
                 "source": {
-                  "variable": {
-                    "name": "payload"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "payload"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -315,8 +319,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

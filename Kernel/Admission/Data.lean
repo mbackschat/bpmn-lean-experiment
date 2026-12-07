@@ -85,12 +85,16 @@ declares none, which BPMN 2.0.2 admits (§10.4.1: an ItemAwareElement "MAY be un
 def declaredItem (decls : List ItemDecl) (name : String) : Option ItemRef :=
   (decls.find? (·.id == name)).bind (·.itemRef)
 
+/-- The variable a mapping's source plainly reads (`variableName`), none for a structured source. -/
+def sourceNames (entry : Mapping) : List String :=
+  (entry.source.expression?.map variableName).getD []
+
 /-- A Data Association whose source and target reference different ItemDefinitions: BPMN 2.0.2 §10.4.1 requires "the same
 ItemDefinition" or a transformation, whose `foreign` source `mapping` refuses anyway; without one the source is the
 plain read of the one item `sources` names. An endpoint without an ItemDefinition is admitted, and pinned CIB reads no
 Data Association outside a loop (CIB-LIM-0013). -/
 def associationItem (site : Site) (entry : Mapping) : Option String :=
-  if entry.dialect != .dataAssociation || (variableName entry.source).isEmpty then none
+  if entry.dialect != .dataAssociation || (sourceNames entry).isEmpty then none
   else
     match entry.sources.head?.bind (declaredItem (site.outputs ++ site.typing)), declaredItem site.typing entry.target with
     | some read, some written => if read.id == written.id then none else some "data.associationItem"
@@ -102,19 +106,27 @@ item. -/
 def scopedReference (site : Site) (entry : Mapping) : Option String :=
   if entry.dialect != .dataAssociation then none
   else itemReference site.items site.items.targets entry.target <|>
-    (variableName entry.source).findSome? (itemReference site.items site.items.sources)
+    (sourceNames entry).findSome? (itemReference site.items site.items.sources)
+
+/-- A structured source (`MappingSource`), refused at its mapping while carried (a forward-compatible restriction, AD3):
+its value is built from a `camunda:list`, `map` or `script` (`BpmnParseUtil.java:152-239`), which no kernel mapping
+builds yet (`mapping.structuredParameter`); outside `ioParameter` no syntax writes one
+(`mapping.structuredParameter.dialect`). -/
+def structuredSource (entry : Mapping) : String :=
+  if entry.dialect == .ioParameter then "mapping.structuredParameter" else "mapping.structuredParameter.dialect"
 
 /-- A Data Association folded into a Multi-Instance loop, whose names take its first source: one with several sources
 or none (`data.associationSources`, BPMN 2.0.2 §10.4.2) or a transformation (`mapping.expression`, as `mapping` refuses
 a Data Association's) would be read as something it does not say. -/
 def foldedAssociation (entry : Mapping) : Option String :=
   match entry.source with
-  | .variable _ => none
-  | .unread form => some form.refusal
-  | .foreign _ _ => some "mapping.expression"
-  | .juel _ => some "mapping.expression"
-  | .simpleBoolean _ => some "mapping.expression"
-  | .literal _ => some "mapping.expression"
+  | .structured _ => some (structuredSource entry)
+  | .expression (.variable _) => none
+  | .expression (.unread form) => some form.refusal
+  | .expression (.foreign _ _) => some "mapping.expression"
+  | .expression (.juel _) => some "mapping.expression"
+  | .expression (.simpleBoolean _) => some "mapping.expression"
+  | .expression (.literal _) => some "mapping.expression"
 
 /-- A Multi-Instance loop's item references: its input collection and the collection it counts are read, its output
 collection written, each in the context enclosing the loop, which `site` describes: for a Sub-Process, BPMN 2.0.2
@@ -255,11 +267,15 @@ def valueSource (evaluator : Evaluator) (site : Site) (cib : Bool) : Expression 
 /-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
 an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
 `camunda:out` copy marked `local="true"` reads only the source scope's own variables (`CallableElementParameter.java:54-55`),
-a scope the kernel's variable model does not name, so it is refused under every profile. -/
+a scope the kernel's variable model does not name, so it is refused under every profile. A structured source is refused
+before anything else of its mapping is read (`structuredSource`). -/
 def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option String :=
-  let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
-  scopeLocal <|> scopedReference site entry <|> associationItem site entry <|>
-    valueSource evaluator site (entry.dialect != .dataAssociation) entry.source
+  match entry.source with
+  | .structured _ => some (structuredSource entry)
+  | .expression body =>
+    let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
+    scopeLocal <|> scopedReference site entry <|> associationItem site entry <|>
+      valueSource evaluator site (entry.dialect != .dataAssociation) body
 
 def mappings (evaluator : Evaluator) (site : Site) (list : List Mapping) : Option String :=
   list.findSome? (mapping evaluator site)
@@ -282,8 +298,9 @@ empty name, an empty `sourceExpression`, carried as the empty text, and an empty
 `DeploymentErrors.cibDeployment`; the standards reading copies them as carried. A Data Association is never one. -/
 def copyRefusal (errors : DeploymentErrors) (entry : Mapping) : Option String :=
   if errors == .bpmnValidity || entry.dialect == .dataAssociation then none
-  else if entry.dialect == .callVariable && emptyName entry.source then some "deployment.copy.emptySource"
-  else if entry.dialect == .ioParameter && emptyText entry.source then some "deployment.copy.emptySourceExpression"
+  else if entry.dialect == .callVariable && entry.source.expression?.any emptyName then some "deployment.copy.emptySource"
+  else if entry.dialect == .ioParameter && entry.source.expression?.any emptyText then
+    some "deployment.copy.emptySourceExpression"
   else if entry.target.isEmpty then some "deployment.copy.emptyTarget"
   else none
 
@@ -295,17 +312,11 @@ Activity once (`BpmnParse.java:1797-1801`, CIB-LIM-0067); refused under every pr
 def standardLoop (fields : Envelope) : Option String :=
   fields.standardLoop.map fun _ => "activity.standardLoop"
 
-/-- A parameter whose value is a `camunda:list`, `map` or `script` (`BpmnParseUtil.java:152-239`) produces a value no
-kernel mapping builds, so it is refused while carried (a forward-compatible restriction, AD3). -/
-def structuredParameters (fields : Envelope) : Option String :=
-  if fields.structuredInputs.isEmpty && fields.structuredOutputs.isEmpty then none else some "mapping.structuredParameter"
-
 /-- An Activity's default flow is read by `Kernel.Feature.Flow.ownFlows` (PC-CF-07). The asynchronous continuations are
 admitted: `Kernel.Step` reads them as transaction boundaries (CIB-EXT-0027). The inputs, the outputs and the loop each
 have their site. -/
 def envelope (evaluator : Evaluator) (inputs outputs loop : Site) (fields : Envelope) : Option String :=
-  standardLoop fields <|> structuredParameters fields <|>
-    mappings evaluator inputs fields.inputs <|> mappings evaluator outputs fields.outputs <|>
+  standardLoop fields <|> mappings evaluator inputs fields.inputs <|> mappings evaluator outputs fields.outputs <|>
     fields.multiInstance.bind (loopItems loop)
 
 /-- A Sequence Flow condition is read by the profile's evaluator: Simple Boolean, or under `Evaluator.juel` a JUEL

@@ -133,7 +133,7 @@ test("a Data Object reference names the Data Object it references wherever it st
     </bpmn:subProcess>`));
   assert.deepEqual(element(p, "Sub").scope.payload.items, []);
   const envelope = element(p, "U").activity.payload.envelope;
-  assert.deepEqual([envelope.inputs[0].source, envelope.outputs[0].target], [{ variable: { name: "Obj" } }, "Obj"]);
+  assert.deepEqual([envelope.inputs[0].source, envelope.outputs[0].target], [{ expression: { body: { variable: { name: "Obj" } } } }, "Obj"]);
 });
 
 test("each mapping names the syntax that wrote it", async () => {
@@ -144,14 +144,30 @@ test("each mapping names the syntax that wrote it", async () => {
     <bpmn:callActivity id="Call" calledElement="Other" camunda:calledElementTenantId="\${tenant}">
       <bpmn:extensionElements><camunda:in source="a" target="b"/><camunda:out sourceExpression="\${c}" target="d"/></bpmn:extensionElements></bpmn:callActivity>`));
   assert.deepEqual(element(p, "U").activity.payload.envelope.inputs, [
-    { target: "I", source: { variable: { name: "Prop" } }, dialect: "dataAssociation", sources: ["Prop"], scopeLocal: false },
-    { target: "x", source: { variable: { name: "y" } }, dialect: "ioParameter", sources: [], scopeLocal: false },
+    { target: "I", source: { expression: { body: { variable: { name: "Prop" } } } }, dialect: "dataAssociation", sources: ["Prop"], scopeLocal: false },
+    { target: "x", source: { expression: { body: { variable: { name: "y" } } } }, dialect: "ioParameter", sources: [], scopeLocal: false },
   ]);
   const call = element(p, "Call").activity.payload.work.call.payload;
-  assert.deepEqual(call.inputs, [{ target: "b", source: { variable: { name: "a" } }, dialect: "callVariable", sources: [], scopeLocal: false }]);
-  assert.deepEqual(call.outputs, [{ target: "d", source: { variable: { name: "c" } }, dialect: "ioParameter", sources: [], scopeLocal: false }]);
+  assert.deepEqual(call.inputs, [{ copy: { mapping:
+    { target: "b", source: { expression: { body: { variable: { name: "a" } } } }, dialect: "callVariable", sources: [], scopeLocal: false } } }]);
+  assert.deepEqual(call.outputs, [{ copy: { mapping:
+    { target: "d", source: { expression: { body: { variable: { name: "c" } } } }, dialect: "ioParameter", sources: [], scopeLocal: false } } }]);
   assert.deepEqual(call.tenant, { expression: { body: { variable: { name: "tenant" } } } });
   assert.equal(Object.hasOwn(call, "unsetSourceReadsNull"), false);
+});
+
+test("a Call's copy lists keep every variables=\"all\" entry in document order, each with its own local flag", async () => {
+  // CIB applies each entry where it stands (`BpmnParse.java:4070-4093`, `CallableElement.java:127-135`).
+  const p = await program(model(`<bpmn:callActivity id="Call" calledElement="Other"><bpmn:extensionElements>
+    <camunda:in variables="all"/><camunda:in source="a" target="b"/><camunda:in variables="all" local="true"/>
+    <camunda:out variables="all" local="true"/><camunda:out variables="all"/></bpmn:extensionElements></bpmn:callActivity>`));
+  const call = element(p, "Call").activity.payload.work.call.payload;
+  assert.deepEqual(call.inputs, [
+    { allVariables: { scopeLocal: false } },
+    { copy: { mapping: { target: "b", source: { expression: { body: { variable: { name: "a" } } } }, dialect: "callVariable", sources: [], scopeLocal: false } } },
+    { allVariables: { scopeLocal: true } },
+  ]);
+  assert.deepEqual(call.outputs, [{ allVariables: { scopeLocal: true } }, { allVariables: { scopeLocal: false } }]);
 });
 
 test("an Activity carries its default flow and asynchronous continuations in its envelope", async () => {
@@ -237,8 +253,8 @@ test("a Multi-Instance loop carries its own asynchronous continuations and the l
     completionCondition: null, inputDataItem: "In", outputDataItem: null, outputCollection: null,
     asyncBefore: true, asyncAfter: true, exclusive: null, retryCycles: [], loopDataInputRef: "Ins", inputDataItemName: "item",
     associations: [
-      { target: "Ins", source: { variable: { name: "O" } }, dialect: "dataAssociation", sources: ["O"], scopeLocal: false },
-      { target: "In", source: { variable: { name: "Item_In" } }, dialect: "dataAssociation", sources: ["Item_In"], scopeLocal: false },
+      { target: "Ins", source: { expression: { body: { variable: { name: "O" } } } }, dialect: "dataAssociation", sources: ["O"], scopeLocal: false },
+      { target: "In", source: { expression: { body: { variable: { name: "Item_In" } } } }, dialect: "dataAssociation", sources: ["Item_In"], scopeLocal: false },
     ],
     behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [],
   });
@@ -321,20 +337,22 @@ test("throws carry their message, binding and Signal propagation", async () => {
   const record = (id: string): Json => element(p, id).event.payload.role.throw.record;
   assert.deepEqual(record("Err"), { error: { payload: { code: "c1", message: { literal: { value: "failed" } } } } });
   assert.deepEqual(record("ErrX").error.payload.message, { expression: { body: { variable: { name: "why" } } } });
-  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } });
+  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } });
   assert.deepEqual(record("MsgD").message.payload.binding, { protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${sender}" });
   assert.equal(record("MsgD").message.payload.delegateRoot, "sender");
   assert.deepEqual(record("Sig"), { signal: { payload: {
     signalRef: { namespace: "urn:t", localName: "S" },
     name: { literal: { value: "s" } },
-    payload: [{ target: "b", source: { variable: { name: "a" } }, dialect: "callVariable", sources: [], scopeLocal: false }],
-    propagateAll: 0,
-    localOnly: true,
+    payload: [
+      { allVariables: { scopeLocal: true } },
+      { copy: { mapping: { target: "b", source: { expression: { body: { variable: { name: "a" } } } }, dialect: "callVariable", sources: [], scopeLocal: false } } },
+    ],
     businessKey: { variable: { name: "key" } },
     asynchronous: true,
   } } });
-  assert.equal(record("SigAll").signal.payload.propagateAll, 1, "the copy of every variable follows the mapping before it");
-  assert.equal(record("SigNone").signal.payload.propagateAll, null);
+  assert.deepEqual(record("SigAll").signal.payload.payload.map((entry: Json) => Object.keys(entry)[0]), ["copy", "allVariables"],
+    "the copy of every variable follows the mapping before it");
+  assert.deepEqual(record("SigNone").signal.payload.payload, []);
 });
 
 test("a Message throw's delegate selects its binding alone, since an event definition has no implementation", async () => {
@@ -635,16 +653,17 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
   assert.deepEqual(user.work.user.payload.form.ref, { key: "invoice", binding: "latest", version: null });
   assert.deepEqual([user.envelope.exclusive, user.envelope.retryCycles], [false, ["R3/PT10S"]]);
   assert.deepEqual([user.envelope.multiInstance.exclusive, user.envelope.multiInstance.retryCycles], [true, ["PT1M,PT5M"]]);
-  assert.deepEqual(user.envelope.inputs.map((entry: Json) => entry.target), ["a"]);
-  assert.deepEqual(user.envelope.structuredInputs, [{ target: "items", position: 1, nodes: [
+  // A structured parameter is one of its direction's mappings, at its document position.
+  assert.deepEqual(user.envelope.inputs.map((entry: Json) => entry.target), ["a", "items"]);
+  assert.deepEqual(user.envelope.inputs[1], { target: "items", source: { structured: { nodes: [
     { value: { body: { literal: { value: { kind: "string", value: "one" } } } } },
     { value: { body: { variable: { name: "two" } } } },
     { list: { items: [0, 1] } },
-  ] }]);
-  assert.deepEqual(user.envelope.structuredOutputs, [{ target: "totals", position: 0, nodes: [
+  ] } }, dialect: "ioParameter", sources: [], scopeLocal: false });
+  assert.deepEqual(user.envelope.outputs, [{ target: "totals", source: { structured: { nodes: [
     { script: { payload: { format: "javascript", source: "1", resource: null } } },
-    { map: { entries: [{ key: "sum", value: 0 }] } },
-  ] }]);
+    { map: { entries: [{ key: "sum", keyValue: { literal: { value: { kind: "string", value: "sum" } } }, value: 0 }] } },
+  ] } }, dialect: "ioParameter", sources: [], scopeLocal: false }]);
   const timer = element(p, "W").event.payload.role.catch.subscription;
   assert.deepEqual([timer.trigger.timer.payload.exclusive, timer.retryCycles], [true, ["R5/PT1M"]]);
   assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs,
@@ -707,7 +726,7 @@ test("semantic choices are emitted in full shape and left to Kernel.Admission", 
   assert.deepEqual(element(compensationInput, "U").activity.payload.envelope.compensationHandlers, ["H"]);
   assert.equal(element(compensationInput, "U").activity.payload.envelope.forCompensation, false);
   assert.equal(element(compensationInput, "H").activity.payload.envelope.forCompensation, true);
-  assert.deepEqual(element(compensationInput, "H").activity.payload.envelope.inputs, [{ target: "I", source: { variable: { name: "Prop" } }, dialect: "dataAssociation", sources: ["Prop"], scopeLocal: false }]);
+  assert.deepEqual(element(compensationInput, "H").activity.payload.envelope.inputs, [{ target: "I", source: { expression: { body: { variable: { name: "Prop" } } } }, dialect: "dataAssociation", sources: ["Prop"], scopeLocal: false }]);
 });
 
 test("a definition the BPMN tables do not list for its position is read as written, for admission to refuse", async () => {

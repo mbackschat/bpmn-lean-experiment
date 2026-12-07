@@ -288,10 +288,14 @@
               {
                 "target": "outcome",
                 "source": {
-                  "literal": {
-                    "value": {
-                      "kind": "string",
-                      "value": "none"
+                  "expression": {
+                    "body": {
+                      "literal": {
+                        "value": {
+                          "kind": "string",
+                          "value": "none"
+                        }
+                      }
                     }
                   }
                 },
@@ -304,20 +308,24 @@
               {
                 "target": "grade",
                 "source": {
-                  "juel": {
-                    "nodes": [
-                      {
-                        "identifier": {
-                          "name": "outcome"
-                        }
-                      },
-                      {
-                        "dot": {
-                          "base": 0,
-                          "property": "grade"
-                        }
+                  "expression": {
+                    "body": {
+                      "juel": {
+                        "nodes": [
+                          {
+                            "identifier": {
+                              "name": "outcome"
+                            }
+                          },
+                          {
+                            "dot": {
+                              "base": 0,
+                              "property": "grade"
+                            }
+                          }
+                        ]
                       }
-                    ]
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -327,20 +335,24 @@
               {
                 "target": "limit",
                 "source": {
-                  "juel": {
-                    "nodes": [
-                      {
-                        "identifier": {
-                          "name": "outcome"
-                        }
-                      },
-                      {
-                        "dot": {
-                          "base": 0,
-                          "property": "limit"
-                        }
+                  "expression": {
+                    "body": {
+                      "juel": {
+                        "nodes": [
+                          {
+                            "identifier": {
+                              "name": "outcome"
+                            }
+                          },
+                          {
+                            "dot": {
+                              "base": 0,
+                              "property": "limit"
+                            }
+                          }
+                        ]
                       }
-                    ]
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -358,8 +370,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -419,8 +429,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

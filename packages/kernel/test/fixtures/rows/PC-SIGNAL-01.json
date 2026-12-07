@@ -328,8 +328,6 @@
                       }
                     },
                     "payload": [],
-                    "propagateAll": null,
-                    "localOnly": false,
                     "businessKey": null,
                     "asynchronous": false
                   }

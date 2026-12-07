@@ -285,8 +285,12 @@
               {
                 "target": "claim",
                 "source": {
-                  "variable": {
-                    "name": "claim"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "claim"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -296,10 +300,14 @@
               {
                 "target": "ticket",
                 "source": {
-                  "literal": {
-                    "value": {
-                      "kind": "string",
-                      "value": "T-1"
+                  "expression": {
+                    "body": {
+                      "literal": {
+                        "value": {
+                          "kind": "string",
+                          "value": "T-1"
+                        }
+                      }
                     }
                   }
                 },
@@ -312,8 +320,12 @@
               {
                 "target": "reviewedClaim",
                 "source": {
-                  "variable": {
-                    "name": "claim"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "claim"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -331,8 +343,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -417,8 +427,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -464,8 +472,12 @@
               {
                 "target": "claim",
                 "source": {
-                  "variable": {
-                    "name": "claim"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "claim"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -475,8 +487,12 @@
               {
                 "target": "ticket",
                 "source": {
-                  "variable": {
-                    "name": "ticket"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "ticket"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -488,8 +504,12 @@
               {
                 "target": "recordRef",
                 "source": {
-                  "variable": {
-                    "name": "recordRef"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "recordRef"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -507,8 +527,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

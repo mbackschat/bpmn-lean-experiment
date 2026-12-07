@@ -9,6 +9,7 @@
  */
 import {
   MappingDialect,
+  MappingSourceTag,
   OutputContext,
   type Bounds,
   ValueTag,
@@ -32,7 +33,9 @@ import {
   type GatewayPayload,
   type Header,
   type Mapping,
+  type MappingSource,
   type MessageTrigger,
+  type ParameterNode,
   type MultiInstance,
   type Program,
   type ScopePayload,
@@ -383,6 +386,11 @@ export interface Catch {
 export interface Ctx {
   readonly program: Program;
   readonly evaluate: (context: EvalContext, expression: Expression) => Evaluation;
+  /**
+   * The value a structured mapping source builds from its node table (`MappingSource`), which `ctxEvaluateSource`
+   * reads; `Hooks.construct`'s default is `unsupported` `mapping.structuredParameter`, as admission refuses every one.
+   */
+  readonly construct: (context: EvalContext, nodes: readonly ParameterNode[]) => Evaluation;
   /** Subscriptions: how a catch trigger catches a raised event, or `null` when it does not catch it. */
   readonly catches: (raised: Raised, trigger: Trigger) => Catch | null;
   /** Scopes: the start subscription and interrupting flag of an Event Sub-Process, `null` for another scope. */
@@ -494,6 +502,15 @@ export function lastWrites(bindings: readonly Binding[]): readonly Binding[] {
   return mergeSort(keyed(bindings), (left, right) => compareStrings(left[0], right[0]) <= 0);
 }
 
+/** A mapping source's evaluation: an expression's by the profile's evaluator, a structured value's by `Ctx.construct`. */
+export function ctxEvaluateSource(ctx: Ctx, context: EvalContext, source: MappingSource): Evaluation {
+  switch (source.tag) {
+    case MappingSourceTag.Expression: return ctx.evaluate(context, source.body);
+    case MappingSourceTag.Structured: return ctx.construct(context, source.nodes);
+  }
+  return assertNever(source);
+}
+
 /**
  * Evaluate each mapping's source in document order, as CIB runs a parameter list one at a time (`IoMapping.java:38-48`),
  * against `reads(earlier)`, the context given the bindings `earlier` the mappings before it made. A failed source is
@@ -512,7 +529,7 @@ export function ctxEvaluateMappingsWith(
   const made: Binding[] = [];
   let available = true;
   for (const mapping of mappings) {
-    const next = mappingStep(mapping, ctx.evaluate(reads(made), mapping.source));
+    const next = mappingStep(mapping, ctxEvaluateSource(ctx, reads(made), mapping.source));
     if (!next.ok) return next;
     if (next.value === null) available = false;
     else made.push([mapping.target, next.value]);
@@ -829,6 +846,8 @@ export interface Hooks {
   readonly written: (ctx: Ctx, writes: readonly WriteEvent[], state: State) => Outcome;
   // Queries and the evaluator
   readonly evaluate: (context: EvalContext, expression: Expression) => Evaluation;
+  /** `Ctx.construct`. */
+  readonly construct: (context: EvalContext, nodes: readonly ParameterNode[]) => Evaluation;
   /** Subscriptions: `Ctx.catches`. */
   readonly catches: (raised: Raised, trigger: Trigger) => Catch | null;
   /** Scopes: `Ctx.eventStart`. */
@@ -893,6 +912,7 @@ export const defaultHooks: Hooks = {
   cancelled: (_ctx, _occurrence, state) => committed(state),
   written: (_ctx, _writes, state) => committed(state),
   evaluate: () => ({ tag: EvaluationTag.Failure, code: "no-evaluator" }),
+  construct: () => ({ tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter" }),
   catches: () => null,
   eventStart: () => null,
   competes: () => false,

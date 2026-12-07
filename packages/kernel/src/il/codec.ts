@@ -47,6 +47,8 @@ import {
   MappingDialect,
   MessageCorrelation,
   ParameterNodeTag,
+  MappingSourceTag,
+  VariableCopyTag,
   MultiInstanceBinding,
   MultiInstanceCompensation,
   MultiInstanceCount,
@@ -129,7 +131,8 @@ import {
   type ParameterEntry,
   type ParameterNode,
   type ParameterScript,
-  type StructuredParameter,
+  type MappingSource,
+  type VariableCopy,
   type ItemDecl,
   type ItemRef,
   type MultiInstance,
@@ -244,27 +247,33 @@ const valueSource = inductive<ValueSource>("ValueSource", {
   [ValueSourceTag.Expression]: { body: expression },
 });
 
-const mapping = struct<Mapping>("Mapping", {
-  target: string,
-  source: expression,
-  dialect: members("MappingDialect", MappingDialect),
-  sources: list(string),
-  scopeLocal: bool,
-});
-
 const parameterNode = inductive<ParameterNode>("ParameterNode", {
   [ParameterNodeTag.Value]: { body: expression },
   [ParameterNodeTag.List]: { items: list(nat) },
-  [ParameterNodeTag.Map]: { entries: list(struct<ParameterEntry>("ParameterEntry", { key: string, value: nat })) },
+  [ParameterNodeTag.Map]: {
+    entries: list(struct<ParameterEntry>("ParameterEntry", { key: string, keyValue: expression, value: nat })),
+  },
   [ParameterNodeTag.Script]: {
     payload: struct<ParameterScript>("ParameterScript", { format: string, source: option(string), resource: option(string) }),
   },
 });
 
-const structuredParameter = struct<StructuredParameter>("StructuredParameter", {
+const mappingSource = inductive<MappingSource>("MappingSource", {
+  [MappingSourceTag.Expression]: { body: expression },
+  [MappingSourceTag.Structured]: { nodes: list(parameterNode) },
+});
+
+const mapping = struct<Mapping>("Mapping", {
   target: string,
-  position: nat,
-  nodes: list(parameterNode),
+  source: mappingSource,
+  dialect: members("MappingDialect", MappingDialect),
+  sources: list(string),
+  scopeLocal: bool,
+});
+
+const variableCopy = inductive<VariableCopy>("VariableCopy", {
+  [VariableCopyTag.Copy]: { mapping },
+  [VariableCopyTag.AllVariables]: { scopeLocal: bool },
 });
 
 const timerSchedule = inductive<TimerSchedule>("TimerSchedule", {
@@ -342,8 +351,6 @@ const throwRecord = inductive<Throw>("Throw", {
       resultVariable: option(string),
       inputs: list(mapping),
       outputs: list(mapping),
-      structuredInputs: list(structuredParameter),
-      structuredOutputs: list(structuredParameter),
       asyncBefore: bool,
       asyncAfter: bool,
       listeners: list(struct<ExecutionListener>("ExecutionListener", { event: option(string), implementation: option(string) })),
@@ -353,9 +360,7 @@ const throwRecord = inductive<Throw>("Throw", {
     payload: struct("SignalThrow", {
       signalRef: option(qName),
       name: option(valueSource),
-      payload: list(mapping),
-      propagateAll: option(nat),
-      localOnly: bool,
+      payload: list(variableCopy),
       businessKey: option(expression),
       asynchronous: bool,
     }),
@@ -441,12 +446,8 @@ const work = inductive<Work>("Work", {
       binding: callBinding,
       tenant: option(valueSource),
       businessKeys: list(expression),
-      inputs: list(mapping),
-      outputs: list(mapping),
-      propagateAllInputs: bool,
-      propagateAllOutputs: bool,
-      propagateAllInputsLocal: bool,
-      propagateAllOutputsLocal: bool,
+      inputs: list(variableCopy),
+      outputs: list(variableCopy),
     }),
   },
 });
@@ -504,8 +505,6 @@ const envelope = struct<Envelope>("Envelope", {
   asyncAfter: bool,
   exclusive: option(bool),
   retryCycles: list(string),
-  structuredInputs: list(structuredParameter),
-  structuredOutputs: list(structuredParameter),
   standardLoop: option(standardLoop),
 });
 

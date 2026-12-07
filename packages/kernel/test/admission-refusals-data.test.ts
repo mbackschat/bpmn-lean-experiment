@@ -5,7 +5,7 @@
  */
 import {
   activity, append, boundary, callWork, catchEvent, choice, conditionOn, definitionRef, duration, elementId, end, flow, foreign, itemDecl,
-  itemRef, juel, literalValue, bool, loop, mapping, message, receiveWork, refusalTests, scope, simpleBoolean, start, task, text, userWork,
+  itemRef, juel, literalValue, bool, loop, mapping, message, structuredMapping, receiveWork, refusalTests, scope, simpleBoolean, start, task, text, userWork,
   variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -58,6 +58,12 @@ const declaring = (items: string[], inner: Json, env: Json = {}) => (program: Js
   withFlows(append(task(scope("T", "embedded", { items }, env))(program), start("TS", null, [], "T"), inner, end("TE", "none", "T")),
     flow("t1", "TS", elementId(inner)), flow("t2", elementId(inner), "TE"));
 const association = (target: string, source: string, dialect = "dataAssociation"): Json => mapping(target, variable(source), dialect);
+/** A structured value: a `camunda:list` of the one leaf `true`. */
+const listOfTrue: Json[] = [{ value: { body: literalValue(bool(true)) } }, { list: { items: [0] } }];
+/** `T` becomes a Sub-Process whose inputs are `inputs`, their targets its local variables, running `TS → W → TE`. */
+const inputScope = (inputs: Json[]) => (program: Json): Json =>
+  withFlows(append(task(scope("T", "embedded", { localVariables: inputs.map((input) => String(input.target)) }, { inputs }))(program),
+    start("TS", null, [], "T"), activity("W", userWork(), {}, "T"), end("TE", "none", "T")), flow("t1", "TS", "W"), flow("t2", "W", "TE"));
 const reviewWith = (env: Json): Json => activity("W", userWork(), env, "T");
 const review = reviewWith({});
 const collection = (name: string): Json =>
@@ -314,21 +320,59 @@ export const rows: readonly Row[] = [
       sourceId: "T",
     })),
   },
-  // A structured parameter value is carried and refused (AD3, E12).
+  // A structured parameter value is its mapping's source, refused at that mapping (AD3, E12).
   {
     code: "mapping.structuredParameter",
     description: "an input parameter whose value is a camunda:list",
-    mutate: task(activity("T", userWork(), { structuredInputs: [{ target: "items", position: 0, nodes: [
-      { value: { body: literalValue(bool(true)) } }, { list: { items: [0] } },
-    ] }] })),
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("items", listOfTrue)] })),
     control: task(activity("T", userWork(), { inputs: [mapping("items", literalValue(bool(true)))] })),
   },
   {
     code: "mapping.structuredParameter",
     description: "an output parameter whose value is a camunda:map holding a camunda:script",
-    mutate: task(activity("T", userWork(), { structuredOutputs: [{ target: "totals", position: 0, nodes: [
-      { script: { payload: { format: "javascript", source: "1", resource: null } } }, { map: { entries: [{ key: "sum", value: 0 }] } },
-    ] }] })),
+    mutate: task(activity("T", userWork(), { outputs: [structuredMapping("totals", [
+      { script: { payload: { format: "javascript", source: "1", resource: null } } },
+      { map: { entries: [{ key: "sum", keyValue: literalValue({ kind: "string", value: "sum" }), value: 0 }] } },
+    ])] })),
+    control: task(activity("T", userWork(), { outputs: [mapping("totals", literalValue(bool(true)))] })),
+  },
+  {
+    // R-A Q1: the Sub-Process's local variable is its one input's target, structured or not.
+    code: "mapping.structuredParameter",
+    description: "a Sub-Process whose only input parameter is structured",
+    mutate: inputScope([structuredMapping("items", listOfTrue)]),
+    control: inputScope([mapping("items", literalValue(bool(true)))]),
+  },
+  {
+    // The refusal sits at the structured mapping's place: a refused input before it decides first.
+    code: "mapping.local",
+    description: "a structured input parameter after an input refused on its own",
+    mutate: task(activity("T", userWork(), { inputs: [mapping("a", variable("x"), "ioParameter", [], true), structuredMapping("items", listOfTrue)] })),
+    control: task(activity("T", userWork(), { inputs: [mapping("a", variable("x")), mapping("items", literalValue(bool(true)))] })),
+  },
+  {
+    code: "mapping.structuredParameter",
+    description: "a structured input parameter after an admitted one",
+    mutate: task(activity("T", userWork(), { inputs: [mapping("a", variable("x")), structuredMapping("items", listOfTrue)] })),
+    control: task(activity("T", userWork(), { inputs: [mapping("a", variable("x")), mapping("items", literalValue(bool(true)))] })),
+  },
+  {
+    code: "mapping.structuredParameter",
+    description: "a catch Event's structured output parameter",
+    mutate: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", listOfTrue)])),
+    control: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [mapping("items", literalValue(bool(true)))])),
+  },
+  // No syntax writes a structured source outside `ioParameter`; the IL carries the shape and refuses it.
+  {
+    code: "mapping.structuredParameter.dialect",
+    description: "a Data Association whose source is structured",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("items", listOfTrue, "dataAssociation")] })),
+  },
+  {
+    code: "mapping.structuredParameter.dialect",
+    description: "a Call's camunda:in copy whose source is structured",
+    mutate: copying({ inputs: [structuredMapping("items", listOfTrue, "callVariable")] }, "bpmnValidity"),
+    control: copying({ inputs: [mapping("items", literalValue(bool(true)), "callVariable")] }, "bpmnValidity"),
   },
   // BPMN 2.0.2 Tables 10.52, 10.59, 10.60: an ItemAwareElement's `isCollection` equals its ItemDefinition's.
   {

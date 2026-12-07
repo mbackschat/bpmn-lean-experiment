@@ -183,8 +183,12 @@
               {
                 "target": "Property_UnderwritingOutcome",
                 "source": {
-                  "variable": {
-                    "name": "DataOutput_Decision"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "DataOutput_Decision"
+                      }
+                    }
                   }
                 },
                 "dialect": "dataAssociation",
@@ -204,8 +208,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

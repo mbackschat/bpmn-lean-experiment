@@ -562,7 +562,7 @@ function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
 /** The context every hook of `program` reads, its queries filled from `hooks`. */
 export function context(hooks: Hooks, program: Program): Ctx {
   return {
-    program, evaluate: hooks.evaluate, catches: hooks.catches, eventStart: hooks.eventStart, scopeRole, conditionChoices: [],
+    program, evaluate: hooks.evaluate, construct: hooks.construct, catches: hooks.catches, eventStart: hooks.eventStart, scopeRole, conditionChoices: [],
     issuerOrder: breadthUnitKey, parkedRuns: null,
   };
 }

@@ -279,21 +279,25 @@
                 "inputs": [],
                 "outputs": [
                   {
-                    "target": "bookedSlot",
-                    "source": {
-                      "variable": {
-                        "name": "slot"
+                    "copy": {
+                      "mapping": {
+                        "target": "bookedSlot",
+                        "source": {
+                          "expression": {
+                            "body": {
+                              "variable": {
+                                "name": "slot"
+                              }
+                            }
+                          }
+                        },
+                        "dialect": "callVariable",
+                        "sources": [],
+                        "scopeLocal": false
                       }
-                    },
-                    "dialect": "callVariable",
-                    "sources": [],
-                    "scopeLocal": false
+                    }
                   }
-                ],
-                "propagateAllInputs": false,
-                "propagateAllOutputs": false,
-                "propagateAllInputsLocal": false,
-                "propagateAllOutputsLocal": false
+                ]
               }
             }
           },
@@ -316,8 +320,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -377,8 +379,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -490,8 +490,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -586,8 +584,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

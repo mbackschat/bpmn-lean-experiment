@@ -285,10 +285,14 @@
               {
                 "target": "riskRating",
                 "source": {
-                  "literal": {
-                    "value": {
-                      "kind": "string",
-                      "value": "unrated"
+                  "expression": {
+                    "body": {
+                      "literal": {
+                        "value": {
+                          "kind": "string",
+                          "value": "unrated"
+                        }
+                      }
                     }
                   }
                 },
@@ -299,10 +303,14 @@
               {
                 "target": "residency",
                 "source": {
-                  "literal": {
-                    "value": {
-                      "kind": "string",
-                      "value": "unknown"
+                  "expression": {
+                    "body": {
+                      "literal": {
+                        "value": {
+                          "kind": "string",
+                          "value": "unknown"
+                        }
+                      }
                     }
                   }
                 },
@@ -313,10 +321,14 @@
               {
                 "target": "channel",
                 "source": {
-                  "literal": {
-                    "value": {
-                      "kind": "string",
-                      "value": "unknown"
+                  "expression": {
+                    "body": {
+                      "literal": {
+                        "value": {
+                          "kind": "string",
+                          "value": "unknown"
+                        }
+                      }
                     }
                   }
                 },
@@ -329,8 +341,12 @@
               {
                 "target": "riskRating",
                 "source": {
-                  "variable": {
-                    "name": "riskRating"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "riskRating"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -340,8 +356,12 @@
               {
                 "target": "residency",
                 "source": {
-                  "variable": {
-                    "name": "residency"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "residency"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -351,8 +371,12 @@
               {
                 "target": "channel",
                 "source": {
-                  "variable": {
-                    "name": "channel"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "channel"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -370,8 +394,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -456,8 +478,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -563,8 +583,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -649,8 +667,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -737,8 +753,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -784,8 +798,12 @@
               {
                 "target": "applicant",
                 "source": {
-                  "variable": {
-                    "name": "application"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "application"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -797,8 +815,12 @@
               {
                 "target": "identityCheck",
                 "source": {
-                  "variable": {
-                    "name": "identityCheck"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "identityCheck"
+                      }
+                    }
                   }
                 },
                 "dialect": "ioParameter",
@@ -816,8 +838,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -877,8 +897,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -968,8 +986,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

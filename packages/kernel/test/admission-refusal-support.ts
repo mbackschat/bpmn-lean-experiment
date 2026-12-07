@@ -40,9 +40,16 @@ const readSources = (source: Json, dialect: string): string[] => {
   return typeof read === "object" && read !== null && "name" in read && typeof read.name === "string" ? [read.name] : [];
 };
 
-/** A mapping; `sources` are a Data Association's `sourceRef` items, `[]` for a CIB mapping. */
+/** A mapping of the expression `source`; `sources` are a Data Association's `sourceRef` items, `[]` for a CIB mapping. */
 export const mapping = (target: string, source: Json, dialect = "ioParameter", sources = readSources(source, dialect), scopeLocal = false): Json =>
-  ({ target, source, dialect, sources, scopeLocal });
+  ({ target, source: { expression: { body: source } }, dialect, sources, scopeLocal });
+/** A mapping whose source is the structured value `nodes` (`Kernel.MappingSource.structured`), root last. */
+export const structuredMapping = (target: string, nodes: Json[], dialect = "ioParameter"): Json =>
+  ({ target, source: { structured: { nodes } }, dialect, sources: [], scopeLocal: false });
+/** A `variables="all"` entry of a copy list (`Kernel.VariableCopy`). */
+export const allVariables = (scopeLocal = false): Json => ({ allVariables: { scopeLocal } });
+/** A copy list: each mapping as a value copy, each `allVariables` entry as it is. */
+export const copies = (entries: Json[]): Json[] => entries.map((entry) => "allVariables" in entry ? entry : { copy: { mapping: entry } });
 
 // Subscriptions.
 
@@ -82,7 +89,7 @@ const header = (id: string, sourceType: string, parent: string | null): Json =>
 
 export const envelope = (over: Json = {}): Json => ({
   incoming: ["f1"], outgoing: ["f2"], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null, ...over,
 });
 
 export const boundary = (id: string, trigger: Json | string, over: Json = {}, outputs: Json[] = []): Json =>
@@ -115,8 +122,7 @@ export const callWork = (over: Json = {}): Json => {
     call: {
       payload: {
         calledElement, calledQName: typeof literal === "string" ? qName(literal) : null, binding: "latest", tenant: null,
-        businessKeys: [], inputs: [], outputs: [], propagateAllInputs: false, propagateAllOutputs: false,
-        propagateAllInputsLocal: false, propagateAllOutputsLocal: false, ...over,
+        businessKeys: [], ...over, inputs: copies((over.inputs ?? []) as Json[]), outputs: copies((over.outputs ?? []) as Json[]),
       },
     },
   };
@@ -187,7 +193,7 @@ export const flow = (id: string, source: string, target: string, conditionExpres
 
 /** The throw record of a Signal `signal()` names, sent to every receiver. */
 export const signalThrow: Json = { signal: { payload: { ...(signal() as { signal: { payload: Json } }).signal.payload,
-  payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false } } };
+  payload: [], businessKey: null, asynchronous: false } } };
 
 /** An intermediate throw Event `id` in `parent` throwing `record`. */
 export const throwing = (id: string, record: Json | string, parent: string | null = null): Json => ({

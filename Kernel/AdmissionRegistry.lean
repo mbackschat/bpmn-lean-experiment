@@ -274,17 +274,17 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       envelopeData program header payload.envelope ((payload.work.receive?.map (·.dataOutputs)).getD []) <|>
       Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
       (payload.work.call?.bind fun work =>
-        Admission.Data.mappings program.options.evaluator (site program (some header.id)) work.inputs <|>
-          Admission.Data.mappings program.options.evaluator (site program (some header.id)) work.outputs <|>
+        Admission.Data.mappings program.options.evaluator (site program (some header.id)) (copiedMappings work.inputs) <|>
+          Admission.Data.mappings program.options.evaluator (site program (some header.id)) (copiedMappings work.outputs) <|>
           work.businessKeys.findSome? (Admission.Data.valueSource program.options.evaluator (site program (some header.id)) true) <|>
-          Admission.Data.copies program.options.deploymentErrors (work.inputs ++ work.outputs)) <|>
+          Admission.Data.copies program.options.deploymentErrors (copiedMappings (work.inputs ++ work.outputs))) <|>
       Admission.Work.activity program header payload (Admission.Data.loopAt (site program (some header.id))) <|>
       activityOrigin program header payload <|>
       handlerPlacement program header payload.envelope false <|>
       payload.envelope.multiInstance.bind
         (Admission.MultiInstance.activityLoop program.options Admission.Data.loopExpression Admission.Data.loopCardinality
           (Admission.Work.instanceBody payload.work) payload.envelope) <|>
-      outputTargets program header (payload.envelope.outputs ++ ((payload.work.call?.map (·.outputs)).getD [])) <|>
+      outputTargets program header (payload.envelope.outputs ++ ((payload.work.call?.map (copiedMappings ·.outputs)).getD [])) <|>
       Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
         { transaction := false, escalation := payload.work.isUser || payload.work.call?.isSome } payload.envelope.boundaries <|>
       boundaryData program header payload.envelope.boundaries <|>

@@ -23,7 +23,7 @@ type Json = Record<string, unknown>;
 const signalOf = (localName: string): Json => ({ signal: { payload: { signalRef: qName(localName), name: text(localName) } } });
 const throwOf = (localName: string): Json => ({
   signal: {
-    payload: { signalRef: qName(localName), name: text(localName), payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false },
+    payload: { signalRef: qName(localName), name: text(localName), payload: [], businessKey: null, asynchronous: false },
   },
 });
 

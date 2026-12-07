@@ -155,7 +155,7 @@ const signalCatches = (first: Json, second: Json) => (program: Json): Json =>
 /** `T` becomes a catch Event on `caught` and `E` an End Event throwing the Signal `ref` named `name`. */
 const catchAndThrow = (caught: Json, ref: string, name: Json) => (program: Json): Json =>
   replace(replace(program, "T", catchEvent("T", caught)), "E", end("E", { signal: { payload: {
-    signalRef: qName(ref), name, payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false,
+    signalRef: qName(ref), name, payload: [], businessKey: null, asynchronous: false,
   } } }));
 
 /**

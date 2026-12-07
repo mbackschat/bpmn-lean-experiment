@@ -49,6 +49,7 @@ import {
   type SignalTrigger,
   type Subscription,
   type ThrowView,
+  copiedMappings,
 } from "./il/types.js";
 import * as Data from "./admission/data.js";
 import * as FlowAdmission from "./admission/flow.js";
@@ -442,17 +443,17 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         () => Work.jobs(payload.envelope),
         () => (call === null
           ? null
-          : Data.mappings(program.options.evaluator, site(program, header.id), call.inputs) ??
-            Data.mappings(program.options.evaluator, site(program, header.id), call.outputs) ??
+          : Data.mappings(program.options.evaluator, site(program, header.id), copiedMappings(call.inputs)) ??
+            Data.mappings(program.options.evaluator, site(program, header.id), copiedMappings(call.outputs)) ??
             firstOf(call.businessKeys, (key) => Data.valueSource(program.options.evaluator, site(program, header.id), true, key)) ??
-            Data.copies(program.options.deploymentErrors, [...call.inputs, ...call.outputs])),
+            Data.copies(program.options.deploymentErrors, copiedMappings([...call.inputs, ...call.outputs]))),
         () => Work.activity(program, header, payload, (expression) => Data.loopAt(site(program, header.id), expression)),
         () => activityOrigin(program, header, payload),
         () => handlerPlacement(program, header, payload.envelope, false),
         () => (loop === null ? null
           : MultiInstance.activityLoop(program.options, Data.loopExpression, Data.loopCardinality, Work.instanceBody(payload.work),
             payload.envelope, loop)),
-        () => outputTargets(program, header, [...payload.envelope.outputs, ...(call?.outputs ?? [])]),
+        () => outputTargets(program, header, [...payload.envelope.outputs, ...copiedMappings(call?.outputs ?? [])]),
         () => Subscriptions.boundaries(program.options, subscriptionReading(program, header.parent),
           { transaction: false, escalation: workIsUser(payload.work) || call !== null }, payload.envelope.boundaries),
         () => boundaryData(program, header, payload.envelope.boundaries),

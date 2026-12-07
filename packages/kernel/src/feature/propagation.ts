@@ -371,7 +371,7 @@ function busyCalledRoot(ctx: Ctx, origin: Origin, occurrence: ScopeOccurrence, s
   const element = occurrence.element === null ? null : programElement(ctx.program, occurrence.element);
   const activity = element === null ? null : elementActivity(element);
   const work = activity === null ? null : workCall(activity[1].work);
-  const mapsOutputs = work !== null && (work.outputs.length > 0 || work.propagateAllOutputs);
+  const mapsOutputs = work !== null && work.outputs.length > 0;
   const otherPath = orderedAny(state.occurrences, (_, standing) => standing.scope === occurrence.id && standing.id !== origin.thrower) ||
     tokensBusy(state, occurrence.id);
   return origin.scope === occurrence.id && mapsOutputs && otherPath;

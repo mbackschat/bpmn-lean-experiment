@@ -7,10 +7,10 @@
  * ([expression semantics](../../../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#admission-at-core)).
  */
 import {
-  DeploymentErrors, Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, assertNever, elementEnvelope, elementScope,
+  DeploymentErrors, Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, MappingSourceTag, assertNever, elementEnvelope, elementScope,
   firstOf, integerLexeme, multiInstanceCounterNames, programElement, programProcessOf, type Envelope, type Expression,
   type Flow, type Header, type ItemDecl, type ItemRef, type Mapping, type MultiInstance, type Program,
-  type Value, ValueTag, unreadExpressionRefusal,
+  type Value, ValueTag, mappingExpression, unreadExpressionRefusal,
 } from "../il/types.js";
 import {
   JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
@@ -119,7 +119,7 @@ function declaredItem(decls: readonly ItemDecl[], name: string): ItemRef | null 
  * reads no Data Association outside a loop (CIB-LIM-0013).
  */
 function associationItem(site: Site, entry: Mapping): string | null {
-  if (entry.dialect !== MappingDialect.DataAssociation || variableName(entry.source).length === 0) return null;
+  if (entry.dialect !== MappingDialect.DataAssociation || sourceNames(entry).length === 0) return null;
   const typing = site.typing ?? [];
   const sourceName = entry.sources[0];
   const read = sourceName === undefined ? null : declaredItem([...(site.outputs ?? []), ...typing], sourceName);
@@ -131,7 +131,23 @@ function associationItem(site: Site, entry: Mapping): string | null {
 function scopedReference(site: Site, entry: Mapping): string | null {
   if (entry.dialect !== MappingDialect.DataAssociation) return null;
   return itemReference(site.items, site.items.targets, entry.target) ??
-    firstOf(variableName(entry.source), (name) => itemReference(site.items, site.items.sources, name));
+    firstOf(sourceNames(entry), (name) => itemReference(site.items, site.items.sources, name));
+}
+
+/** The variable a mapping's source plainly reads (`variableName`), none for a structured source. */
+function sourceNames(entry: Mapping): readonly string[] {
+  const body = mappingExpression(entry.source);
+  return body === null ? [] : variableName(body);
+}
+
+/**
+ * A structured source (`MappingSource`), refused at its mapping while carried (a forward-compatible restriction, AD3):
+ * its value is built from a `camunda:list`, `map` or `script` (`BpmnParseUtil.java:152-239`), which no kernel mapping
+ * builds yet (`mapping.structuredParameter`); outside `ioParameter` no syntax writes one
+ * (`mapping.structuredParameter.dialect`).
+ */
+function structuredSource(entry: Mapping): string {
+  return entry.dialect === MappingDialect.IoParameter ? "mapping.structuredParameter" : "mapping.structuredParameter.dialect";
 }
 
 /**
@@ -140,7 +156,8 @@ function scopedReference(site: Site, entry: Mapping): string | null {
  * Data Association's) would be read as something it does not say.
  */
 function foldedAssociation(entry: Mapping): string | null {
-  const source = entry.source;
+  if (entry.source.tag === MappingSourceTag.Structured) return structuredSource(entry);
+  const source = entry.source.body;
   switch (source.tag) {
     case ExpressionTag.Variable:
       return null;
@@ -361,12 +378,18 @@ function juelCall(target: JuelCall, count: number): string | null {
  * an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
  * `camunda:out` copy marked `local="true"` reads only the source scope's own variables
  * (`CallableElementParameter.java:54-55`), a scope the kernel's variable model does not name, so it is refused under
- * every profile.
+ * every profile. A structured source is refused before anything else of its mapping is read (`structuredSource`).
  */
 export function mapping(evaluator: Evaluator, site: Site, entry: Mapping): string | null {
-  if (entry.scopeLocal) return "mapping.local";
-  return scopedReference(site, entry) ?? associationItem(site, entry) ??
-    valueSource(evaluator, site, entry.dialect !== MappingDialect.DataAssociation, entry.source);
+  switch (entry.source.tag) {
+    case MappingSourceTag.Structured:
+      return structuredSource(entry);
+    case MappingSourceTag.Expression:
+      if (entry.scopeLocal) return "mapping.local";
+      return scopedReference(site, entry) ?? associationItem(site, entry) ??
+        valueSource(evaluator, site, entry.dialect !== MappingDialect.DataAssociation, entry.source.body);
+  }
+  return assertNever(entry.source);
 }
 
 /**
@@ -452,8 +475,9 @@ function emptyName(expression: Expression): boolean {
  */
 function copyRefusal(errors: DeploymentErrors, entry: Mapping): string | null {
   if (errors === DeploymentErrors.BpmnValidity || entry.dialect === MappingDialect.DataAssociation) return null;
-  if (entry.dialect === MappingDialect.CallVariable && emptyName(entry.source)) return "deployment.copy.emptySource";
-  if (entry.dialect === MappingDialect.IoParameter && emptyText(entry.source)) return "deployment.copy.emptySourceExpression";
+  const body = mappingExpression(entry.source);
+  if (entry.dialect === MappingDialect.CallVariable && body !== null && emptyName(body)) return "deployment.copy.emptySource";
+  if (entry.dialect === MappingDialect.IoParameter && body !== null && emptyText(body)) return "deployment.copy.emptySourceExpression";
   return entry.target.length === 0 ? "deployment.copy.emptyTarget" : null;
 }
 
@@ -470,20 +494,12 @@ export function standardLoop(fields: Envelope): string | null {
 }
 
 /**
- * A parameter whose value is a `camunda:list`, `map` or `script` (`BpmnParseUtil.java:152-239`) produces a value no
- * kernel mapping builds, so it is refused while carried (a forward-compatible restriction, AD3).
- */
-export function structuredParameters(fields: Envelope): string | null {
-  return fields.structuredInputs.length === 0 && fields.structuredOutputs.length === 0 ? null : "mapping.structuredParameter";
-}
-
-/**
  * An Activity's default flow is read by `feature/flow.ts` `ownFlows` (PC-CF-07). The asynchronous continuations are
  * admitted: `step.ts` reads them as transaction boundaries (CIB-EXT-0027). The inputs, the outputs and the loop each
  * have their site.
  */
 export function envelope(evaluator: Evaluator, inputs: Site, outputs: Site, loop: Site, fields: Envelope): string | null {
-  return standardLoop(fields) ?? structuredParameters(fields) ?? mappings(evaluator, inputs, fields.inputs) ?? mappings(evaluator, outputs, fields.outputs) ??
+  return standardLoop(fields) ?? mappings(evaluator, inputs, fields.inputs) ?? mappings(evaluator, outputs, fields.outputs) ??
     (fields.multiInstance === null ? null : loopItems(loop, fields.multiInstance));
 }
 

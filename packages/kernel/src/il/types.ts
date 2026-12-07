@@ -11,9 +11,10 @@
 
 import { CalledElementResolution, type ExtensionForm, type ProfileOptions, type QName } from "./types/options.js";
 import {
-  ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
-  type Expression, type Mapping, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
-  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource, unreadExpressionRefusal,
+  ExpressionTag, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  VariableCopyTag, allVariables, copiedMappings, mappingExpression,
+  type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
+  type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,
 } from "./types/expression.js";
 import type { Decision, DecisionResource } from "./types/decision.js";
 import {
@@ -41,9 +42,10 @@ export {
   defaultBounds, ExtensionForm, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {
-  ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
-  type Expression, type Mapping, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
-  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource, unreadExpressionRefusal,
+  ExpressionTag, MappingDialect, MappingSourceTag, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  VariableCopyTag, allVariables, copiedMappings, mappingExpression,
+  type Expression, type Mapping, type MappingSource, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
+  type ResourceExpression, type UnreadExpression, type Value, type ValueSource, type VariableCopy, unreadExpressionRefusal,
 };
 export {
   type CallBinding, CallBindingTag, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,
@@ -278,23 +280,20 @@ export interface MessageThrow {
   readonly resultVariable: string | null;
   readonly inputs: readonly Mapping[];
   readonly outputs: readonly Mapping[];
-  readonly structuredInputs: readonly StructuredParameter[];
-  readonly structuredOutputs: readonly StructuredParameter[];
   readonly asyncBefore: boolean;
   readonly asyncAfter: boolean;
   readonly listeners: readonly ExecutionListener[];
 }
 
 /**
- * `signalRef` and `name` as `SignalTrigger`'s; `propagateAll` is the position among `payload` at which
- * `camunda:in variables="all"` copies every visible variable (PC-SIGNAL-01).
+ * `signalRef` and `name` as `SignalTrigger`'s; `payload` is the throw's copy list in document order, its Data Input
+ * Associations, then the `camunda:in` entries of its definition, a `variables="all"` one copying every visible
+ * variable where it stands (PC-SIGNAL-01).
  */
 export interface SignalThrow {
   readonly signalRef: QName | null;
   readonly name: ValueSource | null;
-  readonly payload: readonly Mapping[];
-  readonly propagateAll: number | null;
-  readonly localOnly: boolean;
+  readonly payload: readonly VariableCopy[];
   readonly businessKey: Expression | null;
   readonly asynchronous: boolean;
 }
@@ -399,9 +398,6 @@ export interface Envelope {
    */
   readonly exclusive: boolean | null;
   readonly retryCycles: readonly string[];
-  /** The parameters of `camunda:inputOutput` with a structured value, which `inputs` and `outputs` cannot hold. */
-  readonly structuredInputs: readonly StructuredParameter[];
-  readonly structuredOutputs: readonly StructuredParameter[];
   /** The element's Standard Loop, beside which `multiInstance` is `null`. */
   readonly standardLoop: StandardLoop | null;
 }
@@ -764,7 +760,7 @@ export function eventPayloadLinkCatch(payload: EventPayload): string | null {
 
 /**
  * A throw as read outside its owners, the IL's one match on `Throw`; `installs` and `installsAll` are what a Signal's
- * receivers install (its payload targets, and every visible name under `propagateAll`), `effect` is a bound Message
+ * receivers install (its payload's copy targets, and every visible name under a `variables="all"` entry), `effect` is a bound Message
  * throw's (PC-MESSAGE-09).
  */
 export interface ThrowView { readonly terminates: boolean; readonly signal: SignalTrigger | null;
@@ -777,7 +773,8 @@ export function throwView(thrown: Throw): ThrowView {
     case ThrowTag.Signal:
       return {
         ...none, signal: { signalRef: thrown.payload.signalRef, name: thrown.payload.name },
-        installs: thrown.payload.payload.map((mapping) => mapping.target), installsAll: thrown.payload.propagateAll !== null,
+        installs: copiedMappings(thrown.payload.payload).map((mapping) => mapping.target),
+        installsAll: allVariables(thrown.payload.payload).length > 0,
       };
     case ThrowTag.Message: return { ...none, effect: thrown.payload.binding };
     case ThrowTag.None: case ThrowTag.Error: case ThrowTag.Escalation: case ThrowTag.Compensation: case ThrowTag.Cancel:

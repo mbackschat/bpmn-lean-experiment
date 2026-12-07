@@ -144,8 +144,8 @@ test("a Sub-Process whose inner Signal throw installs a name a later subject rea
   const signal: Json = {
     signal: {
       payload: {
-        signalRef: qName("Sig"), name: { literal: { value: "S" } }, payload: [mapping("y", text("s"))], propagateAll: null,
-        localOnly: false, businessKey: null, asynchronous: false,
+        signalRef: qName("Sig"), name: { literal: { value: "S" } }, payload: [{ copy: { mapping: mapping("y", text("s")) } }],
+        businessKey: null, asynchronous: false,
       },
     },
   };

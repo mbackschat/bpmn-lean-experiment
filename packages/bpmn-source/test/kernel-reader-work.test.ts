@@ -146,7 +146,7 @@ test("a Call carries each nonempty business key in order, and reads an empty one
     <camunda:in businessKey="\${orderId}"/><camunda:in businessKey="fixed"/>
     <camunda:in businessKey="" source="a" target="b"/></bpmn:extensionElements></bpmn:callActivity>`);
   assert.deepEqual(keys.call.payload.businessKeys.map((key: Json) => Object.keys(key)[0]), ["variable", "literal"]);
-  assert.deepEqual(keys.call.payload.inputs.map((input: Json) => input.target), ["b"]);
+  assert.deepEqual(keys.call.payload.inputs.map((input: Json) => input.copy.mapping.target), ["b"]);
 });
 
 test("only a descriptor the declared implementation itself keys is marked keyed, never a binding's", async () => {

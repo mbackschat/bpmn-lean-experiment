@@ -64,8 +64,6 @@ export function envelopeFor(
     defaultFlow: defaultFlowOf(element),
     ...asyncContinuations(ctx, element),
     ...jobSettings(ctx, element),
-    structuredInputs: [],
-    structuredOutputs: [],
     standardLoop: null,
     ...extra,
     boundaries,

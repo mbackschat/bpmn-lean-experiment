@@ -174,8 +174,12 @@
                   {
                     "target": "Property_SettlementReference",
                     "source": {
-                      "variable": {
-                        "name": "Initial settlement reference"
+                      "expression": {
+                        "body": {
+                          "variable": {
+                            "name": "Initial settlement reference"
+                          }
+                        }
                       }
                     },
                     "dialect": "dataAssociation",
@@ -335,8 +339,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

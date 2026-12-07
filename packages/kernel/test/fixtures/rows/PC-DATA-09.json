@@ -209,8 +209,12 @@
               {
                 "target": "assess_in",
                 "source": {
-                  "variable": {
-                    "name": "summary"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "summary"
+                      }
+                    }
                   }
                 },
                 "dialect": "dataAssociation",
@@ -224,8 +228,12 @@
               {
                 "target": "decision",
                 "source": {
-                  "variable": {
-                    "name": "assess_out"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "assess_out"
+                      }
+                    }
                   }
                 },
                 "dialect": "dataAssociation",
@@ -245,8 +253,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -298,8 +304,12 @@
               {
                 "target": "archive_in",
                 "source": {
-                  "variable": {
-                    "name": "decision"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "decision"
+                      }
+                    }
                   }
                 },
                 "dialect": "dataAssociation",
@@ -313,8 +323,12 @@
               {
                 "target": "receipt",
                 "source": {
-                  "variable": {
-                    "name": "archive_out"
+                  "expression": {
+                    "body": {
+                      "variable": {
+                        "name": "archive_out"
+                      }
+                    }
                   }
                 },
                 "dialect": "dataAssociation",
@@ -334,8 +348,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

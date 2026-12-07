@@ -207,8 +207,12 @@
                 {
                   "target": "DataInput_Items",
                   "source": {
-                    "variable": {
-                      "name": "DataObject_Items"
+                    "expression": {
+                      "body": {
+                        "variable": {
+                          "name": "DataObject_Items"
+                        }
+                      }
                     }
                   },
                   "dialect": "dataAssociation",
@@ -220,8 +224,12 @@
                 {
                   "target": "DataInput_Item",
                   "source": {
-                    "variable": {
-                      "name": "InputDataItem_Item"
+                    "expression": {
+                      "body": {
+                        "variable": {
+                          "name": "InputDataItem_Item"
+                        }
+                      }
                     }
                   },
                   "dialect": "dataAssociation",
@@ -233,8 +241,12 @@
                 {
                   "target": "DataObject_Results",
                   "source": {
-                    "variable": {
-                      "name": "DataOutput_Results"
+                    "expression": {
+                      "body": {
+                        "variable": {
+                          "name": "DataOutput_Results"
+                        }
+                      }
                     }
                   },
                   "dialect": "dataAssociation",
@@ -246,8 +258,12 @@
                 {
                   "target": "OutputDataItem_Result",
                   "source": {
-                    "variable": {
-                      "name": "DataOutput_Result"
+                    "expression": {
+                      "body": {
+                        "variable": {
+                          "name": "DataOutput_Result"
+                        }
+                      }
                     }
                   },
                   "dialect": "dataAssociation",
@@ -270,8 +286,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }
@@ -331,8 +345,6 @@
             "asyncAfter": false,
             "exclusive": null,
             "retryCycles": [],
-            "structuredInputs": [],
-            "structuredOutputs": [],
             "standardLoop": null
           }
         }

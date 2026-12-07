@@ -146,7 +146,7 @@ test("a cascade-started instance's identity adds the throw's occurrence as one l
 
 const throwOf = (localName: string): Json => ({
   signal: {
-    payload: { signalRef: qName(localName), name: text(localName), payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false },
+    payload: { signalRef: qName(localName), name: text(localName), payload: [], businessKey: null, asynchronous: false },
   },
 });
 

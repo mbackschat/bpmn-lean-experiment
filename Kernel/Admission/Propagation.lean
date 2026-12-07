@@ -44,16 +44,16 @@ the Signal payload CIB installs (`SignalPayload.variables`), refused where a Sig
 locals depend on CIB's execution tree; and Data Input Associations, which CIB never executes. -/
 def signalThrow (options : ProfileOptions) (site : ThrowSite) (record : SignalThrow) : Option String :=
   if record.asynchronous then some "throw.signal.asynchronous"
-  else if record.localOnly then some "throw.signal.localVariables"
-  else if record.payload.any (·.dialect == .dataAssociation) then some "throw.signal.dataInput"
+  else if (allVariables record.payload).any id then some "throw.signal.localVariables"
+  else if (copiedMappings record.payload).any (·.dialect == .dataAssociation) then some "throw.signal.dataInput"
   else
     let carried := match options.signalPayload with
       | .none =>
-        if !record.payload.isEmpty || record.propagateAll.isSome then some "throw.signal.payload"
+        if !record.payload.isEmpty then some "throw.signal.payload"
         else if record.businessKey.isSome then some "throw.signal.businessKey"
         else none
       | .variables => none
-    carried <|> site.signalAddress record.signalRef record.name <|> site.mappings record.payload <|>
+    carried <|> site.signalAddress record.signalRef record.name <|> site.mappings (copiedMappings record.payload) <|>
       record.businessKey.bind (businessKey site)
 
 /-- A Message throw (PC-MESSAGE-09). BPMN 2.0.2 Tables 10.88 and 10.89 send a Message and name no transport, so the
@@ -68,8 +68,7 @@ not modeled. -/
 def messageThrow (options : ProfileOptions) (site : ThrowSite) (record : MessageThrow) : Option String :=
   if record.implementation.isSome then some "throw.message.implementation"
   else if record.resultVariable.isSome then some "throw.message.resultVariable"
-  else if !(record.inputs.isEmpty && record.outputs.isEmpty && record.structuredInputs.isEmpty &&
-      record.structuredOutputs.isEmpty) then some "throw.message.ioMapping"
+  else if !(record.inputs.isEmpty && record.outputs.isEmpty) then some "throw.message.ioMapping"
   else if record.asyncBefore || record.asyncAfter then some "throw.message.asynchronous"
   else if !record.listeners.isEmpty then some "throw.message.listener"
   else if !record.fields.isEmpty then some "throw.message.field"

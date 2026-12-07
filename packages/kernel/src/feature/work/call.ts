@@ -25,7 +25,9 @@ import {
   type CallWork,
   type CalledProcess,
   type Header,
-  type Mapping,
+  type VariableCopy,
+  copiedMappings,
+  mappingExpression,
 } from "../../il/types.js";
 import {
   scopeOccurrenceParent,
@@ -56,12 +58,13 @@ import { enterCalled } from "../../state/called.js";
 import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, evalContext, type Ctx } from "../../hooks.js";
 
 /**
- * Evaluate a Call's mappings against `variables`, each by its dialect (`ctxEvaluateMappings`). A Data Association's
- * unavailable source makes the set unavailable, which the state cannot hold at a Call yet, so the step is refused as
- * `unsupported` with `unavailable` (dynamic-only: whether a source variable is set depends on the run).
+ * Evaluate a Call's copy list against `variables`, each value copy by its dialect (`ctxEvaluateMappings`); its
+ * `variables="all"` entries are refused at admission (`work.call.propagateAll`). A Data Association's unavailable source
+ * makes the set unavailable, which the state cannot hold at a Call yet, so the step is refused as `unsupported` with
+ * `unavailable` (dynamic-only: whether a source variable is set depends on the run).
  */
-function copy(ctx: Ctx, unavailable: string, context: EvalContext, mappings: readonly Mapping[]): Result<readonly Binding[]> {
-  const evaluated = ctxEvaluateMappings(ctx, context, mappings);
+function copy(ctx: Ctx, unavailable: string, context: EvalContext, copies: readonly VariableCopy[]): Result<readonly Binding[]> {
+  const evaluated = ctxEvaluateMappings(ctx, context, copiedMappings(copies));
   if (!evaluated.ok) return evaluated;
   // dynamic-only: whether a source is set is the run's data
   return evaluated.value === null ? failed(FailureTag.Unsupported, unavailable) : committed(evaluated.value);
@@ -171,9 +174,10 @@ export function submissionNames(ctx: Ctx, state: State, scope: ScopeOccurrenceId
   const work = activity === null ? null : workCall(activity[1].work);
   if (work === null) return [];
   return [
-    ...work.inputs.map((mapping) => mapping.target),
-    ...work.outputs.flatMap((mapping) => {
-      const source = mapping.source;
+    ...copiedMappings(work.inputs).map((mapping) => mapping.target),
+    ...copiedMappings(work.outputs).flatMap((mapping) => {
+      const source = mappingExpression(mapping.source);
+      if (source === null) return [];
       switch (source.tag) {
         case ExpressionTag.Variable:
           return [source.name];

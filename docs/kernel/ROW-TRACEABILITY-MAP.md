@@ -154,7 +154,7 @@ Each cell is a comma-separated token list; `-` means empty. A token is a Lean na
 | PC-MESSAGE-07 | PC-MESSAGE-07.json | ScopeKind.eventSubProcess, MultiInstance.mode | Occurrence.begun, OpenItem.passive, State.scopes | Input.deliver, Input.command | OpenKind.message, OpenKind.userTask | L.ownerSubscription+, L.entry+, L.completeScope, X.eventStart | - | - | no |
 | PC-MESSAGE-08 | PC-MESSAGE-08.json | MessageTrigger.correlation, CorrelationCriterion.key, CorrelationCriterion.value | MessageWaitDetail.criteria+, InstanceData.businessKey+ | Input.deliver, DeliveryInput.correlation~ | OpenKind.message | P.correlate, P.correlateCriteria+, L.writeOutputs | O.messageCorrelation+ | message.correlation, message.correlation.keys, message.correlation.value | no |
 | PC-MESSAGE-09 | PC-MESSAGE-09.json | Throw.message, MessageThrow.binding~, MessageThrow.payload | EffectDetail.send+ | Input.effectResult | OpenKind.effect | L.begin, L.effectAtEvent+, L.complete.outgoing | - | throw.message | no |
-| PC-SIGNAL-01 | PC-SIGNAL-01.json | Throw.signal, SignalThrow.name, SignalThrow.payload, SignalThrow.propagateAll+, SignalThrow.localOnly+, SignalThrow.businessKey+, SignalThrow.asynchronous+ | State.intents+ | - | - | L.begin, L.complete.outgoing, P.broadcast+ | - | throw.signal, throw.signal.asynchronous+, expression.outsideSimpleBoolean+ | yes: selected expression-derived Signal names |
+| PC-SIGNAL-01 | PC-SIGNAL-01.json | Throw.signal, SignalThrow.name, SignalThrow.payload, SignalThrow.businessKey+, SignalThrow.asynchronous+ | State.intents+ | - | - | L.begin, L.complete.outgoing, P.broadcast+ | - | throw.signal, throw.signal.asynchronous+, expression.outsideSimpleBoolean+ | yes: selected expression-derived Signal names |
 | PC-SIGNAL-02 | PC-SIGNAL-02.json | StartPayload.subscription, EventRole.catch, SignalTrigger.name, GatewayKind.eventBased | Occurrence.begun, SignalWaitDetail.name+, State.intents+ | Input.start, StartInput.trigger+, Input.deliver | OpenKind.signal+ | L.ownerSubscription+, L.entry+, L.leave, P.broadcast+, P.start+ | - | event.catch.signal, start.signal | no |
 | PC-SIGNAL-03 | PC-SIGNAL-03.json | Envelope.boundaries, ScopeKind.eventSubProcess, SignalTrigger.name, MultiInstance.mode | Occurrence.begun, OpenItem.passive, SignalWaitDetail.name+ | Input.deliver, DeliveryInput.trigger+ | OpenKind.signal+ | L.ownerSubscription+, L.entry+, L.armBody+, L.stale+, L.clearInside | - | boundary.signal | no |
 | PC-SIGNAL-04 | PC-SIGNAL-04.json | SignalThrow.name, SignalThrow.payload, StartPayload.subscription | State.intents+, BroadcastIntent.name+ | Input.deliver, DeliveryInput.trigger+ | OpenKind.signal+ | P.broadcast+, P.start+ | - | - | no |
@@ -309,9 +309,7 @@ structure MessageThrow where
 
 structure SignalThrow where
   name : ValueSource
-  payload : List Mapping := []
-  propagateAll : Bool := false                      -- PC-SIGNAL-01
-  localOnly : Bool := false                         -- PC-SIGNAL-01
+  payload : List VariableCopy := []                 -- PC-SIGNAL-01; copies and variables="all" entries in document order
   businessKey : Option Expression := none           -- PC-SIGNAL-01
   asynchronous : Bool := false                      -- PC-SIGNAL-01; refused: throw.signal.asynchronous
   deriving Repr
@@ -348,10 +346,8 @@ structure CallWork where
   binding : CallBinding := .latest
   tenant : Option ValueSource := none               -- PC-SCOPE-03
   businessKey : Option Expression := none
-  inputs : List Mapping := []
-  outputs : List Mapping := []
-  propagateAllInputs : Bool := false
-  propagateAllOutputs : Bool := false
+  inputs : List VariableCopy := []                  -- copies and variables="all" entries in document order
+  outputs : List VariableCopy := []
   deriving Repr
 
 structure MultiInstance where

@@ -570,7 +570,7 @@ def scopeRole (state : State) (scope : ScopeOccurrenceId) : ScopeRole :=
 
 /-- The context every hook of `program` reads, its queries filled from `hooks`. -/
 def context (hooks : Hooks) (program : Program) : Ctx :=
-  { program, evaluate := hooks.evaluate, catches := hooks.catches, eventStart := hooks.eventStart, scopeRole }
+  { program, evaluate := hooks.evaluate, construct := hooks.construct, catches := hooks.catches, eventStart := hooks.eventStart, scopeRole }
 
 /-- The root starts a start input fires (`Hooks.startsFired`), its submitted values admitted first: values are admitted
 before any transition reads them, and a Conditional start's predicate reads the submitted variables

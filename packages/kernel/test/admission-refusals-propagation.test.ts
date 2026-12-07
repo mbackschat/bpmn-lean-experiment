@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, boundary, compensationTrigger, computed, duration, end, eventSubProcess, flow, literalValue, mapping, qName,
+  activity, allVariables, append, base, boundary, compensationTrigger, computed, copies, duration, end, structuredMapping, eventSubProcess, flow, literalValue, mapping, qName,
   refusalOf, refusalTests, replace, scope, start, task, terminateThrow, text, throwing as intermediateThrow, unlisted, variable,
   withFlows, withOptions,
 } from "./admission-refusal-support.ts";
@@ -42,13 +42,14 @@ const cancelledOnTheWay = (program: Json): Json =>
 /** A Signal throw with `over` replacing its fields. */
 const signalThrow = (over: Json): Json => ({
   signal: {
-    payload: { signalRef: qName("Sig"), name: text("S"), payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false, ...over },
+    payload: { signalRef: qName("Sig"), name: text("S"), businessKey: null, asynchronous: false, ...over,
+      payload: copies((over.payload ?? []) as Json[]) },
   },
 });
 
 /** A Message throw bound to `binding`, or unbound, with `payload` as its Data Input Associations. */
 const messageThrow = (binding: Json | null, payload: Json[] = [], over: Json = {}): Json =>
-  ({ message: { payload: { binding, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [], ...over } } });
+  ({ message: { payload: { binding, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, inputs: [], outputs: [], asyncBefore: false, asyncAfter: false, listeners: [], ...over } } });
 const binding: Json = { protocol: "urn:p", operation: "urn:send" };
 /** The profile selection that runs CIB's Message throw forms (CIB-EXT-0039, CIB-INT-0027). */
 const cibForms: Json = { messageThrowForms: "cibForms" };
@@ -146,6 +147,10 @@ export const rows: readonly Row[] = [
     ["throw.message.resultVariable", "a Message throw writing its delegate's result to a variable", { resultVariable: "r" }],
     ["throw.message.ioMapping", "a Message throw with CIB input parameters", { inputs: [mapping("a", literalValue({ kind: "string", value: "1" }), "ioParameter")] }],
     ["throw.message.ioMapping", "a Message throw with CIB output parameters", { outputs: [mapping("a", variable("b"), "ioParameter")] }],
+    // The structured parameter is one of the throw's outputs, so the throw's parameters are not empty (R-A Q1).
+    ["throw.message.ioMapping", "a Message throw whose only output parameter is structured", {
+      outputs: [structuredMapping("totals", [{ value: { body: variable("b") } }, { list: { items: [0] } }])],
+    }],
     ["throw.message.asynchronous", "a Message throw with an asynchronous continuation before it", { asyncBefore: true }],
     ["throw.message.asynchronous", "a Message throw with an asynchronous continuation after it", { asyncAfter: true }],
     ["throw.message.listener", "a Message throw with an execution listener", { listeners: [{ event: "start", implementation: "delegateExpression" }] }],
@@ -177,8 +182,8 @@ export const rows: readonly Row[] = [
   {
     code: "throw.signal.localVariables",
     description: "a Signal throw copying only local variables",
-    mutate: throwing(signalThrow({ propagateAll: 0, localOnly: true })),
-    control: (program) => throwing(signalThrow({ propagateAll: 0 }))(withOptions(program, carrying)),
+    mutate: throwing(signalThrow({ payload: [allVariables(true)] })),
+    control: (program) => throwing(signalThrow({ payload: [allVariables()] }))(withOptions(program, carrying)),
   },
   {
     code: "throw.signal.dataInput",
@@ -203,8 +208,8 @@ export const rows: readonly Row[] = [
   {
     code: "throw.signal.payload",
     description: "a Signal throw copying every variable where a Signal carries no data",
-    mutate: throwing(signalThrow({ propagateAll: 0 })),
-    control: (program) => throwing(signalThrow({ propagateAll: 0 }))(withOptions(program, carrying)),
+    mutate: throwing(signalThrow({ payload: [allVariables()] })),
+    control: (program) => throwing(signalThrow({ payload: [allVariables()] }))(withOptions(program, carrying)),
   },
   {
     code: "throw.signal.businessKey",

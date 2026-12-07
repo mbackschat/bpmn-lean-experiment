@@ -5,7 +5,7 @@ import { formMetadata } from "./form.js";
 import { activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, fieldInjections, keyed, operation } from "./binding.js";
 import {
   associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
-  valueSource, variableCopies,
+  valueCopy, valueSource, variableCopies,
 } from "./data.js";
 import { messageTrigger } from "./events.js";
 import {
@@ -174,12 +174,8 @@ function callWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     binding: callableBinding(ctx, element, "calledElementBinding", "calledElementVersion", "calledElementVersionTag"),
     tenant: tenantSource(ctx, element, "calledElementTenantId"),
     businessKeys: inCopies.businessKeys,
-    inputs: [...dataInputs, ...inCopies.mappings],
-    outputs: [...dataOutputs, ...outCopies.mappings],
-    propagateAllInputs: inCopies.propagateAll,
-    propagateAllOutputs: outCopies.propagateAll,
-    propagateAllInputsLocal: inCopies.localOnly,
-    propagateAllOutputsLocal: outCopies.localOnly,
+    inputs: [...dataInputs.map(valueCopy), ...inCopies.copies],
+    outputs: [...dataOutputs.map(valueCopy), ...outCopies.copies],
   } });
 }
 
@@ -267,7 +263,7 @@ type ActivityKind = FlowElementKind.Task | FlowElementKind.ManualTask | FlowElem
 const configuredSendHandler = (ctx: ReadContext, element: ElementRecord): boolean =>
   declaredImplementation(ctx, element)?.name === "delegateExpression" &&
   reference(element, "messageRef", "bpmn:Message") === null && reference(element, "operationRef", "bpmn:Operation") === null &&
-  inputOutputParameters(ctx, element).outputs.length === 0 && inputOutputParameters(ctx, element).structuredOutputs.length === 0 &&
+  inputOutputParameters(ctx, element).outputs.length === 0 &&
   ctx.attribute(element, "resultVariable") === null;
 
 /**
@@ -315,16 +311,9 @@ export function readActivityData(ctx: ReadContext, element: ElementRecord, withA
   const open = (key: string): ElementRecord[] => withAssociations ? list(element, key).filter((association) => !loop.folded.has(association)) : [];
   const inputs = associationMappings(ctx, open("dataInputAssociations"));
   const outputs = associationMappings(ctx, open("dataOutputAssociations"));
-  // A structured parameter's position counts the Data Associations, which run before the parameters.
-  const after = (associations: readonly KernelJson[]) => (parameter: KernelJson): KernelJson => {
-    const record = parameter as Readonly<{ position: number }>;
-    return { ...(parameter as Record<string, KernelJson>), position: associations.length + record.position };
-  };
   return {
     inputs: [...inputs, ...parameters.inputs],
     outputs: [...outputs, ...parameters.outputs],
-    structuredInputs: parameters.structuredInputs.map(after(inputs)),
-    structuredOutputs: parameters.structuredOutputs.map(after(outputs)),
     multiInstance: loop.multiInstance,
     standardLoop: loop.standardLoop,
   };

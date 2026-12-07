@@ -26,7 +26,7 @@ const routeIs = (value: string): Json => ({ simpleBoolean: { body: { stringEqual
 
 const envelope = (incoming: string[], outgoing: string[], defaultFlow: string | null = null, outputs: Json[] = []): Json => ({
   incoming, outgoing, inputs: [], outputs, boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow,
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], standardLoop: null,
 });
 
 const userTask = (id: string, incoming: string[], outgoing: string[], defaultFlow: string | null = null, outputs: Json[] = []): Json => ({
@@ -69,7 +69,7 @@ function program(shape: Shape): Json {
     elements: [
       { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null } } } },
       userTask("Review", ["To_Review"], branches.map((branch) => `To_${branch}`), shape.defaultD === true ? "To_D" : null,
-        shape.routeOutput === undefined ? [] : [{ target: "route", source: { literal: { value: { kind: "string", value: shape.routeOutput } } }, dialect: "ioParameter", sources: [], scopeLocal: false }]),
+        shape.routeOutput === undefined ? [] : [{ target: "route", source: { expression: { body: { literal: { value: { kind: "string", value: shape.routeOutput } } } } }, dialect: "ioParameter", sources: [], scopeLocal: false }]),
       ...branches.flatMap((branch) => [
         userTask(branch, [`To_${branch}`], [`End_${branch}_In`]),
         {
