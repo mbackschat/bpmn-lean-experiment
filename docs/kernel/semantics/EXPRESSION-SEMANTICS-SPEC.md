@@ -327,7 +327,7 @@ The kernel imposes no bound on the number of instances (root decision, 2026-11-1
 |---|---|---|
 | `source.loopBodyWhitespace` | reader | a loop body with a whitespace-only text node `bpmn-moddle` drops |
 | `multiInstance.emptyCardinality` | admission | an empty `loopCardinality` |
-| `multiInstance.withoutCount` | admission | a loop declaring neither a cardinality nor a collection |
+| `multiInstance.withoutCount` | admission | a loop declaring neither a cardinality nor a collection, which BPMN 2.0.2 does not define ("either the loopCardinality Expression or the loopDataInput MUST be specified", Table 10.29, `BPMN-2.0.2.md:5723`); refused under every profile |
 | `multiInstance.countAndCollection` | admission | a loop declaring both a cardinality and a collection |
 | `multiInstance.collectionShortened` (`rolledBack`) | runtime | under `sequentialReread`, a re-read collection shorter than the next instance's index (CIB-INT-0043) |
 | `multiInstance.collectionRemoved` (`unsupported`, dynamic-only) | runtime | under `sequentialReread`, a re-read collection removed or null (CIB-LIM-0054) |
