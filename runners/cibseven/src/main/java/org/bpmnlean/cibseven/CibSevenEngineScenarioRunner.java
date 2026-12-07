@@ -254,13 +254,17 @@ final class CibSevenEngineScenarioRunner implements AutoCloseable {
             if (!advanceClock(stimulus)) {
               outcome = REJECTED;
             } else if (stimulus instanceof Start start) {
-              engineRootId = starts.start(start, definitionId);
+              engineRootId =
+                  CibSevenAuthentication.as(processEngine, start.issuer(), () -> starts.start(start, definitionId));
               stableRootId = engineRootId == null ? null : start.instanceId();
               outcome = engineRootId == null ? REJECTED : COMMITTED;
             } else if (engineRootId == null) {
               outcome = REJECTED;
             } else {
-              var execution = execute(executor, engineRootId, stableRootId, stimulus);
+              var root = engineRootId;
+              var stableRoot = stableRootId;
+              var execution = CibSevenAuthentication.as(
+                  processEngine, stimulus.issuer(), () -> execute(executor, root, stableRoot, stimulus));
               outcome = execution.outcome();
               if (execution.evidence() != null) {
                 effectExecutions.add(execution.evidence());

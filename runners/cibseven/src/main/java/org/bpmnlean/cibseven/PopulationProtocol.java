@@ -12,6 +12,7 @@ import org.bpmnlean.cibseven.ScenarioProtocol.BpmnResource;
 import org.bpmnlean.cibseven.ScenarioProtocol.CanonicalObservation;
 import org.bpmnlean.cibseven.ScenarioProtocol.CommandOutcome;
 import org.bpmnlean.cibseven.ScenarioProtocol.CorrelationMatch;
+import org.bpmnlean.cibseven.ScenarioProtocol.Issuer;
 import org.bpmnlean.cibseven.ScenarioProtocol.MessageChannel;
 import org.bpmnlean.cibseven.ScenarioProtocol.OccurrenceId;
 import org.bpmnlean.cibseven.ScenarioProtocol.Provenance;
@@ -159,7 +160,8 @@ public final class PopulationProtocol {
       List<VariableBinding> variables,
       String businessKey,
       PublishMode mode,
-      Long at) implements PopulationStep, PopulationCommand {
+      Long at,
+      Issuer issuer) implements PopulationStep, PopulationCommand {
     public PublishStep {
       Objects.requireNonNull(commandId, "commandId");
       Objects.requireNonNull(address, "address");
@@ -179,8 +181,12 @@ public final class PopulationProtocol {
 
   @JsonInclude(JsonInclude.Include.NON_NULL)
   public record BroadcastStep(
-      String commandId, BroadcastAddress address, List<VariableBinding> variables, List<Receiver> order, Long at)
-      implements PopulationStep, PopulationCommand {
+      String commandId,
+      BroadcastAddress address,
+      List<VariableBinding> variables,
+      List<Receiver> order,
+      Long at,
+      Issuer issuer) implements PopulationStep, PopulationCommand {
     public BroadcastStep {
       Objects.requireNonNull(commandId, "commandId");
       Objects.requireNonNull(address, "address");
@@ -197,7 +203,8 @@ public final class PopulationProtocol {
       List<VariableBinding> variables,
       String businessKey,
       List<Receiver> order,
-      Long at) implements PopulationStep, PopulationCommand {
+      Long at,
+      Issuer issuer) implements PopulationStep, PopulationCommand {
     public EvaluateConditionsStep {
       Objects.requireNonNull(commandId, "commandId");
       variables = ScenarioVariableBindings.requireCanonical(variables, "variables");

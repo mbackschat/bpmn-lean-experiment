@@ -194,7 +194,8 @@ final class CibSevenPopulationRunner {
         if (engineRoot != null || deployment == null) {
           return Answer.of(REJECTED);
         }
-        var started = starts.start(start, deployment.rootDefinitionId());
+        var started =
+            CibSevenAuthentication.as(engine, start.issuer(), () -> starts.start(start, deployment.rootDefinitionId()));
         return started == null
             ? Answer.of(REJECTED)
             : new Answer(COMMITTED, null, Map.of(started, step.instanceId()));
@@ -202,7 +203,8 @@ final class CibSevenPopulationRunner {
       if (engineRoot == null) {
         return Answer.of(REJECTED);
       }
-      var execution = CibSevenEngineScenarioRunner.execute(executor, engineRoot, step.instanceId(), stimulus);
+      var execution = CibSevenAuthentication.as(engine, stimulus.issuer(),
+          () -> CibSevenEngineScenarioRunner.execute(executor, engineRoot, step.instanceId(), stimulus));
       return Answer.of(execution.outcome());
     } catch (RuntimeException failed) {
       return Answer.of(CibSevenEngineScenarioRunner.rolledBack(failed));
@@ -229,12 +231,14 @@ final class CibSevenPopulationRunner {
     var at = step.at();
     return switch (stimulus) {
       case Start start -> new Start(start.commandId(), start.instanceId(), start.startEvent(), start.trigger(),
-          start.businessKey(), start.variables(), at);
-      case Command command -> new Command(command.commandId(), command.occurrence(), command.action(), at);
+          start.businessKey(), start.variables(), at, start.issuer());
+      case Command command ->
+          new Command(command.commandId(), command.occurrence(), command.action(), at, command.issuer());
       case Deliver deliver -> new Deliver(deliver.commandId(), deliver.occurrence(), deliver.trigger(),
-          deliver.correlation(), deliver.payload(), deliver.variables(), at);
-      case TimerFire fire -> new TimerFire(fire.commandId(), fire.occurrence(), fire.logicalTimeMs(), at);
-      case EffectResult result -> new EffectResult(result.commandId(), result.occurrence(), result.outcome(), at);
+          deliver.correlation(), deliver.payload(), deliver.variables(), at, deliver.issuer());
+      case TimerFire fire -> new TimerFire(fire.commandId(), fire.occurrence(), fire.logicalTimeMs(), at, fire.issuer());
+      case EffectResult result ->
+          new EffectResult(result.commandId(), result.occurrence(), result.outcome(), at, result.issuer());
     };
   }
 
