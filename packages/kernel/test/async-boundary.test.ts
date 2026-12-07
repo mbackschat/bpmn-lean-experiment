@@ -49,7 +49,7 @@ function program(order: readonly ["Task" | "Choice", "Task" | "Choice"], marks: 
   return {
     ...slice,
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [flowInto(first)], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [flowInto(first)], initiator: null, form: { key: null, fields: [], ref: null } } } },
       task,
       choice,
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [flowInto("End"), "Spare"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },

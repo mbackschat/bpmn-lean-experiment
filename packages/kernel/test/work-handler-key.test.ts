@@ -39,7 +39,7 @@ const called = (name: string) => (program: Json): Json => ({
 });
 
 const declarations: ReadonlyArray<readonly [string, (name: string) => (program: Json) => Json]> = [
-  ["a form field id", user(() => ({}), (name) => ({ formFields: [[name, "string"]] }))],
+  ["a form field id", user(() => ({}), (name) => ({ form: { key: null, fields: [[name, "string"]], ref: null } }))],
   ["an input parameter target", user((name) => ({ inputs: [mapping(name, variable("y"))] }))],
   ["an output parameter target", user((name) => ({ outputs: [mapping(name, variable("y"))] }))],
   ["an input data item", user((name) => ({ multiInstance: loop({ inputDataItem: name }) }))],
@@ -54,7 +54,7 @@ const declarations: ReadonlyArray<readonly [string, (name: string) => (program: 
  * Service Task's; `T` declares `name` as a form field id.
  */
 const messageEnd = (name: string) => (program: Json): Json => withOptions(replace(
-  user(() => ({}), (field) => ({ formFields: [[field, "string"]] }))(name)(program), "E",
+  user(() => ({}), (field) => ({ form: { key: null, fields: [[field, "string"]], ref: null } }))(name)(program), "E",
   end("E", { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, keyed: false, delegateRoot: token, fields: [], payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } })),
 { messageThrowForms: "cibForms" });
 

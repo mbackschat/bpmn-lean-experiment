@@ -219,6 +219,7 @@
     "gatewayFlows": "passThrough",
     "implementationKeys": "refused",
     "calledBusinessKey": "refused",
+    "startForm": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -240,7 +241,11 @@
             "Flow_Start_Work_Work"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -263,12 +268,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -444,7 +451,11 @@
             "Flow_Start_Notice_Handle_Notice"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -467,12 +478,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }

@@ -19,6 +19,7 @@ import {
   CalledElementResolution,
   ConfiguredTask,
   ScriptTask,
+  StartForm,
   TaskDescription,
   callWorkNamesDefinition,
   definitionRefEligibleFor,
@@ -47,6 +48,8 @@ import {
   type DefinitionRef,
   type Header,
   type Envelope,
+  type FormMetadata,
+  formMetadataDeclaresForm,
   type Mapping,
   type Program,
   type ProfileOptions,
@@ -175,17 +178,6 @@ export function jobs(fields: Envelope): string | null {
   if (cycles.some((list) => list.length > 1)) return "job.retryCycleRepeated";
   if (fields.exclusive !== null || (loop !== null && loop.exclusive !== null)) return "job.exclusive";
   if (cycles.some((list) => list.length > 0)) return "job.retryCycle";
-  return null;
-}
-
-/**
- * A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
- * (`BpmnParse.java:1009-1012`), and its start form's `camunda:formRef` (`BpmnParse.java:1050-1075`); the kernel has no
- * starting user or form reference, so both are refused while carried.
- */
-export function startExtensions(payload: StartPayload): string | null {
-  if (payload.initiator !== null) return "start.initiator";
-  if (payload.formRef !== null) return "start.formRef";
   return null;
 }
 
@@ -463,6 +455,40 @@ function literalField(admitted: (value: string) => boolean, source: ValueSource 
  */
 const formFieldTypes: readonly string[] = ["string", "long", "boolean", "date"];
 
+/** The codes one form holder's refusals carry. */
+type FormCodes = Readonly<{ key: string; ref: string; field: string }>;
+
+const userFormCodes: FormCodes = { key: "work.user.formKey", ref: "work.user.formRef", field: "work.user.formField" };
+const startFormCodes: FormCodes = { key: "start.formKey", ref: "start.formRef", field: "start.formField" };
+
+/**
+ * The one rule for a form, on a User Task and on an initial start alike, since CIB reads both with one
+ * `DefaultFormHandler` (`DefaultFormHandler.java:76-200`): an expression-valued key waits for the Task fields JUEL level,
+ * a reference names a deployed form the kernel has none of (OD6), and a field needs an id and one of `formFieldTypes`.
+ */
+function form(codes: FormCodes, metadata: FormMetadata): string | null {
+  if (metadata.key !== null && expressionText(metadata.key)) return codes.key;
+  if (metadata.ref !== null) return codes.ref;
+  if (metadata.fields.some(([key, type]) => key.length === 0 || !formFieldTypes.includes(type))) return codes.field;
+  return null;
+}
+
+/**
+ * A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
+ * (`BpmnParse.java:1009-1012`) and the kernel has no starting user for, so it is refused while carried; and its form.
+ * CIB reads a start's form only on its process's initial start (`initial`, `initialStart` in `flow.ts`) and drops any
+ * other without a trace, which every profile refuses (`start.form.notInitial`). An initial start's form follows the User
+ * Task form's rule (`form`) and is admitted only under `StartForm.InitialMetadata` (`start.form`).
+ */
+export function startExtensions(options: ProfileOptions, initial: boolean, payload: StartPayload): string | null {
+  if (payload.initiator !== null) return "start.initiator";
+  if (formMetadataDeclaresForm(payload.form) && !initial) return "start.form.notInitial";
+  const refused = form(startFormCodes, payload.form);
+  if (refused !== null) return refused;
+  if (formMetadataDeclaresForm(payload.form) && options.startForm === StartForm.Refused) return "start.form";
+  return null;
+}
+
 /**
  * The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task fields
  * JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
@@ -477,13 +503,12 @@ function userTask(options: ProfileOptions, task: UserWork): string | null {
     return "work.user.emptyCandidate";
   }
   if (!task.candidateUsers.every((user) => literalField(always, user))) return "work.user.candidateUsers";
-  if (task.formKey !== null && expressionText(task.formKey)) return "work.user.formKey";
-  if (task.formRef !== null) return "work.user.formRef";
+  const refusedForm = form(userFormCodes, task.form);
+  if (refusedForm !== null) return refusedForm;
   if (!literalField(utcInstant, task.dueDate)) return "work.user.dueDate";
   if (!literalField(utcInstant, task.followUpDate)) return "work.user.followUpDate";
   if (!literalField(javaInt, task.priority)) return "work.user.priority";
   if (!task.candidateGroups.every((group) => literalField(always, group))) return "work.user.candidateGroupExpression";
-  if (task.formFields.some(([key, type]) => key.length === 0 || !formFieldTypes.includes(type))) return "work.user.formField";
   if (options.taskDescription === TaskDescription.Published && task.description !== null) return "work.user.description";
   if (task.name !== null && expressionText(task.name)) return "work.user.name";
   return null;

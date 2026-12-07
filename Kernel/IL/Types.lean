@@ -349,13 +349,14 @@ structure GatewayPayload where
   incoming : List FlowId := []
   outgoing : List FlowId := []
 
-/-- `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`) and `formRef` the start form's
-reference (`BpmnParse.java:1050-1075`); admission refuses both (`start.initiator`, `start.formRef`). -/
+/-- `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`), which admission refuses
+(`start.initiator`), and `form` the start's form, which CIB reads only on its process's initial start
+(`BpmnParse.java:1052-1074`); admission refuses it on any other start (`start.form.notInitial`). -/
 structure StartPayload where
   subscription : Option Subscription
   outgoing : List FlowId := []
   initiator : Option String := none
-  formRef : Option FormRef := none
+  form : FormMetadata := {}
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows. `Header.id` is unique in the
 program, so that two versions of one called definition can coexist. -/

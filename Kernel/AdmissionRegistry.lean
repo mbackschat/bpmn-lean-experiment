@@ -324,7 +324,9 @@ def element (program : Program) (throws : List Element) : Element → Option Str
   | .gateway header payload =>
     Admission.Data.origin program header <|> Admission.Flow.gateway program payload
   | .start header payload =>
-    Admission.Data.origin program header <|> Admission.Work.startExtensions payload <|> Admission.Flow.startCombination program header <|>
+    Admission.Data.origin program header <|>
+      Admission.Work.startExtensions program.options (Admission.Flow.initialStart program header) payload <|>
+      Admission.Flow.startCombination program header <|>
       Admission.Scopes.subProcessStart program header payload <|> (payload.subscription.bind fun subscription =>
         Admission.Subscriptions.start program.options (subscriptionReading program (some header.id)) header.parent.isSome subscription <|>
           subscriptionData program header (some header.id) subscription) <|>

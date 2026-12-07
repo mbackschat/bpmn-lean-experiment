@@ -30,8 +30,8 @@ const loop = (mode: string, collection: string, item: string): Json => ({
 });
 const read = (target: string, name: string): Json =>
   ({ target, source: { juel: { nodes: [{ identifier: { name } }] } }, dialect: "ioParameter", sources: [], scopeLocal: false });
-const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null,
-  formFields: [], dueDate: null, followUpDate: null, priority: null, formRef: null, description: null } } };
+const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
+  dueDate: null, followUpDate: null, priority: null, description: null } } };
 
 /** `<id>Start → inner → <id>End` inside the Scope `id`, which loops over `collection` with the item `item`. */
 function subProcess(id: string, parent: string | null, mode: string, collection: string, item: string, inner: Json[],
@@ -41,7 +41,7 @@ function subProcess(id: string, parent: string | null, mode: string, collection:
       { scope: { header: header(id, "subProcess", parent), payload: { kind: "embedded", children: [`${id}Start`, innerId, `${id}End`],
         localVariables: [], items: [],
         envelope: envelope([flowIn], [flowOut], { multiInstance: loop(mode, collection, item) }) } } },
-      { start: { header: header(`${id}Start`, "startEvent", id), payload: { subscription: null, outgoing: [`${id}_in`], initiator: null, formRef: null } } },
+      { start: { header: header(`${id}Start`, "startEvent", id), payload: { subscription: null, outgoing: [`${id}_in`], initiator: null, form: { key: null, fields: [], ref: null } } } },
       ...inner,
       { event: { header: header(`${id}End`, "endEvent", id), payload: { role: { throw: { record: "none" } }, placement: "finish",
         incoming: [`${id}_out`], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
@@ -68,7 +68,7 @@ function program(mode: string, nested = false): Json {
     options: { ...(slice["options"] as Json), evaluator: "juel", multiInstanceBinding: "loopReferences",
       multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" },
     elements: [
-      { start: { header: header("Start", "startEvent", null), payload: { subscription: null, outgoing: ["To_S"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent", null), payload: { subscription: null, outgoing: ["To_S"], initiator: null, form: { key: null, fields: [], ref: null } } } },
       ...outer.elements,
       { event: { header: header("End", "endEvent", null), payload: { role: { throw: { record: "none" } }, placement: "finish",
         incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },

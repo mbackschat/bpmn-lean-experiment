@@ -483,6 +483,16 @@ inductive ImplementationKeys where
   | opaque
   deriving DecidableEq
 
+/-- Whether a process's initial Start Event may carry a form (`StartPayload.form`), which CIB reads there
+(`BpmnParse.java:1052-1074`) and applies only through `FormService`; a form on any other start is refused under every
+value (`start.form.notInitial`). -/
+inductive StartForm where
+  /-- Refused (`start.form`), as before the start form was carried. -/
+  | refused
+  /-- Admitted as passive metadata of the definition under the User Task form's one rule (`Admission.Work.form`). -/
+  | initialMetadata
+  deriving DecidableEq
+
 /-- Where the search for an Escalation raised deeper inside an Event Sub-Process that matches that same handler goes.
 Both readings are refused at run time today (`escalation-rethrow-reenters-handler`). -/
 inductive HandlerEscalation where
@@ -596,6 +606,7 @@ structure ProfileOptions where
   gatewayFlows : GatewayFlows := .mergeOrSplit
   implementationKeys : ImplementationKeys := .refused
   calledBusinessKey : CalledBusinessKey := .refused
+  startForm : StartForm := .refused
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
   admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
   defaultRetryCycle : Option String := none

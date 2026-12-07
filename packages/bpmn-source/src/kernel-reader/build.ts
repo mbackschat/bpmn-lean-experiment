@@ -40,16 +40,6 @@ export function retryCycles(ctx: ReadContext, element: ElementRecord): string[] 
   return ctx.extensions(element, "failedJobRetryTimeCycle").map((cycle) => typeof cycle.$body === "string" ? cycle.$body : "");
 }
 
-/**
- * A `camunda:formRef` with its `formRefBinding` and `formRefVersion`, each as written (`BpmnParse.java:2851-2886`); the two
- * are read only beside a `formRef`, so without one they stay unconsumed and the reader refuses them.
- */
-export function formRef(ctx: ReadContext, element: ElementRecord): KernelJson {
-  const key = ctx.attribute(element, "formRef");
-  if (key === null) return null;
-  return { key, binding: ctx.attribute(element, "formRefBinding"), version: ctx.attribute(element, "formRefVersion") };
-}
-
 /** An Activity's or Scope's envelope around its flow lists; `extra` overrides the empty mapping defaults. */
 export function envelopeFor(
   ctx: ReadContext,

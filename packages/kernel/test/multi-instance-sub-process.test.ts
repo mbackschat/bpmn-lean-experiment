@@ -21,8 +21,8 @@ const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json
   incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
   defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
 });
-const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null,
-  formFields: [], dueDate: null, followUpDate: null, priority: null, formRef: null, description: null } } };
+const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
+  dueDate: null, followUpDate: null, priority: null, description: null } } };
 
 /** `Start → S → End`; `S` loops over `items` and runs `Inner → Review → InnerEnd`. */
 function program(mode: string, kind: Json | string = "embedded", loop: Json = {}): Json {
@@ -31,7 +31,7 @@ function program(mode: string, kind: Json | string = "embedded", loop: Json = {}
     options: { ...(slice["options"] as Json), evaluator: "juel", multiInstanceBinding: "loopReferences",
       multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_S"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_S"], initiator: null, form: { key: null, fields: [], ref: null } } } },
       { scope: { header: header("S", "subProcess"), payload: { kind, children: ["Inner", "Review", "InnerEnd"],
         localVariables: [], items: [], envelope: envelope(["To_S"], ["To_End"], { multiInstance: {
           mode, count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: "item",
@@ -40,7 +40,7 @@ function program(mode: string, kind: Json | string = "embedded", loop: Json = {}
           inputDataItemName: null, associations: [],
           behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [], ...loop,
         } }) } } },
-      { start: { header: header("Inner", "startEvent", "S"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, formRef: null } } },
+      { start: { header: header("Inner", "startEvent", "S"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null } } } },
       { activity: { header: header("Review", "userTask", "S"), payload: { work: user, envelope: envelope(["To_Review"], ["To_InnerEnd"]) } } },
       { event: { header: header("InnerEnd", "endEvent", "S"), payload: { role: { throw: { record: "none" } }, placement: "finish",
         incoming: ["To_InnerEnd"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },

@@ -404,21 +404,45 @@ export function startFlows(program: Program, header: Header, payload: StartPaylo
   return program.options.levelEnd === LevelEnd.Required && !ends ? "start.withoutEnd" : null;
 }
 
+/** The starts at `header`'s process level or in its Sub-Process, `header`'s own included, in program order. */
+export function siblingStarts(program: Program, header: Header): (readonly [Header, StartPayload])[] {
+  const here = place(program, header.id);
+  return program.elements.flatMap((element): (readonly [Header, StartPayload])[] => {
+    const other = elementStart(element);
+    return other !== null && place(program, other[0].id) === here ? [other] : [];
+  });
+}
+
+/**
+ * Whether CIB's `selectInitial` can take a start of this kind as its process's initial: a None or a Timer start
+ * (`BpmnParse.java:984-995`; probe 2026-12-07: a Timer start beside an earlier Message start is the initial).
+ */
+export const initialKind = (payload: StartPayload): boolean =>
+  payload.subscription === null || triggerTimer(payload.subscription.trigger) !== null;
+
 /**
  * Pinned CIB parses one initial start per process, a None or Timer Start (`BpmnParse#selectInitial`), and one start per
  * Sub-Process (`BpmnParse#parseScopeStartEvent`); BPMN 2.0.2 §10.5.2 admits several, which lie outside the target
  * (PC-BASIC-01).
  */
 export function startCombination(program: Program, header: Header): string | null {
-  const here = place(program, header.id);
-  const siblings = program.elements.flatMap((element): StartPayload[] => {
-    const other = elementStart(element);
-    return other !== null && place(program, other[0].id) === here ? [other[1]] : [];
-  });
-  const initial = (payload: StartPayload): boolean =>
-    payload.subscription === null || triggerTimer(payload.subscription.trigger) !== null;
+  const siblings = siblingStarts(program, header);
   if (header.parent !== null) return siblings.length >= 2 ? "start.subProcessCombination" : null;
-  return siblings.filter(initial).length >= 2 ? "start.rootCombination" : null;
+  return siblings.filter(([, payload]) => initialKind(payload)).length >= 2 ? "start.rootCombination" : null;
+}
+
+/**
+ * Whether `header` is the start CIB treats as its process level's initial (`BpmnParse#selectInitial`,
+ * `BpmnParse.java:984-1003`), the one start whose form it reads (`parseStartFormHandlers`, `:1052-1074`): the level's
+ * None or Timer start, else its only start. A Sub-Process's or an Event Sub-Process's start never is
+ * (`parseScopeStartEvent` reads no form).
+ */
+export function initialStart(program: Program, header: Header): boolean {
+  if (header.parent !== null) return false;
+  const siblings = siblingStarts(program, header);
+  const initial = siblings.filter(([, payload]) => initialKind(payload));
+  if (initial.length === 1) return initial[0]![0].id === header.id;
+  return initial.length === 0 && siblings.length === 1 && siblings[0]![0].id === header.id;
 }
 
 // Links.

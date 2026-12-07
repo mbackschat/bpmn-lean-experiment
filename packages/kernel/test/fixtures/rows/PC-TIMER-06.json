@@ -219,6 +219,7 @@
     "gatewayFlows": "passThrough",
     "implementationKeys": "refused",
     "calledBusinessKey": "refused",
+    "startForm": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -240,7 +241,11 @@
             "Flow_Start_Hosts_Fork_Hosts"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -289,12 +294,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -441,12 +448,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -523,12 +532,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -605,12 +616,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -687,12 +700,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -893,12 +908,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -975,12 +992,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1212,12 +1231,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1294,12 +1315,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1376,12 +1399,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1570,7 +1595,11 @@
             "Flow_Start_Inner_Fork_Inner"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -1616,12 +1645,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1671,12 +1702,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1780,12 +1813,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1862,12 +1897,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1944,12 +1981,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -2056,12 +2095,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -2144,12 +2185,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -2226,12 +2269,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -2336,7 +2381,11 @@
             "Flow_Start_Child_Child_Work"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -2359,12 +2408,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }

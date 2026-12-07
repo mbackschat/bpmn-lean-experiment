@@ -14,24 +14,36 @@ public section
 namespace Kernel
 
 /-- A `camunda:formRef` and the `formRefBinding` and `formRefVersion` beside it, each the attribute's text
-(`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`). -/
+(`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`): the kernel has no
+deployed form definition to resolve it against (OD6). -/
 -- guard-exception(19): refused whole with its holder (`start.formRef`, `work.user.formRef`), so no field is read.
 structure FormRef where
   key : String
   binding : Option String := none
   version : Option String := none
 
+/-- A form as CIB's one `DefaultFormHandler` reads it on a User Task and on a process's initial Start Event
+(`DefaultFormHandler.java:76-200`, `BpmnParse.java:1052-1074`): its `camunda:formKey` text, its fields' `(id, type)` pairs in
+document order and its `camunda:formRef`. One admission rule reads it for both holders (`Admission.Work.form`); every
+other detail of the form is inert (`bpmn-source`'s `form.ts`). -/
+structure FormMetadata where
+  key : Option String := none
+  fields : List (String × String) := []
+  ref : Option FormRef := none
+
+/-- Whether a holder declares a form: a key, a field or a reference. -/
+def FormMetadata.declaresForm (form : FormMetadata) : Bool :=
+  form.key.isSome || !form.fields.isEmpty || form.ref.isSome
+
 structure UserWork where
   name : Option String := none
   assignee : Option ValueSource := none
   candidateUsers : List ValueSource := []
   candidateGroups : List ValueSource := []
-  formKey : Option String := none
-  formFields : List (String × String) := []
+  form : FormMetadata := {}
   dueDate : Option ValueSource := none
   followUpDate : Option ValueSource := none
   priority : Option ValueSource := none
-  formRef : Option FormRef := none
   /-- The task's `documentation` as CIB joins it (`BpmnParse#parseDocumentation`: each text trimmed, a blank line
   between); what it means is the profile's `TaskDescription`. -/
   description : Option ValueSource := none
@@ -166,7 +178,7 @@ def Work.isUser : Work → Bool
 /-- The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script,
 Business Rule or Service Task's result variable. -/
 def Work.results : Work → List String
-  | .user task => task.formFields.map (·.1)
+  | .user task => task.form.fields.map (·.1)
   | .script work => work.resultVariable.toList
   | .rule work => work.resultVariable.toList
   | .service work => work.resultVariable.toList

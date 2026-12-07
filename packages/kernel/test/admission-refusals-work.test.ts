@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, callWork, computed, criterion, definitionRef, end, flow, foreign, itemDecl, itemRef, loop, mapping, qName, receiveWork, refusalOf,
+  activity, append, base, callWork, computed, criterion, definitionRef, end, flow, foreign, form, itemDecl, itemRef, loop, mapping, qName, receiveWork, refusalOf,
   refusalTests, ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -422,8 +422,8 @@ const rows: readonly Row[] = [
   {
     code: "work.user.formKey",
     description: "a User Task whose form key is an expression",
-    mutate: user({ formKey: "embedded:app:${form}.html" }),
-    control: user({ formKey: "embedded:app:forms/review.html" }),
+    mutate: user({ form: form({ key: "embedded:app:${form}.html" }) }),
+    control: user({ form: form({ key: "embedded:app:forms/review.html" }) }),
   },
   {
     code: "work.user.dueDate",
@@ -482,20 +482,20 @@ const rows: readonly Row[] = [
   {
     code: "work.user.formField",
     description: "a User Task form field without a type",
-    mutate: user({ formFields: [["route", ""]] }),
-    control: user({ formFields: [["route", "string"], ["urgent", "boolean"], ["count", "long"], ["due", "date"]] }),
+    mutate: user({ form: form({ fields: [["route", ""]] }) }),
+    control: user({ form: form({ fields: [["route", "string"], ["urgent", "boolean"], ["count", "long"], ["due", "date"]] }) }),
   },
   {
     code: "work.user.formField",
     description: "a User Task form field of an enumeration type, whose values the kernel does not carry",
-    mutate: user({ formFields: [["route", "enum"]] }),
-    control: user({ formFields: [["route", "string"]] }),
+    mutate: user({ form: form({ fields: [["route", "enum"]] }) }),
+    control: user({ form: form({ fields: [["route", "string"]] }) }),
   },
   {
     code: "work.user.formField",
     description: "a User Task form field without an id",
-    mutate: user({ formFields: [["", "string"]] }),
-    control: user({ formFields: [["route", "string"]] }),
+    mutate: user({ form: form({ fields: [["", "string"]] }) }),
+    control: user({ form: form({ fields: [["route", "string"]] }) }),
   },
   {
     code: "work.user.description",
@@ -599,7 +599,7 @@ const rows: readonly Row[] = [
   // Carried and refused (AD3, E12).
   {
     code: "work.user.formRef", description: "a User Task whose form is a camunda:formRef",
-    mutate: withTask(userWork({ formRef: { key: "invoice", binding: "latest", version: null } })),
+    mutate: withTask(userWork({ form: form({ ref: { key: "invoice", binding: "latest", version: null } }) })),
     control: withTask(userWork()),
   },
   {

@@ -17,7 +17,7 @@ import {
   MultiInstanceCount, MultiInstanceCounters, MultiInstanceFinalBody, MultiInstanceInputFailure, MultiInstanceOutputs,
   OutputContext, RaisedCallOutputs, ResultValues, ScopeStart, ScriptTask, SignalDelivery, SignalNames, SignalPayload,
   SubmissionRule, TaskDescription, TechnicalFailure, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow,
-  GatewayFlows, ImplementationKeys, CalledBusinessKey, TransactionMethods, UndeclaredWrite, UnhandledError, assertNever,
+  GatewayFlows, ImplementationKeys, CalledBusinessKey, StartForm, TransactionMethods, UndeclaredWrite, UnhandledError, assertNever,
   type CompensationHandlerFailure, type ProfileOptions,
 } from "../il/types.js";
 
@@ -146,6 +146,7 @@ const orderClasses: readonly OrderClass[] = [
   { selects: (selected) => selected.gatewayFlows === GatewayFlows.PassThrough, needs: null },
   { selects: (selected) => selected.implementationKeys === ImplementationKeys.Opaque, needs: null },
   { selects: (selected) => selected.calledBusinessKey === CalledBusinessKey.Evaluated, needs: null },
+  { selects: (selected) => selected.startForm === StartForm.InitialMetadata, needs: null },
 ];
 
 /** The first selected option value whose meaning needs another run order than `selected.branchSchedule`. */

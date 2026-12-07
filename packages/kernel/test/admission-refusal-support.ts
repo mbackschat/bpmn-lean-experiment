@@ -88,11 +88,14 @@ export const envelope = (over: Json = {}): Json => ({
 export const boundary = (id: string, trigger: Json | string, over: Json = {}, outputs: Json[] = []): Json =>
   ({ id, sourceId: id, subscription: subscription(trigger, outputs), interrupting: true, outgoing: [], ...over });
 
+/** A `FormMetadata` with `over` merged into the empty form. */
+export const form = (over: Json = {}): Json => ({ key: null, fields: [], ref: null, ...over });
+
 export const userWork = (over: Json = {}): Json => ({
   user: {
     payload: {
-      name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-      followUpDate: null, priority: null, formRef: null, description: null, ...over,
+      name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
+      followUpDate: null, priority: null, description: null, ...over,
     },
   },
 });
@@ -144,7 +147,7 @@ export const activity = (id: string, work: Json | string, env: Json = {}, parent
 export const start = (id: string, trigger: Json | string | null = null, outputs: Json[] = [], parent: string | null = null): Json => ({
   start: {
     header: header(id, "startEvent", parent),
-    payload: { subscription: trigger === null ? null : subscription(trigger, outputs), outgoing: ["f1"], initiator: null, formRef: null },
+    payload: { subscription: trigger === null ? null : subscription(trigger, outputs), outgoing: ["f1"], initiator: null, form: { key: null, fields: [], ref: null } },
   },
 });
 

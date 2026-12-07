@@ -263,17 +263,36 @@ def startFlows (program : Program) (header : Header) (payload : StartPayload) : 
   else if program.options.levelEnd == .required && !ends then some "start.withoutEnd"
   else none
 
+/-- The starts at `header`'s process level or in its Sub-Process, `header`'s own included, in program order. -/
+def siblingStarts (program : Program) (header : Header) : List (Header × StartPayload) :=
+  let here := place program header.id
+  program.elements.filterMap fun element =>
+    element.start?.bind fun (other, payload) => if place program other.id == here then some (other, payload) else none
+
+/-- Whether CIB's `selectInitial` can take a start of this kind as its process's initial: a None or a Timer start
+(`BpmnParse.java:984-995`; probe 2026-12-07: a Timer start beside an earlier Message start is the initial). -/
+def initialKind (payload : StartPayload) : Bool := payload.subscription.all (·.trigger.timer?.isSome)
+
 /-- Pinned CIB parses one initial start per process, a None or Timer Start (`BpmnParse#selectInitial`), and one start
 per Sub-Process (`BpmnParse#parseScopeStartEvent`); BPMN 2.0.2 §10.5.2 admits several, which lie outside the target
 (PC-BASIC-01). -/
 def startCombination (program : Program) (header : Header) : Option String :=
-  let here := place program header.id
-  let siblings := program.elements.filterMap fun element =>
-    element.start?.bind fun (other, payload) => if place program other.id == here then some payload else none
-  let initial (payload : StartPayload) : Bool := payload.subscription.all (·.trigger.timer?.isSome)
+  let siblings := siblingStarts program header
   if header.parent.isSome then (if siblings.length ≥ 2 then some "start.subProcessCombination" else none)
-  else if (siblings.filter initial).length ≥ 2 then some "start.rootCombination"
+  else if (siblings.filter (initialKind ·.2)).length ≥ 2 then some "start.rootCombination"
   else none
+
+/-- Whether `header` is the start CIB treats as its process level's initial (`BpmnParse#selectInitial`,
+`BpmnParse.java:984-1003`), the one start whose form it reads (`parseStartFormHandlers`, `:1052-1074`): the level's
+None or Timer start, else its only start. A Sub-Process's or an Event Sub-Process's start never is
+(`parseScopeStartEvent` reads no form). -/
+def initialStart (program : Program) (header : Header) : Bool :=
+  let siblings := siblingStarts program header
+  header.parent.isNone &&
+    match siblings.filter (initialKind ·.2), siblings with
+    | [(initial, _)], _ => initial.id == header.id
+    | [], [(only, _)] => only.id == header.id
+    | _, _ => false
 
 /-! ## Links -/
 

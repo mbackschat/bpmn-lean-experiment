@@ -102,14 +102,6 @@ def jobs (envelope : Envelope) : Option String :=
   else if cycles.any (!·.isEmpty) then some "job.retryCycle"
   else none
 
-/-- A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
-(`BpmnParse.java:1009-1012`), and its start form's `camunda:formRef` (`BpmnParse.java:1050-1075`); the kernel has no
-starting user or form reference, so both are refused while carried. -/
-def startExtensions (payload : StartPayload) : Option String :=
-  if payload.initiator.isSome then some "start.initiator"
-  else if payload.formRef.isSome then some "start.formRef"
-  else none
-
 /-- The names CIB installs from the model as variables an expression may read: every element's parameter targets and
 loop item names, and its work's names (`workNames`). A process-level item is none, since CIB parses no Property, Data
 Object or process I/O specification (`BpmnParse.java:726`). -/
@@ -317,6 +309,36 @@ field's values are not carried. CIB refuses a field without an id or type at dep
 (`DefaultFormHandler#parseFormField`, `FormTypes#parseFormPropertyType`). -/
 def formFieldTypes : List String := ["string", "long", "boolean", "date"]
 
+/-- The codes one form holder's refusals carry. -/
+structure FormCodes where
+  key : String
+  ref : String
+  field : String
+
+def userFormCodes : FormCodes := { key := "work.user.formKey", ref := "work.user.formRef", field := "work.user.formField" }
+def startFormCodes : FormCodes := { key := "start.formKey", ref := "start.formRef", field := "start.formField" }
+
+/-- The one rule for a form, on a User Task and on an initial start alike, since CIB reads both with one
+`DefaultFormHandler` (`DefaultFormHandler.java:76-200`): an expression-valued key waits for the Task fields JUEL level, a
+reference names a deployed form the kernel has none of (OD6), and a field needs an id and one of `formFieldTypes`. -/
+def form (codes : FormCodes) (metadata : FormMetadata) : Option String :=
+  if (metadata.key.map expressionText).getD false then some codes.key
+  else if metadata.ref.isSome then some codes.ref
+  else if metadata.fields.any (fun (key, type) => key.isEmpty || !formFieldTypes.contains type) then some codes.field
+  else none
+
+/-- A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
+(`BpmnParse.java:1009-1012`) and the kernel has no starting user for, so it is refused while carried; and its form. CIB
+reads a start's form only on its process's initial start (`initial`, `Admission.Flow.initialStart`) and drops any other
+without a trace, which every profile refuses (`start.form.notInitial`). An initial start's form follows the User Task
+form's rule (`form`) and is admitted only under `StartForm.initialMetadata` (`start.form`). -/
+def startExtensions (options : ProfileOptions) (initial : Bool) (payload : StartPayload) : Option String :=
+  if payload.initiator.isSome then some "start.initiator"
+  else if payload.form.declaresForm && !initial then some "start.form.notInitial"
+  else if let some code := form startFormCodes payload.form then some code
+  else if payload.form.declaresForm && options.startForm == .refused then some "start.form"
+  else none
+
 /-- The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task
 fields JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
 evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written. A candidate entry that Java's `trim`
@@ -327,14 +349,11 @@ def userTask (options : ProfileOptions) (task : UserWork) : Option String :=
   else if (task.candidateUsers ++ task.candidateGroups).any (literalField String.isEmpty ∘ some) then
     some "work.user.emptyCandidate"
   else if !task.candidateUsers.all (literalField always ∘ some) then some "work.user.candidateUsers"
-  else if (task.formKey.map expressionText).getD false then some "work.user.formKey"
-  else if task.formRef.isSome then some "work.user.formRef"
+  else if let some code := form userFormCodes task.form then some code
   else if !literalField utcInstant task.dueDate then some "work.user.dueDate"
   else if !literalField utcInstant task.followUpDate then some "work.user.followUpDate"
   else if !literalField javaInt task.priority then some "work.user.priority"
   else if !task.candidateGroups.all (literalField always ∘ some) then some "work.user.candidateGroupExpression"
-  else if task.formFields.any (fun (key, type) => key.isEmpty || !formFieldTypes.contains type) then
-    some "work.user.formField"
   else if options.taskDescription == .published && task.description.isSome then some "work.user.description"
   else if (task.name.map expressionText).getD false then some "work.user.name"
   else none

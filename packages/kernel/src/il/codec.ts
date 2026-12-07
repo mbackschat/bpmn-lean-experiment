@@ -59,6 +59,7 @@ import {
   GatewayFlows,
   ImplementationKeys,
   CalledBusinessKey,
+  StartForm,
   ScriptTask,
   ConfiguredTask,
   InclusiveJoinReach,
@@ -120,6 +121,7 @@ import {
   type GatewayKind,
   type Header,
   type InstanceCount,
+  type FormMetadata,
   type FormRef,
   type Mapping,
   type MessageThrow,
@@ -374,6 +376,7 @@ const callBinding = inductive<CallBinding>("CallBinding", {
 });
 
 const formRef = struct<FormRef>("FormRef", { key: string, binding: option(string), version: option(string) });
+const formMetadata = struct<FormMetadata>("FormMetadata", { key: option(string), fields: list(pair(string, string)), ref: option(formRef) });
 
 const work = inductive<Work>("Work", {
   [WorkTag.None]: {},
@@ -384,12 +387,10 @@ const work = inductive<Work>("Work", {
       assignee: option(valueSource),
       candidateUsers: list(valueSource),
       candidateGroups: list(valueSource),
-      formKey: option(string),
-      formFields: list(pair(string, string)),
+      form: formMetadata,
       dueDate: option(valueSource),
       followUpDate: option(valueSource),
       priority: option(valueSource),
-      formRef: option(formRef),
       description: option(valueSource),
     }),
   },
@@ -581,7 +582,7 @@ const element = inductive<Element>("Element", {
       subscription: option(subscription),
       outgoing: list(string),
       initiator: option(string),
-      formRef: option(formRef),
+      form: formMetadata,
     }),
   },
 });
@@ -657,6 +658,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   gatewayFlows: members("GatewayFlows", GatewayFlows),
   implementationKeys: members("ImplementationKeys", ImplementationKeys),
   calledBusinessKey: members("CalledBusinessKey", CalledBusinessKey),
+  startForm: members("StartForm", StartForm),
   defaultRetryCycle: option(string),
   inertExtensions: list(struct("InertExtension", { elementType: string, name: qName, form: members("ExtensionForm", ExtensionForm) })),
 });

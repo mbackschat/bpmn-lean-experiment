@@ -35,8 +35,8 @@ const userTask = (id: string, incoming: string[], outgoing: string[], over: Shap
       work: {
         user: {
           payload: {
-            name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-            followUpDate: null, priority: null, formRef: null, description: null,
+            name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
+            followUpDate: null, priority: null, description: null,
           },
         },
       },
@@ -56,7 +56,7 @@ function program(shape: Shape): Json {
       ...(slice["options"] as Json), submission: "installsVariables", undeclaredWrite: "atInstanceRoot", conditionOrder: "beforeOutputs",
     },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null } } } },
       userTask("Review", ["To_Review"], ["To_A", "To_D"], shape),
       ...branches.flatMap((branch) => [
         userTask(branch, [`To_${branch}`], [`End_${branch}_In`]),

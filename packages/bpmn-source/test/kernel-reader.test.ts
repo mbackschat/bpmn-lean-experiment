@@ -431,6 +431,7 @@ test("the profile options are the full record, each non-default selected by the 
     gatewayFlows: "mergeOrSplit",
     implementationKeys: "refused",
     calledBusinessKey: "refused",
+    startForm: "refused",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
@@ -497,6 +498,7 @@ test("the profile options are the full record, each non-default selected by the 
     gatewayFlows: "mergeOrSplit",
     implementationKeys: "refused",
     calledBusinessKey: "refused",
+    startForm: "refused",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
@@ -584,12 +586,10 @@ test("every User Task assignment and date attribute the BPMN sets is populated",
     assignee: { expression: { body: { variable: { name: "who" } } } },
     candidateUsers: [{ literal: { value: "a" } }, { literal: { value: "b" } }],
     candidateGroups: [{ literal: { value: "g" } }],
-    formKey: "form",
-    formFields: [],
+    form: { key: "form", fields: [], ref: null },
     dueDate: { literal: { value: "2030-01-01" } },
     followUpDate: { expression: { body: { variable: { name: "later" } } } },
     priority: { literal: { value: "7" } },
-    formRef: null,
     description: null,
   });
 });
@@ -600,7 +600,7 @@ test("under CIB-EXT-0051 an Activiti extension attribute and element read as the
   </bpmn:userTask>`), ["CIB-EXT-0051"]);
   const work = element(p, "U").activity.payload.work.user.payload;
   assert.deepEqual(work.assignee, { literal: { value: "ann" } });
-  assert.deepEqual(work.formFields, [["route", "string"]]);
+  assert.deepEqual(work.form.fields, [["route", "string"]]);
 });
 
 test("a User Task's documentation reads as CIB joins it: each text trimmed, a blank line once the text is non-empty", async () => {
@@ -630,9 +630,9 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
     <bpmn:intermediateCatchEvent id="C"><bpmn:dataOutput id="Out" itemSubjectRef="Order"/><bpmn:messageEventDefinition messageRef="M"/></bpmn:intermediateCatchEvent>`,
   `<bpmn:itemDefinition id="Order"/><bpmn:message id="M" name="M" itemRef="Order"/>`));
   const started = element(p, "S").start.payload;
-  assert.deepEqual([started.initiator, started.formRef], ["starter", { key: "request", binding: "version", version: "3" }]);
+  assert.deepEqual([started.initiator, started.form.ref], ["starter", { key: "request", binding: "version", version: "3" }]);
   const user = element(p, "U").activity.payload;
-  assert.deepEqual(user.work.user.payload.formRef, { key: "invoice", binding: "latest", version: null });
+  assert.deepEqual(user.work.user.payload.form.ref, { key: "invoice", binding: "latest", version: null });
   assert.deepEqual([user.envelope.exclusive, user.envelope.retryCycles], [false, ["R3/PT10S"]]);
   assert.deepEqual([user.envelope.multiInstance.exclusive, user.envelope.multiInstance.retryCycles], [true, ["PT1M,PT5M"]]);
   assert.deepEqual(user.envelope.inputs.map((entry: Json) => entry.target), ["a"]);

@@ -3,14 +3,16 @@
  * Signal start is addressed by its Signal, a Timer start takes exactly the schedules its host resolves (PC-TIMER-04),
  * and a Conditional start is admitted only where the profile evaluates it over submitted variables (CIB-EXT-0044),
  * never with `camunda:variableEvents` and never twice with one predicate in one process (CIB-LIM-0027). Predicates
- * compare structurally, so a different literal lexeme or JUEL node keeps two starts apart.
+ * compare structurally, so a different literal lexeme or JUEL node keeps two starts apart. A start's form is admitted
+ * only on the start CIB takes as its process's initial one, its None or Timer start, else its only start (probes of
+ * 2026-12-07 read CIB's `initialActivityId`), and only where the profile selects `StartForm.initialMetadata`.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  append, base, computed, condition, cycle, date, duration, flow, juel, mapping, message, qName, refusalOf, refusalTests, replace, signal,
-  start, text, variable, withFlows, withOptions, wired,
+  append, base, computed, condition, cycle, date, duration, endAfter, eventSubProcess, flow, form, juel, mapping, message, qName,
+  refusalOf, refusalTests, replace, scope, signal, start, task, text, variable, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { admitAll, decodeProgram } from "./lean-paired.ts";
@@ -28,6 +30,27 @@ const starting = (trigger: Json | string, outputs: Json[] = []) => (program: Jso
 /** A second root start `S2` on `trigger`, leading to the Task. */
 const secondStart = (trigger: Json | string) => (program: Json): Json =>
   withFlows(append(program, start("S2", trigger)), flow("f9", "S2", "T"));
+
+/** A literal start form key. */
+const keyedForm = form({ key: "embedded:app:forms/request.html" });
+
+/** A start element carrying the form `metadata`. */
+const withForm = (element: Json, metadata: Json): Json => initiated(element, { form: metadata });
+
+/** The profile selection admitting an initial start's form (`StartForm.initialMetadata`). */
+const startForms = (placed: (program: Json) => Json) => (program: Json): Json =>
+  placed(withOptions(program, { startForm: "initialMetadata" }));
+
+/** The root start `S`, waiting for `trigger`, carries the form `metadata`. */
+const formed = (metadata: Json, trigger: Json | null = null) => (program: Json): Json =>
+  replace(program, "S", withForm(start("S", trigger), metadata));
+
+/** A named Message trigger. */
+const requested = (): Json => message({ messageRef: "M", name: text("M") });
+
+/** `T` becomes a Scope of `kind` whose start `XS`, waiting for `trigger` and carrying a form, ends at once. */
+const scopedStart = (kind: Json | string, trigger: Json | null) => (program: Json): Json =>
+  endAfter(append(task(scope("T", kind))(program), withForm(start("XS", trigger, [], "T"), keyedForm)), "XS");
 
 /** The profile selection that evaluates a Conditional root start over submitted variables (CIB-EXT-0044). */
 const submitted = (placed: (program: Json) => Json) => (program: Json): Json =>
@@ -144,9 +167,56 @@ refusalTests("starts", [
   {
     code: "start.formRef",
     description: "a root start whose form is a camunda:formRef",
-    mutate: (program) => replace(program, "S", initiated(start("S"), { formRef: { key: "request", binding: "deployment", version: null } })),
+    mutate: startForms(formed(form({ ref: { key: "request", binding: "deployment", version: null } }))),
+  },
+  // A start form (Q9): passive metadata on the initial start only, under one rule with a User Task's form.
+  {
+    code: "start.form",
+    description: "an initial start's form under a profile that refuses start forms",
+    mutate: formed(keyedForm),
+    control: startForms(formed(keyedForm)),
+  },
+  {
+    code: "start.formKey",
+    description: "an initial start whose form key is an expression",
+    mutate: startForms(formed(form({ key: "embedded:app:${form}.html" }))),
+    control: startForms(formed(keyedForm)),
+  },
+  {
+    code: "start.formField",
+    description: "an initial start's form field of an enumeration type, whose values the kernel does not carry",
+    mutate: startForms(formed(form({ fields: [["route", "enum"]] }))),
+    control: startForms(formed(form({ fields: [["route", "string"], ["urgent", "boolean"], ["count", "long"], ["due", "date"]] }))),
+  },
+  {
+    code: "start.form.notInitial",
+    description: "a form on a Message start beside the process's None start, which CIB takes as initial",
+    mutate: startForms((program) => withFlows(append(program, withForm(start("S2", requested()), keyedForm)), flow("f9", "S2", "T"))),
+    control: startForms((program) => withFlows(append(formed(keyedForm)(program), start("S2", requested())), flow("f9", "S2", "T"))),
+  },
+  {
+    code: "start.form.notInitial",
+    description: "a form on a Message start beside a Timer start, which CIB takes as initial",
+    mutate: startForms((program) => withFlows(append(formed(form(), duration("PT1S"))(program), withForm(start("S2", requested()), keyedForm)),
+      flow("f9", "S2", "T"))),
+    control: startForms((program) => withFlows(append(formed(keyedForm, duration("PT1S"))(program), start("S2", requested())),
+      flow("f9", "S2", "T"))),
+  },
+  {
+    code: "start.form.notInitial",
+    description: "a form on a Sub-Process's start",
+    mutate: startForms(scopedStart("embedded", null)),
+  },
+  {
+    code: "start.form.notInitial",
+    description: "a form on an Event Sub-Process's start",
+    mutate: startForms(scopedStart(eventSubProcess(duration("PT1S"), false), duration("PT1S"))),
   },
 ]);
+
+test("starts: a process's only start is its initial one, a Message start included, so its form is admitted", () => {
+  assert.equal(refusalOf(startForms(formed(keyedForm, requested()))(base())), null);
+});
 
 test("starts: two Conditional root starts whose integer literals differ only in their digits are admitted", () => {
   assert.equal(refusalOf(twoConditions(atLeast("1000"), atLeast("01000"))(base())), null);

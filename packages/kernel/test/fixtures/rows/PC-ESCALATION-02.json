@@ -219,6 +219,7 @@
     "gatewayFlows": "passThrough",
     "implementationKeys": "refused",
     "calledBusinessKey": "refused",
+    "startForm": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -240,7 +241,11 @@
             "Flow_Start_Fork"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -392,7 +397,11 @@
             "Flow_ParallelBatch_Start_Check"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -415,12 +424,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -505,12 +516,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -587,12 +600,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -800,7 +815,11 @@
             "Flow_SequentialBatch_Start_Verify"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -823,12 +842,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -913,12 +934,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -995,12 +1018,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1104,12 +1129,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1217,12 +1244,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1371,7 +1400,11 @@
             "Flow_Campaign_Start_Wave"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -1473,7 +1506,11 @@
             "Flow_Wave_Start_Step"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -1496,12 +1533,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1586,12 +1625,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }
@@ -1770,7 +1811,11 @@
             "Flow_Campaign_Stalled_Replan"
           ],
           "initiator": null,
-          "formRef": null
+          "form": {
+            "key": null,
+            "fields": [],
+            "ref": null
+          }
         }
       }
     },
@@ -1793,12 +1838,14 @@
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
-                "formKey": null,
-                "formFields": [],
+                "form": {
+                  "key": null,
+                  "fields": [],
+                  "ref": null
+                },
                 "dueDate": null,
                 "followUpDate": null,
                 "priority": null,
-                "formRef": null,
                 "description": null
               }
             }

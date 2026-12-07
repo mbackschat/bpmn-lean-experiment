@@ -359,6 +359,18 @@ export enum ImplementationKeys {
   Opaque = "opaque",
 }
 
+/**
+ * Whether a process's initial Start Event may carry a form (`StartPayload.form`), which CIB reads there
+ * (`BpmnParse.java:1052-1074`) and applies only through `FormService`; a form on any other start is refused under every
+ * value (`start.form.notInitial`).
+ */
+export enum StartForm {
+  /** Refused (`start.form`), as before the start form was carried. */
+  Refused = "refused",
+  /** Admitted as passive metadata of the definition under the User Task form's one rule (`admission/work.ts` `form`). */
+  InitialMetadata = "initialMetadata",
+}
+
 /** What a Business Rule Task executes. */
 export enum BusinessRuleTask {
   /** BPMN 2.0.2 §10.3.3 leaves the rule engine open, so a Business Rule Task has no meaning the kernel executes. */
@@ -672,6 +684,7 @@ export interface ProfileOptions {
   readonly gatewayFlows: GatewayFlows;
   readonly implementationKeys: ImplementationKeys;
   readonly calledBusinessKey: CalledBusinessKey;
+  readonly startForm: StartForm;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8); admission
    * refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it.

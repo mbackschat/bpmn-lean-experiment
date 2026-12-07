@@ -1,5 +1,7 @@
 /**
- * The form a User Task declares, as CIB's `DefaultFormHandler` reads it (`DefaultFormHandler.java:76-200`). This module
+ * The form a User Task or a Start Event declares, as CIB's one `DefaultFormHandler` reads it on a User Task and on a
+ * process's initial start (`DefaultFormHandler.java:76-200`, `BpmnParse.java:1052-1074`); the reader reads it on every
+ * start, and admission refuses it on any but the initial one (`start.form.notInitial`). This module
  * is the one owner of a `camunda:formData` block's content (AD1, AD6): each attribute and child is consumed (a field's
  * `id` and `type`), inert or refused. Inert content is published nowhere and stays only in the exact source bytes: the
  * block's `businessKey`, a field's `label`, `defaultValue` and `datePattern`, and its `camunda:properties`,
@@ -79,7 +81,7 @@ function noteConstraints(ctx: ReadContext, owner: string | null, field: ElementR
 }
 
 /** The `(id, type)` of each field of `element`'s `camunda:formData`, after classifying the whole block. */
-export function formFields(ctx: ReadContext, element: ElementRecord): KernelJson[] {
+function formFields(ctx: ReadContext, element: ElementRecord): KernelJson[] {
   const owner = optionalId(element);
   const blocks = ctx.extensions(element, "formData");
   // CIB reads one block and refuses a second at deployment (`DefaultFormHandler.java:95`, `util/xml/Element.java:109-111`).
@@ -90,4 +92,19 @@ export function formFields(ctx: ReadContext, element: ElementRecord): KernelJson
     // An absent id or type reads as empty, which admission refuses as CIB's deployment does (`work.user.formField`).
     return [typeof field.id === "string" ? field.id : "", typeof field.type === "string" ? field.type : ""];
   });
+}
+
+/**
+ * A `camunda:formRef` with its `formRefBinding` and `formRefVersion`, each as written (`BpmnParse.java:2851-2886`); the two
+ * are read only beside a `formRef`, so without one they stay unconsumed and the reader refuses them.
+ */
+function formRef(ctx: ReadContext, element: ElementRecord): KernelJson {
+  const key = ctx.attribute(element, "formRef");
+  if (key === null) return null;
+  return { key, binding: ctx.attribute(element, "formRefBinding"), version: ctx.attribute(element, "formRefVersion") };
+}
+
+/** `element`'s form (`Kernel.FormMetadata`): its `camunda:formKey`, its fields and its `camunda:formRef`. */
+export function formMetadata(ctx: ReadContext, element: ElementRecord): KernelJson {
+  return { key: ctx.attribute(element, "formKey"), fields: formFields(ctx, element), ref: formRef(ctx, element) };
 }

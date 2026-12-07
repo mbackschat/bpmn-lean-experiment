@@ -24,7 +24,7 @@ const envelope = (incoming: string, outgoing: string): Json => ({
 const decoded = decodeProgram({
   ...slice,
   elements: [
-    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Task"], initiator: null, formRef: null } } },
+    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Task"], initiator: null, form: { key: null, fields: [], ref: null } } } },
     {
       activity: {
         header: header("Task", "userTask"),
@@ -32,8 +32,8 @@ const decoded = decodeProgram({
           work: {
             user: {
               payload: {
-                name: "Wait", assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-                followUpDate: null, priority: null, formRef: null, description: null,
+                name: "Wait", assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
+                followUpDate: null, priority: null, description: null,
               },
             },
           },

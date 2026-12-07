@@ -96,7 +96,7 @@ checks. -/
 def userTaskDetail (task : UserWork) (inputs : List (String × Value)) : UserTaskDetail :=
   let literals (sources : List ValueSource) : List String := sources.filterMap (literalOf ∘ some)
   { name := task.name, assignee := literalOf task.assignee, candidateUsers := literals task.candidateUsers
-    candidateGroups := literals task.candidateGroups, formKey := task.formKey, formFields := task.formFields
+    candidateGroups := literals task.candidateGroups, formKey := task.form.key, formFields := task.form.fields
     dueDate := literalOf task.dueDate, followUpDate := literalOf task.followUpDate
     priority := (literalOf task.priority).bind String.toInt?, inputs }
 

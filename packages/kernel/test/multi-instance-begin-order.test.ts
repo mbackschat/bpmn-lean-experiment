@@ -33,10 +33,10 @@ const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json
   incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
   defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
 });
-const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null,
-  formFields: [], dueDate: null, followUpDate: null, priority: null, formRef: null, description: null } } };
+const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
+  dueDate: null, followUpDate: null, priority: null, description: null } } };
 const start = (id: string, outgoing: string, parent: string | null = null): Json =>
-  ({ start: { header: header(id, "startEvent", parent), payload: { subscription: null, outgoing: [outgoing], initiator: null, formRef: null } } });
+  ({ start: { header: header(id, "startEvent", parent), payload: { subscription: null, outgoing: [outgoing], initiator: null, form: { key: null, fields: [], ref: null } } } });
 const end = (id: string, incoming: string, parent: string | null = null): Json =>
   ({ event: { header: header(id, "endEvent", parent), payload: { role: { throw: { record: "none" } }, placement: "finish",
     incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [] } } });

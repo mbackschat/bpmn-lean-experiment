@@ -22,10 +22,10 @@ function program(submission: string, mode: string): Json {
     options: { ...(slice["options"] as Json), submission, undeclaredWrite: "atInstanceRoot", evaluator: "juel", multiInstanceBinding: "loopReferences",
       multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null } } } },
       { activity: { header: header("T", "userTask"), payload: {
-        work: { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null,
-          formFields: [], dueDate: null, followUpDate: null, priority: null, formRef: null, description: null } } },
+        work: { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null },
+          dueDate: null, followUpDate: null, priority: null, description: null } } },
         envelope: { incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: {
           mode, count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: null,
           completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: "DataOutput_Result",

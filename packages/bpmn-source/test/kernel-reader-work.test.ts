@@ -36,7 +36,7 @@ async function workOf(task: string): Promise<Json> {
 async function formFieldsOf(fields: string): Promise<unknown> {
   const work = await workOf(`<bpmn:userTask id="U"><bpmn:extensionElements><camunda:formData>${fields}</camunda:formData>
 </bpmn:extensionElements></bpmn:userTask>`);
-  return work.user.payload.formFields;
+  return work.user.payload.form.fields;
 }
 
 test("a form field's id and type are read as declared", async () => {
@@ -63,7 +63,25 @@ test("a form's business key and its fields' details are inert: read nowhere, ref
   const program = read.program as Json;
   assert.deepEqual(program.retainedExtensions, []);
   const element = program.elements.find((entry: Json) => (Object.values(entry)[0] as Json).header.id === "U");
-  assert.deepEqual(element.activity.payload.work.user.payload.formFields, [["route", "enum"]]);
+  assert.deepEqual(element.activity.payload.work.user.payload.form.fields, [["route", "enum"]]);
+});
+
+test("a Start Event's form is read as a User Task's is, on every start, for admission to place", async () => {
+  const result = await readOf(`<bpmn:startEvent id="U" camunda:formKey="embedded:app:forms/request.html"><bpmn:extensionElements>
+<camunda:formData businessKey="order"><camunda:formField id="order" type="string" label="Order"/></camunda:formData>
+</bpmn:extensionElements></bpmn:startEvent>`);
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+  assert.deepEqual(program.retainedExtensions, []);
+  const element = program.elements.find((entry: Json) => (Object.values(entry)[0] as Json).header.id === "U");
+  assert.deepEqual(element.start.payload.form, { key: "embedded:app:forms/request.html", fields: [["order", "string"]], ref: null });
+});
+
+test("a Start Event's camunda:formHandlerClass stays unconsumed, so admission refuses it as a retained extension", async () => {
+  const result = await readOf(`<bpmn:startEvent id="U" camunda:formHandlerClass="org.example.Handler"/>`);
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+  assert.deepEqual(program.retainedExtensions.map((entry: Json) => entry.name.localName), ["formHandlerClass"]);
 });
 
 for (const [name, attributes, fields, code, evidence] of [

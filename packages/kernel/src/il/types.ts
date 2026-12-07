@@ -23,7 +23,7 @@ import {
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
 import type { EffectBinding, FieldInjection, ItemDecl, MessageTrigger } from "./types/message.js";
-import { type FormRef, type Work, workIsService, workIsUser, workReader, workReceive } from "./types/work.js";
+import { type FormMetadata, type Work, workIsService, workIsUser, workReader, workReceive } from "./types/work.js";
 export { integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, withinJavaInt } from "./types/lexical.js";
 export {
   type ComplexBehavior, type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceBehavior, MultiInstanceMode,
@@ -37,7 +37,7 @@ export {
   MultiInstanceBinding, ResultValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount,
   CollectionRead, multiInstanceCounterNames, BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames,
   ScopeStart, SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms,
-  DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows, ImplementationKeys, CalledBusinessKey,
+  DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows, ImplementationKeys, CalledBusinessKey, StartForm,
   defaultBounds, ExtensionForm, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {
@@ -53,8 +53,8 @@ export { assertNever };
 export type { CorrelationCriterion, EffectBinding, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
 export { itemRefEquals } from "./types/message.js";
 export {
-  DecisionResultMapping, type DeclaredImplementation, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
-  WorkTag, workCall, workIsService, workIsUser, workReceive, workResults,
+  DecisionResultMapping, type DeclaredImplementation, type FormMetadata, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
+  WorkTag, formMetadataDeclaresForm, workCall, workIsService, workIsUser, workReceive, workResults,
 } from "./types/work.js";
 
 export type ElementId = string;
@@ -496,14 +496,15 @@ export interface GatewayPayload {
 }
 
 /**
- * `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`) and `formRef` the start form's
- * reference (`BpmnParse.java:1050-1075`); admission refuses both (`start.initiator`, `start.formRef`).
+ * `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`), which admission refuses
+ * (`start.initiator`), and `form` the start's form, which CIB reads only on its process's initial start
+ * (`BpmnParse.java:1052-1074`); admission refuses it on any other start (`start.form.notInitial`).
  */
 export interface StartPayload {
   readonly subscription: Subscription | null;
   readonly outgoing: readonly FlowId[];
   readonly initiator: string | null;
-  readonly formRef: FormRef | null;
+  readonly form: FormMetadata;
 }
 
 /**

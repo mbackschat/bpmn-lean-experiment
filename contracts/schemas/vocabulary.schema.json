@@ -506,6 +506,12 @@
             "refused",
             "evaluated"
           ]
+        },
+        "startForm": {
+          "enum": [
+            "refused",
+            "initialMetadata"
+          ]
         }
       }
     },
@@ -749,6 +755,10 @@
         "start.error",
         "start.error.nonInterrupting",
         "start.escalation",
+        "start.form",
+        "start.form.notInitial",
+        "start.formField",
+        "start.formKey",
         "start.formRef",
         "start.initiator",
         "start.link",

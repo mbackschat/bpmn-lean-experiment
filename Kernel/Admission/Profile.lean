@@ -131,7 +131,8 @@ def orderClasses : List OrderClass := [
   ⟨(·.linkCatchInflow == .passesOn), none⟩,
   ⟨(·.gatewayFlows == .passThrough), none⟩,
   ⟨(·.implementationKeys == .opaque), none⟩,
-  ⟨(·.calledBusinessKey == .evaluated), none⟩]
+  ⟨(·.calledBusinessKey == .evaluated), none⟩,
+  ⟨(·.startForm == .initialMetadata), none⟩]
 
 /-- The first selected option value whose meaning needs another run order than `selected.branchSchedule`. -/
 def orderDependent (selected : ProfileOptions) : Option String :=

@@ -36,8 +36,8 @@ const userTask = (id: string, incoming: string[], outgoing: string[], defaultFlo
       work: {
         user: {
           payload: {
-            name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [["route", "string"]],
-            dueDate: null, followUpDate: null, priority: null, formRef: null, description: null,
+            name: null, assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [["route", "string"]], ref: null },
+            dueDate: null, followUpDate: null, priority: null, description: null,
           },
         },
       },
@@ -67,7 +67,7 @@ function program(shape: Shape): Json {
       conditionOrder: shape.conditionOrder ?? "afterOutputs",
     },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null } } } },
       userTask("Review", ["To_Review"], branches.map((branch) => `To_${branch}`), shape.defaultD === true ? "To_D" : null,
         shape.routeOutput === undefined ? [] : [{ target: "route", source: { literal: { value: { kind: "string", value: shape.routeOutput } } }, dialect: "ioParameter", sources: [], scopeLocal: false }]),
       ...branches.flatMap((branch) => [

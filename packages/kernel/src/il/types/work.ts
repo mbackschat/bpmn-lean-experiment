@@ -8,21 +8,35 @@ import type { CallBinding, CallWork } from "./reference.js";
 
 /**
  * A `camunda:formRef` and the `formRefBinding` and `formRefVersion` beside it, each the attribute's text
- * (`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`).
+ * (`BpmnParse.java:2851-2886`); admission refuses every one (`work.user.formRef`, `start.formRef`): the kernel has no
+ * deployed form definition to resolve it against (OD6).
  */
 export interface FormRef { readonly key: string; readonly binding: string | null; readonly version: string | null; }
+
+/**
+ * A form as CIB's one `DefaultFormHandler` reads it on a User Task and on a process's initial Start Event
+ * (`DefaultFormHandler.java:76-200`, `BpmnParse.java:1052-1074`): its `camunda:formKey` text, its fields' `(id, type)`
+ * pairs in document order and its `camunda:formRef`. One admission rule reads it for both holders
+ * (`Admission.Work.form`); every other detail of the form is inert (`bpmn-source`'s `form.ts`).
+ */
+export interface FormMetadata {
+  readonly key: string | null;
+  readonly fields: readonly (readonly [string, string])[];
+  readonly ref: FormRef | null;
+}
+
+/** Whether a holder declares a form: a key, a field or a reference. */
+export const formMetadataDeclaresForm = (form: FormMetadata): boolean => form.key !== null || form.fields.length > 0 || form.ref !== null;
 
 export interface UserWork {
   readonly name: string | null;
   readonly assignee: ValueSource | null;
   readonly candidateUsers: readonly ValueSource[];
   readonly candidateGroups: readonly ValueSource[];
-  readonly formKey: string | null;
-  readonly formFields: readonly (readonly [string, string])[];
+  readonly form: FormMetadata;
   readonly dueDate: ValueSource | null;
   readonly followUpDate: ValueSource | null;
   readonly priority: ValueSource | null;
-  readonly formRef: FormRef | null;
   /**
    * The task's `documentation` as CIB joins it (`BpmnParse#parseDocumentation`: each text trimmed, a blank line between);
    * what it means is the profile's `TaskDescription`.
@@ -227,7 +241,7 @@ export function workIsUser(work: Work): boolean {
  */
 export function workResults(work: Work): readonly string[] {
   switch (work.tag) {
-    case WorkTag.User: return work.payload.formFields.map(([name]) => name);
+    case WorkTag.User: return work.payload.form.fields.map(([name]) => name);
     case WorkTag.Script: case WorkTag.Rule: case WorkTag.Service:
       return work.payload.resultVariable === null ? [] : [work.payload.resultVariable];
     case WorkTag.None:

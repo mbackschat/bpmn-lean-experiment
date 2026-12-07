@@ -1,6 +1,7 @@
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { asyncContinuations, fixed, formRef, headerOf, retryCycles } from "./build.js";
+import { asyncContinuations, fixed, headerOf, retryCycles } from "./build.js";
+import { formMetadata } from "./form.js";
 import { declaredImplementation, delegateRoot, effectBinding, fieldInjections, keyed } from "./binding.js";
 import {
   conditionExpression, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueSource, variableCopies,
@@ -389,7 +390,7 @@ function readStart(ctx: ReadContext, node: ModelNode): Built {
       subscription: startSubscription(ctx, node.element),
       outgoing: ctx.outgoing(id),
       initiator: ctx.attribute(node.element, "initiator"),
-      formRef: formRef(ctx, node.element),
+      form: formMetadata(ctx, node.element),
     },
   }));
 }

@@ -26,7 +26,7 @@ const decode = (continuationFailure: string) => decodeProgram({
   ...slice,
   options: { ...(slice.options as Json), continuationFailure },
   elements: [
-    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Timer"], initiator: null, formRef: null } } },
+    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Timer"], initiator: null, form: { key: null, fields: [], ref: null } } } },
     {
       event: {
         header: header("Timer", "intermediateCatchEvent"),

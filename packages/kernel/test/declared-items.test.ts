@@ -25,7 +25,7 @@ function program(target: string, declared: readonly string[]): Json {
     ...slice,
     variables: declared,
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Task"], initiator: null, formRef: null } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Task"], initiator: null, form: { key: null, fields: [], ref: null } } } },
       {
         activity: {
           header: header("Task", "userTask"),
@@ -33,8 +33,8 @@ function program(target: string, declared: readonly string[]): Json {
             work: {
               user: {
                 payload: {
-                  name: "Decide", assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [], dueDate: null,
-                  followUpDate: null, priority: null, formRef: null, description: null,
+                  name: "Decide", assignee: null, candidateUsers: [], candidateGroups: [], form: { key: null, fields: [], ref: null }, dueDate: null,
+                  followUpDate: null, priority: null, description: null,
                 },
               },
             },

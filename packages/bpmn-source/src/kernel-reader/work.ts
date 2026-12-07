@@ -1,7 +1,7 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { envelopeFor, formRef, headerOf } from "./build.js";
-import { formFields } from "./form.js";
+import { envelopeFor, headerOf } from "./build.js";
+import { formMetadata } from "./form.js";
 import { activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, fieldInjections, keyed, operation } from "./binding.js";
 import {
   associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
@@ -86,12 +86,10 @@ function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     assignee: optionalSource(ctx.attribute(element, "assignee")),
     candidateUsers: candidateList(ctx, element, "candidateUsers"),
     candidateGroups: candidateList(ctx, element, "candidateGroups"),
-    formKey: ctx.attribute(element, "formKey"),
-    formFields: formFields(ctx, element),
+    form: formMetadata(ctx, element),
     dueDate: optionalSource(ctx.attribute(element, "dueDate")),
     followUpDate: optionalSource(ctx.attribute(element, "followUpDate")),
     priority: optionalSource(ctx.attribute(element, "priority")),
-    formRef: formRef(ctx, element),
     description: description(element),
   } });
 }
