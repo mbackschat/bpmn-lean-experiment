@@ -308,29 +308,22 @@ function eventSubProcessStarts(elements: readonly Element[]): readonly (readonly
 }
 
 /**
- * Every process level, the root's and each called process's, holds a start Event. BPMN 2.0.2 §10.5.2 lets a process
+ * A process level, the root's or a called process's, holds a start Event. BPMN 2.0.2 §10.5.2 lets a process
  * without an End Event start implicitly but requires a start Event beside an End Event; the kernel implements no
  * implicit start of a process level, and pinned CIB refuses deploying any process without a start Event
  * (`BpmnParse.java:966-968`), so admission refuses it under every profile (CIB-LIM-0056). An instantiating Event-Based
  * Gateway or Receive Task, which BPMN lets start a process without one (§10.6.6, §10.3.3), is refused first as itself.
  */
-function processStart(program: Program): string | null {
-  const started = (elements: readonly Element[]): boolean => elements.some((entry) => elementStart(entry) !== null);
-  const level = (children: readonly ElementId[]): readonly Element[] =>
-    children.flatMap((id) => { const found = programElement(program, id); return found === null ? [] : [found]; });
-  return !started(programChildren(program, null)) || program.processes.some((process) => !started(level(process.children)))
-    ? "process.withoutStart"
-    : null;
+function processStart(elements: readonly Element[]): string | null {
+  return elements.some((entry) => elementStart(entry) !== null) ? null : "process.withoutStart";
 }
 
 /**
- * The Event Sub-Processes declared together at the root process level and at each called process's level; a Scope's
- * are taken with the Scope (`element`).
+ * The Event Sub-Processes declared together at one process level, the root's or a called process's; a Scope's are
+ * taken with the Scope (`element`).
  */
-function processEventSubProcesses(program: Program): string | null {
-  const level = (elements: readonly Element[]) => Subscriptions.eventSubProcessDeclarations(eventSubProcessStarts(elements));
-  return level(programChildren(program, null)) ?? firstOf(program.processes, (process) =>
-    level(process.children.flatMap((id) => { const found = programElement(program, id); return found === null ? [] : [found]; })));
+function processEventSubProcesses(elements: readonly Element[]): string | null {
+  return Subscriptions.eventSubProcessDeclarations(eventSubProcessStarts(elements));
 }
 
 /** The process level holding the parentless element `id`: the root (`null`) or a called process's definition. */
@@ -656,8 +649,8 @@ function calledProcessBinding(process: CalledProcess): string | null {
  * A process not marked executable (BPMN 2.0.2 Table 10.1 `isExecutable`) has no execution meaning; pinned
  * `BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04).
  */
-function executable(program: Program): string | null {
-  return !program.executable || program.processes.some((process) => !process.executable) ? "process.notExecutable" : null;
+function executable(marked: boolean): string | null {
+  return marked ? null : "process.notExecutable";
 }
 
 /**
@@ -714,6 +707,28 @@ function located<T>(items: readonly T[], id: (item: T) => string, check: (item: 
   return items.flatMap((item) => {
     const code = check(item);
     return code === null ? [] : [{ code, element: id(item), related: [], property: null }];
+  });
+}
+
+/**
+ * The process levels, each named by its process: the root process by its identifier, then each called process by its
+ * definition's key, with the elements directly at that level and whether the process is marked executable.
+ */
+function processLevels(program: Program): ReadonlyArray<readonly [string, readonly Element[], boolean]> {
+  return [
+    [program.identity.processId, programChildren(program, null), program.executable],
+    ...program.processes.map((process) => [process.definition.key, process.children.flatMap((id) => {
+      const found = programElement(program, id);
+      return found === null ? [] : [found];
+    }), process.executable] as const),
+  ];
+}
+
+/** Every process level whose own check refuses, named by its process. */
+function levelRefusals(program: Program, check: (elements: readonly Element[], marked: boolean) => string | null): AdmissionRefusal[] {
+  return processLevels(program).flatMap(([id, elements, marked]) => {
+    const code = check(elements, marked);
+    return code === null ? [] : [{ code, element: id, related: [], property: null }];
   });
 }
 
@@ -804,22 +819,22 @@ function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
       abnormalScope: abnormalScope(program), loops: loops(program), errorExit: errorExit(program),
       loopedHandler: loopedHandler(program),
     }, program.options));
-    case Check.Executable: return unlocated(executable(program));
+    case Check.Executable: return levelRefusals(program, (_, marked) => executable(marked));
     case Check.Declarations:
-      return unlocated(firstOf([...program.declarations, ...program.processes.flatMap((process) => process.declarations)], Data.declaration));
+      return located([...program.declarations, ...program.processes.flatMap((process) => process.declarations)], (entry) => entry.id, Data.declaration);
     case Check.RetainedExtensions: return program.retainedExtensions.flatMap((entry) => {
       const code = retainedExtension(program.options, entry);
       return code === null ? [] : [{ code, element: entry.element, related: [], property: entry.name }];
     });
     case Check.DecisionResources: return unlocated(Decision.resources(program));
-    case Check.CalledProcesses: return unlocated(firstOf(program.processes, calledProcessBinding));
-    case Check.EventSubProcesses: return unlocated(processEventSubProcesses(program));
+    case Check.CalledProcesses: return located(program.processes, (entry) => entry.definition.key, calledProcessBinding);
+    case Check.EventSubProcesses: return levelRefusals(program, (elements) => processEventSubProcesses(elements));
     case Check.Flows: return located(program.flows, (entry) => entry.id, (entry) => flow(program, entry));
     case Check.Elements: {
       const throws = program.elements.filter(reading(program).compensates);
       return located(program.elements, elementId, (entry) => element(program, throws, entry));
     }
-    case Check.ProcessStarts: return unlocated(processStart(program));
+    case Check.ProcessStarts: return levelRefusals(program, (elements) => processStart(elements));
     case Check.LoopInstances: return located(program.elements, elementId, (entry) => loopInstances(program, entry));
     case Check.FanOut:
       return located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(reading(program), program, entry));

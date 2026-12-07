@@ -183,25 +183,18 @@ def interruptingEventSubProcess (payload : ScopePayload) : Bool :=
 def eventSubProcessStarts (elements : List Element) : List (Subscription × Bool) :=
   elements.filterMap fun element => element.scope?.bind fun (_, payload) => eventSubProcessReading? payload
 
-/-- Every process level, the root's and each called process's, holds a start Event. BPMN 2.0.2 §10.5.2 lets a process
+/-- A process level, the root's or a called process's, holds a start Event. BPMN 2.0.2 §10.5.2 lets a process
 without an End Event start implicitly but requires a start Event beside an End Event; the kernel implements no implicit
 start of a process level, and pinned CIB refuses deploying any process without a start Event (`BpmnParse.java:966-968`),
 so admission refuses it under every profile (CIB-LIM-0056). An instantiating Event-Based Gateway or Receive Task, which
 BPMN lets start a process without one (§10.6.6, §10.3.3), is refused first as itself. -/
-def processStart (program : Program) : Option String :=
-  let started (elements : List Element) : Bool := elements.any (·.start?.isSome)
-  if !started (program.children none) ||
-      program.processes.any (fun process => !started (process.children.filterMap program.element?)) then
-    some "process.withoutStart"
-  else none
+def processStart (elements : List Element) : Option String :=
+  if elements.any (·.start?.isSome) then none else some "process.withoutStart"
 
-/-- The Event Sub-Processes declared together at the root process level and at each called process's level; a Scope's
-are taken with the Scope (`element`). -/
-def processEventSubProcesses (program : Program) : Option String :=
-  let level (elements : List Element) :=
-    Admission.Subscriptions.eventSubProcessDeclarations (eventSubProcessStarts elements)
-  level (program.children none) <|> program.processes.findSome? fun process =>
-    level (process.children.filterMap program.element?)
+/-- The Event Sub-Processes declared together at one process level, the root's or a called process's; a Scope's are
+taken with the Scope (`element`). -/
+def processEventSubProcesses (elements : List Element) : Option String :=
+  Admission.Subscriptions.eventSubProcessDeclarations (eventSubProcessStarts elements)
 
 /-- The process level holding the parentless element `id`: the root (`none`) or a called process's definition. -/
 def processLevel (program : Program) (id : ElementId) : Admission.Subscriptions.EventScope :=
@@ -416,8 +409,8 @@ def calledProcessBinding (process : CalledProcess) : Option String :=
 
 /-- A process not marked executable (BPMN 2.0.2 Table 10.1 `isExecutable`) has no execution meaning; pinned
 `BpmnParse:560-574` deploys none (CIB-LIM-0008) (PC-BASIC-04). -/
-def executable (program : Program) : Option String :=
-  if !program.executable || program.processes.any (!·.executable) then some "process.notExecutable" else none
+def executable (marked : Bool) : Option String :=
+  if marked then none else some "process.notExecutable"
 
 /-- A retained extension attribute passes only where the profile's inert table lists its element type and expanded
 name (AD1); every other is refused. -/
@@ -465,6 +458,16 @@ def unlocated (code : Option String) : List AdmissionRefusal :=
 def located {α : Type} (items : List α) (id : α → String) (check : α → Option String) : List AdmissionRefusal :=
   items.filterMap fun item => (check item).map ({ code := ·, element := some (id item) })
 
+/-- The process levels, each named by its process: the root process by its identifier, then each called process by its
+definition's key, with the elements directly at that level and whether the process is marked executable. -/
+def processLevels (program : Program) : List (String × List Element × Bool) :=
+  (program.identity.processId, program.children none, program.executable) ::
+    program.processes.map fun process => (process.definition.key, process.children.filterMap program.element?, process.executable)
+
+/-- Every process level whose own check refuses, named by its process. -/
+def levelRefusals (program : Program) (check : List Element → Bool → Option String) : List AdmissionRefusal :=
+  (processLevels program).filterMap fun (id, elements, marked) => (check elements marked).map ({ code := ·, element := some id })
+
 /-- The checks of admission, in the order they run and report: references, membership, profile options, a process not
 marked executable, a process's ItemAwareElement whose `isCollection` differs from its ItemDefinition's
 (`Admission.Data.declaration`), a retained extension attribute outside the profile's inert table, the carried DMN
@@ -509,18 +512,17 @@ def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :
   | .options => unlocated (Admission.Profile.options
       { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
         loopedHandler := loopedHandler program } program.options)
-  | .executable => unlocated (AdmissionRegistry.executable program)
-  | .declarations =>
-    unlocated ((program.declarations ++ program.processes.flatMap (·.declarations)).findSome? Admission.Data.declaration)
+  | .executable => levelRefusals program fun _ marked => AdmissionRegistry.executable marked
+  | .declarations => located (program.declarations ++ program.processes.flatMap (·.declarations)) (·.id) Admission.Data.declaration
   | .retainedExtensions => program.retainedExtensions.filterMap fun extension =>
       (retainedExtension program.options extension).map
         ({ code := ·, element := some extension.element, property := some extension.name })
   | .decisionResources => unlocated (Admission.Work.Decision.resources program)
-  | .calledProcesses => unlocated (program.processes.findSome? calledProcessBinding)
-  | .eventSubProcesses => unlocated (processEventSubProcesses program)
+  | .calledProcesses => located program.processes (·.definition.key) calledProcessBinding
+  | .eventSubProcesses => levelRefusals program fun elements _ => processEventSubProcesses elements
   | .flows => located program.flows (·.id.value) (flow program)
   | .elements => located program.elements elementId (element program (program.elements.filter (reading program).compensates))
-  | .processStarts => unlocated (processStart program)
+  | .processStarts => levelRefusals program fun elements _ => processStart elements
   | .loopInstances => located program.elements elementId (AdmissionRegistry.loopInstances program)
   | .fanOut => located program.elements elementId (Admission.Flow.Concurrency.fanOutConflict (reading program) program)
   | .compensationOrder => (Admission.Flow.Order.unorderedRecords (reading program) program).toList.map

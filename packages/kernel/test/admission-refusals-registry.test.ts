@@ -292,3 +292,12 @@ test("registry: every deployment fact is reported, in the order the reader recor
   assert.deepEqual(admitAll(decoded(recorded)).refusals.map((refusal) => refusal.code),
     ["deployment.collaboration.repeated", "deployment.signal.unnamed"]);
 });
+
+test("registry: each process level's refusal names its process, the root's by its identifier and a called one's by its key", () => {
+  const both = { ...calledProcess({}, false)(base()), executable: false };
+  const root = (base().identity as Json).processId as string;
+  assert.deepEqual(admitAll(decoded(both)).refusals.map((refusal) => [refusal.code, refusal.element]),
+    [["process.notExecutable", root], ["process.notExecutable", "Q"]]);
+  const startless = admitAll(decoded(calledWithoutStart(base()))).refusals;
+  assert.deepEqual(startless.map((refusal) => [refusal.code, refusal.element]), [["process.withoutStart", "Q"]]);
+});
