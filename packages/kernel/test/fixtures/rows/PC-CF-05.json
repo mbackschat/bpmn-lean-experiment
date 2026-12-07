@@ -109,6 +109,7 @@
     "implementationKeys": "refused",
     "calledBusinessKey": "refused",
     "startForm": "refused",
+    "initiator": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },

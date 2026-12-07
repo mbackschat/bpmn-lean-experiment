@@ -582,7 +582,7 @@ def step (hooks : Hooks) (program : Program) (before : Option State) (input : In
     | none => do
       let start ← chooseStart payload.startEvent (← admittedStartsFired hooks ctx payload)
       let initial ← advanceClock payload.atMs
-        (((State.initial payload.instanceId payload.variables payload.businessKey).signal (.armScope State.root)).queueBatch
+        (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
           (.ofRoot .seed))
       admitHead hooks ctx .start
       let unit := UnitKey.ofRoot .input

@@ -1,12 +1,17 @@
 /**
  * What an input states besides its payload, transcribed from `Kernel/Step/Inputs.lean`: the clock it advances, its issuer
- * and ranking of competing Conditional items, and the transitions of a command and an effect result on a running instance. `step.ts`
- * runs them. Lean's `inputHead` has no counterpart: an input's payload carries its time, ranking and issuer.
+ * and ranking of competing Conditional items, the variables a start's root instance begins with, and the transitions of a
+ * command and an effect result on a running instance. `step.ts` runs them. Lean's `inputHead` has no counterpart: an
+ * input's payload carries its time, ranking and issuer.
  */
-import { assertNever, type Bounds, elementActivity, programElement, programPublicId, utf8ByteSize } from "../il/types.js";
+import {
+  assertNever, type Bounds, elementActivity, elementStart, Initiator, type Program, programChildren, programElement, programPublicId, utf8ByteSize,
+  type Value, ValueTag,
+} from "../il/types.js";
 import {
   ActivationRole, CommandActionTag, FailureTag, SignalTag, WriteRule, committed, failed, failedWith, instanceOf, instanceText, ownScope,
   semanticFailure, SemanticCause, signal as enqueue, type CommandInput, type EffectInput, type Issuer, type Occurrence, type OccurrenceRef,
+  type Binding, type StartInput,
   type OpenItem, type IncidentDetail, type Outcome, type Result, type ScopeOccurrenceId, type Signal, type State,
 } from "../state.js";
 import { admitThen, itemDetailOf, itemOf, ownItems, refOccurrences, type Ctx, type Hooks } from "../hooks.js";
@@ -61,6 +66,32 @@ export function command(hooks: Hooks, ctx: Ctx, input: CommandInput, state: Stat
 export function deliverEffectResult(hooks: Hooks, ctx: Ctx, input: EffectInput, state: State): Outcome {
   const item = itemOf(ctx, state, input.occurrence, (view) => view.effect);
   return item === null ? failed(FailureTag.Rejected, "unknown-effect") : hooks.effectResult(ctx, item, input.outcome, state);
+}
+
+/**
+ * The `camunda:initiator` the root process names, from whichever of its starts names it, as CIB keeps it on the process
+ * definition (`BpmnParse.java:1006-1012`); admission admits one name per process (`start.initiator.conflicting`).
+ */
+function rootInitiator(program: Program): string | null {
+  for (const element of programChildren(program, null)) {
+    const start = elementStart(element);
+    if (start !== null && start[1].initiator !== null) return start[1].initiator;
+  }
+  return null;
+}
+
+/**
+ * The bindings a start input's root instance begins with (`initial`): under `Initiator.InstallsActor` the root process's
+ * initiator variable bound to the issuing user, `null` without one, first, so a start variable of that name replaces it,
+ * as CIB sets it before the start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`). A
+ * Conditional start's predicate reads the submitted variables alone (`admittedStartsFired`), never this one.
+ */
+export function startVariables(program: Program, input: StartInput): readonly Binding[] {
+  if (program.options.initiator !== Initiator.InstallsActor) return input.variables;
+  const name = rootInitiator(program);
+  if (name === null) return input.variables;
+  const actor: Value = input.issuer === null ? { tag: ValueTag.Null } : { tag: ValueTag.String, value: input.issuer.userId };
+  return [[name, actor], ...input.variables];
 }
 
 /**

@@ -309,15 +309,35 @@ def form (codes : FormCodes) (metadata : FormMetadata) : Option String :=
   else if metadata.fields.any (fun (key, type) => key.isEmpty || !formFieldTypes.contains type) then some codes.field
   else none
 
-/-- A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
-(`BpmnParse.java:1006-1012`), refused while the kernel reads no issuer into it (`start.initiator`); CIB reads it on a
-process-level start only and ignores it on a Sub-Process's or an Event Sub-Process's (`BpmnParse.java:955-959`), which
-every profile refuses (`start.initiatorScope`); and its form. CIB reads a start's form only on its process's initial
+/-- Where a start's `camunda:initiator` sits: on a process-level start (`processLevel`), of a process only a Call starts
+(`called`, a carried process), beside the names its level's starts give (`named`). -/
+structure InitiatorPlace where
+  processLevel : Bool
+  called : Bool
+  named : List String
+
+/-- A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user and keeps on the process
+definition from whichever start names it (`BpmnParse.java:1006-1012`). CIB reads it on a process-level start only and
+ignores it on a Sub-Process's or an Event Sub-Process's (`BpmnParse.java:955-959`), which every profile refuses
+(`start.initiatorScope`); on a process-level start it is admitted only under `Initiator.installsActor`
+(`start.initiator`). A called process's is refused (`start.initiator.called`): CIB installs the user of whichever command
+reaches the Call, which the kernel splits across inputs. Two starts of one process naming different variables are refused
+(`start.initiator.conflicting`), since CIB keeps whichever it parses last. -/
+def initiator (options : ProfileOptions) (place : InitiatorPlace) : Option String → Option String
+  | none => none
+  | some name =>
+    if !place.processLevel then some "start.initiatorScope"
+    else if options.initiator == .refused then some "start.initiator"
+    else if place.called then some "start.initiator.called"
+    else if place.named.any (· != name) then some "start.initiator.conflicting"
+    else none
+
+/-- A Start Event's `camunda:initiator` (`initiator`) and its form. CIB reads a start's form only on its process's initial
 start (`initial`, `Admission.Flow.initialStart`) and drops any other without a trace, which every profile refuses
 (`start.form.notInitial`). An initial start's form follows the User Task form's rule (`form`) and is admitted only under
 `StartForm.initialMetadata` (`start.form`). -/
-def startExtensions (options : ProfileOptions) (processLevel initial : Bool) (payload : StartPayload) : Option String :=
-  if payload.initiator.isSome then some (if processLevel then "start.initiator" else "start.initiatorScope")
+def startExtensions (options : ProfileOptions) (place : InitiatorPlace) (initial : Bool) (payload : StartPayload) : Option String :=
+  if let some code := initiator options place payload.initiator then some code
   else if payload.form.declaresForm && !initial then some "start.form.notInitial"
   else if let some code := form startFormCodes payload.form then some code
   else if payload.form.declaresForm && options.startForm == .refused then some "start.form"

@@ -487,6 +487,7 @@ test("the profile options are the full record, each non-default selected by the 
     implementationKeys: "refused",
     calledBusinessKey: "refused",
     startForm: "refused",
+    initiator: "refused",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
@@ -554,6 +555,7 @@ test("the profile options are the full record, each non-default selected by the 
     implementationKeys: "refused",
     calledBusinessKey: "refused",
     startForm: "refused",
+    initiator: "refused",
     defaultRetryCycle: null,
     inertExtensions: [],
   });

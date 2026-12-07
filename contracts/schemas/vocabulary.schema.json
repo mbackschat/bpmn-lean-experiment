@@ -512,6 +512,12 @@
             "refused",
             "initialMetadata"
           ]
+        },
+        "initiator": {
+          "enum": [
+            "refused",
+            "installsActor"
+          ]
         }
       }
     },
@@ -769,6 +775,8 @@
         "start.formKey",
         "start.formRef",
         "start.initiator",
+        "start.initiator.called",
+        "start.initiator.conflicting",
         "start.initiatorScope",
         "start.link",
         "start.messageNameExpression",

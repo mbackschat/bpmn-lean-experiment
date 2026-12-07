@@ -38,7 +38,7 @@ export {
   MultiInstanceBinding, ResultValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount,
   CollectionRead, multiInstanceCounterNames, BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames,
   ScopeStart, SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms,
-  DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows, ImplementationKeys, CalledBusinessKey, StartForm,
+  DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows, ImplementationKeys, CalledBusinessKey, StartForm, Initiator,
   defaultBounds, ExtensionForm, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {

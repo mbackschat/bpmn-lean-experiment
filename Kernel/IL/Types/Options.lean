@@ -493,6 +493,18 @@ inductive StartForm where
   | initialMetadata
   deriving DecidableEq
 
+/-- What a process-level Start Event's `camunda:initiator` names (`StartPayload.initiator`), which CIB keeps on the process
+definition from whichever start names it (`BpmnParse.java:1006-1012`). -/
+inductive Initiator where
+  /-- BPMN 2.0.2 names no starting user, so the name is refused (`start.initiator`). -/
+  | refused
+  /-- CIB sets the named variable of every root instance to the authenticated user, `null` without one, before the
+  start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`); the kernel reads the start input's
+  issuer (`StartInput.issuer`). A called process's name and two names in one process stay refused
+  (`start.initiator.called`, `start.initiator.conflicting`). -/
+  | installsActor
+  deriving DecidableEq
+
 /-- Where the search for an Escalation raised deeper inside an Event Sub-Process that matches that same handler goes.
 Both readings are refused at run time today (`escalation-rethrow-reenters-handler`). -/
 inductive HandlerEscalation where
@@ -607,6 +619,7 @@ structure ProfileOptions where
   implementationKeys : ImplementationKeys := .refused
   calledBusinessKey : CalledBusinessKey := .refused
   startForm : StartForm := .refused
+  initiator : Initiator := .refused
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
   admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
   defaultRetryCycle : Option String := none

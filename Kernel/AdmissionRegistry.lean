@@ -332,7 +332,10 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       Admission.Work.eventEnvelope "job.asynchronous.gateway" false payload.envelope
   | .start header payload =>
     Admission.Data.origin program header <|>
-      Admission.Work.startExtensions program.options header.parent.isNone (Admission.Flow.initialStart program header) payload <|>
+      Admission.Work.startExtensions program.options
+        { processLevel := header.parent.isNone, called := program.inCalledProcess header.id
+          named := (Admission.Flow.siblingStarts program header).filterMap (·.2.initiator) }
+        (Admission.Flow.initialStart program header) payload <|>
       Admission.Flow.startCombination program header <|>
       Admission.Scopes.subProcessStart program header payload <|> (payload.subscription.bind fun subscription =>
         Admission.Subscriptions.start program.options (subscriptionReading program (some header.id)) header.parent.isSome subscription <|>

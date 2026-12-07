@@ -5,7 +5,8 @@ public import Kernel.Hooks
 /-! # Step: inputs
 
 What every input states besides its payload (`inputHead`), the clock it advances (`advanceClock`), the issuer and
-ranking of competing Conditional items it may carry (`admitHead`), and the transitions of a command (`command`) and an effect
+ranking of competing Conditional items it may carry (`admitHead`), the variables a start's root instance begins with
+(`startVariables`), and the transitions of a command (`command`) and an effect
 result (`deliverEffectResult`) on a running instance. `Kernel.Step` runs them; the match on `Input` here is
 `Kernel.Step`'s own, in its submodule.
 -/
@@ -34,6 +35,22 @@ def inputHead : Input → InputTag × Option Nat × List ConditionChoice × Opti
     (.timerFire, some (payload.atMs.getD payload.logicalTimeMs), payload.conditionChoices, payload.issuer)
   | .effectResult payload => (.effectResult, payload.atMs, payload.conditionChoices, payload.issuer)
   | .cancelInstance payload => (.cancelInstance, payload.atMs, payload.conditionChoices, payload.issuer)
+
+/-- The `camunda:initiator` the root process names, from whichever of its starts names it, as CIB keeps it on the process
+definition (`BpmnParse.java:1006-1012`); admission admits one name per process (`start.initiator.conflicting`). -/
+def rootInitiator? (program : Program) : Option String :=
+  ((program.children none).filterMap Element.start?).findSome? (·.2.initiator)
+
+/-- The bindings a start input's root instance begins with (`State.initial`): under `Initiator.installsActor` the root
+process's initiator variable bound to the issuing user, `null` without one, first, so a start variable of that name
+replaces it, as CIB sets it before the start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`).
+A Conditional start's predicate reads the submitted variables alone (`Step.admittedStartsFired`), never this one. -/
+def startVariables (program : Program) (input : StartInput) : List (String × Value) :=
+  if program.options.initiator == .installsActor then
+    match rootInitiator? program with
+    | some name => (name, (input.issuer.map (.string ·.userId)).getD .null) :: input.variables
+    | none => input.variables
+  else input.variables
 
 /-- Reject an input's issuing user (`Ctx.issuer`) before its transition: any on a Timer firing or an effect result
 (`issuer-not-admitted`), which CIB runs in a job or in the command that reached the effect (`Input`); one naming CIB's

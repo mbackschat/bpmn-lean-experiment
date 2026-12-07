@@ -5,14 +5,15 @@
  * never with `camunda:variableEvents` and never twice with one predicate in one process (CIB-LIM-0027). Predicates
  * compare structurally, so a different literal lexeme or JUEL node keeps two starts apart. A start's form is admitted
  * only on the start CIB takes as its process's initial one, its None or Timer start, else its only start (probes of
- * 2026-12-07 read CIB's `initialActivityId`), and only where the profile selects `StartForm.initialMetadata`.
+ * 2026-12-07 read CIB's `initialActivityId`), and only where the profile selects `StartForm.initialMetadata`. A
+ * `camunda:initiator` is admitted only on a root process's start under `Initiator.installsActor`, one name per process.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  append, base, computed, condition, cycle, date, duration, endAfter, eventSubProcess, flow, form, juel, mapping, message, qName,
-  refusalOf, refusalTests, replace, scope, signal, start, task, text, variable, withFlows, withOptions, wired,
+  activity, append, base, callWork, computed, condition, cycle, date, definitionRef, duration, end, endAfter, eventSubProcess, flow, form, juel,
+  mapping, message, qName, refusalOf, refusalTests, replace, scope, signal, start, task, text, variable, withFlows, withOptions, wired,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 import { admitAll, decodeProgram } from "./lean-paired.ts";
@@ -55,6 +56,26 @@ const scopedStart = (kind: Json | string, trigger: Json | null) => (program: Jso
 /** `T` becomes a Scope of `kind` whose start `XS`, waiting for `trigger` and naming a `camunda:initiator`, ends at once. */
 const initiatedScopeStart = (kind: Json | string, trigger: Json | null) => (program: Json): Json =>
   endAfter(append(task(scope("T", kind))(program), initiated(start("XS", trigger, [], "T"), { initiator: "starter" })), "XS");
+
+/** The profile selection installing the issuing user into a process's `camunda:initiator` variable (Q10). */
+const installing = (placed: (program: Json) => Json) => (program: Json): Json =>
+  placed(withOptions(program, { initiator: "installsActor" }));
+
+/** The root start `S` names the `camunda:initiator` variable `name`. */
+const namedStarter = (name = "starter") => (program: Json): Json => replace(program, "S", initiated(start("S"), { initiator: name }));
+
+/** The root start `S` names `first`, and a second root Message start `S2` names `second`. */
+const twoNamed = (first: string, second: string) => (program: Json): Json =>
+  withFlows(append(namedStarter(first)(program), initiated(start("S2", requested()), { initiator: second })), flow("f9", "S2", "T"));
+
+/**
+ * `T` calls the carried process `Called`, whose start `CS`, carrying `over`, leads to its End `CE`: a process-level
+ * start of a called instance, which only a Call starts.
+ */
+const calledStarter = (over: Json) => (program: Json): Json => ({
+  ...withFlows(append(task(activity("T", callWork()))(program), initiated(start("CS"), over), end("CE")), flow("CS_out", "CS", "CE")),
+  processes: [{ definition: definitionRef("Called"), children: ["CS", "CE"], variables: [], executable: true, declarations: [] }],
+});
 
 /** The profile selection that evaluates a Conditional root start over submitted variables (CIB-EXT-0044). */
 const submitted = (placed: (program: Json) => Json) => (program: Json): Json =>
@@ -161,12 +182,24 @@ refusalTests("starts", [
     description: "two Conditional root starts with one Simple Boolean predicate",
     mutate: (program) => secondStart(condition())(submitted(starting(condition()))(program)),
   },
-  // Carried and refused (AD3, E12).
+  // Q10: refused unless the profile installs the issuing user (`Initiator.installsActor`).
   {
     code: "start.initiator",
-    description: "a root start naming a camunda:initiator variable",
-    mutate: (program) => replace(program, "S", initiated(start("S"), { initiator: "starter" })),
-    control: (program) => replace(program, "S", start("S")),
+    description: "a root start naming a camunda:initiator variable under a profile that refuses it",
+    mutate: namedStarter(),
+    control: installing(namedStarter()),
+  },
+  {
+    code: "start.initiator.called",
+    description: "a called process's start naming a camunda:initiator variable",
+    mutate: installing(calledStarter({ initiator: "starter" })),
+    control: installing((program) => namedStarter()(calledStarter({})(program))),
+  },
+  {
+    code: "start.initiator.conflicting",
+    description: "two root starts naming different camunda:initiator variables",
+    mutate: installing(twoNamed("starter", "requester")),
+    control: installing(twoNamed("starter", "starter")),
   },
   // CIB reads an initiator only on a process-level start and ignores it on a scope's (`BpmnParse.java:1006-1012`).
   {
@@ -231,6 +264,12 @@ refusalTests("starts", [
 
 test("starts: a process's only start is its initial one, a Message start included, so its form is admitted", () => {
   assert.equal(refusalOf(startForms(formed(keyedForm, requested()))(base())), null);
+});
+
+test("starts: under installsActor one named root start beside an unnamed one is admitted, a scope's start still refused", () => {
+  const beside = (program: Json): Json => withFlows(append(namedStarter()(program), start("S2", requested())), flow("f9", "S2", "T"));
+  assert.equal(refusalOf(installing(beside)(base())), null);
+  assert.equal(refusalOf(installing(initiatedScopeStart("embedded", null))(base())), "start.initiatorScope");
 });
 
 test("starts: two Conditional root starts whose integer literals differ only in their digits are admitted", () => {

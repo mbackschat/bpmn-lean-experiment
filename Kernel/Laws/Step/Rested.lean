@@ -446,9 +446,9 @@ theorem settle_quiet {hooks : Hooks} {ctx : Ctx} {fuel work : Nat} {log : RunLog
     cases finished
 
 /-- A start's first closure begins seeded: the fresh instance parks nothing, so it has no join slot to refuse. -/
-theorem initial_seeded {hooks : Hooks} {ctx : Ctx} {payload : StartInput} {initial : State}
+theorem initial_seeded {hooks : Hooks} {ctx : Ctx} {payload : StartInput} {variables : List (String × Value)} {initial : State}
     (clocked : advanceClock payload.atMs
-      (((State.initial payload.instanceId payload.variables payload.businessKey).signal (.armScope State.root)).queueBatch
+      (((State.initial payload.instanceId variables payload.businessKey).signal (.armScope State.root)).queueBatch
         (.ofRoot .seed)) = .ok initial) :
     Seeded hooks ctx initial := by
   have fresh : initial.slots.parkedIndex = ∅ ∧ initial.batchSignals = [] ∧ initial.transitions = ∅ := by

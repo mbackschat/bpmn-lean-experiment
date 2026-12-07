@@ -80,7 +80,7 @@ one `chooseStart` picked among the starts the input fired (`admittedStartsFired`
 structure StartRan (hooks : Hooks) (program : Program) (payload : StartInput) (after : State) : Prop where
   ran : ∃ start initial moved settled,
     advanceClock payload.atMs
-      (((State.initial payload.instanceId payload.variables payload.businessKey).signal (.armScope State.root)).queueBatch
+      (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
         (.ofRoot .seed)) = .ok initial ∧
     microStep hooks (inputCtx hooks program (.start payload)) (.ofRoot .input) (.input .start) (some start) State.root
       (begin hooks (inputCtx hooks program (.start payload)) { element := start, scope := State.root, trigger := payload.trigger })

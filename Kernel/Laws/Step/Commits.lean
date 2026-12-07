@@ -175,7 +175,7 @@ contract and body phases keep, from the fresh instance with its root's Event Sub
 theorem start_body (facts : StateFacts) {program : Program} {payload : StartInput} {after : State}
     (ran : StartRan hooks program payload after) :
     ∃ (start moved : State) (settled : State × RunLog), advanceClock payload.atMs
-        (((State.initial payload.instanceId payload.variables payload.businessKey).signal (.armScope State.root)).queueBatch
+        (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal (.armScope State.root)).queueBatch
           (.ofRoot .seed)) = .ok start ∧
       ∃ (element : Option ElementId) (body : State → Outcome),
       (∀ (keep : Program → State → Prop), HookContract hooks keep → BodyPhases keep →
@@ -225,7 +225,7 @@ theorem start_relative {aux : State → Program → State → Prop} (contract : 
     obtain ⟨clocked, _, _, rest⟩ := rest
     obtain ⟨byBody, stepped, settling, made⟩ := rest
     have queuedHolds : inv (inputCtx hooks program (.start payload)).program
-        (((State.initial payload.instanceId payload.variables payload.businessKey).signal
+        (((State.initial payload.instanceId (startVariables program payload) payload.businessKey).signal
           (.armScope State.root)).queueBatch (.ofRoot .seed)) := by
       rw [inputCtx_program]
       exact initial _ _ _

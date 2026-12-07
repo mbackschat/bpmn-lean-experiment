@@ -505,7 +505,10 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       const subscription = entry.payload.subscription;
       return first(
         () => Data.origin(program, header),
-        () => Work.startExtensions(program.options, header.parent === null, FlowAdmission.initialStart(program, header), entry.payload),
+        () => Work.startExtensions(program.options, {
+          processLevel: header.parent === null, called: programInCalledProcess(program, header.id),
+          named: FlowAdmission.siblingStarts(program, header).flatMap(([, payload]) => (payload.initiator === null ? [] : [payload.initiator])),
+        }, FlowAdmission.initialStart(program, header), entry.payload),
         () => FlowAdmission.startCombination(program, header),
         () => Scopes.subProcessStart(program, header, entry.payload),
         () => (subscription === null

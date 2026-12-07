@@ -371,6 +371,22 @@ export enum StartForm {
   InitialMetadata = "initialMetadata",
 }
 
+/**
+ * What a process-level Start Event's `camunda:initiator` names (`StartPayload.initiator`), which CIB keeps on the process
+ * definition from whichever start names it (`BpmnParse.java:1006-1012`).
+ */
+export enum Initiator {
+  /** BPMN 2.0.2 names no starting user, so the name is refused (`start.initiator`). */
+  Refused = "refused",
+  /**
+   * CIB sets the named variable of every root instance to the authenticated user, `null` without one, before the start
+   * variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`); the kernel reads the start input's issuer
+   * (`StartInput.issuer`). A called process's name and two names in one process stay refused (`start.initiator.called`,
+   * `start.initiator.conflicting`).
+   */
+  InstallsActor = "installsActor",
+}
+
 /** What a Business Rule Task executes. */
 export enum BusinessRuleTask {
   /** BPMN 2.0.2 §10.3.3 leaves the rule engine open, so a Business Rule Task has no meaning the kernel executes. */
@@ -685,6 +701,7 @@ export interface ProfileOptions {
   readonly implementationKeys: ImplementationKeys;
   readonly calledBusinessKey: CalledBusinessKey;
   readonly startForm: StartForm;
+  readonly initiator: Initiator;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8); admission
    * refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it.

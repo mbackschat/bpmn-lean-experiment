@@ -561,9 +561,9 @@ theorem reset_unqueued {before start : State} {at? : Option Nat} (committed : La
 
 /-- A fresh instance queues no token, has run no unit and holds no scope occurrence but the root before its start
 micro-step. -/
-theorem initial_unqueued {payload : StartInput} {initial : State}
+theorem initial_unqueued {payload : StartInput} {variables : List (String × Value)} {initial : State}
     (clocked : advanceClock payload.atMs
-      (((State.initial payload.instanceId payload.variables payload.businessKey).signal (.armScope State.root)).queueBatch
+      (((State.initial payload.instanceId variables payload.businessKey).signal (.armScope State.root)).queueBatch
         (.ofRoot .seed)) = .ok initial) :
     initial.queuedTokens = ∅ ∧ initial.transitions = ∅ ∧ Laws.State.IdleTracked initial := by
   rcases advanceClock_ok clocked with rfl | ⟨_, rfl⟩ <;>
