@@ -125,7 +125,7 @@ test("rejects a semantic answer smuggled into target input", async () => {
   );
 });
 
-test("pins every JSON integer to the JavaScript-safe domain", async () => {
+test("pins every JSON integer to the wire integer domain 0..2^53 - 1 (contracts README, Exact scalar and JSON boundary)", async () => {
   for (const schemaName of [
     "scenario.schema.json",
     "canonical-result.schema.json",
@@ -144,6 +144,8 @@ test("pins every JSON integer to the JavaScript-safe domain", async () => {
       ),
     );
     for (const integer of collectIntegerSchemas(schema)) {
+      // The wire lexers admit only unsigned numerals, so a field whose domain reaches below 0 cannot cross the wire.
+      assert.ok(typeof integer.schema.minimum === "number" && integer.schema.minimum >= 0, `${schemaName} ${integer.path}`);
       assert.equal(typeof integer.schema.maximum, "number", `${schemaName} ${integer.path}`);
       assert.ok(
         Number(integer.schema.maximum) <= Number.MAX_SAFE_INTEGER,

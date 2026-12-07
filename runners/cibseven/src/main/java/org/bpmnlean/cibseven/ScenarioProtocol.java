@@ -755,7 +755,7 @@ public final class ScenarioProtocol {
       List<FormField> formFields,
       String dueDate,
       String followUpDate,
-      Long priority,
+      String priority,
       List<VariableBinding> inputs)
       implements WaitDetail {
     public UserTaskDetail {

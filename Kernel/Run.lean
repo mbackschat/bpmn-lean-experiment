@@ -98,7 +98,9 @@ def userTaskFields (task : UserTaskDetail) : List (String × Json) :=
     ("formFields", Json.arr (task.formFields.map fun (key, type) =>
       Json.mkObj [("key", Json.str key), ("type", Json.str type)]).toArray),
     ("dueDate", nullable task.dueDate Json.str), ("followUpDate", nullable task.followUpDate Json.str),
-    ("priority", nullable task.priority toJson), ("inputs", Codec.bindingsToJson task.inputs)]
+    -- A Java `int` may be negative, which no wire number is (`contracts/README.md`, exact scalar boundary).
+    ("priority", nullable task.priority fun priority => Json.str (toString priority)),
+    ("inputs", Codec.bindingsToJson task.inputs)]
 
 /-- A wait's detail kind and fields, read from the one view field its kind sets (`OpenKind.view`). -/
 def detail (view : WaitView) : Option (String × List (String × Json)) :=

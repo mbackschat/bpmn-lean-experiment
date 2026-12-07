@@ -73,7 +73,7 @@ The CIB runner fills the state in `CibSevenStateProjector` (status, logical time
 | `openWaits[].detail.formFields[].type` | `engine-observed` | Public Form Service field `getTypeName`, unchanged |
 | `openWaits[].detail.dueDate` | `adapter-derived` | `Task.getDueDate` formatted as an ISO-8601 instant, null when absent (`CibSevenOpenWaitProjector.instant`) |
 | `openWaits[].detail.followUpDate` | `adapter-derived` | `Task.getFollowUpDate` formatted as an ISO-8601 instant, null when absent (`CibSevenOpenWaitProjector.instant`) |
-| `openWaits[].detail.priority` | `adapter-derived` | `Task.getPriority`, published only where the deployed model declares `camunda:priority`, else null (`CibSevenOpenWaitProjector.userTaskDetail`) |
+| `openWaits[].detail.priority` | `adapter-derived` | `Task.getPriority` as its decimal text (`Integer.toString`), published only where the deployed model declares `camunda:priority`, else null (`CibSevenOpenWaitProjector.userTaskDetail`) |
 | `openWaits[].detail.inputs` | `adapter-derived` | The local variables of the task's execution (`RuntimeService.getVariablesLocal`) named by the deployed model's `camunda:inputParameter` declarations, sorted by name (`CibSevenOpenWaitProjector.inputs`) |
 | `openWaits[].detail.inputs[].name` | `engine-observed` | Local-variable name, kept where a declared `CamundaInputParameter` names it |
 | `openWaits[].detail.inputs[].value` | `adapter-derived` | `ScenarioVariableValueProjection.project` tags the raw host value |

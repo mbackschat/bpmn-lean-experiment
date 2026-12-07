@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
+import { parseWireJson } from "../../../scripts/strict-json.ts";
+import { decodeProgram, runScenario, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 import { activity, base, task, text, userWork, wired } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
@@ -47,4 +48,13 @@ test("a metadata-free User Task publishes no metadata", () => {
 
 test("a negative priority is published as parsed", () => {
   assert.equal((published({ priority: text("-5") }) as { priority: number }).priority, -5);
+});
+
+test("a negative priority crosses the wire as its decimal text, since no wire number is negative", () => {
+  const stimuli = [{ kind: "start", commandId: "start", instanceId: "I", variables: [] }];
+  const result = runScenario(wired(task(activity("T", userWork({ priority: text("-5") })))(base())),
+    { kind: "scenario", id: "negative-priority", profile: "p", stimuli });
+  const { trace } = parseWireJson<{ trace: Json[] }>(JSON.stringify(result));
+  const [wait] = trace.find((entry) => entry["kind"] === "state")!["openWaits"] as Json[];
+  assert.equal((wait!["detail"] as Json)["priority"], "-5");
 });

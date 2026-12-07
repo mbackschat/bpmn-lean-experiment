@@ -355,7 +355,7 @@
               ],
               "dueDate": "2026-12-31T00:00:00Z",
               "followUpDate": "2026-12-24T00:00:00Z",
-              "priority": 70,
+              "priority": "70",
               "inputs": []
             },
             "input": "command"
@@ -421,7 +421,7 @@
               ],
               "dueDate": "2026-12-31T00:00:00Z",
               "followUpDate": "2026-12-24T00:00:00Z",
-              "priority": 70,
+              "priority": "70",
               "inputs": []
             },
             "input": "command"
@@ -479,7 +479,7 @@
               ],
               "dueDate": null,
               "followUpDate": null,
-              "priority": 10,
+              "priority": "10",
               "inputs": []
             },
             "input": "command"

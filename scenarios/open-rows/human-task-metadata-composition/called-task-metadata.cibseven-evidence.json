@@ -197,7 +197,7 @@
               ],
               "dueDate": null,
               "followUpDate": null,
-              "priority": 40,
+              "priority": "40",
               "inputs": []
             },
             "input": "command"
