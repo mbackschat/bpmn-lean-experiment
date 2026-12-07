@@ -139,8 +139,9 @@ refuses at parse like every target that is not an intermediate catch (`BpmnParse
 other arm is `receiveArm` (PC-CF-05). §10.6.6 lists Link among the invalid triggers and CIB refuses a catching Link
 after the gateway (`BpmnParse:1546`), so a Link arm is `linkArm` (PC-CF-05, PC-BASIC-02). §10.6.6 also requires
 "two or more outgoing Sequence Flows", which pinned CIB never checks (CIB-LIM-0062), and forbids an arm "any additional
-incoming Sequence Flows": CIB refuses a flow from elsewhere at parse (`BpmnParse.java:4346-4350`) and a second flow of
-the gateway to the same arm by parsing the arm twice (`ScopeImpl.java:156-157`, "duplicate activity id"). -/
+incoming Sequence Flows": read from its source, not yet run, CIB refuses a flow from elsewhere at parse
+(`BpmnParse.java:4346-4350`) and a second flow of the gateway to the same arm by parsing the arm twice
+(`ScopeImpl.java:156-157`, "duplicate activity id"). -/
 def eventBasedArms (program : Program) (payload : GatewayPayload) : Option String :=
   let arm (flow : FlowId) : Option EventPayload :=
     ((program.target? flow).bind program.element?).bind fun target => target.event?.map (·.2)
