@@ -469,8 +469,8 @@ inductive GatewayFlows where
 inductive CalledBusinessKey where
   /-- BPMN 2.0.2 names no business key for a called instance (§10.3.6), so the copy is refused (`work.call.businessKey`). -/
   | refused
-  /-- CIB evaluates it in the Call's execution after its inputs, a String the key and `null` none, another type
-  rolling back (`CallableElementActivityBehavior.java:115-129`, `CallableElement.java:52-63`). -/
+  /-- CIB-EXT-0059: CIB evaluates it in the Call's execution after its inputs, a String the key and `null` none, another
+  type rolling back (`CallableElementActivityBehavior.java:115-129`, `CallableElement.java:52-63`). -/
   | evaluated
   deriving DecidableEq
 
@@ -479,7 +479,8 @@ inductive ImplementationKeys where
   /-- No handler: the work is refused as unbound (`work.service.unboundImplementation`,
   `throw.message.unboundImplementation`, CIB-LIM-0051). -/
   | refused
-  /-- OD1: the declared text is an opaque handler key under its family's protocol, run by a host handler, never by Java. -/
+  /-- CIB-EXT-0061 (OD1): the declared text is an opaque handler key under its family's protocol, run by a host handler,
+  never by Java. -/
   | opaque
   deriving DecidableEq
 
@@ -489,7 +490,8 @@ value (`start.form.notInitial`). -/
 inductive StartForm where
   /-- Refused (`start.form`), as before the start form was carried. -/
   | refused
-  /-- Admitted as passive metadata of the definition under the User Task form's one rule (`Admission.Work.form`). -/
+  /-- CIB-EXT-0060: admitted as passive metadata of the definition under the User Task form's one rule
+  (`Admission.Work.form`). -/
   | initialMetadata
   deriving DecidableEq
 
@@ -498,9 +500,9 @@ definition from whichever start names it (`BpmnParse.java:1006-1012`). -/
 inductive Initiator where
   /-- BPMN 2.0.2 names no starting user, so the name is refused (`start.initiator`). -/
   | refused
-  /-- CIB sets the named variable of every root instance to the authenticated user, `null` without one, before the
-  start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`); the kernel reads the start input's
-  issuer (`StartInput.issuer`). A called process's name and two names in one process stay refused
+  /-- CIB-EXT-0062: CIB sets the named variable of every root instance to the authenticated user, `null` without one,
+  before the start variables (`ExecutionEntity.java:400-406`, `PvmExecutionImpl.java:278-295`); the kernel reads the
+  start input's issuer (`StartInput.issuer`). A called process's name and two names in one process stay refused
   (`start.initiator.called`, `start.initiator.conflicting`). -/
   | installsActor
   deriving DecidableEq
