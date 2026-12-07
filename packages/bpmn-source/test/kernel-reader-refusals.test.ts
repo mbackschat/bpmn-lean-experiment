@@ -97,17 +97,8 @@ const foreignAttribute = (attribute: string): string => `<?xml version="1.0"?>
 const operation = `<bpmn:message id="M"/><bpmn:interface id="If" name="If"><bpmn:operation id="O" name="O"><bpmn:inMessageRef>M</bpmn:inMessageRef></bpmn:operation></bpmn:interface>`;
 const timerDuration = `<bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1S</bpmn:timeDuration>`;
 const catching = (definition: string, roots = ""): string => model(`<bpmn:intermediateCatchEvent id="C">${definition}</bpmn:intermediateCatchEvent>`, roots);
-const ending = (definition: string, roots = ""): string => model(`<bpmn:endEvent id="E">${definition}</bpmn:endEvent>`, roots);
 const inputAssociation = (association: string, data = ""): string =>
   model(`<bpmn:property id="Prop"/><bpmn:dataObject id="Obj"/>${data}<bpmn:userTask id="U"><bpmn:ioSpecification><bpmn:dataInput id="I"/><bpmn:inputSet><bpmn:dataInputRefs>I</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification>${association}</bpmn:userTask>`);
-
-/** A User Task `U` with the compensation boundary `B`, the handler `H` and the Association `A` from `B` to `H`. */
-const compensable = `<bpmn:userTask id="U"/><bpmn:boundaryEvent id="B" attachedToRef="U"><bpmn:compensateEventDefinition/></bpmn:boundaryEvent>`;
-const compensationHandler = `<bpmn:manualTask id="H" isForCompensation="true"/>`;
-const compensationAssociation = `<bpmn:association id="A" sourceRef="B" targetRef="H"/>`;
-/** `P` holding `body` and a second Process `Q` holding `other`. */
-const twoProcesses = (body: string, other: string): string =>
-  model(body).replace("</bpmn:process>", `</bpmn:process><bpmn:process id="Q" isExecutable="true">${other}</bpmn:process>`);
 
 export const rows: readonly Row[] = [
   // Preservation of the source bytes.
@@ -377,15 +368,6 @@ export const rows: readonly Row[] = [
     control: { xml: task },
   },
   {
-    code: "reader.dataObjectReferenceWithoutObject",
-    description: "a Data Association naming a Data Object reference that references no Data Object",
-    evidence: "no dataObjectRef",
-    refused: { xml: inputAssociation(`<bpmn:dataInputAssociation><bpmn:sourceRef>Ref</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>`, `<bpmn:dataObjectReference id="Ref"/>`) },
-    control: {
-      xml: inputAssociation(`<bpmn:dataInputAssociation><bpmn:sourceRef>Ref</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>`, `<bpmn:dataObjectReference id="Ref" dataObjectRef="Obj"/>`),
-    },
-  },
-  {
     code: "source.schema",
     description: "a Data Association without the target the BPMN 2.0.2 XSD requires",
     evidence: "required child",
@@ -393,56 +375,6 @@ export const rows: readonly Row[] = [
     control: {
       xml: inputAssociation(`<bpmn:dataInputAssociation><bpmn:sourceRef>Prop</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>`),
     },
-  },
-  {
-    code: "throw.message.implementation",
-    description: "a Message throw naming a Java class, which only a delegate binding replaces",
-    evidence: "camunda:class",
-    refused: { xml: ending(`<bpmn:messageEventDefinition camunda:class="org.example.Sender"/>`) },
-    control: { xml: ending(`<bpmn:messageEventDefinition camunda:delegateExpression="\${sender}"/>`) },
-  },
-  {
-    code: "throw.message.resultVariable",
-    description: "a Message throw writing its delegate's result to a variable",
-    refused: { xml: ending(`<bpmn:messageEventDefinition camunda:delegateExpression="\${sender}" camunda:resultVariable="r"/>`) },
-    control: { xml: ending(`<bpmn:messageEventDefinition camunda:delegateExpression="\${sender}"/>`) },
-  },
-  {
-    code: "throw.message.ioMapping",
-    description: "a Message throw with CIB input parameters",
-    refused: { xml: ending(`<bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="a">1</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements><bpmn:messageEventDefinition camunda:delegateExpression="\${sender}"/>`) },
-    control: { xml: ending(`<bpmn:messageEventDefinition camunda:delegateExpression="\${sender}"/>`) },
-  },
-  {
-    code: "throw.message.asynchronous",
-    description: "a Message throw with an asynchronous continuation",
-    refused: { xml: model(`<bpmn:intermediateThrowEvent id="X" camunda:asyncBefore="true"><bpmn:messageEventDefinition camunda:delegateExpression="\${sender}"/></bpmn:intermediateThrowEvent>`) },
-    control: { xml: model(`<bpmn:intermediateThrowEvent id="X"><bpmn:messageEventDefinition camunda:delegateExpression="\${sender}"/></bpmn:intermediateThrowEvent>`) },
-  },
-  {
-    code: "throw.message.listener",
-    description: "a Message throw with an execution listener",
-    refused: { xml: ending(`<bpmn:extensionElements><camunda:executionListener event="start" delegateExpression="\${audit}"/></bpmn:extensionElements><bpmn:messageEventDefinition/>`) },
-    control: { xml: ending(`<bpmn:messageEventDefinition/>`) },
-  },
-  {
-    // CIB-LIM-0060: CIB links an Association only from a scope holding both its ends (`BpmnParse.java:848-883`).
-    code: "compensation.associationScope",
-    description: "a compensation Association to a handler in another Process",
-    refused: { xml: twoProcesses(compensable + compensationAssociation, compensationHandler) },
-    control: { xml: model(compensable + compensationHandler + compensationAssociation) },
-  },
-  {
-    code: "compensation.associationScope",
-    description: "a compensation Association declared in another Process than its boundary and handler",
-    refused: { xml: twoProcesses(compensable + compensationHandler, `<bpmn:task id="Q1"/>${compensationAssociation}`) },
-    control: { xml: twoProcesses(compensable + compensationHandler + compensationAssociation, `<bpmn:task id="Q1"/>`) },
-  },
-  {
-    code: "compensation.associationScope",
-    description: "a compensation Association declared in a Sub-Process holding neither its boundary nor its handler",
-    refused: { xml: model(`${compensable}${compensationHandler}<bpmn:subProcess id="Y"><bpmn:task id="Y1"/>${compensationAssociation}</bpmn:subProcess>`) },
-    control: { xml: model(`<bpmn:subProcess id="Y">${compensable}${compensationHandler}${compensationAssociation}</bpmn:subProcess>`) },
   },
   {
     code: "reader.unknownProperty",

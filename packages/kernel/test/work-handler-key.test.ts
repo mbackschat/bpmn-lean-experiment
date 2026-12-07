@@ -44,7 +44,7 @@ const declarations: ReadonlyArray<readonly [string, (name: string) => (program: 
   ["an output parameter target", user((name) => ({ outputs: [mapping(name, variable("y"))] }))],
   ["an input data item", user((name) => ({ multiInstance: loop({ inputDataItem: name }) }))],
   // CIB binds the `inputDataItem`'s `name` as the element variable (`BpmnParse.java:1869-1872`).
-  ["an input data item name", user((name) => ({ multiInstance: loop({ inputDataItem: "item", inputDataItemName: name }) }))],
+  ["an input data item name", user((name) => ({ multiInstance: loop({ inputDataItem: "item", inputDataItemName: name, associations: [] }) }))],
   ["a Call input target", called],
   ["a decision result variable", (name) => () => ruleProgram({ resultVariable: name }, [resource([grades("d", "unique")])])],
 ];
@@ -55,7 +55,7 @@ const declarations: ReadonlyArray<readonly [string, (name: string) => (program: 
  */
 const messageEnd = (name: string) => (program: Json): Json => withOptions(replace(
   user(() => ({}), (field) => ({ formFields: [[field, "string"]] }))(name)(program), "E",
-  end("E", { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, handlerKey: token, payload: [] } } })),
+  end("E", { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, handlerKey: token, payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } })),
 { messageThrowForms: "cibForms" });
 
 const rows: Row[] = [

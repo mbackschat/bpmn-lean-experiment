@@ -283,11 +283,13 @@
               "exclusive": null,
               "retryCycles": [],
               "loopDataInputRef": null,
-              "inputDataItemName": null
+              "inputDataItemName": null,
+              "associations": []
             },
             "compensationHandlers": [
               "EventSubProcess_Visit"
             ],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -381,6 +383,16 @@
             "compensationHandlers": [
               "UserTask_UndoVisit"
             ],
+            "compensationAssociations": [
+              {
+                "handler": "UserTask_UndoVisit",
+                "declaredIn": {
+                  "scope": {
+                    "id": "SubProcess_Visits"
+                  }
+                }
+              }
+            ],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -462,6 +474,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -552,6 +565,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -636,6 +650,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -731,6 +746,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -913,6 +929,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": true,
             "defaultFlow": null,
             "asyncBefore": false,

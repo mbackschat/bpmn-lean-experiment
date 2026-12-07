@@ -208,6 +208,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -349,13 +350,15 @@
       "id": "Review_route",
       "name": "Review route",
       "itemRef": null,
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "route",
       "name": null,
       "itemRef": null,
-      "collection": null
+      "collection": null,
+      "unboundReference": false
     }
   ]
 }

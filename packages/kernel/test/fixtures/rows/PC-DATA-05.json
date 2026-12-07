@@ -177,6 +177,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -244,13 +245,15 @@
       "id": "DataInput_ReviewContext",
       "name": "Review context",
       "itemRef": null,
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "Property_ReviewContext",
       "name": null,
       "itemRef": null,
-      "collection": null
+      "collection": null,
+      "unboundReference": false
     }
   ]
 }

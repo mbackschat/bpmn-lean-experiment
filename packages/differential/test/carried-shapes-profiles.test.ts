@@ -2,7 +2,9 @@
  * Source shapes the reader once refused and now carries for admission (A1.3): read from BPMN under every catalog
  * profile's own relations and refused at admission there, whatever the profile selects. Each refused form has a control
  * that differs from it only in the refused fact and is admitted under every profile, so the fact alone decides; a
- * condition's control is written once per evaluator, since no condition text is admitted by both.
+ * condition's control is written once per evaluator, since no condition text is admitted by both. A Message throw's
+ * control is admitted where a profile admits Message throws and refused elsewhere by that profile's own refusal of the
+ * construct, never by the refused fact's code.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -14,13 +16,16 @@ import { kernelAdmission, readCaseSource } from "./kernel-program.ts";
 const profiles = readdirSync(new URL("../../../profiles/", import.meta.url), { withFileTypes: true })
   .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 
-type Form = Readonly<{ body: string; root?: string }>;
+type Form = Readonly<{ body: string; root?: string; after?: string }>;
 
-/** A document holding `root` at the Definitions level and `body` in its executable process. */
-const definitions = (body: string, root = ""): Uint8Array => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+/**
+ * A document holding `root` at the Definitions level, `body` in its executable process and `after` behind it, where a
+ * second Process stays outside root selection, which takes the first Process no Call names.
+ */
+const definitions = (body: string, root = "", after = ""): Uint8Array => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions_Carried" targetNamespace="urn:bpmn-lean:test:carried">
-${root}<bpmn:process id="Process_Carried" isExecutable="true">${body}</bpmn:process></bpmn:definitions>`);
+${root}<bpmn:process id="Process_Carried" isExecutable="true">${body}</bpmn:process>${after}</bpmn:definitions>`);
 
 /** `S -> X -> E`, `X` being `node`. */
 const through = (node: string, start = `<bpmn:startEvent id="S"/>`): string => `${start}${node}<bpmn:endEvent id="E"/>
@@ -53,8 +58,36 @@ const conditions: readonly Form[] = [
   { body: choice(`xsi:type="bpmn:tFormalExpression" language="urn:bpmn-lean:expression:simple-boolean:v1">isPresent(a)`) },
 ];
 const loop = (attributes: string): string => through(`<bpmn:userTask id="X">${attributes}</bpmn:userTask>`);
+/** A User Task `X` whose Data Input `In` is filled from the Data Object reference `Ref`, written `reference`. */
+const referenced = (reference: string): string => `<bpmn:dataObject id="One"/>${reference}` + through(`<bpmn:userTask id="X">
+  <bpmn:ioSpecification><bpmn:dataInput id="In" name="in"/><bpmn:inputSet><bpmn:dataInputRefs>In</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification>
+  <bpmn:dataInputAssociation id="DA"><bpmn:sourceRef>Ref</bpmn:sourceRef><bpmn:targetRef>In</bpmn:targetRef></bpmn:dataInputAssociation>
+</bpmn:userTask>`);
+/** A Service Task `X` looping over its Data Input `Is`, which the collection Data Objects `sources` name fill. */
+const looping = (sources: readonly string[]): string => `<bpmn:dataObject id="D" isCollection="true"/><bpmn:dataObject id="D2" isCollection="true"/>` + through(`<bpmn:serviceTask id="X"
+  implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="\${bpmnLeanEffectHandler}">
+  <bpmn:ioSpecification><bpmn:dataInput id="Is" isCollection="true"/>
+    <bpmn:inputSet><bpmn:dataInputRefs>Is</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification>
+  <bpmn:dataInputAssociation>${sources.map((source) => `<bpmn:sourceRef>${source}</bpmn:sourceRef>`).join("")}<bpmn:targetRef>Is</bpmn:targetRef></bpmn:dataInputAssociation>
+  <bpmn:multiInstanceLoopCharacteristics><bpmn:loopDataInputRef>Is</bpmn:loopDataInputRef>
+    <bpmn:inputDataItem id="Item" name="order"/></bpmn:multiInstanceLoopCharacteristics></bpmn:serviceTask>`);
+/** `S -> X -> E`, `X` a Message throw with the attributes `attributes`, the extensions `extensions` and the definition `definition`. */
+const sending = (definition: string, extensions = "", attributes = ""): Form => ({ body: through(`<bpmn:intermediateThrowEvent id="X" ${attributes}>${
+  extensions === "" ? "" : `<bpmn:extensionElements>${extensions}</bpmn:extensionElements>`}${definition}</bpmn:intermediateThrowEvent>`) });
+const unboundSend = sending(`<bpmn:messageEventDefinition/>`);
+/** `S -> U -> E`, `U` a User Task with the compensation boundary `B`; `H` its handler and `A` the Association from `B` to `H`. */
+const compensable = through(`<bpmn:userTask id="X"/>`) +
+  `<bpmn:boundaryEvent id="B" attachedToRef="X"><bpmn:compensateEventDefinition/></bpmn:boundaryEvent>`;
+const handler = `<bpmn:manualTask id="H" isForCompensation="true"/>`;
+const association = `<bpmn:association id="A" sourceRef="B" targetRef="H"/>`;
+/** A second executable Process `Q` holding `body`. */
+const second = (body: string): string => `<bpmn:process id="Q" isExecutable="true"><bpmn:startEvent id="QS"/><bpmn:endEvent id="QE"/>
+  <bpmn:sequenceFlow id="qf" sourceRef="QS" targetRef="QE"/>${body}</bpmn:process>`;
 
-const cases: ReadonlyArray<readonly [description: string, refused: Form, control: Form | readonly Form[], code: string]> = [
+/** A case: its refused form, its control, the refusal code and, for a construct a profile refuses whole, that refusal. */
+type Case = readonly [description: string, refused: Form, control: Form | readonly Form[], code: string, elsewhere?: string];
+
+const cases: ReadonlyArray<Case> = [
   ["a Sequence Flow condition typed tExpression",
     { body: choice(`xsi:type="bpmn:tExpression">\${a}`) }, conditions, "expression.informal"],
   ["a Sequence Flow condition naming a camunda:resource",
@@ -98,22 +131,64 @@ const cases: ReadonlyArray<readonly [description: string, refused: Form, control
   ["a Signal catch without a signalRef", { body: through(`<bpmn:intermediateCatchEvent id="X"><bpmn:signalEventDefinition/></bpmn:intermediateCatchEvent>`) },
     { body: through(`<bpmn:intermediateCatchEvent id="X"><bpmn:signalEventDefinition signalRef="Sig"/></bpmn:intermediateCatchEvent>`),
       root: `<bpmn:signal id="Sig" name="go"/>` }, "signal.unspecified"],
+  ["a Data Association reading a Data Object reference that references no Data Object",
+    { body: referenced(`<bpmn:dataObjectReference id="Ref"/>`) }, { body: referenced(`<bpmn:dataObjectReference id="Ref" dataObjectRef="One"/>`) },
+    "data.objectReferenceUnbound"],
+  ["a loop's collection association with two sources", { body: looping(["D", "D2"]) }, { body: looping(["D"]) }, "data.associationSources"],
+  ["a loop's collection association with no source", { body: looping([]) }, { body: looping(["D"]) }, "data.associationSources"],
+  ["a Call copying all variables local", calling(`<camunda:in variables="all" local="true"/>`), calling(""), "mapping.local"],
+  ["a Call copying all variables out local", calling(`<camunda:out variables="all" local="true"/>`), calling(""), "mapping.local"],
+  ["a Call copying all variables", calling(`<camunda:in variables="all"/>`), calling(""), "work.call.propagateAll"],
+  ["a Message throw naming a Java class", sending(`<bpmn:messageEventDefinition camunda:class="org.example.Sender"/>`), unboundSend,
+    "throw.message.implementation", "throw.message.unbound"],
+  ["a Message throw writing a result variable", sending(`<bpmn:messageEventDefinition camunda:resultVariable="r"/>`), unboundSend,
+    "throw.message.resultVariable", "throw.message.unbound"],
+  ["a Message throw with CIB input parameters",
+    sending(`<bpmn:messageEventDefinition/>`, `<camunda:inputOutput><camunda:inputParameter name="a">1</camunda:inputParameter></camunda:inputOutput>`),
+    unboundSend, "throw.message.ioMapping", "throw.message.unbound"],
+  ["a Message throw with an asynchronous continuation", sending(`<bpmn:messageEventDefinition/>`, "", `camunda:asyncBefore="true"`),
+    unboundSend, "throw.message.asynchronous", "throw.message.unbound"],
+  ["a Message throw with an execution listener",
+    sending(`<bpmn:messageEventDefinition/>`, `<camunda:executionListener event="start" delegateExpression="\${audit}"/>`), unboundSend,
+    "throw.message.listener", "throw.message.unbound"],
+  ["a compensation Association to a handler in another Process",
+    { body: compensable + association, after: second(handler) }, { body: compensable + handler + association, after: second("") },
+    "compensation.associationScope"],
+  ["a compensation Association declared in another Process than its boundary and handler",
+    { body: compensable + handler, after: second(association) }, { body: compensable + handler + association, after: second("") },
+    "compensation.associationScope"],
+  ["a compensation Association declared in a Sub-Process holding neither its boundary nor its handler",
+    { body: compensable + handler + `<bpmn:subProcess id="Y"><bpmn:startEvent id="YS"/><bpmn:endEvent id="YE"/>
+      <bpmn:sequenceFlow id="yf" sourceRef="YS" targetRef="YE"/>${association}</bpmn:subProcess>` },
+    { body: compensable + handler + association }, "compensation.associationScope"],
 ];
 
 async function admission(form: Form, profile: string) {
-  const bytes = definitions(form.body, form.root);
+  const bytes = definitions(form.body, form.root, form.after);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   return kernelAdmission(await readCaseSource({ relativePath: "inline.bpmn", bytes, sha256, overlay: null }, profile));
 }
 
 test("the profile catalog is read", () => assert.ok(profiles.length >= 3, profiles.join(", ")));
 
-for (const [description, refused, control, code] of cases) {
+for (const [description, refused, control, code, elsewhere] of cases) {
   test(`${description} is read and refused as ${code} under every profile, and its control is admitted`, async () => {
+    let admittedSomewhere = false;
     for (const profile of profiles) {
       assert.deepEqual(await admission(refused, profile), { status: "rejected", refusal: code }, profile);
-      const admitted = await Promise.all((Array.isArray(control) ? control : [control]).map((form: Form) => admission(form, profile)));
-      assert.ok(admitted.some((result) => result.status === "accepted"), `${profile} control: ${JSON.stringify(admitted)}`);
+      const results = await Promise.all((Array.isArray(control) ? control : [control]).map((form: Form) => admission(form, profile)));
+      const admitted = results.some((result) => result.status === "accepted");
+      admittedSomewhere ||= admitted;
+      assert.ok(admitted || (elsewhere !== undefined && results.every((result) => JSON.stringify(result) ===
+        JSON.stringify({ status: "rejected", refusal: elsewhere }))), `${profile} control: ${JSON.stringify(results)}`);
     }
+    assert.ok(admittedSomewhere, "the control is admitted under some profile");
   });
 }
+
+test("a Message throw whose asyncBefore is false has no continuation and is admitted as one without the attribute", async () => {
+  for (const profile of profiles) {
+    assert.deepEqual(await admission(sending(`<bpmn:messageEventDefinition/>`, "", `camunda:asyncBefore="false"`), profile),
+      await admission(unboundSend, profile), profile);
+  }
+});

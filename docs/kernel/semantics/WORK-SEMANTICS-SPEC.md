@@ -170,6 +170,7 @@ The deleted implementation admitted each work kind only in exact first-profile t
 | `work.call.tenant`, `process.definition.binding` | a Call's tenant, a carried definition bound to a tenant | [CIB-LIM-0033](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0033--a-calls-tenant-is-refused-in-one-tenant-less-population) |
 | `work.call.businessKey` | a called business key | no row selects one |
 | `work.call.propagateAll` | `variables="all"` in either direction | no reviewed account |
+| `mapping.local` | `variables="all"` written `local="true"` in either direction (`CallWork.propagateAllInputsLocal`, `propagateAllOutputsLocal`), refused before `work.call.propagateAll` | the local copy's scope rule ([data](DATA-SEMANTICS-SPEC.md)); `BpmnParse.java:4088-4090`, `:4107-4108` |
 | `work.call.multiInstanceCounterOutput` | a Call output targeting `nrOfInstances`, `nrOfActiveInstances` or `nrOfCompletedInstances` | CIB drops it (`CallableElementActivityBehavior`, [CIB-LIM-0004](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0004-a-call-output-targeting-a-multi-instance-counter-is-refused)); PC-SCOPE-04 |
 | `work.call.dataCorrespondence` | standard Call data other than one input and one output Data Association | §10.3.6 correspondence the kernel can read |
 | `activity.inputMappings`, `activity.outputMappings` | mappings on work other than User, Service and decision tasks, and a plain Task's outputs other than `camunda:outputParameter`s under `OutputContext.activityScope` | nothing would carry or submit them |

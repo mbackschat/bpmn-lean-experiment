@@ -107,11 +107,14 @@ function itemReference(access: ItemAccess, accessible: readonly string[], name: 
 }
 
 /**
- * An ItemAwareElement whose `isCollection` differs from its ItemDefinition's, which BPMN 2.0.2 forbids (Tables 10.52,
- * 10.59, 10.60: it "MUST have the same value as the isCollection attribute of the referenced itemDefinition"); one
- * referencing none, and a Property, which has no `isCollection`, are admitted. Pinned CIB reads neither attribute.
+ * A Data Object Reference naming no Data Object where an association or loop reads or writes it, which no item backs
+ * (BPMN 2.0.2 Tables 10.53 and 12.21; `data.objectReferenceUnbound`); then an ItemAwareElement whose `isCollection`
+ * differs from its ItemDefinition's, which BPMN 2.0.2 forbids (Tables 10.52, 10.59, 10.60: it "MUST have the same value
+ * as the isCollection attribute of the referenced itemDefinition"); one referencing none, and a Property, which has no
+ * `isCollection`, are admitted. Pinned CIB reads neither attribute.
  */
 export function declaration(decl: ItemDecl): string | null {
+  if (decl.unboundReference) return "data.objectReferenceUnbound";
   if (decl.itemRef === null || decl.collection === null) return null;
   return decl.itemRef.isCollection === decl.collection ? null : "data.itemCollection";
 }
@@ -151,6 +154,27 @@ function scopedReference(site: Site, entry: Mapping): string | null {
  * collection written, each in the context enclosing the loop, which `site` describes: for a Sub-Process, BPMN 2.0.2
  * §10.3.8 makes `loopDataInputRef` and `loopDataOutputRef` collections "in the context that is visible to" it.
  */
+/**
+ * A Data Association folded into a Multi-Instance loop, whose names take its first source: one with several sources or
+ * none (`data.associationSources`, BPMN 2.0.2 §10.4.2) or a transformation (`mapping.expression`, as `mapping` refuses a
+ * Data Association's) would be read as something it does not say.
+ */
+function foldedAssociation(entry: Mapping): string | null {
+  const source = entry.source;
+  switch (source.tag) {
+    case ExpressionTag.Variable:
+      return null;
+    case ExpressionTag.Unread:
+      return unread(source.form);
+    case ExpressionTag.Foreign:
+    case ExpressionTag.Juel:
+    case ExpressionTag.SimpleBoolean:
+    case ExpressionTag.Literal:
+      return "mapping.expression";
+  }
+  return assertNever(source);
+}
+
 function loopItems(site: Site, loop: MultiInstance): string | null {
   const counted = ((): string[] => {
     const count = loop.count;
@@ -168,7 +192,8 @@ function loopItems(site: Site, loop: MultiInstance): string | null {
   })();
   const read = [...(loop.loopDataInputRef === null ? [] : [loop.loopDataInputRef]), ...counted];
   const written = loop.outputCollection === null ? [] : [loop.outputCollection];
-  return firstOf(read, (name) => itemReference(site.items, site.items.sources, name)) ??
+  return firstOf(loop.associations, foldedAssociation) ??
+    firstOf(read, (name) => itemReference(site.items, site.items.sources, name)) ??
     firstOf(written, (name) => itemReference(site.items, site.items.targets, name));
 }
 

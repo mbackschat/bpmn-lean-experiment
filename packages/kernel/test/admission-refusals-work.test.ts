@@ -14,8 +14,8 @@ import {
 import type { Json, Row } from "./admission-refusal-support.ts";
 
 /** `H`, an unconnected Task that a compensation subject names as its handler. */
-const handlerTask = activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true });
-const secondHandlerTask = activity("H2", "manual", { incoming: [], outgoing: [], forCompensation: true });
+const handlerTask = activity("H", "manual", { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true });
+const secondHandlerTask = activity("H2", "manual", { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true });
 
 const withTask = (work: Json | string, env: Json = {}) => task(activity("T", work, env));
 
@@ -364,6 +364,20 @@ export const rows: readonly Row[] = [
     code: "work.call.propagateAll",
     description: "a Call Activity propagating all output variables",
     mutate: calling({ propagateAllOutputs: true }),
+    control: calling(),
+  },
+  {
+    // `BpmnParse.java:4088-4090` and `CallableElementParameter.java:54-55`: only the caller's own variables are copied.
+    code: "mapping.local",
+    description: "a Call Activity propagating all its local input variables",
+    mutate: calling({ propagateAllInputs: true, propagateAllInputsLocal: true }),
+    control: calling(),
+  },
+  {
+    // `BpmnParse.java:4107-4108` and `CallableElementActivityBehavior.java:136-139`: the outputs are written locally.
+    code: "mapping.local",
+    description: "a Call Activity propagating all output variables locally",
+    mutate: calling({ propagateAllOutputs: true, propagateAllOutputsLocal: true }),
     control: calling(),
   },
   {

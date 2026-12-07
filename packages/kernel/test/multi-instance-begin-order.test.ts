@@ -30,7 +30,7 @@ const header = (id: string, sourceType: string, parent: string | null = null): J
 const read = (name: string): Json => ({ variable: { name } });
 const io = (target: string, source: Json): Json => ({ target, source, dialect: "ioParameter", sources: [], scopeLocal: false });
 const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json => ({
-  incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], forCompensation: false,
+  incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
   defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
 });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null,
@@ -59,7 +59,7 @@ function lot(incoming: string, outgoing: string, entry: string, waits: boolean, 
       items: [], envelope: envelope([incoming], [outgoing], { inputs: [io("prior", read(entry))], multiInstance: {
         mode: "parallel", count: { collection: { items: read("items") } }, elementVariable: "item", completionCondition,
         inputDataItem: null, outputDataItem: null, outputCollection: null,
-        asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: null,
+        asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: null, associations: [],
       } }) } } },
     start("Lot_Start", "To_Mark", "Lot"),
     task("Mark", "To_Mark", waits ? "To_Check" : "To_LotEnd", [io("last", read("item"))], "Lot"),

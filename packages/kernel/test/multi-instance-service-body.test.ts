@@ -44,7 +44,7 @@ function program(shape: Shape = {}): Json {
     count: { collection: { items: { variable: { name: "DataObject_Items" } } } },
     elementVariable: null, completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: null,
     outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [],
-    loopDataInputRef: "DataInput_Items", inputDataItemName: "item", ...shape.loop,
+    loopDataInputRef: "DataInput_Items", inputDataItemName: "item", associations: [], ...shape.loop,
   };
   const into = shape.failingSibling === true ? "To_Fork" : "To_T";
   const outOf = shape.failingAfter === true ? "To_Choice" : "To_End";
@@ -55,7 +55,7 @@ function program(shape: Shape = {}): Json {
         work: { service: { payload: { protocol: "urn:p", operation: "urn:o", handlerKey: null, taskDefinition: false } } },
         envelope: {
           incoming: ["To_T"], outgoing: [outOf], inputs: [], outputs: [], boundaries: [], multiInstance: shape.plain === true ? null : loop,
-          compensationHandlers: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...shape.envelope,
+          compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...shape.envelope,
         },
       },
     },

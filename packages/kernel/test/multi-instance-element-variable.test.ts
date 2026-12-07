@@ -35,8 +35,8 @@ function program(loop: Json): Json {
           mode: "parallel", count: { collection: { items: { variable: { name: "flags" } } } }, elementVariable: "flag",
           completionCondition: { variable: { name: "flag" } }, inputDataItem: null, outputDataItem: null,
           outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [],
-          loopDataInputRef: null, inputDataItemName: null, ...loop,
-        }, compensationHandlers: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null } } } },
+          loopDataInputRef: null, inputDataItemName: null, associations: [], ...loop,
+        }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
         incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
@@ -62,7 +62,7 @@ test("camunda:elementVariable names each instance's item local, so the second in
 });
 
 test("an inputDataItem beside camunda:elementVariable is refused, and the standards binding reads no element variable", () => {
-  assert.deepEqual(outcomes(program({ inputDataItem: "DataInput_Flag", inputDataItemName: "flag" }))[0],
+  assert.deepEqual(outcomes(program({ inputDataItem: "DataInput_Flag", inputDataItemName: "flag", associations: [] }))[0],
     ["unsupported", "multiInstance.elementVariable"]);
   const standards = { ...program({}), options: { ...(program({})["options"] as Json), multiInstanceBinding: "dataAssociations" } };
   assert.deepEqual(outcomes(standards)[0], ["unsupported", "multiInstance.elementVariable"]);

@@ -24,7 +24,7 @@ const nonDefault: Json = {
 /** `T` names the handlers `H` and `H2`; `H` is marked for compensation. */
 function compensating(): Json {
   const program = task(activity("T", userWork(), { compensationHandlers: ["H", "H2"] }))(withOptions(base(), nonDefault));
-  return append(program, activity("H", "manual", { incoming: [], outgoing: [], forCompensation: true }),
+  return append(program, activity("H", "manual", { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }),
     activity("H2", "manual", { incoming: [], outgoing: [] }));
 }
 

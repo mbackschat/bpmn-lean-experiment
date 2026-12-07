@@ -182,7 +182,8 @@
                       "id": "ItemDefinition_SettlementReference",
                       "isCollection": false
                     },
-                    "collection": false
+                    "collection": false,
+                    "unboundReference": false
                   }
                 ],
                 "retryCycles": []
@@ -306,6 +307,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -385,7 +387,8 @@
       "id": "Property_SettlementReference",
       "name": null,
       "itemRef": null,
-      "collection": null
+      "collection": null,
+      "unboundReference": false
     }
   ]
 }

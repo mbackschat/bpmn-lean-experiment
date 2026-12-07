@@ -247,11 +247,38 @@ export interface Boundary {
 
 // Throws
 
-/** `binding = null` is an unbound pass-through (PC-MESSAGE-09); `handlerKey` as `ServiceWork.handlerKey`. */
+/**
+ * A CIB execution listener (`camunda:executionListener`, `BpmnParse.java:4432-4523`): its `event`, which CIB requires to
+ * be `start` or `end`, and the name of what selects its implementation, `class`, `expression`, `delegateExpression` or
+ * `script`, `null` with none; that implementation's text names product code, which stays out of the program.
+ */
+export interface ExecutionListener {
+  readonly event: string | null;
+  readonly implementation: string | null;
+}
+
+/**
+ * `binding = null` is an unbound pass-through (PC-MESSAGE-09); `handlerKey` as `ServiceWork.handlerKey`. CIB runs a
+ * bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
+ * `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
+ * `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable`
+ * as `ScriptWork.resultVariable`; the `camunda:inputOutput` parameters and asynchronous continuations as `Envelope`'s;
+ * and its execution listeners. Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
+ * `.asynchronous`, `.listener`).
+ */
 export interface MessageThrow {
   readonly binding: EffectBinding | null;
   readonly handlerKey: string | null;
   readonly payload: readonly Mapping[];
+  readonly implementation: string | null;
+  readonly resultVariable: string | null;
+  readonly inputs: readonly Mapping[];
+  readonly outputs: readonly Mapping[];
+  readonly structuredInputs: readonly StructuredParameter[];
+  readonly structuredOutputs: readonly StructuredParameter[];
+  readonly asyncBefore: boolean;
+  readonly asyncAfter: boolean;
+  readonly listeners: readonly ExecutionListener[];
 }
 
 /**
@@ -322,6 +349,21 @@ export interface StandardLoop {
   readonly loopMaximum: number | null; // guard-exception(19): refused whole with its Standard Loop.
 }
 
+/** Where a compensation Association is declared: a Process, by its id, or a Sub-Process. */
+export enum AssociationContainerTag { Process = "process", Scope = "scope" }
+
+export type AssociationContainer =
+  | { readonly tag: AssociationContainerTag.Process; readonly id: string }
+  | { readonly tag: AssociationContainerTag.Scope; readonly id: ElementId };
+
+/**
+ * A compensation Association from an element's compensation boundary Event to `handler`, with the container that
+ * declares it. CIB links it only from a container holding both the boundary and the handler, searching nested
+ * Sub-Processes (`BpmnParse.java:848-883`, `CoreActivity.java:42-54`), and deploys any other unlinked; admission
+ * refuses such an Association (`compensation.associationScope`, CIB-LIM-0060).
+ */
+export interface CompensationAssociation { readonly handler: ElementId; readonly declaredIn: AssociationContainer; }
+
 export interface Envelope {
   readonly incoming: readonly FlowId[];
   readonly outgoing: readonly FlowId[];
@@ -334,6 +376,11 @@ export interface Envelope {
    * one (`compensation.handlerCount`), the list keeps a second for that refusal.
    */
   readonly compensationHandlers: readonly ElementId[];
+  /**
+   * The compensation Associations from the element's compensation boundary, which name those handlers; a Compensation
+   * Event Sub-Process has none.
+   */
+  readonly compensationAssociations: readonly CompensationAssociation[];
   /** BPMN `isForCompensation` (Table 10.3): the element is a compensation handler, outside the normal flow. */
   readonly forCompensation: boolean;
   /** PC-CF-07. */

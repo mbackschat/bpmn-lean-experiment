@@ -17,7 +17,7 @@ const undo = errorTrigger({ code: "UNDO" });
 
 /** The unconnected Service Task handler `id` in `parent`. */
 const effectHandler = (id: string, parent: string | null = null): Json =>
-  activity(id, serviceWork(), { incoming: [], outgoing: [], forCompensation: true }, parent);
+  activity(id, serviceWork(), { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }, parent);
 
 /** An Intermediate throw `id` in `parent` compensating every record it sees. */
 const compensating = (id: string, parent: string): Json => ({

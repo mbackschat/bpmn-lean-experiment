@@ -54,7 +54,7 @@ test("a run that holds nothing publishes no ready field", () => {
 });
 
 test("a compensation handler whose Data Input is unavailable is published Ready", () => {
-  const handler = activity("HA", userWork(), { incoming: [], outgoing: [], forCompensation: true, inputs: unavailable });
+  const handler = activity("HA", userWork(), { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true, inputs: unavailable });
   const program = chain([userTask("A", "HA")], compensateAll, parts({ elements: [handler], flows: [] }));
   assert.deepEqual(readyFacts(journal(program, [], complete("A"))), [[[key("HA")], [key("HA")]]]);
 });

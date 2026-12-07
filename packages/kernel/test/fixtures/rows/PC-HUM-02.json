@@ -282,6 +282,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,

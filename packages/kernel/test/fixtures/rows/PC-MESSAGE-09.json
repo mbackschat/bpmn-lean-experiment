@@ -252,7 +252,16 @@
                       "operation": "urn:bpmn-lean:effect-operation:probe-v1"
                     },
                     "handlerKey": "bpmnLeanEffectHandler",
-                    "payload": []
+                    "payload": [],
+                    "implementation": null,
+                    "resultVariable": null,
+                    "inputs": [],
+                    "outputs": [],
+                    "structuredInputs": [],
+                    "structuredOutputs": [],
+                    "asyncBefore": false,
+                    "asyncAfter": false,
+                    "listeners": []
                   }
                 }
               }
@@ -292,7 +301,16 @@
                       "operation": "urn:bpmn-lean:effect-operation:probe-v1"
                     },
                     "handlerKey": "bpmnLeanEffectHandler",
-                    "payload": []
+                    "payload": [],
+                    "implementation": null,
+                    "resultVariable": null,
+                    "inputs": [],
+                    "outputs": [],
+                    "structuredInputs": [],
+                    "structuredOutputs": [],
+                    "asyncBefore": false,
+                    "asyncAfter": false,
+                    "listeners": []
                   }
                 }
               }

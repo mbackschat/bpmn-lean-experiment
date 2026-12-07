@@ -43,7 +43,22 @@ const outputParameter: Json = { outputs: [mapping("out", variable("y"))] };
 const retaining = (over: Json = {}) => (program: Json): Json =>
   withFlows(append(task(scope("T", "embedded", {}, over))(program),
     start("XS", null, [], "T"), activity("U", userWork(), { compensationHandlers: ["H"] }, "T"), end("XE", "none", "T"),
-    activity("H", "manual", { forCompensation: true }, "T")), flow("xu", "XS", "U"), flow("ux", "U", "XE"));
+    activity("H", "manual", { compensationAssociations: [], forCompensation: true }, "T")), flow("xu", "XS", "U"), flow("ux", "U", "XE"));
+
+/**
+ * `retaining`, its subject `U`'s Association to `H` declared in `container`, or in the program's root Process; beside
+ * `T` a Sub-Process `P` and a called Process `Q`, which may declare it instead.
+ */
+const associating = (container: Json | null) => (program: Json): Json => {
+  const retained = retaining()(program);
+  const root = { process: { id: (retained.identity as Json).processId as string } };
+  return {
+    ...append(replace(retained, "U", activity("U", userWork(), {
+      compensationHandlers: ["H"], compensationAssociations: [{ handler: "H", declaredIn: container ?? root }],
+    }, "T")), scope("P", "embedded"), start("QS")),
+    processes: [{ definition: definitionRef("Q"), children: ["QS"], variables: [], executable: true, declarations: [] }],
+  };
+};
 
 /** `E` becomes a Compensation End beside the Sub-Process. */
 const compensatingEnd = (program: Json): Json => replace(program, "E", end("E", compensate));
@@ -56,13 +71,13 @@ const cancellingAfterRetaining = (program: Json): Json =>
   withFlows(append(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, { boundaries: [boundary("XB", "cancel")] }))(program),
     start("XS", null, [], "T"), scope("P", "embedded", {}, {}, "T"), end("X", "cancel", "T"),
     start("PS", null, [], "P"), activity("W", userWork(), { compensationHandlers: ["HW"] }, "P"), end("PE", "none", "P"),
-    activity("HW", "manual", { forCompensation: true }, "P")),
+    activity("HW", "manual", { compensationAssociations: [], forCompensation: true }, "P")),
   flow("xp", "XS", "P"), flow("px", "P", "X"), flow("pw", "PS", "W"), flow("wp", "W", "PE"));
 
 /** `T` hands its records to its handler `K`, a Sub-Process `KS -> KE` whose End throws `record`. */
 const handledScope = (record: Json | string) => (program: Json): Json =>
   withFlows(append(retaining({ compensationHandlers: ["K"] })(program),
-    scope("K", "embedded", {}, { forCompensation: true }), start("KS", null, [], "K"), end("KE", record, "K")), flow("kk", "KS", "KE"));
+    scope("K", "embedded", {}, { compensationAssociations: [], forCompensation: true }), start("KS", null, [], "K"), end("KE", record, "K")), flow("kk", "KS", "KE"));
 
 /**
  * `T` becomes a User Task compensable by `HT`, whose Timer boundary `BT` leads to `B`, a User Task compensable by `HB`
@@ -72,7 +87,7 @@ const handledScope = (record: Json | string) => (program: Json): Json =>
 const boundaryConnected = (alsoFromTask: boolean, merging = false) => (program: Json): Json => {
   const into = merging ? "G" : "B";
   return withFlows(append(task(activity("T", userWork(), { compensationHandlers: ["HT"], boundaries: [boundary("BT", duration("PT1S"))] }))(program),
-    activity("B", userWork(), { compensationHandlers: ["HB"] }), activity("HT", "manual", { forCompensation: true }), activity("HB", "manual", { forCompensation: true }),
+    activity("B", userWork(), { compensationHandlers: ["HB"] }), activity("HT", "manual", { compensationAssociations: [], forCompensation: true }), activity("HB", "manual", { compensationAssociations: [], forCompensation: true }),
     ...(merging ? [gateway("G", { exclusive: { candidates: [], default: "gb" } })] : [])),
   flow("bb", "BT", into), flow("be", "B", "E"), ...(merging ? [flow("gb", "G", "B")] : []), ...(alsoFromTask ? [flow("tb", "T", into)] : []));
 };
@@ -82,22 +97,23 @@ const boundaryConnected = (alsoFromTask: boolean, merging = false) => (program: 
  * `T` under `beside`.
  */
 const calledHandler = (beside: boolean) => (program: Json): Json => ({
-  ...append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), activity("H", "manual", { forCompensation: true }),
+  ...append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), activity("H", "manual", { compensationAssociations: [], forCompensation: true }),
     start("QS")),
   processes: [{ definition: definitionRef("Q"), children: beside ? ["QS"] : ["QS", "H"], variables: [], executable: true, declarations: [] }],
 });
 
+/** The program with its handler `H` moved to Process level. */
+const handlerOutside = (program: Json): Json =>
+  append({ ...program, elements: (program.elements as Json[]).filter((entry) => elementId(entry) !== "H") },
+    activity("H", "manual", { compensationAssociations: [], forCompensation: true }));
+
 /** `retaining`, with its handler `H` moved out of `T` to Process level. */
-const outerHandler = (program: Json): Json => {
-  const retained = retaining()(program);
-  return append({ ...retained, elements: (retained.elements as Json[]).filter((entry) => elementId(entry) !== "H") },
-    activity("H", "manual", { forCompensation: true }));
-};
+const outerHandler = (program: Json): Json => handlerOutside(retaining()(program));
 
 /** `T` becomes a User Task compensable by `H`, which sits in the Sub-Process `P` beside `T`, or beside `T` under `beside`. */
 const nestedHandler = (beside: boolean) => (program: Json): Json =>
   append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program),
-    scope("P", "embedded", {}, { forCompensation: true }), activity("H", "manual", { forCompensation: true }, beside ? null : "P"));
+    scope("P", "embedded", {}, { compensationAssociations: [], forCompensation: true }), activity("H", "manual", { compensationAssociations: [], forCompensation: true }, beside ? null : "P"));
 
 /** `T` becomes an embedded Sub-Process `XS -> XE` whose handler is the Compensation Event Sub-Process `K` inside it. */
 const compensationEventSubProcess = (program: Json): Json =>
@@ -124,7 +140,7 @@ export const rows: readonly Row[] = [
     code: "scope.implicitStart",
     description: "a Scope whose implicit start would begin a Receive Task not marked for compensation",
     mutate: embedding(activity("R", receiveWork(), unconnected, "T")),
-    control: embedding(activity("R", receiveWork(), { ...unconnected, forCompensation: true }, "T")),
+    control: embedding(activity("R", receiveWork(), { ...unconnected, compensationAssociations: [], forCompensation: true }, "T")),
   },
   {
     code: "scope.transaction.method",
@@ -215,6 +231,26 @@ export const rows: readonly Row[] = [
     description: "a compensable Task reached from a compensable Task's boundary through a merging Gateway another flow also enters",
     mutate: boundaryConnected(true, true),
     control: boundaryConnected(false, true),
+  },
+  {
+    // CIB-LIM-0060: CIB links an Association only from a container holding both its ends (`BpmnParse.java:848-883`).
+    code: "compensation.associationScope",
+    description: "a compensation Association declared in a Sub-Process holding neither its boundary nor its handler",
+    mutate: associating({ scope: { id: "P" } }),
+    control: associating({ scope: { id: "T" } }),
+  },
+  {
+    // No control: declared where it holds both ends, the handler outside its subject's Sub-Process is still refused, as
+    // `compensation.handlerPlacement`, which the Association's scope precedes.
+    code: "compensation.associationScope",
+    description: "a compensation Association declared in the Sub-Process of its boundary, whose handler sits outside it",
+    mutate: (program) => handlerOutside(associating({ scope: { id: "T" } })(program)),
+  },
+  {
+    code: "compensation.associationScope",
+    description: "a compensation Association declared in another Process than its boundary and handler",
+    mutate: associating({ process: { id: "Q" } }),
+    control: associating(null),
   },
   {
     // CIB-LIM-0060: `BpmnParse.parseAssociations` (`BpmnParse.java:848-883`) never links a handler of another process.

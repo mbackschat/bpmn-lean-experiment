@@ -182,7 +182,8 @@
                       "id": "ItemDefinition_ShipmentManifest",
                       "isCollection": false
                     },
-                    "collection": false
+                    "collection": false,
+                    "unboundReference": false
                   }
                 ],
                 "retryCycles": []
@@ -242,6 +243,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -315,7 +317,8 @@
       "id": "Property_ShipmentManifest",
       "name": null,
       "itemRef": null,
-      "collection": null
+      "collection": null,
+      "unboundReference": false
     }
   ]
 }

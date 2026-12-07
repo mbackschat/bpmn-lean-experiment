@@ -494,7 +494,7 @@ export const rows: readonly Row[] = [
     description: "a Signal boundary of a Sub-Process and a Signal Event Sub-Process inside it, beside a Multi-Instance Sub-Process's, where names address Signals",
     mutate: signalAddresses(hostAndHandler({}, signal(), signal())),
     control: (program) => addressesLooping(signalAddresses(
-      hostAndHandler({ multiInstance: loop({ outputDataItem: null, inputDataItemName: "item" }) }, signal(), signal())))(program),
+      hostAndHandler({ multiInstance: loop({ outputDataItem: null, inputDataItemName: "item", associations: [] }) }, signal(), signal())))(program),
   },
   {
     code: "message.correlation.modeled",
@@ -694,7 +694,7 @@ export const rows: readonly Row[] = [
     code: "message.duplicateName",
     description: "a Sub-Process boundary and its Message Event Sub-Process beside a Multi-Instance Sub-Process's, where names address",
     mutate: addresses(hostAndHandler()),
-    control: addressesLooping(hostAndHandler({ multiInstance: loop({ outputDataItem: null, inputDataItemName: "item" }) })),
+    control: addressesLooping(hostAndHandler({ multiInstance: loop({ outputDataItem: null, inputDataItemName: "item", associations: [] }) })),
   },
   {
     code: "message.duplicateName",

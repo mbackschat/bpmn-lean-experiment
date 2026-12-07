@@ -33,24 +33,6 @@ export enum ReadRefusalCode {
   UnknownExtension = "reader.unknownExtension",
   /** A standard property present on an element whose classification refuses it (`classification.ts`, AD6). */
   UnknownProperty = "reader.unknownProperty",
-  /** A Data Object Reference whose `dataObjectRef` names no Data Object, so it reads as no item. */
-  // guard-exception(12): reachable from `itemName`; whether it is source or semantic awaits the root's A1.3 decision.
-  DataObjectReferenceWithoutObject = "reader.dataObjectReferenceWithoutObject",
-  /**
-   * A Message throw's CIB attributes the IL has no field for, which CIB would run (PC-MESSAGE-09). Each is semantic and
-   * outside the A1.3 list, so its move to admission awaits the root's decision.
-   */
-  ThrowMessageImplementation = "throw.message.implementation", // guard-exception(12): semantic, awaiting the move to admission
-  ThrowMessageResultVariable = "throw.message.resultVariable", // guard-exception(12): semantic, awaiting the move to admission
-  ThrowMessageIoMapping = "throw.message.ioMapping", // guard-exception(12): semantic, awaiting the move to admission
-  ThrowMessageAsynchronous = "throw.message.asynchronous", // guard-exception(12): semantic, awaiting the move to admission
-  ThrowMessageListener = "throw.message.listener", // guard-exception(12): semantic, awaiting the move to admission
-  /**
-   * A compensation Association declared in a Process or Sub-Process that does not hold both its boundary and its
-   * handler, which CIB deploys without linking (CIB-LIM-0060); the IL has no field for where it is declared.
-   */
-  // guard-exception(12): semantic and outside the A1.3 list; its move to admission awaits the root's decision.
-  CompensationAssociationScope = "compensation.associationScope",
   DecisionSchema = "decision.schema",
 }
 
@@ -172,17 +154,18 @@ export function containerItems(container: ElementRecord): string[] {
 
 /**
  * The item a reference to an item-aware element names: a Data Object reference names the Data Object it references,
- * which it reuses wherever it stands (BPMN 2.0.2 §10.4.1, `dataObjectRef`); any other element names itself. A reference
- * without its Data Object is refused, since no item backs it.
+ * which it reuses wherever it stands (BPMN 2.0.2 §10.4.1, Table 10.53 `dataObjectRef`); any other element names
+ * itself, and so does a reference without its Data Object, which its process declares as an unbound reference
+ * (`ItemDecl.unboundReference`, `processDeclarations`) for admission to refuse.
  */
 export function itemName(element: ElementRecord): string {
   if (element.$type !== "bpmn:DataObjectReference") return requireId(element);
-  const object = reference(element, "dataObjectRef", "bpmn:DataObject");
-  if (object === null) {
-    throw new ReadRefusal(ReadRefusalCode.DataObjectReferenceWithoutObject, optionalId(element), "no dataObjectRef");
-  }
-  return requireId(object);
+  return requireId(reference(element, "dataObjectRef", "bpmn:DataObject") ?? element);
 }
+
+/** A Data Object Reference whose `dataObjectRef` names no Data Object (BPMN 2.0.2 Table 12.21 depicts one). */
+export const isUnboundReference = (element: ElementRecord): boolean =>
+  element.$type === "bpmn:DataObjectReference" && reference(element, "dataObjectRef", "bpmn:DataObject") === null;
 
 /** A resolved reference of the expected BPMN type; a reference to another type is malformed source. */
 export function reference(owner: ElementRecord, key: string, expectedType: string): ElementRecord | null {
@@ -232,6 +215,11 @@ export type CompensationSubject = Readonly<{
    * sees where it sits; for a Compensation Event Sub-Process the subject Sub-Process itself.
    */
   container: ElementRecord;
+  /**
+   * The container declaring an Activity subject's Association, `{process: {id}}` or `{scope: {id}}`
+   * (`CompensationAssociation.declaredIn`); `null` for a Compensation Event Sub-Process, which has none.
+   */
+  declaredIn: KernelJson;
 }>;
 
 export type ReadContext = Readonly<{

@@ -19,13 +19,13 @@ const slice = JSON.parse(readFileSync(new URL("./fixtures/simple-boolean.program
 const header = (id: string, sourceType: string, parent: string | null): Json =>
   ({ id, origin: { definition: null, sourceId: id }, sourceType, parent });
 const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json => ({
-  incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], forCompensation: false,
+  incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
   defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
 });
 const loop = (mode: string, collection: string, item: string): Json => ({
   mode, count: { collection: { items: { variable: { name: collection } } } }, elementVariable: null,
   completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: null, outputCollection: null,
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: item,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: item, associations: [],
 });
 const read = (target: string, name: string): Json =>
   ({ target, source: { juel: { nodes: [{ identifier: { name } }] } }, dialect: "ioParameter", sources: [], scopeLocal: false });

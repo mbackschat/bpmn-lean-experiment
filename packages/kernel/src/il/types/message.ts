@@ -39,13 +39,17 @@ export interface MessageTrigger {
  * `name`, which a catch Event's Data Output Association reads it by, its `itemSubjectRef` ItemDefinition and its own
  * `isCollection`, `null` for a Property, which has none (`Semantic.xsd`, `tProperty`). Admission refuses an
  * `isCollection` that differs from its ItemDefinition's (Tables 10.52, 10.59, 10.60) and a Data Association between two
- * different ItemDefinitions (§10.4.1); it checks no value against either.
+ * different ItemDefinitions (§10.4.1); it checks no value against either. `unboundReference` marks a Data Object
+ * Reference whose `dataObjectRef` names no Data Object, declared in its own name where a Data Association end or a loop
+ * names it: Table 10.53 makes the reference the Data Object's, and Table 12.21 depicts one left unspecified, which no
+ * item backs; admission refuses it (`data.objectReferenceUnbound`).
  */
 export interface ItemDecl {
   readonly id: string;
   readonly name: string | null;
   readonly itemRef: ItemRef | null;
   readonly collection: boolean | null;
+  readonly unboundReference: boolean;
 }
 
 export interface EffectBinding { readonly protocol: string; readonly operation: string; }

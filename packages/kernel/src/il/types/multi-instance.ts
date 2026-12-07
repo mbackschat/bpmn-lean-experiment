@@ -4,7 +4,7 @@
  * writes ([Multi-Instance semantics](../../../../../docs/kernel/semantics/MULTI-INSTANCE-SEMANTICS-SPEC.md)). Part of
  * `il/types.ts`, which re-exports it.
  */
-import type { Expression } from "./expression.js";
+import type { Expression, Mapping } from "./expression.js";
 
 /** Guarded type: `feature/multi-instance` owns matching on it. */
 export enum MultiInstanceMode { Sequential = "sequential", Parallel = "parallel" }
@@ -50,4 +50,11 @@ export interface MultiInstance {
    */
   readonly loopDataInputRef: string | null;
   readonly inputDataItemName: string | null;
+  /**
+   * The Data Associations folded into the loop's names above, each read as any Data Association is: its one source, its
+   * transformation, or `unread unsourced` with several sources or none (BPMN 2.0.2 §10.4.2). The names take the first
+   * source, so admission refuses every association whose source is not a plain read (`data.associationSources`,
+   * `mapping.expression`).
+   */
+  readonly associations: readonly Mapping[];
 }

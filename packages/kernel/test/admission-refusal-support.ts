@@ -67,7 +67,7 @@ export const unlisted = (form: UnlistedTrigger | UnlistedThrow): Json => ({ unli
 export const itemRef = (id: string, isCollection = false): Json => ({ id, isCollection });
 /** An ItemAwareElement's declaration (`ItemDecl`); a `null` `collection` is a Property's, which has no `isCollection`. */
 export const itemDecl = (id: string, item: Json | null = null, collection: boolean | null = false, name: string | null = null): Json =>
-  ({ id, name, itemRef: item, collection });
+  ({ id, name, itemRef: item, collection, unboundReference: false });
 /** `alternatives` are a Multiple Event's definitions after the first; `parallelMultiple` its Parallel Multiple mark. */
 export const subscription = (trigger: Json | string, outputs: Json[] = [], alternatives: Array<Json | string> = [], parallelMultiple = false): Json =>
   ({ trigger, outputs, alternatives, parallelMultiple, definitionRefs: [], dataOutputs: [], retryCycles: [] });
@@ -81,7 +81,7 @@ const header = (id: string, sourceType: string, parent: string | null): Json =>
   ({ id, origin: { definition: null, sourceId: id }, sourceType, parent });
 
 export const envelope = (over: Json = {}): Json => ({
-  incoming: ["f1"], outgoing: ["f2"], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], forCompensation: false,
+  incoming: ["f1"], outgoing: ["f2"], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], compensationAssociations: [], forCompensation: false,
   defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
 });
 
@@ -112,7 +112,8 @@ export const callWork = (over: Json = {}): Json => {
     call: {
       payload: {
         calledElement, calledQName: typeof literal === "string" ? qName(literal) : null, binding: "latest", tenant: null,
-        businessKey: null, inputs: [], outputs: [], propagateAllInputs: false, propagateAllOutputs: false, ...over,
+        businessKey: null, inputs: [], outputs: [], propagateAllInputs: false, propagateAllOutputs: false,
+        propagateAllInputsLocal: false, propagateAllOutputsLocal: false, ...over,
       },
     },
   };
@@ -128,7 +129,7 @@ export const ruleWork = (over: Json = {}): Json =>
 export const loop = (over: Json = {}): Json => ({
   mode: "parallel", count: { collection: { items: variable("items") } }, elementVariable: null, completionCondition: null,
   inputDataItem: "item", outputDataItem: "result", outputCollection: null,
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: null, ...over,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: null, associations: [], ...over,
 });
 
 /** The definition a called process is bound to; a binding field set here is refused. */

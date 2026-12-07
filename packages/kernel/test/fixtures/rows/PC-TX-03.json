@@ -309,9 +309,11 @@
               "exclusive": null,
               "retryCycles": [],
               "loopDataInputRef": null,
-              "inputDataItemName": null
+              "inputDataItemName": null,
+              "associations": []
             },
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -405,6 +407,16 @@
             "compensationHandlers": [
               "UserTask_UndoProcess"
             ],
+            "compensationAssociations": [
+              {
+                "handler": "UserTask_UndoProcess",
+                "declaredIn": {
+                  "scope": {
+                    "id": "Transaction_Lot"
+                  }
+                }
+              }
+            ],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -459,6 +471,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -597,6 +610,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -678,6 +692,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -767,6 +782,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": true,
             "defaultFlow": null,
             "asyncBefore": false,

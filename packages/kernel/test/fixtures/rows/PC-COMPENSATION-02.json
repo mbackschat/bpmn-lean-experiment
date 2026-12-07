@@ -204,6 +204,16 @@
             "compensationHandlers": [
               "Task_UndoReserveHotel"
             ],
+            "compensationAssociations": [
+              {
+                "handler": "Task_UndoReserveHotel",
+                "declaredIn": {
+                  "process": {
+                    "id": "Process_Compensation"
+                  }
+                }
+              }
+            ],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -252,6 +262,7 @@
             "compensationHandlers": [
               "EventSubProcess_UndoGroundTravel"
             ],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -327,6 +338,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -425,6 +437,16 @@
             "multiInstance": null,
             "compensationHandlers": [
               "Task_UndoInsurance"
+            ],
+            "compensationAssociations": [
+              {
+                "handler": "Task_UndoInsurance",
+                "declaredIn": {
+                  "process": {
+                    "id": "Process_Compensation"
+                  }
+                }
+              }
             ],
             "forCompensation": false,
             "defaultFlow": null,
@@ -566,6 +588,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -656,6 +679,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -726,6 +750,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": true,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -769,6 +794,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": true,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -872,7 +898,8 @@
         "id": "ItemDefinition_TravelDetails",
         "isCollection": false
       },
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "Property_TravelDetails",
@@ -881,7 +908,8 @@
         "id": "ItemDefinition_TravelDetails",
         "isCollection": false
       },
-      "collection": null
+      "collection": null,
+      "unboundReference": false
     }
   ]
 }

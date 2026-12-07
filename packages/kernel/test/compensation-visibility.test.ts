@@ -52,7 +52,7 @@ test("an untargeted throw in a Compensation Event Sub-Process compensates the Su
   const program = chain([scope("P", "embedded", {}, { compensationHandlers: ["H"] })], compensateAll, parts({
     elements: [
       start("PS", null, [], "P"), userTask("T", "HT", "P"), end("PE", "none", "P"),
-      ...compensating("H", "compensation", "P", { incoming: [], outgoing: [], forCompensation: true }), handlerTask("HT", "P"),
+      ...compensating("H", "compensation", "P", { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true }), handlerTask("HT", "P"),
     ],
     flows: [flow("p0", "PS", "T"), flow("p1", "T", "PE"), ...sequence("H")],
   }));

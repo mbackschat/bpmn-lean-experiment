@@ -74,10 +74,13 @@ def itemReference (access : ItemAccess) (accessible : List String) (name : Strin
   else if !access.framed.contains name then some "data.scopedItem"
   else none
 
-/-- An ItemAwareElement whose `isCollection` differs from its ItemDefinition's, which BPMN 2.0.2 forbids (Tables 10.52,
-10.59, 10.60: it "MUST have the same value as the isCollection attribute of the referenced itemDefinition"); one
-referencing none, and a Property, which has no `isCollection`, are admitted. Pinned CIB reads neither attribute. -/
+/-- A Data Object Reference naming no Data Object where an association or loop reads or writes it, which no item backs
+(BPMN 2.0.2 Tables 10.53 and 12.21; `data.objectReferenceUnbound`); then an ItemAwareElement whose `isCollection`
+differs from its ItemDefinition's, which BPMN 2.0.2 forbids (Tables 10.52, 10.59, 10.60: it "MUST have the same value
+as the isCollection attribute of the referenced itemDefinition"); one referencing none, and a Property, which has no
+`isCollection`, are admitted. Pinned CIB reads neither attribute. -/
 def declaration (decl : ItemDecl) : Option String :=
+  if decl.unboundReference then some "data.objectReferenceUnbound" else
   match decl.itemRef, decl.collection with
   | some item, some collection => if item.isCollection == collection then none else some "data.itemCollection"
   | some _, none => none
@@ -107,16 +110,30 @@ def scopedReference (site : Site) (entry : Mapping) : Option String :=
   else itemReference site.items site.items.targets entry.target <|>
     (variableName entry.source).findSome? (itemReference site.items site.items.sources)
 
+/-- A Data Association folded into a Multi-Instance loop, whose names take its first source: one with several sources
+or none (`data.associationSources`, BPMN 2.0.2 §10.4.2) or a transformation (`mapping.expression`, as `mapping` refuses
+a Data Association's) would be read as something it does not say. -/
+def foldedAssociation (entry : Mapping) : Option String :=
+  match entry.source with
+  | .variable _ => none
+  | .unread form => some (unread form)
+  | .foreign _ _ => some "mapping.expression"
+  | .juel _ => some "mapping.expression"
+  | .simpleBoolean _ => some "mapping.expression"
+  | .literal _ => some "mapping.expression"
+
 /-- A Multi-Instance loop's item references: its input collection and the collection it counts are read, its output
 collection written, each in the context enclosing the loop, which `site` describes: for a Sub-Process, BPMN 2.0.2
-§10.3.8 makes `loopDataInputRef` and `loopDataOutputRef` collections "in the context that is visible to" it. -/
+§10.3.8 makes `loopDataInputRef` and `loopDataOutputRef` collections "in the context that is visible to" it. Its folded
+Data Associations come first (`foldedAssociation`). -/
 def loopItems (site : Site) (loop : MultiInstance) : Option String :=
   let counted := match loop.count with
     | .collection items => variableName items
     | .cardinality _ => []
     | .countAndCollection _ items => variableName items
     | .absent => []
-  (loop.loopDataInputRef.toList ++ counted).findSome? (itemReference site.items site.items.sources) <|>
+  loop.associations.findSome? foldedAssociation <|>
+    (loop.loopDataInputRef.toList ++ counted).findSome? (itemReference site.items site.items.sources) <|>
     loop.outputCollection.toList.findSome? (itemReference site.items site.items.targets)
 
 /-- A name CIB resolves before any variable, or holds only inside a Multi-Instance instance or a decision task: the

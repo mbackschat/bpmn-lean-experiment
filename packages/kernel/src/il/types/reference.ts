@@ -34,6 +34,13 @@ export interface CallWork {
   readonly outputs: readonly Mapping[];
   readonly propagateAllInputs: boolean;
   readonly propagateAllOutputs: boolean;
+  /**
+   * A `variables="all"` copy written `local="true"`: an input copies only the calling execution's own variables, an
+   * output writes every variable local to the Call Activity's execution (`BpmnParse.java:4088-4090`, `:4107-4108`);
+   * admission refuses either (`mapping.local`).
+   */
+  readonly propagateAllInputsLocal: boolean;
+  readonly propagateAllOutputsLocal: boolean;
 }
 
 /**

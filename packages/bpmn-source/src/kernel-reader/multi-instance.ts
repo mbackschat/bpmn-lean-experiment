@@ -1,7 +1,7 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { asyncContinuations, jobSettings } from "./build.js";
-import { associationSourceId, associationSourceItem, associationTargetId, associationTargetItem, conditionExpression, valueExpression } from "./data.js";
+import { associationMappings, associationRead, associationSourceId, associationTargetId, associationTargetItem, conditionExpression, valueExpression } from "./data.js";
 import { ReadRefusal, ReadRefusalCode, itemName, list, optionalId, text } from "./model.js";
 import { scan } from "./schema.js";
 import type { XmlElement } from "./schema.js";
@@ -45,7 +45,9 @@ function standardLoop(ctx: ReadContext, loop: ElementRecord): MultiInstanceRead 
  * DataInput an `inputDataItem` feeds, its DataOutput an `outputDataItem` is fed from, and the collection a
  * `loopDataOutputRef` writes (BPMN 2.0.2 §10.2.8). A variable name is the id of the item-aware element holding it.
  * The loop also keeps the literal names CIB binds instead (CIB-INT-0014): the element `loopDataInputRef` names and the
- * `inputDataItem`'s `name`; and its own asynchronous continuations, which mark each instance (CIB-EXT-0027).
+ * `inputDataItem`'s `name`; and its own asynchronous continuations, which mark each instance (CIB-EXT-0027). Each folded
+ * association is also carried whole (`associations`), read as any Data Association is, since a name takes only its first
+ * source: the collection it counts is that association's read, its one source, its transformation or `unsourced`.
  */
 export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): MultiInstanceRead {
   const loop = asElement(activity.loopCharacteristics);
@@ -67,11 +69,14 @@ export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): Mu
   for (const association of [collectionAssociation, itemAssociation, collectionOutput, itemOutput]) {
     if (association !== undefined) folded.add(association);
   }
+  const associations = associationMappings(ctx, [...folded]);
 
   const cibCollection = ctx.attribute(loop, "collection");
-  const collectionVariable = collectionAssociation === undefined ? optionalItem(inputCollection) : associationSourceItem(collectionAssociation);
+  const collected = optionalItem(inputCollection);
+  const collectionRead = collectionAssociation !== undefined ? associationRead(ctx, collectionAssociation)
+    : collected === null ? null : variable(collected);
   const cardinality = asElement(loop.loopCardinality);
-  const count = loopCount(ctx, activity, cibCollection, collectionVariable, cardinality);
+  const count = loopCount(ctx, activity, cibCollection, collectionRead, cardinality);
 
   const completion = asElement(loop.completionCondition);
   const inputDataItem = asElement(loop.inputDataItem);
@@ -92,6 +97,7 @@ export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): Mu
       ...jobSettings(ctx, loop),
       loopDataInputRef: optionalItem(inputCollection),
       inputDataItemName: inputDataItem === undefined ? null : text(inputDataItem, "name"),
+      associations,
     },
   };
 }
@@ -102,11 +108,11 @@ export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): Mu
  * `absent`. A cardinality is read like a condition, with its declared language, an empty one too; admission refuses
  * both deployment errors.
  */
-function loopCount(ctx: ReadContext, activity: ElementRecord, cibCollection: string | null, collectionVariable: string | null,
+function loopCount(ctx: ReadContext, activity: ElementRecord, cibCollection: string | null, collectionRead: KernelJson,
   cardinality: ElementRecord | undefined): KernelJson {
   const items = cibCollection !== null
     ? (cibCollection.includes("{") ? valueExpression(cibCollection) : variable(cibCollection))
-    : collectionVariable === null ? null : variable(collectionVariable);
+    : collectionRead;
   if (cardinality === undefined) return items === null ? "absent" : ctor("collection", { items });
   const count = conditionExpression(ctx, cardinality);
   return items === null ? ctor("cardinality", { count }) : ctor("countAndCollection", { count, items });

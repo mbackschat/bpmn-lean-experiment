@@ -144,9 +144,6 @@ function callWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   const called = ctx.processes.find((process) => namesElement(name, ctx.definitions, process));
   const inCopies = variableCopies(element, ctx.extensions(element, "in"));
   const outCopies = variableCopies(element, ctx.extensions(element, "out"));
-  if ([inCopies, outCopies].some((copies) => copies.localOnly)) {
-    ctx.noteNotCarried({ element: optionalId(element), fact: "camunda:in/out local" });
-  }
   // Each association reads as any other: its transformation, or its one source, or `unsourced` (`associationMapping`).
   const dataInputs = list(element, "dataInputAssociations").map((association) => associationMapping(ctx, association,
     String(correspondingData(element, called, "dataInputs", associationTargetId(association))), itemName));
@@ -162,6 +159,8 @@ function callWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     outputs: [...dataOutputs, ...outCopies.mappings],
     propagateAllInputs: inCopies.propagateAll,
     propagateAllOutputs: outCopies.propagateAll,
+    propagateAllInputsLocal: inCopies.localOnly,
+    propagateAllOutputsLocal: outCopies.localOnly,
   } });
 }
 

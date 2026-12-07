@@ -3,6 +3,7 @@
  * carries a stable code. A start's trigger is admitted by `admission/subscriptions.ts`.
  */
 import {
+  AssociationContainerTag,
   EventGatewayInstantiation,
   GatewayKindTag,
   Placement,
@@ -21,10 +22,12 @@ import {
   programBoundary,
   programElement,
   programFlow,
+  programProcessOf,
   programSiblings,
   programTarget,
   triggerTimer,
   elementWaitsForInput,
+  type AssociationContainer,
   type Boundary,
   type Element,
   type ElementId,
@@ -136,8 +139,7 @@ function handlerResolves(program: Program, element: Element): boolean {
  * anywhere else would run outside its Scope; BPMN 2.0.2 gives a handler meaning only within its subject's compensation
  * visibility scope (§10.3, Table 10.3, `isForCompensation`). CIB links a handler of another process never, and one at
  * another level of the same process when the Association lies in a scope holding both, where it runs in its own model
- * scope (`BpmnParse.java:848-901`, CIB-LIM-0060); the reader refuses every other Association
- * (`compensation.associationScope`).
+ * scope (`BpmnParse.java:848-901`, CIB-LIM-0060); every other Association is refused first (`associationScope`).
  */
 function handlerReference(program: Program, element: Element): boolean {
   const subject = elementHeader(element).id;
@@ -148,9 +150,49 @@ function handlerReference(program: Program, element: Element): boolean {
 }
 
 /**
+ * Whether `container` declares the element `id` at any depth: a Sub-Process every element its parent chain passes
+ * through, a Process every element of it (`programProcessOf`, the root's otherwise).
+ */
+function holds(program: Program, container: AssociationContainer, id: ElementId): boolean {
+  switch (container.tag) {
+    case AssociationContainerTag.Scope: {
+      const element = programElement(program, id);
+      let parent = element === null ? null : elementHeader(element).parent;
+      for (let fuel = program.elements.length; fuel > 0 && parent !== null; fuel -= 1) {
+        if (parent === container.id) return true;
+        const above = programElement(program, parent);
+        parent = above === null ? null : elementHeader(above).parent;
+      }
+      return false;
+    }
+    case AssociationContainerTag.Process: {
+      const element = programElement(program, id);
+      if (element === null) return false;
+      return (programProcessOf(program, elementHeader(element))?.definition.key ?? program.identity.processId) === container.id;
+    }
+  }
+  return assertNever(container);
+}
+
+/**
+ * Each of an element's compensation Associations lies in a container holding both the boundary, which stands where the
+ * element does (CIB parses a boundary only beside its host, `BpmnParse.java:3283-3286`), and the handler, which CIB
+ * looks up from that container alone, searching nested Sub-Processes (`BpmnParse.java:848-883`,
+ * `CoreActivity.java:42-54`); it deploys any other unlinked (CIB-LIM-0060). A handler naming no element is
+ * `il.reference`'s.
+ */
+function associationScope(program: Program, element: Element): boolean {
+  const subject = elementHeader(element).id;
+  return (elementEnvelope(element)?.compensationAssociations ?? []).every((association) =>
+    holds(program, association.declaredIn, subject) &&
+      (programElement(program, association.handler) === null || holds(program, association.declaredIn, association.handler)));
+}
+
+/**
  * Every identifier names exactly one element, boundary or flow, and every flow and compensation handler reference
  * resolves where it is used: a dangling or misplaced reference would be read as no reference at all (`il.reference`).
- * Once they resolve, a compensation handler outside its subject's place and children is
+ * Once they resolve, a compensation Association declared where CIB does not link it is `compensation.associationScope`
+ * (`associationScope`), and a compensation handler outside its subject's place and children is
  * `compensation.handlerPlacement`, a placement restriction on a well-formed program rather than malformed IL. Scope
  * membership is `scopes.ts` `membership`.
  */
@@ -166,6 +208,7 @@ export function references(program: Program): string | null {
       return gateway === null || gatewayReference(gateway[1]);
     });
   if (!resolved) return "il.reference";
+  if (!program.elements.every((element) => associationScope(program, element))) return "compensation.associationScope";
   const placed = program.elements.every((element) => handlerReference(program, element));
   return placed ? null : "compensation.handlerPlacement";
 }

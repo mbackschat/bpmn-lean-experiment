@@ -55,6 +55,8 @@ const collection = (name: string): Json =>
 
 /** The root process declares `declarations` (`Program.declarations`). */
 const declares = (...declarations: Json[]) => (program: Json): Json => ({ ...program, declarations });
+/** `T` becomes a looping User Task with `association` folded into its loop. */
+const folding = (association: Json) => task(activity("T", userWork(), { multiInstance: loop({ associations: [association] }) }));
 /** `T` reads the root's `D` into its own Data Input `I`, each declared as given. */
 const readsInto = (source: Json, target: Json) => (program: Json): Json =>
   declares(source, target)(task(activity("T", userWork(), { inputs: [association("I", "D")] }))(program));
@@ -100,7 +102,7 @@ export const rows: readonly Row[] = [
   {
     code: "data.scopedItem",
     description: "a compensation handler's Data Output Association target naming its Sub-Process's Property",
-    mutate: declaring(["P"], reviewWith({ forCompensation: true, outputs: [association("P", "y")] })),
+    mutate: declaring(["P"], reviewWith({ compensationAssociations: [], forCompensation: true, outputs: [association("P", "y")] })),
     control: declaring(["P"], reviewWith({ outputs: [association("P", "y")] })),
   },
   {
@@ -349,6 +351,13 @@ export const rows: readonly Row[] = [
     mutate: receivesInto(itemDecl("Out", itemRef("Order"), true), itemDecl("Target")),
     control: receivesInto(itemDecl("Out", itemRef("Order"), false), itemDecl("Target")),
   },
+  // BPMN 2.0.2 Tables 10.53 and 12.21: a Data Object Reference without its Data Object names no item.
+  {
+    code: "data.objectReferenceUnbound",
+    description: "a Data Object Reference that references no Data Object, which an association reads",
+    mutate: declares({ ...itemDecl("Ref"), collection: null, unboundReference: true }),
+    control: declares({ ...itemDecl("Ref"), collection: null }),
+  },
   // BPMN 2.0.2 §10.4.1: a Data Association links one ItemDefinition or carries a transformation.
   {
     code: "data.associationItem",
@@ -411,6 +420,19 @@ export const rows: readonly Row[] = [
     description: "a Data Association with no source and no transformation",
     mutate: task(activity("T", userWork(), { outputs: [mapping("x", unsourced, "dataAssociation", [])] })),
     control: task(activity("T", userWork(), { outputs: [mapping("x", variable("a"), "dataAssociation")] })),
+  },
+  // A loop's names take a folded association's first source, so only a plain read of one source is admitted.
+  {
+    code: "data.associationSources",
+    description: "a Multi-Instance loop's collection association with two sources",
+    mutate: folding(mapping("items", unsourced, "dataAssociation", ["items", "more"])),
+    control: folding(mapping("items", variable("items"), "dataAssociation")),
+  },
+  {
+    code: "mapping.expression",
+    description: "a Multi-Instance loop's collection association with a transformation",
+    mutate: folding(mapping("items", foreign(), "dataAssociation")),
+    control: folding(mapping("items", variable("items"), "dataAssociation")),
   },
 ];
 

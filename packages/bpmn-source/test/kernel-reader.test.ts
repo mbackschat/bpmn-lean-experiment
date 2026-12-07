@@ -179,17 +179,17 @@ test("a process's ItemAwareElements are declared with their ItemDefinitions, a R
   const single = { id: "Single", isCollection: false };
   const many = { id: "Many", isCollection: true };
   assert.deepEqual(p.declarations, [
-    { id: "Bare", name: null, itemRef: null, collection: false },
-    { id: "Ins", name: null, itemRef: many, collection: true },
-    { id: "Item", name: null, itemRef: single, collection: false },
-    { id: "Obj", name: null, itemRef: many, collection: true },
-    { id: "Prop", name: null, itemRef: single, collection: null },
-    { id: "SObj", name: null, itemRef: single, collection: false },
-    { id: "SProp", name: null, itemRef: null, collection: null },
-    { id: "UOut", name: "out", itemRef: single, collection: false },
+    { id: "Bare", name: null, itemRef: null, collection: false, unboundReference: false },
+    { id: "Ins", name: null, itemRef: many, collection: true, unboundReference: false },
+    { id: "Item", name: null, itemRef: single, collection: false, unboundReference: false },
+    { id: "Obj", name: null, itemRef: many, collection: true, unboundReference: false },
+    { id: "Prop", name: null, itemRef: single, collection: null, unboundReference: false },
+    { id: "SObj", name: null, itemRef: single, collection: false, unboundReference: false },
+    { id: "SProp", name: null, itemRef: null, collection: null, unboundReference: false },
+    { id: "UOut", name: "out", itemRef: single, collection: false, unboundReference: false },
   ]);
-  assert.deepEqual(element(p, "R").activity.payload.work.receive.payload.dataOutputs, [{ id: "ROut", name: null, itemRef: single, collection: false }]);
-  assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs, [{ id: "COut", name: null, itemRef: single, collection: false }]);
+  assert.deepEqual(element(p, "R").activity.payload.work.receive.payload.dataOutputs, [{ id: "ROut", name: null, itemRef: single, collection: false, unboundReference: false }]);
+  assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs, [{ id: "COut", name: null, itemRef: single, collection: false, unboundReference: false }]);
 });
 
 test("a Multi-Instance loop carries its own asynchronous continuations and the literal names CIB binds", async () => {
@@ -212,6 +212,10 @@ test("a Multi-Instance loop carries its own asynchronous continuations and the l
     mode: "parallel", count: { collection: { items: { variable: { name: "O" } } } }, elementVariable: null,
     completionCondition: null, inputDataItem: "In", outputDataItem: null, outputCollection: null,
     asyncBefore: true, asyncAfter: true, exclusive: null, retryCycles: [], loopDataInputRef: "Ins", inputDataItemName: "item",
+    associations: [
+      { target: "Ins", source: { variable: { name: "O" } }, dialect: "dataAssociation", sources: ["O"], scopeLocal: false },
+      { target: "In", source: { variable: { name: "Item_In" } }, dialect: "dataAssociation", sources: ["Item_In"], scopeLocal: false },
+    ],
   });
   const v = element(p, "V").activity.payload.envelope;
   assert.deepEqual([v.asyncBefore, v.asyncAfter], [false, false]);
@@ -270,7 +274,7 @@ test("throws carry their message, binding and Signal propagation", async () => {
   const record = (id: string): Json => element(p, id).event.payload.role.throw.record;
   assert.deepEqual(record("Err"), { error: { payload: { code: "c1", message: { literal: { value: "failed" } } } } });
   assert.deepEqual(record("ErrX").error.payload.message, { expression: { body: { variable: { name: "why" } } } });
-  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, handlerKey: null, payload: [] } } });
+  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, handlerKey: null, payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } });
   assert.deepEqual(record("MsgD").message.payload.binding, { protocol: "##WebService", operation: "" });
   assert.equal(record("MsgD").message.payload.handlerKey, "sender");
   assert.deepEqual(record("Sig"), { signal: { payload: {
@@ -575,7 +579,7 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
   const timer = element(p, "W").event.payload.role.catch.subscription;
   assert.deepEqual([timer.trigger.timer.payload.exclusive, timer.retryCycles], [true, ["R5/PT1M"]]);
   assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs,
-    [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false }]);
+    [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false, unboundReference: false }]);
 });
 
 test("a candidate list's entries are trimmed as Java's String.trim trims them, and a bare last comma ends the list", async () => {

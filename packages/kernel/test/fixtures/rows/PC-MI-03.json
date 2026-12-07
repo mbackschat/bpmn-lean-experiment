@@ -309,9 +309,38 @@
               "exclusive": null,
               "retryCycles": [],
               "loopDataInputRef": "DataInput_Recipients",
-              "inputDataItemName": "recipient"
+              "inputDataItemName": "recipient",
+              "associations": [
+                {
+                  "target": "DataInput_Recipients",
+                  "source": {
+                    "variable": {
+                      "name": "DataObject_Recipients"
+                    }
+                  },
+                  "dialect": "dataAssociation",
+                  "sources": [
+                    "DataObject_Recipients"
+                  ],
+                  "scopeLocal": false
+                },
+                {
+                  "target": "DataInput_Recipient",
+                  "source": {
+                    "variable": {
+                      "name": "InputDataItem_Recipient"
+                    }
+                  },
+                  "dialect": "dataAssociation",
+                  "sources": [
+                    "InputDataItem_Recipient"
+                  ],
+                  "scopeLocal": false
+                }
+              ]
             },
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -366,6 +395,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -442,7 +472,8 @@
         "id": "ItemDefinition_String",
         "isCollection": false
       },
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "DataInput_Recipients",
@@ -451,7 +482,8 @@
         "id": "ItemDefinition_StringList",
         "isCollection": true
       },
-      "collection": true
+      "collection": true,
+      "unboundReference": false
     },
     {
       "id": "DataObject_Recipients",
@@ -460,7 +492,8 @@
         "id": "ItemDefinition_StringList",
         "isCollection": true
       },
-      "collection": true
+      "collection": true,
+      "unboundReference": false
     },
     {
       "id": "InputDataItem_Recipient",
@@ -469,7 +502,8 @@
         "id": "ItemDefinition_String",
         "isCollection": false
       },
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     }
   ]
 }

@@ -10,11 +10,13 @@
  * through `getObjValD`, so an absent field decodes as `null` and a non-object decodes every field from `null`;
  * a constructor argument reads through `getObjVal?`, so it must be present even when it is an `Option`; a
  * constructor tag is a string or the only key of an object, and a nullary constructor ignores its payload.
- * Two limits are JavaScript's, not Lean's: a parsed number cannot distinguish `1` from `1.0`, and an integer
- * outside the safe range is refused here although Lean's arbitrary-precision `Int` and `Nat` accept it.
+ * A parsed number cannot distinguish `1` from `1.0`, a limit of JavaScript's. An integer outside the safe range is
+ * refused here, and by Lean's bounded `FromJson Nat` and `FromJson Int` (`Kernel/IL/Codec/Value.lean`), which outrank
+ * the arbitrary-precision ones, so both kernels decode the same wire.
  */
 import {
   AbnormalScopeEnd,
+  AssociationContainerTag,
   CallBindingTag,
   CallBindingTime,
   CalledElementResolution,
@@ -90,6 +92,8 @@ import {
   compareStrings,
   type Boundary,
   type CallBinding,
+  type AssociationContainer,
+  type CompensationAssociation,
   type CompensationHandlerFailure,
   type CorrelationCriterion,
   type DefinitionRef,
@@ -97,6 +101,7 @@ import {
   type Element,
   type Envelope,
   type EventRole,
+  type ExecutionListener,
   type Expression,
   type Flow,
   type GatewayKind,
@@ -104,6 +109,7 @@ import {
   type InstanceCount,
   type FormRef,
   type Mapping,
+  type MessageThrow,
   type MessageTrigger,
   type ParameterEntry,
   type ParameterNode,
@@ -265,7 +271,9 @@ const messageTrigger = struct<MessageTrigger>("MessageTrigger", {
   itemRef: option(itemRef),
 });
 
-const itemDecl = struct<ItemDecl>("ItemDecl", { id: string, name: option(string), itemRef: option(itemRef), collection: option(bool) });
+const itemDecl = struct<ItemDecl>("ItemDecl", {
+  id: string, name: option(string), itemRef: option(itemRef), collection: option(bool), unboundReference: bool,
+});
 
 const qName = struct<QName>("QName", { namespace: option(string), localName: string });
 
@@ -307,7 +315,22 @@ const effectBinding = struct<EffectBinding>("EffectBinding", { protocol: string,
 
 const throwRecord = inductive<Throw>("Throw", {
   [ThrowTag.None]: {},
-  [ThrowTag.Message]: { payload: struct("MessageThrow", { binding: option(effectBinding), handlerKey: option(string), payload: list(mapping) }) },
+  [ThrowTag.Message]: {
+    payload: struct<MessageThrow>("MessageThrow", {
+      binding: option(effectBinding),
+      handlerKey: option(string),
+      payload: list(mapping),
+      implementation: option(string),
+      resultVariable: option(string),
+      inputs: list(mapping),
+      outputs: list(mapping),
+      structuredInputs: list(structuredParameter),
+      structuredOutputs: list(structuredParameter),
+      asyncBefore: bool,
+      asyncAfter: bool,
+      listeners: list(struct<ExecutionListener>("ExecutionListener", { event: option(string), implementation: option(string) })),
+    }),
+  },
   [ThrowTag.Signal]: {
     payload: struct("SignalThrow", {
       signalRef: option(qName),
@@ -393,6 +416,8 @@ const work = inductive<Work>("Work", {
       outputs: list(mapping),
       propagateAllInputs: bool,
       propagateAllOutputs: bool,
+      propagateAllInputsLocal: bool,
+      propagateAllOutputsLocal: bool,
     }),
   },
 });
@@ -416,6 +441,7 @@ const multiInstance = struct<MultiInstance>("MultiInstance", {
   retryCycles: list(string),
   loopDataInputRef: option(string),
   inputDataItemName: option(string),
+  associations: list(mapping),
 });
 
 const standardLoop = struct<StandardLoop>("StandardLoop", {
@@ -432,6 +458,13 @@ const envelope = struct<Envelope>("Envelope", {
   boundaries: list(boundary),
   multiInstance: option(multiInstance),
   compensationHandlers: list(string),
+  compensationAssociations: list(struct<CompensationAssociation>("CompensationAssociation", {
+    handler: string,
+    declaredIn: inductive<AssociationContainer>("AssociationContainer", {
+      [AssociationContainerTag.Process]: { id: string },
+      [AssociationContainerTag.Scope]: { id: string },
+    }),
+  })),
   forCompensation: bool,
   defaultFlow: option(string),
   asyncBefore: bool,

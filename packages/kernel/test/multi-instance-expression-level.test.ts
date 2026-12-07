@@ -32,7 +32,7 @@ function program(shape: Shape = {}): Json {
     mode: "parallel", count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: null,
     completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: shape.user === true ? "DataOutput_Result" : null,
     outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [],
-    loopDataInputRef: null, inputDataItemName: "item", ...shape.loop,
+    loopDataInputRef: null, inputDataItemName: "item", associations: [], ...shape.loop,
   };
   const work = shape.user === true
     ? { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [],
@@ -45,7 +45,7 @@ function program(shape: Shape = {}): Json {
       { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, formRef: null } } },
       { activity: { header: header("T", shape.user === true ? "userTask" : "serviceTask"), payload: { work, envelope: {
         incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: loop,
-        compensationHandlers: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null } } } },
+        compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
         incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
@@ -90,7 +90,7 @@ function journey(json: Json, stimuli: Json[]): unknown[] {
 
 const juel = (...nodes: Json[]): Json => ({ juel: { nodes } });
 const id = (name: string): Json => ({ identifier: { name } });
-const counted = (count: Json): Json => ({ count: { cardinality: { count } }, inputDataItem: null, inputDataItemName: null });
+const counted = (count: Json): Json => ({ count: { cardinality: { count } }, inputDataItem: null, inputDataItemName: null, associations: [] });
 
 test("a cardinality loop generates one item-less instance per count, and a zero count completes at once", () => {
   const loop = counted({ variable: { name: "count" } });

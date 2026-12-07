@@ -218,6 +218,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -300,6 +301,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -348,43 +350,50 @@
       "id": "archive_in",
       "name": null,
       "itemRef": null,
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "archive_out",
       "name": null,
       "itemRef": null,
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "assess_in",
       "name": null,
       "itemRef": null,
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "assess_out",
       "name": null,
       "itemRef": null,
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "decision",
       "name": null,
       "itemRef": null,
-      "collection": null
+      "collection": null,
+      "unboundReference": false
     },
     {
       "id": "receipt",
       "name": null,
       "itemRef": null,
-      "collection": null
+      "collection": null,
+      "unboundReference": false
     },
     {
       "id": "summary",
       "name": null,
       "itemRef": null,
-      "collection": null
+      "collection": null,
+      "unboundReference": false
     }
   ]
 }

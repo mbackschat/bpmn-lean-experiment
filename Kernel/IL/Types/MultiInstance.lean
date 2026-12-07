@@ -47,5 +47,10 @@ structure MultiInstance where
   binds instead of the Data Associations (CIB-INT-0014). -/
   loopDataInputRef : Option String := none
   inputDataItemName : Option String := none
+  /-- The Data Associations folded into the loop's names above, each read as any Data Association is: its one source,
+  its transformation, or `unread .unsourced` with several sources or none (BPMN 2.0.2 §10.4.2). The names take the
+  first source, so admission refuses every association whose source is not a plain read (`data.associationSources`,
+  `mapping.expression`). -/
+  associations : List Mapping := []
 
 end Kernel

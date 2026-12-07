@@ -1,7 +1,9 @@
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { parseJuel } from "./juel.js";
-import { ReadRefusal, ReadRefusalCode, itemName, list, namespaceOf, optionalId, reference, requireId, text } from "./model.js";
+import {
+  ReadRefusal, ReadRefusalCode, isUnboundReference, itemName, list, namespaceOf, optionalId, reference, requireId, text,
+} from "./model.js";
 import type { ReadContext } from "./model.js";
 import {
   compareIds, ctor, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, unread, variable,
@@ -271,6 +273,10 @@ export function associationMapping(ctx: ReadContext, association: ElementRecord,
   return mapping(target, associationValue(ctx, association, sources), MappingSyntax.DataAssociation, sources);
 }
 
+/** What one association reads, its `sourceRef` items named as their items (`itemName`): `associationValue`. */
+export const associationRead = (ctx: ReadContext, association: ElementRecord): KernelJson =>
+  associationValue(ctx, association, list(association, "sourceRef").map(itemName));
+
 export const associationMappings = (ctx: ReadContext, associations: ReadonlyArray<ElementRecord>): KernelJson[] =>
   associations.map((association) => associationMapping(ctx, association, associationTarget(association), itemName));
 
@@ -296,17 +302,35 @@ export const itemDecl = (element: ElementRecord): KernelJson => ({
   name: text(element, "name"),
   itemRef: itemReference(element, "itemSubjectRef"),
   collection: element.$type === "bpmn:Property" ? null : element.isCollection === true,
+  unboundReference: false,
 });
+
+/** An unbound Data Object Reference declared in its own name (`itemName`); it has no `isCollection` of its own. */
+const unboundDecl = (element: ElementRecord): KernelJson => ({
+  ...(itemDecl(element) as Readonly<Record<string, KernelJson>>), collection: null, unboundReference: true,
+});
+
+/** The item-aware elements an element's Data Associations and its loop's data references name, where `itemName` reads them. */
+const namedItems = (element: ElementRecord): ElementRecord[] => {
+  const associations = [...list(element, "dataInputAssociations"), ...list(element, "dataOutputAssociations")];
+  const loop = asElement(element.loopCharacteristics);
+  return [
+    ...associations.flatMap((association) => [...list(association, "sourceRef"), ...[asElement(association.targetRef)].filter((end) => end !== undefined)]),
+    ...[asElement(loop?.loopDataInputRef), asElement(loop?.loopDataOutputRef)].filter((end) => end !== undefined),
+  ];
+};
 
 /**
  * The ItemAwareElements a process declares at any depth (`Program.declarations`): its Properties and those of its
  * Sub-Processes, its Data Objects, the Data Inputs and Outputs of its own and every Activity's `ioSpecification`, a
  * Multi-Instance loop's data items, a throw Event's Data Inputs and a None start Event's Data Outputs. A Receive Task's
  * and a triggered catch Event's Data Outputs are left to their records (`ReceiveWork.dataOutputs`,
- * `Subscription.dataOutputs`), which carry them.
+ * `Subscription.dataOutputs`), which carry them. A Data Object Reference without its Data Object that a Data
+ * Association end or a loop's data reference names is declared in its own name as unbound, which `itemName` gives it.
  */
 export function processDeclarations(process: ElementRecord): KernelJson[] {
   const found: ElementRecord[] = [];
+  const unbound = new Map<string, ElementRecord>();
   const specification = (owner: ElementRecord, outputs: boolean): void => {
     const io = asElement(owner.ioSpecification) ?? {};
     found.push(...list(io, "dataInputs"), ...(outputs ? list(io, "dataOutputs") : []));
@@ -316,6 +340,7 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
     for (const element of list(owner, "flowElements")) {
       const type = String(element.$type);
       if (type === "bpmn:DataObject") found.push(element);
+      for (const named of namedItems(element)) if (isUnboundReference(named)) unbound.set(requireId(named), named);
       if (element.ioSpecification !== undefined) specification(element, type !== "bpmn:ReceiveTask");
       const loop = asElement(element.loopCharacteristics);
       if (loop !== undefined) found.push(...[asElement(loop.inputDataItem), asElement(loop.outputDataItem)].filter((item) => item !== undefined));
@@ -327,7 +352,8 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
   };
   specification(process, true);
   container(process);
-  return [...found].sort((left, right) => compareIds(requireId(left), requireId(right))).map(itemDecl);
+  return [...found.map((element) => [element, itemDecl(element)] as const), ...[...unbound.values()].map((element) => [element, unboundDecl(element)] as const)]
+    .sort(([left], [right]) => compareIds(requireId(left), requireId(right))).map(([, decl]) => decl);
 }
 
 export const eventInputs = (ctx: ReadContext, element: ElementRecord): KernelJson[] =>
@@ -341,12 +367,6 @@ export const associationSourceId = (association: ElementRecord): string | null =
 export const associationTargetId = (association: ElementRecord): string | null => {
   const target = association.targetRef as ElementRecord | undefined;
   return target === undefined ? null : optionalId(target);
-};
-
-/** The item an association reads (`itemName`), `null` without a source. */
-export const associationSourceItem = (association: ElementRecord): string | null => {
-  const source = list(association, "sourceRef")[0];
-  return source === undefined ? null : itemName(source);
 };
 
 /** The item an association writes (`itemName`), `null` without a target. */

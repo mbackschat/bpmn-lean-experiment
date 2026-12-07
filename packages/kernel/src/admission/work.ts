@@ -382,6 +382,7 @@ function call(program: Program, header: Header, work: CallWork): string | null {
   if (work.outputs.some((mapping) => multiInstanceCounters.includes(mapping.target))) return "work.call.multiInstanceCounterOutput";
   if (work.businessKey !== null) return "work.call.businessKey";
   if (work.tenant !== null) return "work.call.tenant";
+  if (work.propagateAllInputsLocal || work.propagateAllOutputsLocal) return "mapping.local";
   if (work.propagateAllInputs || work.propagateAllOutputs) return "work.call.propagateAll";
   return dataCorrespondence(work) ?? dataAcrossDeployments(program, header, work);
 }

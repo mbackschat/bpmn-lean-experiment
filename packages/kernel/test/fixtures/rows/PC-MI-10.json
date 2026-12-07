@@ -182,9 +182,64 @@
               "exclusive": null,
               "retryCycles": [],
               "loopDataInputRef": "DataInput_Items",
-              "inputDataItemName": "item"
+              "inputDataItemName": "item",
+              "associations": [
+                {
+                  "target": "DataInput_Items",
+                  "source": {
+                    "variable": {
+                      "name": "DataObject_Items"
+                    }
+                  },
+                  "dialect": "dataAssociation",
+                  "sources": [
+                    "DataObject_Items"
+                  ],
+                  "scopeLocal": false
+                },
+                {
+                  "target": "DataInput_Item",
+                  "source": {
+                    "variable": {
+                      "name": "InputDataItem_Item"
+                    }
+                  },
+                  "dialect": "dataAssociation",
+                  "sources": [
+                    "InputDataItem_Item"
+                  ],
+                  "scopeLocal": false
+                },
+                {
+                  "target": "DataObject_Results",
+                  "source": {
+                    "variable": {
+                      "name": "DataOutput_Results"
+                    }
+                  },
+                  "dialect": "dataAssociation",
+                  "sources": [
+                    "DataOutput_Results"
+                  ],
+                  "scopeLocal": false
+                },
+                {
+                  "target": "OutputDataItem_Result",
+                  "source": {
+                    "variable": {
+                      "name": "DataOutput_Result"
+                    }
+                  },
+                  "dialect": "dataAssociation",
+                  "sources": [
+                    "DataOutput_Result"
+                  ],
+                  "scopeLocal": false
+                }
+              ]
             },
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -239,6 +294,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -316,7 +372,8 @@
         "id": "ItemDefinition_String",
         "isCollection": false
       },
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "DataInput_Items",
@@ -325,7 +382,8 @@
         "id": "ItemDefinition_StringList",
         "isCollection": true
       },
-      "collection": true
+      "collection": true,
+      "unboundReference": false
     },
     {
       "id": "DataObject_Items",
@@ -334,7 +392,8 @@
         "id": "ItemDefinition_StringList",
         "isCollection": true
       },
-      "collection": true
+      "collection": true,
+      "unboundReference": false
     },
     {
       "id": "DataObject_Results",
@@ -343,7 +402,8 @@
         "id": "ItemDefinition_StringList",
         "isCollection": true
       },
-      "collection": true
+      "collection": true,
+      "unboundReference": false
     },
     {
       "id": "DataOutput_Result",
@@ -352,7 +412,8 @@
         "id": "ItemDefinition_String",
         "isCollection": false
       },
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "DataOutput_Results",
@@ -361,7 +422,8 @@
         "id": "ItemDefinition_StringList",
         "isCollection": true
       },
-      "collection": true
+      "collection": true,
+      "unboundReference": false
     },
     {
       "id": "InputDataItem_Item",
@@ -370,7 +432,8 @@
         "id": "ItemDefinition_String",
         "isCollection": false
       },
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     },
     {
       "id": "OutputDataItem_Result",
@@ -379,7 +442,8 @@
         "id": "ItemDefinition_String",
         "isCollection": false
       },
-      "collection": false
+      "collection": false,
+      "unboundReference": false
     }
   ]
 }

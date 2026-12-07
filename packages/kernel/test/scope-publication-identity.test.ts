@@ -63,7 +63,7 @@ test("a compensated Multi-Instance body's context and its first instance's are n
   // `S -> P -> U -> E`, `P` a sequential Multi-Instance Sub-Process over `items` running `PS -> PT -> PE`, `PT`
   // compensable by `HT` inside `P`; `E` compensates, so `HT` runs in `P`'s restored body context and its instance's below it.
   const program = chain([
-    scope("P", "embedded", {}, { multiInstance: loop({ mode: "sequential", outputDataItem: null, inputDataItem: "DataInput_Item", inputDataItemName: "item" }) }),
+    scope("P", "embedded", {}, { multiInstance: loop({ mode: "sequential", outputDataItem: null, inputDataItem: "DataInput_Item", inputDataItemName: "item", associations: [] }) }),
     userTask("U"),
   ], compensateAll, parts({
     elements: [start("PS", null, [], "P"), userTask("PT", "HT", "P"), end("PE", "none", "P"), handlerTask("HT", "P")],
@@ -118,7 +118,7 @@ test("the contexts of two instances' Sub-Processes over equal items are named ap
   // compensates it: both groups' contexts hold `seen = "a"` at once, and only `P`'s activation tells them apart.
   const program = withOptions(wired({
     ...base(), variables: ["items"],
-    elements: [start("S"), scope("O", "embedded", {}, { multiInstance: loop({ mode: "parallel", outputDataItem: null, inputDataItem: "DataInput_Item", inputDataItemName: "item" }) }),
+    elements: [start("S"), scope("O", "embedded", {}, { multiInstance: loop({ mode: "parallel", outputDataItem: null, inputDataItem: "DataInput_Item", inputDataItemName: "item", associations: [] }) }),
       start("OS", null, [], "O"),
       scope("P", "embedded", {}, { inputs: [{ target: "seen", source: { variable: { name: "item" } }, dialect: "ioParameter", sources: [], scopeLocal: false }] }, "O"),
       start("PS", null, [], "P"), userTask("PT", "HT", "P"), end("PE", "none", "P"), handlerTask("HT", "P"),

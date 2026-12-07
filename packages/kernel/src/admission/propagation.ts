@@ -72,9 +72,19 @@ function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThr
  * `MessageThrowForms.CibForms` runs both of CIB's forms (CIB-EXT-0039, CIB-INT-0027). Its Data Input Associations are
  * refused under every profile: CIB never executes them. CIB resolves a bound throw's delegate token as a Service Task's,
  * so a declared name equal to it is refused as one (CIB-LIM-0017), and a token no binding matched, which the reader
- * carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051).
+ * carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051). What else CIB would run for it, a
+ * declared implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation
+ * or a listener (`BpmnParse.java:1643-1653`, `3174-3184`, `4432-4523`), is refused first under every profile, as CIB's
+ * runs are not modeled.
  */
 function messageThrow(options: ProfileOptions, site: ThrowSite, record: MessageThrow): string | null {
+  if (record.implementation !== null) return "throw.message.implementation";
+  if (record.resultVariable !== null) return "throw.message.resultVariable";
+  if (record.inputs.length + record.outputs.length + record.structuredInputs.length + record.structuredOutputs.length > 0) {
+    return "throw.message.ioMapping";
+  }
+  if (record.asyncBefore || record.asyncAfter) return "throw.message.asynchronous";
+  if (record.listeners.length > 0) return "throw.message.listener";
   if (record.payload.length > 0) return "throw.message.payload";
   switch (options.messageThrowForms) {
     case MessageThrowForms.Refused:

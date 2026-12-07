@@ -256,6 +256,7 @@ def call (program : Program) (header : Header) (work : CallWork) : Option String
     (if work.outputs.any (multiInstanceCounters.contains ·.target) then some "work.call.multiInstanceCounterOutput"
      else if work.businessKey.isSome then some "work.call.businessKey"
      else if work.tenant.isSome then some "work.call.tenant"
+     else if work.propagateAllInputsLocal || work.propagateAllOutputsLocal then some "mapping.local"
      else if work.propagateAllInputs || work.propagateAllOutputs then some "work.call.propagateAll"
      else dataCorrespondence work <|> dataAcrossDeployments program header work)
 

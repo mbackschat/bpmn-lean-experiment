@@ -68,6 +68,7 @@ enum ThrowKind {
   Compensation = "compensation", Cancel = "cancel", Terminate = "terminate",
 }
 enum RoleKind { Catch = "catch", Throw = "throw", LinkCatch = "linkCatch", LinkThrow = "linkThrow" }
+enum ContainerKind { Process = "process", Scope = "scope" }
 enum GatewayKind { Exclusive = "exclusive", Parallel = "parallel", Inclusive = "inclusive", EventBased = "eventBased" }
 
 function known<T extends string>(values: Record<string, T>, tag: string, where: string): T {
@@ -116,6 +117,19 @@ function renameGatewayKind(gateway: KernelJson, rename: Rename): KernelJson {
   return assertNever(kind);
 }
 
+/** A compensation Association's container: a Sub-Process is renamed, a Process keeps its key, which a copy keeps. */
+function renameContainer(value: KernelJson | undefined, rename: Rename): KernelJson {
+  const [tag, args] = variant(value, "association container");
+  const kind = known(ContainerKind, tag, "association container");
+  switch (kind) {
+    case ContainerKind.Process:
+      return { process: args };
+    case ContainerKind.Scope:
+      return { scope: { id: rename(string(args["id"], "scope id")) } };
+  }
+  return assertNever(kind);
+}
+
 function renameEnvelope(envelope: KernelJson | undefined, rename: Rename): KernelJson {
   const own = fields(envelope, "envelope");
   return {
@@ -129,6 +143,10 @@ function renameEnvelope(envelope: KernelJson | undefined, rename: Rename): Kerne
       };
     }),
     compensationHandlers: strings(own["compensationHandlers"], "compensation handlers").map(rename),
+    compensationAssociations: jsonList(own["compensationAssociations"], "compensation associations").map((entry) => {
+      const association = fields(entry, "compensation association");
+      return { handler: rename(string(association["handler"], "handler")), declaredIn: renameContainer(association["declaredIn"], rename) };
+    }),
     defaultFlow: optional(own["defaultFlow"], rename, "default flow"),
   };
 }

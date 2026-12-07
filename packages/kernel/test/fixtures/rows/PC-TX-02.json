@@ -183,6 +183,7 @@
             ],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -299,6 +300,16 @@
             "compensationHandlers": [
               "Task_Release"
             ],
+            "compensationAssociations": [
+              {
+                "handler": "Task_Release",
+                "declaredIn": {
+                  "scope": {
+                    "id": "Transaction_Reservation"
+                  }
+                }
+              }
+            ],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -353,6 +364,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -407,6 +419,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -515,6 +528,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": false,
             "defaultFlow": null,
             "asyncBefore": false,
@@ -612,6 +626,7 @@
             "boundaries": [],
             "multiInstance": null,
             "compensationHandlers": [],
+            "compensationAssociations": [],
             "forCompensation": true,
             "defaultFlow": null,
             "asyncBefore": false,

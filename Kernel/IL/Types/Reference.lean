@@ -21,7 +21,11 @@ inductive CallBinding where
   | versionTag (value : ValueSource)
 
 /-- `calledElement` is the attribute's text, `calledQName` the QName the reader resolved it to: `none` for an expression
-or a prefix without a namespace binding (`Semantic.xsd` types `calledElement` as `xsd:QName`, PC-SCOPE-03). -/
+or a prefix without a namespace binding (`Semantic.xsd` types `calledElement` as `xsd:QName`, PC-SCOPE-03).
+`propagateAllInputsLocal` and `propagateAllOutputsLocal` mark a `variables="all"` copy written `local="true"`: an input
+then copies only the calling execution's own variables (`BpmnParse.java:4088-4090`, `CallableElementParameter.java:54-55`),
+an output writes every variable local to the Call Activity's execution (`BpmnParse.java:4107-4108`,
+`CallableElementActivityBehavior.java:136-139`); admission refuses either (`mapping.local`). -/
 structure CallWork where
   calledElement : ValueSource
   calledQName : Option QName := none
@@ -32,6 +36,8 @@ structure CallWork where
   outputs : List Mapping := []
   propagateAllInputs : Bool := false
   propagateAllOutputs : Bool := false
+  propagateAllInputsLocal : Bool := false
+  propagateAllOutputsLocal : Bool := false
 
 /-- The definition a called process is bound to: its key and the namespace of the Definitions that declare it.
 `version` to `tenant` name a binding of a Call Activity, `none` for the process this program carries; `deployment` is

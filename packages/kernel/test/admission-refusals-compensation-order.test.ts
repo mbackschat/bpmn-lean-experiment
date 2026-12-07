@@ -117,7 +117,7 @@ test("a parallel Multi-Instance Sub-Process whose instances complete in one clos
  */
 function writingHandler(schedule: string): Json {
   const [elements, flows] = tail("M");
-  const [handler, handlerFlows] = writer("HM", "outcome", "undone", null, { forCompensation: true, incoming: [], outgoing: [] });
+  const [handler, handlerFlows] = writer("HM", "outcome", "undone", null, { compensationAssociations: [], forCompensation: true, incoming: [], outgoing: [] });
   const looped = quick("M", false, { multiInstance: loop({ mode: "parallel", outputDataItem: null }) }, handler);
   return withOptions(program([start("S"), ...looped, ...elements], [flow("sm", "S", "M"), ...inner("M"), ...handlerFlows, ...flows]),
     { branchSchedule: schedule });

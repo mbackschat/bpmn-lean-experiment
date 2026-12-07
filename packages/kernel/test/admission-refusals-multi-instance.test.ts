@@ -28,15 +28,15 @@ const cibLoop = (over: Json = {}) => (program: Json): Json => withOptions(progra
 });
 /** `T` loops under the CIB options. */
 const juelLooping = (over: Json = {}, options: Json = {}) => (program: Json): Json => cibLoop(options)(looping(over)(program));
-const cardinality = (count: Json): Json => ({ count: { cardinality: { count } }, inputDataItem: null, inputDataItemName: null });
+const cardinality = (count: Json): Json => ({ count: { cardinality: { count } }, inputDataItem: null, inputDataItemName: null, associations: [] });
 const counter = (name: string): Json => juel({ identifier: { name } }, { integer: { digits: "1" } }, { binary: { payload: { op: "eq", left: 0, right: 1 } } });
 
 /** `T` loops under the CIB options with the item local `item` and the own input mappings `inputs`. */
 const ownInputs = (...inputs: Json[]) => (program: Json): Json =>
-  cibLoop()(looping({ inputDataItemName: "item" }, { inputs })(program));
+  cibLoop()(looping({ inputDataItemName: "item", associations: [] }, { inputs })(program));
 /** `T` becomes a looping Sub-Process under the CIB options whose User Task `C` has the output mappings `outputs`. */
 const nestedOutputs = (...outputs: Json[]) => (program: Json): Json => cibLoop()(append(
-  task(scope("T", "embedded", { children: ["C"] }, { multiInstance: loop({ outputDataItem: null, inputDataItemName: "item" }) }))(program),
+  task(scope("T", "embedded", { children: ["C"] }, { multiInstance: loop({ outputDataItem: null, inputDataItemName: "item", associations: [] }) }))(program),
   activity("C", userWork(), { outputs }, "T")));
 
 /** `T` becomes a Service Task running the loop `loop(over)` without an output data item (PC-MI-02). */
@@ -138,8 +138,8 @@ export const rows: readonly Row[] = [
   {
     code: "multiInstance.elementVariable",
     description: "under the loop references binding, an element variable beside an inputDataItem, whose name CIB sets over it",
-    mutate: juelLooping({ elementVariable: "element", inputDataItemName: "item" }),
-    control: juelLooping({ elementVariable: "element", inputDataItem: null, inputDataItemName: null }),
+    mutate: juelLooping({ elementVariable: "element", inputDataItemName: "item", associations: [] }),
+    control: juelLooping({ elementVariable: "element", inputDataItem: null, inputDataItemName: null, associations: [] }),
   },
   {
     code: "profile.multiInstanceCollection.sequentialReread",
@@ -278,7 +278,7 @@ export const rows: readonly Row[] = [
   {
     code: "multiInstance.itemNamedLikeCounter",
     description: "under the CIB counters, an item named like a counter",
-    mutate: juelLooping({ inputDataItemName: "nrOfInstances" }),
+    mutate: juelLooping({ inputDataItemName: "nrOfInstances", associations: [] }),
     control: juelLooping(),
   },
   {
@@ -299,7 +299,7 @@ export const rows: readonly Row[] = [
     code: "multiInstance.itemWithoutCollection",
     description: "under JUEL, a cardinality loop with a named input data item beside an element variable",
     mutate: juelLooping({ ...cardinality(literalValue({ kind: "string", value: "3" })), elementVariable: "element", inputDataItem: "item",
-      inputDataItemName: "item" }),
+      inputDataItemName: "item", associations: [] }),
     control: juelLooping(cardinality(literalValue({ kind: "string", value: "3" }))),
   },
   {

@@ -16,7 +16,7 @@ import type { Json, Row } from "./admission-refusal-support.ts";
 const handledBy = (handler: Json) => (program: Json): Json =>
   append(task(activity("T", userWork(), { compensationHandlers: ["H"] }))(program), handler);
 
-const handler = (work: Json | string, env: Json = {}): Json => activity("H", work, { incoming: [], outgoing: [], forCompensation: true, ...env });
+const handler = (work: Json | string, env: Json = {}): Json => activity("H", work, { incoming: [], outgoing: [], compensationAssociations: [], forCompensation: true, ...env });
 
 /**
  * `T` becomes an embedded Sub-Process `XS -> XE` holding the Compensation Event Sub-Process `K`, or `K` sits beside it at
@@ -50,7 +50,7 @@ export const rows: readonly Row[] = [
     // BPMN 2.0.2 §10.7.1, Table 10.3: a Compensation Activity is marked `isForCompensation`; CIB refuses it unmarked (`BpmnParse.java:905-910`).
     code: "compensation.handlerNotForCompensation",
     description: "a compensation handler not marked for compensation",
-    mutate: handledBy(handler("manual", { forCompensation: false })),
+    mutate: handledBy(handler("manual", { compensationAssociations: [], forCompensation: false })),
     control: handledBy(handler("manual")),
   },
   {

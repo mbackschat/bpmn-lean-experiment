@@ -43,7 +43,8 @@ const signalThrow = (over: Json): Json => ({
 });
 
 /** A Message throw bound to `binding`, or unbound, with `payload` as its Data Input Associations. */
-const messageThrow = (binding: Json | null, payload: Json[] = []): Json => ({ message: { payload: { binding, handlerKey: null, payload } } });
+const messageThrow = (binding: Json | null, payload: Json[] = [], over: Json = {}): Json =>
+  ({ message: { payload: { binding, handlerKey: null, payload, implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [], ...over } } });
 const binding: Json = { protocol: "urn:p", operation: "urn:send" };
 /** The profile selection that runs CIB's Message throw forms (CIB-EXT-0039, CIB-INT-0027). */
 const cibForms: Json = { messageThrowForms: "cibForms" };
@@ -130,6 +131,20 @@ export const rows: readonly Row[] = [
     mutate: (program) => withOptions(throwing(messageThrow({ protocol: "##WebService", operation: "" }))(program), cibForms),
     control: (program) => withOptions(throwing(messageThrow(binding))(program), cibForms),
   },
+  ...([
+    ["throw.message.implementation", "a Message throw implemented by a Java class", { implementation: "class" }],
+    ["throw.message.resultVariable", "a Message throw writing its delegate's result to a variable", { resultVariable: "r" }],
+    ["throw.message.ioMapping", "a Message throw with CIB input parameters", { inputs: [mapping("a", literalValue({ kind: "string", value: "1" }), "ioParameter")] }],
+    ["throw.message.ioMapping", "a Message throw with CIB output parameters", { outputs: [mapping("a", variable("b"), "ioParameter")] }],
+    ["throw.message.asynchronous", "a Message throw with an asynchronous continuation before it", { asyncBefore: true }],
+    ["throw.message.asynchronous", "a Message throw with an asynchronous continuation after it", { asyncAfter: true }],
+    ["throw.message.listener", "a Message throw with an execution listener", { listeners: [{ event: "start", implementation: "delegateExpression" }] }],
+  ] as const).map(([code, description, fact]): Row => ({
+    code,
+    description: `${description}, which CIB would run, under CIB's forms too`,
+    mutate: (program) => withOptions(throwing(messageThrow(binding, [], fact))(program), cibForms),
+    control: (program) => withOptions(throwing(messageThrow(binding))(program), cibForms),
+  })),
   {
     code: "throw.message.payload",
     description: "a Message throw's Data Input Associations, under CIB's forms too",

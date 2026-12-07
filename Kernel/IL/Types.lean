@@ -141,11 +141,33 @@ structure Boundary where
 
 /-! ## Throws -/
 
-/-- `binding = none` is an unbound pass-through (PC-MESSAGE-09); `handlerKey` as `ServiceWork.handlerKey`. -/
+/-- A CIB execution listener (`camunda:executionListener`, `BpmnParse.java:4432-4523`): its `event`, which CIB requires
+to be `start` or `end`, and the name of what selects its implementation, `class`, `expression`, `delegateExpression` or
+`script`, `none` with none; that implementation's text names product code, which stays out of the program. -/
+structure ExecutionListener where
+  event : Option String := none
+  implementation : Option String := none
+
+/-- `binding = none` is an unbound pass-through (PC-MESSAGE-09); `handlerKey` as `ServiceWork.handlerKey`. CIB runs a
+bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
+`implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
+`expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable` as
+`ScriptWork.resultVariable`; the `camunda:inputOutput` parameters and asynchronous continuations as `Envelope`'s; and
+its execution listeners. Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
+`.asynchronous`, `.listener`). -/
 structure MessageThrow where
   binding : Option EffectBinding := none
   handlerKey : Option String := none
   payload : List Mapping := []
+  implementation : Option String := none
+  resultVariable : Option String := none
+  inputs : List Mapping := []
+  outputs : List Mapping := []
+  structuredInputs : List StructuredParameter := []
+  structuredOutputs : List StructuredParameter := []
+  asyncBefore : Bool := false
+  asyncAfter : Bool := false
+  listeners : List ExecutionListener := []
 
 /-- `signalRef` and `name` as `SignalTrigger`'s; `propagateAll` is the position among `payload` at which
 `camunda:in variables="all"` copies every visible variable (PC-SIGNAL-01). -/
@@ -204,6 +226,19 @@ structure StandardLoop where
   testBefore : Bool := false
   loopMaximum : Option Int := none
 
+/-- Where a compensation Association is declared: a Process, by its id, or a Sub-Process. -/
+inductive AssociationContainer where
+  | process (id : String)
+  | scope (id : ElementId)
+
+/-- A compensation Association from an element's compensation boundary Event to `handler`, with the container that
+declares it. CIB links it only from a container holding both the boundary and the handler, searching nested
+Sub-Processes (`BpmnParse.java:848-883`, `CoreActivity.java:42-54`), and deploys any other unlinked; admission refuses
+such an Association (`compensation.associationScope`, CIB-LIM-0060). -/
+structure CompensationAssociation where
+  handler : ElementId
+  declaredIn : AssociationContainer
+
 structure Envelope where
   incoming : List FlowId := []
   outgoing : List FlowId := []
@@ -214,6 +249,9 @@ structure Envelope where
   /-- The Activities and Scopes an Association names as this element's compensation handlers; admission admits at most
   one (`compensation.handlerCount`), the list keeps a second for that refusal. -/
   compensationHandlers : List ElementId := []
+  /-- The compensation Associations from the element's compensation boundary, which name those handlers; a Compensation
+  Event Sub-Process has none. -/
+  compensationAssociations : List CompensationAssociation := []
   /-- BPMN `isForCompensation` (Table 10.3): the element is a compensation handler, outside the normal flow. -/
   forCompensation : Bool := false
   /-- PC-CF-07. -/

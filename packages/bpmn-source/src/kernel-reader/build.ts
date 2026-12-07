@@ -59,7 +59,9 @@ export function envelopeFor(
 ): KernelJson {
   const id = requireId(element);
   // Every handler, so that admission sees a second one (`compensation.handlerCount`) instead of the reader erasing it.
-  const handlers = ctx.compensation.filter((entry) => entry.subject === id).map((entry) => entry.handler);
+  const subjects = ctx.compensation.filter((entry) => entry.subject === id);
+  const handlers = subjects.map((entry) => entry.handler);
+  const associations = subjects.flatMap((entry) => (entry.declaredIn === null ? [] : [{ handler: entry.handler, declaredIn: entry.declaredIn }]));
   return {
     incoming: ctx.incoming(id),
     outgoing: ctx.outgoing(id),
@@ -67,6 +69,7 @@ export function envelopeFor(
     outputs: [],
     multiInstance: null,
     compensationHandlers: handlers,
+    compensationAssociations: associations,
     forCompensation: element.isForCompensation === true,
     defaultFlow: defaultFlowOf(element),
     ...asyncContinuations(ctx, element),

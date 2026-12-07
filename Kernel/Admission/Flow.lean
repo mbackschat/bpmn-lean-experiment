@@ -62,12 +62,35 @@ beside the subject, and for a Compensation Event Sub-Process a context holding t
 anywhere else would run outside its Scope; BPMN 2.0.2 gives a handler meaning only within its subject's compensation
 visibility scope (§10.3, Table 10.3, `isForCompensation`). CIB links a handler of another process never, and one at
 another level of the same process when the Association lies in a scope holding both, where it runs in its own model
-scope (`BpmnParse.java:848-901`, CIB-LIM-0060); the reader refuses every other Association
-(`compensation.associationScope`). -/
+scope (`BpmnParse.java:848-901`, CIB-LIM-0060); every other Association is refused first (`associationScope`). -/
 def handlerReference (program : Program) (element : Element) : Bool :=
   ((element.envelope?.map (·.compensationHandlers)).getD []).all fun id =>
     (program.element? id).any fun target =>
       place program id == place program element.header.id || target.header.parent == some element.header.id
+
+/-- Whether `container` declares the element `id` at any depth: a Sub-Process every element its parent chain passes
+through, a Process every element of it (`Program.processOf`, the root's otherwise). -/
+def holds (program : Program) (container : AssociationContainer) (id : ElementId) : Bool :=
+  match container with
+  | .scope scope =>
+    let rec up : Nat → Option ElementId → Bool
+      | 0, _ => false
+      | _, none => false
+      | fuel + 1, some parent => parent == scope || up fuel ((program.element? parent).bind (·.header.parent))
+    up program.elements.length ((program.element? id).bind (·.header.parent))
+  | .process key =>
+    (program.element? id).any fun element =>
+      ((program.processOf element.header).map (·.definition.key)).getD program.identity.processId == key
+
+/-- Each of an element's compensation Associations lies in a container holding both the boundary, which stands where
+the element does (CIB parses a boundary only beside its host, `BpmnParse.java:3283-3286`), and the handler, which CIB
+looks up from that container alone, searching nested Sub-Processes (`BpmnParse.java:848-883`,
+`CoreActivity.java:42-54`); it deploys any other unlinked (CIB-LIM-0060). A handler naming no element is
+`il.reference`'s. -/
+def associationScope (program : Program) (element : Element) : Bool :=
+  ((element.envelope?.map (·.compensationAssociations)).getD []).all fun association =>
+    holds program association.declaredIn element.header.id &&
+      ((program.element? association.handler).isNone || holds program association.declaredIn association.handler)
 
 /-- What the admissions read of a Gateway's kind: the candidates and default of a conditional Gateway, whether one
 activation may leave on several flows at once, and whether it waits for an event. -/
@@ -91,9 +114,10 @@ def gatewayReference (payload : GatewayPayload) : Bool :=
 
 /-- Every identifier names exactly one element, boundary or flow, and every flow and compensation handler reference
 resolves where it is used: a dangling or misplaced reference would be read as no reference at all (`il.reference`).
-Once they resolve, a compensation handler outside its subject's place and children is `compensation.handlerPlacement`, a
-placement restriction on a well-formed program rather than malformed IL. Scope membership is
-`Kernel.Admission.Scopes.membership`. -/
+Once they resolve, a compensation Association declared where CIB does not link it is `compensation.associationScope`
+(`associationScope`), and a compensation handler outside its subject's place and children is
+`compensation.handlerPlacement`, a placement restriction on a well-formed program rather than malformed IL. Scope
+membership is `Kernel.Admission.Scopes.membership`. -/
 def references (program : Program) : Option String :=
   let elements := program.elements.map (·.header.id)
   let boundaries := program.elements.flatMap fun element => (element.envelope?.map (·.boundaries.map (·.id))).getD []
@@ -101,7 +125,8 @@ def references (program : Program) : Option String :=
       program.flows.all (flowReference program) && program.elements.all (listReference program) &&
       program.elements.all (handlerResolves program) &&
       program.elements.all fun element => element.gateway?.all fun (_, payload) => gatewayReference payload then
-    if program.elements.all (handlerReference program) then none else some "compensation.handlerPlacement"
+    if !program.elements.all (associationScope program) then some "compensation.associationScope"
+    else if program.elements.all (handlerReference program) then none else some "compensation.handlerPlacement"
   else some "il.reference"
 
 /-! ## Gateways -/
