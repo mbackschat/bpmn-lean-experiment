@@ -276,12 +276,15 @@ function parts(resolution: ResolutionParts): Resolution {
   return assertNever(resolution);
 }
 
-/** The emission of an API broadcast: no business key, origin or emitter (`Kernel.Population.Signals.broadcast`). */
+/**
+ * The emission of an API broadcast: no business key, origin or emitter (`Kernel.Population.Signals.broadcast`), and no
+ * issuer: the host makes every call unauthenticated until the platform supplies the actor (PD1, H3).
+ */
 function broadcastEmission(command: Wire): Emission {
   const issued = decode<Command>(command);
   if (issued.tag !== CommandTag.Broadcast) throw new TypeError("not a broadcast");
   const sent = issued.broadcast;
-  return { address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null };
+  return { address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: null };
 }
 
 function rootStart(program: Program, publicStart: string) {
@@ -467,7 +470,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   populationReach: (program, state, delivery, atMs) => {
     const sent = decode<Delivery>(delivery);
     if ("signal" in sent) {
-      const reached = reachOccurrence(hooks, program, state, sent.signal.address, sent.signal.variables, sent.signal.target, atMs);
+      // Unauthenticated until the platform supplies the actor (PD1, H3), as every host-made delivery and start below.
+      const reached = reachOccurrence(hooks, program, state, sent.signal.address, sent.signal.variables, null, sent.signal.target, atMs);
       return reached.skipped ? { kind: "skipped" } : populationStep(reached.outcome);
     }
     const { target, channel, publication } = sent.message;
@@ -475,7 +479,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
       tag: InputTag.Deliver,
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
-        payload: publication.payload as Value | null, variables: publication.variables, atMs, conditionChoices: [],
+        payload: publication.payload as Value | null, variables: publication.variables, atMs, conditionChoices: [], issuer: null,
       },
     }));
   },
@@ -484,7 +488,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const input: StartInput = {
       instanceId: asked.instanceId, startEvent: rootStart(program, asked.startEvent), variables: asked.variables,
       trigger: asked.trigger ?? { tag: StartTriggerTag.Timer, logicalTimeMs: atMs }, businessKey: asked.businessKey, atMs,
-      conditionChoices: [],
+      conditionChoices: [], issuer: null,
     };
     // A Conditional start's predicate is asked over the exact input it then starts with (CIB-EXT-0044).
     if (input.trigger.tag === StartTriggerTag.Condition) {

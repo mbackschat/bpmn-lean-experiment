@@ -224,6 +224,11 @@ def evaluateDecision (hooks : WorkHooks) (ctx : Ctx) (payload : ActivityPayload)
   let result := if writes.isEmpty then state else state.signal (.write scope writes .outward)
   .ok (result.signal (.complete occurrence.id .outgoing written .outward))
 
+/-- Whether the Activity occurrence `occurrence` begins past its own `asyncBefore` boundary (`marks`), where CIB runs its
+delegate in a job, so its effect records no issuer (`Ctx.recordedIssuer`). -/
+def asyncBefore (ctx : Ctx) (state : State) (occurrence : Occurrence) : Bool :=
+  (marks ctx.program (state.keyOf occurrence)).1
+
 /-- An Activity's occurrence began. An input mapping whose source is unavailable makes the InputSet unavailable, and
 the occurrence waits for it ([BPMN 2.0.2 §10.4.2](../../docs/reference/bpmn-2.0.2/README.md)), held in
 `FeatureSlots.held` until its scope occurrence is cleared, whether a token, a Scope's implicit start or a compensation
@@ -256,14 +261,17 @@ def arriveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
     if !begunByToken then .error (.unsupported "scope-implicit-start") else
     .ok (openWork (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) header payload
       occurrence state)
-  | .service work =>
-    .ok (openWork (.effect { protocol := work.protocol, operation := work.operation, arguments := inputs })
+  | .service work => do
+    let issuer ← ctx.recordedIssuer state (asyncBefore ctx state occurrence)
+    .ok (openWork (.effect { protocol := work.protocol, operation := work.operation, arguments := inputs, issuer })
       header payload occurrence state)
   -- Admission refuses it (`work.send`).
   | .send _ => .error (.unsupported "work-send")
-  | .script _ =>
+  | .script _ => do
+    let issuer ← ctx.recordedIssuer state (asyncBefore ctx state occurrence)
     let detail : EffectDetail :=
-      { protocol := scriptProtocol, operation := "javascript", arguments := scriptSnapshot ctx.program state occurrence.scope }
+      { protocol := scriptProtocol, operation := "javascript", arguments := scriptSnapshot ctx.program state occurrence.scope
+        issuer }
     .ok (openWork (.effect detail) header payload occurrence state)
   | .rule work => evaluateDecision hooks ctx payload work occurrence state
   | .call work =>

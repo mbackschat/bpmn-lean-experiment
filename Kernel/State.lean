@@ -256,8 +256,8 @@ structure State where
   refs : RefIndex := ∅
 
 /-- Whether the input in progress has crossed a transaction boundary: begun an occurrence marked `asyncBefore`, or
-completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel's one reader of
-the marks. -/
+completed one marked `asyncAfter`, in a transition of the closure or the micro-step's draft. The kernel reads the marks
+only here and where an effect records its issuer (`Feature.Work.asyncBefore`). -/
 def crossed (program : Program) (state : State) : Bool :=
   let marked (started : List StartedFact) (ended : List (OccurrenceKey × Terminal)) :=
     started.any (fun fact => (marks program fact.occurrence).1) ||

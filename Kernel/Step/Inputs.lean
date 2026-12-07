@@ -4,8 +4,8 @@ public import Kernel.Hooks
 
 /-! # Step: inputs
 
-What every input states besides its payload (`inputHead`), the clock it advances (`advanceClock`), the ranking of
-competing Conditional items it may carry (`admitChoices`), and the transitions of a command (`command`) and an effect
+What every input states besides its payload (`inputHead`), the clock it advances (`advanceClock`), the issuer and
+ranking of competing Conditional items it may carry (`admitHead`), and the transitions of a command (`command`) and an effect
 result (`deliverEffectResult`) on a running instance. `Kernel.Step` runs them; the match on `Input` here is
 `Kernel.Step`'s own, in its submodule.
 -/
@@ -23,22 +23,42 @@ def advanceClock (at? : Option Nat) (state : State) : Outcome :=
     if atMs < state.logicalTimeMs then .error (.rejected "logical-time-backward")
     else .ok { state with logicalTimeMs := atMs }
 
-/-- What every input states besides its payload: its tag, its logical time and its ranking of competing Conditional
-items. A Timer firing without its own time happens at the deadline it names; a host that wakes later states the later
-time. -/
-def inputHead : Input → InputTag × Option Nat × List ConditionChoice
-  | .start payload => (.start, payload.atMs, payload.conditionChoices)
-  | .command payload => (.command, payload.atMs, payload.conditionChoices)
-  | .deliver payload => (.deliver, payload.atMs, payload.conditionChoices)
-  | .timerFire payload => (.timerFire, some (payload.atMs.getD payload.logicalTimeMs), payload.conditionChoices)
-  | .effectResult payload => (.effectResult, payload.atMs, payload.conditionChoices)
-  | .cancelInstance payload => (.cancelInstance, payload.atMs, payload.conditionChoices)
+/-- What every input states besides its payload: its tag, its logical time, its ranking of competing Conditional
+items and its issuing user. A Timer firing without its own time happens at the deadline it names; a host that wakes
+later states the later time. -/
+def inputHead : Input → InputTag × Option Nat × List ConditionChoice × Option Issuer
+  | .start payload => (.start, payload.atMs, payload.conditionChoices, payload.issuer)
+  | .command payload => (.command, payload.atMs, payload.conditionChoices, payload.issuer)
+  | .deliver payload => (.deliver, payload.atMs, payload.conditionChoices, payload.issuer)
+  | .timerFire payload =>
+    (.timerFire, some (payload.atMs.getD payload.logicalTimeMs), payload.conditionChoices, payload.issuer)
+  | .effectResult payload => (.effectResult, payload.atMs, payload.conditionChoices, payload.issuer)
+  | .cancelInstance payload => (.cancelInstance, payload.atMs, payload.conditionChoices, payload.issuer)
 
-/-- Reject an input's ranking of competing Conditional items before its transition: an element listed twice
+/-- Reject an input's issuing user (`Ctx.issuer`) before its transition: any on a Timer firing or an effect result
+(`issuer-not-admitted`), which CIB runs in a job or in the command that reached the effect (`Input`); one naming CIB's
+reserved identifier `*` as its user or a group (`issuer-reserved-id`, `EnsureUtil.java:339-345`, which
+`IdentityService#setAuthentication` applies); and one whose identifiers or groups exceed the text and member bounds a
+variable's String List has (`issuer-outside-domain`), rejected whole, never truncated. -/
+def admitIssuer (bounds : Bounds) (tag : InputTag) : Option Issuer → Except Failure Unit
+  | none => .ok ()
+  | some issuer =>
+    let ids := issuer.userId :: issuer.groupIds.getD []
+    match tag with
+    | .timerFire | .effectResult => .error (.rejected "issuer-not-admitted")
+    | .start | .command | .deliver | .cancelInstance =>
+      if ids.contains "*" then .error (.rejected "issuer-reserved-id")
+      else if ids.all (·.utf8ByteSize ≤ bounds.textBytes) &&
+          (issuer.groupIds.getD []).length ≤ bounds.containerMembers then .ok ()
+      else .error (.rejected "issuer-outside-domain")
+
+/-- Reject what an input states besides its payload before its transition (`inputHead`): its issuing user
+(`admitIssuer`), then its ranking of competing Conditional items: an element listed twice
 (`condition-choice-duplicate`; the schema's `uniqueItems` does not reach a caller that decodes without it), or one that
 opens no Conditional item (`condition-choice-not-candidate`, `Hooks.competes`), so a ranking never names what no
 contest can contain. -/
-def admitChoices (hooks : Hooks) (ctx : Ctx) : Except Failure Unit :=
+def admitHead (hooks : Hooks) (ctx : Ctx) (tag : InputTag) : Except Failure Unit := do
+  admitIssuer ctx.program.options.bounds tag ctx.issuer
   let elements := ctx.conditionChoices.map (·.element)
   if elements.eraseDups.length != elements.length then .error (.rejected "condition-choice-duplicate")
   else if elements.all (hooks.competes ctx) then .ok ()

@@ -208,6 +208,9 @@ structure Ctx where
   /-- `Step`: the running input's ranking of competing Conditional items (`ConditionChoice`), which only
   `Feature.Subscriptions` reads. -/
   conditionChoices : List ConditionChoice := []
+  /-- `Step`: the running input's issuing user (`Input.issuer`), whose evaluator `evaluate` is
+  (`Step.issuerContext`); an effect and a thrown Signal record it (`Ctx.recordedIssuer`). -/
+  issuer : Option Issuer := none
   /-- `Step`: the closure's order of units, which orders the pending positions its units issued (DC13, `Issue.notAfter`):
   breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only through
   `positionLe`. -/
@@ -216,6 +219,21 @@ structure Ctx where
   its issuing unit's run position (`Step.runsOf`, DC14), which only `Feature.Flow` and `Step.reoffer?` read; empty under
   `orderInvariant` (`unitCtx`). A read checks each place against the parked map. -/
   parkedRuns : ParkedIndex := ∅
+
+/-- The issuer an effect or a thrown Signal's intent records (`EffectDetail.issuer`, `BroadcastIntent.issuer`): the
+running input's, or `none` when `behind` says its own unit runs past a transaction boundary (an `asyncBefore` on the
+effect's Activity, an asynchronous Signal), as CIB's job executor runs a job unauthenticated
+(`ExecuteJobsCmd.java:92-99`). Behind an earlier boundary the input crossed (`crossed`), CIB runs the unit in a job
+when the boundary lies on its path and in the issuer's command when on a parallel one; the kernel does not track the
+path, so an input carrying an issuer is `unsupported` there rather than recording either. -/
+def Ctx.recordedIssuer (ctx : Ctx) (state : State) (behind : Bool) : Except Failure (Option Issuer) :=
+  match ctx.issuer with
+  | none => .ok none
+  | some issuer =>
+    if behind then .ok none
+    -- dynamic-only: whether a closure crossed a boundary before the unit depends on the run's data and order
+    else if crossed ctx.program state then .error (.unsupported "issuer-after-async-boundary")
+    else .ok (some issuer)
 
 /-- Whether the order position `a` comes no later than `b` in the closure in progress (DC13): every site that orders
 open items or other positions reads this. -/
@@ -506,9 +524,13 @@ structure Hooks where
   /-- Subscriptions: variables were written (PC-CONDITION-01). -/
   written : Ctx → List WriteEvent → State → Outcome := fun _ _ state => .ok state
   -- Queries and the evaluator
-  evaluate : EvalContext → Expression → Evaluation := fun _ _ => .failure "no-evaluator"
-  /-- `Ctx.construct`. -/
-  construct : EvalContext → List ParameterNode → Evaluation := fun _ _ => .unsupported "mapping.structuredParameter"
+  /-- The evaluator, given the running input's issuer (`Ctx.issuer`), which `Step` fixes for the input's closure as
+  `Ctx.evaluate`. -/
+  evaluate : Option Issuer → EvalContext → Expression → Evaluation := fun _ _ _ => .failure "no-evaluator"
+  /-- `Ctx.construct`, given the issuer as `evaluate` is: a structured value's leaves are expressions, which read the
+  authenticated user as any other expression does. -/
+  construct : Option Issuer → EvalContext → List ParameterNode → Evaluation :=
+    fun _ _ _ => .unsupported "mapping.structuredParameter"
   /-- Subscriptions: `Ctx.catches`. -/
   catches : Raised → Trigger → Option Catch := fun _ _ => none
   /-- Scopes: `Ctx.eventStart`. -/

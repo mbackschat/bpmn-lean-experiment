@@ -81,7 +81,9 @@ export const hooks: Hooks = {
   instanceCompleted: MultiInstance.instanceCompleted,
   handlerCompleted: Compensation.handlerCompleted,
   handlerEnded: Compensation.handlerEnded,
-  evaluate: Data.evaluate,
+  // The evaluators read no issuer yet: JUEL's readers of it stay refused (`expression.juel.engineContext`,
+  // `expression.juel.function`).
+  evaluate: (_issuer, context, expression) => Data.evaluate(context, expression),
   catches: Subscriptions.catches,
   competes: Subscriptions.competes,
   correlates: Correlation.correlates,

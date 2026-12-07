@@ -75,7 +75,8 @@ import {
   orderedSelect,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRequireMappings, evalContext, lastWrites, type Ctx,
+  EvaluationTag, clearInside, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRecordedIssuer, ctxRequireMappings, evalContext, lastWrites,
+  type Ctx,
 } from "../../hooks.js";
 
 /** How a throw Event leaves once it has done its work. */
@@ -249,6 +250,8 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
   if (!variables.ok) return failedWith(variables.failure);
   const address = thrownAddress(ctx, context, record);
   if (!address.ok) return failedWith(address.failure);
+  const issuer = ctxRecordedIssuer(ctx, state, record.asynchronous);
+  if (!issuer.ok) return failedWith(issuer.failure);
   let fired = state;
   for (const item of ownReceivers(ctx, state, address.value)) {
     fired = signal(fired, {
@@ -258,6 +261,7 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
   }
   const intent: BroadcastIntent = {
     address: address.value, variables: variables.value, businessKey: businessKey.value, origin: throwerRef(state, origin),
+    issuer: issuer.value,
   };
   return committed(signal({ ...fired, batchIntents: [...fired.batchIntents, intent] },
     completeSignal(occurrence.id, throwLeave(payload), [], WriteRule.Outward)));
@@ -267,14 +271,18 @@ function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origi
  * A Message throw under `MessageThrowForms.CibForms` (PC-MESSAGE-09): unbound, it passes its token on, as CIB's
  * `IntermediateThrowNoneEventActivityBehavior` does (CIB-INT-0027); bound, it opens one effect item, as CIB runs its
  * delegate as a Service Task's (CIB-EXT-0039), and `feature/work.ts#effectResult` answers it: a throw Event has no
- * envelope, so a success leaves with no outputs and a business failure raises from the throw's occurrence.
+ * envelope, so a success leaves with no outputs and a business failure raises from the throw's occurrence. The effect
+ * records the thrower's issuer (`ctxRecordedIssuer`); admission refuses the throw's asynchronous continuations
+ * (`throw.message.asynchronous`).
  */
-function throwMessage(record: MessageThrow, occurrence: Occurrence, leave: (current: State) => State, state: State): State {
-  if (record.binding === null) return leave(state);
-  return openItem(state, {
+function throwMessage(ctx: Ctx, record: MessageThrow, occurrence: Occurrence, leave: (current: State) => State, state: State): Outcome {
+  if (record.binding === null) return committed(leave(state));
+  const issuer = ctxRecordedIssuer(ctx, state, false);
+  if (!issuer.ok) return failedWith(issuer.failure);
+  return committed(openItem(state, {
     tag: OpenKindTag.Effect,
-    detail: { protocol: record.binding.protocol, operation: record.binding.operation, arguments: [], failures: 0, send: null },
-  }, occurrence);
+    detail: { protocol: record.binding.protocol, operation: record.binding.operation, arguments: [], failures: 0, send: null, issuer: issuer.value },
+  }, occurrence));
 }
 
 export function arriveThrow(ctx: Ctx, header: Header, payload: EventPayload, thrown: Throw, occurrence: Occurrence, state: State): Outcome {
@@ -303,7 +311,7 @@ export function arriveThrow(ctx: Ctx, header: Header, payload: EventPayload, thr
       return committed(signal(state, { tag: SignalTag.Raise, event: { tag: RaisedTag.Escalation, code }, origin }));
     }
     case ThrowTag.Message:
-      return committed(throwMessage(thrown.payload, occurrence, leave, state));
+      return throwMessage(ctx, thrown.payload, occurrence, leave, state);
     case ThrowTag.Signal:
       return throwSignal(ctx, payload, thrown.payload, origin, occurrence, state);
     case ThrowTag.Compensation:

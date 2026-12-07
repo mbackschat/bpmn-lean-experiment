@@ -8,6 +8,7 @@ import type {
   Binding,
   CorrelationMatch,
   Input,
+  Issuer,
   MessageChannel,
   OccurrenceRef,
   RecordedFailure,
@@ -85,6 +86,8 @@ export interface Publication {
   readonly variables: readonly Binding[];
   readonly businessKey: string | null;
   readonly mode: PublishMode;
+  /** The publisher's issuing user (`Input.issuer`), which every delivery and start the publication causes carries. */
+  readonly issuer: Issuer | null;
 }
 
 export enum ReceiverTag {
@@ -103,6 +106,8 @@ export interface Broadcast {
   readonly address: SignalAddress;
   readonly variables: readonly Binding[];
   readonly order: readonly Receiver[] | null;
+  /** The broadcaster's issuing user (`Input.issuer`), which every delivery and start of the broadcast carries. */
+  readonly issuer: Issuer | null;
 }
 
 export interface ConditionEvaluation {
@@ -111,6 +116,8 @@ export interface ConditionEvaluation {
   readonly variables: readonly Binding[];
   readonly businessKey: string | null;
   readonly order: readonly Receiver[] | null;
+  /** The evaluator's issuing user (`Input.issuer`), which every start of the evaluation carries. */
+  readonly issuer: Issuer | null;
 }
 
 /** A Timer-start occurrence, named by its due instant; the command's logical time is its firing time. */

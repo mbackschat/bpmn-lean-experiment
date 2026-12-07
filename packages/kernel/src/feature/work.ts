@@ -94,10 +94,10 @@ import {
   type UserTaskDetail,
   SemanticCause,
   semanticFailure,
-  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList,
+  type OccurrenceId, ownVariables, insertVariableIfNew, type Variables, variableList, keyOf, marks,
 } from "../state.js";
 import {
-  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, deliveryTriggerChannel, evalContext, hold,
+  EvaluationTag, ScopeRole, admitValues, ctxEvaluateMappings, ctxEvaluateMappingsWith, ctxOutputReads, ctxRecordedIssuer, deliveryTriggerChannel, evalContext, hold,
   inValueDomain, messageTriggerChannel, type Ctx,
 } from "../hooks.js";
 import { rekindItem } from "../state/summarized.js";
@@ -435,6 +435,14 @@ export const defaultWorkHooks: WorkHooks = {
 };
 
 /**
+ * Lean's `asyncBefore`: whether the Activity occurrence `occurrence` begins past its own `asyncBefore` boundary (`marks`),
+ * where CIB runs its delegate in a job, so its effect records no issuer (`ctxRecordedIssuer`).
+ */
+function asyncBefore(ctx: Ctx, state: State, occurrence: Occurrence): boolean {
+  return marks(ctx.program, keyOf(state, occurrence))[0];
+}
+
+/**
  * An Activity's occurrence began. An input mapping whose source is unavailable makes the InputSet unavailable, and the
  * occurrence waits for it (BPMN 2.0.2 §10.4.2), held in `FeatureSlots.held` until its scope occurrence is cleared,
  * whether a token, a Scope's implicit start or a compensation run began it (#104). A handler and a
@@ -478,19 +486,30 @@ export function arriveActivity(hooks: WorkHooks, ctx: Ctx, header: Header, paylo
       const detail = { channel, payload: work.payload.dataOutputs.length > 0, criteria: [], name: null };
       return committed(openWork({ tag: OpenKindTag.Message, detail }, header, payload, occurrence, entered));
     }
-    case WorkTag.Service:
+    case WorkTag.Service: {
+      const issuer = ctxRecordedIssuer(ctx, entered, asyncBefore(ctx, entered, occurrence));
+      if (!issuer.ok) return issuer;
       return committed(openWork({
         tag: OpenKindTag.Effect,
-        detail: { protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null },
+        detail: {
+          protocol: work.payload.protocol, operation: work.payload.operation, arguments: inputs, failures: 0, send: null, issuer: issuer.value,
+        },
       }, header, payload, occurrence, entered));
+    }
     // Admission refuses it (`work.send`).
     case WorkTag.Send:
       return failed(FailureTag.Unsupported, "work-send");
-    case WorkTag.Script:
+    case WorkTag.Script: {
+      const issuer = ctxRecordedIssuer(ctx, entered, asyncBefore(ctx, entered, occurrence));
+      if (!issuer.ok) return issuer;
       return committed(openWork({
         tag: OpenKindTag.Effect,
-        detail: { protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0, send: null },
+        detail: {
+          protocol: scriptProtocol, operation: "javascript", arguments: scriptSnapshot(ctx.program, entered, occurrence.scope), failures: 0,
+          send: null, issuer: issuer.value,
+        },
       }, header, payload, occurrence, entered));
+    }
     case WorkTag.Rule:
       return evaluateDecision(hooks, ctx, payload, work.payload, occurrence, entered);
     case WorkTag.Call:

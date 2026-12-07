@@ -28,7 +28,7 @@ input it then starts the instance with, its identity, business key, logical time
 (CIB-EXT-0044). A submitted value outside the domain fails every start `value-outside-domain` before its predicate
 reads it, whether or not the predicate would hold. -/
 def conditionalStartVerdict (hooks : Hooks) (program : Program) (input : StartInput) : Except Failure Bool :=
-  match Step.admittedStartsFired hooks (Step.context hooks program) input with
+  match Step.admittedStartsFired hooks (Step.issuerContext hooks program input.issuer) input with
   | .ok [] => .ok false
   | .ok (_ :: _) => .ok true
   | .error failure => .error failure
@@ -44,7 +44,7 @@ def evaluateStart (hooks : Hooks) (registry : List Deployment) (evaluation : Con
     let input : StartInput :=
       { instanceId := startedInstanceId evaluation.commandId deploymentId publicStart
         startEvent := some header.id, variables := evaluation.variables, trigger := .condition
-        businessKey := evaluation.businessKey, atMs := some atMs }
+        businessKey := evaluation.businessKey, atMs := some atMs, issuer := evaluation.issuer }
     match conditionalStartVerdict hooks deployment.program input with
     | .ok false => pure (instances, none, none)
     | .ok true =>

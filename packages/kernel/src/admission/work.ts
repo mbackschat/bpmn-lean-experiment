@@ -454,13 +454,15 @@ function form(codes: FormCodes, metadata: FormMetadata): string | null {
 
 /**
  * A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
- * (`BpmnParse.java:1009-1012`) and the kernel has no starting user for, so it is refused while carried; and its form.
- * CIB reads a start's form only on its process's initial start (`initial`, `initialStart` in `flow.ts`) and drops any
- * other without a trace, which every profile refuses (`start.form.notInitial`). An initial start's form follows the User
- * Task form's rule (`form`) and is admitted only under `StartForm.InitialMetadata` (`start.form`).
+ * (`BpmnParse.java:1006-1012`), refused while the kernel reads no issuer into it (`start.initiator`); CIB reads it on a
+ * process-level start only and ignores it on a Sub-Process's or an Event Sub-Process's (`BpmnParse.java:955-959`), which
+ * every profile refuses (`start.initiatorScope`); and its form. CIB reads a start's form only on its process's initial
+ * start (`initial`, `initialStart` in `flow.ts`) and drops any other without a trace, which every profile refuses
+ * (`start.form.notInitial`). An initial start's form follows the User Task form's rule (`form`) and is admitted only under
+ * `StartForm.InitialMetadata` (`start.form`).
  */
-export function startExtensions(options: ProfileOptions, initial: boolean, payload: StartPayload): string | null {
-  if (payload.initiator !== null) return "start.initiator";
+export function startExtensions(options: ProfileOptions, processLevel: boolean, initial: boolean, payload: StartPayload): string | null {
+  if (payload.initiator !== null) return processLevel ? "start.initiator" : "start.initiatorScope";
   if (formMetadataDeclaresForm(payload.form) && !initial) return "start.form.notInitial";
   const refused = form(startFormCodes, payload.form);
   if (refused !== null) return refused;

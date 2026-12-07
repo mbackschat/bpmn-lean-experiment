@@ -114,19 +114,25 @@ def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (ori
   let businessKey ← ctx.evaluateBusinessKey context "signal-business-key-type" record.businessKey
   let variables ← signalPayload ctx context (state.visible ctx.program occurrence.scope) record
   let address ← thrownAddress ctx context record
+  let issuer ← ctx.recordedIssuer state record.asynchronous
   let fired := (ownReceivers ctx state address).foldl (fun state item =>
     state.signal (.fire item.id (.signal (thrownFiring address variables)))) state
-  let intent : BroadcastIntent := { address, variables, businessKey, origin := throwerRef state origin }
+  let intent : BroadcastIntent := { address, variables, businessKey, origin := throwerRef state origin, issuer }
   .ok ({ fired with batchIntents := fired.batchIntents ++ [intent] }.signal (.complete occurrence.id (throwLeave payload) [] .outward))
 
 /-- A Message throw under `MessageThrowForms.cibForms` (PC-MESSAGE-09): unbound, it passes its token on, as CIB's
 `IntermediateThrowNoneEventActivityBehavior` does (CIB-INT-0027); bound, it opens one effect item, as CIB runs its
 delegate as a Service Task's (CIB-EXT-0039), and `Kernel.Feature.Work.effectResult` answers it: a throw Event has no
-envelope, so a success leaves with no outputs and a business failure raises from the throw's occurrence. -/
-def throwMessage (record : MessageThrow) (occurrence : Occurrence) (leave : State → State) (state : State) : State :=
+envelope, so a success leaves with no outputs and a business failure raises from the throw's occurrence. The effect
+records the thrower's issuer (`Ctx.recordedIssuer`); admission refuses the throw's asynchronous continuations
+(`throw.message.asynchronous`). -/
+def throwMessage (ctx : Ctx) (record : MessageThrow) (occurrence : Occurrence) (leave : State → State) (state : State) :
+    Outcome :=
   match record.binding with
-  | none => leave state
-  | some binding => state.openItem (.effect { protocol := binding.protocol, operation := binding.operation }) occurrence
+  | none => .ok (leave state)
+  | some binding => do
+    let issuer ← ctx.recordedIssuer state false
+    .ok (state.openItem (.effect { protocol := binding.protocol, operation := binding.operation, issuer }) occurrence)
 
 def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown : Throw) (occurrence : Occurrence)
     (state : State) : Outcome :=
@@ -147,7 +153,7 @@ def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown :
     match record.code with
     | none => .error (.unsupported "throw-escalation-without-code")
     | some code => .ok (state.signal (.raise (.escalation code) origin))
-  | .message record => .ok (throwMessage record occurrence leave state)
+  | .message record => throwMessage ctx record occurrence leave state
   | .signal record => throwSignal ctx payload record origin occurrence state
   | .compensation record => throwCompensation header payload record occurrence state
   | .cancel => .ok ((leave state).signal (.raise .cancel origin))

@@ -80,6 +80,8 @@ None: publication and observation are project contracts, and CIB-visible facts e
 | Code | Refused | Reason or owning row |
 |---|---|---|
 | `logical-time-backward` (rejected) | an input stating a time before the clock | logical time is monotone |
+| `issuer-not-admitted`, `issuer-reserved-id`, `issuer-outside-domain` (rejected) | an issuer on a Timer firing or an effect result, one naming `*`, or one outside the text or member bound | the [issuer contract](../IL-SPEC.md#inputs): CIB runs a firing and an effect's continuation as its job executor with no user, and reserves `*` (`EnsureUtil.java:339-345`) |
+| `issuer-after-async-boundary` (unsupported, dynamic-only) | an input with an issuer whose closure crossed an asynchronous boundary before it opens an effect or throws a Signal | the kernel does not track whether the later unit continues past the boundary, where CIB runs it as a job with no user |
 | `unknown-occurrence`, `unknown-user-task`, `unknown-timer`, `unknown-message-subscription`, `unknown-effect`, `unknown-incident` (rejected) | an input naming what the state lacks | command admission |
 | `instance-not-started`, `instance-already-started`, `instance-not-running` (rejected) | an input against the wrong lifecycle | command admission |
 | `closure-bound` (unsupported, dynamic-only) | a closure longer than the bound, or one whose micro-steps together run over more state entries than the work bound | its length and size depend on the run |

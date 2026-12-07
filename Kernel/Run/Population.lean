@@ -130,7 +130,8 @@ def publicationFromJson (json : Json) : Except String Population.Publication := 
          payload := ← (optional json "payload").mapM Codec.valueAt
          variables := ← Codec.bindingsAt json "variables"
          businessKey := ← businessKeyOf json
-         mode := ← publishModeFromJson (← json.getObjValAs? String "mode") }
+         mode := ← publishModeFromJson (← json.getObjValAs? String "mode")
+         issuer := ← Codec.optionalIssuer json }
 
 /-- A population command step, or `none` for another step kind. -/
 def populationCommandFromJson (json : Json) : String → Except String (Option Population.Command)
@@ -138,13 +139,15 @@ def populationCommandFromJson (json : Json) : String → Except String (Option P
   | "broadcast" => do
     pure (some (.broadcast { commandId := ← json.getObjValAs? String "commandId"
                              address := ← Codec.signalAddressFromJson (← json.getObjVal? "address")
-                             variables := ← Codec.bindingsAt json "variables", order := ← orderFromJson json }))
+                             variables := ← Codec.bindingsAt json "variables", order := ← orderFromJson json
+                             issuer := ← Codec.optionalIssuer json }))
   | "evaluateConditions" => do
     pure (some (.evaluateConditions { commandId := ← json.getObjValAs? String "commandId"
                                       definition := ← selectorFromJson (optional json "definition")
                                       variables := ← Codec.bindingsAt json "variables"
                                       businessKey := ← businessKeyOf json
-                                      order := ← orderFromJson json }))
+                                      order := ← orderFromJson json
+                                      issuer := ← Codec.optionalIssuer json }))
   | "timerStart" => do
     pure (some (.timerStart { commandId := ← json.getObjValAs? String "commandId"
                               deploymentId := ← json.getObjValAs? Nat "deploymentId"

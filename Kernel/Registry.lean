@@ -86,7 +86,9 @@ def hooks : Hooks :=
     instanceCompleted := Feature.MultiInstance.instanceCompleted
     handlerCompleted := Feature.Compensation.handlerCompleted
     handlerEnded := Feature.Compensation.handlerEnded
-    evaluate := Feature.Data.evaluate
+    -- The evaluators read no issuer yet: JUEL's readers of it stay refused (`expression.juel.engineContext`,
+    -- `expression.juel.function`).
+    evaluate := fun _ => Feature.Data.evaluate
     catches := Feature.Subscriptions.catches
     competes := Feature.Subscriptions.competes
     correlates := Feature.Correlation.correlates

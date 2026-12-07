@@ -106,13 +106,30 @@ export interface TimerDetail { readonly deadlineMs: number; readonly recurrence:
 /** What a Send Task's or throwing Message's effect addresses (PC-AUTO-04, PC-MESSAGE-09). */
 export interface SendDescriptor { readonly recipient: string | null; readonly correlation: readonly Binding[]; }
 
-/** `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. */
+/**
+ * The user a CIB call is authenticated as (`IdentityService#setAuthentication`): its user and, when the caller states
+ * them, its groups, where `null` and `[]` differ as CIB's null and empty lists do (`CommandContextFunctions.java:31-46`).
+ * An input carries one as `issuer`, `null` for an unauthenticated call; `step.ts` rejects one it does not admit
+ * (`admitHeadThen`).
+ */
+export interface Issuer {
+  readonly userId: string;
+  readonly groupIds: readonly string[] | null;
+}
+
+/**
+ * `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. `issuer`
+ * is the issuer of the unit that opened it (`ctxRecordedIssuer`), as CIB runs a synchronous delegate and its
+ * continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it
+ * until the stage that reads the issuer does.
+ */
 export interface EffectDetail {
   readonly protocol: string;
   readonly operation: string;
   readonly arguments: readonly Binding[];
   readonly failures: number;
   readonly send: SendDescriptor | null;
+  readonly issuer: Issuer | null;
 }
 
 /**

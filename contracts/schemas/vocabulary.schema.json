@@ -762,6 +762,7 @@
         "start.formKey",
         "start.formRef",
         "start.initiator",
+        "start.initiatorScope",
         "start.link",
         "start.messageNameExpression",
         "start.rootCombination",

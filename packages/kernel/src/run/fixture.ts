@@ -9,10 +9,14 @@
  */
 import { assertNever, type Program } from "../il/types.js";
 import { bindingsToJson, isObject, type JsonValue } from "../il/codec.js";
-import { channelToJson, decodeBindings, decodeSignalAddress, occurrenceFromJson, signalAddressToJson } from "../il/codec/stimulus.js";
+import {
+  channelToJson, decodeBindings, decodeOptionalIssuer, decodeSignalAddress, issuerToJson, occurrenceFromJson, signalAddressToJson,
+} from "../il/codec/stimulus.js";
 import { kindTable } from "../il/codec/value.js";
 import type { Hooks } from "../hooks.js";
-import { FailureTag, StartTriggerTag, type BroadcastIntent, type OccurrenceRef, type RecordedFailure, type SignalAddress, type State, nameRef } from "../state.js";
+import {
+  FailureTag, StartTriggerTag, type BroadcastIntent, type Issuer, type OccurrenceRef, type RecordedFailure, type SignalAddress, type State, nameRef,
+} from "../state.js";
 import { FanOutEntryTag, cascadeInstanceId, startedInstanceId, type FanOutEntry } from "../population/contract.js";
 import {
   FanOutNextTag, PendingTag, fanOutBegin, fanOutNext, fanOutPass, fanOutRecord, fanOutSnapshot, linearizeReceivers, reachOccurrence,
@@ -47,11 +51,22 @@ export function signalAddressJson(signal: SignalAddress): JsonValue {
   return signalAddressToJson(signal);
 }
 
-/** A Signal emission: `{address, variables, businessKey, origin, emitter}`, the last three nullable. */
+const fixtureIssuer = (json: unknown): Issuer | null => decoded(decodeOptionalIssuer(json), where);
+
+/** An `issuer` member when there is one: absent for an unauthenticated call, so a fixture without one reads as before. */
+function issuerMember(issuer: Issuer | null): Readonly<Record<string, JsonValue>> {
+  return issuer === null ? {} : { issuer: issuerToJson(issuer) };
+}
+
+/**
+ * A Signal emission: `{address, variables, businessKey, origin, emitter, issuer?}`, `businessKey`, `origin` and `emitter`
+ * nullable, an absent `issuer` an unauthenticated one.
+ */
 export function emissionFromJson(json: unknown): Emission {
   return {
     address: address(field(json, "address", where)), variables: bindingsOf(json, "variables"),
     businessKey: nullableAt(json, "businessKey", stringValue), origin: nullableAt(json, "origin", occurrenceRef), emitter: nullableAt(json, "emitter", stringValue),
+    issuer: fixtureIssuer(json),
   };
 }
 
@@ -59,21 +74,26 @@ export function emissionJson(emission: Emission): JsonValue {
   return {
     address: signalAddressJson(emission.address), variables: bindingsToJson(emission.variables),
     businessKey: emission.businessKey, origin: nullable(emission.origin, referenceJson), emitter: emission.emitter,
+    ...issuerMember(emission.issuer),
   };
 }
 
-/** A Signal an instance threw: `{address, variables, businessKey, origin}`, `businessKey` nullable. */
+/**
+ * A Signal an instance threw: `{address, variables, businessKey, origin, issuer?}`, `businessKey` nullable, an absent
+ * `issuer` an unauthenticated one.
+ */
 export function intentFromJson(json: unknown): BroadcastIntent {
   return {
     address: address(field(json, "address", where)), variables: bindingsOf(json, "variables"),
     businessKey: nullableAt(json, "businessKey", stringValue), origin: occurrenceRef(field(json, "origin", where)),
+    issuer: fixtureIssuer(json),
   };
 }
 
 export function intentJson(intent: BroadcastIntent): JsonValue {
   return {
     address: signalAddressJson(intent.address), variables: bindingsToJson(intent.variables), businessKey: intent.businessKey,
-    origin: referenceJson(nameRef(intent.origin)),
+    origin: referenceJson(nameRef(intent.origin)), ...issuerMember(intent.issuer),
   };
 }
 
@@ -182,16 +202,17 @@ export function signalReceiversAnswer(program: Program, state: State, input: unk
 }
 
 /**
- * Each of `targets` reached in turn with the broadcast `{address, variables, atMs}`, a committed reach advancing the
+ * Each of `targets` reached in turn with the broadcast `{address, variables, atMs, issuer?}`, a committed reach advancing the
  * state: `{skipped: true}`, `{outcome: "committed"}` or the failure's `{outcome, code}`.
  */
 export function reachAnswers(hooks: Hooks, program: Program, state: State, input: unknown): JsonValue {
   const signal = address(field(input, "address", where));
   const variables = bindingsOf(input, "variables");
   const atMs = natural(input, "atMs", where);
+  const issuer = fixtureIssuer(input);
   let current = state;
   return arrayField(input, "targets", where).map((json): JsonValue => {
-    const reached = reachOccurrence(hooks, program, current, signal, variables, occurrenceRef(json), atMs);
+    const reached = reachOccurrence(hooks, program, current, signal, variables, issuer, occurrenceRef(json), atMs);
     if (reached.skipped) return { skipped: true };
     if (!reached.outcome.ok) return failureFields(reached.outcome.failure);
     current = reached.outcome.value;
@@ -224,7 +245,7 @@ export function conditionalVerdictAnswer(hooks: Hooks, program: Program, input: 
   const verdict = conditionalStartVerdict(hooks, program, {
     instanceId: requiredString(input, "instanceId", where), startEvent: requiredString(input, "startEvent", where),
     variables: bindingsOf(input, "variables"), trigger: { tag: StartTriggerTag.Condition },
-    businessKey: nullableAt(input, "businessKey", stringValue), atMs: natural(input, "atMs", where), conditionChoices: [],
+    businessKey: nullableAt(input, "businessKey", stringValue), atMs: natural(input, "atMs", where), conditionChoices: [], issuer: null,
   });
   return verdict.ok ? { holds: verdict.value } : failureFields(verdict.failure);
 }

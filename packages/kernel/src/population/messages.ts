@@ -31,7 +31,8 @@ import {
   issueNumber,
 } from "../state.js";
 import { criteriaRefusal, startCriteriaRefusal } from "../state/criteria.js";
-import { context, step } from "../step.js";
+import { step } from "../step.js";
+import { issuerContext } from "../step/context.js";
 import {
   DefinitionSelectorTag,
   FanOutEntryTag,
@@ -118,7 +119,7 @@ export function messageReceivers(
   state: State,
   publication: Publication,
 ): Result<readonly (readonly [OccurrenceRef, MessageChannel])[]> {
-  const ctx = context(hooks, program);
+  const ctx = issuerContext(hooks, program, publication.issuer);
   const receivers: (readonly [OccurrenceRef, MessageChannel])[] = [];
   const refusals: Failure[] = [];
   for (const item of itemsInOrder(ctxPositionLe(ctx, state), state.openItems)) {
@@ -227,7 +228,7 @@ function startFor(
   const started = startInstance(hooks, deployment, publicStart, {
     instanceId: startedInstanceId(publication.commandId, deployment.deploymentId, publicStart), startEvent,
     variables: publication.variables, trigger: { tag: StartTriggerTag.Message, channel, payload: publication.payload },
-    businessKey: publication.businessKey, atMs, conditionChoices: [],
+    businessKey: publication.businessKey, atMs, conditionChoices: [], issuer: publication.issuer,
   });
   if (!started.ok) return started;
   const [instance, entry] = started.value;
@@ -302,7 +303,7 @@ export function publish(
       tag: InputTag.Deliver,
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
-        payload: publication.payload, variables: publication.variables, atMs, conditionChoices: [],
+        payload: publication.payload, variables: publication.variables, atMs, conditionChoices: [], issuer: publication.issuer,
       },
     };
     const member = instances[index];

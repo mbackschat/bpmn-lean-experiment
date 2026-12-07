@@ -85,13 +85,26 @@ structure SendDescriptor where
   recipient : Option String := none
   correlation : List (String × Value) := []
 
-/-- `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation. -/
+/-- The user a CIB call is authenticated as (`IdentityService#setAuthentication`): its user and, when the caller states
+them, its groups, where `none` and `[]` differ as CIB's null and empty lists do (`CommandContextFunctions.java:31-46`).
+An input carries one as `issuer`, absent for an unauthenticated call; `Kernel.Step` rejects one it does not admit
+(`admitHead`). -/
+structure Issuer where
+  userId : String
+  groupIds : Option (List String) := none
+  deriving DecidableEq
+
+/-- `failures` counts the incidents this effect occurrence has had; a retry reopens it with the same activation.
+`issuer` is the issuer of the unit that opened it (`Ctx.recordedIssuer`), as CIB runs a synchronous delegate and its
+continuation in the command that reached it (CIB-OP-0002), while the kernel commits at the effect; nothing reads it
+until the stage that reads the issuer does. -/
 structure EffectDetail where
   protocol : String
   operation : String
   arguments : List (String × Value) := []
   failures : Nat := 0
   send : Option SendDescriptor := none
+  issuer : Option Issuer := none
 
 /-- The job of an `asyncBefore` continuation no effect stands for, which the kernel runs as an input of its own (AD8):
 due at `dueMs`, with `retries` the executions left once one failed and `failures` its incidents. No feature opens a job

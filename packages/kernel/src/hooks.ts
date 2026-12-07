@@ -53,6 +53,7 @@ import {
   committed,
   failed,
   failedWith,
+  crossed,
   instanceOf, instanceText,
   keyOf,
   keyed,
@@ -63,6 +64,7 @@ import {
   visible,
   type Binding,
   type IncidentDetail,
+  type Issuer,
   type JobDetail,
   type ConditionChoice,
   type CorrelationMatch,
@@ -408,6 +410,11 @@ export interface Ctx {
    */
   readonly conditionChoices: readonly ConditionChoice[];
   /**
+   * `step.ts`: the running input's issuing user (`Input.issuer`), whose evaluator `evaluate` is (`issuerContext`); an
+   * effect and a thrown Signal record it (`ctxRecordedIssuer`).
+   */
+  readonly issuer: Issuer | null;
+  /**
    * `step.ts`: the closure's order of units, which orders the pending positions its units issued (DC13,
    * `issueNotAfter`): breadth-first by default, the run log's under `declarationDepthFirst` (`unitCtx`). Read only
    * through `ctxPositionLe`.
@@ -419,6 +426,21 @@ export interface Ctx {
    * `orderInvariant` (`unitCtx`). A read checks each place against the parked map.
    */
   readonly parkedRuns: ParkedIndex;
+}
+
+/**
+ * Lean's `Ctx.recordedIssuer`: the issuer an effect or a thrown Signal's intent records (`EffectDetail.issuer`,
+ * `BroadcastIntent.issuer`): the running input's, or `null` when `behind` says its own unit runs past a transaction
+ * boundary (an `asyncBefore` on the effect's Activity, an asynchronous Signal), as CIB's job executor runs a job
+ * unauthenticated (`ExecuteJobsCmd.java:92-99`). Behind an earlier boundary the input crossed (`crossed`), CIB runs the
+ * unit in a job when the boundary lies on its path and in the issuer's command when on a parallel one; the kernel does
+ * not track the path, so an input carrying an issuer is `unsupported` there rather than recording either.
+ */
+export function ctxRecordedIssuer(ctx: Ctx, state: State, behind: boolean): Result<Issuer | null> {
+  if (ctx.issuer === null || behind) return committed(null);
+  // dynamic-only: whether a closure crossed a boundary before the unit depends on the run's data and order
+  if (crossed(ctx.program, state)) return failed(FailureTag.Unsupported, "issuer-after-async-boundary");
+  return committed(ctx.issuer);
 }
 
 /**
@@ -845,9 +867,10 @@ export interface Hooks {
   /** Subscriptions: variables were written (PC-CONDITION-01). */
   readonly written: (ctx: Ctx, writes: readonly WriteEvent[], state: State) => Outcome;
   // Queries and the evaluator
-  readonly evaluate: (context: EvalContext, expression: Expression) => Evaluation;
-  /** `Ctx.construct`. */
-  readonly construct: (context: EvalContext, nodes: readonly ParameterNode[]) => Evaluation;
+  /** The evaluator, given the running input's issuer (`Ctx.issuer`), which `step.ts` fixes for the input's closure as `Ctx.evaluate`. */
+  readonly evaluate: (issuer: Issuer | null, context: EvalContext, expression: Expression) => Evaluation;
+  /** `Ctx.construct`, given the issuer as `evaluate` is: a structured value's leaves are expressions, which read the authenticated user. */
+  readonly construct: (issuer: Issuer | null, context: EvalContext, nodes: readonly ParameterNode[]) => Evaluation;
   /** Subscriptions: `Ctx.catches`. */
   readonly catches: (raised: Raised, trigger: Trigger) => Catch | null;
   /** Scopes: `Ctx.eventStart`. */

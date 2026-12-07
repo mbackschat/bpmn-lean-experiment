@@ -52,6 +52,10 @@ const requested = (): Json => message({ messageRef: "M", name: text("M") });
 const scopedStart = (kind: Json | string, trigger: Json | null) => (program: Json): Json =>
   endAfter(append(task(scope("T", kind))(program), withForm(start("XS", trigger, [], "T"), keyedForm)), "XS");
 
+/** `T` becomes a Scope of `kind` whose start `XS`, waiting for `trigger` and naming a `camunda:initiator`, ends at once. */
+const initiatedScopeStart = (kind: Json | string, trigger: Json | null) => (program: Json): Json =>
+  endAfter(append(task(scope("T", kind))(program), initiated(start("XS", trigger, [], "T"), { initiator: "starter" })), "XS");
+
 /** The profile selection that evaluates a Conditional root start over submitted variables (CIB-EXT-0044). */
 const submitted = (placed: (program: Json) => Json) => (program: Json): Json =>
   placed(withOptions(program, { conditionalStart: "submittedContext" }));
@@ -163,6 +167,17 @@ refusalTests("starts", [
     description: "a root start naming a camunda:initiator variable",
     mutate: (program) => replace(program, "S", initiated(start("S"), { initiator: "starter" })),
     control: (program) => replace(program, "S", start("S")),
+  },
+  // CIB reads an initiator only on a process-level start and ignores it on a scope's (`BpmnParse.java:1006-1012`).
+  {
+    code: "start.initiatorScope",
+    description: "a Sub-Process's start naming a camunda:initiator variable",
+    mutate: initiatedScopeStart("embedded", null),
+  },
+  {
+    code: "start.initiatorScope",
+    description: "an Event Sub-Process's start naming a camunda:initiator variable",
+    mutate: initiatedScopeStart(eventSubProcess(duration("PT1S"), false), duration("PT1S")),
   },
   {
     code: "start.formRef",

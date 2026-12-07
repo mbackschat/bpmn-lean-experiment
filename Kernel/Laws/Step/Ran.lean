@@ -71,7 +71,7 @@ def Quiescent (hooks : Hooks) (ctx : Ctx) (log : RunLog) (state : State) : Prop 
 
 /-- The context `Step.step` gives every hook of `input`'s closure. -/
 def inputCtx (hooks : Hooks) (program : Program) (input : Input) : Ctx :=
-  { context hooks program with conditionChoices := (inputHead input).2.2 }
+  { issuerContext hooks program (inputHead input).2.2.2 with conditionChoices := (inputHead input).2.2.1 }
 
 
 /-- What a start input runs: its start Event's begin in a fresh instance whose root's Event Sub-Process starts are

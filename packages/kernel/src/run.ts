@@ -787,7 +787,7 @@ function evaluationAnswer(batchCase: unknown): JsonValue {
   if (!expression.ok) throw new Error(`batch: ${expression.refusal}`);
   const variables = bindingsFromJson(field(batchCase, "variables", "batch"));
   if (!variables.ok) throw new Error(`batch: ${variables.refusal}`);
-  const evaluation = hooks.evaluate({ variables: variables.value, nowMs: natField(batchCase, "nowMs"), bounds: defaultBounds }, expression.value);
+  const evaluation = hooks.evaluate(null, { variables: variables.value, nowMs: natField(batchCase, "nowMs"), bounds: defaultBounds }, expression.value);
   switch (evaluation.tag) {
     case EvaluationTag.Value:
       return { value: valueCodec.encode(evaluation.result) };

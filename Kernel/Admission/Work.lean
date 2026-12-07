@@ -304,12 +304,14 @@ def form (codes : FormCodes) (metadata : FormMetadata) : Option String :=
   else none
 
 /-- A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
-(`BpmnParse.java:1009-1012`) and the kernel has no starting user for, so it is refused while carried; and its form. CIB
-reads a start's form only on its process's initial start (`initial`, `Admission.Flow.initialStart`) and drops any other
-without a trace, which every profile refuses (`start.form.notInitial`). An initial start's form follows the User Task
-form's rule (`form`) and is admitted only under `StartForm.initialMetadata` (`start.form`). -/
-def startExtensions (options : ProfileOptions) (initial : Bool) (payload : StartPayload) : Option String :=
-  if payload.initiator.isSome then some "start.initiator"
+(`BpmnParse.java:1006-1012`), refused while the kernel reads no issuer into it (`start.initiator`); CIB reads it on a
+process-level start only and ignores it on a Sub-Process's or an Event Sub-Process's (`BpmnParse.java:955-959`), which
+every profile refuses (`start.initiatorScope`); and its form. CIB reads a start's form only on its process's initial
+start (`initial`, `Admission.Flow.initialStart`) and drops any other without a trace, which every profile refuses
+(`start.form.notInitial`). An initial start's form follows the User Task form's rule (`form`) and is admitted only under
+`StartForm.initialMetadata` (`start.form`). -/
+def startExtensions (options : ProfileOptions) (processLevel initial : Bool) (payload : StartPayload) : Option String :=
+  if payload.initiator.isSome then some (if processLevel then "start.initiator" else "start.initiatorScope")
   else if payload.form.declaresForm && !initial then some "start.form.notInitial"
   else if let some code := form startFormCodes payload.form then some code
   else if payload.form.declaresForm && options.startForm == .refused then some "start.form"

@@ -49,7 +49,7 @@ test("a stimulus's stated time reaches the kernel as its atMs", () => {
 test("a timer firing carries its deadline and the host's time; an effect result carries the host's time", () => {
   const timer = kernelPort.timerInput(occurrence, 1000, 1004);
   assert.deepEqual(timer.input.payload,
-    { occurrence: { processInstanceId: "I", element: "T", activation: 1 }, logicalTimeMs: 1000, atMs: 1004, conditionChoices: [] });
+    { occurrence: { processInstanceId: "I", element: "T", activation: 1 }, logicalTimeMs: 1000, atMs: 1004, conditionChoices: [], issuer: null });
   const effect = kernelPort.effectInput(occurrence, { kind: EffectResultKind.TechnicalFailure }, 1500);
   assert.equal(effect.input.payload.atMs, 1500);
 });

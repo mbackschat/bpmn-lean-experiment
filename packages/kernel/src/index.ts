@@ -64,7 +64,7 @@ export { activationsOf, type ActivationSlot } from "./state/issue.js";
 export { criteriaRefusal, startCriteriaRefusal } from "./state/criteria.js";
 export { recountBusy, restoreIndexes } from "./state/rename.js";
 export type {
-  Binding, BroadcastIntent, ConditionChoice, CorrelationMatch, EffectOutcome, Failure, Input, Leave, MessageChannel, OccurrenceRef,
+  Binding, BroadcastIntent, ConditionChoice, CorrelationMatch, EffectOutcome, Failure, Input, Issuer, Leave, MessageChannel, OccurrenceRef,
   Outcome, RecordedFailure, ScopeOccurrenceId, SignalAddress, StartInput, StartTrigger, State,
 } from "./state.js";
 export { leastRefusal, messageReceivers, messageStartCandidates } from "./population/messages.js";

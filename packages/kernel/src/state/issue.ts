@@ -264,7 +264,7 @@ export type Issued = Readonly<{ slot: ClaimSlot; unit: UnitKey }>;
 export type IssueTable = OrderedMap<Issue, Issued>;
 
 /** A running micro-step's unit (`State.issuing`), with the text its fresh issues name it by and its leading fields (`IssuerLead`). */
-export type Issuer = Readonly<{ unit: UnitKey; lead: IssuerLead }>;
+export type IssuingUnit = Readonly<{ unit: UnitKey; lead: IssuerLead }>;
 
 /**
  * Lean's `Issue.notAfter`: whether the order position `left` comes no later than `right` (DC13): a committed position by
@@ -310,11 +310,11 @@ export function issuerUnit(state: State): UnitKey {
  * The issuer of the micro-step of `unit` that starts on `state`: its run ordinal in the closure is the number of
  * transitions the closure journalled before it, since every unit that ran journalled one (`journalDraft`).
  */
-export function issuerFor(state: State, unit: UnitKey): Issuer {
+export function issuerFor(state: State, unit: UnitKey): IssuingUnit {
   return issuerOfRun(unit, orderedSize(state.transitions));
 }
 
 /** The issuer of the unit `unit`, the `run`th unit its closure ran. */
-export function issuerOfRun(unit: UnitKey, run: number): Issuer {
+export function issuerOfRun(unit: UnitKey, run: number): IssuingUnit {
   return { unit, lead: issuerLead(unit, run) };
 }

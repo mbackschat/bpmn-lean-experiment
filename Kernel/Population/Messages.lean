@@ -39,7 +39,7 @@ the publication with the least such refusal (`leastRefusal`): the refusal is the
 Criteria `criteriaRefusal` refuses are the command's refusal too, which the caller decides before this scan. -/
 def messageReceivers (hooks : Hooks) (program : Program) (state : State) (publication : Publication) :
     Except Failure (List (OccurrenceRef × MessageChannel)) :=
-  let ctx := Step.context hooks program
+  let ctx := Step.issuerContext hooks program publication.issuer
   let verdicts := (itemsInOrder ctx.positionLe state.openItems).filterMap fun item =>
     let view := item.kind.view
     let channel? := match publication.message with
@@ -109,7 +109,8 @@ def startFor (hooks : Hooks) (instances : List Instance) (publication : Publicat
   let (started, entry) ← startInstance hooks deployment publicStart
     { instanceId := startedInstanceId publication.commandId deployment.deploymentId publicStart
       startEvent := some startEvent, variables := publication.variables
-      trigger := .message channel publication.payload, businessKey := publication.businessKey, atMs := some atMs }
+      trigger := .message channel publication.payload, businessKey := publication.businessKey, atMs := some atMs
+      issuer := publication.issuer }
   pure (instances ++ started.toList, .fanOut [entry])
 
 /-- A publication's command-level refusal as its resolution: its criteria's (`criteriaRefusal`, `startCriteriaRefusal`)
@@ -154,7 +155,8 @@ def publish (hooks : Hooks) (registry : List Deployment) (instances : List Insta
   | [(index, target, channel)] =>
     let delivery : Input := .deliver { occurrence := target, trigger := .message channel
                                        correlation := publication.criteria, payload := publication.payload
-                                       variables := publication.variables, atMs := some atMs }
+                                       variables := publication.variables, atMs := some atMs
+                                       issuer := publication.issuer }
     match instances[index]? with
     | none => throw "candidate-without-instance"
     | some member =>

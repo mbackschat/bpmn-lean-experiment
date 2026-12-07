@@ -19,6 +19,7 @@ import {
   signalAddressMatches,
   type BroadcastIntent,
   type Binding,
+  type Issuer,
   type Outcome,
   type OccurrenceRef,
   type RecordedFailure,
@@ -28,7 +29,8 @@ import {
   breadthUnitKey, issueNotAfter, nameRef,
   itemList,
 } from "../state.js";
-import { closureBound, context, step } from "../step.js";
+import { closureBound, step } from "../step.js";
+import { context } from "../step/context.js";
 import {
   FanOutEntryTag,
   ReceiverTag,
@@ -108,6 +110,11 @@ export type Emission = Readonly<{
   businessKey: string | null;
   origin: OccurrenceRef | null;
   emitter: string | null;
+  /**
+   * The issuing user every delivery and start of the Signal carries: the broadcaster's, or the thrower's
+   * (`BroadcastIntent.issuer`), as CIB reaches a thrown Signal's receivers in the throwing command.
+   */
+  issuer: Issuer | null;
 }>;
 
 /** The identity of the instance `emission` starts at `startEvent` of `deploymentId` in the fan-out `commandId` began. */
@@ -119,7 +126,10 @@ export function emissionStartedId(emission: Emission, commandId: string, deploym
 
 /** The emission of an intent a committed step of the instance `emitter` left, its origin by public identifier. */
 export function intentEmission(emitter: string, intent: BroadcastIntent): Emission {
-  return { address: intent.address, variables: intent.variables, businessKey: intent.businessKey, origin: nameRef(intent.origin), emitter };
+  return {
+    address: intent.address, variables: intent.variables, businessKey: intent.businessKey, origin: nameRef(intent.origin), emitter,
+    issuer: intent.issuer,
+  };
 }
 
 /**
@@ -163,7 +173,7 @@ export function signalStartReceivers(
     const started = elementStart(element);
     if (started === null) return [];
     const probe: StartInput = {
-      instanceId: "", startEvent: started[0].id, variables: [], businessKey: null, atMs: null, conditionChoices: [],
+      instanceId: "", startEvent: started[0].id, variables: [], businessKey: null, atMs: null, conditionChoices: [], issuer: null,
       trigger: { tag: StartTriggerTag.Signal, address, variables },
     };
     const fired = hooks.startsFired(ctx, probe);
@@ -233,6 +243,7 @@ export function reachOccurrence(
   state: State,
   address: SignalAddress,
   variables: readonly Binding[],
+  issuer: Issuer | null,
   target: OccurrenceRef,
   atMs: number,
 ): OccurrenceReach {
@@ -241,7 +252,7 @@ export function reachOccurrence(
     tag: InputTag.Deliver,
     payload: {
       occurrence: target, trigger: { tag: DeliveryTriggerTag.Signal, address, reach: SignalReach.Broadcast },
-      correlation: [], payload: null, variables, atMs, conditionChoices: [],
+      correlation: [], payload: null, variables, atMs, conditionChoices: [], issuer,
     },
   });
   return { skipped: false, outcome };
@@ -434,7 +445,9 @@ export function reachReceiver(
   if (receiver.tag === ReceiverTag.Occurrence) {
     const target = receiver.ref;
     for (const [index, member] of instances.entries()) {
-      const reached = reachOccurrence(hooks, member.deployment.program, member.state, emission.address, emission.variables, target, atMs);
+      const reached = reachOccurrence(
+        hooks, member.deployment.program, member.state, emission.address, emission.variables, emission.issuer, target, atMs,
+      );
       if (reached.skipped) continue;
       const outcome = reached.outcome;
       if (!outcome.ok) return { ok: true, value: [instances, { tag: FanOutEntryTag.Failed, target: receiver, failure: recorded(outcome.failure) }, null] };
@@ -450,7 +463,7 @@ export function reachReceiver(
   const started = startInstance(hooks, deployment, receiver.startEvent, {
     instanceId: emissionStartedId(emission, commandId, receiver.deploymentId, receiver.startEvent), startEvent: header.id, variables: [],
     trigger: { tag: StartTriggerTag.Signal, address: emission.address, variables: emission.variables },
-    businessKey: emission.businessKey, atMs, conditionChoices: [],
+    businessKey: emission.businessKey, atMs, conditionChoices: [], issuer: emission.issuer,
   });
   if (!started.ok) return started;
   const [instance, entry] = started.value;
@@ -605,7 +618,9 @@ export function broadcast(
   atMs: number,
   sent: Broadcast,
 ): Refusable<readonly [readonly Instance[], Resolution]> {
-  const emission: Emission = { address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null };
+  const emission: Emission = {
+    address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: sent.issuer,
+  };
   const [snapshot, programs] = receiversOf(hooks, registry, instances, emission);
   const rejected = (code: string): Refusable<readonly [readonly Instance[], Resolution]> =>
     ({ ok: true, value: [instances, { tag: ResolutionTag.Rejected, code }] });

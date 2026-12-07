@@ -1,7 +1,7 @@
 /**
  * Scenario stimulus codecs, transcribed from `Kernel/IL/Codec/Stimulus.lean`: the scenario contract's input side
  * (`contracts/schemas/scenario.schema.json`), Message channels, occurrence identities and the five stimulus forms,
- * each decoded into the kernel input of the same name, and the name of each failure outcome. A stimulus outside these
+ * each decoded into the kernel input of the same name, the name of each failure outcome, and an input's issuing user. A stimulus outside these
  * forms refuses the scenario. Every object is read strictly: a key outside its form, a missing required key or a `null`
  * member refuses it with a strict-decoding code (`CodecRefusalCode`).
  */
@@ -45,6 +45,7 @@ import {
   type Failure,
   type RecordedFailure,
   type Input,
+  type Issuer,
   type MessageChannel,
   type OccurrenceRef,
   type SignalAddress,
@@ -348,6 +349,8 @@ export const decodeCorrelation = (json: unknown): Decoded<CorrelationMatch> => d
 export const decodeSignalAddress = (json: unknown): Decoded<SignalAddress> => decoding(() => signalAddressFromJson(json));
 export const decodeStrictValue = (json: unknown): Decoded<Value> => decoding(() => valueAt(json));
 export const decodeBindings = (json: unknown, field: string): Decoded<readonly Binding[]> => decoding(() => bindingsAt(json, field));
+/** Lean's `optionalIssuer`: an object's optional `issuer`, absent for an unauthenticated call. */
+export const decodeOptionalIssuer = (json: unknown): Decoded<Issuer | null> => decoding(() => optionalIssuer(json));
 
 const effectOutcomes = kindTable<EffectOutcomeTag, (json: unknown) => EffectOutcome>({
   [EffectOutcomeTag.Success]: (json) => {
@@ -397,17 +400,41 @@ export function conditionChoicesToJson(choices: readonly ConditionChoice[]): Jso
 }
 
 /**
+ * An input's issuing user, `{userId, groupIds?}` (`Issuer`): absent `groupIds` is `null`, CIB's null groups, apart from
+ * `[]`.
+ */
+function issuerFromJson(json: unknown): Issuer {
+  fields(json, ["userId"], ["groupIds"]);
+  const groups = optionalField(json, "groupIds");
+  return { userId: get(stringField(json, "userId")), groupIds: groups === undefined ? null : stringList(groups) };
+}
+
+/** The members `issuerFromJson` reads back. */
+export function issuerToJson(issuer: Issuer): JsonValue {
+  return { userId: issuer.userId, ...(issuer.groupIds === null ? {} : { groupIds: [...issuer.groupIds] }) };
+}
+
+/** An object's optional `issuer`: absent is an unauthenticated call. */
+function optionalIssuer(json: unknown): Issuer | null {
+  const issuer = optionalField(json, "issuer");
+  return issuer === undefined ? null : issuerFromJson(issuer);
+}
+
+/**
  * The firing a start stimulus states when its trigger is a Timer: the start it names, if any, and the due instant its
  * trigger's logical time gives. A single-instance run checks it before the step (`runStep`).
  */
 export type TimerFiring = Readonly<{ startEvent: ElementId | null; dueMs: number }>;
 
-type InputReader = (json: unknown, atMs: number | null, conditionChoices: readonly ConditionChoice[]) => readonly [Input, TimerFiring | null];
+/** What every stimulus states besides its kind's members: its logical time, ranking and issuer. */
+type InputHead = Readonly<{ atMs: number | null; conditionChoices: readonly ConditionChoice[]; issuer: Issuer | null }>;
+
+type InputReader = (json: unknown, head: InputHead) => readonly [Input, TimerFiring | null];
 
 const occurrenceAt = (json: unknown): OccurrenceRef => get(occurrenceFromJson(present(json, "occurrence")));
 
 const inputs = kindTable<InputTag, InputReader>({
-  [InputTag.Start]: (json, atMs, conditionChoices) => {
+  [InputTag.Start]: (json, head) => {
     const rawTrigger = optionalField(json, "trigger");
     const trigger = rawTrigger === undefined ? null : startTriggerFromJson(rawTrigger);
     const startEvent = optionalString(json, "startEvent");
@@ -415,16 +442,15 @@ const inputs = kindTable<InputTag, InputReader>({
     const instanceId = get(stringField(json, "instanceId"));
     const variables = bindingsAt(json, "variables");
     const payload = {
-      instanceId, startEvent, variables, trigger: trigger ?? noStartTrigger, businessKey: optionalString(json, "businessKey"), atMs,
-      conditionChoices,
+      instanceId, startEvent, variables, trigger: trigger ?? noStartTrigger, businessKey: optionalString(json, "businessKey"), ...head,
     };
     return [{ tag: InputTag.Start, payload }, firing];
   },
-  [InputTag.Command]: (json, atMs, conditionChoices) => {
+  [InputTag.Command]: (json, head) => {
     const ref = occurrenceAt(json);
-    return [{ tag: InputTag.Command, payload: { occurrence: ref, action: commandActionFromJson(present(json, "action")), atMs, conditionChoices } }, null];
+    return [{ tag: InputTag.Command, payload: { occurrence: ref, action: commandActionFromJson(present(json, "action")), ...head } }, null];
   },
-  [InputTag.Deliver]: (json, atMs, conditionChoices) => {
+  [InputTag.Deliver]: (json, head) => {
     const rawCorrelation = optionalField(json, "correlation");
     if (rawCorrelation !== undefined && !Array.isArray(rawCorrelation)) throw new Refusal("expected JSON array");
     const entries: readonly unknown[] = rawCorrelation ?? [];
@@ -434,42 +460,40 @@ const inputs = kindTable<InputTag, InputReader>({
     const payload = optionalField(json, "payload");
     const variables = optionalField(json, "variables") === undefined ? [] : bindingsAt(json, "variables");
     const delivery = {
-      occurrence: ref, trigger, correlation, payload: payload === undefined ? null : valueAt(payload), variables, atMs, conditionChoices,
+      occurrence: ref, trigger, correlation, payload: payload === undefined ? null : valueAt(payload), variables, ...head,
     };
     return [{ tag: InputTag.Deliver, payload: delivery }, null];
   },
-  [InputTag.TimerFire]: (json, atMs, conditionChoices) => {
+  [InputTag.TimerFire]: (json, head) => {
     const ref = occurrenceAt(json);
     const logicalTimeMs = get(nat.decode(objValD(json, "logicalTimeMs")));
-    return [{ tag: InputTag.TimerFire, payload: { occurrence: ref, logicalTimeMs, atMs, conditionChoices } }, null];
+    return [{ tag: InputTag.TimerFire, payload: { occurrence: ref, logicalTimeMs, ...head } }, null];
   },
-  [InputTag.EffectResult]: (json, atMs, conditionChoices) => {
+  [InputTag.EffectResult]: (json, head) => {
     const ref = occurrenceAt(json);
     const outcome = effectOutcomeFromJson(present(json, "outcome"));
-    return [{ tag: InputTag.EffectResult, payload: { occurrence: ref, outcome, atMs, conditionChoices } }, null];
+    return [{ tag: InputTag.EffectResult, payload: { occurrence: ref, outcome, ...head } }, null];
   },
-  [InputTag.CancelInstance]: (json, atMs, conditionChoices) => {
+  [InputTag.CancelInstance]: (json, head) => {
     const processInstanceId = get(stringField(json, "processInstanceId"));
-    return [{ tag: InputTag.CancelInstance, payload: { processInstanceId, atMs, conditionChoices } }, null];
+    return [{ tag: InputTag.CancelInstance, payload: { processInstanceId, ...head } }, null];
   },
 });
 
-function inputFromJson(
-  json: unknown, kind: string, atMs: number | null, conditionChoices: readonly ConditionChoice[],
-): readonly [Input, TimerFiring | null] {
+function inputFromJson(json: unknown, kind: string, head: InputHead): readonly [Input, TimerFiring | null] {
   const read = inputs(kind);
   if (read === undefined) throw new Refusal(`unknown stimulus kind ${kind}`);
-  return read(json, atMs, conditionChoices);
+  return read(json, head);
 }
 
 /** Each input kind's required and optional members besides `kind` and `commandId`. */
 const stimulusForms = kindTable<InputTag, readonly [readonly string[], readonly string[]]>({
-  [InputTag.Start]: [["instanceId", "variables"], ["startEvent", "trigger", "businessKey", "at", "conditionChoices"]],
-  [InputTag.Command]: [["occurrence", "action"], ["at", "conditionChoices"]],
-  [InputTag.Deliver]: [["occurrence", "trigger"], ["correlation", "payload", "variables", "at", "conditionChoices"]],
-  [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices"]],
-  [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices"]],
-  [InputTag.CancelInstance]: [["processInstanceId"], ["at", "conditionChoices"]],
+  [InputTag.Start]: [["instanceId", "variables"], ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer"]],
+  [InputTag.Command]: [["occurrence", "action"], ["at", "conditionChoices", "issuer"]],
+  [InputTag.Deliver]: [["occurrence", "trigger"], ["correlation", "payload", "variables", "at", "conditionChoices", "issuer"]],
+  [InputTag.TimerFire]: [["occurrence", "logicalTimeMs"], ["at", "conditionChoices", "issuer"]],
+  [InputTag.EffectResult]: [["occurrence", "outcome"], ["at", "conditionChoices", "issuer"]],
+  [InputTag.CancelInstance]: [["processInstanceId"], ["at", "conditionChoices", "issuer"]],
 });
 
 /** One scenario stimulus with the Timer firing it states, every refusal carrying its strict-decoding code. */
@@ -482,7 +506,8 @@ export function firingStimulusFromJson(json: unknown): Decoded<readonly [string,
     // `at`, the input's logical time in milliseconds, is optional; absent leaves the clock unchanged.
     const at = optionalField(json, "at");
     const atMs = at === undefined ? null : get(nat.decode(at));
-    const [input, firing] = inputFromJson(json, kind, atMs, conditionChoicesFromJson(json));
+    // `issuer` is decoded on every form, so `step.ts` rejects one a form does not admit (`admitHeadThen`).
+    const [input, firing] = inputFromJson(json, kind, { atMs, conditionChoices: conditionChoicesFromJson(json), issuer: optionalIssuer(json) });
     return [commandId, input, firing] as const;
   });
   return decoded.ok ? decoded : refuseDecoding(coded(decoded.refusal));

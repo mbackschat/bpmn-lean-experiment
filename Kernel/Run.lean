@@ -526,7 +526,7 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
   | "signalAddress" => signalAddressJson <$> Codec.signalAddressFromJson (← input.getObjVal? "address")
   | "conditionChoices" =>
     let (_, decoded, _) ← Codec.firingStimulusFromJson (← input.getObjVal? "stimulus")
-    pure (Codec.conditionChoicesToJson (Step.inputHead decoded).2.2)
+    pure (Codec.conditionChoicesToJson (Step.inputHead decoded).2.2.1)
   | other => throw s!"fixture-entry-unknown: {other}"
 
 def runFixtures (paths : List String) : IO Json := do
@@ -550,7 +550,7 @@ def evaluationAnswer (case : Json) : Except String Json := do
   let expression ← Codec.strictly (Lean.fromJson? (α := Expression)) toJson (← case.getObjVal? "expression")
   let variables ← Codec.bindingsFromJson (← case.getObjVal? "variables")
   let context : EvalContext := { variables, nowMs := ← case.getObjValAs? Nat "nowMs", bounds := {} }
-  pure <| match Registry.hooks.evaluate context expression with
+  pure <| match Registry.hooks.evaluate none context expression with
     | .value result => Json.mkObj [("value", Codec.valueToJson result)]
     | .failure code => Json.mkObj [("failure", Json.str code)]
     | .unsupported code => Json.mkObj [("unsupported", Json.str code)]
