@@ -33,7 +33,7 @@ function referencing(): Json {
     signalNames: "addresses", branchSchedule: "declarationDepthFirst", signalPayload: "variables", signalDelivery: "occurrenceTargeted",
     conditionalStart: "submittedContext", calledElementResolution: "cibKey", messageThrowForms: "cibForms",
     deploymentErrors: "cibDeployment", handlerEscalation: "reentersHandler", defaultRetryCycle: "R3/PT5M",
-    inertExtensions: [{ elementType: "bpmn:Process", name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn") }],
+    inertExtensions: [{ elementType: "bpmn:Process", name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), form: "attribute" }],
   });
   const called = append(program, start("CS"), catchEvent("CC", signalTrigger), end("CE", signalThrow),
     activity("CT", callWork({ calledQName: qName("Called", namespace) }), { incoming: [], outgoing: [], inputs: [
@@ -43,7 +43,8 @@ function referencing(): Json {
     ...called,
     identity: { ...(called.identity as Json), namespace: "urn:example:root", deployment: 3 },
     retainedExtensions: [{
-      name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), elementType: "bpmn:Process", element: "P", value: "P180D",
+      name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), elementType: "bpmn:Process", element: "P", form: "attribute",
+      value: "P180D",
     }],
     processes: [{
       definition: definitionRef("Called", { namespace, deployment: 2 }), children: ["CS", "CC", "CE", "CT"], variables: [],

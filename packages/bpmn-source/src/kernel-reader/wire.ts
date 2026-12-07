@@ -48,6 +48,7 @@ export enum DeploymentForm {
   FormDataRepeated = "formDataRepeated",
   ValidatorWithoutConfig = "validatorWithoutConfig",
   ConstraintUnregistered = "constraintUnregistered",
+  HistoryTimeToLiveInvalid = "historyTimeToLiveInvalid",
 }
 
 /** One `Kernel.DeploymentFact`: the form and the source identifier of the element it is about, `null` without one. */

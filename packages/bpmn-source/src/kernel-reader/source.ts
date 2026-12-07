@@ -123,6 +123,11 @@ function readBinding(value: unknown): EffectBinding | undefined {
 
 type InertAttribute = Readonly<{ elementType: string; namespaceUri: string; localName: string }>;
 
+/** The namespaces whose names the profile's inert table classifies: BPMN's, Camunda's and Activiti's. */
+const profileNamespaces: ReadonlySet<string> = new Set([
+  "http://www.omg.org/spec/BPMN/20100524/MODEL", "http://camunda.org/schema/1.0/bpmn", "http://activiti.org/bpmn",
+]);
+
 function readInertAttribute(value: ElementRecord): InertAttribute | undefined {
   const name = asElement(value.expandedName);
   return hasExactly(value, ["elementType", "expandedName"]) && hasExactly(name, ["namespaceUri", "localName"]) &&
@@ -205,7 +210,13 @@ async function readOverlay(source: KernelSource): Promise<OverlayFacts> {
   if (artifact?.semanticProfile !== source.profile) {
     refuse(ReadRefusalCode.SourceOverlay, `overlay semanticProfile is not the selected profile ${JSON.stringify(source.profile)}`);
   }
-  return { bindings: bound, inertAttributes: new Set(inert.map((entry) => `${entry.namespaceUri}#${entry.localName}`)) };
+  // Names BPMN, CIB or the Activiti alias define are classified by the profile's register-backed inert table (AD1), which an
+  // overlay must not bypass; an overlay declares only a foreign product's names inert, per element type.
+  const classified = inert.find((entry) => profileNamespaces.has(entry.namespaceUri));
+  if (classified !== undefined) {
+    refuse(ReadRefusalCode.SourceOverlay, `overlay inert attribute ${classified.namespaceUri}#${classified.localName} is in a namespace the profile classifies`);
+  }
+  return { bindings: bound, inertAttributes: new Set(inert.map((entry) => `${entry.elementType}#${entry.namespaceUri}#${entry.localName}`)) };
 }
 
 /**

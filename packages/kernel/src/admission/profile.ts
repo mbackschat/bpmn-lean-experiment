@@ -169,7 +169,6 @@ export function options(reach: Reach, selected: ProfileOptions): string | null {
   if (reach.abnormalScope && selected.abnormalScopeEnd === AbnormalScopeEnd.WithoutOutflow) return "profile.abnormalScopeEnd.withoutOutflow";
   if (selected.handlerEscalation === HandlerEscalation.ReentersHandler) return "profile.handlerEscalation.reentersHandler";
   if (selected.defaultRetryCycle !== null) return "profile.defaultRetryCycle";
-  if (selected.inertExtensions.length > 0) return "profile.inertExtensions";
   const loops = multiInstance(reach.loops, selected);
   if (loops !== null) return loops;
   return orderDependent(selected);

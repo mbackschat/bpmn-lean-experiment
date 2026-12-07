@@ -845,22 +845,23 @@ test("a Task's task-definition extension is read as Service work marked as the e
   }
 });
 
-test("an unknown element, foreign attribute or unsafe source is refused with a stable code", async () => {
+test("an unknown element or attribute or an unsafe source is refused with a stable code", async () => {
   assert.equal(await refusal(model(`<bpmn:complexGateway id="G"/>`)), ReadRefusalCode.UnknownElement);
-  assert.equal(await refusal(`<?xml version="1.0"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:x="urn:x" id="D" targetNamespace="urn:t"><bpmn:process id="P" isExecutable="true"><bpmn:task id="T" x:a="1"/></bpmn:process></bpmn:definitions>`), ReadRefusalCode.UnknownAttribute);
+  assert.equal(await refusal(`<?xml version="1.0"?><bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><bpmn:process id="P" isExecutable="true"><bpmn:task id="T" a="1"/></bpmn:process></bpmn:definitions>`), ReadRefusalCode.ParserWarning);
   assert.equal(await refusal(model(`<bpmn:unknownThing id="T"/>`)), ReadRefusalCode.ParserWarning);
   assert.equal(await refusal(model(`<bpmn:boundaryEvent id="B" cancelActivity="1"/>`)), ReadRefusalCode.SourceAmbiguousBoolean);
   assert.equal(await refusal(`<!DOCTYPE x><a/>`), ReadRefusalCode.SourceDoctype);
 });
 
-test("a CIB attribute the IL has no field for is refused, never dropped", async () => {
-  // No profile rule yet proves an uncarried CIB attribute safe (CLAUDE.md, non-negotiable boundaries), and CIB may act
-  // on it, so admitting the model would claim behaviour the kernel does not have.
+test("a CIB attribute the IL has no field for is retained for admission, never dropped", async () => {
+  // CIB may act on an uncarried attribute, so only the profile's register-backed inert table lets it pass (AD1).
   const result = await read(model(`<bpmn:serviceTask id="T" camunda:delegateExpression="\${x}" camunda:asyncBefore="true"/>
     <bpmn:businessRuleTask id="R" camunda:decisionRef="d" camunda:resultVariableName="r"/>`));
-  assert.equal(result.kind, "refused");
-  assert.deepEqual(result.kind === "refused" ? [result.code, result.element, result.evidence] : null,
-    [ReadRefusalCode.UnknownExtension, "R", "camunda:resultVariableName"]);
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  assert.deepEqual(((result as Extract<KernelRead, { kind: "read" }>).program as unknown as { retainedExtensions: unknown }).retainedExtensions, [{
+    name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "resultVariableName" }, elementType: "bpmn:BusinessRuleTask",
+    element: "R", form: "attribute", value: "r",
+  }]);
 });
 
 test("a conditional Activity outflow, an Activity default and a Transaction method are carried, not reported", async () => {

@@ -400,8 +400,9 @@ structure CalledProcess where
   their records (`Subscription.dataOutputs`, `ReceiveWork.dataOutputs`). -/
   declarations : List ItemDecl := []
 
-/-- An extension attribute the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
-`elementType` it sits on, the source identifier of that `element` (a process's own included) and its `value` text. Only
+/-- An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
+`elementType` it sits on, the source identifier of that `element` (a process's own included), its `form` and, for an
+attribute, its `value` text (an element's is empty). Only
 an item whose register entry finds it without effect at the observation boundary may ever pass; the profile's
 inert table (`ProfileOptions.inertExtensions`) decides per element type and name, and admission refuses every other
 (`extension.retained`). -/
@@ -409,6 +410,7 @@ structure RetainedExtension where
   name : QName
   elementType : String
   element : String
+  form : ExtensionForm
   -- guard-exception(19): only an inert extension passes admission, and an inert one's text has no effect.
   value : String
 
@@ -451,6 +453,9 @@ inductive DeploymentFactKind where
   /-- A form field's constraint whose `name` the pinned engine's default validator registry lacks
   (`FormValidators.java:79-82`, `ProcessEngineConfigurationImpl.java:2645-2654`). -/
   | constraintUnregistered
+  /-- A Process's `camunda:historyTimeToLive` that CIB's parse refuses under `enforceHistoryTimeToLive`: empty, negative,
+  or neither a Java `int` nor `P<int>D` (`HistoryTimeToLiveParser.java:104-134`, `ParseUtil.java:37-74`). -/
+  | historyTimeToLiveInvalid
 
 /-- One recorded `DeploymentFactKind` and the source identifier of the element it is about: the Signal, Error,
 Escalation, Message, Collaboration or diagram element itself, the element holding the extension block, or the form's

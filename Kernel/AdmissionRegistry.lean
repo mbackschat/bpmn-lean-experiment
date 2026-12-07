@@ -412,10 +412,11 @@ def calledProcessBinding (process : CalledProcess) : Option String :=
 def executable (marked : Bool) : Option String :=
   if marked then none else some "process.notExecutable"
 
-/-- A retained extension attribute passes only where the profile's inert table lists its element type and expanded
-name (AD1); every other is refused. -/
+/-- A retained extension passes only where the profile's inert table lists its element type, expanded name and form
+(AD1); every other is refused. -/
 def retainedExtension (options : ProfileOptions) (extension : RetainedExtension) : Option String :=
-  if options.inertExtensions.any fun inert => inert.elementType == extension.elementType && inert.name == extension.name
+  if options.inertExtensions.any fun inert =>
+      inert.elementType == extension.elementType && inert.name == extension.name && inert.form == extension.form
   then none else some "extension.retained"
 
 /-- The code of a deployment fact under `DeploymentErrors.cibDeployment`, which refuses each such form as CIB's deployment
@@ -438,7 +439,8 @@ def deploymentFact (errors : DeploymentErrors) (kind : DeploymentFactKind) : Opt
     | .eventSubProcessInputOutput => "deployment.inputOutput.eventSubProcess"
     | .formDataRepeated => "deployment.formData.repeated"
     | .validatorWithoutConfig => "deployment.formField.validatorWithoutConfig"
-    | .constraintUnregistered => "deployment.formField.constraintUnregistered")
+    | .constraintUnregistered => "deployment.formField.constraintUnregistered"
+    | .historyTimeToLiveInvalid => "deployment.historyTimeToLive")
 
 /-- A refusal code, and the element or flow it names when that element's or flow's own check refused. -/
 structure AdmissionRefusal where

@@ -9,7 +9,7 @@
  * `ElementId`/`FlowId` are plain strings as on the wire. A Lean query `T.f` is exported as `tF`, `?` dropped.
  */
 
-import { CalledElementResolution, type ProfileOptions, type QName } from "./types/options.js";
+import { CalledElementResolution, type ExtensionForm, type ProfileOptions, type QName } from "./types/options.js";
 import {
   ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
   type Expression, type Mapping, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
@@ -38,7 +38,7 @@ export {
   CollectionRead, multiInstanceCounterNames, BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames,
   ScopeStart, SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms,
   DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows,
-  defaultBounds, type Bounds, type InertExtension, type QName,
+  defaultBounds, ExtensionForm, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {
   ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
@@ -563,9 +563,9 @@ export interface CalledProcess {
 }
 
 /**
- * An extension attribute the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
- * `elementType` it sits on, the source identifier of that `element` (a process's own included) and its `value` text.
- * Only an item whose register entry finds it without effect at the observation boundary may ever pass; the profile's
+ * An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
+ * `elementType` it sits on, the source identifier of that `element` (a process's own included), its `form` and, for an
+ * attribute, its `value` text (an element's is empty). Only an item whose register entry finds it without effect at the observation boundary may ever pass; the profile's
  * inert table (`ProfileOptions.inertExtensions`) decides per element type and name, and admission refuses every other
  * (`extension.retained`).
  */
@@ -573,6 +573,7 @@ export interface RetainedExtension {
   readonly name: QName;
   readonly elementType: string;
   readonly element: string;
+  readonly form: ExtensionForm;
   readonly value: string;
 }
 
@@ -618,6 +619,11 @@ export enum DeploymentFactKind {
    * (`FormValidators.java:79-82`, `ProcessEngineConfigurationImpl.java:2645-2654`).
    */
   ConstraintUnregistered = "constraintUnregistered",
+  /**
+   * A Process's `camunda:historyTimeToLive` that CIB's parse refuses under `enforceHistoryTimeToLive`: empty, negative,
+   * or neither a Java `int` nor `P<int>D` (`HistoryTimeToLiveParser.java:104-134`, `ParseUtil.java:37-74`).
+   */
+  HistoryTimeToLiveInvalid = "historyTimeToLiveInvalid",
 }
 
 /**

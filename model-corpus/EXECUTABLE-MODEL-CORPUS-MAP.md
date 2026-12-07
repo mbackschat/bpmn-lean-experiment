@@ -356,7 +356,7 @@ Blockers are ranked by independent clone families first and physical model files
 
 | Rank | Refusal code | Clone families | Model files |
 |---:|---|---:|---:|
-| 1 | `reader.unknownExtension` | 3 | 3 |
-| 2 | `reader.unknownProperty` | 1 | 2 |
+| 1 | `reader.unknownProperty` | 2 | 3 |
+| 2 | `extension.retained` | 2 | 2 |
 | 3 | `flow.condition.foreign` | 1 | 1 |
 | 4 | `source.encoding` | 1 | 1 |

@@ -352,26 +352,6 @@ export const rows: readonly Row[] = [
     control: { xml: model(`<bpmn:exclusiveGateway id="G"/>`) },
   },
   {
-    code: "reader.unknownAttribute",
-    description: "an attribute outside the BPMN and CIB namespaces",
-    refused: { xml: foreignAttribute(`x:a="1"`) },
-    control: { xml: foreignAttribute("") },
-  },
-  {
-    code: "reader.unknownExtension",
-    description: "a CIB attribute the IL has no field for",
-    evidence: "camunda:jobPriority",
-    refused: { xml: model(`<bpmn:serviceTask id="T" camunda:delegateExpression="\${x}" camunda:jobPriority="5"/>`) },
-    control: { xml: model(`<bpmn:serviceTask id="T" camunda:delegateExpression="\${x}"/>`) },
-  },
-  {
-    code: "reader.unknownExtension",
-    description: "a process carrying CIB history configuration the IL has no field for",
-    evidence: "camunda:historyTimeToLive",
-    refused: { xml: model("").replace('<bpmn:process id="P"', '<bpmn:process id="P" camunda:historyTimeToLive="180"') },
-    control: { xml: model("") },
-  },
-  {
     code: "reader.unknownAttributeValue",
     description: "a decision result mapping the reader does not know",
     refused: { xml: model(`<bpmn:businessRuleTask id="R" camunda:decisionRef="d" camunda:mapDecisionResult="other"/>`) },
@@ -493,24 +473,92 @@ export const rows: readonly Row[] = [
     refused: { xml: activitiModel(`<bpmn:userTask id="T" camunda:assignee="ann" activiti:assignee="bob"/>`), relations: [activitiAlias] },
     control: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`), relations: [activitiAlias] },
   },
+];
+
+const camundaUri = "http://camunda.org/schema/1.0/bpmn";
+const activitiUri = "http://activiti.org/bpmn";
+const retainedRows: ReadonlyArray<Readonly<{ description: string; source: Case; retained: ReadonlyArray<unknown> }>> = [
   {
-    code: "reader.unknownAttribute",
-    description: "an Activiti attribute under a profile not selecting CIB-EXT-0051, where the namespace is foreign",
-    evidence: "activiti:assignee",
-    refused: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`) },
-    control: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`), relations: [activitiAlias] },
+    description: "an attribute outside the BPMN and CIB namespaces",
+    source: { xml: foreignAttribute(`x:a="1"`) },
+    retained: [{ name: { namespace: "urn:x", localName: "a" }, elementType: "bpmn:Task", element: "T", form: "attribute", value: "1" }],
   },
   {
-    code: "reader.unknownExtension",
-    description: "an Activiti extension element under a profile not selecting CIB-EXT-0051, where the namespace is foreign",
-    evidence: "activiti:formData",
-    refused: { xml: activitiModel(`<bpmn:userTask id="T"><bpmn:extensionElements><activiti:formData><activiti:formField id="route" type="string"/></activiti:formData></bpmn:extensionElements></bpmn:userTask>`) },
-    control: {
-      xml: activitiModel(`<bpmn:userTask id="T"><bpmn:extensionElements><activiti:formData><activiti:formField id="route" type="string"/></activiti:formData></bpmn:extensionElements></bpmn:userTask>`),
-      relations: [activitiAlias],
-    },
+    description: "a CIB attribute the IL has no field for",
+    source: { xml: model(`<bpmn:serviceTask id="T" camunda:delegateExpression="\${x}" camunda:jobPriority="5"/>`) },
+    retained: [{ name: { namespace: camundaUri, localName: "jobPriority" }, elementType: "bpmn:ServiceTask", element: "T", form: "attribute", value: "5" }],
+  },
+  {
+    description: "a process's CIB history configuration",
+    source: { xml: model("").replace('<bpmn:process id="P"', '<bpmn:process id="P" camunda:historyTimeToLive="180"') },
+    retained: [{ name: { namespace: camundaUri, localName: "historyTimeToLive" }, elementType: "bpmn:Process", element: "P", form: "attribute", value: "180" }],
+  },
+  {
+    description: "an Activiti attribute under a profile not selecting CIB-EXT-0051, where the namespace is foreign",
+    source: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`) },
+    retained: [{ name: { namespace: activitiUri, localName: "assignee" }, elementType: "bpmn:UserTask", element: "T", form: "attribute", value: "bob" }],
+  },
+  {
+    description: "an Activiti attribute the IL has no field for, read under its Camunda name where the profile selects CIB-EXT-0051",
+    source: { xml: activitiModel(`<bpmn:userTask id="T" activiti:jobPriority="5"/>`), relations: [activitiAlias] },
+    retained: [{ name: { namespace: camundaUri, localName: "jobPriority" }, elementType: "bpmn:UserTask", element: "T", form: "attribute", value: "5" }],
+  },
+  {
+    description: "an Activiti extension element under a profile not selecting CIB-EXT-0051, retained whole",
+    source: { xml: activitiModel(`<bpmn:userTask id="T"><bpmn:extensionElements><activiti:formData><activiti:formField id="route" type="string"/></activiti:formData></bpmn:extensionElements></bpmn:userTask>`) },
+    retained: [{ name: { namespace: activitiUri, localName: "formData" }, elementType: "bpmn:UserTask", element: "T", form: "element", value: "" }],
   },
 ];
+
+for (const row of retainedRows) {
+  test(`${row.description} is retained for admission, never dropped`, async () => {
+    const result = await read(row.source);
+    assert.ok(result.kind === "read", JSON.stringify(result));
+    assert.deepEqual((result.program as { retainedExtensions: unknown }).retainedExtensions, row.retained);
+  });
+}
+
+test("an Activiti extension element the profile reads under CIB-EXT-0051 is consumed, not retained", async () => {
+  const result = await read({
+    xml: activitiModel(`<bpmn:userTask id="T"><bpmn:extensionElements><activiti:formData><activiti:formField id="route" type="string"/></activiti:formData></bpmn:extensionElements></bpmn:userTask>`),
+    relations: [activitiAlias],
+  });
+  assert.ok(result.kind === "read", JSON.stringify(result));
+  assert.deepEqual((result.program as { retainedExtensions: unknown }).retainedExtensions, []);
+});
+
+test("an overlay declares a foreign attribute inert only on the element type it names", async () => {
+  const xml = model(`<bpmn:task id="T" x:attr="1" xmlns:x="urn:example"/>`);
+  const holding = (elementType: string): Case => ({ ...overlayHolding([], [inert(elementType, "attr")]), xml });
+  const retained = async (source: Case): Promise<unknown> => {
+    const result = await read(source);
+    assert.ok(result.kind === "read", JSON.stringify(result));
+    return (result.program as unknown as { retainedExtensions: ReadonlyArray<{ elementType: string }> }).retainedExtensions
+      .map((entry) => entry.elementType);
+  };
+  assert.deepEqual(await retained(holding("bpmn:Task")), []);
+  assert.deepEqual(await retained(holding("bpmn:UserTask")), ["bpmn:Task"]);
+});
+
+test("an overlay inert attribute in a namespace the profile classifies is refused as source.overlay", async () => {
+  for (const namespaceUri of ["http://www.omg.org/spec/BPMN/20100524/MODEL", "http://camunda.org/schema/1.0/bpmn", "http://activiti.org/bpmn"]) {
+    const result = await read(overlayHolding([], [{ elementType: "bpmn:Process", expandedName: { namespaceUri, localName: "historyTimeToLive" } }]));
+    assert.deepEqual(result.kind === "refused" && result.code, "source.overlay", namespaceUri);
+  }
+});
+
+test("a foreign attribute on an element without an identifier, which no admission refusal could name, is refused as reader.unknownAttribute", async () => {
+  const timer = (attribute: string): Case =>
+    ({ xml: catching(`<bpmn:timerEventDefinition xmlns:x="urn:x"${attribute}>${timerDuration}</bpmn:timerEventDefinition>`) });
+  const result = await read(timer(` x:a="1"`));
+  assert.deepEqual(result.kind === "refused" && [result.code, result.evidence], ["reader.unknownAttribute", "x:a"]);
+  assert.equal((await read(timer(""))).kind, "read");
+});
+
+test("an extension on an element without an identifier, which no admission refusal could name, stays a reader refusal", async () => {
+  const result = await read({ xml: catching(`<bpmn:timerEventDefinition camunda:jobPriority="5">${timerDuration}</bpmn:timerEventDefinition>`) });
+  assert.deepEqual(result.kind === "refused" && [result.code, result.evidence], ["reader.unknownExtension", "camunda:jobPriority"]);
+});
 
 for (const row of rows) {
   test(`${row.description} is refused as ${row.code}`, async () => {
@@ -538,5 +586,8 @@ test("an external Service Task's topic is part of its declared implementation, w
     read.kind === "read" ? JSON.stringify(read.program).replace(/"sourceSha256":"[0-9a-f]{64}"/u, "") : read.code;
   assert.equal(program(with_), program(without));
   const mail = await read({ xml: task(` camunda:topic="t"`).replace(`camunda:type="external"`, `camunda:type="mail"`) });
-  assert.deepEqual(mail.kind === "refused" && [mail.code, mail.evidence], ["reader.unknownExtension", "camunda:topic"]);
+  assert.deepEqual(mail.kind === "read" && (mail.program as { retainedExtensions: unknown }).retainedExtensions, [{
+    name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "topic" }, elementType: "bpmn:ServiceTask", element: "T",
+    form: "attribute", value: "t",
+  }]);
 });

@@ -654,12 +654,13 @@ function executable(marked: boolean): string | null {
 }
 
 /**
- * A retained extension attribute passes only where the profile's inert table lists its element type and expanded name
+ * A retained extension passes only where the profile's inert table lists its element type, expanded name and form
  * (AD1); every other is refused.
  */
 function retainedExtension(options: ProfileOptions, extension: RetainedExtension): string | null {
   return options.inertExtensions.some((inert) => inert.elementType === extension.elementType &&
-    inert.name.namespace === extension.name.namespace && inert.name.localName === extension.name.localName)
+    inert.name.namespace === extension.name.namespace && inert.name.localName === extension.name.localName &&
+    inert.form === extension.form)
     ? null : "extension.retained";
 }
 
@@ -686,6 +687,7 @@ function deploymentFact(errors: DeploymentErrors, kind: DeploymentFactKind): str
     case DeploymentFactKind.FormDataRepeated: return "deployment.formData.repeated";
     case DeploymentFactKind.ValidatorWithoutConfig: return "deployment.formField.validatorWithoutConfig";
     case DeploymentFactKind.ConstraintUnregistered: return "deployment.formField.constraintUnregistered";
+    case DeploymentFactKind.HistoryTimeToLiveInvalid: return "deployment.historyTimeToLive";
   }
   return assertNever(kind);
 }

@@ -4,14 +4,16 @@
  * source, so the reader drops nothing silently (T43). `bpmn-moddle` keeps reference properties non-enumerable, so the
  * walk enumerates with `Object.getOwnPropertyNames`; a property moddle derives (`isVirtual`) is no source fact, and an
  * own value equal to the schema's declared default carries no information (`present`). Extension content of
- * every walked element goes through the extension tracker (`requireCarried`). Diagram interchange, extension elements
+ * every walked element goes through the extension tracker (`retainedExtensionsOf`), which retains what no reading consumed
+ * for admission's inert table (AD1). Diagram interchange, extension elements
  * and opaque renderings are not walked: the first is inert whole, the others have their own readers.
  */
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { Check, PropertyClassTag, propertyClasses } from "./classification.js";
 import type { PropertyClass } from "./classification.js";
-import { ReadRefusal, ReadRefusalCode, list, optionalId, requireCarried } from "./model.js";
+import { ReadRefusal, ReadRefusalCode, list, optionalId, retainedExtensionsOf } from "./model.js";
+import type { RetainedExtensionJson } from "./model.js";
 import { declaredDefault } from "./schema.js";
 import { assertNever } from "./wire.js";
 
@@ -66,13 +68,19 @@ const present = (element: ElementRecord, property: string): boolean => {
   return lexeme === undefined || typeof value === "object" || String(value) !== lexeme;
 };
 
-/** Refuses the first element, in document order, carrying a property the classification refuses or a check rejects. */
-export function requireClassified(classified: Classified): void {
-  walk(classified, classified.definitions);
+/**
+ * Refuses the first element, in document order, carrying a property the classification refuses or a check rejects; the
+ * extensions no reading consumed, in document order, for admission.
+ */
+export function requireClassified(classified: Classified): RetainedExtensionJson[] {
+  const retained: RetainedExtensionJson[] = [];
+  walk(classified, classified.definitions, retained);
+  return retained;
 }
 
-function walk(classified: Classified, element: ElementRecord): void {
-  requireCarried(element, classified.definitions, classified.consumedBy(element), classified.inertAttributes, classified.extensionNamespaces);
+function walk(classified: Classified, element: ElementRecord, retained: RetainedExtensionJson[]): void {
+  retained.push(...retainedExtensionsOf(element, classified.definitions, classified.consumedBy(element), classified.inertAttributes,
+    classified.extensionNamespaces));
   const descriptor = descriptorOf(element);
   for (const property of Object.getOwnPropertyNames(element)) {
     if (parserKeys.has(property)) continue;
@@ -83,7 +91,7 @@ function walk(classified: Classified, element: ElementRecord): void {
     const value = element[property];
     for (const child of asElementArray(value) ?? (asElement(value) === undefined ? [] : [asElement(value) as ElementRecord])) {
       const type = String(child.$type);
-      if (type.startsWith(bpmnPrefix) && !unwalked.has(type)) walk(classified, child);
+      if (type.startsWith(bpmnPrefix) && !unwalked.has(type)) walk(classified, child, retained);
     }
   }
 }

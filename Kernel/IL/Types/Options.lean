@@ -501,10 +501,18 @@ structure QName where
   localName : String
   deriving DecidableEq
 
-/-- An extension attribute a profile finds inert (AD1): the BPMN element type it sits on and its expanded name. -/
+/-- Whether a retained or inert extension is an attribute or an extension element (AD1), so an attribute and an element
+of one expanded name never match each other's entry; an element is retained whole, its children with it. -/
+inductive ExtensionForm where
+  | attribute
+  | element
+  deriving DecidableEq
+
+/-- An extension a profile finds inert (AD1): the BPMN element type it sits on, its expanded name and its form. -/
 structure InertExtension where
   elementType : String
   name : QName
+  form : ExtensionForm
 
 structure ProfileOptions where
   relations : List String := []
@@ -571,9 +579,9 @@ structure ProfileOptions where
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
   admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
   defaultRetryCycle : Option String := none
-  /-- AD1's inert table: the retained extension attributes (`Program.retainedExtensions`) admission lets pass; every
-  other is refused (`extension.retained`). Each item needs its register entry, so admission refuses a non-empty table
-  (`profile.inertExtensions`) until the extension stage admits the first. -/
+  /-- AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass; every other is
+  refused (`extension.retained`). The reader derives it from the selected relations, one register entry per item, each
+  stating why the item has no effect at the observation boundary. -/
   inertExtensions : List InertExtension := []
 
 end Kernel

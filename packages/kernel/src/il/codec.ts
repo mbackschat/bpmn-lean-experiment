@@ -29,6 +29,7 @@ import {
   ContinuationFailure,
   CycleDialect,
   DeploymentFactKind,
+  ExtensionForm,
   DecisionResultMapping,
   DeliveryVariables,
   ElementTag,
@@ -636,7 +637,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   linkCatchInflow: members("LinkCatchInflow", LinkCatchInflow),
   gatewayFlows: members("GatewayFlows", GatewayFlows),
   defaultRetryCycle: option(string),
-  inertExtensions: list(struct("InertExtension", { elementType: string, name: qName })),
+  inertExtensions: list(struct("InertExtension", { elementType: string, name: qName, form: members("ExtensionForm", ExtensionForm) })),
 });
 
 const program = struct<Program>("Program", {
@@ -656,7 +657,9 @@ const program = struct<Program>("Program", {
   })),
   executable: bool,
   decisionResources: list(decisionResource),
-  retainedExtensions: list(struct("RetainedExtension", { name: qName, elementType: string, element: string, value: string })),
+  retainedExtensions: list(struct("RetainedExtension", {
+    name: qName, elementType: string, element: string, form: members("ExtensionForm", ExtensionForm), value: string,
+  })),
   declarations: list(itemDecl),
   deploymentFacts: list(struct("DeploymentFact", { kind: members("DeploymentFactKind", DeploymentFactKind), element: option(string) })),
 });

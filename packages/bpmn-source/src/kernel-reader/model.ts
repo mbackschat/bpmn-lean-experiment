@@ -237,6 +237,8 @@ export type ReadContext = Readonly<{
   inertAttributes: ReadonlySet<string>;
   expressionLanguage: string | null;
   attribute: (element: ElementRecord, localName: string) => string | null;
+  /** `attribute` without consuming it: a check of a value admission still classifies by the inert table (AD1). */
+  peekAttribute: (element: ElementRecord, localName: string) => string | null;
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
   noteNotCarried: (fact: SourceFactNotCarried) => void;
   /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
@@ -314,9 +316,16 @@ function aliased<T>(element: ElementRecord, localName: string, camunda: Readonly
  */
 export function createExtensionTracker(definitions: ElementRecord, namespaces: ReadonlySet<string | undefined>): Pick<
   ReadContext,
-  "attribute" | "extensions"
+  "attribute" | "peekAttribute" | "extensions"
 > & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
   const consumed = new Map<ElementRecord, Set<string>>();
+  const peek = (element: ElementRecord, localName: string): string | null => {
+    const values = (namespace: string): ReadonlyArray<string> => !namespaces.has(namespace) ? [] : Object.entries(asElement(element.$attrs) ?? {})
+      .filter(([qualifiedName, value]) => localNameOf(qualifiedName) === localName && typeof value === "string" &&
+        namespaceOf(element, definitions, prefixOf(qualifiedName)) === namespace)
+      .map(([, value]) => String(value));
+    return aliased(element, localName, values(camundaNamespace), values(activitiNamespace))[0] ?? null;
+  };
   const consume = (element: ElementRecord, name: string): void => {
     const names = consumed.get(element) ?? new Set<string>();
     names.add(name);
@@ -325,15 +334,11 @@ export function createExtensionTracker(definitions: ElementRecord, namespaces: R
   return {
     consumedBy: (element) => consumed.get(element) ?? new Set<string>(),
     attribute: (element, localName) => {
-      const values = (namespace: string): ReadonlyArray<string> => !namespaces.has(namespace) ? [] : Object.entries(asElement(element.$attrs) ?? {})
-        .filter(([qualifiedName, value]) => localNameOf(qualifiedName) === localName && typeof value === "string" &&
-          namespaceOf(element, definitions, prefixOf(qualifiedName)) === namespace)
-        .map(([, value]) => String(value));
-      const value = aliased(element, localName, values(camundaNamespace), values(activitiNamespace))[0];
-      if (value === undefined) return null;
-      consume(element, localName);
+      const value = peek(element, localName);
+      if (value !== null) consume(element, localName);
       return value;
     },
+    peekAttribute: peek,
     extensions: (element, localName) => {
       const values = (namespace: string): ReadonlyArray<ElementRecord> => !namespaces.has(namespace) ? [] : extensionValues(element).filter((value) =>
         extensionLocalName(value) === localName && namespaceOf(value, definitions, prefixOf(String(value.$type))) === namespace);
@@ -344,40 +349,64 @@ export function createExtensionTracker(definitions: ElementRecord, namespaces: R
   };
 }
 
+const bpmnNamespace = "http://www.omg.org/spec/BPMN/20100524/MODEL";
+
+/** An extension the reader retained for admission's inert table (AD1), as the IL's `RetainedExtension` carries it. */
+export type RetainedExtensionJson = Readonly<{
+  name: Readonly<{ namespace: string; localName: string }>;
+  elementType: string;
+  element: string;
+  form: "attribute" | "element";
+  value: string;
+}>;
+
 /**
- * Refuses the foreign material of one element the IL does not carry: an unconsumed CIB attribute or extension element,
- * which CIB may act on, has no reading on this element and no profile rule yet proves safe to drop
- * (`reader.unknownExtension`), and anything outside the CIB `namespaces` and the project's, which has no reader.
+ * The foreign material of one element the IL does not carry, retained for admission to classify by the profile's inert
+ * table (AD1, `extension.retained`): an unconsumed CIB attribute or extension element, an Activiti one read under its
+ * Camunda name where the profile reads the alias, and an attribute or extension element of any other namespace. An
+ * element is retained whole, its children with it. An attribute the source overlay declares inert for the element's
+ * type is dropped (`source.ts` `readOverlay`). An element without an identifier cannot be named by an admission
+ * refusal, so its foreign material keeps the reader's refusal (`reader.unknownAttribute`, `reader.unknownExtension`), as
+ * does an unknown attribute without a namespace or in BPMN's, which is no extension.
  */
-export function requireCarried(
+export function retainedExtensionsOf(
   element: ElementRecord,
   definitions: ElementRecord,
   consumed: ReadonlySet<string>,
   inertAttributes: ReadonlySet<string>,
   namespaces: ReadonlySet<string | undefined>,
-): void {
+): RetainedExtensionJson[] {
   const id = optionalId(element);
-  for (const qualifiedName of Object.keys(asElement(element.$attrs) ?? {})) {
+  const elementType = String(element.$type);
+  const retained: RetainedExtensionJson[] = [];
+  const retain = (code: ReadRefusalCode, evidence: string, entry: Omit<RetainedExtensionJson, "elementType" | "element">): void => {
+    if (id === null) throw new ReadRefusal(code, id, evidence);
+    retained.push({ ...entry, elementType, element: id });
+  };
+  for (const [qualifiedName, value] of Object.entries(asElement(element.$attrs) ?? {})) {
     if (qualifiedName === "xmlns" || qualifiedName.startsWith("xmlns:")) continue;
-    const prefix = prefixOf(qualifiedName);
-    const namespace = namespaceOf(element, definitions, prefix);
+    const namespace = namespaceOf(element, definitions, prefixOf(qualifiedName));
     const localName = localNameOf(qualifiedName);
     const read = namespace === activitiNamespace && namespaces.has(namespace) ? camundaNamespace : namespace;
-    if (namespace === xsiNamespace || inertAttributes.has(`${read}#${localName}`)) continue;
-    if (!namespaces.has(namespace)) {
-      throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, id, qualifiedName);
-    }
-    if (!consumed.has(localName)) throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, `camunda:${localName}`);
+    if (namespace === xsiNamespace || inertAttributes.has(`${elementType}#${read}#${localName}`)) continue;
+    if (namespaces.has(namespace) && consumed.has(localName)) continue;
+    if (read === undefined || read === bpmnNamespace) throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, id, qualifiedName);
+    const code = namespaces.has(namespace) ? ReadRefusalCode.UnknownExtension : ReadRefusalCode.UnknownAttribute;
+    retain(code, namespaces.has(namespace) ? `camunda:${localName}` : qualifiedName,
+      { name: { namespace: read, localName }, form: "attribute", value: String(value) });
   }
   for (const value of extensionValues(element)) {
     const type = String(value.$type);
     if (type === "bpmnLean:TaskDefinition") continue;
-    if (!namespaces.has(namespaceOf(value, definitions, prefixOf(type)))) {
-      throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, type);
-    }
+    const namespace = namespaceOf(value, definitions, prefixOf(type));
     const localName = extensionLocalName(value);
-    if (!consumed.has(localName)) throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, `camunda:${localName}`);
+    if (namespaces.has(namespace) && consumed.has(localName)) continue;
+    const read = namespace === activitiNamespace && namespaces.has(namespace) ? camundaNamespace : namespace;
+    if (read === undefined || read === bpmnNamespace) throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, type);
+    retain(ReadRefusalCode.UnknownExtension, namespaces.has(namespace) ? `camunda:${localName}` : type,
+      { name: { namespace: read, localName }, form: "element", value: "" });
   }
+  return retained;
 }
 
 export function requireInertRoot(element: ElementRecord): void {

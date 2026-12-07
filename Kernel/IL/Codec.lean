@@ -52,7 +52,7 @@ deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelCompu
   BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames, ScopeStart,
   SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms, DeploymentErrors,
   HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows,
-  InertExtension, Bounds, ProfileOptions,
+  ExtensionForm, InertExtension, Bounds, ProfileOptions,
   CalledProcess, RetainedExtension, DeploymentFactKind, DeploymentFact, Program
 
 /-- `[{name, value}]`, the scenario contract's variable bindings. -/

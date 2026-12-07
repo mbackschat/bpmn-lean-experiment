@@ -25,7 +25,6 @@ import {
   optionalId,
   requireId,
   requireInertRoot,
-  requireCarried,
   targetNamespaceOf,
   text,
 } from "./model.js";
@@ -132,6 +131,30 @@ const stringAttribute = (element: ElementRecord, key: string): string | null =>
  * or Escalation without an identifier, a Signal without a name, a Message or Signal name no JUEL parse reads, which
  * `JuelExpressionManager#createExpression` rejects, and a second Collaboration.
  */
+/** The largest Java `int`, the bound of `Integer.parseInt`. */
+const javaIntMax = 2n ** 31n - 1n;
+
+/**
+ * Whether CIB's `ParseUtil.parseHistoryTimeToLive` (`:37-74`) accepts `text` under `enforceHistoryTimeToLive`: `P<n>D`
+ * or `n`, where `n` parses as a Java `int` of 0 or more (an optional sign, leading zeros allowed). Only ASCII digits and no
+ * line terminator after `P<n>D` are read, so the further spellings CIB accepts through Unicode digits or Java's `$` are
+ * refused as a declared kernel restriction.
+ */
+function historyTimeToLiveAccepted(text: string): boolean {
+  const days = /^P([0-9]+)D$/u.exec(text)?.[1] ?? text;
+  if (!/^[+-]?[0-9]+$/u.test(days)) return false;
+  const value = BigInt(days.replace(/^\+/u, ""));
+  return value >= 0n && value <= javaIntMax;
+}
+
+/** A Process CIB deploys whose `camunda:historyTimeToLive` its parse refuses (`HistoryTimeToLiveParser.java:75-78,104-117`). */
+function processDeploymentFacts(ctx: ReadContext, processes: ReadonlyArray<ElementRecord>): void {
+  for (const process of processes) {
+    const ttl = process.isExecutable === true ? ctx.peekAttribute(process, "historyTimeToLive") : null;
+    if (ttl !== null && !historyTimeToLiveAccepted(ttl)) ctx.noteDeploymentFact(DeploymentForm.HistoryTimeToLiveInvalid, requireId(process));
+  }
+}
+
 function rootDeploymentFacts(rootElements: ReadonlyArray<ElementRecord>, note: ReadContext["noteDeploymentFact"]): void {
   const signalNames: string[] = [];
   let collaborations = 0;
@@ -310,6 +333,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const extensionNamespaces = extensionNamespacesOf(options.relations);
     const ctx = createContext(parsed.definitions, parsed, scan, processes, notCarried, extensionNamespaces, deploymentFacts);
     rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
+    processDeploymentFacts(ctx, processes);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
     const elements = buildProgramElements(ctx);
     // Read before the classification check, which refuses what no reading consumed (a condition's `camunda:resource`).
@@ -320,7 +344,9 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       .map((process) => ({ definition: processDefinition(requireId(process), targetNamespace, ctx.attribute(process, "versionTag")),
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
         declarations: processDeclarations(process) }));
-    requireClassified({ definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes, extensionNamespaces });
+    const retainedExtensions = requireClassified({
+      definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes, extensionNamespaces,
+    });
     diagramDeploymentFacts(ctx.definitions, ctx.noteDeploymentFact);
     const program: KernelJson = {
       identity: {
@@ -335,8 +361,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       // Table 10.1 `isExecutable`; admission refuses a process not marked executable (`process.notExecutable`).
       executable: ctx.rootProcess.isExecutable === true,
       decisionResources: await readDecisionResources(source),
-      // AD1: the reader still refuses every unconsumed extension attribute, so it retains none for admission.
-      retainedExtensions: [],
+      retainedExtensions: retainedExtensions.map((extension) => ({ ...extension, name: { ...extension.name } })),
       declarations: processDeclarations(ctx.rootProcess),
       deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
     };

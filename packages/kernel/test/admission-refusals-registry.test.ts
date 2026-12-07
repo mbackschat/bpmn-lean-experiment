@@ -55,6 +55,10 @@ const recording = (kind: string, element: string | null, deploymentErrors: strin
   withOptions({ ...program, deploymentFacts: [{ kind, element }] }, { deploymentErrors });
 
 /** One row per deployment fact: refused under `cibDeployment`, admitted under `bpmnValidity` (CIB-LIM-0075). */
+const ttlName = { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "historyTimeToLive" };
+const ttlInert = (form: string): Json => ({ elementType: "bpmn:Process", name: ttlName, form });
+const ttlRetained: Json = { name: ttlName, elementType: "bpmn:Process", element: "Process_SimpleBooleanChoice", form: "attribute", value: "P180D" };
+
 const deploymentRow = (code: string, kind: string, description: string): Row => ({
   code,
   description: `${description}, under CIB's deployment errors`,
@@ -138,12 +142,11 @@ export const rows: readonly Row[] = [
     control: calledProcess({}, true, [activity("QT", "manual")]),
   },
   {
-    // AD1: no profile-selected inert table exists yet, so every retained extension attribute is refused.
+    // AD1: an inert entry matches its element type, expanded name and form; an element of the same name stays refused.
     code: "extension.retained",
-    description: "a retained extension attribute",
-    mutate: (program) => ({ ...program, retainedExtensions: [{ name: { namespace: "http://camunda.org/schema/1.0/bpmn",
-      localName: "historyTimeToLive" }, elementType: "bpmn:Process", element: "Process_SimpleBooleanChoice", value: "P180D" }] }),
-    control: (program) => ({ ...program, retainedExtensions: [] }),
+    description: "a retained extension attribute the inert table lists only as an element",
+    mutate: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("element")] }), retainedExtensions: [ttlRetained] }),
+    control: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("attribute")] }), retainedExtensions: [ttlRetained] }),
   },
   {
     code: "event.multipleDefinitions",
@@ -167,6 +170,7 @@ export const rows: readonly Row[] = [
   deploymentRow("deployment.formData.repeated", "formDataRepeated", "a second camunda:formData of one element"),
   deploymentRow("deployment.formField.validatorWithoutConfig", "validatorWithoutConfig", "a form field's validator constraint without a config"),
   deploymentRow("deployment.formField.constraintUnregistered", "constraintUnregistered", "a form field constraint no default validator has"),
+  deploymentRow("deployment.historyTimeToLive", "historyTimeToLiveInvalid", "a Process historyTimeToLive CIB's parse refuses"),
 ];
 
 refusalTests("registry", rows);

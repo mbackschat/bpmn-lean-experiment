@@ -572,8 +572,17 @@ export const defaultBounds: Bounds = {
  */
 export interface QName { readonly namespace: string | null; readonly localName: string; }
 
-/** An extension attribute a profile finds inert (AD1): the BPMN element type it sits on and its expanded name. */
-export interface InertExtension { readonly elementType: string; readonly name: QName; }
+/**
+ * Whether a retained or inert extension is an attribute or an extension element (AD1), so an attribute and an element
+ * of one expanded name never match each other's entry; an element is retained whole, its children with it.
+ */
+export enum ExtensionForm {
+  Attribute = "attribute",
+  Element = "element",
+}
+
+/** An extension a profile finds inert (AD1): the BPMN element type it sits on, its expanded name and its form. */
+export interface InertExtension { readonly elementType: string; readonly name: QName; readonly form: ExtensionForm; }
 
 export interface ProfileOptions {
   readonly relations: readonly string[];
@@ -645,9 +654,9 @@ export interface ProfileOptions {
    */
   readonly defaultRetryCycle: string | null;
   /**
-   * AD1's inert table: the retained extension attributes (`Program.retainedExtensions`) admission lets pass; every
-   * other is refused (`extension.retained`). Each item needs its register entry, so admission refuses a non-empty
-   * table (`profile.inertExtensions`) until the extension stage admits the first.
+   * AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass; every other is
+   * refused (`extension.retained`). The reader derives it from the selected relations, one register entry per item, each
+   * stating why the item has no effect at the observation boundary.
    */
   readonly inertExtensions: readonly InertExtension[];
 }
