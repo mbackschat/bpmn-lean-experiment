@@ -255,7 +255,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Work inside the scope",
+                "name": {
+                  "literal": {
+                    "value": "Work inside the scope"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -339,7 +343,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Scope completed in time",
+                "name": {
+                  "literal": {
+                    "value": "Scope completed in time"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -396,7 +404,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Deadline reached",
+                "name": {
+                  "literal": {
+                    "value": "Deadline reached"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

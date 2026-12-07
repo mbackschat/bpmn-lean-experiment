@@ -377,7 +377,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Work",
+                "name": {
+                  "literal": {
+                    "value": "Work"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -484,7 +488,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Decide whether to go again",
+                "name": {
+                  "literal": {
+                    "value": "Decide whether to go again"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

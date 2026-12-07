@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_AssigneeLocalInput" targetNamespace="urn:bpmn-lean:scenarios:human-task-field-expressions:assignee-local-input">
+  <process id="Process_AssigneeLocalInput" name="Review assigned to the reviewer a task input names" isExecutable="true">
+    <startEvent id="RequestReceived" name="Request received" />
+    <userTask id="Review" name="Review request" camunda:assignee="${reviewer}">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="reviewer">${requester}-lead</camunda:inputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <endEvent id="RequestClosed" name="Request closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="RequestReceived" targetRef="Review" />
+    <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="RequestClosed" />
+  </process>
+</definitions>

@@ -1,6 +1,7 @@
 /**
- * Java's lexical rules for numeric text, transcribed from `Kernel/IL/Types/Lexical.lean`: the one place each Java
- * text-to-number rule the kernel reproduces is stated. Every rule covers ASCII text only: Java reads digits through
+ * Java's lexical rules for text, transcribed from `Kernel/IL/Types/Lexical.lean`: the one place each Java text rule the
+ * kernel reproduces is stated, so the sites that read text as a number, an instant or a list share one reading:
+ * expressions, Multi-Instance counts, decisions and User Task fields. Every number rule covers ASCII text only: Java reads digits through
  * `Character.digit`, which also accepts other Unicode digits, so a caller first refuses non-ASCII text with `isAscii`
  * and its own stable code. Part of `il/types.ts`, which re-exports it.
  */
@@ -43,4 +44,71 @@ export function integerLexeme(digits: string): bigint | null {
   if (!/^[0-9]+$/u.test(digits)) return null;
   const value = BigInt(digits);
   return value <= 9223372036854775807n ? value : null;
+}
+
+/** The number the `count` ASCII digits of `chars` from `start` spell, when they are all digits. */
+function digitsAt(chars: readonly string[], start: number, count: number): number | null {
+  const part = chars.slice(start, start + count);
+  if (part.length !== count || !part.every((char) => char >= "0" && char <= "9")) return null;
+  return part.reduce((number, char) => number * 10 + (char.charCodeAt(0) - 48), 0);
+}
+
+function daysIn(year: number, month: number): number {
+  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+/**
+ * `YYYY-MM-DDTHH:MM:SSZ`, a calendar instant in UTC: the one date form CIB reads as the same instant on every engine,
+ * since it reads a form without offset in the JVM's zone and one starting with `P` as a duration from now
+ * (`DueDateBusinessCalendar#resolveDuedate`, `DateTimeUtil#parseDate`), and its projection prints it back unchanged.
+ */
+export function utcInstant(value: string): boolean {
+  const chars = [...value];
+  const charAt = (index: number, char: string): boolean => chars[index] === char;
+  const [year, month, day, hour, minute, second] = [[0, 4], [5, 2], [8, 2], [11, 2], [14, 2], [17, 2]]
+    .map(([start, count]) => digitsAt(chars, start!, count!));
+  if (year == null || month == null || day == null || hour == null || minute == null || second == null) return false;
+  return chars.length === 20 && charAt(4, "-") && charAt(7, "-") && charAt(10, "T") && charAt(13, ":") && charAt(16, ":") &&
+    charAt(19, "Z") && 0 < year && 0 < month && month <= 12 && 0 < day && day <= daysIn(year, month) && hour < 24 &&
+    minute < 60 && second < 60;
+}
+
+/**
+ * A User Task priority's text as the kernel reads it: `Integer.parseInt` (`TaskDecorator#initializeTaskPriority`)
+ * without the leading `+` Java also reads, which the kernel refuses rather than carries, for a literal and an evaluated
+ * text alike.
+ */
+export function taskPriority(text: string): bigint | null {
+  return text.startsWith("+") ? null : parseJavaInt(text);
+}
+
+/**
+ * Java regex `\s`: space, tab, line feed, vertical tab, form feed and carriage return; Java reads no other whitespace
+ * there without `UNICODE_CHARACTER_CLASS`.
+ */
+const regexSpace = (char: string): boolean =>
+  char === " " || char === "\t" || char === "\n" || char === "\u000b" || char === "\f" || char === "\r";
+
+/** `chars` without its leading `regexSpace` run. */
+function dropSpace(chars: readonly string[]): string[] {
+  const first = chars.findIndex((char) => !regexSpace(char));
+  return first < 0 ? [] : chars.slice(first);
+}
+
+/**
+ * `String.split("[\\s]*,[\\s]*")`, which CIB applies to a candidate's String value (`TaskDecorator.java:204-206`): every
+ * comma separates, taking the `regexSpace` run on each side with it; a text without a comma is its one entry, the empty
+ * text included; trailing empty entries are dropped and a leading one kept, since no match is empty.
+ */
+export function candidateSplit(text: string): string[] {
+  const pieces = text.split(",");
+  if (pieces.length === 1) return [text];
+  const last = pieces.length - 1;
+  const entries = pieces.map((piece, index) => {
+    const head = index === 0 ? [...piece] : dropSpace([...piece]);
+    return (index === last ? head : dropSpace(head.reverse()).reverse()).join("");
+  });
+  while (entries.length > 0 && entries.at(-1) === "") entries.pop();
+  return entries;
 }

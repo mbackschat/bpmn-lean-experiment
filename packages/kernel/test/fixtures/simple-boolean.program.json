@@ -235,7 +235,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Default branch",
+                "name": {
+                  "literal": {
+                    "value": "Default branch"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -292,7 +296,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "First branch",
+                "name": {
+                  "literal": {
+                    "value": "First branch"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -349,7 +357,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Second branch",
+                "name": {
+                  "literal": {
+                    "value": "Second branch"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

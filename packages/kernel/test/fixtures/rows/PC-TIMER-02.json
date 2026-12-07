@@ -297,7 +297,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review (Friday 09:00)",
+                "name": {
+                  "literal": {
+                    "value": "Review (Friday 09:00)"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -388,7 +392,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Respond to the reminder (Friday 09:00)",
+                "name": {
+                  "literal": {
+                    "value": "Respond to the reminder (Friday 09:00)"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -551,7 +559,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review (armed after half a second)",
+                "name": {
+                  "literal": {
+                    "value": "Review (armed after half a second)"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -642,7 +654,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Respond to the reminder (armed after half a second)",
+                "name": {
+                  "literal": {
+                    "value": "Respond to the reminder (armed after half a second)"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -753,7 +769,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review (two firings)",
+                "name": {
+                  "literal": {
+                    "value": "Review (two firings)"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -844,7 +864,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Respond to the reminder (two firings)",
+                "name": {
+                  "literal": {
+                    "value": "Respond to the reminder (two firings)"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

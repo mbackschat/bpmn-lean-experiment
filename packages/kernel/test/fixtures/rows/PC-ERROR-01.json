@@ -361,7 +361,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Place parcel on scale",
+                "name": {
+                  "literal": {
+                    "value": "Place parcel on scale"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -452,7 +456,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review failed weighing",
+                "name": {
+                  "literal": {
+                    "value": "Review failed weighing"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

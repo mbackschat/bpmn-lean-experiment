@@ -151,7 +151,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review item",
+                "name": {
+                  "literal": {
+                    "value": "Review item"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -348,7 +352,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle interrupted review",
+                "name": {
+                  "literal": {
+                    "value": "Handle interrupted review"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

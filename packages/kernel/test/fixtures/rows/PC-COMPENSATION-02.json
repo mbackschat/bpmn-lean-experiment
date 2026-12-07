@@ -174,7 +174,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm hotel reservation",
+                "name": {
+                  "literal": {
+                    "value": "Confirm hotel reservation"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -332,7 +336,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm ground travel booking",
+                "name": {
+                  "literal": {
+                    "value": "Confirm ground travel booking"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -416,7 +424,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm travel insurance",
+                "name": {
+                  "literal": {
+                    "value": "Confirm travel insurance"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

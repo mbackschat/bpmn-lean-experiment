@@ -317,7 +317,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Draft the report",
+                "name": {
+                  "literal": {
+                    "value": "Draft the report"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -426,7 +430,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review the draft",
+                "name": {
+                  "literal": {
+                    "value": "Review the draft"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -536,7 +544,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Approve or send back",
+                "name": {
+                  "literal": {
+                    "value": "Approve or send back"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

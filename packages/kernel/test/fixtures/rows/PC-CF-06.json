@@ -182,7 +182,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review request",
+                "name": {
+                  "literal": {
+                    "value": "Review request"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

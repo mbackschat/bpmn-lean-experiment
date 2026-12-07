@@ -28,8 +28,14 @@ export interface FormMetadata {
 /** Whether a holder declares a form: a key, a field or a reference. */
 export const formMetadataDeclaresForm = (form: FormMetadata): boolean => form.key !== null || form.fields.length > 0 || form.ref !== null;
 
+/**
+ * The name, assignee, candidates, dates and priority are values CIB creates an expression from
+ * (`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
+ * read as written, an expression only under `Evaluator.Juel` (the Task fields level). Each candidate entry is one entry
+ * of CIB's comma list (`BpmnParse#parseCommaSeparatedList`), whose String value CIB splits again (`candidateSplit`).
+ */
 export interface UserWork {
-  readonly name: string | null;
+  readonly name: ValueSource | null;
   readonly assignee: ValueSource | null;
   readonly candidateUsers: readonly ValueSource[];
   readonly candidateGroups: readonly ValueSource[];

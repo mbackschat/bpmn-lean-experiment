@@ -304,7 +304,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect roof",
+                "name": {
+                  "literal": {
+                    "value": "Inspect roof"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -361,7 +365,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect cellar",
+                "name": {
+                  "literal": {
+                    "value": "Inspect cellar"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -458,7 +466,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Sign off",
+                "name": {
+                  "literal": {
+                    "value": "Sign off"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

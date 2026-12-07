@@ -380,7 +380,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review manually",
+                "name": {
+                  "literal": {
+                    "value": "Review manually"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

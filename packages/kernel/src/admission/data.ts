@@ -238,11 +238,12 @@ function literal(value: Value): string | null {
 }
 
 /**
- * A Multi-Instance loop expression under `Evaluator.juel`: JUEL, a variable read or text. CIB reads no declared
- * language there (`BpmnParse.java:1824-1838`), so a declared one is refused; `counters` admits the counter names, which
- * only the completion condition reads.
+ * A Multi-Instance loop expression or a User Task field under `Evaluator.juel`: JUEL, a variable read or text (the
+ * Multi-Instance and Task fields levels). CIB reads no declared language at either (`BpmnParse.java:1824-1838`,
+ * `:2829-2990`), so a declared one is refused; `counters` admits the counter names, which a completion condition and a
+ * field inside a Multi-Instance instance read.
  */
-function loopAt(site: Site, expression: Expression): string | null {
+export function loopAt(site: Site, expression: Expression): string | null {
   switch (expression.tag) {
     case ExpressionTag.Juel:
       return juelNodes(expression.nodes, site);

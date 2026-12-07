@@ -361,7 +361,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Child A",
+                "name": {
+                  "literal": {
+                    "value": "Child A"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -418,7 +422,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Child B",
+                "name": {
+                  "literal": {
+                    "value": "Child B"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -529,7 +537,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "After Scope",
+                "name": {
+                  "literal": {
+                    "value": "After Scope"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

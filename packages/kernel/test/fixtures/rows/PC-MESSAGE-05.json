@@ -294,7 +294,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review the order",
+                "name": {
+                  "literal": {
+                    "value": "Review the order"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -384,7 +388,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Respond to the ping",
+                "name": {
+                  "literal": {
+                    "value": "Respond to the ping"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

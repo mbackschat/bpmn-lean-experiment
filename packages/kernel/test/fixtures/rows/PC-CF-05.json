@@ -282,7 +282,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Message selected",
+                "name": {
+                  "literal": {
+                    "value": "Message selected"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -339,7 +343,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Timer selected",
+                "name": {
+                  "literal": {
+                    "value": "Timer selected"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

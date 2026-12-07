@@ -213,7 +213,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Caller task",
+                "name": {
+                  "literal": {
+                    "value": "Caller task"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -322,7 +326,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Called task",
+                "name": {
+                  "literal": {
+                    "value": "Called task"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

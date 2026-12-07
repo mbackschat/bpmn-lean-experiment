@@ -232,7 +232,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review manifest",
+                "name": {
+                  "literal": {
+                    "value": "Review manifest"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

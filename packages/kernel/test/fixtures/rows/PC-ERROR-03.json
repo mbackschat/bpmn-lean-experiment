@@ -401,7 +401,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Resolve failed notification",
+                "name": {
+                  "literal": {
+                    "value": "Resolve failed notification"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -633,7 +637,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Resolve rejected review",
+                "name": {
+                  "literal": {
+                    "value": "Resolve rejected review"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

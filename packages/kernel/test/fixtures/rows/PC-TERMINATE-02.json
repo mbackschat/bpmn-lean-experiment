@@ -430,7 +430,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Check the item",
+                "name": {
+                  "literal": {
+                    "value": "Check the item"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -514,7 +518,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Close the case",
+                "name": {
+                  "literal": {
+                    "value": "Close the case"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -716,7 +724,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review the abandonment",
+                "name": {
+                  "literal": {
+                    "value": "Review the abandonment"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -825,7 +837,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Do the child's work",
+                "name": {
+                  "literal": {
+                    "value": "Do the child's work"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

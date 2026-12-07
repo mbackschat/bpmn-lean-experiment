@@ -54,16 +54,30 @@ function configuredTaskWork(element: ElementRecord): KernelJson | null {
 }
 
 /**
- * The entries of a CIB candidate list as `BpmnParse.parseCommaSeparatedList` reads them: split at commas, each trimmed
- * by Java's `String.trim`, so U+00A0 stays, and a bare last comma ends the list rather than opening an entry. An entry
- * that trims to empty is carried empty; admission refuses it (`work.user.emptyCandidate`, CIB-EXT-0011).
+ * The entries of a CIB candidate list as `BpmnParse.parseCommaSeparatedList` reads them (`BpmnParse.java:3006-3040`): a
+ * comma separates unless a `$` or `{` opened an expression no `}` closed since, each entry is trimmed by Java's
+ * `String.trim`, so U+00A0 stays, and a bare last comma ends the list rather than opening an entry. A comma kept inside
+ * an entry is split again from the entry's value when the task opens (`TaskDecorator.java:204-206`). An entry that
+ * trims to empty is carried empty; admission refuses it (`work.user.emptyCandidate`, CIB-EXT-0011).
  */
 function candidateList(ctx: ReadContext, element: ElementRecord, attribute: "candidateUsers" | "candidateGroups"): KernelJson[] {
   const value = ctx.attribute(element, attribute);
   if (value === null || value === "") return [];
-  const segments = value.split(",");
-  if (segments.at(-1) === "") segments.pop();
-  return segments.map((segment) => valueSource(javaTrim(segment)));
+  const entries: string[] = [];
+  let entry = "";
+  let insideExpression = false;
+  // Java walks UTF-16 code units; every character the walk compares is one unit, so code points read alike.
+  for (const char of value) {
+    if (char === "{" || char === "$") insideExpression = true;
+    else if (char === "}") insideExpression = false;
+    else if (char === "," && !insideExpression) {
+      entries.push(javaTrim(entry));
+      entry = "";
+    }
+    if (char !== "," || insideExpression) entry += char;
+  }
+  if (entry.length > 0) entries.push(javaTrim(entry));
+  return entries.map(valueSource);
 }
 
 const optionalSource = (value: string | null): KernelJson => (value === null ? null : valueSource(value));
@@ -82,7 +96,7 @@ function description(element: ElementRecord): KernelJson {
 
 function userWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   return ctor("user", { payload: {
-    name: text(element, "name"),
+    name: optionalSource(text(element, "name")),
     assignee: optionalSource(ctx.attribute(element, "assignee")),
     candidateUsers: candidateList(ctx, element, "candidateUsers"),
     candidateGroups: candidateList(ctx, element, "candidateGroups"),

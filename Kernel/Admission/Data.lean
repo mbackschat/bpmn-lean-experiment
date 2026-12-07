@@ -221,10 +221,11 @@ def literalEntries : List (String × Value) → Option String
   | (_, value) :: entries => literal value <|> literalEntries entries
 end
 
-/-- A Multi-Instance loop expression under `Evaluator.juel`: JUEL, a variable read or text
-([Multi-Instance level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#multi-instance-level)). CIB reads no
-declared language there (`BpmnParse.java:1824-1838`), so a declared one is refused; `counters` admits the counter
-names, which only the completion condition reads. -/
+/-- A Multi-Instance loop expression or a User Task field under `Evaluator.juel`: JUEL, a variable read or text
+([Multi-Instance level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#multi-instance-level),
+[Task fields level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#task-fields-level)). CIB reads no declared
+language at either (`BpmnParse.java:1824-1838`, `:2829-2990`), so a declared one is refused; `counters` admits the
+counter names, which a completion condition and a field inside a Multi-Instance instance read. -/
 def loopAt (site : Site) : Expression → Option String
   | .juel nodes => juelNodes nodes site
   | .variable name => juelName site name

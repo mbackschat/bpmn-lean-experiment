@@ -479,7 +479,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Book the item",
+                "name": {
+                  "literal": {
+                    "value": "Book the item"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -681,7 +685,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Send the item reminder",
+                "name": {
+                  "literal": {
+                    "value": "Send the item reminder"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -792,7 +800,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm the booking",
+                "name": {
+                  "literal": {
+                    "value": "Confirm the booking"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -849,7 +861,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Expire the booking",
+                "name": {
+                  "literal": {
+                    "value": "Expire the booking"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

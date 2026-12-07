@@ -268,41 +268,14 @@ def expressionText (value : String) : Bool :=
     | [] => false
   go value.toList
 
-/-- The number the `count` decimal digits of `chars` from `start` spell, when they are all digits. -/
-def digitsAt (chars : List Char) (start count : Nat) : Option Nat :=
-  let part := (chars.drop start).take count
-  if part.length == count && part.all Char.isDigit then some (part.foldl (fun n c => n * 10 + (c.toNat - '0'.toNat)) 0)
-  else none
-
-def daysIn (year month : Nat) : Nat :=
-  if month == 2 then (if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) then 29 else 28)
-  else if month == 4 || month == 6 || month == 9 || month == 11 then 30
-  else 31
-
-/-- `YYYY-MM-DDTHH:MM:SSZ`, a calendar instant in UTC: the one date form CIB reads as the same instant on every
-engine, since it reads a form without offset in the JVM's zone and one starting with `P` as a duration from now
-(`DueDateBusinessCalendar#resolveDuedate`, `DateTimeUtil#parseDate`), and its projection prints it back unchanged. -/
-def utcInstant (value : String) : Bool :=
-  let chars := value.toList
-  let charAt (index : Nat) (char : Char) : Bool := chars[index]? == some char
-  match digitsAt chars 0 4, digitsAt chars 5 2, digitsAt chars 8 2, digitsAt chars 11 2, digitsAt chars 14 2,
-      digitsAt chars 17 2 with
-  | some year, some month, some day, some hour, some minute, some second =>
-    chars.length == 20 && charAt 4 '-' && charAt 7 '-' && charAt 10 'T' && charAt 13 ':' && charAt 16 ':' && charAt 19 'Z' &&
-      0 < year &&
-      0 < month && month ≤ 12 && 0 < day && day ≤ daysIn year month && hour < 24 && minute < 60 && second < 60
-  | _, _, _, _, _, _ => false
-
-/-- A decimal Java `int`, optionally negative: CIB parses a literal priority with `Integer.parseInt`
-(`TaskDecorator#initializeTaskPriority`); a `+` sign, which Java also reads, is refused rather than carried. -/
-def javaInt (value : String) : Bool :=
-  !value.startsWith "+" && (parseJavaInt? value).isSome
-
-/-- A field's literal value satisfies `admitted`; an expression waits for the Task fields JUEL level. -/
-def literalField (admitted : String → Bool) : Option ValueSource → Bool
-  | none => true
-  | some (.literal value) => admitted value
-  | some (.expression _) => false
+/-- A User Task field under the profile's evaluator: a literal `admitted` reads, or under `Evaluator.juel` an expression
+the Task fields level reads (`reading`), which `Kernel.Feature.Work.userTaskDetail` evaluates when the task opens; under
+Simple Boolean an expression is refused as `refusal`. -/
+def taskField (options : ProfileOptions) (reading : Expression → Option String) (refusal : String)
+    (admitted : String → Bool) : Option ValueSource → Option String
+  | none => none
+  | some (.literal value) => if admitted value then none else some refusal
+  | some (.expression body) => if options.evaluator == .juel then reading body else some refusal
 
 /-- CIB's built-in form field types without configuration (`ProcessEngineConfigurationImpl#initFormTypes`); an `enum`
 field's values are not carried. CIB refuses a field without an id or type at deployment
@@ -339,24 +312,33 @@ def startExtensions (options : ProfileOptions) (initial : Bool) (payload : Start
   else if payload.form.declaresForm && options.startForm == .refused then some "start.form"
   else none
 
-/-- The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task
-fields JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
-evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written. A candidate entry that Java's `trim`
-leaves empty CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011). -/
-def userTask (options : ProfileOptions) (task : UserWork) : Option String :=
+/-- The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a
+literal date outside `utcInstant` and a literal priority outside `taskPriority?` stay refused. The name is one of them:
+pinned CIB evaluates it (`BpmnParse.java:2829-2831`). A literal candidate entry CIB splits into an empty entry, one Java's
+`trim` left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
+(CIB-EXT-0011). -/
+def userTask (options : ProfileOptions) (reading : Expression → Option String) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
-  if !literalField always task.assignee then some "work.user.assignee"
-  else if (task.candidateUsers ++ task.candidateGroups).any (literalField String.isEmpty ∘ some) then
-    some "work.user.emptyCandidate"
-  else if !task.candidateUsers.all (literalField always ∘ some) then some "work.user.candidateUsers"
+  let field := taskField options reading
+  let splitsEmpty : ValueSource → Bool := fun
+    | .literal value => (candidateSplit value).any String.isEmpty
+    | .expression _ => false
+  let assignee := field "work.user.assignee" always task.assignee
+  let users := task.candidateUsers.findSome? (field "work.user.candidateUsers" always ∘ some)
+  let dueDate := field "work.user.dueDate" utcInstant task.dueDate
+  let followUpDate := field "work.user.followUpDate" utcInstant task.followUpDate
+  let priority := field "work.user.priority" (fun value => (taskPriority? value).isSome) task.priority
+  let groups := task.candidateGroups.findSome? (field "work.user.candidateGroupExpression" always ∘ some)
+  if assignee.isSome then assignee
+  else if (task.candidateUsers ++ task.candidateGroups).any splitsEmpty then some "work.user.emptyCandidate"
+  else if users.isSome then users
   else if let some code := form userFormCodes task.form then some code
-  else if !literalField utcInstant task.dueDate then some "work.user.dueDate"
-  else if !literalField utcInstant task.followUpDate then some "work.user.followUpDate"
-  else if !literalField javaInt task.priority then some "work.user.priority"
-  else if !task.candidateGroups.all (literalField always ∘ some) then some "work.user.candidateGroupExpression"
+  else if dueDate.isSome then dueDate
+  else if followUpDate.isSome then followUpDate
+  else if priority.isSome then priority
+  else if groups.isSome then groups
   else if options.taskDescription == .published && task.description.isSome then some "work.user.description"
-  else if (task.name.map expressionText).getD false then some "work.user.name"
-  else none
+  else field "work.user.name" always task.name
 
 /-- The `scriptFormat` names CIB runs on its JavaScript engine, compared ignoring ASCII case: `javascript` and `ecmascript`
 by name (`DefaultScriptEngineResolver.java:76-89`), `js` by the engine's own (probe P1, 2026-11-12). -/
@@ -420,12 +402,15 @@ def loopedCallInputs (envelope : Envelope) (work : CallWork) : Option String :=
     some "work.call.multiInstanceDataInput"
   else none
 
-def activity (program : Program) (header : Header) (payload : ActivityPayload) : Option String :=
+/-- `reading` is how the Task fields level reads an expression at the element's site (`Kernel.Admission.Data.loopAt`),
+which `Kernel.AdmissionRegistry` passes, since admission modules do not import each other. -/
+def activity (program : Program) (header : Header) (payload : ActivityPayload) (reading : Expression → Option String) :
+    Option String :=
   let work : Option String :=
     match payload.work with
     | .none => none
     | .manual => none
-    | .user task => userTask program.options task
+    | .user task => userTask program.options reading task
     | .receive work => receive program.options work payload.envelope
     | .service work => service program.options work
     | .send _ => some "work.send"

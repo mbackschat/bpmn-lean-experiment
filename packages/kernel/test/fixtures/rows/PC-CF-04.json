@@ -367,7 +367,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Book venue",
+                "name": {
+                  "literal": {
+                    "value": "Book venue"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -457,7 +461,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Order catering",
+                "name": {
+                  "literal": {
+                    "value": "Order catering"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -537,7 +545,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Rent projector",
+                "name": {
+                  "literal": {
+                    "value": "Rent projector"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -594,7 +606,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Book technician",
+                "name": {
+                  "literal": {
+                    "value": "Book technician"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -674,7 +690,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm attendee list",
+                "name": {
+                  "literal": {
+                    "value": "Confirm attendee list"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -783,7 +803,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Send confirmation",
+                "name": {
+                  "literal": {
+                    "value": "Send confirmation"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

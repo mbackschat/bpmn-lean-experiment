@@ -264,7 +264,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Accept value",
+                "name": {
+                  "literal": {
+                    "value": "Accept value"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

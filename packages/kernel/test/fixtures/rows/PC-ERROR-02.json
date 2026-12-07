@@ -287,7 +287,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Ordinary work",
+                "name": {
+                  "literal": {
+                    "value": "Ordinary work"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -371,7 +375,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Trigger failure",
+                "name": {
+                  "literal": {
+                    "value": "Trigger failure"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -566,7 +574,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Recover the process",
+                "name": {
+                  "literal": {
+                    "value": "Recover the process"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

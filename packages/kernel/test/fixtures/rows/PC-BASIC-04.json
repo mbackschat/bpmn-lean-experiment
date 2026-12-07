@@ -418,7 +418,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Load parcel",
+                "name": {
+                  "literal": {
+                    "value": "Load parcel"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -475,7 +479,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Reassign carrier",
+                "name": {
+                  "literal": {
+                    "value": "Reassign carrier"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -644,7 +652,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Close order",
+                "name": {
+                  "literal": {
+                    "value": "Close order"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

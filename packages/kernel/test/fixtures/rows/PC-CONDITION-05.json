@@ -349,7 +349,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "File the check",
+                "name": {
+                  "literal": {
+                    "value": "File the check"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -433,7 +437,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Work in the caller",
+                "name": {
+                  "literal": {
+                    "value": "Work in the caller"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -542,7 +550,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Carry out the check",
+                "name": {
+                  "literal": {
+                    "value": "Carry out the check"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -778,7 +790,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the child alert",
+                "name": {
+                  "literal": {
+                    "value": "Handle the child alert"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

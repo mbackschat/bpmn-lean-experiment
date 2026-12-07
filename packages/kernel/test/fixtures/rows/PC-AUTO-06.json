@@ -436,7 +436,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect result",
+                "name": {
+                  "literal": {
+                    "value": "Inspect result"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

@@ -274,7 +274,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Reserve resource",
+                "name": {
+                  "literal": {
+                    "value": "Reserve resource"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -358,7 +362,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Prepare reservation",
+                "name": {
+                  "literal": {
+                    "value": "Prepare reservation"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -415,7 +423,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Approve withdrawal",
+                "name": {
+                  "literal": {
+                    "value": "Approve withdrawal"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -526,7 +538,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Acknowledge withdrawal",
+                "name": {
+                  "literal": {
+                    "value": "Acknowledge withdrawal"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

@@ -27,7 +27,7 @@ function published(fields: Json): unknown {
 
 test("a User Task publishes its literal assignment and form metadata", () => {
   assert.deepEqual(published({
-    name: "Triage case", assignee: text("alice"), candidateUsers: [text("bob"), text("carol")],
+    name: text("Triage case"), assignee: text("alice"), candidateUsers: [text("bob"), text("carol")],
     candidateGroups: [text("triagers"), text("leads")],
     form: { key: "embedded:app:forms/triage.html", fields: [["route", "string"], ["urgent", "boolean"]], ref: null },
     dueDate: text("2026-12-31T00:00:00Z"), followUpDate: text("2026-12-24T00:00:00Z"), priority: text("070"), description: null,

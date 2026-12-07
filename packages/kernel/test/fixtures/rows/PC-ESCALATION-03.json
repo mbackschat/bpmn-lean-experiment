@@ -375,7 +375,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect the raised claim",
+                "name": {
+                  "literal": {
+                    "value": "Inspect the raised claim"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -511,7 +515,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Draft the examination",
+                "name": {
+                  "literal": {
+                    "value": "Draft the examination"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -732,7 +740,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Revise the examination",
+                "name": {
+                  "literal": {
+                    "value": "Revise the examination"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

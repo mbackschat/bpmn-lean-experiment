@@ -390,7 +390,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Process the lot",
+                "name": {
+                  "literal": {
+                    "value": "Process the lot"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -474,7 +478,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Check the lot",
+                "name": {
+                  "literal": {
+                    "value": "Check the lot"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -615,7 +623,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Finish the batch",
+                "name": {
+                  "literal": {
+                    "value": "Finish the batch"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -699,7 +711,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the cancelled batch",
+                "name": {
+                  "literal": {
+                    "value": "Handle the cancelled batch"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -783,7 +799,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Undo the lot",
+                "name": {
+                  "literal": {
+                    "value": "Undo the lot"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

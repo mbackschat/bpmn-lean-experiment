@@ -362,7 +362,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect one item",
+                "name": {
+                  "literal": {
+                    "value": "Inspect one item"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -469,7 +473,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Publish outcome",
+                "name": {
+                  "literal": {
+                    "value": "Publish outcome"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

@@ -346,7 +346,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Close notification run",
+                "name": {
+                  "literal": {
+                    "value": "Close notification run"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

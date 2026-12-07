@@ -178,7 +178,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "assess",
+                "name": {
+                  "literal": {
+                    "value": "assess"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -263,7 +267,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "archive",
+                "name": {
+                  "literal": {
+                    "value": "archive"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

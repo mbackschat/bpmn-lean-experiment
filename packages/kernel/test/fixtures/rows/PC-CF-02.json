@@ -295,7 +295,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Escalate",
+                "name": {
+                  "literal": {
+                    "value": "Escalate"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -352,7 +356,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Close ticket",
+                "name": {
+                  "literal": {
+                    "value": "Close ticket"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

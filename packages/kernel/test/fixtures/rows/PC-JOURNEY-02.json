@@ -338,7 +338,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm the booking",
+                "name": {
+                  "literal": {
+                    "value": "Confirm the booking"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -447,7 +451,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Reserve a slot",
+                "name": {
+                  "literal": {
+                    "value": "Reserve a slot"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -539,7 +547,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Settle the reservation",
+                "name": {
+                  "literal": {
+                    "value": "Settle the reservation"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

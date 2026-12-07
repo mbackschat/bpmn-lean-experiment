@@ -289,7 +289,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Prepare the shipment",
+                "name": {
+                  "literal": {
+                    "value": "Prepare the shipment"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -346,7 +350,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Release the shipment",
+                "name": {
+                  "literal": {
+                    "value": "Release the shipment"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -502,7 +510,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect the lot",
+                "name": {
+                  "literal": {
+                    "value": "Inspect the lot"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -704,7 +716,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the region notice",
+                "name": {
+                  "literal": {
+                    "value": "Handle the region notice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -914,7 +930,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect one par lot",
+                "name": {
+                  "literal": {
+                    "value": "Inspect one par lot"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1116,7 +1136,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the par notice",
+                "name": {
+                  "literal": {
+                    "value": "Handle the par notice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1326,7 +1350,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect one seq lot",
+                "name": {
+                  "literal": {
+                    "value": "Inspect one seq lot"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1528,7 +1556,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the seq notice",
+                "name": {
+                  "literal": {
+                    "value": "Handle the seq notice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1761,7 +1793,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the notice",
+                "name": {
+                  "literal": {
+                    "value": "Handle the notice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1910,7 +1946,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Chase the acknowledgement",
+                "name": {
+                  "literal": {
+                    "value": "Chase the acknowledgement"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

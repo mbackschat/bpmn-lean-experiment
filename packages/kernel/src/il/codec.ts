@@ -383,7 +383,7 @@ const work = inductive<Work>("Work", {
   [WorkTag.Manual]: {},
   [WorkTag.User]: {
     payload: struct("UserWork", {
-      name: option(string),
+      name: option(valueSource),
       assignee: option(valueSource),
       candidateUsers: list(valueSource),
       candidateGroups: list(valueSource),

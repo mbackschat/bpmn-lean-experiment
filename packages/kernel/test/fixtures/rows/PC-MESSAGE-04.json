@@ -151,7 +151,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review application",
+                "name": {
+                  "literal": {
+                    "value": "Review application"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -241,7 +245,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Record review completion",
+                "name": {
+                  "literal": {
+                    "value": "Record review completion"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -298,7 +306,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle withdrawal",
+                "name": {
+                  "literal": {
+                    "value": "Handle withdrawal"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

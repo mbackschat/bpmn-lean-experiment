@@ -151,7 +151,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review item",
+                "name": {
+                  "literal": {
+                    "value": "Review item"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -288,7 +292,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Publish outcome",
+                "name": {
+                  "literal": {
+                    "value": "Publish outcome"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

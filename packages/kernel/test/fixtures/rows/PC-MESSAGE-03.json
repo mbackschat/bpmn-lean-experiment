@@ -203,7 +203,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Approve",
+                "name": {
+                  "literal": {
+                    "value": "Approve"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

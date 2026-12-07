@@ -35,8 +35,12 @@ structure FormMetadata where
 def FormMetadata.declaresForm (form : FormMetadata) : Bool :=
   form.key.isSome || !form.fields.isEmpty || form.ref.isSome
 
+/-- The name, assignee, candidates, dates and priority are values CIB creates an expression from
+(`BpmnParse.java:2829-2831`, `:2946-2990`) and evaluates when the task opens (`TaskDecorator#decorate`): a literal is
+read as written, an expression only under `Evaluator.juel` (the Task fields level). Each candidate entry is one entry of
+CIB's comma list (`BpmnParse#parseCommaSeparatedList`), whose String value CIB splits again (`candidateSplit`). -/
 structure UserWork where
-  name : Option String := none
+  name : Option ValueSource := none
   assignee : Option ValueSource := none
   candidateUsers : List ValueSource := []
   candidateGroups : List ValueSource := []

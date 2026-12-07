@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, callWork, computed, criterion, definitionRef, end, flow, foreign, form, itemDecl, itemRef, loop, mapping, qName, receiveWork, refusalOf,
-  refusalTests, ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
+  activity, append, base, callWork, computed, criterion, definitionRef, end, flow, foreign, form, itemDecl, itemRef, juel, loop, mapping, qName, receiveWork,
+  refusalOf, refusalTests, ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -139,8 +139,8 @@ const rows: readonly Row[] = [
     // CIB evaluates a User Task's name as an expression (`BpmnParse.java:2829-2831`); the kernel publishes it as written.
     code: "work.user.name",
     description: "a User Task whose name is an expression",
-    mutate: user({ name: "Review ${applicant}" }),
-    control: user({ name: "Review $ {applicant}" }),
+    mutate: user({ name: computed(variable("applicant")) }),
+    control: user({ name: text("Review $ {applicant}") }),
   },
   {
     // BPMN 2.0.2 §10.3.3, Table 10.10; pinned CIB never reads the attribute (CIB-LIM-0008).
@@ -674,4 +674,35 @@ test("work: a compensation handler on a Multi-Instance User Task is admitted, it
 test("work: a compensation handler on a Call Activity is admitted, the Call retained like a Task", () => {
   const handled = (program: Json): Json => task(activity("T", callWork(), { compensationHandlers: ["H"] }))(program);
   assert.equal(refusalOf(append(withCalled()(handled(base())), handlerTask)), null);
+});
+
+/** `Review ${caseId}`: a composite JUEL text, which the Task fields level reads like a mapping's. */
+const reviewCase = computed(juel({ text: { value: "Review " } }, { identifier: { name: "caseId" } }, { composite: { parts: [0, 1] } }));
+
+/** Each User Task field CIB evaluates (`TaskDecorator#decorate`), written as an expression, with the code Simple Boolean refuses it with. */
+const expressionFields: ReadonlyArray<readonly [string, Json]> = [
+  ["work.user.assignee", { assignee: computed(variable("owner")) }],
+  ["work.user.candidateUsers", { candidateUsers: [text("bob"), computed(variable("reviewers"))] }],
+  ["work.user.candidateGroupExpression", { candidateGroups: [computed(variable("groups"))] }],
+  ["work.user.dueDate", { dueDate: computed(variable("due")) }],
+  ["work.user.followUpDate", { followUpDate: computed(variable("followUp")) }],
+  ["work.user.priority", { priority: computed(variable("rank")) }],
+  ["work.user.name", { name: reviewCase }],
+];
+
+for (const [code, fields] of expressionFields) {
+  test(`work: ${code} does not fire for an expression at the Task fields level of Evaluator.juel, and fires under Simple Boolean`, () => {
+    const program = user(fields)(base());
+    assert.equal(refusalOf(withOptions(program, { evaluator: "juel" })), null);
+    assert.equal(refusalOf(program), code);
+  });
+}
+
+test("work: a task field expression is read as JUEL at the Task fields level, so an engine-context name is refused", () => {
+  assert.equal(refusalOf(withOptions(user({ assignee: computed(variable("task")) })(base()), { evaluator: "juel" })), "expression.juel.engineContext");
+});
+
+test("work: a literal candidate entry CIB splits into an empty entry is refused, a comma kept after `$` included", () => {
+  assert.equal(refusalOf(user({ candidateGroups: [text("$cost,,finance")] })(base())), "work.user.emptyCandidate");
+  assert.equal(refusalOf(user({ candidateGroups: [text("cost$center , finance")] })(base())), null);
 });

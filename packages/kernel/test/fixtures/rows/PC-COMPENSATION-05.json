@@ -366,7 +366,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Work at the stop",
+                "name": {
+                  "literal": {
+                    "value": "Work at the stop"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -477,7 +481,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Pause before compensating",
+                "name": {
+                  "literal": {
+                    "value": "Pause before compensating"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -570,7 +578,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Continue",
+                "name": {
+                  "literal": {
+                    "value": "Continue"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -745,7 +757,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Undo the stop",
+                "name": {
+                  "literal": {
+                    "value": "Undo the stop"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -934,7 +950,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Undo the work",
+                "name": {
+                  "literal": {
+                    "value": "Undo the work"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

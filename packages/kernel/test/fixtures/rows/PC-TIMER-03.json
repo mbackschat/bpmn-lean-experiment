@@ -264,7 +264,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Prepare the deadline inputs",
+                "name": {
+                  "literal": {
+                    "value": "Prepare the deadline inputs"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -412,7 +416,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Proceed after the delay",
+                "name": {
+                  "literal": {
+                    "value": "Proceed after the delay"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -496,7 +504,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Work against a limit",
+                "name": {
+                  "literal": {
+                    "value": "Work against a limit"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -590,7 +602,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the limit",
+                "name": {
+                  "literal": {
+                    "value": "Handle the limit"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -757,7 +773,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Proceed after the due date",
+                "name": {
+                  "literal": {
+                    "value": "Proceed after the due date"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -841,7 +861,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Work with reminders",
+                "name": {
+                  "literal": {
+                    "value": "Work with reminders"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -936,7 +960,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Respond to the reminder",
+                "name": {
+                  "literal": {
+                    "value": "Respond to the reminder"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

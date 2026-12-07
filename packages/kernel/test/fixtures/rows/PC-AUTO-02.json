@@ -345,7 +345,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Recover the settlement",
+                "name": {
+                  "literal": {
+                    "value": "Recover the settlement"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

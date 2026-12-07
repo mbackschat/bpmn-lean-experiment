@@ -364,7 +364,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm the delivery",
+                "name": {
+                  "literal": {
+                    "value": "Confirm the delivery"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -421,7 +425,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect the failed shipment",
+                "name": {
+                  "literal": {
+                    "value": "Inspect the failed shipment"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -557,7 +565,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Pack the parcel",
+                "name": {
+                  "literal": {
+                    "value": "Pack the parcel"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

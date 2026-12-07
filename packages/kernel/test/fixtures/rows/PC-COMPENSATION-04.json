@@ -288,7 +288,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Open the north region",
+                "name": {
+                  "literal": {
+                    "value": "Open the north region"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -345,7 +349,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Open the south region",
+                "name": {
+                  "literal": {
+                    "value": "Open the south region"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -402,7 +410,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Run the unrelated audit",
+                "name": {
+                  "literal": {
+                    "value": "Run the unrelated audit"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -667,7 +679,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Draft the offer",
+                "name": {
+                  "literal": {
+                    "value": "Draft the offer"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -967,7 +983,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review the offer",
+                "name": {
+                  "literal": {
+                    "value": "Review the offer"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1143,7 +1163,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Escalate the approval",
+                "name": {
+                  "literal": {
+                    "value": "Escalate the approval"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1281,7 +1305,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Close the region",
+                "name": {
+                  "literal": {
+                    "value": "Close the region"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1338,7 +1366,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Record the aborted region",
+                "name": {
+                  "literal": {
+                    "value": "Record the aborted region"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1474,7 +1506,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Sign the approval",
+                "name": {
+                  "literal": {
+                    "value": "Sign the approval"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

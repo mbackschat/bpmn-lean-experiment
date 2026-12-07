@@ -288,7 +288,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Draft notice",
+                "name": {
+                  "literal": {
+                    "value": "Draft notice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -380,7 +384,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Publish notice",
+                "name": {
+                  "literal": {
+                    "value": "Publish notice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -464,7 +472,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Check notice",
+                "name": {
+                  "literal": {
+                    "value": "Check notice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -650,7 +662,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Wait for the unrelated region",
+                "name": {
+                  "literal": {
+                    "value": "Wait for the unrelated region"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -734,7 +750,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Observe the escalation",
+                "name": {
+                  "literal": {
+                    "value": "Observe the escalation"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

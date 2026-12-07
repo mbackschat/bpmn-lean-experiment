@@ -278,7 +278,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
           Admission.Data.mappings program.options.evaluator (site program (some header.id)) work.outputs <|>
           work.businessKeys.findSome? (Admission.Data.valueSource program.options.evaluator (site program (some header.id)) true) <|>
           Admission.Data.copies program.options.deploymentErrors (work.inputs ++ work.outputs)) <|>
-      Admission.Work.activity program header payload <|>
+      Admission.Work.activity program header payload (Admission.Data.loopAt (site program (some header.id))) <|>
       activityOrigin program header payload <|>
       handlerPlacement program header payload.envelope false <|>
       payload.envelope.multiInstance.bind

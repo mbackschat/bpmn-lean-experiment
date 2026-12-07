@@ -1,0 +1,72 @@
+{
+  "kind": "scenario",
+  "id": "human-task-field-expressions-fields-composite",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "human-task-field-expressions-fields-composite",
+    "relativePath": "scenarios/open-rows/human-task-field-expressions/fields-composite.bpmn",
+    "sha256": "e6fa5d2a8485551b2377f2fc46a783ccd1a87d5ba5ebf234965d58c9775a62ab",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Request_1",
+      "variables": [
+        {
+          "name": "caseId",
+          "value": {
+            "kind": "string",
+            "value": "C-7"
+          }
+        },
+        {
+          "name": "followUp",
+          "value": {
+            "kind": "string",
+            "value": "2026-12-24T00:00:00Z"
+          }
+        },
+        {
+          "name": "rank",
+          "value": {
+            "kind": "string",
+            "value": "042"
+          }
+        },
+        {
+          "name": "team",
+          "value": {
+            "kind": "string",
+            "value": "amy , bo,cy"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-review",
+      "occurrence": {
+        "processInstanceId": "Request_1",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/task/TaskDecorator.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/UserTaskActivityBehavior.java"
+    ]
+  }
+}

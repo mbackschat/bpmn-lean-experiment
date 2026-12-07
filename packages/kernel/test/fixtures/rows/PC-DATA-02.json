@@ -151,7 +151,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Visit the site",
+                "name": {
+                  "literal": {
+                    "value": "Visit the site"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

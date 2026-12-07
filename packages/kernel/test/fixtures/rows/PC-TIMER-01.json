@@ -452,7 +452,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Proceed after the date",
+                "name": {
+                  "literal": {
+                    "value": "Proceed after the date"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

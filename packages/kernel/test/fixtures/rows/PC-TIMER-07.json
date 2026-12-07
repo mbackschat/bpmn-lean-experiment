@@ -264,7 +264,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Prepare the shipment",
+                "name": {
+                  "literal": {
+                    "value": "Prepare the shipment"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -393,7 +397,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect the lot",
+                "name": {
+                  "literal": {
+                    "value": "Inspect the lot"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -595,7 +603,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Note the slow lot",
+                "name": {
+                  "literal": {
+                    "value": "Note the slow lot"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -679,7 +691,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Release the shipment",
+                "name": {
+                  "literal": {
+                    "value": "Release the shipment"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -883,7 +899,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Remind the carrier",
+                "name": {
+                  "literal": {
+                    "value": "Remind the carrier"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1085,7 +1105,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Record the dated notice",
+                "name": {
+                  "literal": {
+                    "value": "Record the dated notice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1287,7 +1311,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Abort the shipment",
+                "name": {
+                  "literal": {
+                    "value": "Abort the shipment"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

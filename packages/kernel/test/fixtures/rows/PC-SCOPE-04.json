@@ -241,7 +241,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm supplier onboarding",
+                "name": {
+                  "literal": {
+                    "value": "Confirm supplier onboarding"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -378,7 +382,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Assess supplier risk",
+                "name": {
+                  "literal": {
+                    "value": "Assess supplier risk"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

@@ -314,7 +314,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for size method",
+                "name": {
+                  "literal": {
+                    "value": "Review for size method"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -436,7 +440,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for structured count",
+                "name": {
+                  "literal": {
+                    "value": "Review for structured count"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -555,7 +563,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for numeric text count",
+                "name": {
+                  "literal": {
+                    "value": "Review for numeric text count"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -662,7 +674,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for non numeric text count",
+                "name": {
+                  "literal": {
+                    "value": "Review for non numeric text count"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -769,7 +785,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for boolean count",
+                "name": {
+                  "literal": {
+                    "value": "Review for boolean count"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -876,7 +896,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for negative computed count",
+                "name": {
+                  "literal": {
+                    "value": "Review for negative computed count"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1003,7 +1027,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for fractional computed count",
+                "name": {
+                  "literal": {
+                    "value": "Review for fractional computed count"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1130,7 +1158,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for null count",
+                "name": {
+                  "literal": {
+                    "value": "Review for null count"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1237,7 +1269,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for nested list collection",
+                "name": {
+                  "literal": {
+                    "value": "Review for nested list collection"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1384,7 +1420,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for map collection",
+                "name": {
+                  "literal": {
+                    "value": "Review for map collection"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1514,7 +1554,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review for null collection",
+                "name": {
+                  "literal": {
+                    "value": "Review for null collection"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

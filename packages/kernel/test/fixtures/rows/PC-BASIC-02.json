@@ -265,7 +265,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm start date",
+                "name": {
+                  "literal": {
+                    "value": "Confirm start date"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -445,7 +449,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Create account",
+                "name": {
+                  "literal": {
+                    "value": "Create account"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

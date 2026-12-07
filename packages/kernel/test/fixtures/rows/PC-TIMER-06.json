@@ -290,7 +290,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review the application",
+                "name": {
+                  "literal": {
+                    "value": "Review the application"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -444,7 +448,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Send a nudge",
+                "name": {
+                  "literal": {
+                    "value": "Send a nudge"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -528,7 +536,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Escalate the review",
+                "name": {
+                  "literal": {
+                    "value": "Escalate the review"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -612,7 +624,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Abandon the review",
+                "name": {
+                  "literal": {
+                    "value": "Abandon the review"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -696,7 +712,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "File the review",
+                "name": {
+                  "literal": {
+                    "value": "File the review"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -904,7 +924,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Ping the sender",
+                "name": {
+                  "literal": {
+                    "value": "Ping the sender"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -988,7 +1012,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Chase the sender",
+                "name": {
+                  "literal": {
+                    "value": "Chase the sender"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1227,7 +1255,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Ping the checker",
+                "name": {
+                  "literal": {
+                    "value": "Ping the checker"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1311,7 +1343,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Chase the checker",
+                "name": {
+                  "literal": {
+                    "value": "Chase the checker"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1395,7 +1431,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "File the check",
+                "name": {
+                  "literal": {
+                    "value": "File the check"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1641,7 +1681,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect the north wing",
+                "name": {
+                  "literal": {
+                    "value": "Inspect the north wing"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1698,7 +1742,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Inspect the south wing",
+                "name": {
+                  "literal": {
+                    "value": "Inspect the south wing"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1809,7 +1857,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Nudge the inspectors",
+                "name": {
+                  "literal": {
+                    "value": "Nudge the inspectors"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1893,7 +1945,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Escalate the inspection",
+                "name": {
+                  "literal": {
+                    "value": "Escalate the inspection"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1977,7 +2033,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "File the inspection",
+                "name": {
+                  "literal": {
+                    "value": "File the inspection"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -2091,7 +2151,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Collect the signature",
+                "name": {
+                  "literal": {
+                    "value": "Collect the signature"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -2181,7 +2245,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Chase the signature",
+                "name": {
+                  "literal": {
+                    "value": "Chase the signature"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -2265,7 +2333,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Check the signature",
+                "name": {
+                  "literal": {
+                    "value": "Check the signature"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -2404,7 +2476,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Carry out the check",
+                "name": {
+                  "literal": {
+                    "value": "Carry out the check"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

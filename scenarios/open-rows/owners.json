@@ -288,6 +288,9 @@
   "gateway-composition-matrix": [
     "PC-CF-08"
   ],
+  "human-task-field-expressions": [
+    "PC-HUM-02"
+  ],
   "human-task-metadata-composition": [
     "PC-HUM-02"
   ],

@@ -582,7 +582,7 @@ test("every User Task assignment and date attribute the BPMN sets is populated",
   const p = await program(model(`<bpmn:userTask id="U" name="N" camunda:assignee="\${who}" camunda:candidateUsers="a, b" camunda:candidateGroups="g"
     camunda:formKey="form" camunda:dueDate="2030-01-01" camunda:followUpDate="\${later}" camunda:priority="7"/>`));
   assert.deepEqual(element(p, "U").activity.payload.work.user.payload, {
-    name: "N",
+    name: { literal: { value: "N" } },
     assignee: { expression: { body: { variable: { name: "who" } } } },
     candidateUsers: [{ literal: { value: "a" } }, { literal: { value: "b" } }],
     candidateGroups: [{ literal: { value: "g" } }],
@@ -658,6 +658,16 @@ test("a candidate list's entries are trimmed as Java's String.trim trims them, a
   assert.deepEqual(user.candidateGroups, [{ literal: { value: "g" } }, { literal: { value: "h " } }]);
   const empty = await program(model(`<bpmn:userTask id="U" camunda:candidateGroups=""/>`));
   assert.deepEqual(element(empty, "U").activity.payload.work.user.payload.candidateGroups, []);
+});
+
+test("a candidate list keeps a comma after `$` or `{` until `}` closes it, as CIB's parseCommaSeparatedList does", async () => {
+  const p = await program(model(`<bpmn:userTask id="U" camunda:candidateUsers="a,\${x ? 'p,q' : 'r'},$s,t, \${y}"
+    camunda:candidateGroups="cost$center,finance" name="Review \${caseId}"/>`));
+  const user = element(p, "U").activity.payload.work.user.payload;
+  assert.deepEqual((user.candidateUsers as Json[]).map((entry) => Object.keys(entry)[0]), ["literal", "expression", "expression"]);
+  assert.deepEqual(user.candidateUsers[0], { literal: { value: "a" } });
+  assert.deepEqual(user.candidateGroups, [{ literal: { value: "cost$center,finance" } }]);
+  assert.ok("expression" in (user.name as Json), "a name holding an expression marker is read as an expression");
 });
 
 test("error and escalation variables are read from their event definitions", async () => {

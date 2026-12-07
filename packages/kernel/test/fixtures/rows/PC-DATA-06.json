@@ -151,7 +151,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Decide credit application",
+                "name": {
+                  "literal": {
+                    "value": "Decide credit application"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

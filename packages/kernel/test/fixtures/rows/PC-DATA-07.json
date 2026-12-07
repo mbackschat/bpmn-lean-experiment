@@ -417,7 +417,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Assess applicant",
+                "name": {
+                  "literal": {
+                    "value": "Assess applicant"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -606,7 +610,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Verify source of funds",
+                "name": {
+                  "literal": {
+                    "value": "Verify source of funds"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -690,7 +698,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Collect tax residency form",
+                "name": {
+                  "literal": {
+                    "value": "Collect tax residency form"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -826,7 +838,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Standard verification",
+                "name": {
+                  "literal": {
+                    "value": "Standard verification"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -913,7 +929,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Open account",
+                "name": {
+                  "literal": {
+                    "value": "Open account"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

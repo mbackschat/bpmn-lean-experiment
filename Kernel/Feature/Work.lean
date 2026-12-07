@@ -84,21 +84,116 @@ def completionOutputs (ctx : Ctx) (nowMs : Nat) (unconsumed : ResultValues) (map
         if names.any (fun name => fills (values.filter (·.1 != name))) then .error (.rejected "undeclared-output")
         else .ok written
 
-/-- A field's literal value; admission refuses the expression-valued fields until the Task fields JUEL level. -/
-def literalOf : Option ValueSource → Option String
-  | none => none
-  | some (.literal value) => some value
-  | some (.expression _) => none
+/-- A User Task field's value when the task opens: a literal's text, or an expression's value read from the task's own
+scope after its input mappings (`UserTaskActivityBehavior.java:54-63`, `TaskDecorator#decorate`). A failing evaluation
+throws in CIB, which rolls back the input that opened the task. -/
+def fieldValue (ctx : Ctx) (context : EvalContext) : ValueSource → Except Failure Value
+  | .literal text => .ok (.string text)
+  | .expression body =>
+    match ctx.evaluate context body with
+    | .value value => .ok value
+    | .failure code => .error (.rolledBack code)
+    | .unsupported code => .error (.unsupported code)
 
-/-- What an open User Task publishes, with the inputs it was given: its literal metadata as the model states it, the
-priority as the `int` CIB parses it into (`TaskDecorator#initializeTaskPriority`), whose decimal form admission
-checks. -/
-def userTaskDetail (task : UserWork) (inputs : List (String × Value)) : UserTaskDetail :=
-  let literals (sources : List ValueSource) : List String := sources.filterMap (literalOf ∘ some)
-  { name := task.name, assignee := literalOf task.assignee, candidateUsers := literals task.candidateUsers
-    candidateGroups := literals task.candidateGroups, formKey := task.form.key, formFields := task.form.fields
-    dueDate := literalOf task.dueDate, followUpDate := literalOf task.followUpDate
-    priority := (literalOf task.priority).bind String.toInt?, inputs }
+/-- An optional field read by `field`; an absent one is unset. -/
+def declaredField {α : Type} (ctx : Ctx) (context : EvalContext) (field : Value → Except Failure (Option α)) :
+    Option ValueSource → Except Failure (Option α)
+  | none => .ok none
+  | some source => do field (← fieldValue ctx context source)
+
+/-- The name or the assignee, which CIB casts to a String (`TaskDecorator.java:66-72`, `:154-158`): `null` leaves it
+unset, and another type throws a `ClassCastException`, which rolls back the input that opened the task. -/
+def textField (code : String) : Value → Except Failure (Option String)
+  | .string text => .ok (some text)
+  | .null => .ok none
+  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  | .double _ | .date _ => .error (.unsupported "value-kind")
+  | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
+
+/-- A due or follow-up date (`TaskDecorator.java:82-119`): CIB resolves a String through `DueDateBusinessCalendar`, of
+which the kernel publishes only the `utcInstant` form, which CIB reads as that same instant; `null` leaves the date
+unset, and a value neither a String nor a `Date` throws, which rolls back the input that opened the task. -/
+def dateField (code : String) : Value → Except Failure (Option String)
+  | .string text =>
+    -- dynamic-only: a duration from now or a zoned form, resolved against CIB's clock and zone, which a literal date
+    -- states statically (`work.user.dueDate`, `work.user.followUpDate`)
+    if utcInstant text then .ok (some text) else .error (.unsupported "task-date-text")
+  | .null => .ok none
+  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  | .double _ | .date _ => .error (.unsupported "value-kind")
+  | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack code)
+
+/-- The priority (`TaskDecorator.java:121-143`): CIB reads a String through `Integer.parseInt` (`taskPriority?`) and a
+Number through `intValue`, which truncates and wraps outside `int`; a failing parse and a value neither a String nor a
+Number throw, which rolls back the input that opened the task. -/
+def priorityField (value : Value) : Except Failure (Option Int) :=
+  let within (n : Int) : Except Failure (Option Int) :=
+    -- dynamic-only: CIB's `intValue` keeps the low 32 bits, a wrapped priority the kernel does not publish
+    if withinJavaInt n then .ok (some n) else .error (.unsupported "task-priority-range")
+  match value with
+  | .string text =>
+    -- dynamic-only: `Integer.parseInt` reads Unicode digits the kernel does not decide
+    if !isAscii text then .error (.unsupported "task-priority-text")
+    else match taskPriority? text, parseJavaInt? text with
+      | some n, _ => .ok (some n)
+      -- dynamic-only: a `+` sign Java reads and the kernel refuses, as for a literal (`work.user.priority`)
+      | none, some _ => .error (.unsupported "task-priority-sign")
+      | none, none => .error (.rolledBack "task-priority-text")
+  | .int n => within n
+  | .decimal coefficient scale =>
+    -- dynamic-only: CIB's `BigDecimal.intValue` truncates a fraction
+    if coefficient % 10 ^ scale != 0 then .error (.unsupported "task-priority-fraction")
+    else within (coefficient / 10 ^ scale)
+  -- dynamic-only: CIB keeps its own default priority, which the kernel does not publish
+  | .null => .error (.unsupported "task-priority-default")
+  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  | .double _ | .date _ => .error (.unsupported "value-kind")
+  | .bool _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-priority-type")
+
+/-- One member of a candidate Collection, which CIB casts to a String as it adds it (`TaskEntity.java:797-813`). -/
+def candidateMember : Value → Except Failure String
+  | .string text => .ok text
+  -- dynamic-only: the cast passes `null`, which CIB adds as an identity link naming neither a user nor a group
+  | .null => .error (.unsupported "task-candidate-null")
+  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  | .double _ | .date _ => .error (.unsupported "value-kind")
+  | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "task-candidate-type")
+
+/-- One candidate entry's identifiers (`TaskDecorator.java:162-200`): a String split by `candidateSplit`, a Collection
+taken member by member; `null` and any other value throw, which rolls back the input that opened the task. -/
+def candidateField (value : Value) : Except Failure (List String) :=
+  match value with
+  | .string text => .ok (candidateSplit text)
+  | .stringList items => .ok items
+  | .list items => items.mapM candidateMember
+  -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+  | .double _ | .date _ => .error (.unsupported "value-kind")
+  | .null | .bool _ | .int _ | .decimal _ _ | .map _ => .error (.rolledBack "task-candidate-type")
+
+/-- Every candidate entry's identifiers, in entry order. -/
+def candidates (ctx : Ctx) (context : EvalContext) (entries : List ValueSource) : Except Failure (List String) := do
+  let found ← entries.mapM fun entry => do candidateField (← fieldValue ctx context entry)
+  let found := found.flatten
+  -- dynamic-only: CIB publishes an empty entry as a candidate with the empty ID, which the canonical result cannot
+  -- hold, as for a literal (`work.user.emptyCandidate`, CIB-EXT-0011)
+  if found.any String.isEmpty then .error (.unsupported "task-candidate-empty") else .ok found
+
+/-- What an open User Task publishes, with the inputs it was given: each field read in CIB's order
+(`TaskDecorator.java:48-64`, `:145-152`), from `context`, the task's own scope. A description is never read: it is
+inert or refused (`TaskDescription`). -/
+def userTaskDetail (ctx : Ctx) (context : EvalContext) (task : UserWork) (inputs : List (String × Value)) :
+    Except Failure UserTaskDetail := do
+  let name ← declaredField ctx context (textField "task-name-type") task.name
+  let dueDate ← declaredField ctx context (dateField "task-date-type") task.dueDate
+  let followUpDate ← declaredField ctx context (dateField "task-date-type") task.followUpDate
+  let priority ← declaredField ctx context priorityField task.priority
+  let assignee ← declaredField ctx context (textField "task-assignee-type") task.assignee
+  let candidateUsers ← candidates ctx context task.candidateUsers
+  let candidateGroups ← candidates ctx context task.candidateGroups
+  .ok
+    { name := name, assignee := assignee, candidateUsers := candidateUsers, candidateGroups := candidateGroups
+      formKey := task.form.key, formFields := task.form.fields
+      dueDate := dueDate, followUpDate := followUpDate, priority := priority, inputs := inputs }
 
 /-- Enter the Activity's local-variable scope when it has inputs (CIB-EXT-0015): the completion pipeline disposes of it
 with the Activity. -/
@@ -154,7 +249,9 @@ def arriveActivity (hooks : WorkHooks) (ctx : Ctx) (header : Header) (payload : 
       (activityScope ctx state occurrence.id occurrence.scope) [] []
     .ok (state.signal (.complete occurrence.id .outgoing written .outward))
   | .manual => .ok (complete state)
-  | .user task => .ok (openWork (.userTask (userTaskDetail task inputs)) header payload occurrence state)
+  | .user task => do
+    let detail ← userTaskDetail ctx (state.evalContext ctx.program (state.ownScope occurrence.id occurrence.scope)) task inputs
+    .ok (openWork (.userTask detail) header payload occurrence state)
   | .receive work => do
     if !begunByToken then .error (.unsupported "scope-implicit-start") else
     .ok (openWork (.message { channel := work.message.channel, payload := !work.dataOutputs.isEmpty }) header payload

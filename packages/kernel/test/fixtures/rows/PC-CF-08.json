@@ -478,7 +478,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Fast check",
+                "name": {
+                  "literal": {
+                    "value": "Fast check"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -535,7 +539,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Standard check",
+                "name": {
+                  "literal": {
+                    "value": "Standard check"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

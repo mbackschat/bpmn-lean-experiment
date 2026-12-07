@@ -384,7 +384,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Pack equipment",
+                "name": {
+                  "literal": {
+                    "value": "Pack equipment"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -441,7 +445,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Book courier",
+                "name": {
+                  "literal": {
+                    "value": "Book courier"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

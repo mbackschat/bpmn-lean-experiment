@@ -369,7 +369,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Measure",
+                "name": {
+                  "literal": {
+                    "value": "Measure"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -597,7 +601,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Plain check",
+                "name": {
+                  "literal": {
+                    "value": "Plain check"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -684,7 +692,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Decide",
+                "name": {
+                  "literal": {
+                    "value": "Decide"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -793,7 +805,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Audit",
+                "name": {
+                  "literal": {
+                    "value": "Audit"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

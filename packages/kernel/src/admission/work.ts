@@ -34,7 +34,10 @@ import {
   elementActivity,
   elementEnvelope,
   multiInstanceCounterNames,
-  parseJavaInt,
+  candidateSplit,
+  taskPriority,
+  utcInstant,
+  Evaluator,
   utf8ByteSize,
   ImplementationFamily,
   ImplementationKeys,
@@ -59,6 +62,7 @@ import {
   type StartPayload,
   type UserWork,
   type ValueSource,
+  type Expression,
   type Work,
   itemRefEquals,
 } from "../il/types.js";
@@ -400,50 +404,19 @@ function expressionText(value: string): boolean {
   return value.includes("${") || value.includes("#{");
 }
 
-/** The number the `count` decimal digits of `chars` from `start` spell, when they are all digits. */
-function digitsAt(chars: readonly string[], start: number, count: number): number | null {
-  const part = chars.slice(start, start + count);
-  if (part.length !== count || !part.every((char) => char >= "0" && char <= "9")) return null;
-  return part.reduce((number, char) => number * 10 + (char.charCodeAt(0) - 48), 0);
-}
-
-function daysIn(year: number, month: number): number {
-  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
-  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
-}
-
 /**
- * `YYYY-MM-DDTHH:MM:SSZ`, a calendar instant in UTC: the one date form CIB reads as the same instant on every engine,
- * since it reads a form without offset in the JVM's zone and one starting with `P` as a duration from now
- * (`DueDateBusinessCalendar#resolveDuedate`, `DateTimeUtil#parseDate`), and its projection prints it back unchanged.
+ * A User Task field under the profile's evaluator: a literal `admitted` reads, or under `Evaluator.Juel` an expression the
+ * Task fields level reads (`reading`), which `userTaskDetail` in `feature/work.ts` evaluates when the task opens; under
+ * Simple Boolean an expression is refused as `refusal`.
  */
-function utcInstant(value: string): boolean {
-  const chars = [...value];
-  const charAt = (index: number, char: string): boolean => chars[index] === char;
-  const [year, month, day, hour, minute, second] = [[0, 4], [5, 2], [8, 2], [11, 2], [14, 2], [17, 2]]
-    .map(([start, count]) => digitsAt(chars, start!, count!));
-  if (year == null || month == null || day == null || hour == null || minute == null || second == null) return false;
-  return chars.length === 20 && charAt(4, "-") && charAt(7, "-") && charAt(10, "T") && charAt(13, ":") && charAt(16, ":") &&
-    charAt(19, "Z") && 0 < year && 0 < month && month <= 12 && 0 < day && day <= daysIn(year, month) && hour < 24 &&
-    minute < 60 && second < 60;
-}
-
-/**
- * A decimal Java `int`, optionally negative: CIB parses a literal priority with `Integer.parseInt`
- * (`TaskDecorator#initializeTaskPriority`); a `+` sign, which Java also reads, is refused rather than carried.
- */
-function javaInt(value: string): boolean {
-  return !value.startsWith("+") && parseJavaInt(value) !== null;
-}
-
-/** A field's literal value satisfies `admitted`; an expression waits for the Task fields JUEL level. */
-function literalField(admitted: (value: string) => boolean, source: ValueSource | null): boolean {
-  if (source === null) return true;
+function taskField(options: ProfileOptions, reading: (expression: Expression) => string | null, refusal: string,
+  admitted: (value: string) => boolean, source: ValueSource | null): string | null {
+  if (source === null) return null;
   switch (source.tag) {
     case ValueSourceTag.Literal:
-      return admitted(source.value);
+      return admitted(source.value) ? null : refusal;
     case ValueSourceTag.Expression:
-      return false;
+      return options.evaluator === Evaluator.Juel ? reading(source.body) : refusal;
   }
   return assertNever(source);
 }
@@ -490,28 +463,43 @@ export function startExtensions(options: ProfileOptions, initial: boolean, paylo
 }
 
 /**
- * The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task fields
- * JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
- * evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written. A candidate entry that Java's
- * `trim` leaves empty CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
+ * The User Task fields (PC-HUM-02), each a literal or, at the Task fields level, an expression (`taskField`); a literal
+ * date outside `utcInstant` and a literal priority outside `taskPriority` stay refused. The name is one of them: pinned
+ * CIB evaluates it (`BpmnParse.java:2829-2831`). A literal candidate entry CIB splits into an empty entry, one Java's
+ * `trim` left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
  * (CIB-EXT-0011).
  */
-function userTask(options: ProfileOptions, task: UserWork): string | null {
+function userTask(options: ProfileOptions, reading: (expression: Expression) => string | null, task: UserWork): string | null {
   const always = (): boolean => true;
-  if (!literalField(always, task.assignee)) return "work.user.assignee";
-  if ([...task.candidateUsers, ...task.candidateGroups].some((entry) => literalField((value) => value.length === 0, entry))) {
-    return "work.user.emptyCandidate";
-  }
-  if (!task.candidateUsers.every((user) => literalField(always, user))) return "work.user.candidateUsers";
+  const field = (refusal: string, admitted: (value: string) => boolean, source: ValueSource | null): string | null =>
+    taskField(options, reading, refusal, admitted, source);
+  const splitsEmpty = (entry: ValueSource): boolean => {
+    switch (entry.tag) {
+      case ValueSourceTag.Literal:
+        return candidateSplit(entry.value).some((name) => name.length === 0);
+      case ValueSourceTag.Expression:
+        return false;
+    }
+    return assertNever(entry);
+  };
+  const assignee = field("work.user.assignee", always, task.assignee);
+  const users = task.candidateUsers.reduce<string | null>((found, user) => found ?? field("work.user.candidateUsers", always, user), null);
+  const dueDate = field("work.user.dueDate", utcInstant, task.dueDate);
+  const followUpDate = field("work.user.followUpDate", utcInstant, task.followUpDate);
+  const priority = field("work.user.priority", (value) => taskPriority(value) !== null, task.priority);
+  const groups = task.candidateGroups.reduce<string | null>(
+    (found, group) => found ?? field("work.user.candidateGroupExpression", always, group), null);
+  if (assignee !== null) return assignee;
+  if ([...task.candidateUsers, ...task.candidateGroups].some(splitsEmpty)) return "work.user.emptyCandidate";
+  if (users !== null) return users;
   const refusedForm = form(userFormCodes, task.form);
   if (refusedForm !== null) return refusedForm;
-  if (!literalField(utcInstant, task.dueDate)) return "work.user.dueDate";
-  if (!literalField(utcInstant, task.followUpDate)) return "work.user.followUpDate";
-  if (!literalField(javaInt, task.priority)) return "work.user.priority";
-  if (!task.candidateGroups.every((group) => literalField(always, group))) return "work.user.candidateGroupExpression";
+  if (dueDate !== null) return dueDate;
+  if (followUpDate !== null) return followUpDate;
+  if (priority !== null) return priority;
+  if (groups !== null) return groups;
   if (options.taskDescription === TaskDescription.Published && task.description !== null) return "work.user.description";
-  if (task.name !== null && expressionText(task.name)) return "work.user.name";
-  return null;
+  return field("work.user.name", always, task.name);
 }
 
 /**
@@ -598,14 +586,14 @@ function loopedCallInputs(envelope: Envelope, work: CallWork): string | null {
     : null;
 }
 
-function work(program: Program, header: Header, payload: ActivityPayload): string | null {
+function work(program: Program, header: Header, payload: ActivityPayload, reading: (expression: Expression) => string | null): string | null {
   const assigned = payload.work;
   switch (assigned.tag) {
     case WorkTag.None:
     case WorkTag.Manual:
       return null;
     case WorkTag.User:
-      return userTask(program.options, assigned.payload);
+      return userTask(program.options, reading, assigned.payload);
     case WorkTag.Receive:
       return receive(program.options, assigned.payload, payload.envelope);
     case WorkTag.Service:
@@ -622,7 +610,12 @@ function work(program: Program, header: Header, payload: ActivityPayload): strin
   return assertNever(assigned);
 }
 
-export function activity(program: Program, header: Header, payload: ActivityPayload): string | null {
+/**
+ * `reading` is how the Task fields level reads an expression at the element's site (`loopAt` in `admission/data.ts`),
+ * which the admission registry passes, since admission modules do not import each other.
+ */
+export function activity(program: Program, header: Header, payload: ActivityPayload,
+  reading: (expression: Expression) => string | null): string | null {
   const read = traits(payload.work);
-  return work(program, header, payload) ?? delegateRoot(program, read.delegateRoot) ?? workEnvelope(program.options, read, payload.envelope);
+  return work(program, header, payload, reading) ?? delegateRoot(program, read.delegateRoot) ?? workEnvelope(program.options, read, payload.envelope);
 }

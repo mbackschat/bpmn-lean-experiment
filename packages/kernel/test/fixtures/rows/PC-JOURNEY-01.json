@@ -264,7 +264,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Enter the invoice",
+                "name": {
+                  "literal": {
+                    "value": "Enter the invoice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -405,7 +409,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Approve the invoice",
+                "name": {
+                  "literal": {
+                    "value": "Approve the invoice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

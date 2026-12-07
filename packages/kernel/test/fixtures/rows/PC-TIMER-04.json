@@ -288,7 +288,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review the batch",
+                "name": {
+                  "literal": {
+                    "value": "Review the batch"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

@@ -446,7 +446,7 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
             Data.mappings(program.options.evaluator, site(program, header.id), call.outputs) ??
             firstOf(call.businessKeys, (key) => Data.valueSource(program.options.evaluator, site(program, header.id), true, key)) ??
             Data.copies(program.options.deploymentErrors, [...call.inputs, ...call.outputs])),
-        () => Work.activity(program, header, payload),
+        () => Work.activity(program, header, payload, (expression) => Data.loopAt(site(program, header.id), expression)),
         () => activityOrigin(program, header, payload),
         () => handlerPlacement(program, header, payload.envelope, false),
         () => (loop === null ? null

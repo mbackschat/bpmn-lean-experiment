@@ -151,7 +151,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review invoice",
+                "name": {
+                  "literal": {
+                    "value": "Review invoice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

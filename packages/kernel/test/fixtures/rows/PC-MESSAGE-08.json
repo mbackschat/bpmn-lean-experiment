@@ -296,7 +296,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review settlement",
+                "name": {
+                  "literal": {
+                    "value": "Review settlement"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

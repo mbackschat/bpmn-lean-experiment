@@ -264,7 +264,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Do the work",
+                "name": {
+                  "literal": {
+                    "value": "Do the work"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -474,7 +478,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the notice",
+                "name": {
+                  "literal": {
+                    "value": "Handle the notice"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

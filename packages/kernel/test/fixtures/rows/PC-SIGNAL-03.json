@@ -396,7 +396,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Serve the customer",
+                "name": {
+                  "literal": {
+                    "value": "Serve the customer"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -598,7 +602,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the call in the region",
+                "name": {
+                  "literal": {
+                    "value": "Handle the call in the region"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -709,7 +717,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the call on the boundary",
+                "name": {
+                  "literal": {
+                    "value": "Handle the call on the boundary"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

@@ -389,7 +389,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review the case",
+                "name": {
+                  "literal": {
+                    "value": "Review the case"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -539,7 +543,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Send a reminder",
+                "name": {
+                  "literal": {
+                    "value": "Send a reminder"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -656,7 +664,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the overdue case",
+                "name": {
+                  "literal": {
+                    "value": "Handle the overdue case"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

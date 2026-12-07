@@ -265,7 +265,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Schedule pickup",
+                "name": {
+                  "literal": {
+                    "value": "Schedule pickup"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -433,7 +437,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Record condition",
+                "name": {
+                  "literal": {
+                    "value": "Record condition"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

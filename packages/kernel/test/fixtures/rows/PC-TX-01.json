@@ -341,7 +341,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Do the step",
+                "name": {
+                  "literal": {
+                    "value": "Do the step"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

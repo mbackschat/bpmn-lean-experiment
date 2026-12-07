@@ -390,7 +390,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Book the flight",
+                "name": {
+                  "literal": {
+                    "value": "Book the flight"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -474,7 +478,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Book the hotel",
+                "name": {
+                  "literal": {
+                    "value": "Book the hotel"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -678,7 +686,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Confirm the booking",
+                "name": {
+                  "literal": {
+                    "value": "Confirm the booking"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -771,7 +783,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Continue",
+                "name": {
+                  "literal": {
+                    "value": "Continue"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -855,7 +871,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the cancellation",
+                "name": {
+                  "literal": {
+                    "value": "Handle the cancellation"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -939,7 +959,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the booking error",
+                "name": {
+                  "literal": {
+                    "value": "Handle the booking error"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1023,7 +1047,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Undo the flight",
+                "name": {
+                  "literal": {
+                    "value": "Undo the flight"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -1088,7 +1116,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Undo the hotel",
+                "name": {
+                  "literal": {
+                    "value": "Undo the hotel"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],

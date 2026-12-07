@@ -151,7 +151,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Review the account",
+                "name": {
+                  "literal": {
+                    "value": "Review the account"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
@@ -270,7 +274,11 @@
           "work": {
             "user": {
               "payload": {
-                "name": "Handle the level condition",
+                "name": {
+                  "literal": {
+                    "value": "Handle the level condition"
+                  }
+                },
                 "assignee": null,
                 "candidateUsers": [],
                 "candidateGroups": [],
