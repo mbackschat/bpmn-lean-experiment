@@ -139,7 +139,11 @@ def entryRows : List Field := [
   content ``Kernel.BroadcastIntent.address,
   ordered ``Kernel.BroadcastIntent.variables "the throw's payload in the order its one unit evaluated the model's mappings",
   content ``Kernel.BroadcastIntent.businessKey,
-  content ``Kernel.BroadcastIntent.origin]
+  content ``Kernel.BroadcastIntent.origin,
+  content ``Kernel.BroadcastIntent.issuer,
+  -- `Issuer`
+  content ``Kernel.Issuer.userId,
+  ordered ``Kernel.Issuer.groupIds "the groups as the one issuing call names them (`IdentityService#setAuthentication`), an input's data, never an order of entry across units"]
 
 /-- The rows of the journal, the draft and the failure. -/
 def journalRows : List Field := [
