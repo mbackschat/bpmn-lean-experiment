@@ -25,12 +25,12 @@ structure Reference where
 /-- What a throw's admission asks of its site, which the registry fills from the other admissions at that site: a
 Signal address's refusal (`Kernel.Admission.Subscriptions.signalAddress`, the one rule catches, starts and throws
 share), an Events-level expression's refused as the given code, its mappings' refusal, a delegate token's
-(`Kernel.Admission.Work.handlerKey`, CIB-LIM-0017), and where a Compensation throw's reference lies. -/
+(`Kernel.Admission.Work.delegateRoot`, CIB-LIM-0017), and where a Compensation throw's reference lies. -/
 structure ThrowSite where
   signalAddress : Option QName → Option ValueSource → Option String := fun _ _ => none
   eventsExpression : String → Expression → Option String := fun _ _ => none
   mappings : List Mapping → Option String := fun _ => none
-  handlerKey : Option String → Option String := fun _ => none
+  delegateRoot : Option String → Option String := fun _ => none
   reference : ElementId → Reference := fun _ => { level := .elsewhere, activity := false }
 
 /-- A CIB business key expression: a String literal, else read at the Events level. -/
@@ -62,8 +62,8 @@ standards profile refuses it bound, by a CIB handler attribute, or unbound, wher
 refused under every profile: CIB never executes them. CIB resolves a bound throw's delegate token as a Service
 Task's, so a declared name equal to it is refused as one (CIB-LIM-0017), and a token no binding matched, which the reader
 carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051). What else CIB would run for it, a declared
-implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation or a
-listener (`BpmnParse.java:1643-1653`, `3174-3184`, `4432-4523`), is refused first under every profile, as CIB's runs are
+implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation, a
+listener or a field injection (`BpmnParse.java:1643-1653`, `3174-3184`, `4432-4523`), is refused first under every profile, as CIB's runs are
 not modeled. -/
 def messageThrow (options : ProfileOptions) (site : ThrowSite) (record : MessageThrow) : Option String :=
   if record.implementation.isSome then some "throw.message.implementation"
@@ -72,14 +72,16 @@ def messageThrow (options : ProfileOptions) (site : ThrowSite) (record : Message
       record.structuredOutputs.isEmpty) then some "throw.message.ioMapping"
   else if record.asyncBefore || record.asyncAfter then some "throw.message.asynchronous"
   else if !record.listeners.isEmpty then some "throw.message.listener"
+  else if !record.fields.isEmpty then some "throw.message.field"
   else if !record.payload.isEmpty then some "throw.message.payload"
   else match options.messageThrowForms, record.binding with
     | .refused, some _ => some "throw.message.bound"
     | .refused, none => some "throw.message.unbound"
     | .cibForms, some binding =>
-      if binding.protocol.isEmpty || binding.operation.isEmpty then some "throw.message.unboundImplementation"
-      else site.handlerKey record.handlerKey
-    | .cibForms, none => site.handlerKey record.handlerKey
+      if binding.protocol.isEmpty || binding.operation.isEmpty ||
+          (record.keyed && options.implementationKeys == .refused) then some "throw.message.unboundImplementation"
+      else site.delegateRoot record.delegateRoot
+    | .cibForms, none => site.delegateRoot record.delegateRoot
 
 /-- A Compensation throw's `activityRef` names an Activity visible from the throw (BPMN 2.0.2 §10.7.2, Table 10.94,
 Tables 10.88 and 10.89). CIB resolves it from any Event Sub-Process at the parent's level (CIB-EXT-0047), which

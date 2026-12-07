@@ -217,6 +217,7 @@
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
+    "implementationKeys": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -261,7 +262,8 @@
                   "protocol": "##WebService",
                   "operation": ""
                 },
-                "handlerKey": null,
+                "delegateRoot": null,
+                "fields": [],
                 "recipient": null,
                 "correlation": [],
                 "messageRef": "Message_Notice",

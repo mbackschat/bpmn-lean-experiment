@@ -573,18 +573,19 @@ for (const row of rows) {
   });
 }
 
-test("an external Service Task's topic is part of its declared implementation, which the reader carries and leaves to admission", async () => {
+test("an external Service Task's topic is its handler key, and one without a topic reads as no operation", async () => {
   // `topic` selects nothing in CIB (`BpmnParse#isServiceTaskLike`, :4763-4771); it is the external implementation's
-  // parameter (`:2558`), so it reads with `type`, and the Program is the same with or without it.
+  // parameter (`:2558`), which OD1 makes the handler key; CIB refuses deploying an external task without one (`:2471-2473`).
   const task = (topic: string): string => model(`<bpmn:startEvent id="S"/><bpmn:serviceTask id="T" camunda:type="external"${topic}/>` +
     `<bpmn:endEvent id="E"/>${flow("f1", "S", "T")}${flow("f2", "T", "E")}`);
   const without = await read({ xml: task("") });
   const with_ = await read({ xml: task(` camunda:topic="t"`) });
   assert.equal(without.kind, "read", JSON.stringify(without));
   assert.equal(with_.kind, "read", JSON.stringify(with_));
-  const program = (read: KernelRead): string =>
-    read.kind === "read" ? JSON.stringify(read.program).replace(/"sourceSha256":"[0-9a-f]{64}"/u, "") : read.code;
-  assert.equal(program(with_), program(without));
+  const operation = (read: KernelRead): unknown => read.kind === "read" &&
+    ((read.program as unknown as { elements: ReadonlyArray<{ activity?: { header: { id: string }; payload: { work: { service: { payload: { operation: string } } } } } }> })
+      .elements.find((entry) => entry.activity?.header.id === "T")?.activity?.payload.work.service.payload.operation);
+  assert.deepEqual([operation(without), operation(with_)], ["", "t"]);
   const mail = await read({ xml: task(` camunda:topic="t"`).replace(`camunda:type="external"`, `camunda:type="mail"`) });
   assert.deepEqual(mail.kind === "read" && (mail.program as { retainedExtensions: unknown }).retainedExtensions, [{
     name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "topic" }, elementType: "bpmn:ServiceTask", element: "T",

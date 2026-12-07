@@ -179,7 +179,7 @@ function throwSite(program: Program, header: Header): Propagation.ThrowSite {
     eventsExpression: (refusal, expression) => Subscriptions.eventsExpression(program.options, reading, refusal, expression),
     mappings: (list) => Data.mappings(program.options.evaluator, typed(program, header, [], site(program, header.id)), list) ??
       Data.copies(program.options.deploymentErrors, list),
-    handlerKey: (token) => Work.handlerKey(program, token),
+    delegateRoot: (token) => Work.delegateRoot(program, token),
     reference: (target) => compensationTarget(program, header, target),
   };
 }
@@ -552,7 +552,7 @@ const neutralSite: Propagation.ThrowSite = {
   signalAddress: () => null,
   eventsExpression: () => null,
   mappings: () => null,
-  handlerKey: () => null,
+  delegateRoot: () => null,
   reference: () => ({ level: Propagation.ReferenceLevel.Elsewhere, activity: false }),
 };
 

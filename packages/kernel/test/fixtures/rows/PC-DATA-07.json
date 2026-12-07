@@ -218,6 +218,7 @@
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
+    "implementationKeys": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -728,7 +729,14 @@
               "payload": {
                 "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
                 "operation": "verifyIdentityDocument",
-                "handlerKey": "verifyIdentityDocument",
+                "keyed": false,
+                "declared": {
+                  "family": "delegateExpression",
+                  "text": "${verifyIdentityDocument}"
+                },
+                "delegateRoot": "verifyIdentityDocument",
+                "resultVariable": null,
+                "fields": [],
                 "taskDefinition": false
               }
             }

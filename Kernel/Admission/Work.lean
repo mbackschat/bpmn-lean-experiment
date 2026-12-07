@@ -32,7 +32,7 @@ structure Traits where
   instanceBody : Option Bool := none
   beginsWithoutToken : Bool := false
   raises : Bool := false
-  handlerKey : Option String := none
+  delegateRoot : Option String := none
 
 /-- The targets of the mappings CIB itself performs: every one except a BPMN Data Association, which it never runs. -/
 def writtenTargets (mappings : List Mapping) : List String :=
@@ -52,8 +52,8 @@ def traits : Work → Traits
   | .receive _ => { mapsData := true, instanceBody := some false }
   | .service work =>
     { mapsData := true, compensable := true, instanceBody := some false, beginsWithoutToken := true, raises := true
-      handlerKey := work.handlerKey }
-  | .send work => { raises := true, handlerKey := work.handlerKey }
+      delegateRoot := work.delegateRoot }
+  | .send work => { raises := true, delegateRoot := work.delegateRoot }
   | .script _ => { instanceBody := some false }
   | .rule _ => { mapsData := true }
   | .call _ => { compensable := true, instanceBody := some false, raises := true }
@@ -123,7 +123,7 @@ def declaredNames (program : Program) : List String :=
 
 /-- CIB resolves a delegate token against the variables before its beans (`JuelExpressionManager.java:144-150`), so a
 declared name equal to it shadows the handler and the job fails (CIB-LIM-0017). -/
-def handlerKey (program : Program) : Option String → Option String
+def delegateRoot (program : Program) : Option String → Option String
   | none => none
   | some token => if (declaredNames program).contains token then some "work.handlerKeyName" else none
 
@@ -365,12 +365,30 @@ def script (options : ProfileOptions) (work : ScriptWork) : Option String :=
         | none => some "work.script.source"
         | some source => if sourceExpression source then some "work.script.sourceExpression" else none
 
-/-- Service work without a binding has no handler to invoke (CIB-LIM-0051). The work of a Task carrying the
+/-- A declared implementation's text, which OD1 makes the opaque handler key: one Java's `trim` leaves empty names no
+handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when it
+runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; a topic written as
+an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`, `StringUtil.java:58-61`), a routing the host does
+not model, a forward-compatible restriction. -/
+def declaredImplementation (bounds : Bounds) (declared : DeclaredImplementation) : Option String :=
+  if declared.text.toList.all (· ≤ ' ') then some "work.service.blankImplementation"
+  else if declared.text.utf8ByteSize > bounds.textBytes then some "work.service.implementationTooLong"
+  else if declared.family == .externalTask && sourceExpression declared.text then some "work.service.topicExpression"
+  else none
+
+/-- Service work without a binding has no handler to invoke (CIB-LIM-0051), and so has one whose descriptor the
+declared implementation keys unless the profile selects `ImplementationKeys.opaque` (OD1). The work of a Task carrying the
 `bpmnLean:taskDefinition` extension is refused under `ConfiguredTask.refused`, since CIB ignores the extension and passes
-the Task through (CIB-LIM-0011). -/
+the Task through (CIB-LIM-0011). A result variable is read only beside a `camunda:expression`: CIB refuses one beside a
+class or delegate expression and drops one beside an external task (`BpmnParse.java:2287-2297`, `2553-2561`). Field
+injection is not modeled (scope row 76). -/
 def service (options : ProfileOptions) (work : ServiceWork) : Option String :=
   if work.taskDefinition && options.configuredTask == .refused then some "work.configuredTask"
-  else if work.protocol.isEmpty || work.operation.isEmpty then some "work.service.unboundImplementation" else none
+  else if work.keyed && options.implementationKeys == .refused then some "work.service.unboundImplementation"
+  else (work.declared.bind (declaredImplementation options.bounds)) <|>
+    (if work.resultVariable.isSome && (work.declared.map (·.family)) != some .expression then some "work.service.resultVariable"
+    else if !work.fields.isEmpty then some "work.field"
+    else if work.protocol.isEmpty || work.operation.isEmpty then some "work.service.unboundImplementation" else none)
 
 /-- A looping Call's input Data Associations: the reader reads the loop's item association as the Call's own input from
 the `inputDataItem`, while each instance holds the item under the Data Input that association feeds (BPMN 2.0.2
@@ -395,6 +413,6 @@ def activity (program : Program) (header : Header) (payload : ActivityPayload) :
     | .rule work => ruleAcrossDeployments program header <|> Decision.task program work payload.envelope
     | .call work => loopedCallInputs payload.envelope work <|> call program header work
   let read := traits payload.work
-  work <|> handlerKey program read.handlerKey <|> workEnvelope program.options read payload.envelope
+  work <|> delegateRoot program read.delegateRoot <|> workEnvelope program.options read payload.envelope
 
 end Kernel.Admission.Work

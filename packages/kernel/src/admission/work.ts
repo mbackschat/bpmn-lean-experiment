@@ -34,7 +34,12 @@ import {
   elementEnvelope,
   multiInstanceCounterNames,
   parseJavaInt,
+  utf8ByteSize,
+  ImplementationFamily,
+  ImplementationKeys,
   type ActivityPayload,
+  type Bounds,
+  type DeclaredImplementation,
   type CallBinding,
   type CalledProcess,
   type CallWork,
@@ -72,11 +77,11 @@ export interface Traits {
   readonly instanceBody: boolean | null;
   readonly beginsWithoutToken: boolean;
   readonly raises: boolean;
-  readonly handlerKey: string | null;
+  readonly delegateRoot: string | null;
 }
 
 const noTraits: Traits = {
-  mapsData: false, plainTask: false, compensable: false, instanceBody: null, beginsWithoutToken: false, raises: false, handlerKey: null,
+  mapsData: false, plainTask: false, compensable: false, instanceBody: null, beginsWithoutToken: false, raises: false, delegateRoot: null,
 };
 
 /** The targets of the mappings CIB itself performs: every one except a BPMN Data Association, which it never runs. */
@@ -101,9 +106,9 @@ export function traits(work: Work): Traits {
       return { ...noTraits, mapsData: true, instanceBody: false };
     case WorkTag.Service:
       return { ...noTraits, mapsData: true, compensable: true, instanceBody: false, beginsWithoutToken: true, raises: true,
-        handlerKey: work.payload.handlerKey };
+        delegateRoot: work.payload.delegateRoot };
     case WorkTag.Send:
-      return { ...noTraits, raises: true, handlerKey: work.payload.handlerKey };
+      return { ...noTraits, raises: true, delegateRoot: work.payload.delegateRoot };
     case WorkTag.Script:
       return { ...noTraits, instanceBody: false };
     case WorkTag.Rule:
@@ -205,7 +210,7 @@ function declaredNames(program: Program): string[] {
  * CIB resolves a delegate token against the variables before its beans (`JuelExpressionManager.java:144-150`), so a
  * declared name equal to it shadows the handler and the job fails (CIB-LIM-0017).
  */
-export function handlerKey(program: Program, token: string | null): string | null {
+export function delegateRoot(program: Program, token: string | null): string | null {
   return token !== null && declaredNames(program).includes(token) ? "work.handlerKeyName" : null;
 }
 
@@ -522,12 +527,34 @@ function script(options: ProfileOptions, work: ScriptWork): string | null {
 }
 
 /**
- * Service work without a binding has no handler to invoke (CIB-LIM-0051). The work of a Task carrying the
+ * A declared implementation's text, which OD1 makes the opaque handler key: one Java's `trim` leaves empty names no
+ * handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when
+ * it runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; a topic
+ * written as an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`, `StringUtil.java:58-61`), a
+ * routing the host does not model, a forward-compatible restriction.
+ */
+function declaredImplementation(bounds: Bounds, declared: DeclaredImplementation): string | null {
+  if (/^[\u0000-\u0020]*$/u.test(declared.text)) return "work.service.blankImplementation";
+  if (utf8ByteSize(declared.text) > bounds.textBytes) return "work.service.implementationTooLong";
+  if (declared.family === ImplementationFamily.ExternalTask && sourceExpression(declared.text)) return "work.service.topicExpression";
+  return null;
+}
+
+/**
+ * Service work without a binding has no handler to invoke (CIB-LIM-0051), and so has one whose descriptor the declared
+ * implementation keys unless the profile selects `ImplementationKeys.Opaque` (OD1). The work of a Task carrying the
  * `bpmnLean:taskDefinition` extension is refused under `ConfiguredTask.Refused`, since CIB ignores the extension and
- * passes the Task through (CIB-LIM-0011).
+ * passes the Task through (CIB-LIM-0011). A result variable is read only beside a `camunda:expression`: CIB refuses one
+ * beside a class or delegate expression and drops one beside an external task (`BpmnParse.java:2287-2297`,
+ * `2553-2561`). Field injection is not modeled (scope row 76).
  */
 function service(options: ProfileOptions, work: ServiceWork): string | null {
   if (work.taskDefinition && options.configuredTask === ConfiguredTask.Refused) return "work.configuredTask";
+  if (work.keyed && options.implementationKeys === ImplementationKeys.Refused) return "work.service.unboundImplementation";
+  const declared = work.declared === null ? null : declaredImplementation(options.bounds, work.declared);
+  if (declared !== null) return declared;
+  if (work.resultVariable !== null && work.declared?.family !== ImplementationFamily.Expression) return "work.service.resultVariable";
+  if (work.fields.length > 0) return "work.field";
   return work.protocol.length === 0 || work.operation.length === 0 ? "work.service.unboundImplementation" : null;
 }
 
@@ -570,5 +597,5 @@ function work(program: Program, header: Header, payload: ActivityPayload): strin
 
 export function activity(program: Program, header: Header, payload: ActivityPayload): string | null {
   const read = traits(payload.work);
-  return work(program, header, payload) ?? handlerKey(program, read.handlerKey) ?? workEnvelope(program.options, read, payload.envelope);
+  return work(program, header, payload) ?? delegateRoot(program, read.delegateRoot) ?? workEnvelope(program.options, read, payload.envelope);
 }

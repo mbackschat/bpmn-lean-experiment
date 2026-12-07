@@ -217,6 +217,7 @@
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
+    "implementationKeys": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },

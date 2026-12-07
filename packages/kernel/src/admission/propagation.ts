@@ -1,6 +1,6 @@
 /** Admission of throw Events, transcribed from `Kernel/Admission/Propagation.lean`. A refusal carries a stable code. */
 import {
-  CompensationReferenceScope, ExpressionTag, MappingDialect, MessageThrowForms, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
+  CompensationReferenceScope, ExpressionTag, MappingDialect, MessageThrowForms, ImplementationKeys, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
   assertNever,
   type ElementId, type Expression,
   type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type ValueSource,
@@ -27,13 +27,13 @@ export interface Reference {
  * What a throw's admission asks of its site, which the registry fills from the other admissions at that site: a Signal
  * address's refusal (`admission/subscriptions.ts#signalAddress`, the one rule catches, starts and throws share), an
  * Events-level expression's refused as the given code, its mappings' refusal, a delegate token's
- * (`admission/work.ts#handlerKey`, CIB-LIM-0017), and where a Compensation throw's reference lies.
+ * (`admission/work.ts#delegateRoot`, CIB-LIM-0017), and where a Compensation throw's reference lies.
  */
 export interface ThrowSite {
   readonly signalAddress: (signalRef: QName | null, name: ValueSource | null) => string | null;
   readonly eventsExpression: (refusal: string, expression: Expression) => string | null;
   readonly mappings: (list: readonly Mapping[]) => string | null;
-  readonly handlerKey: (token: string | null) => string | null;
+  readonly delegateRoot: (token: string | null) => string | null;
   readonly reference: (target: ElementId) => Reference;
 }
 
@@ -73,8 +73,8 @@ function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThr
  * refused under every profile: CIB never executes them. CIB resolves a bound throw's delegate token as a Service Task's,
  * so a declared name equal to it is refused as one (CIB-LIM-0017), and a token no binding matched, which the reader
  * carries as an empty operation, as an unbound Service Task is (CIB-LIM-0051). What else CIB would run for it, a
- * declared implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation
- * or a listener (`BpmnParse.java:1643-1653`, `3174-3184`, `4432-4523`), is refused first under every profile, as CIB's
+ * declared implementation other than a delegate expression, a result variable, parameters, an asynchronous continuation,
+ * a listener or a field injection (`BpmnParse.java:1643-1653`, `3174-3184`, `4432-4523`), is refused first under every profile, as CIB's
  * runs are not modeled.
  */
 function messageThrow(options: ProfileOptions, site: ThrowSite, record: MessageThrow): string | null {
@@ -85,15 +85,17 @@ function messageThrow(options: ProfileOptions, site: ThrowSite, record: MessageT
   }
   if (record.asyncBefore || record.asyncAfter) return "throw.message.asynchronous";
   if (record.listeners.length > 0) return "throw.message.listener";
+  if (record.fields.length > 0) return "throw.message.field";
   if (record.payload.length > 0) return "throw.message.payload";
   switch (options.messageThrowForms) {
     case MessageThrowForms.Refused:
       return record.binding === null ? "throw.message.unbound" : "throw.message.bound";
     case MessageThrowForms.CibForms:
-      if (record.binding !== null && (record.binding.protocol.length === 0 || record.binding.operation.length === 0)) {
+      if (record.binding !== null && (record.binding.protocol.length === 0 || record.binding.operation.length === 0 ||
+          (record.keyed && options.implementationKeys === ImplementationKeys.Refused))) {
         return "throw.message.unboundImplementation";
       }
-      return site.handlerKey(record.handlerKey);
+      return site.delegateRoot(record.delegateRoot);
   }
   return assertNever(options.messageThrowForms);
 }

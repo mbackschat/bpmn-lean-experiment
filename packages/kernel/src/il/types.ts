@@ -22,7 +22,7 @@ import {
 } from "./types/reference.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
-import type { EffectBinding, ItemDecl, MessageTrigger } from "./types/message.js";
+import type { EffectBinding, FieldInjection, ItemDecl, MessageTrigger } from "./types/message.js";
 import { type FormRef, type Work, workIsService, workIsUser, workReader, workReceive } from "./types/work.js";
 export { integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, withinJavaInt } from "./types/lexical.js";
 export {
@@ -37,7 +37,7 @@ export {
   MultiInstanceBinding, ResultValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount,
   CollectionRead, multiInstanceCounterNames, BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames,
   ScopeStart, SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms,
-  DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows,
+  DeploymentErrors, HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows, ImplementationKeys,
   defaultBounds, ExtensionForm, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {
@@ -50,10 +50,10 @@ export {
   definitionRefEligibleFor, type ProgramIdentity,
 } from "./types/reference.js";
 export { assertNever };
-export type { CorrelationCriterion, EffectBinding, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
+export type { CorrelationCriterion, EffectBinding, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
 export { itemRefEquals } from "./types/message.js";
 export {
-  DecisionResultMapping, type FormRef, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
+  DecisionResultMapping, type DeclaredImplementation, type FormRef, ImplementationFamily, type ReceiveWork, type RuleWork, type ScriptWork, type SendWork, type ServiceWork, type UserWork, type Work,
   WorkTag, workCall, workIsService, workIsUser, workReceive, workResults,
 } from "./types/work.js";
 
@@ -259,17 +259,20 @@ export interface ExecutionListener {
 }
 
 /**
- * `binding = null` is an unbound pass-through (PC-MESSAGE-09); `handlerKey` as `ServiceWork.handlerKey`. CIB runs a
+ * `binding = null` is an unbound pass-through (PC-MESSAGE-09); `delegateRoot` as `ServiceWork.delegateRoot`. CIB runs a
  * bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
  * `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
  * `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable`
  * as `ScriptWork.resultVariable`; the `camunda:inputOutput` parameters and asynchronous continuations as `Envelope`'s;
- * and its execution listeners. Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
- * `.asynchronous`, `.listener`).
+ * its execution listeners, and the `camunda:field` injections beside a delegate expression. Admission refuses each
+ * (`throw.message.implementation`, `.resultVariable`, `.ioMapping`, `.asynchronous`, `.listener`, `.field`).
  */
 export interface MessageThrow {
   readonly binding: EffectBinding | null;
-  readonly handlerKey: string | null;
+  /** As `ServiceWork.keyed`, for `binding`. */
+  readonly keyed: boolean;
+  readonly delegateRoot: string | null;
+  readonly fields: readonly FieldInjection[];
   readonly payload: readonly Mapping[];
   readonly implementation: string | null;
   readonly resultVariable: string | null;

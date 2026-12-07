@@ -66,17 +66,45 @@ test("camunda:resultVariableName names the result variable only where camunda:re
   assert.equal(both.script.payload.resultVariable, "sum");
 });
 
-test("a declared delegate that no binding matches reads as no operation", async () => {
-  const work = await workOf(
-    `<bpmn:serviceTask id="U" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="\${noSuchHandler}"/>`);
-  assert.deepEqual([work.service.payload.protocol, work.service.payload.operation], ["urn:bpmn-lean:effect:probe-v1", ""]);
+test("a declared implementation no binding matches reads as its family's protocol keyed by its exact text (OD1)", async () => {
+  const protocol = (family: string): string => `urn:bpmn-lean:effect-protocol:camunda-${family}-v1`;
+  const cases: ReadonlyArray<readonly [string, unknown]> = [
+    [`implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="\${noSuchHandler}"`,
+      [protocol("delegate-expression"), "${noSuchHandler}", { family: "delegateExpression", text: "${noSuchHandler}" }]],
+    [`camunda:class="org.example.Notify"`, [protocol("class"), "org.example.Notify", { family: "javaClass", text: "org.example.Notify" }]],
+    [`camunda:expression=" #{notifier.send()} "`,
+      [protocol("expression"), " #{notifier.send()} ", { family: "expression", text: " #{notifier.send()} " }]],
+    [`camunda:type="External" camunda:topic="invoices"`, [protocol("external-task"), "invoices", { family: "externalTask", text: "invoices" }]],
+  ];
+  for (const [declared, expected] of cases) {
+    const work = await workOf(`<bpmn:serviceTask id="U" ${declared}/>`);
+    assert.deepEqual([work.service.payload.protocol, work.service.payload.operation, work.service.payload.declared], expected, declared);
+  }
 });
 
-test("a Java class or expression that no binding matches reads as no operation", async () => {
-  for (const declared of [`camunda:class="org.example.Notify"`, `camunda:expression="\${notifier.send()}"`]) {
+test("only a descriptor the declared implementation itself keys is marked keyed, never a binding's", async () => {
+  const family = await workOf(`<bpmn:serviceTask id="U" camunda:delegateExpression="\${noSuchHandler}"/>`);
+  const builtIn = await workOf(
+    `<bpmn:serviceTask id="U" implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="\${bpmnLeanEffectHandler}"/>`);
+  assert.deepEqual([family.service.payload.keyed, builtIn.service.payload.keyed], [true, false]);
+});
+
+test("a type naming no family, an external one without a topic or a mail task, reads as no operation", async () => {
+  for (const declared of [`camunda:type="external"`, `camunda:type="mail"`, `camunda:type="other"`]) {
     const work = await workOf(`<bpmn:serviceTask id="U" ${declared}/>`);
-    assert.equal(work.service.payload.operation, "", declared);
+    assert.deepEqual([work.service.payload.operation, work.service.payload.declared], ["", null], declared);
   }
+});
+
+test("a result variable and field injections are carried beside the declaration CIB reads them for", async () => {
+  const expression = await workOf(`<bpmn:serviceTask id="U" camunda:expression="\${calc.total()}" camunda:resultVariableName="sum"/>`);
+  assert.deepEqual([expression.service.payload.resultVariable, expression.service.payload.delegateRoot], ["sum", "calc"]);
+  const delegate = await workOf(`<bpmn:serviceTask id="U" camunda:delegateExpression="\${notifier}"><bpmn:extensionElements>` +
+    `<camunda:field name="to" stringValue="ops"/><camunda:field name="subject"><camunda:expression>\${title}</camunda:expression></camunda:field>` +
+    `</bpmn:extensionElements></bpmn:serviceTask>`);
+  assert.deepEqual(delegate.service.payload.fields, [
+    { name: "to", stringValue: "ops", expression: null }, { name: "subject", stringValue: null, expression: "${title}" },
+  ]);
 });
 
 test("a delegate that a built-in binding matches reads as its operation", async () => {

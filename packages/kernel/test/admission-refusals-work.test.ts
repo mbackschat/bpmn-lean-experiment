@@ -90,7 +90,13 @@ const copiedCallee = (program: Json): Json => {
 /** The profile option that selects JavaScript Script Tasks. */
 const javascript = { scriptTask: "javascript" };
 
-export const rows: readonly Row[] = [
+export /** Service work with the given fields over the default binding. */
+const service = (fields: Json): Json => {
+  const work = serviceWork() as { service: { payload: Json } };
+  return { service: { payload: { ...work.service.payload, ...fields } } };
+};
+
+const rows: readonly Row[] = [
   {
     code: "activity.inputMappings",
     description: "an input mapping on a Task without work",
@@ -517,6 +523,35 @@ export const rows: readonly Row[] = [
     description: "a Service Task without an operation under configuredTask = refused, which refuses only the extension's work",
     mutate: (program) => withOptions(withTask(serviceWork("http", ""))(program), { configuredTask: "refused" }),
     control: (program) => withOptions(withTask(serviceWork())(program), { configuredTask: "refused" }),
+  },
+  ...([
+    ["work.service.blankImplementation", "a Service Task whose class Java's trim leaves empty", { family: "javaClass", text: " \t" }],
+    ["work.service.implementationTooLong", "a Service Task whose delegate expression exceeds the text bound",
+      { family: "delegateExpression", text: `\${${"h".repeat(1022)}}` }],
+    ["work.service.topicExpression", "an external Service Task whose topic is an expression", { family: "externalTask", text: " ${topic}" }],
+  ] as const).map(([code, description, declared]): Row => ({
+    code, description,
+    mutate: withTask(service({ declared })),
+    control: withTask(service({ declared: { family: declared.family, text: "invoices" } })),
+  })),
+  {
+    code: "work.service.unboundImplementation",
+    description: "a Service Task its declared class keys, under a profile that selects no handler keys",
+    mutate: withTask(service({ keyed: true, declared: { family: "javaClass", text: "org.example.Notify" } })),
+    control: (program) => withOptions(withTask(service({ keyed: true, declared: { family: "javaClass", text: "org.example.Notify" } }))(program),
+      { implementationKeys: "opaque" }),
+  },
+  {
+    code: "work.service.resultVariable",
+    description: "a Service Task writing its delegate's result to a variable, which CIB refuses beside a delegate expression",
+    mutate: withTask(service({ declared: { family: "delegateExpression", text: "${notifier}" }, resultVariable: "r" })),
+    control: withTask(service({ declared: { family: "expression", text: "${calc.total()}" }, resultVariable: "r" })),
+  },
+  {
+    code: "work.field",
+    description: "a Service Task injecting a field into its delegate",
+    mutate: withTask(service({ fields: [{ name: "to", stringValue: null, expression: "${recipient}" }] })),
+    control: withTask(service({})),
   },
   { code: "work.send", description: "a Send Task", mutate: withTask(sendWork()) },
   {

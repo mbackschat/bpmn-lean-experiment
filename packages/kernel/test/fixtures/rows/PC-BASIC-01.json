@@ -218,6 +218,7 @@
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
+    "implementationKeys": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -260,7 +261,14 @@
               "payload": {
                 "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
                 "operation": "reserveEquipment",
-                "handlerKey": "reserveEquipment",
+                "keyed": false,
+                "declared": {
+                  "family": "delegateExpression",
+                  "text": "${reserveEquipment}"
+                },
+                "delegateRoot": "reserveEquipment",
+                "resultVariable": null,
+                "fields": [],
                 "taskDefinition": false
               }
             }

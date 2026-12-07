@@ -162,7 +162,7 @@ def throwSite (program : Program) (header : Header) : Admission.Propagation.Thro
     mappings := fun list =>
       Admission.Data.mappings program.options.evaluator (typed program header [] (site program (some header.id))) list <|>
         Admission.Data.copies program.options.deploymentErrors list
-    handlerKey := Admission.Work.handlerKey program
+    delegateRoot := Admission.Work.delegateRoot program
     reference := compensationTarget program header }
 
 /-- What an element throws, if it is a throw Event. -/

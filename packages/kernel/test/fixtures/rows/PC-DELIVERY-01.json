@@ -217,6 +217,7 @@
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
+    "implementationKeys": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -344,7 +345,14 @@
               "payload": {
                 "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
                 "operation": "invoiceValidator",
-                "handlerKey": "invoiceValidator",
+                "keyed": false,
+                "declared": {
+                  "family": "delegateExpression",
+                  "text": "${invoiceValidator}"
+                },
+                "delegateRoot": "invoiceValidator",
+                "resultVariable": null,
+                "fields": [],
                 "taskDefinition": false
               }
             }

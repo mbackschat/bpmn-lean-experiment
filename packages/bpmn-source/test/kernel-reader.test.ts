@@ -321,9 +321,9 @@ test("throws carry their message, binding and Signal propagation", async () => {
   const record = (id: string): Json => element(p, id).event.payload.role.throw.record;
   assert.deepEqual(record("Err"), { error: { payload: { code: "c1", message: { literal: { value: "failed" } } } } });
   assert.deepEqual(record("ErrX").error.payload.message, { expression: { body: { variable: { name: "why" } } } });
-  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, handlerKey: null, payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } });
-  assert.deepEqual(record("MsgD").message.payload.binding, { protocol: "##WebService", operation: "" });
-  assert.equal(record("MsgD").message.payload.handlerKey, "sender");
+  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } });
+  assert.deepEqual(record("MsgD").message.payload.binding, { protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${sender}" });
+  assert.equal(record("MsgD").message.payload.delegateRoot, "sender");
   assert.deepEqual(record("Sig"), { signal: { payload: {
     signalRef: { namespace: "urn:t", localName: "S" },
     name: { literal: { value: "s" } },
@@ -429,6 +429,7 @@ test("the profile options are the full record, each non-default selected by the 
     levelEnd: "required",
     linkCatchInflow: "refused",
     gatewayFlows: "mergeOrSplit",
+    implementationKeys: "refused",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
@@ -493,6 +494,7 @@ test("the profile options are the full record, each non-default selected by the 
     levelEnd: "required",
     linkCatchInflow: "refused",
     gatewayFlows: "mergeOrSplit",
+    implementationKeys: "refused",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
@@ -814,14 +816,18 @@ test("a Send Task without an implementation is read as Send work, a declared one
   const p = await program(model(`<bpmn:sendTask id="Plain" messageRef="M"/><bpmn:sendTask id="Delegate" camunda:delegateExpression="\${d}"/>`, `<bpmn:message id="M"/>`));
   assert.deepEqual(element(p, "Plain").activity.payload.work, { send: { payload: {
     binding: { protocol: "##WebService", operation: "" },
-    handlerKey: null,
+    delegateRoot: null,
+    fields: [],
     recipient: null,
     correlation: [],
     messageRef: "M",
     operationRef: null,
   } } });
   assert.equal(element(p, "Plain").activity.header.sourceType, "sendTask");
-  assert.deepEqual(element(p, "Delegate").activity.payload.work, { service: { payload: { protocol: "##WebService", operation: "", handlerKey: "d", taskDefinition: false } } });
+  assert.deepEqual(element(p, "Delegate").activity.payload.work, { service: { payload: {
+    protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${d}", keyed: true, declared: { family: "delegateExpression", text: "\${d}" },
+    delegateRoot: "d", resultVariable: null, fields: [], taskDefinition: false,
+  } } });
   // CIB records the tag name as the activity type (`BpmnParse.java:1912`), whichever behaviour performs the task.
   assert.equal(element(p, "Delegate").activity.header.sourceType, "sendTask");
 });
@@ -838,8 +844,8 @@ test("a Task's task-definition extension is read as Service work marked as the e
     assert.equal(result.kind, "read", JSON.stringify(result));
     const p = (result as Extract<KernelRead, { kind: "read" }>).program as Json;
     assert.deepEqual(element(p, "Configured").activity.payload.work, { service: { payload: {
-      protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1", handlerKey: null,
-      taskDefinition: true,
+      protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1", keyed: false, declared: null,
+      delegateRoot: null, resultVariable: null, fields: [], taskDefinition: true,
     } } }, relations.join());
     assert.equal(element(p, "Plain").activity.payload.work, "none", relations.join());
   }

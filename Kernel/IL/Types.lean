@@ -149,16 +149,19 @@ structure ExecutionListener where
   event : Option String := none
   implementation : Option String := none
 
-/-- `binding = none` is an unbound pass-through (PC-MESSAGE-09); `handlerKey` as `ServiceWork.handlerKey`. CIB runs a
+/-- `binding = none` is an unbound pass-through (PC-MESSAGE-09); `delegateRoot` as `ServiceWork.delegateRoot`. CIB runs a
 bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
 `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
 `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable` as
 `ScriptWork.resultVariable`; the `camunda:inputOutput` parameters and asynchronous continuations as `Envelope`'s; and
-its execution listeners. Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
-`.asynchronous`, `.listener`). -/
+its execution listeners, and the `camunda:field` injections beside a delegate expression. Admission refuses each
+(`throw.message.implementation`, `.resultVariable`, `.ioMapping`, `.asynchronous`, `.listener`, `.field`). -/
 structure MessageThrow where
   binding : Option EffectBinding := none
-  handlerKey : Option String := none
+  /-- As `ServiceWork.keyed`, for `binding`. -/
+  keyed : Bool := false
+  delegateRoot : Option String := none
+  fields : List FieldInjection := []
   payload : List Mapping := []
   implementation : Option String := none
   resultVariable : Option String := none

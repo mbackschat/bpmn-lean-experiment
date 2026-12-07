@@ -1,7 +1,7 @@
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { envelopeFor, formRef, headerOf } from "./build.js";
-import { activityProtocol, declaredImplementation, effectBinding, handlerKey, operation } from "./binding.js";
+import { activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, fieldInjections, keyed, operation } from "./binding.js";
 import {
   associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
   valueSource, variableCopies,
@@ -18,9 +18,23 @@ import type { KernelJson } from "./wire.js";
 
 const configuredHandlers: ReadonlyMap<string, string> = new Map([["urn:bpmn-lean:task-handler:probe-v1", operation("probe")]]);
 
-const serviceWork = (ctx: ReadContext, element: ElementRecord): KernelJson => ctor("service", {
-  payload: { ...(effectBinding(ctx, element) as Record<string, KernelJson>), handlerKey: handlerKey(ctx, element), taskDefinition: false },
-});
+/**
+ * Service work. `camunda:resultVariableName` is the older spelling CIB reads only when `camunda:resultVariable` is absent
+ * (`BpmnParse#parseResultVariable`).
+ */
+function serviceWork(ctx: ReadContext, element: ElementRecord): KernelJson {
+  const resultVariable = ctx.attribute(element, "resultVariable");
+  const legacyResultVariable = ctx.attribute(element, "resultVariableName");
+  return ctor("service", { payload: {
+    ...(effectBinding(ctx, element) as Record<string, KernelJson>),
+    keyed: keyed(ctx, element),
+    declared: declaredJson(ctx, element),
+    delegateRoot: delegateRoot(ctx, element),
+    resultVariable: resultVariable ?? legacyResultVariable,
+    fields: fieldInjections(ctx, element),
+    taskDefinition: false,
+  } });
+}
 
 /**
  * A Task's `bpmnLean:taskDefinition` extension, read under every profile and marked as such: CIB ignores it (CIB-LIM-0011),
@@ -31,7 +45,10 @@ function configuredTaskWork(element: ElementRecord): KernelJson | null {
   if (definition === undefined) return null;
   const handler = text(definition, "type") ?? "";
   return ctor("service", {
-    payload: { protocol: activityProtocol, operation: configuredHandlers.get(handler) ?? handler, handlerKey: null, taskDefinition: true },
+    payload: {
+      protocol: activityProtocol, operation: configuredHandlers.get(handler) ?? handler, keyed: false, declared: null, delegateRoot: null, resultVariable: null,
+      fields: [], taskDefinition: true,
+    },
   });
 }
 
@@ -208,7 +225,8 @@ function receiveWork(ctx: ReadContext, element: ElementRecord): KernelJson {
 function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   return ctor("send", { payload: {
     binding: effectBinding(ctx, element),
-    handlerKey: handlerKey(ctx, element),
+    delegateRoot: delegateRoot(ctx, element),
+    fields: fieldInjections(ctx, element),
     recipient: null,
     correlation: [],
     messageRef: optionalId(reference(element, "messageRef", "bpmn:Message") ?? {}),

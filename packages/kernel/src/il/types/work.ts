@@ -3,7 +3,7 @@
  * Part of `il/types.ts`, which re-exports it.
  */
 import { assertNever, type ValueSource } from "./expression.js";
-import type { CorrelationCriterion, EffectBinding, ItemDecl, MessageTrigger } from "./message.js";
+import type { CorrelationCriterion, EffectBinding, FieldInjection, ItemDecl, MessageTrigger } from "./message.js";
 import type { CallBinding, CallWork } from "./reference.js";
 
 /**
@@ -43,23 +43,50 @@ export interface ReceiveWork {
 }
 
 /**
- * `handlerKey` is the root identifier of the `camunda:delegateExpression` the binding was read from, which CIB resolves
- * against process variables before its beans (CIB-LIM-0017); admission compares it with the declared names.
- * `taskDefinition` marks the work of a Task that carries the project's `bpmnLean:taskDefinition`
- * extension, which CIB ignores (CIB-LIM-0011), so admission can refuse it where a profile selects
- * `ConfiguredTask.Refused`.
+ * The CIB implementation family a Service Task-like element declares, in CIB's precedence
+ * (`BpmnParse#parseServiceTaskLike`, `:2271-2305`): `camunda:type="external"`, then `camunda:class`,
+ * `camunda:delegateExpression` and `camunda:expression`.
+ */
+export enum ImplementationFamily {
+  ExternalTask = "externalTask",
+  JavaClass = "javaClass",
+  DelegateExpression = "delegateExpression",
+  Expression = "expression",
+}
+
+/**
+ * A declared CIB implementation: its family and the exact text that names it, the attribute's own or, for an external
+ * task, its `camunda:topic` (OD1).
+ */
+export interface DeclaredImplementation { readonly family: ImplementationFamily; readonly text: string; }
+
+/**
+ * `(protocol, operation)` is the effect descriptor: an overlay's or built-in binding's, or else the family's protocol
+ * and the declared text (OD1), which `keyed` marks and admission admits only under `ImplementationKeys.Opaque`. `declared`
+ * is the CIB implementation the source names. `delegateRoot` is the root
+ * identifier of a `camunda:delegateExpression` or `camunda:expression`, which CIB resolves against process variables
+ * before its beans (CIB-LIM-0017); admission compares it with the declared names. `resultVariable` is the name a
+ * `camunda:expression`'s value is written to (`camunda:resultVariable`, or `resultVariableName` without it), which the
+ * handler's success result writes; `fields` are the `camunda:field` injections. `taskDefinition` marks the work of a
+ * Task that carries the project's `bpmnLean:taskDefinition` extension, which CIB ignores (CIB-LIM-0011), so admission
+ * can refuse it where a profile selects `ConfiguredTask.Refused`.
  */
 export interface ServiceWork {
   readonly protocol: string;
   readonly operation: string;
-  readonly handlerKey: string | null;
+  readonly keyed: boolean;
+  readonly declared: DeclaredImplementation | null;
+  readonly delegateRoot: string | null;
+  readonly resultVariable: string | null;
+  readonly fields: readonly FieldInjection[];
   readonly taskDefinition: boolean;
 }
 
 export interface SendWork {
   readonly binding: EffectBinding;
-  /** As `ServiceWork.handlerKey`. */
-  readonly handlerKey: string | null;
+  /** As `ServiceWork.delegateRoot`. */
+  readonly delegateRoot: string | null;
+  readonly fields: readonly FieldInjection[];
   // guard-exception(19): a Send Task is refused whole (`work.send`, admission/work.ts).
   readonly recipient: ValueSource | null;
   readonly correlation: readonly CorrelationCriterion[];
@@ -195,17 +222,17 @@ export function workIsUser(work: Work): boolean {
 }
 
 /**
- * The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script or Business
- * Rule Task's result variable.
+ * The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script, Business
+ * Rule or Service Task's result variable.
  */
 export function workResults(work: Work): readonly string[] {
   switch (work.tag) {
     case WorkTag.User: return work.payload.formFields.map(([name]) => name);
-    case WorkTag.Script: case WorkTag.Rule: return work.payload.resultVariable === null ? [] : [work.payload.resultVariable];
+    case WorkTag.Script: case WorkTag.Rule: case WorkTag.Service:
+      return work.payload.resultVariable === null ? [] : [work.payload.resultVariable];
     case WorkTag.None:
     case WorkTag.Manual:
     case WorkTag.Receive:
-    case WorkTag.Service:
     case WorkTag.Send:
     case WorkTag.Call:
       return [];

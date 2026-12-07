@@ -337,6 +337,17 @@ export enum GatewayFlows {
   PassThrough = "passThrough",
 }
 
+/** What a declared CIB implementation no binding matches selects (`ServiceWork.keyed`, `MessageThrow.keyed`). */
+export enum ImplementationKeys {
+  /**
+   * No handler: the work is refused as unbound (`work.service.unboundImplementation`,
+   * `throw.message.unboundImplementation`, CIB-LIM-0051).
+   */
+  Refused = "refused",
+  /** OD1: the declared text is an opaque handler key under its family's protocol, run by a host handler, never by Java. */
+  Opaque = "opaque",
+}
+
 /** What a Business Rule Task executes. */
 export enum BusinessRuleTask {
   /** BPMN 2.0.2 §10.3.3 leaves the rule engine open, so a Business Rule Task has no meaning the kernel executes. */
@@ -648,6 +659,7 @@ export interface ProfileOptions {
   readonly levelEnd: LevelEnd;
   readonly linkCatchInflow: LinkCatchInflow;
   readonly gatewayFlows: GatewayFlows;
+  readonly implementationKeys: ImplementationKeys;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8); admission
    * refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it.

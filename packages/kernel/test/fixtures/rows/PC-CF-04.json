@@ -218,6 +218,7 @@
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
+    "implementationKeys": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -260,7 +261,14 @@
               "payload": {
                 "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
                 "operation": "quoteEvent",
-                "handlerKey": "quoteEvent",
+                "keyed": false,
+                "declared": {
+                  "family": "delegateExpression",
+                  "text": "${quoteEvent}"
+                },
+                "delegateRoot": "quoteEvent",
+                "resultVariable": null,
+                "fields": [],
                 "taskDefinition": false
               }
             }

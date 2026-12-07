@@ -39,8 +39,8 @@ deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelCompu
   JuelChoiceNode, JuelNode, ResourceExpression, UnreadExpression, Expression, ValueSource, MappingDialect, Mapping,
   ParameterScript, ParameterEntry, ParameterNode, StructuredParameter, QName, CycleDialect,
   TimerSchedule, TimerTrigger, ItemRef, CorrelationCriterion, MessageTrigger, ItemDecl, SignalTrigger, ConditionTrigger, ErrorTrigger,
-  EscalationTrigger, UnlistedTrigger, Trigger, Subscription, Boundary, EffectBinding, ExecutionListener, MessageThrow, SignalThrow, ErrorThrow,
-  EscalationThrow, CompensationThrow, UnlistedThrow, Throw, FormRef, UserWork, ReceiveWork, ServiceWork, SendWork, ScriptWork, CallBinding,
+  EscalationTrigger, UnlistedTrigger, Trigger, Subscription, Boundary, EffectBinding, ExecutionListener, FieldInjection, MessageThrow, SignalThrow, ErrorThrow,
+  EscalationThrow, CompensationThrow, UnlistedThrow, Throw, FormRef, UserWork, ReceiveWork, ImplementationFamily, DeclaredImplementation, ServiceWork, SendWork, ScriptWork, CallBinding,
   DecisionResultMapping, RuleWork, CallWork, Work, MultiInstanceMode, InstanceCount, MultiInstanceBehavior, ComplexBehavior, MultiInstance,
   StandardLoop, AssociationContainer, CompensationAssociation, Envelope, ActivityPayload, TransactionMethod, TransactionScope, ScopeKind, ScopePayload, Placement, EventRole,
   EventPayload, EventGatewayInstantiation, GatewayKind, GatewayPayload, StartPayload, DefinitionRef, ElementOrigin, Header, Element,
@@ -51,7 +51,7 @@ deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelCompu
   MultiInstanceBinding, ResultValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount, CollectionRead,
   BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames, ScopeStart,
   SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms, DeploymentErrors,
-  HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows,
+  HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows, ImplementationKeys,
   ExtensionForm, InertExtension, Bounds, ProfileOptions,
   CalledProcess, RetainedExtension, DeploymentFactKind, DeploymentFact, Program
 

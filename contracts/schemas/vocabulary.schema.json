@@ -494,6 +494,12 @@
             "mergeOrSplit",
             "passThrough"
           ]
+        },
+        "implementationKeys": {
+          "enum": [
+            "refused",
+            "opaque"
+          ]
         }
       }
     },
@@ -764,6 +770,7 @@
         "throw.link",
         "throw.message.asynchronous",
         "throw.message.bound",
+        "throw.message.field",
         "throw.message.implementation",
         "throw.message.ioMapping",
         "throw.message.listener",
@@ -800,6 +807,7 @@
         "work.call.rootProcess",
         "work.call.tenant",
         "work.configuredTask",
+        "work.field",
         "work.handlerKeyName",
         "work.receive.correlation",
         "work.receive.dataOutputItem",
@@ -820,6 +828,10 @@
         "work.script.source",
         "work.script.sourceExpression",
         "work.send",
+        "work.service.blankImplementation",
+        "work.service.implementationTooLong",
+        "work.service.resultVariable",
+        "work.service.topicExpression",
         "work.service.unboundImplementation",
         "work.user.assignee",
         "work.user.candidateGroupExpression",

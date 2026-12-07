@@ -1,7 +1,7 @@
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { asyncContinuations, fixed, formRef, headerOf, retryCycles } from "./build.js";
-import { declaredImplementation, effectBinding, handlerKey } from "./binding.js";
+import { declaredImplementation, delegateRoot, effectBinding, fieldInjections, keyed } from "./binding.js";
 import {
   conditionExpression, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueSource, variableCopies,
 } from "./data.js";
@@ -273,7 +273,7 @@ function executionListener(listener: ElementRecord): KernelJson {
 function messageThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRecord): KernelJson {
   const declared = declaredImplementation(ctx, definition);
   const binding = declared === null ? null : effectBinding(ctx, definition);
-  const key = declared === null ? null : handlerKey(ctx, definition);
+  const key = declared === null ? null : delegateRoot(ctx, definition);
   if (reference(definition, "messageRef", "bpmn:Message") !== null) {
     ctx.noteNotCarried({ element: optionalId(event), fact: "messageRef" });
   }
@@ -283,7 +283,9 @@ function messageThrow(ctx: ReadContext, event: ElementRecord, definition: Elemen
   const parameters = inputOutputParameters(ctx, event);
   return {
     binding,
-    handlerKey: key,
+    keyed: declared !== null && keyed(ctx, definition),
+    delegateRoot: key,
+    fields: fieldInjections(ctx, definition),
     payload: eventInputs(ctx, event),
     implementation: declared === null || declared.name === "delegateExpression" ? null : declared.name,
     resultVariable: ctx.attribute(definition, "resultVariable"),

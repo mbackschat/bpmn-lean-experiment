@@ -29,6 +29,7 @@ import {
   ContinuationFailure,
   CycleDialect,
   DeploymentFactKind,
+  ImplementationFamily,
   ExtensionForm,
   DecisionResultMapping,
   DeliveryVariables,
@@ -56,6 +57,7 @@ import {
   LevelEnd,
   LinkCatchInflow,
   GatewayFlows,
+  ImplementationKeys,
   ScriptTask,
   ConfiguredTask,
   InclusiveJoinReach,
@@ -107,6 +109,7 @@ import {
   type CorrelationCriterion,
   type DefinitionRef,
   type EffectBinding,
+  type FieldInjection,
   type Element,
   type Envelope,
   type EventRole,
@@ -321,13 +324,16 @@ const boundary = struct<Boundary>("Boundary", {
 });
 
 const effectBinding = struct<EffectBinding>("EffectBinding", { protocol: string, operation: string });
+const fieldInjection = struct<FieldInjection>("FieldInjection", { name: string, stringValue: option(string), expression: option(string) });
 
 const throwRecord = inductive<Throw>("Throw", {
   [ThrowTag.None]: {},
   [ThrowTag.Message]: {
     payload: struct<MessageThrow>("MessageThrow", {
       binding: option(effectBinding),
-      handlerKey: option(string),
+      keyed: bool,
+      delegateRoot: option(string),
+      fields: list(fieldInjection),
       payload: list(mapping),
       implementation: option(string),
       resultVariable: option(string),
@@ -390,12 +396,24 @@ const work = inductive<Work>("Work", {
     payload: struct("ReceiveWork", { message: messageTrigger, instantiate: bool, dataOutputs: list(itemDecl), outputSets: nat }),
   },
   [WorkTag.Service]: {
-    payload: struct("ServiceWork", { protocol: string, operation: string, handlerKey: option(string), taskDefinition: bool }),
+    payload: struct("ServiceWork", {
+      protocol: string,
+      operation: string,
+      keyed: bool,
+      declared: option(struct("DeclaredImplementation", {
+        family: members("ImplementationFamily", ImplementationFamily), text: string,
+      })),
+      delegateRoot: option(string),
+      resultVariable: option(string),
+      fields: list(fieldInjection),
+      taskDefinition: bool,
+    }),
   },
   [WorkTag.Send]: {
     payload: struct("SendWork", {
       binding: effectBinding,
-      handlerKey: option(string),
+      delegateRoot: option(string),
+      fields: list(fieldInjection),
       recipient: option(valueSource),
       correlation: list(correlationCriterion),
       messageRef: option(string),
@@ -636,6 +654,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   levelEnd: members("LevelEnd", LevelEnd),
   linkCatchInflow: members("LinkCatchInflow", LinkCatchInflow),
   gatewayFlows: members("GatewayFlows", GatewayFlows),
+  implementationKeys: members("ImplementationKeys", ImplementationKeys),
   defaultRetryCycle: option(string),
   inertExtensions: list(struct("InertExtension", { elementType: string, name: qName, form: members("ExtensionForm", ExtensionForm) })),
 });

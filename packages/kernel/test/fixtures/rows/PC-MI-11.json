@@ -217,6 +217,7 @@
     "levelEnd": "implicit",
     "linkCatchInflow": "passesOn",
     "gatewayFlows": "passThrough",
+    "implementationKeys": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -359,7 +360,14 @@
               "payload": {
                 "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
                 "operation": "urn:bpmn-lean:effect-operation:probe-v1",
-                "handlerKey": "bpmnLeanEffectHandler",
+                "keyed": false,
+                "declared": {
+                  "family": "delegateExpression",
+                  "text": "${bpmnLeanEffectHandler}"
+                },
+                "delegateRoot": "bpmnLeanEffectHandler",
+                "resultVariable": null,
+                "fields": [],
                 "taskDefinition": false
               }
             }

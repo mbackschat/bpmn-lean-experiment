@@ -104,6 +104,7 @@
     "levelEnd": "required",
     "linkCatchInflow": "refused",
     "gatewayFlows": "mergeOrSplit",
+    "implementationKeys": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },
@@ -655,7 +656,11 @@
               "payload": {
                 "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
                 "operation": "urn:bpmn-lean:effect-operation:compensation-single-effect-v1",
-                "handlerKey": null,
+                "keyed": false,
+                "declared": null,
+                "delegateRoot": null,
+                "resultVariable": null,
+                "fields": [],
                 "taskDefinition": false
               }
             }
@@ -744,7 +749,11 @@
               "payload": {
                 "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
                 "operation": "urn:bpmn-lean:effect-operation:compensation-single-effect-v1",
-                "handlerKey": null,
+                "keyed": false,
+                "declared": null,
+                "delegateRoot": null,
+                "resultVariable": null,
+                "fields": [],
                 "taskDefinition": false
               }
             }
@@ -788,7 +797,11 @@
               "payload": {
                 "protocol": "urn:bpmn-lean:effect-protocol:activity-v1",
                 "operation": "urn:bpmn-lean:effect-operation:compensation-single-effect-v1",
-                "handlerKey": null,
+                "keyed": false,
+                "declared": null,
+                "delegateRoot": null,
+                "resultVariable": null,
+                "fields": [],
                 "taskDefinition": false
               }
             }

@@ -20,8 +20,8 @@ import type { Json } from "./admission-refusal-support.ts";
 
 const cib = { messageThrowForms: "cibForms", technicalFailure: "incident" };
 const cibFacts = { implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [] };
-const bound: Json = { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, handlerKey: null, payload: [], ...cibFacts } } };
-const unbound: Json = { message: { payload: { binding: null, handlerKey: null, payload: [], ...cibFacts } } };
+const bound: Json = { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
+const unbound: Json = { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
 
 /** An Intermediate throw Event of `record`. */
 const throwing = (id: string, record: Json, parent: string | null = null): Json => ({

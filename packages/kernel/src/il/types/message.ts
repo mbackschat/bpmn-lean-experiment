@@ -60,3 +60,15 @@ export interface ItemDecl {
 }
 
 export interface EffectBinding { readonly protocol: string; readonly operation: string; }
+
+/**
+ * A `camunda:field` CIB injects into the delegate a `camunda:class` or `camunda:delegateExpression` names
+ * (`BpmnParse.java:2612-2700`): its `name` and the text of its `stringValue` or `expression`, each read from the
+ * attribute or else from the child element of that name.
+ */
+export interface FieldInjection {
+  // guard-exception(19): refused whole with its holder (`work.field`, `throw.message.field`), so no field is read.
+  readonly name: string;
+  readonly stringValue: string | null; // guard-exception(19): refused whole with its holder.
+  readonly expression: string | null; // guard-exception(19): refused whole with its holder.
+}

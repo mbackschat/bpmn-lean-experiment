@@ -465,6 +465,15 @@ inductive GatewayFlows where
   | passThrough
   deriving DecidableEq
 
+/-- What a declared CIB implementation no binding matches selects (`ServiceWork.keyed`, `MessageThrow.keyed`). -/
+inductive ImplementationKeys where
+  /-- No handler: the work is refused as unbound (`work.service.unboundImplementation`,
+  `throw.message.unboundImplementation`, CIB-LIM-0051). -/
+  | refused
+  /-- OD1: the declared text is an opaque handler key under its family's protocol, run by a host handler, never by Java. -/
+  | opaque
+  deriving DecidableEq
+
 /-- Where the search for an Escalation raised deeper inside an Event Sub-Process that matches that same handler goes.
 Both readings are refused at run time today (`escalation-rethrow-reenters-handler`). -/
 inductive HandlerEscalation where
@@ -576,6 +585,7 @@ structure ProfileOptions where
   levelEnd : LevelEnd := .required
   linkCatchInflow : LinkCatchInflow := .refused
   gatewayFlows : GatewayFlows := .mergeOrSplit
+  implementationKeys : ImplementationKeys := .refused
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
   admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
   defaultRetryCycle : Option String := none

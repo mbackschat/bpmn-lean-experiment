@@ -75,6 +75,7 @@
     "levelEnd": "required",
     "linkCatchInflow": "refused",
     "gatewayFlows": "mergeOrSplit",
+    "implementationKeys": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },

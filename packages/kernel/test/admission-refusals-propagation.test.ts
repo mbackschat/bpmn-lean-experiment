@@ -48,7 +48,7 @@ const signalThrow = (over: Json): Json => ({
 
 /** A Message throw bound to `binding`, or unbound, with `payload` as its Data Input Associations. */
 const messageThrow = (binding: Json | null, payload: Json[] = [], over: Json = {}): Json =>
-  ({ message: { payload: { binding, handlerKey: null, payload, implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [], ...over } } });
+  ({ message: { payload: { binding, keyed: false, delegateRoot: null, fields: [], payload, implementation: null, resultVariable: null, inputs: [], outputs: [], structuredInputs: [], structuredOutputs: [], asyncBefore: false, asyncAfter: false, listeners: [], ...over } } });
 const binding: Json = { protocol: "urn:p", operation: "urn:send" };
 /** The profile selection that runs CIB's Message throw forms (CIB-EXT-0039, CIB-INT-0027). */
 const cibForms: Json = { messageThrowForms: "cibForms" };
@@ -135,6 +135,12 @@ export const rows: readonly Row[] = [
     mutate: (program) => withOptions(throwing(messageThrow({ protocol: "##WebService", operation: "" }))(program), cibForms),
     control: (program) => withOptions(throwing(messageThrow(binding))(program), cibForms),
   },
+  {
+    code: "throw.message.unboundImplementation",
+    description: "a Message throw its delegate expression keys, under CIB's forms without handler keys",
+    mutate: (program) => withOptions(throwing(messageThrow(binding, [], { keyed: true }))(program), cibForms),
+    control: (program) => withOptions(throwing(messageThrow(binding, [], { keyed: true }))(program), { ...cibForms, implementationKeys: "opaque" }),
+  },
   ...([
     ["throw.message.implementation", "a Message throw implemented by a Java class", { implementation: "class" }],
     ["throw.message.resultVariable", "a Message throw writing its delegate's result to a variable", { resultVariable: "r" }],
@@ -143,6 +149,7 @@ export const rows: readonly Row[] = [
     ["throw.message.asynchronous", "a Message throw with an asynchronous continuation before it", { asyncBefore: true }],
     ["throw.message.asynchronous", "a Message throw with an asynchronous continuation after it", { asyncAfter: true }],
     ["throw.message.listener", "a Message throw with an execution listener", { listeners: [{ event: "start", implementation: "delegateExpression" }] }],
+    ["throw.message.field", "a Message throw injecting a field into its delegate", { fields: [{ name: "to", stringValue: "ops", expression: null }] }],
   ] as const).map(([code, description, fact]): Row => ({
     code,
     description: `${description}, which CIB would run, under CIB's forms too`,

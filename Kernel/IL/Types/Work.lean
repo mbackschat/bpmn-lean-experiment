@@ -45,21 +45,47 @@ structure ReceiveWork where
   dataOutputs : List ItemDecl := []
   outputSets : Nat := 0
 
-/-- `handlerKey` is the root identifier of the `camunda:delegateExpression` the binding was read from, which CIB
-resolves against process variables before its beans (CIB-LIM-0017); admission compares it with the declared names.
-`taskDefinition` marks the work of a Task that carries the project's `bpmnLean:taskDefinition` extension, which CIB
-ignores (CIB-LIM-0011), so admission can refuse it where a profile selects `ConfiguredTask.refused`. -/
+/-- The CIB implementation family a Service Task-like element declares, in CIB's precedence
+(`BpmnParse#parseServiceTaskLike`, `:2271-2305`): `camunda:type="external"`, then `camunda:class`, `camunda:delegateExpression`
+and `camunda:expression`. -/
+inductive ImplementationFamily where
+  | externalTask
+  | javaClass
+  | delegateExpression
+  | expression
+  deriving DecidableEq
+
+/-- A declared CIB implementation: its family and the exact text that names it, the attribute's own or, for an external
+task, its `camunda:topic` (OD1). -/
+structure DeclaredImplementation where
+  family : ImplementationFamily
+  text : String
+
+/-- `(protocol, operation)` is the effect descriptor: an overlay's or built-in binding's, or else the family's protocol
+and the declared text (OD1), which `keyed` marks and admission admits only under `ImplementationKeys.opaque`. `declared`
+is the CIB implementation the source names. `delegateRoot` is the root
+identifier of a `camunda:delegateExpression` or `camunda:expression`, which CIB resolves against process variables before
+its beans (CIB-LIM-0017); admission compares it with the declared names. `resultVariable` is the name a
+`camunda:expression`'s value is written to (`camunda:resultVariable`, or `resultVariableName` without it), which the
+handler's success result writes; `fields` are the `camunda:field` injections. `taskDefinition` marks the work of a Task
+that carries the project's `bpmnLean:taskDefinition` extension, which CIB ignores (CIB-LIM-0011), so admission can refuse
+it where a profile selects `ConfiguredTask.refused`. -/
 structure ServiceWork where
   protocol : String
   operation : String
-  handlerKey : Option String := none
+  keyed : Bool := false
+  declared : Option DeclaredImplementation := none
+  delegateRoot : Option String := none
+  resultVariable : Option String := none
+  fields : List FieldInjection := []
   taskDefinition : Bool := false
 
--- guard-exception(19): a Send Task is refused whole (`work.send`), so only admission's `handlerKey` check reads one.
+-- guard-exception(19): a Send Task is refused whole (`work.send`), so only admission's `delegateRoot` check reads one.
 structure SendWork where
   binding : EffectBinding
-  /-- As `ServiceWork.handlerKey`. -/
-  handlerKey : Option String := none
+  /-- As `ServiceWork.delegateRoot`. -/
+  delegateRoot : Option String := none
+  fields : List FieldInjection := []
   recipient : Option ValueSource := none
   correlation : List CorrelationCriterion := []
   messageRef : Option String := none
@@ -137,16 +163,16 @@ def Work.isUser : Work → Bool
   | .rule _ => false
   | .call _ => false
 
-/-- The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script or
-Business Rule Task's result variable. -/
+/-- The names a work's own result writes, beside its element's mappings: a User Task's form fields and a Script,
+Business Rule or Service Task's result variable. -/
 def Work.results : Work → List String
   | .user task => task.formFields.map (·.1)
   | .script work => work.resultVariable.toList
   | .rule work => work.resultVariable.toList
+  | .service work => work.resultVariable.toList
   | Work.none => []
   | .manual => []
   | .receive _ => []
-  | .service _ => []
   | .send _ => []
   | .call _ => []
 
