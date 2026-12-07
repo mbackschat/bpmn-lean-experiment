@@ -300,9 +300,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -353,9 +354,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -406,9 +408,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -435,7 +438,8 @@
             "Flow_Outside_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -515,7 +519,9 @@
                     }
                   }
                 },
-                "dialect": "ioParameter"
+                "dialect": "ioParameter",
+                "sources": [],
+                "scopeLocal": false
               }
             ],
             "outputs": [],
@@ -543,8 +549,9 @@
                   "outputs": [],
                   "alternatives": [],
                   "parallelMultiple": false,
+                  "definitionRefs": [],
                   "dataOutputs": [],
-                  "retryCycle": null
+                  "retryCycles": []
                 },
                 "interrupting": true,
                 "outgoing": [
@@ -559,9 +566,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -657,9 +665,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -703,9 +712,10 @@
             "asyncBefore": true,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -732,7 +742,8 @@
             "Flow_Region_Publish_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -786,9 +797,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -815,7 +827,8 @@
             "Flow_Region_Quote_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -860,9 +873,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -934,9 +948,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -976,7 +991,9 @@
                         "name": "scratch"
                       }
                     },
-                    "dialect": "callVariable"
+                    "dialect": "callVariable",
+                    "sources": [],
+                    "scopeLocal": false
                   }
                 ],
                 "outputs": [
@@ -987,7 +1004,9 @@
                         "name": "verdict"
                       }
                     },
-                    "dialect": "callVariable"
+                    "dialect": "callVariable",
+                    "sources": [],
+                    "scopeLocal": false
                   }
                 ],
                 "propagateAllInputs": false,
@@ -1028,8 +1047,9 @@
                   "outputs": [],
                   "alternatives": [],
                   "parallelMultiple": false,
+                  "definitionRefs": [],
                   "dataOutputs": [],
-                  "retryCycle": null
+                  "retryCycles": []
                 },
                 "interrupting": true,
                 "outgoing": [
@@ -1044,9 +1064,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -1097,9 +1118,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -1126,7 +1148,8 @@
             "Flow_Inner_Approve_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -1152,7 +1175,8 @@
             "Flow_Inner_Escalate_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -1178,7 +1202,8 @@
             "Flow_Region_Inner_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -1228,9 +1253,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -1281,9 +1307,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -1310,7 +1337,8 @@
             "Flow_After_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -1336,7 +1364,8 @@
             "Flow_Aborted_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -1407,9 +1436,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -1436,7 +1466,8 @@
             "Flow_Approve_Sign_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

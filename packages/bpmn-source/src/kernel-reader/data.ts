@@ -3,7 +3,9 @@ import type { ElementRecord } from "../moddle-graph.js";
 import { parseJuel } from "./juel.js";
 import { ReadRefusal, ReadRefusalCode, itemName, list, namespaceOf, optionalId, reference, requireId, text } from "./model.js";
 import type { ReadContext } from "./model.js";
-import { compareIds, ctor, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, variable } from "./wire.js";
+import {
+  compareIds, ctor, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, unread, variable,
+} from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
 /** The source language of a CIB text the JUEL reader could not parse, which the kernel reads only as `foreign`. */
@@ -67,25 +69,25 @@ export function conditionExpression(ctx: ReadContext, expression: ElementRecord)
 /**
  * A Sequence Flow's condition. CIB applies Java `String.trim` to its text before reading it (`BpmnParse.java:4394`,
  * `:4400`), so the JUEL reading trims it too; a Simple Boolean body forbids surrounding whitespace and a foreign body is
- * kept as written.
+ * kept as written. A `tExpression`, natural language that is not executable (BPMN 2.0.2 §8.4.6), is carried as an
+ * `informal` unread expression; CIB accepts only `tFormalExpression` as an explicit type there (`BpmnParse.java:4404-4407`).
  */
-export function flowCondition(ctx: ReadContext, expression: ElementRecord, flowId: string): KernelJson {
-  // CIB accepts only `tFormalExpression` as an explicit type there (`BpmnParse.java:4404-4407`).
+export function flowCondition(ctx: ReadContext, expression: ElementRecord): KernelJson {
   const xsiType = Object.entries(asElement(expression.$attrs) ?? {}).find(([name]) =>
     namespaceOf(expression, ctx.definitions, name.includes(":") ? name.slice(0, name.indexOf(":")) : "") === xsiNamespace &&
     name.endsWith(":type"))?.[1];
   if (typeof xsiType === "string" && xsiType.slice(xsiType.indexOf(":") + 1) === "tExpression") {
-    throw new ReadRefusal(ReadRefusalCode.ConditionExpressionType, flowId, xsiType);
+    return unread(ctor("informal", { body: text(expression, "body") ?? "" }));
   }
   return readCondition(ctx, expression, javaTrim);
 }
 
 function readCondition(ctx: ReadContext, expression: ElementRecord, juelBody: (body: string) => string): KernelJson {
   const body = text(expression, "body") ?? "";
-  // CIB reads a script resource only with a `language` (`BpmnParse.java:4413-4416`); no IL field carries it.
-  if (ctx.attribute(expression, "resource") !== null) {
-    throw new ReadRefusal(ReadRefusalCode.FactNotCarried, optionalId(expression), "camunda:resource");
-  }
+  // CIB runs a script resource as the condition when a `language` is named (`BpmnParse.java:4413-4416`); it is carried
+  // with the element's own `language` for admission to refuse.
+  const resource = ctx.attribute(expression, "resource");
+  if (resource !== null) return unread(ctor("resource", { payload: { language: text(expression, "language"), resource, body } }));
   const named = text(expression, "language") ?? ctx.expressionLanguage;
   if (named === null) return juelExpression(juelBody(body), false);
   if (named === simpleBooleanLanguage) {
@@ -239,43 +241,42 @@ export function inputOutputParameters(ctx: ReadContext, element: ElementRecord):
   };
 }
 
-function associationSource(association: ElementRecord): ElementRecord {
-  const sources = list(association, "sourceRef");
-  const source = sources[0];
-  if (sources.length !== 1 || source === undefined) {
-    throw new ReadRefusal(ReadRefusalCode.DataAssociationShape, optionalId(association),
-      `${sources.length} sourceRef values`);
-  }
-  return source;
-}
-
 /** `source.schema` requires the `targetRef` and `source.reference` resolves it, so it names an item (`itemName`). */
 function associationTarget(association: ElementRecord): string {
   return itemName(association.targetRef as ElementRecord);
 }
 
-/** How one association's source value is read: its transformation when given, otherwise the source element. */
-function associationValue(ctx: ReadContext, association: ElementRecord, sourceName: (source: ElementRecord) => string): KernelJson {
+/**
+ * How one association's source value is read: its transformation when given, otherwise a read of its one source; with
+ * neither, its value is undefined (BPMN 2.0.2 §10.4.2) and carried as an `unsourced` unread expression.
+ */
+function associationValue(ctx: ReadContext, association: ElementRecord, sources: readonly string[]): KernelJson {
   const transformation = association.transformation as ElementRecord | undefined;
   if (transformation !== undefined) {
     return foreign(text(transformation, "language") ?? ctx.expressionLanguage ?? defaultExpressionLanguage,
       text(transformation, "body") ?? "");
   }
-  return variable(sourceName(associationSource(association)));
+  const [only, ...others] = sources;
+  return only !== undefined && others.length === 0 ? variable(only) : unread("unsourced");
 }
 
 const elementId = (source: ElementRecord): string => String(source.id);
 /** A catch Event's DataOutput is the payload part the Message delivers under its name. */
 const eventOutputName = (source: ElementRecord): string => text(source, "name") ?? elementId(source);
 
-const associationMapping = (ctx: ReadContext, association: ElementRecord, sourceName: (source: ElementRecord) => string): KernelJson =>
-  mapping(associationTarget(association), associationValue(ctx, association, sourceName), MappingSyntax.DataAssociation);
+/** A Data Association written to `target`, its `sourceRef` items named by `sourceName`. */
+export function associationMapping(ctx: ReadContext, association: ElementRecord, target: string,
+  sourceName: (source: ElementRecord) => string): KernelJson {
+  const sources = list(association, "sourceRef").map(sourceName);
+  return mapping(target, associationValue(ctx, association, sources), MappingSyntax.DataAssociation, sources);
+}
 
 export const associationMappings = (ctx: ReadContext, associations: ReadonlyArray<ElementRecord>): KernelJson[] =>
-  associations.map((association) => associationMapping(ctx, association, itemName));
+  associations.map((association) => associationMapping(ctx, association, associationTarget(association), itemName));
 
 export const eventOutputs = (ctx: ReadContext, element: ElementRecord): KernelJson[] =>
-  list(element, "dataOutputAssociations").map((association) => associationMapping(ctx, association, eventOutputName));
+  list(element, "dataOutputAssociations").map((association) =>
+    associationMapping(ctx, association, associationTarget(association), eventOutputName));
 
 /**
  * The `ItemRef` of the ItemDefinition `key` references on `owner`, `null` when it references none: its identifier and
@@ -319,7 +320,8 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
       const loop = asElement(element.loopCharacteristics);
       if (loop !== undefined) found.push(...[asElement(loop.inputDataItem), asElement(loop.outputDataItem)].filter((item) => item !== undefined));
       if (type === "bpmn:IntermediateThrowEvent" || type === "bpmn:EndEvent") found.push(...list(element, "dataInputs"));
-      if (type === "bpmn:StartEvent" && list(element, "eventDefinitions").length === 0) found.push(...list(element, "dataOutputs"));
+      if (type === "bpmn:StartEvent" && list(element, "eventDefinitions").length === 0 &&
+        list(element, "eventDefinitionRef").length === 0) found.push(...list(element, "dataOutputs"));
       if (element.flowElements !== undefined) container(element);
     }
   };
@@ -369,8 +371,6 @@ export type VariableCopies = Readonly<{
   /** That entry also carries `local="true"`, so it copies only the local variables. */
   localOnly: boolean;
   businessKey: KernelJson | null;
-  /** A single-variable copy carries a `local` attribute, which no IL field holds. */
-  localCopy: boolean;
 }>;
 
 /** CIB `camunda:in`/`camunda:out` copies (`BpmnParse#parseInputParameter`, `#parseCallableElementProvider`). */
@@ -379,7 +379,6 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
   let propagateAll = false;
   let propagateAllAt: number | null = null;
   let localOnly = false;
-  let localCopy = false;
   let businessKey: KernelJson | null = null;
   for (const entry of entries) {
     if (entry.variables === "all") {
@@ -389,19 +388,15 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
     } else if (typeof entry.businessKey === "string") {
       businessKey = businessKeyExpression(entry.businessKey);
     } else if (typeof entry.target === "string") {
-      // A local copy reads only the source scope's own variables (`CallableElementParameter`); no IL field carries it.
-      if (entry.local === "true") {
-        throw new ReadRefusal(ReadRefusalCode.FactNotCarried, optionalId(element), "camunda:in/out local");
-      }
       // A `sourceExpression` fails on an absent name like any CIB expression (`ElValueProvider`); a `source` copy reads
-      // null (CIB-EXT-0021).
+      // null (CIB-EXT-0021). A `local` copy is carried as `scopeLocal` for admission to refuse.
+      const local = entry.local === "true";
       mappings.push(typeof entry.sourceExpression === "string"
-        ? mapping(entry.target, valueExpression(entry.sourceExpression), MappingSyntax.IoParameter)
-        : mapping(entry.target, variable(String(entry.source)), MappingSyntax.CallVariable));
-      localCopy ||= typeof entry.local === "string";
+        ? mapping(entry.target, valueExpression(entry.sourceExpression), MappingSyntax.IoParameter, [], local)
+        : mapping(entry.target, variable(String(entry.source)), MappingSyntax.CallVariable, [], local));
     } else {
       throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, optionalId(element), "camunda variable copy without a target");
     }
   }
-  return { mappings, propagateAll, propagateAllAt, localOnly, businessKey, localCopy };
+  return { mappings, propagateAll, propagateAllAt, localOnly, businessKey };
 }

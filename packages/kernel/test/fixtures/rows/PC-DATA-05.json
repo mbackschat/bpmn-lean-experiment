@@ -166,7 +166,11 @@
                     "name": "Property_ReviewContext"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "Property_ReviewContext"
+                ],
+                "scopeLocal": false
               }
             ],
             "outputs": [],
@@ -178,9 +182,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -207,7 +212,8 @@
             "Flow_Review_Completed"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

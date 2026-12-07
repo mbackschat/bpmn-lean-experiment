@@ -276,9 +276,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -305,7 +306,8 @@
             "Flow_Work_End_Work"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -347,8 +349,9 @@
                 "outputs": [],
                 "alternatives": [],
                 "parallelMultiple": false,
+                "definitionRefs": [],
                 "dataOutputs": [],
-                "retryCycle": null
+                "retryCycles": []
               },
               "interrupting": false
             }
@@ -373,9 +376,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -416,8 +420,9 @@
             "outputs": [],
             "alternatives": [],
             "parallelMultiple": false,
+            "definitionRefs": [],
             "dataOutputs": [],
-            "retryCycle": null
+            "retryCycles": []
           },
           "outgoing": [
             "Flow_Start_Notice_Handle_Notice"
@@ -473,9 +478,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -502,7 +508,8 @@
             "Flow_Handle_Notice_End_Notice"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

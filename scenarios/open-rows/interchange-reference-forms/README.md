@@ -22,6 +22,6 @@ Answer-free schedules for [PC-BASIC-04](../../../docs/PRACTICAL-CIB7-COVERAGE-TA
 | [none-start-then-deliver](instantiating-receive-task-none-start-then-deliver.scenario.json) | instantiating-receive-task | A plain start, the Message delivered to *Await*, then *Proceed* completed: whether *Await* waits without an incoming token. |
 | [work-fails](error-ref-resolution-work-fails.scenario.json) | error-ref-resolution | The start, *Work* completed, then *Handle Failure* completed: which boundary the thrown Error reaches. |
 
-The kernel reader refuses both `eventDefinitionRef` models as `reader.eventDefinitionRef`, and admission refuses the instantiating Receive Task as `work.receive.instantiate` ([flow semantics](../../../docs/kernel/semantics/FLOW-SEMANTICS-SPEC.md#interchange-forms-and-diagnostics-pc-basic-04)); the kernel runs `error-ref-resolution`. The schedules fix what CIB answers for the same sources.
+Admission refuses both `eventDefinitionRef` models as `event.definitionRef`, and admission refuses the instantiating Receive Task as `work.receive.instantiate` ([flow semantics](../../../docs/kernel/semantics/FLOW-SEMANTICS-SPEC.md#interchange-forms-and-diagnostics-pc-basic-04)); the kernel runs `error-ref-resolution`. The schedules fix what CIB answers for the same sources.
 
 The schedules carry no expected state; the retained CIB evidence is the answer.

@@ -285,7 +285,7 @@
               "asyncBefore": false,
               "asyncAfter": false,
               "exclusive": null,
-              "retryCycle": null,
+              "retryCycles": [],
               "loopDataInputRef": null,
               "inputDataItemName": null
             },
@@ -295,9 +295,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -360,7 +361,9 @@
                     "name": "loopCounter"
                   }
                 },
-                "dialect": "ioParameter"
+                "dialect": "ioParameter",
+                "sources": [],
+                "scopeLocal": false
               }
             ],
             "outputs": [
@@ -371,7 +374,9 @@
                     "name": "result"
                   }
                 },
-                "dialect": "ioParameter"
+                "dialect": "ioParameter",
+                "sources": [],
+                "scopeLocal": false
               }
             ],
             "boundaries": [],
@@ -382,9 +387,10 @@
             "asyncBefore": true,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -411,7 +417,8 @@
             "Flow_Fetched"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -437,7 +444,8 @@
             "Flow_Batched"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

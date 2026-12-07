@@ -26,7 +26,7 @@ const unbound: Json = { message: { payload: { binding: null, handlerKey: null, p
 const throwing = (id: string, record: Json, parent: string | null = null): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent },
-    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [] },
+    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] },
   },
 });
 

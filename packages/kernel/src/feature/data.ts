@@ -16,6 +16,7 @@ import {
   type Expression,
   type SimpleBoolean,
   type Value,
+  UnreadExpressionTag,
 } from "../il/types.js";
 import { evaluateJuel } from "./data/juel.js";
 import {
@@ -102,6 +103,13 @@ export function evaluate(context: EvalContext, expression: Expression): Evaluati
       // Admission refuses it (`expression.outsideSimpleBoolean`, `mapping.expression`, `flow.condition.foreign`), so it
       // is `unsupported` like every refused shape (guard 20).
       return { tag: EvaluationTag.Unsupported, code: "expression.outsideSimpleBoolean" };
+    case ExpressionTag.Unread:
+      switch (expression.form.tag) {
+        case UnreadExpressionTag.Informal: return { tag: EvaluationTag.Unsupported, code: "expression.informal" };
+        case UnreadExpressionTag.Resource: return { tag: EvaluationTag.Unsupported, code: "expression.resource" };
+        case UnreadExpressionTag.Unsourced: return { tag: EvaluationTag.Unsupported, code: "data.associationSources" };
+      }
+      return assertNever(expression.form);
   }
   return assertNever(expression);
 }

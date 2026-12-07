@@ -15,7 +15,7 @@ import { chain, compensateAll, complete, drive, handlerTask, parts, userTask, wa
 const passing = (id: string): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent: null },
-    payload: { role: { throw: { record: "none" } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [] },
+    payload: { role: { throw: { record: "none" } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] },
   },
 });
 

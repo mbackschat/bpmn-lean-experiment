@@ -267,7 +267,9 @@
                     "name": "price"
                   }
                 },
-                "dialect": "ioParameter"
+                "dialect": "ioParameter",
+                "sources": [],
+                "scopeLocal": false
               }
             ],
             "outputs": [
@@ -278,7 +280,9 @@
                     "name": "lineTotal"
                   }
                 },
-                "dialect": "ioParameter"
+                "dialect": "ioParameter",
+                "sources": [],
+                "scopeLocal": false
               }
             ],
             "boundaries": [],
@@ -289,9 +293,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -356,9 +361,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -385,7 +391,8 @@
             "Flow_Discounted"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -435,9 +442,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -464,7 +472,8 @@
             "Flow_Inspected"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

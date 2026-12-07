@@ -307,7 +307,7 @@
               "asyncBefore": true,
               "asyncAfter": false,
               "exclusive": null,
-              "retryCycle": null,
+              "retryCycles": [],
               "loopDataInputRef": "DataInput_Recipients",
               "inputDataItemName": "recipient"
             },
@@ -317,9 +317,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -370,9 +371,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -399,7 +401,8 @@
             "Flow_Close_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

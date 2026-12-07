@@ -29,11 +29,11 @@ function program(submission: string, mode: string): Json {
         envelope: { incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: {
           mode, count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: null,
           completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: "DataOutput_Result",
-          outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null,
+          outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [],
           loopDataInputRef: "items", inputDataItemName: "item",
-        }, compensationHandlers: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, structuredInputs: [], structuredOutputs: [] } } } },
+        }, compensationHandlers: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [] } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
     flows: [{ id: "To_T", source: "Start", target: "T", condition: null }, { id: "To_End", source: "T", target: "End", condition: null }],
   };

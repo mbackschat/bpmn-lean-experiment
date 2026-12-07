@@ -14,11 +14,31 @@ const optionalItem = (element: ElementRecord | undefined): string | null =>
 
 export type MultiInstanceRead = Readonly<{
   multiInstance: KernelJson;
+  /** A Standard Loop, beside which `multiInstance` is `null`. */
+  standardLoop: KernelJson;
   /** Data Associations the loop owns, which are not also ordinary envelope mappings. */
   folded: ReadonlySet<ElementRecord>;
 }>;
 
-const noLoop: MultiInstanceRead = { multiInstance: null, folded: new Set() };
+const noLoop: MultiInstanceRead = { multiInstance: null, standardLoop: null, folded: new Set() };
+
+/**
+ * A Standard Loop as written (BPMN 2.0.2 §10.3.8, Table 10.28): its `loopCondition`, `testBefore` and `loopMaximum`;
+ * admission refuses it (`activity.standardLoop`, CIB-LIM-0067).
+ */
+function standardLoop(ctx: ReadContext, loop: ElementRecord): MultiInstanceRead {
+  const condition = asElement(loop.loopCondition);
+  const maximum = loop.loopMaximum;
+  return {
+    multiInstance: null,
+    standardLoop: {
+      loopCondition: condition === undefined ? null : conditionExpression(ctx, condition),
+      testBefore: loop.testBefore === true,
+      loopMaximum: typeof maximum === "number" ? maximum : null,
+    },
+    folded: new Set(),
+  };
+}
 
 /**
  * The BPMN loop data are folded into the loop itself: the collection a `loopDataInputRef` reads, the Activity's
@@ -30,8 +50,9 @@ const noLoop: MultiInstanceRead = { multiInstance: null, folded: new Set() };
 export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): MultiInstanceRead {
   const loop = asElement(activity.loopCharacteristics);
   if (loop === undefined) return noLoop;
+  if (loop.$type === "bpmn:StandardLoopCharacteristics") return standardLoop(ctx, loop);
   if (loop.$type !== "bpmn:MultiInstanceLoopCharacteristics") {
-    throw new ReadRefusal(ReadRefusalCode.StandardLoop, optionalId(activity), String(loop.$type));
+    throw new ReadRefusal(ReadRefusalCode.UnknownElement, optionalId(activity), String(loop.$type));
   }
   const inputs = list(activity, "dataInputAssociations");
   const outputs = list(activity, "dataOutputAssociations");
@@ -58,6 +79,7 @@ export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): Mu
   const itemOutputName = itemOutput === undefined ? optionalId(asElement(loop.outputDataItem) ?? {}) : associationSourceId(itemOutput);
   return {
     folded,
+    standardLoop: null,
     multiInstance: {
       mode: loop.isSequential === true ? "sequential" : "parallel",
       count,

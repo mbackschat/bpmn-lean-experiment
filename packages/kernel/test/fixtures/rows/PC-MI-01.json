@@ -184,8 +184,9 @@
                   "outputs": [],
                   "alternatives": [],
                   "parallelMultiple": false,
+                  "definitionRefs": [],
                   "dataOutputs": [],
-                  "retryCycle": null
+                  "retryCycles": []
                 },
                 "interrupting": true,
                 "outgoing": [
@@ -212,7 +213,7 @@
               "asyncBefore": false,
               "asyncAfter": false,
               "exclusive": null,
-              "retryCycle": null,
+              "retryCycles": [],
               "loopDataInputRef": "DataInput_Items",
               "inputDataItemName": null
             },
@@ -222,9 +223,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -251,7 +253,8 @@
             "Flow_Review_Completed"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -301,9 +304,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -330,7 +334,8 @@
             "Flow_Escalation_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

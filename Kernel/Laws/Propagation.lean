@@ -77,8 +77,14 @@ theorem arriveThrow_keeps {inv : State → Prop} {ctx : Ctx} (ops : PropagationO
     cases ran
     obtain ⟨cleared, stays⟩ := ops.terminate ctx.positionLe state occurrence holds member begun
     exact ops.complete _ _ _ _ _ cleared stays begun fun _ same => by cases same; rfl
-  | error record => cases ran; rw [named]; exact ops.raise _ _ _ complete left begun ⟨state, begunFrom, .inr ⟨_, rfl⟩⟩
-  | escalation record => cases ran; rw [named]; exact ops.raise _ _ _ holds member begun ⟨state, begunFrom, .inl rfl⟩
+  | error record =>
+    obtain ⟨_ | code, message⟩ := record
+    · cases ran
+    · cases ran; rw [named]; exact ops.raise _ _ _ complete left begun ⟨state, begunFrom, .inr ⟨_, rfl⟩⟩
+  | escalation record =>
+    obtain ⟨_ | code⟩ := record
+    · cases ran
+    · cases ran; rw [named]; exact ops.raise _ _ _ holds member begun ⟨state, begunFrom, .inl rfl⟩
   | message record =>
     cases ran
     unfold Feature.Propagation.throwMessage

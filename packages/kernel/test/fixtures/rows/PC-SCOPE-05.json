@@ -157,7 +157,11 @@
                         "name": "Property_SupplierSummary"
                       }
                     },
-                    "dialect": "dataAssociation"
+                    "dialect": "dataAssociation",
+                    "sources": [
+                      "Property_SupplierSummary"
+                    ],
+                    "scopeLocal": false
                   }
                 ],
                 "outputs": [
@@ -168,7 +172,11 @@
                         "name": "Output_ProcessDecision"
                       }
                     },
-                    "dialect": "dataAssociation"
+                    "dialect": "dataAssociation",
+                    "sources": [
+                      "Output_ProcessDecision"
+                    ],
+                    "scopeLocal": false
                   }
                 ],
                 "propagateAllInputs": false,
@@ -193,9 +201,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -244,7 +253,11 @@
                     "name": "Property_DueDiligenceDecision"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "Property_DueDiligenceDecision"
+                ],
+                "scopeLocal": false
               }
             ],
             "outputs": [
@@ -255,7 +268,11 @@
                     "name": "Output_FinalReviewReceipt"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "Output_FinalReviewReceipt"
+                ],
+                "scopeLocal": false
               }
             ],
             "boundaries": [],
@@ -266,9 +283,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -295,7 +313,8 @@
             "Flow_FinalReview_Complete"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -364,7 +383,11 @@
                     "name": "Input_ProcessSummary"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "Input_ProcessSummary"
+                ],
+                "scopeLocal": false
               }
             ],
             "outputs": [
@@ -375,7 +398,11 @@
                     "name": "Output_TaskDecision"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "Output_TaskDecision"
+                ],
+                "scopeLocal": false
               }
             ],
             "boundaries": [],
@@ -386,9 +413,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -415,7 +443,8 @@
             "Flow_Assess_Return"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

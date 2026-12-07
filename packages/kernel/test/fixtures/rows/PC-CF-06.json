@@ -198,7 +198,11 @@
                     "name": "Review_route"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "Review_route"
+                ],
+                "scopeLocal": false
               }
             ],
             "boundaries": [],
@@ -209,9 +213,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -270,7 +275,8 @@
             "Flow_Exit"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

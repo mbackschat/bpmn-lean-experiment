@@ -279,7 +279,7 @@
               "asyncBefore": false,
               "asyncAfter": false,
               "exclusive": null,
-              "retryCycle": null,
+              "retryCycles": [],
               "loopDataInputRef": null,
               "inputDataItemName": null
             },
@@ -289,9 +289,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -361,7 +362,9 @@
                     "name": "loopCounter"
                   }
                 },
-                "dialect": "ioParameter"
+                "dialect": "ioParameter",
+                "sources": [],
+                "scopeLocal": false
               },
               {
                 "target": "instances",
@@ -370,7 +373,9 @@
                     "name": "nrOfInstances"
                   }
                 },
-                "dialect": "ioParameter"
+                "dialect": "ioParameter",
+                "sources": [],
+                "scopeLocal": false
               }
             ],
             "outputs": [],
@@ -382,9 +387,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -411,7 +417,8 @@
             "Flow_Inspect_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -461,9 +468,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -490,7 +498,8 @@
             "Flow_Publish_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

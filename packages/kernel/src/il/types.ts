@@ -11,9 +11,9 @@
 
 import { CalledElementResolution, type ProfileOptions, type QName } from "./types/options.js";
 import {
-  ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, ValueSourceTag, ValueTag, type Expression, type Mapping,
-  type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean, type StructuredParameter, type Value,
-  type ValueSource,
+  ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  type Expression, type Mapping, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
+  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource,
 } from "./types/expression.js";
 import type { Decision, DecisionResource } from "./types/decision.js";
 import {
@@ -40,9 +40,9 @@ export {
   DeploymentErrors, HandlerEscalation, TaskDescription, defaultBounds, type Bounds, type InertExtension, type QName,
 } from "./types/options.js";
 export {
-  ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, ValueSourceTag, ValueTag, type Expression, type Mapping,
-  type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean, type StructuredParameter, type Value,
-  type ValueSource,
+  ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
+  type Expression, type Mapping, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
+  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource,
 };
 export {
   type CallBinding, CallBindingTag, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,
@@ -219,17 +219,21 @@ export type Trigger =
 
 /**
  * `alternatives` are a Multiple Event's definitions after the first, in document order, and `parallelMultiple` its
- * Parallel Multiple mark (BPMN 2.0.2 §10.5.1); admission refuses both (CIB-LIM-0008). `dataOutputs` are the catching
- * Event's Data Outputs, which `outputs` read (#114), and `retryCycle` the text of its `camunda:failedJobRetryTimeCycle`
- * (`DefaultFailedJobParseListener.java:49-80`), which admission refuses (`job.retryCycle`).
+ * Parallel Multiple mark, also on an Event written without a definition (BPMN 2.0.2 §10.5.1); admission refuses both
+ * (CIB-LIM-0008). `definitionRefs` name the reusable EventDefinitions the Event references (`eventDefinitionRef`,
+ * §10.5.1), which `trigger` and `alternatives` read after its own definitions and admission refuses (CIB-LIM-0008).
+ * `dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114), and `retryCycles` the texts of its
+ * `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:49-80`), which admission refuses
+ * (`job.retryCycle`, `job.retryCycleRepeated`).
  */
 export interface Subscription {
   readonly trigger: Trigger;
   readonly outputs: readonly Mapping[];
   readonly alternatives: readonly Trigger[];
   readonly parallelMultiple: boolean;
+  readonly definitionRefs: readonly string[];
   readonly dataOutputs: readonly ItemDecl[];
-  readonly retryCycle: string | null;
+  readonly retryCycles: readonly string[];
 }
 
 /** `sourceId` as `ElementOrigin.sourceId`: the identifier the author wrote; `id` is unique in the program. */
@@ -264,9 +268,11 @@ export interface SignalThrow {
   readonly asynchronous: boolean;
 }
 
-export interface ErrorThrow { readonly code: string; readonly message: ValueSource | null; }
+/** `code` is the referenced Error's `errorCode`, `null` without an Error or a code (`throw.error.withoutCode`). */
+export interface ErrorThrow { readonly code: string | null; readonly message: ValueSource | null; }
 
-export interface EscalationThrow { readonly code: string; }
+/** `code` is the referenced Escalation's `escalationCode`, `null` without one (`throw.escalation.withoutCode`). */
+export interface EscalationThrow { readonly code: string | null; }
 
 export interface CompensationThrow { readonly activity: ElementId | null; readonly waitForCompletion: boolean; }
 
@@ -304,6 +310,18 @@ export type Throw =
 
 // The shared activity envelope
 
+/**
+ * A Standard Loop (BPMN 2.0.2 §10.3.8, Table 10.28; §13.3.6): the `loopCondition`, whether it is tested before each
+ * iteration, and the `loopMaximum`, `null` when unbounded. Admission refuses it under every profile
+ * (`activity.standardLoop`, CIB-LIM-0067).
+ */
+export interface StandardLoop {
+  // guard-exception(19): a Standard Loop is refused whole (`activity.standardLoop`, admission/data.ts).
+  readonly loopCondition: Expression | null;
+  readonly testBefore: boolean; // guard-exception(19): refused whole with its Standard Loop.
+  readonly loopMaximum: number | null; // guard-exception(19): refused whole with its Standard Loop.
+}
+
 export interface Envelope {
   readonly incoming: readonly FlowId[];
   readonly outgoing: readonly FlowId[];
@@ -324,15 +342,17 @@ export interface Envelope {
   readonly asyncBefore: boolean;
   readonly asyncAfter: boolean;
   /**
-   * The `camunda:exclusive` of the element's jobs, `null` when absent (`BpmnParse.java:4750-4752`), and the text of its
-   * `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`); admission refuses both
-   * (`job.exclusive`, `job.retryCycle`).
+   * The `camunda:exclusive` of the element's jobs, `null` when absent (`BpmnParse.java:4750-4752`), and the texts of
+   * its `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:158-178`); admission refuses
+   * both (`job.exclusive`, `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`).
    */
   readonly exclusive: boolean | null;
-  readonly retryCycle: string | null;
+  readonly retryCycles: readonly string[];
   /** The parameters of `camunda:inputOutput` with a structured value, which `inputs` and `outputs` cannot hold. */
   readonly structuredInputs: readonly StructuredParameter[];
   readonly structuredOutputs: readonly StructuredParameter[];
+  /** The element's Standard Loop, beside which `multiInstance` is `null`. */
+  readonly standardLoop: StandardLoop | null;
 }
 
 // Elements
@@ -381,13 +401,18 @@ export type EventRole =
   | { readonly tag: EventRoleTag.LinkCatch; readonly name: string }
   | { readonly tag: EventRoleTag.LinkThrow; readonly name: string };
 
-/** `alternativeThrows` are a Multiple throw Event's definitions after the first, in document order (BPMN 2.0.2 §10.5.1). */
+/**
+ * `alternativeThrows` are a Multiple throw Event's definitions after the first, in document order (BPMN 2.0.2
+ * §10.5.1). `definitionRefs` name the reusable EventDefinitions a throw or Link Event references (`eventDefinitionRef`),
+ * read after its own definitions; a catch carries them on its subscription. Admission refuses them (CIB-LIM-0008).
+ */
 export interface EventPayload {
   readonly role: EventRole;
   readonly placement: Placement;
   readonly incoming: readonly FlowId[];
   readonly outgoing: readonly FlowId[];
   readonly alternativeThrows: readonly Throw[];
+  readonly definitionRefs: readonly string[];
 }
 
 /**
@@ -703,10 +728,11 @@ export function elementWaitsForInput(element: Element): boolean {
  * on); `variables` are what a catch of an Error or Escalation sets from what it caught.
  */
 export interface TriggerView { readonly timer: TimerTrigger | null; readonly message: MessageTrigger | null;
-  readonly signal: SignalTrigger | null; readonly condition: ConditionTrigger | null; readonly variables: readonly string[]; }
+  readonly signal: SignalTrigger | null; readonly condition: ConditionTrigger | null; readonly variables: readonly string[];
+  readonly unlisted: UnlistedTrigger | null; }
 
 export function triggerView(trigger: Trigger): TriggerView {
-  const none: TriggerView = { timer: null, message: null, signal: null, condition: null, variables: [] };
+  const none: TriggerView = { timer: null, message: null, signal: null, condition: null, variables: [], unlisted: null };
   switch (trigger.tag) {
     case TriggerTag.Timer: return { ...none, timer: trigger.payload };
     case TriggerTag.Message: return { ...none, message: trigger.payload };
@@ -715,7 +741,8 @@ export function triggerView(trigger: Trigger): TriggerView {
     case TriggerTag.Error:
       return { ...none, variables: [trigger.payload.codeVariable, trigger.payload.messageVariable].filter((name) => name !== null) };
     case TriggerTag.Escalation: return { ...none, variables: [trigger.payload.codeVariable].filter((name) => name !== null) };
-    case TriggerTag.Compensation: case TriggerTag.Cancel: case TriggerTag.Unlisted: return none;
+    case TriggerTag.Compensation: case TriggerTag.Cancel: return none;
+    case TriggerTag.Unlisted: return { ...none, unlisted: trigger.form };
   }
   return assertNever(trigger);
 }
@@ -724,6 +751,7 @@ export function triggerView(trigger: Trigger): TriggerView {
 export function triggerTimer(trigger: Trigger): TimerTrigger | null { return triggerView(trigger).timer; }
 export function triggerMessage(trigger: Trigger): MessageTrigger | null { return triggerView(trigger).message; }
 export function triggerCondition(trigger: Trigger): ConditionTrigger | null { return triggerView(trigger).condition; }
+export function triggerUnlisted(trigger: Trigger): UnlistedTrigger | null { return triggerView(trigger).unlisted; }
 
 /** The start subscription of an Event Sub-Process scope, if it is one. */
 export function scopeKindStart(kind: ScopeKind): Subscription | null {

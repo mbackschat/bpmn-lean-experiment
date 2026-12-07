@@ -44,6 +44,7 @@ def payloadBindings (ctx : Ctx) (nowMs : Nat) (outputs : List Mapping) (payload 
     | .simpleBoolean _ => none
     | .juel _ => none
     | .foreign _ _ => none
+    | .unread _ => none
   ctx.requireMappings { variables := outputsRead, nowMs, bounds := ctx.program.options.bounds } outputs
 
 /-- The address a delivery names, when it delivers a Signal. -/

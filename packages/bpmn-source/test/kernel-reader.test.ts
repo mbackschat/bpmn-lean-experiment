@@ -134,12 +134,12 @@ test("each mapping names the syntax that wrote it", async () => {
     <bpmn:callActivity id="Call" calledElement="Other" camunda:calledElementTenantId="\${tenant}">
       <bpmn:extensionElements><camunda:in source="a" target="b"/><camunda:out sourceExpression="\${c}" target="d"/></bpmn:extensionElements></bpmn:callActivity>`));
   assert.deepEqual(element(p, "U").activity.payload.envelope.inputs, [
-    { target: "I", source: { variable: { name: "Prop" } }, dialect: "dataAssociation" },
-    { target: "x", source: { variable: { name: "y" } }, dialect: "ioParameter" },
+    { target: "I", source: { variable: { name: "Prop" } }, dialect: "dataAssociation", sources: ["Prop"], scopeLocal: false },
+    { target: "x", source: { variable: { name: "y" } }, dialect: "ioParameter", sources: [], scopeLocal: false },
   ]);
   const call = element(p, "Call").activity.payload.work.call.payload;
-  assert.deepEqual(call.inputs, [{ target: "b", source: { variable: { name: "a" } }, dialect: "callVariable" }]);
-  assert.deepEqual(call.outputs, [{ target: "d", source: { variable: { name: "c" } }, dialect: "ioParameter" }]);
+  assert.deepEqual(call.inputs, [{ target: "b", source: { variable: { name: "a" } }, dialect: "callVariable", sources: [], scopeLocal: false }]);
+  assert.deepEqual(call.outputs, [{ target: "d", source: { variable: { name: "c" } }, dialect: "ioParameter", sources: [], scopeLocal: false }]);
   assert.deepEqual(call.tenant, { expression: { body: { variable: { name: "tenant" } } } });
   assert.equal(Object.hasOwn(call, "unsetSourceReadsNull"), false);
 });
@@ -211,7 +211,7 @@ test("a Multi-Instance loop carries its own asynchronous continuations and the l
   assert.deepEqual(u.multiInstance, {
     mode: "parallel", count: { collection: { items: { variable: { name: "O" } } } }, elementVariable: null,
     completionCondition: null, inputDataItem: "In", outputDataItem: null, outputCollection: null,
-    asyncBefore: true, asyncAfter: true, exclusive: null, retryCycle: null, loopDataInputRef: "Ins", inputDataItemName: "item",
+    asyncBefore: true, asyncAfter: true, exclusive: null, retryCycles: [], loopDataInputRef: "Ins", inputDataItemName: "item",
   });
   const v = element(p, "V").activity.payload.envelope;
   assert.deepEqual([v.asyncBefore, v.asyncAfter], [false, false]);
@@ -276,7 +276,7 @@ test("throws carry their message, binding and Signal propagation", async () => {
   assert.deepEqual(record("Sig"), { signal: { payload: {
     signalRef: { namespace: "urn:t", localName: "S" },
     name: { literal: { value: "s" } },
-    payload: [{ target: "b", source: { variable: { name: "a" } }, dialect: "callVariable" }],
+    payload: [{ target: "b", source: { variable: { name: "a" } }, dialect: "callVariable", sources: [], scopeLocal: false }],
     propagateAll: 0,
     localOnly: true,
     businessKey: { variable: { name: "key" } },
@@ -560,8 +560,8 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
   assert.deepEqual([started.initiator, started.formRef], ["starter", { key: "request", binding: "version", version: "3" }]);
   const user = element(p, "U").activity.payload;
   assert.deepEqual(user.work.user.payload.formRef, { key: "invoice", binding: "latest", version: null });
-  assert.deepEqual([user.envelope.exclusive, user.envelope.retryCycle], [false, "R3/PT10S"]);
-  assert.deepEqual([user.envelope.multiInstance.exclusive, user.envelope.multiInstance.retryCycle], [true, "PT1M,PT5M"]);
+  assert.deepEqual([user.envelope.exclusive, user.envelope.retryCycles], [false, ["R3/PT10S"]]);
+  assert.deepEqual([user.envelope.multiInstance.exclusive, user.envelope.multiInstance.retryCycles], [true, ["PT1M,PT5M"]]);
   assert.deepEqual(user.envelope.inputs.map((entry: Json) => entry.target), ["a"]);
   assert.deepEqual(user.envelope.structuredInputs, [{ target: "items", position: 1, nodes: [
     { value: { body: { literal: { value: { kind: "string", value: "one" } } } } },
@@ -573,7 +573,7 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
     { map: { entries: [{ key: "sum", value: 0 }] } },
   ] }]);
   const timer = element(p, "W").event.payload.role.catch.subscription;
-  assert.deepEqual([timer.trigger.timer.payload.exclusive, timer.retryCycle], [true, "R5/PT1M"]);
+  assert.deepEqual([timer.trigger.timer.payload.exclusive, timer.retryCycles], [true, ["R5/PT1M"]]);
   assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs,
     [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false }]);
 });
@@ -624,7 +624,7 @@ test("semantic choices are emitted in full shape and left to Kernel.Admission", 
   assert.deepEqual(element(compensationInput, "U").activity.payload.envelope.compensationHandlers, ["H"]);
   assert.equal(element(compensationInput, "U").activity.payload.envelope.forCompensation, false);
   assert.equal(element(compensationInput, "H").activity.payload.envelope.forCompensation, true);
-  assert.deepEqual(element(compensationInput, "H").activity.payload.envelope.inputs, [{ target: "I", source: { variable: { name: "Prop" } }, dialect: "dataAssociation" }]);
+  assert.deepEqual(element(compensationInput, "H").activity.payload.envelope.inputs, [{ target: "I", source: { variable: { name: "Prop" } }, dialect: "dataAssociation", sources: ["Prop"], scopeLocal: false }]);
 });
 
 test("a definition the BPMN tables do not list for its position is read as written, for admission to refuse", async () => {
@@ -782,7 +782,6 @@ test("an unknown element, foreign attribute or unsafe source is refused with a s
   assert.equal(await refusal(model(`<bpmn:unknownThing id="T"/>`)), ReadRefusalCode.ParserWarning);
   assert.equal(await refusal(model(`<bpmn:boundaryEvent id="B" cancelActivity="1"/>`)), ReadRefusalCode.SourceAmbiguousBoolean);
   assert.equal(await refusal(`<!DOCTYPE x><a/>`), ReadRefusalCode.SourceDoctype);
-  assert.equal(await refusal(model(`<bpmn:task id="T"><bpmn:standardLoopCharacteristics/></bpmn:task>`)), ReadRefusalCode.StandardLoop);
 });
 
 test("a CIB attribute the IL has no field for is refused, never dropped", async () => {
@@ -792,7 +791,7 @@ test("a CIB attribute the IL has no field for is refused, never dropped", async 
     <bpmn:businessRuleTask id="R" camunda:decisionRef="d" camunda:resultVariableName="r"/>`));
   assert.equal(result.kind, "refused");
   assert.deepEqual(result.kind === "refused" ? [result.code, result.element, result.evidence] : null,
-    [ReadRefusalCode.FactNotCarried, "R", "camunda:resultVariableName"]);
+    [ReadRefusalCode.UnknownExtension, "R", "camunda:resultVariableName"]);
 });
 
 test("a conditional Activity outflow, an Activity default and a Transaction method are carried, not reported", async () => {

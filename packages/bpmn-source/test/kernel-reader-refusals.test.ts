@@ -351,14 +351,14 @@ export const rows: readonly Row[] = [
     control: { xml: foreignAttribute("") },
   },
   {
-    code: "reader.factNotCarried",
+    code: "reader.unknownExtension",
     description: "a CIB attribute the IL has no field for",
     evidence: "camunda:jobPriority",
     refused: { xml: model(`<bpmn:serviceTask id="T" camunda:delegateExpression="\${x}" camunda:jobPriority="5"/>`) },
     control: { xml: model(`<bpmn:serviceTask id="T" camunda:delegateExpression="\${x}"/>`) },
   },
   {
-    code: "reader.factNotCarried",
+    code: "reader.unknownExtension",
     description: "a process carrying CIB history configuration the IL has no field for",
     evidence: "camunda:historyTimeToLive",
     refused: { xml: model("").replace('<bpmn:process id="P"', '<bpmn:process id="P" camunda:historyTimeToLive="180"') },
@@ -377,27 +377,6 @@ export const rows: readonly Row[] = [
     control: { xml: task },
   },
   {
-    code: "reader.eventDefinitionRef",
-    description: "an Event naming a root-level definition, which pinned CIB never resolves",
-    refused: { xml: catching(`<bpmn:eventDefinitionRef>Td</bpmn:eventDefinitionRef>`, `<bpmn:timerEventDefinition id="Td">${timerDuration}</bpmn:timerEventDefinition>`) },
-    control: { xml: catching(timer()) },
-  },
-  {
-    code: "reader.standardLoop",
-    description: "a standard loop on a Task",
-    refused: { xml: model(`<bpmn:task id="T"><bpmn:standardLoopCharacteristics/></bpmn:task>`) },
-    control: { xml: task },
-  },
-  {
-    code: "reader.dataAssociationShape",
-    description: "a Data Association without a source",
-    evidence: "0 sourceRef values",
-    refused: { xml: inputAssociation(`<bpmn:dataInputAssociation><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>`) },
-    control: {
-      xml: inputAssociation(`<bpmn:dataInputAssociation><bpmn:sourceRef>Prop</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>`),
-    },
-  },
-  {
     code: "reader.dataObjectReferenceWithoutObject",
     description: "a Data Association naming a Data Object reference that references no Data Object",
     evidence: "no dataObjectRef",
@@ -414,24 +393,6 @@ export const rows: readonly Row[] = [
     control: {
       xml: inputAssociation(`<bpmn:dataInputAssociation><bpmn:sourceRef>Prop</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>`),
     },
-  },
-  {
-    code: "reader.signalWithoutReference",
-    description: "a Signal definition without a signal reference",
-    refused: { xml: catching(`<bpmn:signalEventDefinition/>`) },
-    control: { xml: catching(`<bpmn:signalEventDefinition signalRef="Sg"/>`, `<bpmn:signal id="Sg"/>`) },
-  },
-  {
-    code: "reader.throwWithoutCode",
-    description: "an End Event throwing an Error with no error reference",
-    refused: { xml: ending(`<bpmn:errorEventDefinition/>`) },
-    control: { xml: ending(`<bpmn:errorEventDefinition errorRef="Err"/>`, `<bpmn:error id="Err" errorCode="Failure"/>`) },
-  },
-  {
-    code: "reader.throwWithoutCode",
-    description: "an End Event throwing an Escalation with no escalation reference",
-    refused: { xml: ending(`<bpmn:escalationEventDefinition/>`) },
-    control: { xml: ending(`<bpmn:escalationEventDefinition escalationRef="Esc"/>`, `<bpmn:escalation id="Esc" escalationCode="Warning"/>`) },
   },
   {
     code: "throw.message.implementation",
@@ -463,27 +424,6 @@ export const rows: readonly Row[] = [
     description: "a Message throw with an execution listener",
     refused: { xml: ending(`<bpmn:extensionElements><camunda:executionListener event="start" delegateExpression="\${audit}"/></bpmn:extensionElements><bpmn:messageEventDefinition/>`) },
     control: { xml: ending(`<bpmn:messageEventDefinition/>`) },
-  },
-  {
-    code: "reader.emptyCandidateEntry",
-    description: "a candidate group list with an empty entry between two commas",
-    evidence: "camunda:candidateGroups",
-    refused: { xml: model(`<bpmn:userTask id="U" camunda:candidateGroups="triagers,,leads"/>`) },
-    control: { xml: model(`<bpmn:userTask id="U" camunda:candidateGroups="triagers,leads"/>`) },
-  },
-  {
-    code: "reader.emptyCandidateEntry",
-    description: "a candidate group list with a leading comma",
-    evidence: "camunda:candidateGroups",
-    refused: { xml: model(`<bpmn:userTask id="U" camunda:candidateGroups=",triagers"/>`) },
-    control: { xml: model(`<bpmn:userTask id="U" camunda:candidateGroups="triagers,"/>`) },
-  },
-  {
-    code: "reader.emptyCandidateEntry",
-    description: "a candidate user list whose last entry is blank",
-    evidence: "camunda:candidateUsers",
-    refused: { xml: model(`<bpmn:userTask id="U" camunda:candidateUsers="bob, "/>`) },
-    control: { xml: model(`<bpmn:userTask id="U" camunda:candidateUsers="bob"/>`) },
   },
   {
     // CIB-LIM-0060: CIB links an Association only from a scope holding both its ends (`BpmnParse.java:848-883`).

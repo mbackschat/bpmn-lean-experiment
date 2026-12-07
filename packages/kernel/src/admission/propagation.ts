@@ -182,13 +182,17 @@ export function throwReading(options: ProfileOptions, site: ThrowSite, cancelSit
       return nothingThrown;
     case ThrowTag.Terminate:
       return { ...nothingThrown, endOnly: "throw.intermediate.terminate" };
+    // A thrown Error or Escalation without a code, which BPMN 2.0.2 requires of an executable Process's throw (Tables
+    // 8.41, 8.42): the reader carries none when the reference or its code is absent.
     case ThrowTag.Escalation:
-      return { ...nothingThrown, raises: true, escalates: true };
+      return { ...nothingThrown, raises: true, escalates: true,
+        refusal: record.payload.code === null ? "throw.escalation.withoutCode" : null };
     case ThrowTag.Cancel:
       return { ...nothingThrown, refusal: cancelRecord(cancelSite), endOnly: "throw.intermediate.cancel", raises: true, compensates: true };
     case ThrowTag.Error:
       return { ...nothingThrown, raises: true, errorCode: { code: record.payload.code }, endOnly: "throw.intermediate.error",
-        refusal: record.payload.message !== null && record.payload.message.tag === ValueSourceTag.Expression ? "throw.error.message" : null };
+        refusal: record.payload.code === null ? "throw.error.withoutCode"
+          : record.payload.message !== null && record.payload.message.tag === ValueSourceTag.Expression ? "throw.error.message" : null };
     case ThrowTag.Message:
       return { ...nothingThrown, refusal: messageThrow(options, site, record.payload), raises: record.payload.binding !== null };
     case ThrowTag.Signal:

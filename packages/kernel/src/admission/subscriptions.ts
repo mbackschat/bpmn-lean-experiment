@@ -22,6 +22,8 @@ import {
   UnlistedTrigger,
   ValueSourceTag,
   assertNever,
+  triggerUnlisted,
+  UnreadExpressionTag,
   definitionRefEquals,
   triggerMessage,
   triggerTimer,
@@ -90,6 +92,14 @@ export function eventsExpression(options: ProfileOptions, reading: Reading, refu
     case ExpressionTag.Literal:
     case ExpressionTag.Foreign:
       return refusal;
+    case ExpressionTag.Unread:
+      // `admission/data.ts` `unread`'s codes; an admission module imports no other (ARCHITECTURE-SPEC module table).
+      switch (expression.form.tag) {
+        case UnreadExpressionTag.Informal: return "expression.informal";
+        case UnreadExpressionTag.Resource: return "expression.resource";
+        case UnreadExpressionTag.Unsourced: return "data.associationSources";
+      }
+      return assertNever(expression.form);
   }
   return assertNever(expression);
 }
@@ -266,6 +276,8 @@ function criterionValue(
       return "expression.juel.site";
     case ExpressionTag.Foreign:
       return "expression.outsideSimpleBoolean";
+    case ExpressionTag.Unread:
+      return eventsExpression(options, reading, "message.correlation.value", value);
   }
   return assertNever(value);
 }
@@ -284,10 +296,23 @@ function correlatedCatch(options: ProfileOptions, reading: Reading, subscription
 }
 
 /**
+ * An Event naming reusable EventDefinitions (`eventDefinitionRef`, BPMN 2.0.2 §10.5.1), which pinned CIB has no reader
+ * for: a catch carrying one fails to parse and any other Event runs as a None Event (CIB-LIM-0008).
+ */
+export function definitionRefs(refs: readonly string[]): string | null {
+  return refs.length === 0 ? null : "event.definitionRef";
+}
+
+/**
  * A Multiple or Parallel Multiple Event (BPMN 2.0.2 §10.5.1): pinned CIB keeps one of several definitions by a precedence
- * that depends on the position and never reads `parallelMultiple` (CIB-LIM-0008) (PC-BASIC-04).
+ * that depends on the position and never reads `parallelMultiple` (CIB-LIM-0008) (PC-BASIC-04). A Parallel Multiple mark
+ * on an Event written without a definition is refused apart: the mark joins definitions there are none of.
  */
 export function definitions(subscription: Subscription): string | null {
+  const refs = definitionRefs(subscription.definitionRefs);
+  if (refs !== null) return refs;
+  const undefinedEvent = triggerUnlisted(subscription.trigger) === UnlistedTrigger.Absent;
+  if (subscription.parallelMultiple && undefinedEvent) return "event.parallelMultiple.withoutDefinition";
   if (subscription.parallelMultiple) return "event.parallelMultiple";
   return subscription.alternatives.length > 0 ? "event.multipleDefinitions" : null;
 }
@@ -324,7 +349,8 @@ export function carried(subscription: Subscription): string | null {
   const timer = triggerTimer(subscription.trigger);
   const message = triggerMessage(subscription.trigger);
   if (timer !== null && timer.exclusive !== null) return "job.exclusive";
-  if (subscription.retryCycle !== null) return "job.retryCycle";
+  if (subscription.retryCycles.length > 1) return "job.retryCycleRepeated";
+  if (subscription.retryCycles.length > 0) return "job.retryCycle";
   if (message !== null && message.messageRef !== null &&
     subscription.dataOutputs.some((output) => !itemRefEquals(output.itemRef, message.itemRef))) return "event.dataOutputItem";
   return null;

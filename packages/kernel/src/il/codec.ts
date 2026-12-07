@@ -83,6 +83,7 @@ import {
   UnhandledError,
   UnlistedThrow,
   UnlistedTrigger,
+  UnreadExpressionTag,
   ValueSourceTag,
   WorkTag,
   assertNever,
@@ -117,11 +118,14 @@ import {
   type QName,
   type ScopeKind,
   type SimpleBoolean,
+  type StandardLoop,
   type Subscription,
   type Throw,
   type TimerSchedule,
   type TransactionMethod,
   type Trigger,
+  type ResourceExpression,
+  type UnreadExpression,
   type ValueSource,
   type Work,
 } from "./types.js";
@@ -132,7 +136,7 @@ import {
 import type { Binding } from "../state.js";
 import { decisionResource } from "./codec/decision.js";
 import {
-  accept, bool, entriesFromJson, entryToJson, inductive, isObject, list, mapDecoded, members, nat, objVal, objValD,
+  accept, bool, entriesFromJson, entryToJson, inductive, int, isObject, list, mapDecoded, members, nat, objVal, objValD,
   option, pair, refuseDecoding, string, struct, valueCodec, type Codec, type Decoded, type JsonValue,
 } from "./codec/value.js";
 export { accept, isObject, mapDecoded, nat, objVal, objValD, refuseDecoding, string, valueCodec, type Decoded, type JsonValue };
@@ -197,12 +201,21 @@ const juelNode = inductive<JuelNode>("JuelNode", {
   },
 });
 
+const unreadExpression = inductive<UnreadExpression>("UnreadExpression", {
+  [UnreadExpressionTag.Informal]: { body: string },
+  [UnreadExpressionTag.Resource]: {
+    payload: struct<ResourceExpression>("ResourceExpression", { language: option(string), resource: string, body: string }),
+  },
+  [UnreadExpressionTag.Unsourced]: {},
+});
+
 const expression = inductive<Expression>("Expression", {
   [ExpressionTag.Literal]: { value: valueCodec },
   [ExpressionTag.SimpleBoolean]: { body: simpleBoolean },
   [ExpressionTag.Variable]: { name: string },
   [ExpressionTag.Juel]: { nodes: list(juelNode) },
   [ExpressionTag.Foreign]: { language: string, source: string },
+  [ExpressionTag.Unread]: { form: unreadExpression },
 });
 
 const valueSource = inductive<ValueSource>("ValueSource", {
@@ -214,6 +227,8 @@ const mapping = struct<Mapping>("Mapping", {
   target: string,
   source: expression,
   dialect: members("MappingDialect", MappingDialect),
+  sources: list(string),
+  scopeLocal: bool,
 });
 
 const parameterNode = inductive<ParameterNode>("ParameterNode", {
@@ -275,8 +290,9 @@ const subscription = struct<Subscription>("Subscription", {
   outputs: list(mapping),
   alternatives: list(trigger),
   parallelMultiple: bool,
+  definitionRefs: list(string),
   dataOutputs: list(itemDecl),
-  retryCycle: option(string),
+  retryCycles: list(string),
 });
 
 const boundary = struct<Boundary>("Boundary", {
@@ -303,8 +319,8 @@ const throwRecord = inductive<Throw>("Throw", {
       asynchronous: bool,
     }),
   },
-  [ThrowTag.Error]: { payload: struct("ErrorThrow", { code: string, message: option(valueSource) }) },
-  [ThrowTag.Escalation]: { payload: struct("EscalationThrow", { code: string }) },
+  [ThrowTag.Error]: { payload: struct("ErrorThrow", { code: option(string), message: option(valueSource) }) },
+  [ThrowTag.Escalation]: { payload: struct("EscalationThrow", { code: option(string) }) },
   [ThrowTag.Compensation]: { payload: struct("CompensationThrow", { activity: option(string), waitForCompletion: bool }) },
   [ThrowTag.Cancel]: {},
   [ThrowTag.Terminate]: {},
@@ -397,9 +413,15 @@ const multiInstance = struct<MultiInstance>("MultiInstance", {
   asyncBefore: bool,
   asyncAfter: bool,
   exclusive: option(bool),
-  retryCycle: option(string),
+  retryCycles: list(string),
   loopDataInputRef: option(string),
   inputDataItemName: option(string),
+});
+
+const standardLoop = struct<StandardLoop>("StandardLoop", {
+  loopCondition: option(expression),
+  testBefore: bool,
+  loopMaximum: option(int),
 });
 
 const envelope = struct<Envelope>("Envelope", {
@@ -415,9 +437,10 @@ const envelope = struct<Envelope>("Envelope", {
   asyncBefore: bool,
   asyncAfter: bool,
   exclusive: option(bool),
-  retryCycle: option(string),
+  retryCycles: list(string),
   structuredInputs: list(structuredParameter),
   structuredOutputs: list(structuredParameter),
+  standardLoop: option(standardLoop),
 });
 
 const transactionMethod = inductive<TransactionMethod>("TransactionMethod", {
@@ -480,6 +503,7 @@ const element = inductive<Element>("Element", {
       incoming: list(string),
       outgoing: list(string),
       alternativeThrows: list(throwRecord),
+      definitionRefs: list(string),
     }),
   },
   [ElementTag.Gateway]: {

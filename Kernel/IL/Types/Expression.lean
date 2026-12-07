@@ -39,14 +39,34 @@ inductive SimpleBoolean where
   | stringEquals (name value : String)
   deriving DecidableEq, Repr
 
+/-- A condition CIB runs from the script `resource` names (`BpmnParse.java:4413-4416`), with the element's own
+`language`, `none` when absent, and its inline `body`. -/
+structure ResourceExpression where
+  language : Option String
+  resource : String
+  body : String
+  deriving Repr
+
+/-- An expression whose form the kernel reads no text of, carried as written for admission to refuse under every
+profile: an `informal` condition, a `tExpression`, which is not executable (BPMN 2.0.2 §8.4.6; CIB refuses any condition type but `tFormalExpression`, `BpmnParse.java:4404-4407`); a script `resource`,
+the `camunda:resource` CIB runs as the condition when a `language` is named (`BpmnParse.java:4413-4416`); and the value
+of a Data Association that has no transformation and not exactly one source, which BPMN 2.0.2 §10.4.2 does not define
+(`Mapping.sources`). -/
+inductive UnreadExpression where
+  | informal (body : String)
+  | resource (payload : ResourceExpression)
+  | unsourced
+  deriving Repr
+
 /-- An expression. `literal`, `simpleBoolean`, `variable` and `juel` are evaluated by the kernel, `juel` only under
-`Evaluator.juel`; admission refuses `foreign`, a text the reader could not read. -/
+`Evaluator.juel`; admission refuses `foreign`, a text the reader could not read, and `unread`. -/
 inductive Expression where
   | literal (value : Value)
   | simpleBoolean (body : SimpleBoolean)
   | variable (name : String)
   | juel (nodes : List JuelNode)
   | foreign (language source : String)
+  | unread (form : UnreadExpression)
   deriving Repr
 
 /-- A configuration value given either literally or by an expression. -/
@@ -64,11 +84,18 @@ inductive MappingDialect where
   | callVariable
   deriving DecidableEq
 
-/-- `target := source`, evaluated in the scope the owning element names. -/
+/-- `target := source`, evaluated in the scope the owning element names. `sources` are a Data Association's `sourceRef`
+items in document order, `[]` for any other dialect: `source` reads the one source, or is the transformation, or, with
+neither, is `unread .unsourced` (BPMN 2.0.2 §10.4.2). `scopeLocal` marks a `camunda:in` or `camunda:out` copy written
+`local="true"`: an input reads only the calling execution's own variables (`BpmnParse.java:4088-4090`,
+`CallableElementParameter.java:54-55`), an output writes its target local to the Call Activity's execution
+(`BpmnParse.java:4107-4108`, `CallableElementActivityBehavior.java:136-139`). Admission refuses it (`mapping.local`). -/
 structure Mapping where
   target : String
   source : Expression
   dialect : MappingDialect := .dataAssociation
+  sources : List String := []
+  scopeLocal : Bool := false
 
 /-- A `camunda:script` value of a structured parameter (`BpmnParseUtil.java:224-239`): its `scriptFormat`, its inline
 text, `none` when absent, and the `resource` it names instead, as `ScriptWork` carries a Script Task's. -/

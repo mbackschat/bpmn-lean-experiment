@@ -154,7 +154,7 @@ const model = (key: string, elements: Json[], flows: Json[]): Json => {
 const echo = (key: string): Json => {
   const header = { id: "Th", origin: { definition: null, sourceId: "Th" }, sourceType: "intermediateThrowEvent", parent: null };
   const role = { throw: { record: throwOf("Sig") } };
-  const rethrow = { event: { header, payload: { role, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [] } } };
+  const rethrow = { event: { header, payload: { role, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] } } };
   return model(key, [start("S"), catchEvent("C", signal()), rethrow], [flow("f1", "S", "C"), flow("f2", "C", "Th"), flow("f3", "Th", "C")]);
 };
 

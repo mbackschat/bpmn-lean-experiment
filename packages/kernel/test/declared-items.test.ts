@@ -40,13 +40,13 @@ function program(target: string, declared: readonly string[]): Json {
             },
             envelope: {
               incoming: ["To_Task"], outgoing: ["To_End"], inputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], forCompensation: false,
-              outputs: [{ target, source: { variable: { name: "Output_Decision" } }, dialect: "dataAssociation" }],
-              defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, structuredInputs: [], structuredOutputs: [],
+              outputs: [{ target, source: { variable: { name: "Output_Decision" } }, dialect: "dataAssociation", sources: ["Output_Decision"], scopeLocal: false }],
+              defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
             },
           },
         },
       },
-      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["To_End"], outgoing: [], alternativeThrows: [] } } },
+      { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
     flows: [
       { id: "To_Task", source: "Start", target: "Task", condition: null },

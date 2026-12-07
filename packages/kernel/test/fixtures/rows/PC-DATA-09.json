@@ -144,7 +144,8 @@
             "finish"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -192,7 +193,11 @@
                     "name": "summary"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "summary"
+                ],
+                "scopeLocal": false
               }
             ],
             "outputs": [
@@ -203,7 +208,11 @@
                     "name": "assess_out"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "assess_out"
+                ],
+                "scopeLocal": false
               }
             ],
             "boundaries": [],
@@ -214,9 +223,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -265,7 +275,11 @@
                     "name": "decision"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "decision"
+                ],
+                "scopeLocal": false
               }
             ],
             "outputs": [
@@ -276,7 +290,11 @@
                     "name": "archive_out"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "archive_out"
+                ],
+                "scopeLocal": false
               }
             ],
             "boundaries": [],
@@ -287,9 +305,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }

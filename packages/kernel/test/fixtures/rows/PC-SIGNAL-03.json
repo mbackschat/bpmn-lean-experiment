@@ -284,8 +284,9 @@
                   "outputs": [],
                   "alternatives": [],
                   "parallelMultiple": false,
+                  "definitionRefs": [],
                   "dataOutputs": [],
-                  "retryCycle": null
+                  "retryCycles": []
                 },
                 "interrupting": true,
                 "outgoing": [
@@ -312,7 +313,7 @@
               "asyncBefore": false,
               "asyncAfter": false,
               "exclusive": null,
-              "retryCycle": null,
+              "retryCycles": [],
               "loopDataInputRef": null,
               "inputDataItemName": null
             },
@@ -322,9 +323,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -396,9 +398,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -425,7 +428,8 @@
             "Flow_Serve_Customer_End_Region"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -463,8 +467,9 @@
                 "outputs": [],
                 "alternatives": [],
                 "parallelMultiple": false,
+                "definitionRefs": [],
                 "dataOutputs": [],
-                "retryCycle": null
+                "retryCycles": []
               },
               "interrupting": false
             }
@@ -489,9 +494,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -528,8 +534,9 @@
             "outputs": [],
             "alternatives": [],
             "parallelMultiple": false,
+            "definitionRefs": [],
             "dataOutputs": [],
-            "retryCycle": null
+            "retryCycles": []
           },
           "outgoing": [
             "Flow_Start_CallHandler_Handle_CallHandler"
@@ -585,9 +592,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -614,7 +622,8 @@
             "Flow_Handle_CallHandler_End_CallHandler"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -640,7 +649,8 @@
             "Flow_Region_End_Call"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -690,9 +700,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -719,7 +730,8 @@
             "Flow_Handle_Boundary_Call_End_Boundary_Call"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

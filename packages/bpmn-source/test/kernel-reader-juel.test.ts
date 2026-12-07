@@ -116,8 +116,8 @@ test("juel reader: a Call sourceExpression is an ioParameter mapping, a source c
   const payload = elementOf(await program(xml), "C").payload as Record<string, Record<string, unknown>>;
   const work = (payload.work as Record<string, Record<string, unknown>>).call?.payload as Record<string, unknown>;
   assert.deepEqual(work.inputs, [
-    { target: "x", source: nodes(id("missing"), int("1"), bin("add", 0, 1)), dialect: "ioParameter" },
-    { target: "z", source: { variable: { name: "y" } }, dialect: "callVariable" },
+    { target: "x", source: nodes(id("missing"), int("1"), bin("add", 0, 1)), dialect: "ioParameter", sources: [], scopeLocal: false },
+    { target: "z", source: { variable: { name: "y" } }, dialect: "callVariable", sources: [], scopeLocal: false },
   ]);
 });
 
@@ -153,21 +153,26 @@ test("juel reader: a Sequence Flow's undeclared condition is trimmed as CIB trim
   assert.deepEqual(multiInstance?.completionCondition, nodes(text(" "), id("done"), text(" "), { composite: { parts: [0, 1, 2] } }));
 });
 
-test("juel reader: a condition's camunda:resource and a Call copy's local flag are refused as facts no IL field carries", async () => {
-  const refusal = async (xml: string): Promise<unknown> => {
+test("juel reader: a condition's camunda:resource and a Call copy's local flag are carried for admission to refuse", async () => {
+  const program = async (xml: string): Promise<Record<string, unknown>> => {
     const read = await readKernelProgram({
       bytes: new TextEncoder().encode(xml), overlay: null, profile: "juel-reader", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
     }, kernelProfileOptions([]));
-    return read.kind === "refused" ? [read.code, read.evidence] : read.kind;
+    assert.equal(read.kind, "read", JSON.stringify(read));
+    return (read as Extract<typeof read, { kind: "read" }>).program as Record<string, unknown>;
   };
-  assert.deepEqual(await refusal(model(`<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:endEvent id="E"/>
+  const flows = (await program(model(`<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:endEvent id="E"/>
 <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G"/><bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="E">
-<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" camunda:resource="r.js">\${a}</bpmn:conditionExpression></bpmn:sequenceFlow>`)),
-  ["reader.factNotCarried", "camunda:resource"]);
-  assert.deepEqual(await refusal(model(`<bpmn:callActivity id="C" calledElement="Q"><bpmn:extensionElements>
+<bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="javascript" camunda:resource="r.js">\${a}</bpmn:conditionExpression></bpmn:sequenceFlow>`))).flows as Array<Record<string, unknown>>;
+  assert.deepEqual(flows.find((flow) => flow.id === "F1")?.condition,
+    { unread: { form: { resource: { payload: { language: "javascript", resource: "r.js", body: "${a}" } } } } });
+  const elements = (await program(model(`<bpmn:callActivity id="C" calledElement="Q"><bpmn:extensionElements>
 <camunda:in source="y" target="z" local="true"/></bpmn:extensionElements></bpmn:callActivity>`)
-    .replace("</bpmn:process>", `</bpmn:process><bpmn:process id="Q" isExecutable="true"><bpmn:task id="QT"/></bpmn:process>`)),
-  ["reader.factNotCarried", "camunda:in/out local"]);
+    .replace("</bpmn:process>", `</bpmn:process><bpmn:process id="Q" isExecutable="true"><bpmn:task id="QT"/></bpmn:process>`))).elements as
+    Array<{ activity?: { header: { id: string }; payload: { work: { call: { payload: { inputs: unknown } } } } } }>;
+  const call = elements.find((entry) => entry.activity?.header.id === "C");
+  assert.deepEqual(call?.activity?.payload.work.call.payload.inputs,
+    [{ target: "z", source: { variable: { name: "y" } }, dialect: "callVariable", sources: [], scopeLocal: true }]);
 });
 
 /** The Multi-Instance loop of a User Task `T` whose characteristics are `body`, or the refusal code and evidence. */
@@ -213,13 +218,16 @@ test("juel reader: a loop body with a whitespace-only text node bpmn-moddle drop
   assert.deepEqual(empty.count, { cardinality: { count: nodes(text("")) } });
 });
 
-test("juel reader: an explicit tExpression condition on a Sequence Flow is refused, as CIB refuses it", async () => {
-  // `BpmnParse.java:4404-4407` accepts only `tFormalExpression` as an explicit type.
+test("juel reader: an explicit tExpression condition on a Sequence Flow is carried as informal, which CIB refuses", async () => {
+  // `BpmnParse.java:4404-4407` accepts only `tFormalExpression` as an explicit type; admission refuses it
+  // (`expression.informal`).
   const read = await readKernelProgram({
     bytes: new TextEncoder().encode(model(`<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:endEvent id="E"/>
 <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G"/><bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="E">
 <bpmn:conditionExpression xsi:type="bpmn:tExpression">\${a}</bpmn:conditionExpression></bpmn:sequenceFlow>`)),
     overlay: null, profile: "juel-reader", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
   }, kernelProfileOptions([]));
-  assert.deepEqual(read.kind === "refused" ? [read.code, read.element] : read.kind, ["reader.conditionExpressionType", "F1"]);
+  assert.equal(read.kind, "read", JSON.stringify(read));
+  const flows = ((read as Extract<typeof read, { kind: "read" }>).program as Record<string, unknown>).flows as Array<Record<string, unknown>>;
+  assert.deepEqual(flows.find((flow) => flow.id === "F1")?.condition, { unread: { form: { informal: { body: "${a}" } } } });
 });

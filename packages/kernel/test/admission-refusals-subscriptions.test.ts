@@ -757,19 +757,19 @@ export const rows: readonly Row[] = [
   {
     code: "job.retryCycle",
     description: "a catch Timer with a camunda:failedJobRetryTimeCycle",
-    mutate: (program) => subscribed(catching(duration("PT1S"))(program), { retryCycle: "R5/PT1M" }),
+    mutate: (program) => subscribed(catching(duration("PT1S"))(program), { retryCycles: ["R5/PT1M"] }),
     control: catching(duration("PT1S")),
   },
   {
     code: "job.retryCycle",
     description: "a boundary Timer with a camunda:failedJobRetryTimeCycle",
-    mutate: (program) => subscribed(bounded(duration("PT1S"))(program), { retryCycle: "R5/PT1M" }),
+    mutate: (program) => subscribed(bounded(duration("PT1S"))(program), { retryCycles: ["R5/PT1M"] }),
     control: bounded(duration("PT1S")),
   },
   {
     code: "job.retryCycle",
     description: "an Event Sub-Process Timer start with a camunda:failedJobRetryTimeCycle",
-    mutate: (program) => subscribed(eventSubProcessOn(duration("PT1S"), false)(program), { retryCycle: "R5/PT1M" }),
+    mutate: (program) => subscribed(eventSubProcessOn(duration("PT1S"), false)(program), { retryCycles: ["R5/PT1M"] }),
     control: eventSubProcessOn(duration("PT1S"), false),
   },
   {
@@ -833,6 +833,43 @@ export const rows: readonly Row[] = [
     description: "an Event Sub-Process Timer start without a time",
     mutate: nested(unlisted(UnlistedTrigger.TimerWithoutTime)),
     control: nested(duration("PT1S")),
+  },
+  // Carried as written and refused under every profile (A1.3).
+  {
+    code: "job.retryCycleRepeated",
+    description: "a catch Timer with two camunda:failedJobRetryTimeCycle elements",
+    mutate: (program) => subscribed(catching(duration("PT1S"))(program), { retryCycles: ["R5/PT1M", "R1/PT1S"] }),
+    control: catching(duration("PT1S")),
+  },
+  {
+    code: "event.parallelMultiple.withoutDefinition",
+    description: "a catch Event without a definition marked Parallel Multiple",
+    mutate: (program) => subscribed(catching(unlisted(UnlistedTrigger.Absent))(program), { parallelMultiple: true }),
+    control: catching(named),
+  },
+  {
+    code: "event.parallelMultiple.withoutDefinition",
+    description: "a None start marked Parallel Multiple",
+    mutate: (program) => subscribed(starting(unlisted(UnlistedTrigger.Absent))(program), { parallelMultiple: true }),
+    control: (program) => program,
+  },
+  {
+    code: "event.definitionRef",
+    description: "a catch Event naming a reusable definition, which pinned CIB fails to parse (CIB-LIM-0008)",
+    mutate: (program) => subscribed(catching(named)(program), { definitionRefs: ["Md"] }),
+    control: catching(named),
+  },
+  {
+    code: "event.definitionRef",
+    description: "a start Event naming a reusable definition",
+    mutate: (program) => subscribed(starting(named)(program), { definitionRefs: ["Md"] }),
+    control: starting(named),
+  },
+  {
+    code: "event.definitionRef",
+    description: "a boundary naming a reusable definition",
+    mutate: (program) => subscribed(bounded(duration("PT1S"))(program), { definitionRefs: ["Td"] }),
+    control: bounded(duration("PT1S")),
   },
 ];
 

@@ -178,6 +178,7 @@ export function submissionNames(ctx: Ctx, state: State, scope: ScopeOccurrenceId
         case ExpressionTag.SimpleBoolean:
         case ExpressionTag.Juel:
         case ExpressionTag.Foreign:
+        case ExpressionTag.Unread:
           return [];
       }
       return assertNever(source);

@@ -92,12 +92,14 @@ def handlerCount (envelope : Envelope) : Option String :=
 
 /-- The settings of the jobs an asynchronous continuation creates, on the element and on its loop's instances: CIB's
 `camunda:exclusive` (`BpmnParse.java:4750-4752`) and `camunda:failedJobRetryTimeCycle`
-(`DefaultFailedJobParseListener.java:158-178`). The kernel reads neither, so both are refused while carried (AD3). -/
+(`DefaultFailedJobParseListener.java:158-178`). The kernel reads neither, so both are refused while carried (AD3); a
+second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first. -/
 def jobs (envelope : Envelope) : Option String :=
   let loopExclusive := (envelope.multiInstance.bind (·.exclusive)).isSome
-  let loopRetry := (envelope.multiInstance.bind (·.retryCycle)).isSome
-  if envelope.exclusive.isSome || loopExclusive then some "job.exclusive"
-  else if envelope.retryCycle.isSome || loopRetry then some "job.retryCycle"
+  let cycles := [envelope.retryCycles, (envelope.multiInstance.map (·.retryCycles)).getD []]
+  if cycles.any (·.length > 1) then some "job.retryCycleRepeated"
+  else if envelope.exclusive.isSome || loopExclusive then some "job.exclusive"
+  else if cycles.any (!·.isEmpty) then some "job.retryCycle"
   else none
 
 /-- A Start Event's `camunda:initiator`, which names the variable CIB sets to the starting user
@@ -144,6 +146,7 @@ def receive (options : ProfileOptions) (work : ReceiveWork) (envelope : Envelope
       | .simpleBoolean _ => false
       | .literal _ => false
       | .foreign _ _ => false
+      | .unread _ => false
   if work.instantiate then some "work.receive.instantiate"
   else if !work.message.correlation.isEmpty then some "work.receive.correlation"
   else if work.message.messageRef.isSome && work.dataOutputs.any (·.itemRef != work.message.itemRef) then
@@ -314,10 +317,13 @@ def formFieldTypes : List String := ["string", "long", "boolean", "date"]
 
 /-- The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task
 fields JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
-evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written. -/
+evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written. A candidate entry that Java's `trim`
+leaves empty CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011). -/
 def userTask (options : ProfileOptions) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
   if !literalField always task.assignee then some "work.user.assignee"
+  else if (task.candidateUsers ++ task.candidateGroups).any (literalField String.isEmpty ∘ some) then
+    some "work.user.emptyCandidate"
   else if !task.candidateUsers.all (literalField always ∘ some) then some "work.user.candidateUsers"
   else if (task.formKey.map expressionText).getD false then some "work.user.formKey"
   else if task.formRef.isSome then some "work.user.formRef"

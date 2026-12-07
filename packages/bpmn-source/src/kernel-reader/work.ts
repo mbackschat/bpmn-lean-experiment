@@ -3,16 +3,17 @@ import type { ElementRecord } from "../moddle-graph.js";
 import { envelopeFor, formRef, headerOf } from "./build.js";
 import { activityProtocol, declaredImplementation, effectBinding, handlerKey, operation } from "./binding.js";
 import {
-  associationMappings, associationSourceId, associationSourceItem, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim, valueSource,
-  variableCopies,
+  associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
+  valueSource, variableCopies,
 } from "./data.js";
 import { messageTrigger } from "./events.js";
 import {
-  FlowElementKind, ReadRefusal, ReadRefusalCode, extensionValues, list, namesElement, optionalId, qualifiedName, reference, requireId, text,
+  FlowElementKind, ReadRefusal, ReadRefusalCode, extensionValues, itemName, list, namesElement, optionalId, qualifiedName, reference,
+  requireId, text,
 } from "./model.js";
 import type { Built, ModelNode, QualifiedName, ReadContext } from "./model.js";
 import { readMultiInstance } from "./multi-instance.js";
-import { assertNever, ctor, mapping, MappingSyntax, variable } from "./wire.js";
+import { assertNever, ctor } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
 const configuredHandlers: ReadonlyMap<string, string> = new Map([["urn:bpmn-lean:task-handler:probe-v1", operation("probe")]]);
@@ -36,22 +37,15 @@ function configuredTaskWork(element: ElementRecord): KernelJson | null {
 
 /**
  * The entries of a CIB candidate list as `BpmnParse.parseCommaSeparatedList` reads them: split at commas, each trimmed
- * by Java's `String.trim`, so U+00A0 stays, and a bare last comma ends the list rather than opening an entry. CIB
- * publishes an entry that trims to empty as a candidate with the empty ID, which the canonical result cannot hold
- * (CIB-EXT-0011), so such an entry is refused.
+ * by Java's `String.trim`, so U+00A0 stays, and a bare last comma ends the list rather than opening an entry. An entry
+ * that trims to empty is carried empty; admission refuses it (`work.user.emptyCandidate`, CIB-EXT-0011).
  */
 function candidateList(ctx: ReadContext, element: ElementRecord, attribute: "candidateUsers" | "candidateGroups"): KernelJson[] {
   const value = ctx.attribute(element, attribute);
   if (value === null || value === "") return [];
   const segments = value.split(",");
   if (segments.at(-1) === "") segments.pop();
-  return segments.map((segment) => {
-    const entry = javaTrim(segment);
-    if (entry === "") {
-      throw new ReadRefusal(ReadRefusalCode.EmptyCandidateEntry, optionalId(element), `camunda:${attribute} ${JSON.stringify(value)}`);
-    }
-    return valueSource(entry);
-  });
+  return segments.map((segment) => valueSource(javaTrim(segment)));
 }
 
 const optionalSource = (value: string | null): KernelJson => (value === null ? null : valueSource(value));
@@ -150,27 +144,22 @@ function callWork(ctx: ReadContext, element: ElementRecord): KernelJson {
   const called = ctx.processes.find((process) => namesElement(name, ctx.definitions, process));
   const inCopies = variableCopies(element, ctx.extensions(element, "in"));
   const outCopies = variableCopies(element, ctx.extensions(element, "out"));
-  if ([inCopies, outCopies].some((copies) => copies.localOnly || copies.localCopy)) {
+  if ([inCopies, outCopies].some((copies) => copies.localOnly)) {
     ctx.noteNotCarried({ element: optionalId(element), fact: "camunda:in/out local" });
   }
-  const dataInputs = list(element, "dataInputAssociations").map((association) => ({
-    target: correspondingData(element, called, "dataInputs", associationTargetId(association)),
-    source: associationSourceItem(association),
-  }));
-  const dataOutputs = list(element, "dataOutputAssociations").map((association) => ({
-    source: correspondingData(element, called, "dataOutputs", associationSourceId(association)),
-    target: associationTargetItem(association),
-  }));
-  const associated = (entry: Readonly<{ target: string | null; source: string | null }>): KernelJson =>
-    mapping(String(entry.target), variable(String(entry.source)), MappingSyntax.DataAssociation);
+  // Each association reads as any other: its transformation, or its one source, or `unsourced` (`associationMapping`).
+  const dataInputs = list(element, "dataInputAssociations").map((association) => associationMapping(ctx, association,
+    String(correspondingData(element, called, "dataInputs", associationTargetId(association))), itemName));
+  const dataOutputs = list(element, "dataOutputAssociations").map((association) => associationMapping(ctx, association,
+    String(associationTargetItem(association)), (source) => String(correspondingData(element, called, "dataOutputs", optionalId(source)))));
   return ctor("call", { payload: {
     calledElement: valueSource(text(element, "calledElement") ?? ""),
     calledQName: name,
     binding: callableBinding(ctx, element, "calledElementBinding", "calledElementVersion", "calledElementVersionTag"),
     tenant: tenantSource(ctx, element, "calledElementTenantId"),
     businessKey: inCopies.businessKey,
-    inputs: [...dataInputs.map(associated), ...inCopies.mappings],
-    outputs: [...dataOutputs.map(associated), ...outCopies.mappings],
+    inputs: [...dataInputs, ...inCopies.mappings],
+    outputs: [...dataOutputs, ...outCopies.mappings],
     propagateAllInputs: inCopies.propagateAll,
     propagateAllOutputs: outCopies.propagateAll,
   } });
@@ -318,6 +307,7 @@ export function readActivityData(ctx: ReadContext, element: ElementRecord, withA
     structuredInputs: parameters.structuredInputs.map(after(inputs)),
     structuredOutputs: parameters.structuredOutputs.map(after(outputs)),
     multiInstance: loop.multiInstance,
+    standardLoop: loop.standardLoop,
   };
 }
 

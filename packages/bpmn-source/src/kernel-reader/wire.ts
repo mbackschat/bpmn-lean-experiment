@@ -27,9 +27,13 @@ export enum MappingSyntax {
   CallVariable = "callVariable",
 }
 
-export const mapping = (target: string, source: KernelJson, dialect: MappingSyntax): KernelJson => ({ target, source, dialect });
+/** An expression the kernel reads no text of (`Kernel.UnreadExpression`), which admission refuses. */
+export const unread = (form: KernelJson): KernelJson => ctor("unread", { form });
+export const mapping = (target: string, source: KernelJson, dialect: MappingSyntax, sources: readonly string[] = [],
+  scopeLocal = false): KernelJson => ({ target, source, dialect, sources: [...sources], scopeLocal });
 export const subscription = (trigger: KernelJson, outputs: KernelJson[] = [], alternatives: KernelJson[] = [],
-  parallelMultiple = false): KernelJson => ({ trigger, outputs, alternatives, parallelMultiple });
+  parallelMultiple = false, definitionRefs: readonly string[] = []): KernelJson =>
+  ({ trigger, outputs, alternatives, parallelMultiple, definitionRefs: [...definitionRefs] });
 
 /** Lean's `String` order, by Unicode scalar value; the IL's id-keyed lists keep it, as the kernel's publication does. */
 export function compareIds(left: string, right: string): number {

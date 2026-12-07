@@ -151,10 +151,15 @@ def arriveThrow (ctx : Ctx) (header : Header) (payload : EventPayload) (thrown :
   | .terminate => .ok ((state.clearInside ctx.positionLe occurrence.scope [occurrence.id]).signal
       (.complete occurrence.id (.flows []) [] .outward))
   | .error record =>
+    match record.code with
+    | none => .error (.unsupported "throw-error-without-code")
     -- `throw.error.message` at admission refuses an expression, the only message the kernel cannot read.
-    .ok ((leave state).signal (.raise (.error record.code (record.message.bind ValueSource.literal?)) origin))
+    | some code => .ok ((leave state).signal (.raise (.error code (record.message.bind ValueSource.literal?)) origin))
   -- An Escalation is not critical: its thrower leaves after the search, unless the catcher interrupts it (`throwerLeaves`).
-  | .escalation record => .ok (state.signal (.raise (.escalation record.code) origin))
+  | .escalation record =>
+    match record.code with
+    | none => .error (.unsupported "throw-escalation-without-code")
+    | some code => .ok (state.signal (.raise (.escalation code) origin))
   | .message record => .ok (throwMessage record occurrence leave state)
   | .signal record => throwSignal ctx payload record origin occurrence state
   | .compensation record => throwCompensation header payload record occurrence state

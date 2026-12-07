@@ -31,7 +31,7 @@ function program(shape: Shape = {}): Json {
   const loop = {
     mode: "parallel", count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: null,
     completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: shape.user === true ? "DataOutput_Result" : null,
-    outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null,
+    outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [],
     loopDataInputRef: null, inputDataItemName: "item", ...shape.loop,
   };
   const work = shape.user === true
@@ -45,9 +45,9 @@ function program(shape: Shape = {}): Json {
       { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, formRef: null } } },
       { activity: { header: header("T", shape.user === true ? "userTask" : "serviceTask"), payload: { work, envelope: {
         incoming: ["To_T"], outgoing: ["To_End"], inputs: [], outputs: [], boundaries: [], multiInstance: loop,
-        compensationHandlers: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, structuredInputs: [], structuredOutputs: [] } } } },
+        compensationHandlers: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [] } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
     flows: [{ id: "To_T", source: "Start", target: "T", condition: null }, { id: "To_End", source: "T", target: "End", condition: null }],
   };

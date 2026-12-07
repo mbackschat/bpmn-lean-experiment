@@ -106,6 +106,7 @@ The parallel User Task account selected no CIB relation; the sequential facts ab
 
 | Refusal code | Refused | Reason or owning row |
 |---|---|---|
+| `activity.standardLoop` | a `standardLoopCharacteristics` on any Activity, its `loopCondition`, `testBefore` and `loopMaximum` carried (`Envelope.standardLoop`) | §10.3.8 Table 10.28 and §13.3.6 give it a meaning; pinned CIB never reads it and runs the Activity once ([CIB-LIM-0067](../../CIB-BPMN-RELATION-REGISTER.md#cib-lim-0067--cib-deploys-a-standard-loop-and-runs-its-activity-once)) |
 | `multiInstance.cardinality` | under `Evaluator.simpleBoolean`, a cardinality, which Simple Boolean cannot express as an Integer | the [Multi-Instance level](EXPRESSION-SEMANTICS-SPEC.md#multi-instance-level) admits it under `Evaluator.juel` |
 | `multiInstance.collectionExpression` | under `Evaluator.simpleBoolean`, a collection given by anything but a variable read | PC-MI-07; admitted under `Evaluator.juel` |
 | `expression.outsideSimpleBoolean` | under `Evaluator.simpleBoolean`, a JUEL or foreign collection, cardinality or completion expression | PC-MI-07, PC-MI-09 |

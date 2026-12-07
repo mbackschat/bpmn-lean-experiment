@@ -160,12 +160,15 @@ export function handlerCount(fields: Envelope): string | null {
 /**
  * The settings of the jobs an asynchronous continuation creates, on the element and on its loop's instances: CIB's
  * `camunda:exclusive` (`BpmnParse.java:4750-4752`) and `camunda:failedJobRetryTimeCycle`
- * (`DefaultFailedJobParseListener.java:158-178`). The kernel reads neither, so both are refused while carried (AD3).
+ * (`DefaultFailedJobParseListener.java:158-178`). The kernel reads neither, so both are refused while carried (AD3); a
+ * second cycle on one element, which CIB refuses at parse (`Element.java:109-111`), is refused first.
  */
 export function jobs(fields: Envelope): string | null {
   const loop = fields.multiInstance;
+  const cycles = [fields.retryCycles, loop === null ? [] : loop.retryCycles];
+  if (cycles.some((list) => list.length > 1)) return "job.retryCycleRepeated";
   if (fields.exclusive !== null || (loop !== null && loop.exclusive !== null)) return "job.exclusive";
-  if (fields.retryCycle !== null || (loop !== null && loop.retryCycle !== null)) return "job.retryCycle";
+  if (cycles.some((list) => list.length > 0)) return "job.retryCycle";
   return null;
 }
 
@@ -455,11 +458,16 @@ const formFieldTypes: readonly string[] = ["string", "long", "boolean", "date"];
 /**
  * The User Task fields the kernel reads are literal (PC-HUM-02); each expression-valued field waits for the Task fields
  * JUEL level, a relative or zoned date and a non-decimal priority stay refused. The name is one of them: pinned CIB
- * evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written.
+ * evaluates it (`BpmnParse.java:2829-2831`), and the kernel publishes it as written. A candidate entry that Java's
+ * `trim` leaves empty CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
+ * (CIB-EXT-0011).
  */
 function userTask(options: ProfileOptions, task: UserWork): string | null {
   const always = (): boolean => true;
   if (!literalField(always, task.assignee)) return "work.user.assignee";
+  if ([...task.candidateUsers, ...task.candidateGroups].some((entry) => literalField((value) => value.length === 0, entry))) {
+    return "work.user.emptyCandidate";
+  }
   if (!task.candidateUsers.every((user) => literalField(always, user))) return "work.user.candidateUsers";
   if (task.formKey !== null && expressionText(task.formKey)) return "work.user.formKey";
   if (task.formRef !== null) return "work.user.formRef";

@@ -167,7 +167,11 @@
                     "name": "DataOutput_Decision"
                   }
                 },
-                "dialect": "dataAssociation"
+                "dialect": "dataAssociation",
+                "sources": [
+                  "DataOutput_Decision"
+                ],
+                "scopeLocal": false
               }
             ],
             "boundaries": [],
@@ -178,9 +182,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -207,7 +212,8 @@
             "Flow_Decide_Recorded"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

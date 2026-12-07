@@ -26,7 +26,7 @@ const routeIs = (value: string): Json => ({ simpleBoolean: { body: { stringEqual
 
 const envelope = (incoming: string[], outgoing: string[], defaultFlow: string | null = null, outputs: Json[] = []): Json => ({
   incoming, outgoing, inputs: [], outputs, boundaries: [], multiInstance: null, compensationHandlers: [], forCompensation: false, defaultFlow,
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, structuredInputs: [], structuredOutputs: [],
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
 });
 
 const userTask = (id: string, incoming: string[], outgoing: string[], defaultFlow: string | null = null, outputs: Json[] = []): Json => ({
@@ -69,13 +69,13 @@ function program(shape: Shape): Json {
     elements: [
       { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, formRef: null } } },
       userTask("Review", ["To_Review"], branches.map((branch) => `To_${branch}`), shape.defaultD === true ? "To_D" : null,
-        shape.routeOutput === undefined ? [] : [{ target: "route", source: { literal: { value: { kind: "string", value: shape.routeOutput } } }, dialect: "ioParameter" }]),
+        shape.routeOutput === undefined ? [] : [{ target: "route", source: { literal: { value: { kind: "string", value: shape.routeOutput } } }, dialect: "ioParameter", sources: [], scopeLocal: false }]),
       ...branches.flatMap((branch) => [
         userTask(branch, [`To_${branch}`], [`End_${branch}_In`]),
         {
           event: {
             header: header(`End_${branch}`, "endEvent"),
-            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [] },
+            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [] },
           },
         },
       ]),

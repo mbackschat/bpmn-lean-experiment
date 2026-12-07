@@ -95,7 +95,7 @@ test("a Sub-Process compensated after two runs restores each run's context under
   const program = withOptions(wired({
     ...base(), variables: ["again", "pass"],
     elements: [start("S"), gateway("G0", { exclusive: { candidates: [], default: "g0" } }),
-      scope("P", "embedded", {}, { inputs: [{ target: "seen", source: { variable: { name: "pass" } }, dialect: "ioParameter" }] }),
+      scope("P", "embedded", {}, { inputs: [{ target: "seen", source: { variable: { name: "pass" } }, dialect: "ioParameter", sources: [], scopeLocal: false }] }),
       start("PS", null, [], "P"), userTask("PT", "HT", "P"), end("PE", "none", "P"), handlerTask("HT", "P"), userTask("U"),
       gateway("G", { exclusive: { candidates: ["back"], default: "gx" } }), userTask("X"), end("E", compensateAll)],
     flows: [flow("s0", "S", "G0"), flow("g0", "G0", "P"), flow("p0", "PS", "PT"), flow("p1", "PT", "PE"), flow("pu", "P", "U"),
@@ -120,7 +120,7 @@ test("the contexts of two instances' Sub-Processes over equal items are named ap
     ...base(), variables: ["items"],
     elements: [start("S"), scope("O", "embedded", {}, { multiInstance: loop({ mode: "parallel", outputDataItem: null, inputDataItem: "DataInput_Item", inputDataItemName: "item" }) }),
       start("OS", null, [], "O"),
-      scope("P", "embedded", {}, { inputs: [{ target: "seen", source: { variable: { name: "item" } }, dialect: "ioParameter" }] }, "O"),
+      scope("P", "embedded", {}, { inputs: [{ target: "seen", source: { variable: { name: "item" } }, dialect: "ioParameter", sources: [], scopeLocal: false }] }, "O"),
       start("PS", null, [], "P"), userTask("PT", "HT", "P"), end("PE", "none", "P"), handlerTask("HT", "P"),
       end("OE", compensateAll, "O"), userTask("X"), end("E")],
     flows: [flow("so", "S", "O"), flow("o0", "OS", "P"), flow("o1", "P", "OE"), flow("p0", "PS", "PT"), flow("p1", "PT", "PE"),

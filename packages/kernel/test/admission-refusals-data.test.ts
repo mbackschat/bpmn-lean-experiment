@@ -21,6 +21,9 @@ const a = { identifier: { name: "a" } };
 const one = { integer: { digits: "1" } };
 /** `${a + 1}`, admitted at Core. */
 const admittedJuel = juel(a, one, { binary: { payload: { op: "add", left: 0, right: 1 } } });
+const informal = { unread: { form: { informal: { body: "the order is approved" } } } };
+const resource = { unread: { form: { resource: { payload: { language: "javascript", resource: "approved.js", body: "" } } } } };
+const unsourced = { unread: { form: "unsourced" } };
 const juelInput = (...nodes: Json[]) => underJuel(userTaskMapping(juel(...nodes)));
 
 /**
@@ -371,6 +374,43 @@ export const rows: readonly Row[] = [
     description: "a Receive Task's Data Output Association into another ItemDefinition",
     mutate: receivesInto(itemDecl("Out", itemRef("Order")), itemDecl("Target", itemRef("Invoice"))),
     control: receivesInto(itemDecl("Out", itemRef("Order")), itemDecl("Target", itemRef("Order"))),
+  },
+  // An expression the kernel reads no text of, refused under every profile (A1.3).
+  {
+    code: "expression.informal",
+    description: "a gateway candidate whose condition is a tExpression, which is not executable",
+    mutate: gatewayWith(informal),
+    control: gatewayWith(simpleBoolean()),
+  },
+  {
+    code: "expression.informal",
+    description: "a gateway candidate whose condition is a tExpression under JUEL",
+    mutate: underJuel(gatewayWith(informal)),
+    control: underJuel(gatewayWith(admittedJuel)),
+  },
+  {
+    code: "expression.resource",
+    description: "a gateway candidate whose condition is a camunda:resource script",
+    mutate: gatewayWith(resource),
+    control: gatewayWith(simpleBoolean()),
+  },
+  {
+    code: "expression.resource",
+    description: "a gateway candidate whose condition is a camunda:resource script under JUEL",
+    mutate: underJuel(gatewayWith(resource)),
+    control: underJuel(gatewayWith(admittedJuel)),
+  },
+  {
+    code: "data.associationSources",
+    description: "a Data Association with two sources and no transformation",
+    mutate: task(activity("T", userWork(), { inputs: [mapping("x", unsourced, "dataAssociation", ["a", "b"])] })),
+    control: task(activity("T", userWork(), { inputs: [mapping("x", variable("a"), "dataAssociation")] })),
+  },
+  {
+    code: "data.associationSources",
+    description: "a Data Association with no source and no transformation",
+    mutate: task(activity("T", userWork(), { outputs: [mapping("x", unsourced, "dataAssociation", [])] })),
+    control: task(activity("T", userWork(), { outputs: [mapping("x", variable("a"), "dataAssociation")] })),
   },
 ];
 

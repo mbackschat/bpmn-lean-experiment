@@ -1,6 +1,6 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { fixed, formRef, headerOf, retryCycle } from "./build.js";
+import { fixed, formRef, headerOf, retryCycles } from "./build.js";
 import { declaredImplementation, effectBinding, handlerKey } from "./binding.js";
 import { conditionExpression, eventInputs, eventOutputs, itemDecl, itemReference, valueSource, variableCopies } from "./data.js";
 import { FlowElementKind, ReadRefusal, ReadRefusalCode, list, optionalId, reference, requireId, targetNamespaceOf, text } from "./model.js";
@@ -36,9 +36,19 @@ function kindOf(definition: ElementRecord): EventDefinitionKind {
   return type as EventDefinitionKind;
 }
 
+/**
+ * An Event's definitions: its own, then the reusable ones its `eventDefinitionRef` names (BPMN 2.0.2 §10.5.1), each
+ * read as an own one would be; admission refuses an Event that names any (`event.definitionRef`, CIB-LIM-0008).
+ */
+const definitionsOf = (element: ElementRecord): ReadonlyArray<ElementRecord> =>
+  [...list(element, "eventDefinitions"), ...list(element, "eventDefinitionRef")];
+
+/** The identifiers of the reusable definitions an Event's `eventDefinitionRef` names. */
+const definitionRefs = (element: ElementRecord): string[] => list(element, "eventDefinitionRef").map(requireId);
+
 /** The first event definition of an Event, `null` for a None Event. */
 export function firstDefinition(element: ElementRecord): ElementRecord | null {
-  return list(element, "eventDefinitions")[0] ?? null;
+  return definitionsOf(element)[0] ?? null;
 }
 
 /**
@@ -46,7 +56,7 @@ export function firstDefinition(element: ElementRecord): ElementRecord | null {
  * alone; admission refuses them (`event.multipleDefinitions`). A Link among them reads as an unlisted definition, since
  * §10.5.1 lists no Multiple Link.
  */
-const laterDefinitions = (event: ElementRecord): ReadonlyArray<ElementRecord> => list(event, "eventDefinitions").slice(1);
+const laterDefinitions = (event: ElementRecord): ReadonlyArray<ElementRecord> => definitionsOf(event).slice(1);
 
 /**
  * A definition the BPMN 2.0.2 tables do not list for its position, carried as the IL's `UnlistedTrigger` or
@@ -63,10 +73,10 @@ function catchSubscription(ctx: ReadContext, event: ElementRecord, first: Elemen
   const trigger = first === null ? unlistedDefinition("absent") : readTrigger(ctx, event, first);
   return {
     ...(subscription(trigger, eventOutputs(ctx, event),
-      laterDefinitions(event).map((definition) => readTrigger(ctx, event, definition)), event.parallelMultiple === true) as
-      Record<string, KernelJson>),
+      laterDefinitions(event).map((definition) => readTrigger(ctx, event, definition)), event.parallelMultiple === true,
+      definitionRefs(event)) as Record<string, KernelJson>),
     dataOutputs: list(event, "dataOutputs").map(itemDecl),
-    retryCycle: retryCycle(ctx, event),
+    retryCycles: retryCycles(ctx, event),
   };
 }
 
@@ -205,9 +215,8 @@ function readTrigger(ctx: ReadContext, event: ElementRecord, definition: Element
  */
 function signalAddress(ctx: ReadContext, definition: ElementRecord): Record<string, KernelJson> {
   const signal = reference(definition, "signalRef", "bpmn:Signal");
-  if (signal === null) {
-    throw new ReadRefusal(ReadRefusalCode.SignalWithoutReference, optionalId(definition), "signalRef absent");
-  }
+  // Without a `signalRef` the definition names no Signal; admission refuses it (`signal.unspecified`).
+  if (signal === null) return { signalRef: null, name: null };
   const name = text(signal, "name");
   return {
     signalRef: { namespace: targetNamespaceOf(ctx.definitions), localName: requireId(signal) },
@@ -265,7 +274,6 @@ function messageThrow(ctx: ReadContext, event: ElementRecord, definition: Elemen
  */
 function signalThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRecord): KernelJson {
   const copies = variableCopies(definition, ctx.extensions(definition, "in"));
-  if (copies.localCopy) ctx.noteNotCarried({ element: optionalId(definition), fact: "camunda:in local" });
   const inputs = eventInputs(ctx, event);
   return {
     ...signalAddress(ctx, definition),
@@ -275,11 +283,6 @@ function signalThrow(ctx: ReadContext, event: ElementRecord, definition: Element
     businessKey: copies.businessKey,
     asynchronous: ctx.attribute(definition, "async") === "true",
   };
-}
-
-function requireCode(event: ElementRecord, code: string | null): string {
-  if (code === null) throw new ReadRefusal(ReadRefusalCode.ThrowWithoutCode, optionalId(event), "no code to throw");
-  return code;
 }
 
 function readThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRecord): KernelJson {
@@ -293,13 +296,13 @@ function readThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRe
       const error = reference(definition, "errorRef", "bpmn:Error");
       const message = error === null ? null : ctx.attribute(error, "errorMessage");
       return ctor("error", { payload: {
-        code: requireCode(event, error === null ? null : text(error, "errorCode")),
+        code: error === null ? null : text(error, "errorCode"),
         message: message === null ? null : valueSource(message),
       } });
     }
     case EventDefinitionKind.Escalation: {
       const escalation = reference(definition, "escalationRef", "bpmn:Escalation");
-      return ctor("escalation", { payload: { code: requireCode(event, escalation === null ? null : text(escalation, "escalationCode")) } });
+      return ctor("escalation", { payload: { code: escalation === null ? null : text(escalation, "escalationCode") } });
     }
     case EventDefinitionKind.Compensate:
       return ctor("compensation", { payload: {
@@ -320,19 +323,23 @@ function readThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRe
   return assertNever(kind);
 }
 
+/** `refs` are the Event's `definitionRefs`, `[]` for a catch, whose subscription carries them. */
 function eventElement(ctx: ReadContext, node: ModelNode, sourceType: string, role: KernelJson, placement: string,
-  alternativeThrows: KernelJson[] = []): Built {
+  refs: string[], alternativeThrows: KernelJson[] = []): Built {
   const id = requireId(node.element);
   return fixed(id, ctor("event", {
     header: headerOf(node, sourceType),
-    payload: { role, placement, incoming: ctx.incoming(id), outgoing: ctx.outgoing(id), alternativeThrows },
+    payload: { role, placement, incoming: ctx.incoming(id), outgoing: ctx.outgoing(id), alternativeThrows, definitionRefs: refs },
   }));
 }
 
-/** The subscription of a triggered start Element, `null` for a None start. */
+/**
+ * The subscription of a triggered start Element, `null` for a None start; a None start marked `parallelMultiple` keeps
+ * the mark on an `absent` trigger, which admission refuses (`event.parallelMultiple.withoutDefinition`).
+ */
 function startSubscription(ctx: ReadContext, event: ElementRecord): KernelJson | null {
   const definition = firstDefinition(event);
-  return definition === null ? null : catchSubscription(ctx, event, definition);
+  return definition === null && event.parallelMultiple !== true ? null : catchSubscription(ctx, event, definition);
 }
 
 /**
@@ -341,7 +348,7 @@ function startSubscription(ctx: ReadContext, event: ElementRecord): KernelJson |
  */
 export function eventSubProcessSubscription(ctx: ReadContext, start: ElementRecord | undefined): KernelJson {
   if (start !== undefined) return catchSubscription(ctx, start, firstDefinition(start));
-  return { ...(subscription(unlistedDefinition("absent")) as Record<string, KernelJson>), dataOutputs: [], retryCycle: null };
+  return { ...(subscription(unlistedDefinition("absent")) as Record<string, KernelJson>), dataOutputs: [], retryCycles: [] };
 }
 
 function readStart(ctx: ReadContext, node: ModelNode): Built {
@@ -365,26 +372,31 @@ function throwRecords(ctx: ReadContext, event: ElementRecord, definition: Elemen
 
 function readEnd(ctx: ReadContext, node: ModelNode): Built {
   const [record, alternatives] = throwRecords(ctx, node.element, firstDefinition(node.element));
-  return eventElement(ctx, node, FlowElementKind.EndEvent, ctor("throw", { record }), "finish", alternatives);
+  return eventElement(ctx, node, FlowElementKind.EndEvent, ctor("throw", { record }), "finish", definitionRefs(node.element),
+    alternatives);
 }
 
 const linkName = (definition: ElementRecord): string => text(definition, "name") ?? "";
 
 function readCatch(ctx: ReadContext, node: ModelNode): Built {
   const definition = firstDefinition(node.element);
-  const role = definition?.$type === EventDefinitionKind.Link && laterDefinitions(node.element).length === 0
-    ? ctor("linkCatch", { name: linkName(definition) })
-    : ctor("catch", { subscription: catchSubscription(ctx, node.element, definition) });
-  return eventElement(ctx, node, FlowElementKind.IntermediateCatchEvent, role, "intermediate");
+  if (definition?.$type === EventDefinitionKind.Link && laterDefinitions(node.element).length === 0) {
+    return eventElement(ctx, node, FlowElementKind.IntermediateCatchEvent, ctor("linkCatch", { name: linkName(definition) }),
+      "intermediate", definitionRefs(node.element));
+  }
+  const role = ctor("catch", { subscription: catchSubscription(ctx, node.element, definition) });
+  return eventElement(ctx, node, FlowElementKind.IntermediateCatchEvent, role, "intermediate", []);
 }
 
 function readIntermediateThrow(ctx: ReadContext, node: ModelNode): Built {
   const definition = firstDefinition(node.element);
   if (definition?.$type === EventDefinitionKind.Link && laterDefinitions(node.element).length === 0) {
-    return eventElement(ctx, node, FlowElementKind.IntermediateThrowEvent, ctor("linkThrow", { name: linkName(definition) }), "intermediate");
+    return eventElement(ctx, node, FlowElementKind.IntermediateThrowEvent, ctor("linkThrow", { name: linkName(definition) }),
+      "intermediate", definitionRefs(node.element));
   }
   const [record, alternatives] = throwRecords(ctx, node.element, definition);
-  return eventElement(ctx, node, FlowElementKind.IntermediateThrowEvent, ctor("throw", { record }), "intermediate", alternatives);
+  return eventElement(ctx, node, FlowElementKind.IntermediateThrowEvent, ctor("throw", { record }), "intermediate",
+    definitionRefs(node.element), alternatives);
 }
 
 function readBoundary(ctx: ReadContext, node: ModelNode): Built {

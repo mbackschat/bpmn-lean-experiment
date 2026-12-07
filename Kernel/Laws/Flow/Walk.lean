@@ -232,11 +232,12 @@ inductive DeclaredIn (program : Program) (level : List Element) : Element → Pr
       scope.scope? = some (header, payload) → element ∈ program.children (some header.id) →
       DeclaredIn program level element
 
-/-- An Error `element`'s run may raise, `none` standing for any code: a thrown Error's, a Service or Send work's, and
-for a Call one its called processes let escape (`Kernel.Admission.Flow.raisedCodes`). -/
+/-- An Error `element`'s run may raise, `none` standing for any code: a thrown Error's, `none` for one without a code,
+which admission refuses (`throw.error.withoutCode`), a Service or Send work's, and for a Call one its called processes
+let escape (`Kernel.Admission.Flow.raisedCodes`). -/
 inductive RaisesError (program : Program) : Element → Option String → Prop where
   | thrown {element : Element} {record : ErrorThrow} : Thrown element (.error record) →
-      RaisesError program element (some record.code)
+      RaisesError program element record.code
   | work {element : Element} {work : Work} : WorkOf element work →
       ((∃ task, work = .service task) ∨ ∃ task, work = .send task) → RaisesError program element none
   | call {element inner : Element} {work : Work} {call : CallWork} {process : CalledProcess} {code : Option String} :

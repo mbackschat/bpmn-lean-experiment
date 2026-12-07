@@ -115,16 +115,20 @@ inductive Trigger where
   | unlisted (form : UnlistedTrigger)
 
 /-- `alternatives` are a Multiple Event's definitions after the first, in document order, and `parallelMultiple` its
-Parallel Multiple mark (BPMN 2.0.2 §10.5.1); admission refuses both (CIB-LIM-0008). `dataOutputs` are the catching
-Event's Data Outputs, which `outputs` read (#114), and `retryCycle` the text of its `camunda:failedJobRetryTimeCycle`
-(`DefaultFailedJobParseListener.java:49-80`), which admission refuses (`job.retryCycle`). -/
+Parallel Multiple mark, also on an Event written without a definition (BPMN 2.0.2 §10.5.1); admission refuses both
+(CIB-LIM-0008). `definitionRefs` name the reusable EventDefinitions the Event references (`eventDefinitionRef`,
+§10.5.1), which `trigger` and `alternatives` read after its own definitions and admission refuses (CIB-LIM-0008).
+`dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114), and `retryCycles` the texts of its
+`camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:49-80`), which admission refuses
+(`job.retryCycle`, `job.retryCycleRepeated`). -/
 structure Subscription where
   trigger : Trigger
   outputs : List Mapping := []
   alternatives : List Trigger := []
   parallelMultiple : Bool := false
+  definitionRefs : List String := []
   dataOutputs : List ItemDecl := []
-  retryCycle : Option String := none
+  retryCycles : List String := []
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows; `id` is unique in the program, as
 `Header.id` is. -/
@@ -154,12 +158,16 @@ structure SignalThrow where
   businessKey : Option Expression := none
   asynchronous : Bool := false
 
+/-- `code` is the referenced Error's `errorCode`, `none` without an Error or a code, which admission refuses
+(`throw.error.withoutCode`). -/
 structure ErrorThrow where
-  code : String
+  code : Option String
   message : Option ValueSource := none
 
+/-- `code` is the referenced Escalation's `escalationCode`, `none` without an Escalation or a code, which admission
+refuses (`throw.escalation.withoutCode`). -/
 structure EscalationThrow where
-  code : String
+  code : Option String
 
 structure CompensationThrow where
   activity : Option ElementId
@@ -188,6 +196,14 @@ inductive Throw where
 
 /-! ## The shared activity envelope -/
 
+/-- A Standard Loop (BPMN 2.0.2 §10.3.8, Table 10.28; §13.3.6): the `loopCondition`, whether it is tested before each
+iteration, and the `loopMaximum`, `none` when unbounded. Admission refuses it under every profile
+(`activity.standardLoop`, CIB-LIM-0067). -/
+structure StandardLoop where
+  loopCondition : Option Expression := none
+  testBefore : Bool := false
+  loopMaximum : Option Int := none
+
 structure Envelope where
   incoming : List FlowId := []
   outgoing : List FlowId := []
@@ -205,14 +221,16 @@ structure Envelope where
   /-- A transaction boundary before the element begins and after it completes (CIB-EXT-0027). -/
   asyncBefore : Bool := false
   asyncAfter : Bool := false
-  /-- The `camunda:exclusive` of the element's jobs, `none` when absent (`BpmnParse.java:4750-4752`), and the text of its
-  `camunda:failedJobRetryTimeCycle` (`DefaultFailedJobParseListener.java:158-178`); admission refuses both
-  (`job.exclusive`, `job.retryCycle`). -/
+  /-- The `camunda:exclusive` of the element's jobs, `none` when absent (`BpmnParse.java:4750-4752`), and the texts of
+  its `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:158-178`); admission refuses both
+  (`job.exclusive`, `job.retryCycle`), a second cycle first (`job.retryCycleRepeated`). -/
   exclusive : Option Bool := none
-  retryCycle : Option String := none
+  retryCycles : List String := []
   /-- The parameters of `camunda:inputOutput` with a structured value, which `inputs` and `outputs` cannot hold. -/
   structuredInputs : List StructuredParameter := []
   structuredOutputs : List StructuredParameter := []
+  /-- The element's Standard Loop, beside which `multiInstance` is `none`. -/
+  standardLoop : Option StandardLoop := none
 
 /-! ## Elements -/
 
@@ -258,13 +276,15 @@ inductive EventRole where
   | linkThrow (name : String)
 
 /-- `alternativeThrows` are a Multiple throw Event's definitions after the first, in document order (BPMN 2.0.2
-§10.5.1). -/
+§10.5.1). `definitionRefs` name the reusable EventDefinitions a throw or Link Event references (`eventDefinitionRef`),
+read after its own definitions; a catch carries them on its subscription. Admission refuses them (CIB-LIM-0008). -/
 structure EventPayload where
   role : EventRole
   placement : Placement
   incoming : List FlowId := []
   outgoing : List FlowId := []
   alternativeThrows : List Throw := []
+  definitionRefs : List String := []
 
 /-- How an Event-Based Gateway begins (BPMN 2.0.2 §10.6.6): `instantiate="false"` is `none`; `instantiate="true"` is
 `exclusive`, or `parallel` with `eventGatewayType="Parallel"`, which also reads `parallel` without `instantiate`. -/
@@ -512,6 +532,7 @@ structure TriggerView where
   condition : Option ConditionTrigger := none
   /-- The variables a catch of an Error or Escalation sets from what it caught. -/
   variables : List String := []
+  unlisted : Option UnlistedTrigger := none
 
 def triggerView : Trigger → TriggerView
   | .timer payload => { timer := some payload }
@@ -522,7 +543,7 @@ def triggerView : Trigger → TriggerView
   | .escalation payload => { variables := payload.codeVariable.toList }
   | .compensation => {}
   | .cancel => {}
-  | .unlisted _ => {}
+  | .unlisted form => { unlisted := some form }
 
 /-- The Timer of a trigger, if it is one. -/
 def Trigger.timer? (trigger : Trigger) : Option TimerTrigger := (triggerView trigger).timer
@@ -532,6 +553,9 @@ def Trigger.message? (trigger : Trigger) : Option MessageTrigger := (triggerView
 
 /-- The Conditional trigger of a trigger, if it is one. -/
 def Trigger.condition? (trigger : Trigger) : Option ConditionTrigger := (triggerView trigger).condition
+
+/-- The unlisted form of a trigger, if it is one. -/
+def Trigger.unlisted? (trigger : Trigger) : Option UnlistedTrigger := (triggerView trigger).unlisted
 
 /-- The start subscription of an Event Sub-Process scope, if it is one. -/
 def ScopeKind.start? : ScopeKind → Option Subscription

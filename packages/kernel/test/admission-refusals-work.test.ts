@@ -544,13 +544,54 @@ export const rows: readonly Row[] = [
   },
   {
     code: "job.retryCycle", description: "an asynchronous Task with a camunda:failedJobRetryTimeCycle",
-    mutate: withTask("manual", { asyncBefore: true, retryCycle: "R3/PT10S" }),
+    mutate: withTask("manual", { asyncBefore: true, retryCycles: ["R3/PT10S"] }),
     control: withTask("manual", { asyncBefore: true }),
   },
   {
     code: "job.retryCycle", description: "a loop whose instances have a camunda:failedJobRetryTimeCycle",
-    mutate: withTask(userWork(), { multiInstance: loop({ asyncBefore: true, retryCycle: "PT1M,PT5M" }) }),
+    mutate: withTask(userWork(), { multiInstance: loop({ asyncBefore: true, retryCycles: ["PT1M,PT5M"] }) }),
     control: withTask(userWork(), { multiInstance: loop({ asyncBefore: true }) }),
+  },
+  // Carried as written and refused under every profile (A1.3).
+  {
+    code: "job.retryCycleRepeated", description: "an asynchronous Task with two camunda:failedJobRetryTimeCycle elements",
+    mutate: withTask("manual", { asyncBefore: true, retryCycles: ["R3/PT10S", "R5/PT1M"] }),
+    control: withTask("manual", { asyncBefore: true }),
+  },
+  {
+    code: "job.retryCycleRepeated", description: "a loop whose instances have two camunda:failedJobRetryTimeCycle elements",
+    mutate: withTask(userWork(), { multiInstance: loop({ asyncBefore: true, retryCycles: ["PT1M", "PT5M"] }) }),
+    control: withTask(userWork(), { multiInstance: loop({ asyncBefore: true }) }),
+  },
+  {
+    code: "activity.standardLoop", description: "a Task with a Standard Loop, which pinned CIB runs once (CIB-LIM-0067)",
+    mutate: withTask("manual", { standardLoop: { loopCondition: null, testBefore: false, loopMaximum: null } }),
+    control: withTask("manual"),
+  },
+  {
+    code: "activity.standardLoop", description: "a User Task looping while a condition holds, tested first, at most 3 times",
+    mutate: withTask(userWork(), { standardLoop: { loopCondition: { simpleBoolean: { body: { literal: { value: true } } } }, testBefore: true, loopMaximum: 3 } }),
+    control: withTask(userWork()),
+  },
+  {
+    code: "work.user.emptyCandidate", description: "a candidate group entry empty after Java's trim (CIB-EXT-0011)",
+    mutate: withTask(userWork({ candidateGroups: [text("triagers"), text("")] })),
+    control: withTask(userWork({ candidateGroups: [text("triagers")] })),
+  },
+  {
+    code: "work.user.emptyCandidate", description: "a candidate user entry empty after Java's trim",
+    mutate: withTask(userWork({ candidateUsers: [text("bob"), text("")] })),
+    control: withTask(userWork({ candidateUsers: [text("bob")] })),
+  },
+  {
+    code: "mapping.local", description: "a Call's camunda:in copy marked local, which reads only the source scope's own variables",
+    mutate: calling({ inputs: [mapping("copy", variable("source"), "callVariable", [], true)] }),
+    control: calling({ inputs: [callVariable("copy")] }),
+  },
+  {
+    code: "mapping.local", description: "a Call's camunda:out copy marked local",
+    mutate: calling({ outputs: [mapping("copy", variable("source"), "callVariable", [], true)] }),
+    control: calling({ outputs: [callVariable("copy")] }),
   },
 ];
 

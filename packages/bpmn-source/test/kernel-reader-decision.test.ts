@@ -146,7 +146,7 @@ test("a decision task names its decision literally and carries its tenant; a del
     .find((entry: Json) => entry.activity?.header.id === "R");
   assert.deepEqual(task.activity.payload.work.rule.payload.tenant, { literal: { value: "t" } });
   assert.equal(await refusal(dmn(scoreTable(["-"])), `<bpmn:businessRuleTask id="R" camunda:decisionRef="d" camunda:class="x.Y"/>`),
-    ReadRefusalCode.FactNotCarried);
+    ReadRefusalCode.UnknownExtension);
 });
 
 test("what the reader cannot read faithfully is refused with its stable code", async () => {

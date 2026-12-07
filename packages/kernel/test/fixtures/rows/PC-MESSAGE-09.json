@@ -265,7 +265,8 @@
           "outgoing": [
             "Flow_Shipped_Closed"
           ],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -302,7 +303,8 @@
             "Flow_Shipped_Closed"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

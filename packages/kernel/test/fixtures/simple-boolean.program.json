@@ -128,7 +128,8 @@
             "Flow_Default_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -154,7 +155,8 @@
             "Flow_First_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -180,7 +182,8 @@
             "Flow_Second_End"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -250,7 +253,8 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
+            "standardLoop": null,
             "structuredInputs": [],
             "structuredOutputs": [],
             "boundaries": []
@@ -303,7 +307,8 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
+            "standardLoop": null,
             "structuredInputs": [],
             "structuredOutputs": [],
             "boundaries": []
@@ -356,7 +361,8 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
+            "standardLoop": null,
             "structuredInputs": [],
             "structuredOutputs": [],
             "boundaries": []

@@ -105,5 +105,6 @@ def submissionNames (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) : Li
       | .simpleBoolean _ => none
       | .juel _ => none
       | .foreign _ _ => none
+      | .unread _ => none
 
 end Kernel.Feature.Work.Call

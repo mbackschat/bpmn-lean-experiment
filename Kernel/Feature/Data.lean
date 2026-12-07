@@ -49,6 +49,9 @@ def evaluate (context : EvalContext) : Expression → Evaluation
   -- Admission refuses it (`expression.outsideSimpleBoolean`, `mapping.expression`, `flow.condition.foreign`), so it is
   -- `unsupported` like every refused shape (guard 20).
   | .foreign _ _ => .unsupported "expression.outsideSimpleBoolean"
+  | .unread (.informal _) => .unsupported "expression.informal"
+  | .unread (.resource _) => .unsupported "expression.resource"
+  | .unread .unsourced => .unsupported "data.associationSources"
 
 /-- Where a write or removal of `name` from `scope` acts by element identity: for an item a Scope declares, the nearest
 occurrence of that Scope (`State.declaring?`), set or unset, never another frame's binding of the identifier

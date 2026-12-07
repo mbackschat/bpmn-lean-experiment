@@ -22,6 +22,7 @@ import {
   SubmissionRule,
   ValueTag,
   assertNever,
+  UnreadExpressionTag,
   multiInstanceCounterNames,
   elementEnvelope,
   programElement,
@@ -34,6 +35,29 @@ import {
   type Program,
 } from "../il/types.js";
 
+
+function standardCondition(expression: Expression): string | null {
+  switch (expression.tag) {
+    case ExpressionTag.SimpleBoolean:
+      return null;
+    case ExpressionTag.Literal:
+    case ExpressionTag.Variable:
+      return "multiInstance.completionConditionExpression";
+    case ExpressionTag.Juel:
+    case ExpressionTag.Foreign:
+      return "expression.outsideSimpleBoolean";
+    case ExpressionTag.Unread:
+      // `admission/data.ts` `unread`'s codes; an admission module imports no other (ARCHITECTURE-SPEC module table).
+      switch (expression.form.tag) {
+        case UnreadExpressionTag.Informal: return "expression.informal";
+        case UnreadExpressionTag.Resource: return "expression.resource";
+        case UnreadExpressionTag.Unsourced: return "data.associationSources";
+      }
+      return assertNever(expression.form);
+  }
+  return assertNever(expression);
+}
+
 /** A collection under the standards profile: a variable read. */
 function standardItems(items: Expression): string | null {
   switch (items.tag) {
@@ -45,6 +69,8 @@ function standardItems(items: Expression): string | null {
     case ExpressionTag.Juel:
     case ExpressionTag.Foreign:
       return "expression.outsideSimpleBoolean";
+    case ExpressionTag.Unread:
+      return standardCondition(items);
   }
   return assertNever(items);
 }
@@ -64,19 +90,6 @@ function standardCount(count: InstanceCount): string | null {
   return assertNever(count);
 }
 
-function standardCondition(expression: Expression): string | null {
-  switch (expression.tag) {
-    case ExpressionTag.SimpleBoolean:
-      return null;
-    case ExpressionTag.Literal:
-    case ExpressionTag.Variable:
-      return "multiInstance.completionConditionExpression";
-    case ExpressionTag.Juel:
-    case ExpressionTag.Foreign:
-      return "expression.outsideSimpleBoolean";
-  }
-  return assertNever(expression);
-}
 
 type LoopExpression = (counters: boolean, expression: Expression) => string | null;
 type LoopCardinality = (count: Expression) => string | null;

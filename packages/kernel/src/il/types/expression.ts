@@ -53,13 +53,37 @@ export type SimpleBoolean =
   | { readonly tag: SimpleBooleanTag.IsNull; readonly name: string }
   | { readonly tag: SimpleBooleanTag.StringEquals; readonly name: string; readonly value: string };
 
-/** An expression; the kernel evaluates every arm but `foreign`, unread text, and `juel` only under `Evaluator.juel`. */
+/**
+ * An expression whose form the kernel reads no text of, carried as written for admission to refuse under every
+ * profile: an `informal` condition, a `tExpression`, which is not executable (BPMN 2.0.2 §8.4.6; CIB refuses any
+ * condition type but `tFormalExpression`, `BpmnParse.java:4404-4407`); a script `resource`, the `camunda:resource` CIB
+ * runs as the condition when a `language` is named (`BpmnParse.java:4413-4416`); and the value of a Data Association
+ * that has no transformation and not exactly one source, which BPMN 2.0.2 §10.4.2 does not define (`Mapping.sources`).
+ */
+export enum UnreadExpressionTag { Informal = "informal", Resource = "resource", Unsourced = "unsourced" }
+
+/**
+ * A condition CIB runs from the script `resource` names (`BpmnParse.java:4413-4416`), with the element's own
+ * `language`, `null` when absent, and its inline `body`.
+ */
+export interface ResourceExpression { readonly language: string | null; readonly resource: string; readonly body: string; }
+
+export type UnreadExpression =
+  | { readonly tag: UnreadExpressionTag.Informal; readonly body: string }
+  | { readonly tag: UnreadExpressionTag.Resource; readonly payload: ResourceExpression }
+  | { readonly tag: UnreadExpressionTag.Unsourced };
+
+/**
+ * An expression; the kernel evaluates every arm but `foreign`, unread text, and `unread`, and `juel` only under
+ * `Evaluator.juel`.
+ */
 export enum ExpressionTag {
   Literal = "literal",
   SimpleBoolean = "simpleBoolean",
   Variable = "variable",
   Juel = "juel",
   Foreign = "foreign",
+  Unread = "unread",
 }
 
 export type Expression =
@@ -67,7 +91,8 @@ export type Expression =
   | { readonly tag: ExpressionTag.SimpleBoolean; readonly body: SimpleBoolean }
   | { readonly tag: ExpressionTag.Variable; readonly name: string }
   | { readonly tag: ExpressionTag.Juel; readonly nodes: readonly JuelNode[] }
-  | { readonly tag: ExpressionTag.Foreign; readonly language: string; readonly source: string };
+  | { readonly tag: ExpressionTag.Foreign; readonly language: string; readonly source: string }
+  | { readonly tag: ExpressionTag.Unread; readonly form: UnreadExpression };
 
 /** A configuration value given either literally or by an expression. */
 export enum ValueSourceTag { Literal = "literal", Expression = "expression" }
@@ -87,8 +112,21 @@ export enum MappingDialect {
   CallVariable = "callVariable",
 }
 
-/** `target := source`, evaluated in the scope the owning element names. */
-export interface Mapping { readonly target: string; readonly source: Expression; readonly dialect: MappingDialect; }
+/**
+ * `target := source`, evaluated in the scope the owning element names. `sources` are a Data Association's `sourceRef`
+ * items in document order, `[]` for any other dialect: `source` reads the one source, or is the transformation, or,
+ * with neither, is `unread unsourced` (BPMN 2.0.2 §10.4.2). `scopeLocal` marks a `camunda:in` or `camunda:out` copy
+ * written `local="true"`: an input reads only the calling execution's own variables (`BpmnParse.java:4088-4090`,
+ * `CallableElementParameter.java:54-55`), an output writes its target local to the Call Activity's execution
+ * (`BpmnParse.java:4107-4108`, `CallableElementActivityBehavior.java:136-139`). Admission refuses it (`mapping.local`).
+ */
+export interface Mapping {
+  readonly target: string;
+  readonly source: Expression;
+  readonly dialect: MappingDialect;
+  readonly sources: readonly string[];
+  readonly scopeLocal: boolean;
+}
 
 /**
  * A `camunda:script` value of a structured parameter (`BpmnParseUtil.java:224-239`): its `scriptFormat`, its inline

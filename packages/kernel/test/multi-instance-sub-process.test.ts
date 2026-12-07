@@ -19,7 +19,7 @@ const header = (id: string, sourceType: string, parent: string | null = null): J
   ({ id, origin: { definition: null, sourceId: id }, sourceType, parent });
 const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json => ({
   incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, structuredInputs: [], structuredOutputs: [], ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
 });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null,
   formFields: [], dueDate: null, followUpDate: null, priority: null, formRef: null, description: null } } };
@@ -36,15 +36,15 @@ function program(mode: string, kind: Json | string = "embedded", loop: Json = {}
         localVariables: [], items: [], envelope: envelope(["To_S"], ["To_End"], { multiInstance: {
           mode, count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: "item",
           completionCondition: null, inputDataItem: null, outputDataItem: null, outputCollection: null,
-          asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, loopDataInputRef: null,
+          asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null,
           inputDataItemName: null, ...loop,
         } }) } } },
       { start: { header: header("Inner", "startEvent", "S"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, formRef: null } } },
       { activity: { header: header("Review", "userTask", "S"), payload: { work: user, envelope: envelope(["To_Review"], ["To_InnerEnd"]) } } },
       { event: { header: header("InnerEnd", "endEvent", "S"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_InnerEnd"], outgoing: [], alternativeThrows: [] } } },
+        incoming: ["To_InnerEnd"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
-        incoming: ["To_End"], outgoing: [], alternativeThrows: [] } } },
+        incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
     ],
     flows: [
       { id: "To_S", source: "Start", target: "S", condition: null },

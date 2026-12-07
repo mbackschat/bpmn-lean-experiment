@@ -23,7 +23,7 @@ const effectHandler = (id: string, parent: string | null = null): Json =>
 const compensating = (id: string, parent: string): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent },
-    payload: { role: { throw: { record: compensateAll } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [] },
+    payload: { role: { throw: { record: compensateAll } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] },
   },
 });
 

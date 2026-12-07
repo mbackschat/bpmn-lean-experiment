@@ -34,7 +34,15 @@ export const simpleBoolean = (value = true): Json => ({ simpleBoolean: { body: {
 export const foreign = (): Json => ({ foreign: { language: "juel", source: "${x}" } });
 /** A JUEL node table (`Kernel.IL.Types.Juel`), in its wire form. */
 export const juel = (...nodes: Array<Json | string>): Json => ({ juel: { nodes } });
-export const mapping = (target: string, source: Json, dialect = "ioParameter"): Json => ({ target, source, dialect });
+/** A Data Association's `sourceRef` items as the reader carries them: the one item a plain read names. */
+const readSources = (source: Json, dialect: string): string[] => {
+  const read = dialect === "dataAssociation" && typeof source === "object" && source !== null && "variable" in source ? source.variable : null;
+  return typeof read === "object" && read !== null && "name" in read && typeof read.name === "string" ? [read.name] : [];
+};
+
+/** A mapping; `sources` are a Data Association's `sourceRef` items, `[]` for a CIB mapping. */
+export const mapping = (target: string, source: Json, dialect = "ioParameter", sources = readSources(source, dialect), scopeLocal = false): Json =>
+  ({ target, source, dialect, sources, scopeLocal });
 
 // Subscriptions.
 
@@ -62,7 +70,7 @@ export const itemDecl = (id: string, item: Json | null = null, collection: boole
   ({ id, name, itemRef: item, collection });
 /** `alternatives` are a Multiple Event's definitions after the first; `parallelMultiple` its Parallel Multiple mark. */
 export const subscription = (trigger: Json | string, outputs: Json[] = [], alternatives: Array<Json | string> = [], parallelMultiple = false): Json =>
-  ({ trigger, outputs, alternatives, parallelMultiple, dataOutputs: [], retryCycle: null });
+  ({ trigger, outputs, alternatives, parallelMultiple, definitionRefs: [], dataOutputs: [], retryCycles: [] });
 export const criterion = (key: string, value: Json): Json => ({ key, value });
 /** A message trigger an Operation carries, the channel a correlated catch needs. */
 export const channel = (over: Json = {}): Json => ({ messageRef: "M", name: text("M"), interfaceRef: "I", operationRef: "O", ...over });
@@ -74,7 +82,7 @@ const header = (id: string, sourceType: string, parent: string | null): Json =>
 
 export const envelope = (over: Json = {}): Json => ({
   incoming: ["f1"], outgoing: ["f2"], inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, structuredInputs: [], structuredOutputs: [], ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
 });
 
 export const boundary = (id: string, trigger: Json | string, over: Json = {}, outputs: Json[] = []): Json =>
@@ -120,7 +128,7 @@ export const ruleWork = (over: Json = {}): Json =>
 export const loop = (over: Json = {}): Json => ({
   mode: "parallel", count: { collection: { items: variable("items") } }, elementVariable: null, completionCondition: null,
   inputDataItem: "item", outputDataItem: "result", outputCollection: null,
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, loopDataInputRef: null, inputDataItemName: null, ...over,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: null, ...over,
 });
 
 /** The definition a called process is bound to; a binding field set here is refused. */
@@ -140,7 +148,7 @@ export const start = (id: string, trigger: Json | string | null = null, outputs:
 
 const event = (id: string, sourceType: string, role: Json, placement: string, parent: string | null, incoming: string[],
   alternativeThrows: Array<Json | string> = []): Json =>
-  ({ event: { header: header(id, sourceType, parent), payload: { role, placement, incoming, outgoing: [], alternativeThrows } } });
+  ({ event: { header: header(id, sourceType, parent), payload: { role, placement, incoming, outgoing: [], alternativeThrows, definitionRefs: [] } } });
 
 /** An End Event throwing `record` (a `Throw` value), and `alternativeThrows` besides it as a Multiple End Event. */
 export const end = (id: string, record: Json | string = "none", parent: string | null = null, alternativeThrows: Array<Json | string> = []): Json =>
@@ -180,7 +188,7 @@ export const signalThrow: Json = { signal: { payload: { ...(signal() as { signal
 export const throwing = (id: string, record: Json | string, parent: string | null = null): Json => ({
   event: {
     header: header(id, "intermediateThrowEvent", parent),
-    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [] },
+    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] },
   },
 });
 

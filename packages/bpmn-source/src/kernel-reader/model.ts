@@ -33,27 +33,23 @@ export enum ReadRefusalCode {
   UnknownExtension = "reader.unknownExtension",
   /** A standard property present on an element whose classification refuses it (`classification.ts`, AD6). */
   UnknownProperty = "reader.unknownProperty",
-  FactNotCarried = "reader.factNotCarried",
-  EventDefinitionRef = "reader.eventDefinitionRef",
-  StandardLoop = "reader.standardLoop",
-  DataAssociationShape = "reader.dataAssociationShape",
   /** A Data Object Reference whose `dataObjectRef` names no Data Object, so it reads as no item. */
+  // guard-exception(12): reachable from `itemName`; whether it is source or semantic awaits the root's A1.3 decision.
   DataObjectReferenceWithoutObject = "reader.dataObjectReferenceWithoutObject",
-  SignalWithoutReference = "reader.signalWithoutReference",
-  ThrowWithoutCode = "reader.throwWithoutCode",
-  /** A Message throw's CIB attributes the IL has no field for, which CIB would run (PC-MESSAGE-09). */
-  ThrowMessageImplementation = "throw.message.implementation",
-  ThrowMessageResultVariable = "throw.message.resultVariable",
-  ThrowMessageIoMapping = "throw.message.ioMapping",
-  ThrowMessageAsynchronous = "throw.message.asynchronous",
-  ThrowMessageListener = "throw.message.listener",
-  /** A candidate list entry empty after Java's trim, which CIB publishes as a candidate with the empty ID (CIB-EXT-0011). */
-  EmptyCandidateEntry = "reader.emptyCandidateEntry",
-  ConditionExpressionType = "reader.conditionExpressionType",
+  /**
+   * A Message throw's CIB attributes the IL has no field for, which CIB would run (PC-MESSAGE-09). Each is semantic and
+   * outside the A1.3 list, so its move to admission awaits the root's decision.
+   */
+  ThrowMessageImplementation = "throw.message.implementation", // guard-exception(12): semantic, awaiting the move to admission
+  ThrowMessageResultVariable = "throw.message.resultVariable", // guard-exception(12): semantic, awaiting the move to admission
+  ThrowMessageIoMapping = "throw.message.ioMapping", // guard-exception(12): semantic, awaiting the move to admission
+  ThrowMessageAsynchronous = "throw.message.asynchronous", // guard-exception(12): semantic, awaiting the move to admission
+  ThrowMessageListener = "throw.message.listener", // guard-exception(12): semantic, awaiting the move to admission
   /**
    * A compensation Association declared in a Process or Sub-Process that does not hold both its boundary and its
    * handler, which CIB deploys without linking (CIB-LIM-0060); the IL has no field for where it is declared.
    */
+  // guard-exception(12): semantic and outside the A1.3 list; its move to admission awaits the root's decision.
   CompensationAssociationScope = "compensation.associationScope",
   DecisionSchema = "decision.schema",
 }
@@ -351,8 +347,8 @@ export function createExtensionTracker(definitions: ElementRecord): Pick<
 
 /**
  * Refuses the foreign material of one element the IL does not carry: an unconsumed CIB attribute or extension element,
- * which CIB may act on and no profile rule yet proves safe to drop, and anything outside the CIB and project
- * namespaces, which has no reader.
+ * which CIB may act on, has no reading on this element and no profile rule yet proves safe to drop
+ * (`reader.unknownExtension`), and anything outside the CIB and project namespaces, which has no reader.
  */
 export function requireCarried(
   element: ElementRecord,
@@ -371,7 +367,7 @@ export function requireCarried(
     if (!extensionNamespaces.has(namespace)) {
       throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, id, qualifiedName);
     }
-    if (!consumed.has(localName)) throw new ReadRefusal(ReadRefusalCode.FactNotCarried, id, `camunda:${localName}`);
+    if (!consumed.has(localName)) throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, `camunda:${localName}`);
   }
   for (const value of extensionValues(element)) {
     const type = String(value.$type);
@@ -380,7 +376,7 @@ export function requireCarried(
       throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, type);
     }
     const localName = extensionLocalName(value);
-    if (!consumed.has(localName)) throw new ReadRefusal(ReadRefusalCode.FactNotCarried, id, `camunda:${localName}`);
+    if (!consumed.has(localName)) throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, `camunda:${localName}`);
   }
 }
 

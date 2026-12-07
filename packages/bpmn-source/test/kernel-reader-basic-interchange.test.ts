@@ -119,14 +119,32 @@ test("a prefixed error or escalation reference is refused, because CIB reads it 
   await admitted(model(`<bpmn:endEvent id="E"><bpmn:errorEventDefinition errorRef="Err"/></bpmn:endEvent>`, roots));
 });
 
-test("a referenced event definition is refused in every position, because CIB never resolves one", async () => {
-  // Pinned `BpmnParse` reads no `eventDefinitionRef`: a catch fails to parse and any other Event runs as a None Event.
-  const roots = `<bpmn:timerEventDefinition id="Td"><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition>`;
-  for (const event of [
-    `<bpmn:intermediateCatchEvent id="C"><bpmn:eventDefinitionRef>Td</bpmn:eventDefinitionRef></bpmn:intermediateCatchEvent>`,
-    `<bpmn:startEvent id="S"><bpmn:eventDefinitionRef>Td</bpmn:eventDefinitionRef></bpmn:startEvent>`,
-  ]) await refused(model(event, roots), "reader.eventDefinitionRef", "Td");
-  await admitted(model(`<bpmn:startEvent id="S"/>`, roots));
+test("a referenced event definition is read after the Event's own and named in its definitionRefs, in every position", async () => {
+  // Pinned `BpmnParse` reads no `eventDefinitionRef` (CIB-LIM-0008); admission refuses it (`event.definitionRef`).
+  const roots = `<bpmn:timerEventDefinition id="Td"><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition>` +
+    `<bpmn:terminateEventDefinition id="Tt"/>`;
+  const ref = (id: string): string => `<bpmn:eventDefinitionRef>${id}</bpmn:eventDefinitionRef>`;
+  const caught = payloadOf(await programOf(model(`<bpmn:intermediateCatchEvent id="C">${ref("Td")}</bpmn:intermediateCatchEvent>`, roots)), "C");
+  const subscription = ((caught.role as Json).catch as Json).subscription as Json;
+  assert.deepEqual([Object.keys(subscription.trigger as Json), subscription.definitionRefs, caught.definitionRefs], [["timer"], ["Td"], []]);
+  const started = payloadOf(await programOf(model(`<bpmn:startEvent id="S">${ref("Td")}</bpmn:startEvent>`, roots)), "S");
+  assert.deepEqual((started.subscription as Json).definitionRefs, ["Td"]);
+  const ended = payloadOf(await programOf(model(`<bpmn:endEvent id="E">${ref("Tt")}</bpmn:endEvent>`, roots)), "E");
+  const inline = payloadOf(await programOf(model(`<bpmn:endEvent id="E"><bpmn:terminateEventDefinition/></bpmn:endEvent>`, roots)), "E");
+  assert.deepEqual([ended.role, ended.definitionRefs, inline.definitionRefs], [inline.role, ["Tt"], []]);
+  const plain = payloadOf(await programOf(model(`<bpmn:startEvent id="S"/>`, roots)), "S");
+  assert.equal(plain.subscription, null);
+});
+
+test("a parallelMultiple mark on an Event without a definition is carried on an absent trigger", async () => {
+  // A None start keeps no subscription unless the mark needs one; admission refuses the mark there
+  // (`event.parallelMultiple.withoutDefinition`).
+  const started = payloadOf(await programOf(model(`<bpmn:startEvent id="S" parallelMultiple="true"/>`)), "S");
+  assert.deepEqual([(started.subscription as Json).trigger, (started.subscription as Json).parallelMultiple],
+    [{ unlisted: { form: "absent" } }, true]);
+  const caught = payloadOf(await programOf(model(`<bpmn:intermediateCatchEvent id="C" parallelMultiple="true"/>`)), "C");
+  const subscription = ((caught.role as Json).catch as Json).subscription as Json;
+  assert.deepEqual([subscription.trigger, subscription.parallelMultiple], [{ unlisted: { form: "absent" } }, true]);
 });
 
 type Json = Record<string, unknown>;

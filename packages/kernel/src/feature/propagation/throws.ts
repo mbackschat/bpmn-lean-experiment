@@ -313,13 +313,18 @@ export function arriveThrow(ctx: Ctx, header: Header, payload: EventPayload, thr
       return committed(signal(clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, [occurrence.id]),
         completeSignal(occurrence.id, leaveFlows([]), [], WriteRule.Outward)));
     case ThrowTag.Error: {
+      const code = thrown.payload.code;
+      if (code === null) return failed(FailureTag.Unsupported, "throw-error-without-code");
       // `throw.error.message` at admission refuses an expression, the only message the kernel cannot read.
       const message = thrown.payload.message === null ? null : valueSourceLiteral(thrown.payload.message);
-      return raiseEvent({ tag: RaisedTag.Error, code: thrown.payload.code, message });
+      return raiseEvent({ tag: RaisedTag.Error, code, message });
     }
     // An Escalation is not critical: its thrower leaves after the search, unless the catcher interrupts it (`throwerLeaves`).
-    case ThrowTag.Escalation:
-      return committed(signal(state, { tag: SignalTag.Raise, event: { tag: RaisedTag.Escalation, code: thrown.payload.code }, origin }));
+    case ThrowTag.Escalation: {
+      const code = thrown.payload.code;
+      if (code === null) return failed(FailureTag.Unsupported, "throw-escalation-without-code");
+      return committed(signal(state, { tag: SignalTag.Raise, event: { tag: RaisedTag.Escalation, code }, origin }));
+    }
     case ThrowTag.Message:
       return committed(throwMessage(thrown.payload, occurrence, leave, state));
     case ThrowTag.Signal:

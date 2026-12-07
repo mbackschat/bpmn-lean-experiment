@@ -82,6 +82,7 @@ export function expressionReads(expression: Expression): NameSet {
       return expression.body.tag === SimpleBooleanTag.Literal ? noNames : { names: [expression.body.name], all: false };
     case ExpressionTag.Juel:
     case ExpressionTag.Foreign:
+    case ExpressionTag.Unread:
       return { names: [], all: true };
   }
   return assertNever(expression);

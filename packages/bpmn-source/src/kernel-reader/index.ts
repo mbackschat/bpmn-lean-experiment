@@ -10,7 +10,6 @@ import { indexCompensation } from "./compensation.js";
 import { flowCondition, processDeclarations } from "./data.js";
 import { isEventDefinition, readEvent } from "./events.js";
 import { readGateway } from "./flow.js";
-import { requireReadableForms } from "./interchange.js";
 import {
   FlowElementKind,
   ReadRefusal,
@@ -199,7 +198,7 @@ function readFlow(ctx: ReadContext, flow: ElementRecord): KernelJson {
     id: requireId(flow),
     source: endpoint(flow, "sourceRef"),
     target: endpoint(flow, "targetRef"),
-    condition: condition === undefined ? null : flowCondition(ctx, condition, requireId(flow)),
+    condition: condition === undefined ? null : flowCondition(ctx, condition),
   };
 }
 
@@ -242,8 +241,9 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const notCarried: SourceFactNotCarried[] = [];
     const ctx = createContext(parsed.definitions, parsed, scan, processes, notCarried);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
-    requireReadableForms([...scan.nodes.values()].sort(byId));
     const elements = buildProgramElements(ctx);
+    // Read before the classification check, which refuses what no reading consumed (a condition's `camunda:resource`).
+    const flows = ctx.flows.map((flow) => readFlow(ctx, flow));
     const versionTag = ctx.attribute(ctx.rootProcess, "versionTag");
     const calledProcesses = processes.filter((process) => process !== ctx.rootProcess)
       .sort((left, right) => compareIds(requireId(left), requireId(right)))
@@ -258,7 +258,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       },
       options,
       elements,
-      flows: ctx.flows.map((flow) => readFlow(ctx, flow)),
+      flows,
       variables: declaredItems(ctx.rootProcess),
       processes: calledProcesses,
       // Table 10.1 `isExecutable`; admission refuses a process not marked executable (`process.notExecutable`).

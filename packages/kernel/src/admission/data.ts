@@ -7,9 +7,10 @@
  * ([expression semantics](../../../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#admission-at-core)).
  */
 import {
-  Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, assertNever, elementEnvelope, elementScope, firstOf, integerLexeme,
-  multiInstanceCounterNames, programElement, programProcessOf, type Envelope, type Expression, type Flow, type Header,
-  type ItemDecl, type ItemRef, type Mapping, type MultiInstance, type Program, type Value, ValueTag,
+  Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, UnreadExpressionTag, assertNever, elementEnvelope, elementScope,
+  firstOf, integerLexeme, multiInstanceCounterNames, programElement, programProcessOf, type Envelope, type Expression,
+  type Flow, type Header, type ItemDecl, type ItemRef, type Mapping, type MultiInstance, type Program,
+  type UnreadExpression, type Value, ValueTag,
 } from "../il/types.js";
 import {
   JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
@@ -70,9 +71,28 @@ function variableName(expression: Expression): string[] {
     case ExpressionTag.SimpleBoolean:
     case ExpressionTag.Literal:
     case ExpressionTag.Foreign:
+    case ExpressionTag.Unread:
       return [];
   }
   return assertNever(expression);
+}
+
+/**
+ * The refusal of an expression the kernel reads no text of, under every profile: a `tExpression` condition, which
+ * BPMN 2.0.2 §8.4.6 makes not executable and CIB refuses (`BpmnParse.java:4404-4407`); a `camunda:resource` script,
+ * which CIB runs from a resource no program carries (`BpmnParse.java:4413-4416`); and a Data Association with no
+ * transformation and not exactly one source, whose value §10.4.2 does not define.
+ */
+export function unread(form: UnreadExpression): string {
+  switch (form.tag) {
+    case UnreadExpressionTag.Informal:
+      return "expression.informal";
+    case UnreadExpressionTag.Resource:
+      return "expression.resource";
+    case UnreadExpressionTag.Unsourced:
+      return "data.associationSources";
+  }
+  return assertNever(form);
 }
 
 /**
@@ -106,13 +126,14 @@ function declaredItem(decls: readonly ItemDecl[], name: string): ItemRef | null 
 
 /**
  * A Data Association whose source and target reference different ItemDefinitions: BPMN 2.0.2 §10.4.1 requires "the
- * same ItemDefinition" or a transformation, whose `foreign` source `mapping` refuses anyway. An endpoint without one is
- * admitted, and pinned CIB reads no Data Association outside a loop (CIB-LIM-0013).
+ * same ItemDefinition" or a transformation, whose `foreign` source `mapping` refuses anyway; without one the source is
+ * the plain read of the one item `sources` names. An endpoint without an ItemDefinition is admitted, and pinned CIB
+ * reads no Data Association outside a loop (CIB-LIM-0013).
  */
 function associationItem(site: Site, entry: Mapping): string | null {
-  if (entry.dialect !== MappingDialect.DataAssociation) return null;
+  if (entry.dialect !== MappingDialect.DataAssociation || variableName(entry.source).length === 0) return null;
   const typing = site.typing ?? [];
-  const sourceName = variableName(entry.source)[0];
+  const sourceName = entry.sources[0];
   const read = sourceName === undefined ? null : declaredItem([...(site.outputs ?? []), ...typing], sourceName);
   const written = declaredItem(typing, entry.target);
   return read === null || written === null || read.id === written.id ? null : "data.associationItem";
@@ -222,6 +243,8 @@ function loopAt(site: Site, expression: Expression): string | null {
       return "expression.outsideJuel";
     case ExpressionTag.Foreign:
       return expression.language === juelLanguage ? "expression.juel.syntax" : "multiInstance.expressionLanguage";
+    case ExpressionTag.Unread:
+      return unread(expression.form);
   }
   return assertNever(expression);
 }
@@ -323,14 +346,20 @@ function juelCall(target: JuelCall, count: number): string | null {
 
 /**
  * A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
- * an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core.
+ * an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
+ * `camunda:out` copy marked `local="true"` reads only the source scope's own variables
+ * (`CallableElementParameter.java:54-55`), a scope the kernel's variable model does not name, so it is refused under
+ * every profile.
  */
 export function mapping(evaluator: Evaluator, site: Site, entry: Mapping): string | null {
+  if (entry.scopeLocal) return "mapping.local";
   const scoped = scopedReference(site, entry) ?? associationItem(site, entry);
   if (scoped !== null) return scoped;
   const source = entry.source;
   const cib = entry.dialect !== MappingDialect.DataAssociation;
   switch (source.tag) {
+    case ExpressionTag.Unread:
+      return unread(source.form);
     case ExpressionTag.Foreign:
       return evaluator === Evaluator.Juel && cib ? "expression.juel.syntax" : "mapping.expression";
     case ExpressionTag.Juel:
@@ -355,6 +384,14 @@ export function mappings(evaluator: Evaluator, site: Site, list: readonly Mappin
 }
 
 /**
+ * A Standard Loop, which BPMN 2.0.2 gives operational semantics (§13.3.6) and pinned CIB never reads, so it runs the
+ * Activity once (`BpmnParse.java:1797-1801`, CIB-LIM-0067); refused under every profile while carried.
+ */
+export function standardLoop(fields: Envelope): string | null {
+  return fields.standardLoop === null ? null : "activity.standardLoop";
+}
+
+/**
  * A parameter whose value is a `camunda:list`, `map` or `script` (`BpmnParseUtil.java:152-239`) produces a value no
  * kernel mapping builds, so it is refused while carried (a forward-compatible restriction, AD3).
  */
@@ -368,7 +405,7 @@ export function structuredParameters(fields: Envelope): string | null {
  * have their site.
  */
 export function envelope(evaluator: Evaluator, inputs: Site, outputs: Site, loop: Site, fields: Envelope): string | null {
-  return structuredParameters(fields) ?? mappings(evaluator, inputs, fields.inputs) ?? mappings(evaluator, outputs, fields.outputs) ??
+  return standardLoop(fields) ?? structuredParameters(fields) ?? mappings(evaluator, inputs, fields.inputs) ?? mappings(evaluator, outputs, fields.outputs) ??
     (fields.multiInstance === null ? null : loopItems(loop, fields.multiInstance));
 }
 
@@ -389,6 +426,8 @@ export function flowCondition(evaluator: Evaluator, site: Site, flow: Flow): str
     case ExpressionTag.Literal:
     case ExpressionTag.Foreign:
       return "flow.condition.foreign";
+    case ExpressionTag.Unread:
+      return unread(condition.form);
   }
   return assertNever(condition);
 }

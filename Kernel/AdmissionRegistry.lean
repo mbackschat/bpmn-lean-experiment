@@ -314,6 +314,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       Admission.Scopes.boundaryDependency program header payload.envelope
   | .event header payload =>
     Admission.Data.origin program header <|> Admission.Flow.endOutflow payload <|>
+      Admission.Subscriptions.definitionRefs payload.definitionRefs <|>
       match payload.role with
       | .catch subscription =>
         Admission.Subscriptions.catchEvent program.options (subscriptionReading program (some header.id)) subscription <|>

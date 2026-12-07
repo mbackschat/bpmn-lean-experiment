@@ -1,7 +1,7 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import type { Built, ModelNode, ReadContext } from "./model.js";
-import { ReadRefusal, ReadRefusalCode, optionalId, requireId } from "./model.js";
+import { optionalId, requireId } from "./model.js";
 import type { KernelJson } from "./wire.js";
 
 /** A read element's identifier is the one its author wrote, so its origin names that identifier in the root process. */
@@ -24,22 +24,20 @@ export function asyncContinuations(ctx: ReadContext, element: ElementRecord): Re
 
 /**
  * The settings of the jobs an element's asynchronous continuations create, each as written: `camunda:exclusive`, read as
- * CIB's `BpmnParse#isExclusive` reads it, exactly `true` is true, and the text of `camunda:failedJobRetryTimeCycle`,
- * which CIB reads from the element's extensions (`DefaultFailedJobParseListener.java:181-205`) and refuses twice.
+ * CIB's `BpmnParse#isExclusive` reads it, exactly `true` is true, and the texts of `camunda:failedJobRetryTimeCycle`,
+ * which CIB reads from the element's extensions (`DefaultFailedJobParseListener.java:181-205`).
  */
-export function jobSettings(ctx: ReadContext, element: ElementRecord): Readonly<{ exclusive: boolean | null; retryCycle: string | null }> {
+export function jobSettings(ctx: ReadContext, element: ElementRecord): Readonly<{ exclusive: boolean | null; retryCycles: string[] }> {
   const exclusive = ctx.attribute(element, "exclusive");
-  return { exclusive: exclusive === null ? null : exclusive === "true", retryCycle: retryCycle(ctx, element) };
+  return { exclusive: exclusive === null ? null : exclusive === "true", retryCycles: retryCycles(ctx, element) };
 }
 
-/** The text of an element's `camunda:failedJobRetryTimeCycle`, `null` without one; a second is refused, as CIB's `elementNS`. */
-export function retryCycle(ctx: ReadContext, element: ElementRecord): string | null {
-  const cycles = ctx.extensions(element, "failedJobRetryTimeCycle");
-  if (cycles.length > 1) {
-    throw new ReadRefusal(ReadRefusalCode.FactNotCarried, optionalId(element), "a second camunda:failedJobRetryTimeCycle");
-  }
-  const cycle = cycles[0];
-  return cycle === undefined ? null : typeof cycle.$body === "string" ? cycle.$body : "";
+/**
+ * The texts of an element's `camunda:failedJobRetryTimeCycle` elements in document order; a second, which CIB's
+ * `elementNS` refuses (`Element.java:109-111`), is carried for admission to refuse (`job.retryCycleRepeated`).
+ */
+export function retryCycles(ctx: ReadContext, element: ElementRecord): string[] {
+  return ctx.extensions(element, "failedJobRetryTimeCycle").map((cycle) => typeof cycle.$body === "string" ? cycle.$body : "");
 }
 
 /**
@@ -75,6 +73,7 @@ export function envelopeFor(
     ...jobSettings(ctx, element),
     structuredInputs: [],
     structuredOutputs: [],
+    standardLoop: null,
     ...extra,
     boundaries,
   };

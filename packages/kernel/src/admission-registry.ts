@@ -264,6 +264,8 @@ function thrown(entry: Element): readonly [Header, ThrowView] | null {
 }
 
 function eventRole(program: Program, header: Header, payload: EventPayload): string | null {
+  const refs = Subscriptions.definitionRefs(payload.definitionRefs);
+  if (refs !== null) return refs;
   const role = payload.role;
   switch (role.tag) {
     case EventRoleTag.Catch:

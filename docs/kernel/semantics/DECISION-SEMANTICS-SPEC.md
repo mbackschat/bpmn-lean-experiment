@@ -66,7 +66,7 @@ The admitted Business Rule Task has:
 - an absent `mapDecisionResult` (meaning `resultList`) or one of the four mapper names;
 - `ioParameter` input and output mappings (PC-AUTO-08, [below](#mappings-on-a-decision-task)), no Data Association (`work.rule.dataAssociation`), and no Multi-Instance body. CIB's parser reads no Data Association (pinned `BpmnParse.java` has no such parse), and no item here gives a DataOutput a source.
 
-A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate attribute CIB ignores is refused as `reader.factNotCarried`. The legacy `resultVariableName` alias is refused as `reader.factNotCarried`, like every Camunda attribute the reader declares but does not carry.
+A `decisionRef` takes precedence over a delegate, as in CIB, and the delegate attribute CIB ignores is refused as `reader.unknownExtension`. The legacy `resultVariableName` alias is refused as `reader.unknownExtension`, like every Camunda attribute the reader declares but does not carry.
 
 ### 2. Admitted DMN resource
 
@@ -290,7 +290,7 @@ structure DecisionResource where
 | `work.rule.decisionMissing` | a `decisionRef` that no carried resource declares |
 | `work.rule.resultVariable` | `resultVariable="decisionResult"`, which CIB writes onto the transient task-local |
 | `reader.unknownAttributeValue` (existing) | an unknown `mapDecisionResult`, which is a deployment error in CIB |
-| `reader.factNotCarried` (existing) | `resultVariableName` |
+| `reader.unknownExtension` (existing) | `resultVariableName` |
 | `reader.unknownAttribute` (existing) | an attribute in a foreign namespace on a DMN element; an undeclared unprefixed one is a parser warning |
 | `decision.namespace`, `decision.expressionLanguage` | a DMN namespace other than 1.3; any `expressionLanguage` other than FEEL 1.3 on `definitions` |
 | `decision.duplicateId` | one decision id in two carried resources |

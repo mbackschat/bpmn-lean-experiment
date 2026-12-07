@@ -31,6 +31,10 @@ def eventsExpression (options : ProfileOptions) (reading : Reading) (refusal : S
   | .simpleBoolean _ => some refusal
   | .literal _ => some refusal
   | .foreign _ _ => some refusal
+  -- `Kernel.Admission.Data.unread`'s codes; an admission module imports no other (ARCHITECTURE-SPEC module table).
+  | .unread (.informal _) => some "expression.informal"
+  | .unread (.resource _) => some "expression.resource"
+  | .unread .unsourced => some "data.associationSources"
 
 /-- A Conditional catch, boundary or Event Sub-Process start. Its predicate is read by the profile's evaluator: Simple
 Boolean, or JUEL at the Events level (CIB-EXT-0030 for a condition without a language). CIB's filters
@@ -156,14 +160,29 @@ def correlatedCatch (options : ProfileOptions) (reading : Reading) (subscription
       | .simpleBoolean _ => some "message.correlation.value"
       | .juel _ => some "expression.juel.site"
       | .foreign _ _ => some "expression.outsideSimpleBoolean"
+      | .unread form => eventsExpression options reading "message.correlation.value" (.unread form)
   | _ :: _ :: _ => some "message.correlation.keys"
 
+/-- An Event naming reusable EventDefinitions (`eventDefinitionRef`, BPMN 2.0.2 §10.5.1), which pinned CIB has no reader
+for: a catch carrying one fails to parse and any other Event runs as a None Event (CIB-LIM-0008). -/
+def definitionRefs (refs : List String) : Option String :=
+  if refs.isEmpty then none else some "event.definitionRef"
+
 /-- A Multiple or Parallel Multiple Event (BPMN 2.0.2 §10.5.1): pinned CIB keeps one of several definitions by a
-precedence that depends on the position and never reads `parallelMultiple` (CIB-LIM-0008) (PC-BASIC-04). -/
+precedence that depends on the position and never reads `parallelMultiple` (CIB-LIM-0008) (PC-BASIC-04). A Parallel
+Multiple mark on an Event written without a definition is refused apart: the mark joins definitions there are none of. -/
 def definitions (subscription : Subscription) : Option String :=
-  if subscription.parallelMultiple then some "event.parallelMultiple"
-  else if !subscription.alternatives.isEmpty then some "event.multipleDefinitions"
-  else none
+  let undefined := match subscription.trigger.unlisted? with
+    | some .absent => true
+    | some .terminate => false
+    | some .link => false
+    | some .timerWithoutTime => false
+    | none => false
+  definitionRefs subscription.definitionRefs <|>
+    if subscription.parallelMultiple && undefined then some "event.parallelMultiple.withoutDefinition"
+    else if subscription.parallelMultiple then some "event.parallelMultiple"
+    else if !subscription.alternatives.isEmpty then some "event.multipleDefinitions"
+    else none
 
 /-- The codes of a definition the BPMN 2.0.2 tables do not list for a catch (`UnlistedTrigger`) at one site: none
 written, a Terminate and a Link. -/
@@ -189,7 +208,8 @@ def carried (subscription : Subscription) : Option String :=
   let mismatched (trigger : MessageTrigger) : Bool :=
     trigger.messageRef.isSome && subscription.dataOutputs.any (·.itemRef != trigger.itemRef)
   if ((subscription.trigger.timer?).bind (·.exclusive)).isSome then some "job.exclusive"
-  else if subscription.retryCycle.isSome then some "job.retryCycle"
+  else if subscription.retryCycles.length > 1 then some "job.retryCycleRepeated"
+  else if !subscription.retryCycles.isEmpty then some "job.retryCycle"
   else if (subscription.trigger.message?).any mismatched then some "event.dataOutputItem"
   else none
 

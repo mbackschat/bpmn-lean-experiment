@@ -71,6 +71,7 @@ export function payloadBindings(ctx: Ctx, nowMs: number, outputs: readonly Mappi
       case ExpressionTag.SimpleBoolean:
       case ExpressionTag.Juel:
       case ExpressionTag.Foreign:
+      case ExpressionTag.Unread:
         return [];
     }
     return assertNever(source);

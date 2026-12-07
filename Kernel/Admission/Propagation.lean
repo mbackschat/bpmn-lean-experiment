@@ -119,13 +119,16 @@ after the cancellation (§10.3.5); CIB deploys one without the boundary and roll
 (CIB-LIM-0043) (PC-TX-02). -/
 def throwReading (options : ProfileOptions) (site : ThrowSite) (cancelSite : CancelSite) : Throw → Thrown
   | .none => {}
+  -- A thrown Error or Escalation without a code, which BPMN 2.0.2 requires of an executable Process's throw (Tables 8.41,
+  -- 8.42): the reader carries none when the reference or its code is absent.
   | .error record =>
-    { raises := true, errorCode := some (some record.code), endOnly := some "throw.intermediate.error"
-      refusal := match record.message with
+    { raises := true, errorCode := some record.code, endOnly := some "throw.intermediate.error"
+      refusal := if record.code.isNone then some "throw.error.withoutCode" else match record.message with
         | some (.expression _) => some "throw.error.message"
         | some (.literal _) => none
         | none => none }
-  | .escalation _ => { raises := true, escalates := true }
+  | .escalation record =>
+    { raises := true, escalates := true, refusal := if record.code.isNone then some "throw.escalation.withoutCode" else none }
   | .terminate => { endOnly := some "throw.intermediate.terminate" }
   | .message record => { refusal := messageThrow options site record, raises := record.binding.isSome }
   | .signal record => { refusal := signalThrow options site record }

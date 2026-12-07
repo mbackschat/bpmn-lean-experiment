@@ -164,11 +164,16 @@
                         "name": "Initial settlement reference"
                       }
                     },
-                    "dialect": "dataAssociation"
+                    "dialect": "dataAssociation",
+                    "sources": [
+                      "Initial settlement reference"
+                    ],
+                    "scopeLocal": false
                   }
                 ],
                 "alternatives": [],
                 "parallelMultiple": false,
+                "definitionRefs": [],
                 "dataOutputs": [
                   {
                     "id": "DataOutput_InitialSettlementReference",
@@ -180,7 +185,7 @@
                     "collection": false
                   }
                 ],
-                "retryCycle": null
+                "retryCycles": []
               }
             }
           },
@@ -191,7 +196,8 @@
           "outgoing": [
             "Flow_Initial_Correlated"
           ],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -241,8 +247,9 @@
                 "outputs": [],
                 "alternatives": [],
                 "parallelMultiple": false,
+                "definitionRefs": [],
                 "dataOutputs": [],
-                "retryCycle": null
+                "retryCycles": []
               }
             }
           },
@@ -253,7 +260,8 @@
           "outgoing": [
             "Flow_Correlated_Review"
           ],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -303,9 +311,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -332,7 +341,8 @@
             "Flow_Review_Recorded"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

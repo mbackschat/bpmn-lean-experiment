@@ -15,6 +15,11 @@ import type { Json, Row } from "./admission-refusal-support.ts";
 const throwing = (record: Json | string) => (program: Json): Json => replace(program, "E", end("E", record));
 
 const errorThrow = (message: Json | null): Json => ({ error: { payload: { code: "Failure", message } } });
+/** `event` naming the reusable definitions `refs` (`eventDefinitionRef`). */
+const referencing = (event: Json, refs: string[]): Json => {
+  const body = event.event as Json;
+  return { event: { ...body, payload: { ...(body.payload as Json), definitionRefs: refs } } };
+};
 /** `T` becomes a Transaction whose start `XS` reaches a Cancel End `X`, with the boundaries `envelope` names. */
 const cancelling = (envelope: Json) => (program: Json): Json =>
   withFlows(append(task(scope("T", { transaction: { payload: { method: "compensate" } } }, {}, envelope))(program),
@@ -229,6 +234,25 @@ export const rows: readonly Row[] = [
     description: "a Cancel End whose Transaction has no Cancel boundary",
     mutate: cancelling({ boundaries: [boundary("XB", duration("PT1S"))] }),
     control: cancelledTransaction,
+  },
+  // A thrown Error or Escalation without a code (A1.3).
+  {
+    code: "throw.error.withoutCode",
+    description: "an End Event throwing an Error with no error reference",
+    mutate: throwing({ error: { payload: { code: null, message: null } } }),
+    control: throwing(errorThrow(null)),
+  },
+  {
+    code: "throw.escalation.withoutCode",
+    description: "an End Event throwing an Escalation with no escalation reference",
+    mutate: throwing({ escalation: { payload: { code: null } } }),
+    control: throwing({ escalation: { payload: { code: "Warning" } } }),
+  },
+  {
+    code: "event.definitionRef",
+    description: "an End Event naming a reusable definition, which pinned CIB runs as a None End (CIB-LIM-0008)",
+    mutate: (program) => replace(program, "E", referencing(end("E", terminateThrow), ["Tt"])),
+    control: throwing(terminateThrow),
   },
 ];
 

@@ -54,6 +54,16 @@ def variableName : Expression → List String
   | .simpleBoolean _ => []
   | .literal _ => []
   | .foreign _ _ => []
+  | .unread _ => []
+
+/-- The refusal of an expression the kernel reads no text of, under every profile: a `tExpression` condition, which
+BPMN 2.0.2 §8.4.6 makes not executable and CIB refuses (`BpmnParse.java:4404-4407`); a `camunda:resource` script, which
+CIB runs from a resource no program carries (`BpmnParse.java:4413-4416`); and a Data Association with no
+transformation and not exactly one source, whose value §10.4.2 does not define. -/
+def unread : UnreadExpression → String
+  | .informal _ => "expression.informal"
+  | .resource _ => "expression.resource"
+  | .unsourced => "data.associationSources"
 
 /-- A reference to the Scope item `name` where `accessible` lists the items it may name: one outside the declaring
 Scope is invalid (`data.itemInaccessible`, §10.4.1); one whose declaring occurrence may have ended where it runs is
@@ -79,12 +89,13 @@ def declaredItem (decls : List ItemDecl) (name : String) : Option ItemRef :=
   (decls.find? (·.id == name)).bind (·.itemRef)
 
 /-- A Data Association whose source and target reference different ItemDefinitions: BPMN 2.0.2 §10.4.1 requires "the same
-ItemDefinition" or a transformation, whose `foreign` source `mapping` refuses anyway. An endpoint without one is
-admitted, and pinned CIB reads no Data Association outside a loop (CIB-LIM-0013). -/
+ItemDefinition" or a transformation, whose `foreign` source `mapping` refuses anyway; without one the source is the
+plain read of the one item `sources` names. An endpoint without an ItemDefinition is admitted, and pinned CIB reads no
+Data Association outside a loop (CIB-LIM-0013). -/
 def associationItem (site : Site) (entry : Mapping) : Option String :=
-  if entry.dialect != .dataAssociation then none
+  if entry.dialect != .dataAssociation || (variableName entry.source).isEmpty then none
   else
-    match (variableName entry.source).head?.bind (declaredItem (site.outputs ++ site.typing)), declaredItem site.typing entry.target with
+    match entry.sources.head?.bind (declaredItem (site.outputs ++ site.typing)), declaredItem site.typing entry.target with
     | some read, some written => if read.id == written.id then none else some "data.associationItem"
     | some _, none => none
     | none, _ => none
@@ -209,6 +220,7 @@ def loopAt (site : Site) : Expression → Option String
   | .literal value => literal value
   | .simpleBoolean _ => some "expression.outsideJuel"
   | .foreign language _ => if language == juelLanguage then some "expression.juel.syntax" else some "multiInstance.expressionLanguage"
+  | .unread form => some (unread form)
 
 /-- A Multi-Instance collection or completion condition under `Evaluator.juel` (`loopAt`). -/
 def loopExpression (counters : Bool) : Expression → Option String := loopAt { counters }
@@ -217,10 +229,14 @@ def loopExpression (counters : Bool) : Expression → Option String := loopAt { 
 def loopCardinality : Expression → Option String := loopAt { cardinality := true }
 
 /-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
-an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. -/
+an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
+`camunda:out` copy marked `local="true"` reads only the source scope's own variables (`CallableElementParameter.java:54-55`),
+a scope the kernel's variable model does not name, so it is refused under every profile. -/
 def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option String :=
   let cib := entry.dialect != .dataAssociation
-  scopedReference site entry <|> associationItem site entry <|> match entry.source with
+  let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
+  scopeLocal <|> scopedReference site entry <|> associationItem site entry <|> match entry.source with
+  | .unread form => some (unread form)
   | .foreign _ _ => if evaluator == .juel && cib then some "expression.juel.syntax" else some "mapping.expression"
   | .juel nodes =>
     if evaluator == .simpleBoolean then some "mapping.expression"
@@ -232,6 +248,11 @@ def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option Str
 def mappings (evaluator : Evaluator) (site : Site) (list : List Mapping) : Option String :=
   list.findSome? (mapping evaluator site)
 
+/-- A Standard Loop, which BPMN 2.0.2 gives operational semantics (§13.3.6) and pinned CIB never reads, so it runs the
+Activity once (`BpmnParse.java:1797-1801`, CIB-LIM-0067); refused under every profile while carried. -/
+def standardLoop (fields : Envelope) : Option String :=
+  fields.standardLoop.map fun _ => "activity.standardLoop"
+
 /-- A parameter whose value is a `camunda:list`, `map` or `script` (`BpmnParseUtil.java:152-239`) produces a value no
 kernel mapping builds, so it is refused while carried (a forward-compatible restriction, AD3). -/
 def structuredParameters (fields : Envelope) : Option String :=
@@ -241,7 +262,7 @@ def structuredParameters (fields : Envelope) : Option String :=
 admitted: `Kernel.Step` reads them as transaction boundaries (CIB-EXT-0027). The inputs, the outputs and the loop each
 have their site. -/
 def envelope (evaluator : Evaluator) (inputs outputs loop : Site) (fields : Envelope) : Option String :=
-  structuredParameters fields <|>
+  standardLoop fields <|> structuredParameters fields <|>
     mappings evaluator inputs fields.inputs <|> mappings evaluator outputs fields.outputs <|>
     fields.multiInstance.bind (loopItems loop)
 
@@ -255,6 +276,7 @@ def flowCondition (evaluator : Evaluator) (site : Site) (flow : Flow) : Option S
   | some (.variable name) => if evaluator == .juel then juelName site name else some "flow.condition.foreign"
   | some (.literal _) => some "flow.condition.foreign"
   | some (.foreign _ _) => some "flow.condition.foreign"
+  | some (.unread form) => some (unread form)
 
 /-- `origin.sourceId`, and each of the element's boundaries' `sourceId`, is what publication shows, so an identifier is
 the one its author wrote, or, in a copy of another deployment's process, exactly `<sourceId>@<deploymentId>` with that

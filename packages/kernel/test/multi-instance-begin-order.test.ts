@@ -28,10 +28,10 @@ const options: Json = {
 const header = (id: string, sourceType: string, parent: string | null = null): Json =>
   ({ id, origin: { definition: null, sourceId: id }, sourceType, parent });
 const read = (name: string): Json => ({ variable: { name } });
-const io = (target: string, source: Json): Json => ({ target, source, dialect: "ioParameter" });
+const io = (target: string, source: Json): Json => ({ target, source, dialect: "ioParameter", sources: [], scopeLocal: false });
 const envelope = (incoming: string[], outgoing: string[], over: Json = {}): Json => ({
   incoming, outgoing, inputs: [], outputs: [], boundaries: [], multiInstance: null, compensationHandlers: [], forCompensation: false,
-  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, structuredInputs: [], structuredOutputs: [], ...over,
+  defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null, ...over,
 });
 const user = { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null,
   formFields: [], dueDate: null, followUpDate: null, priority: null, formRef: null, description: null } } };
@@ -39,7 +39,7 @@ const start = (id: string, outgoing: string, parent: string | null = null): Json
   ({ start: { header: header(id, "startEvent", parent), payload: { subscription: null, outgoing: [outgoing], initiator: null, formRef: null } } });
 const end = (id: string, incoming: string, parent: string | null = null): Json =>
   ({ event: { header: header(id, "endEvent", parent), payload: { role: { throw: { record: "none" } }, placement: "finish",
-    incoming: [incoming], outgoing: [], alternativeThrows: [] } } });
+    incoming: [incoming], outgoing: [], alternativeThrows: [], definitionRefs: [] } } });
 const task = (id: string, incoming: string, outgoing: string, outputs: Json[], parent: string | null = null): Json =>
   ({ activity: { header: header(id, "task", parent), payload: { work: "none", envelope: envelope([incoming], [outgoing], { outputs }) } } });
 const flow = (id: string, source: string, target: string): Json => ({ id, source, target, condition: null });
@@ -59,7 +59,7 @@ function lot(incoming: string, outgoing: string, entry: string, waits: boolean, 
       items: [], envelope: envelope([incoming], [outgoing], { inputs: [io("prior", read(entry))], multiInstance: {
         mode: "parallel", count: { collection: { items: read("items") } }, elementVariable: "item", completionCondition,
         inputDataItem: null, outputDataItem: null, outputCollection: null,
-        asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, loopDataInputRef: null, inputDataItemName: null,
+        asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: null,
       } }) } } },
     start("Lot_Start", "To_Mark", "Lot"),
     task("Mark", "To_Mark", waits ? "To_Check" : "To_LotEnd", [io("last", read("item"))], "Lot"),

@@ -23,8 +23,8 @@ const catchEvent = (id: string, schedule: Json, incoming: string, outgoing: stri
   event: {
     header: header(id, "intermediateCatchEvent"),
     payload: {
-      role: { catch: { subscription: { trigger: { timer: { payload: { schedule, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, dataOutputs: [], retryCycle: null } } },
-      placement: "intermediate", incoming: [incoming], outgoing: [outgoing], alternativeThrows: [],
+      role: { catch: { subscription: { trigger: { timer: { payload: { schedule, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [], retryCycles: [] } } },
+      placement: "intermediate", incoming: [incoming], outgoing: [outgoing], alternativeThrows: [], definitionRefs: [],
     },
   },
 });
@@ -34,7 +34,7 @@ function programJson(schedule: Json, delay: string | null): Json {
   const elements: Json[] = [
     { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["f0"], initiator: null, formRef: null } } },
     catchEvent("Wait", schedule, delay === null ? "f0" : "f1", "f2"),
-    { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["f2"], outgoing: [], alternativeThrows: [] } } },
+    { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["f2"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
   ];
   const flows: Json[] = [
     { id: "f0", source: "Start", target: delay === null ? "Wait" : "Delay", condition: null },

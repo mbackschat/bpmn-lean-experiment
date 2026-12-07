@@ -24,7 +24,7 @@ const header = (id: string, sourceType: string): Json => ({ id, origin: { defini
 const equals = (name: string, value: string): Json => ({ simpleBoolean: { body: { stringEquals: { name, value } } } });
 const text = (value: string): Json => ({ literal: { value: { kind: "string", value } } });
 const read = (name: string): Json => ({ variable: { name } });
-const mapping = (target: string, source: Json): Json => ({ target, source, dialect: "ioParameter" });
+const mapping = (target: string, source: Json): Json => ({ target, source, dialect: "ioParameter", sources: [], scopeLocal: false });
 
 type Shape = Readonly<{ inputs?: Json[]; outputs?: Json[]; toA?: Json | null }>;
 
@@ -42,7 +42,7 @@ const userTask = (id: string, incoming: string[], outgoing: string[], over: Shap
       },
       envelope: {
         incoming, outgoing, inputs: over.inputs ?? [], outputs: over.outputs ?? [], boundaries: [], multiInstance: null,
-        compensationHandlers: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycle: null, structuredInputs: [], structuredOutputs: [],
+        compensationHandlers: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null,
       },
     },
   },
@@ -63,7 +63,7 @@ function program(shape: Shape): Json {
         {
           event: {
             header: header(`End_${branch}`, "endEvent"),
-            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [] },
+            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [] },
           },
         },
       ]),

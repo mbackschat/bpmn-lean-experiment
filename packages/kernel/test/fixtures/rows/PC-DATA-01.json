@@ -164,11 +164,16 @@
                         "name": "Received manifest"
                       }
                     },
-                    "dialect": "dataAssociation"
+                    "dialect": "dataAssociation",
+                    "sources": [
+                      "Received manifest"
+                    ],
+                    "scopeLocal": false
                   }
                 ],
                 "alternatives": [],
                 "parallelMultiple": false,
+                "definitionRefs": [],
                 "dataOutputs": [
                   {
                     "id": "DataOutput_Manifest",
@@ -180,7 +185,7 @@
                     "collection": false
                   }
                 ],
-                "retryCycle": null
+                "retryCycles": []
               }
             }
           },
@@ -191,7 +196,8 @@
           "outgoing": [
             "Flow_Manifest_Review"
           ],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     },
@@ -241,9 +247,10 @@
             "asyncBefore": false,
             "asyncAfter": false,
             "exclusive": null,
-            "retryCycle": null,
+            "retryCycles": [],
             "structuredInputs": [],
-            "structuredOutputs": []
+            "structuredOutputs": [],
+            "standardLoop": null
           }
         }
       }
@@ -270,7 +277,8 @@
             "Flow_Review_Accepted"
           ],
           "outgoing": [],
-          "alternativeThrows": []
+          "alternativeThrows": [],
+          "definitionRefs": []
         }
       }
     }

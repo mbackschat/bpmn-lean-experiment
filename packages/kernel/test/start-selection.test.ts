@@ -105,7 +105,7 @@ const throwing = admitted({ ...append(replace(base(), "T", activity("T", userWor
       role: { throw: { record: { signal: { payload: {
         signalRef: qName("Sig"), name: text("S"), payload: [], propagateAll: null, localOnly: false, businessKey: null, asynchronous: false,
       } } } } },
-      placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [],
+      placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [],
     },
   },
 }), flows: [flow("f0", "S", "Th"), flow("f1", "Th", "T"), flow("f2", "T", "E")] });
