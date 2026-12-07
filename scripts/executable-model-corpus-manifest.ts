@@ -465,12 +465,11 @@ export function requireExecutableModelCorpusManifest(
         `retained model ${model.id} requires a concrete business purpose`,
       );
     }
-    if (
-      model.source.kind !== "retainedScenario" &&
-      (model.admission.kind !== "rejected" || model.pipelineCaseId !== null)
-    ) {
+    // External bytes stay outside the distributable tree, so they never run in the pipeline; the kernel may still admit
+    // one once a stage closes its admission gap, and the candidate keeps exposing its mechanism gaps.
+    if (model.source.kind !== "retainedScenario" && model.pipelineCaseId !== null) {
       throw new TypeError(
-        `external model ${model.id} must remain a rejected non-pipeline candidate`,
+        `external model ${model.id} must remain a non-pipeline candidate`,
       );
     }
     if (model.source.kind !== "retainedScenario" && model.businessPurpose !== null) {

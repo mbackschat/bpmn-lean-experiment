@@ -333,6 +333,44 @@ test("accepts exact external archive entries and rejects entry escapes", () => {
   );
 });
 
+test("admits an external candidate the kernel accepts, but never into the pipeline", () => {
+  const candidate = {
+    kind: "executableBpmnModelCorpus",
+    version: 2,
+    externalSources: [{
+      kind: "archive",
+      id: "official-examples",
+      archiveRelativePath: "omg/examples.zip",
+      sha256: "b".repeat(64),
+      license: "LicenseRef-OMG-Document",
+    }],
+    models: [{
+      id: "official-example",
+      title: "Official example",
+      businessPurpose: null,
+      cloneFamily: "official-example",
+      constructs: ["userTask"],
+      mechanisms: ["userTaskCompletion"],
+      source: {
+        kind: "externalArchiveEntry",
+        externalSourceId: "official-examples",
+        relativePath: "examples/example.bpmn",
+        sha256: "a".repeat(64),
+      },
+      profile: "profile",
+      admission: { kind: "accepted" } as { kind: "accepted" } | { kind: "rejected"; diagnosticDigest: string },
+      pipelineCaseId: null as string | null,
+      product2: { kind: "notCatalogReady", reason: "The official external example stays outside the repository." },
+    }],
+  };
+  assert.doesNotThrow(() => requireExecutableModelCorpusManifest(candidate));
+  candidate.models[0]!.pipelineCaseId = "official-example";
+  assert.throws(
+    () => requireExecutableModelCorpusManifest(candidate),
+    /external model official-example must remain a non-pipeline candidate/u,
+  );
+});
+
 test("rejects external archive or entry byte drift before admission", async () => {
   const kindDrift = structuredClone(requireExecutableModelCorpusManifest(await loadManifest()));
   const archiveEntry = kindDrift.models.find(({ source }) => source.kind === "externalArchiveEntry");
