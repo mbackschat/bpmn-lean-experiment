@@ -82,6 +82,14 @@ test("a declared implementation no binding matches reads as its family's protoco
   }
 });
 
+test("a Call carries each nonempty business key in order, and reads an empty one as the ordinary copy CIB reads", async () => {
+  const keys = await workOf(`<bpmn:callActivity id="U" calledElement="P"><bpmn:extensionElements>
+    <camunda:in businessKey="\${orderId}"/><camunda:in businessKey="fixed"/>
+    <camunda:in businessKey="" source="a" target="b"/></bpmn:extensionElements></bpmn:callActivity>`);
+  assert.deepEqual(keys.call.payload.businessKeys.map((key: Json) => Object.keys(key)[0]), ["variable", "literal"]);
+  assert.deepEqual(keys.call.payload.inputs.map((input: Json) => input.target), ["b"]);
+});
+
 test("only a descriptor the declared implementation itself keys is marked keyed, never a binding's", async () => {
   const family = await workOf(`<bpmn:serviceTask id="U" camunda:delegateExpression="\${noSuchHandler}"/>`);
   const builtIn = await workOf(

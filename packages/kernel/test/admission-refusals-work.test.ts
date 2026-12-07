@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, callWork, computed, criterion, definitionRef, end, flow, itemDecl, itemRef, loop, mapping, qName, receiveWork, refusalOf,
+  activity, append, base, callWork, computed, criterion, definitionRef, end, flow, foreign, itemDecl, itemRef, loop, mapping, qName, receiveWork, refusalOf,
   refusalTests, ruleWork, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -37,6 +37,8 @@ const withCalled = (child: Json = calledChild) => (program: Json): Json =>
 const calling = (over: Json = {}, child?: Json) => (program: Json): Json =>
   withCalled(child)(withTask(callWork(over))(program));
 
+/** The profile selection that gives a called instance the business key its Call evaluates. */
+const evaluatedKey = { calledBusinessKey: "evaluated" };
 const foreignNamespace = "urn:example:foreign";
 const cibKey = { calledElementResolution: "cibKey" };
 
@@ -357,9 +359,21 @@ const rows: readonly Row[] = [
   },
   {
     code: "work.call.businessKey",
-    description: "a Call Activity with a business key",
-    mutate: calling({ businessKey: variable("key") }),
-    control: calling(),
+    description: "a Call Activity with a business key, under a profile that gives a called instance none",
+    mutate: calling({ businessKeys: [variable("key")] }),
+    control: (program) => withOptions(calling({ businessKeys: [variable("key")] })(program), evaluatedKey),
+  },
+  {
+    code: "work.call.businessKeyRepeated",
+    description: "a Call Activity with two business keys, of which CIB keeps the last",
+    mutate: (program) => withOptions(calling({ businessKeys: [variable("key"), variable("other")] })(program), evaluatedKey),
+    control: (program) => withOptions(calling({ businessKeys: [variable("other")] })(program), evaluatedKey),
+  },
+  {
+    code: "mapping.expression",
+    description: "a Call Activity's business key in a language its profile's evaluator does not read",
+    mutate: (program) => withOptions(calling({ businessKeys: [foreign()] })(program), evaluatedKey),
+    control: (program) => withOptions(calling({ businessKeys: [variable("key")] })(program), evaluatedKey),
   },
   {
     code: "work.call.tenant",

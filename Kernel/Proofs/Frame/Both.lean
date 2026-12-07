@@ -158,9 +158,9 @@ theorem occursAlongside_both (a : OccursAlongside program A) (b : OccursAlongsid
   raise s raised occurrence formed raises held :=
     ⟨a.raise s raised occurrence formed (raisesFrom_mono left raises) held.1,
       b.raise s raised occurrence formed (raisesFrom_mono right raises) held.2⟩
-  enterCalled s call variables definition formed member begun roled activity unowned held :=
-    ⟨a.enterCalled s call variables definition formed member begun roled activity unowned held.1,
-      b.enterCalled s call variables definition formed member begun roled activity unowned held.2⟩
+  enterCalled s call variables definition businessKey formed member begun roled activity unowned held :=
+    ⟨a.enterCalled s call variables definition businessKey formed member begun roled activity unowned held.1,
+      b.enterCalled s call variables definition businessKey formed member begun roled activity unowned held.2⟩
 
 /-- `BodyAlongside` of two properties together. -/
 theorem bodyAlongside_both (a : BodyAlongside program A) (b : BodyAlongside program B) :

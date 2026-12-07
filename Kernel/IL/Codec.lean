@@ -51,7 +51,7 @@ deriving instance FromJson, ToJson for JuelFunctionNode, JuelCallNode, JuelCompu
   MultiInstanceBinding, ResultValues, OutputContext, MultiInstanceCounters, MultiInstanceInputFailure, MultiInstanceCount, CollectionRead,
   BusinessRuleTask, ScriptTask, ConfiguredTask, InclusiveJoinReach, BranchSchedule, ConditionalRetrigger, MalformedTimer, MessageNames, ScopeStart,
   SignalNames, SignalPayload, SignalDelivery, ConditionalStart, CalledElementResolution, MessageThrowForms, DeploymentErrors,
-  HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows, ImplementationKeys,
+  HandlerEscalation, TaskDescription, SoleConditionalOutflow, StartOutflow, LevelEnd, LinkCatchInflow, GatewayFlows, ImplementationKeys, CalledBusinessKey,
   ExtensionForm, InertExtension, Bounds, ProfileOptions,
   CalledProcess, RetainedExtension, DeploymentFactKind, DeploymentFact, Program
 

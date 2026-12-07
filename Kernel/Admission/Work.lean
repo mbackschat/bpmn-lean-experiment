@@ -254,7 +254,8 @@ def call (program : Program) (header : Header) (work : CallWork) : Option String
     | _ :: _ :: _ => some "work.call.ambiguous"
   element <|> callBinding resolution work.binding <|> selected <|> cycle program header work <|>
     (if work.outputs.any (multiInstanceCounters.contains ·.target) then some "work.call.multiInstanceCounterOutput"
-     else if work.businessKey.isSome then some "work.call.businessKey"
+     else if !work.businessKeys.isEmpty && program.options.calledBusinessKey == .refused then some "work.call.businessKey"
+     else if work.businessKeys.length > 1 then some "work.call.businessKeyRepeated"
      else if work.tenant.isSome then some "work.call.tenant"
      else if work.propagateAllInputsLocal || work.propagateAllOutputsLocal then some "mapping.local"
      else if work.propagateAllInputs || work.propagateAllOutputs then some "work.call.propagateAll"

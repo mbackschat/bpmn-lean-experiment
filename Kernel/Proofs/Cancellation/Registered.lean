@@ -82,9 +82,9 @@ theorem workOps_alongside {program : Program} (side : FrameAlongside program rel
     ⟨⟨opened.1, side.openItem holds.2 holds.1.issuer kind occurrence⟩, opened.2⟩
   arm s occurrence element holds member begun named := ⟨ops.arm s occurrence element holds.1 member begun named,
     side.arm s _ _ _ holds.1 ⟨occurrence, member, rfl, named.symm, rfl⟩ holds.2⟩
-  enterCalled s call variables definition holds member begun role activity unowned :=
-    have entered := ops.enterCalled s call variables definition holds.1 member begun role activity unowned
-    ⟨⟨entered.1, occurs.enterCalled s call variables definition holds.1 member begun role activity unowned holds.2⟩,
+  enterCalled s call variables definition businessKey holds member begun role activity unowned :=
+    have entered := ops.enterCalled s call variables definition businessKey holds.1 member begun role activity unowned
+    ⟨⟨entered.1, occurs.enterCalled s call variables definition businessKey holds.1 member begun role activity unowned holds.2⟩,
       entered.2⟩
   armScope s scope holds stands := ⟨ops.armScope s scope holds.1 stands, side.signal holds.2 _⟩
   begin s element scope holds stands called :=
@@ -573,9 +573,9 @@ theorem scopesKept_occursAlongside (before : State) (program : Program) :
   raise s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept
-  enterCalled s call variables definition formed member _ _ _ _ kept := by
+  enterCalled s call variables definition businessKey formed member _ _ _ _ kept := by
     have fresh := Laws.State.enterCalled_fresh formed program (formed.owned.occurrenceScopes call member) variables
-      definition
+      definition businessKey
     rw [Laws.State.enterCalled_eq _ _ _ _ _] at fresh ⊢
     exact kept.enter fresh fun entry member => (Laws.State.mem_scopeList_insert_cases member).imp_right fun new => by
       rw [new]
@@ -727,9 +727,9 @@ theorem endsKept_occursAlongside (b : State) (x : Option (OccurrenceId × Occurr
   raise s _ _ _ _ kept := by
     rw [Laws.State.signal_eq]
     exact kept.unmoved rfl rfl ⟨rfl, rfl⟩ (.refl _) (.refl _)
-  enterCalled s call variables definition formed member _ _ _ _ kept :=
+  enterCalled s call variables definition businessKey formed member _ _ _ _ kept :=
     kept.step formed (Laws.Step.enterCalled_frame formed program (formed.owned.occurrenceScopes call member) variables
-      definition)
+      definition businessKey)
 
 /-- The registered hooks keep an input's end facts from its start beside `WellFormed`, under any exemption
 (`Laws.Step.EndsInv`), the hook contract `Laws.Step.complete_ends` and `MicroStepsKeepEnds` rest on. -/

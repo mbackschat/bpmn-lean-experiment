@@ -364,10 +364,15 @@ function juelCall(target: JuelCall, count: number): string | null {
  */
 export function mapping(evaluator: Evaluator, site: Site, entry: Mapping): string | null {
   if (entry.scopeLocal) return "mapping.local";
-  const scoped = scopedReference(site, entry) ?? associationItem(site, entry);
-  if (scoped !== null) return scoped;
-  const source = entry.source;
-  const cib = entry.dialect !== MappingDialect.DataAssociation;
+  return scopedReference(site, entry) ?? associationItem(site, entry) ??
+    valueSource(evaluator, site, entry.dialect !== MappingDialect.DataAssociation, entry.source);
+}
+
+/**
+ * A value source at `site`, a CIB one (`cib`) or a Data Association's; `mapping` and a Call's business key read their
+ * source by it.
+ */
+export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, source: Expression): string | null {
   switch (source.tag) {
     case ExpressionTag.Unread:
       return unreadExpressionRefusal(source.form);

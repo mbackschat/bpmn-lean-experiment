@@ -310,7 +310,7 @@ function signalThrow(ctx: ReadContext, event: ElementRecord, definition: Element
     payload: [...inputs, ...copies.mappings],
     propagateAll: copies.propagateAllAt === null ? null : inputs.length + copies.propagateAllAt,
     localOnly: copies.localOnly,
-    businessKey: copies.businessKey,
+    businessKey: copies.businessKeys.at(-1) ?? null,
     asynchronous: ctx.attribute(definition, "async") === "true",
   };
 }

@@ -226,9 +226,9 @@ theorem enterScope_frame (formed : WellFormed program s) (element : ElementId) {
   exact Laws.State.scopes_fresh formed
 
 theorem enterCalled_frame (formed : WellFormed program s) (called : Program) {call : Occurrence}
-    (stands : call.scope ∈ scopeIds s) (variables : List (String × Value)) (definition : DefinitionRef) :
-    EndsStep s (s.enterCalled called call variables definition).1 none := by
-  have issued := Laws.State.enterCalled_occurrenceGrows formed called stands variables definition
+    (stands : call.scope ∈ scopeIds s) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    EndsStep s (s.enterCalled called call variables definition businessKey).1 none := by
+  have issued := Laws.State.enterCalled_occurrenceGrows formed called stands variables definition businessKey
   rw [Laws.State.enterCalled_eq _ _ _ _ _] at issued ⊢
   refine enters_frame formed (entry := { id := _, element := _, position := _, occurrence := _, calledInstance := _ }) {
       occurrenceOrdinals := rfl, scopeMap := rfl, variables := rfl, occurrenceMap := rfl, itemMap := ⟨rfl, rfl⟩,

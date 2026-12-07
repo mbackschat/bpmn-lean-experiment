@@ -131,7 +131,7 @@ function activityVariant(
       const mappings = [...work.payload.inputs, ...work.payload.outputs];
       if (mappings.some(isDataAssociation)) return "callActivityScalarData";
       return mappings.length > 0 || work.payload.propagateAllInputs || work.payload.propagateAllOutputs ||
-          work.payload.businessKey !== null
+          work.payload.businessKeys.length > 0
         ? "callActivityVariableMappings"
         : "callActivity";
     }

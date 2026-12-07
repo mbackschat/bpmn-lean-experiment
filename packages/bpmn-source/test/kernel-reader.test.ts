@@ -430,6 +430,7 @@ test("the profile options are the full record, each non-default selected by the 
     linkCatchInflow: "refused",
     gatewayFlows: "mergeOrSplit",
     implementationKeys: "refused",
+    calledBusinessKey: "refused",
     defaultRetryCycle: null,
     inertExtensions: [],
   });
@@ -495,6 +496,7 @@ test("the profile options are the full record, each non-default selected by the 
     linkCatchInflow: "refused",
     gatewayFlows: "mergeOrSplit",
     implementationKeys: "refused",
+    calledBusinessKey: "refused",
     defaultRetryCycle: null,
     inertExtensions: [],
   });

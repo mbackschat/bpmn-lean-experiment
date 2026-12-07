@@ -12,7 +12,8 @@ import { countMark } from "./busy.js";
 
 /**
  * Enter the called process instance of the Call occurrence `call`, with the given variables: a scope occurrence that
- * is the called instance's root, recording the definition the Call bound for this instance. The instance is named by the
+ * is the called instance's root, recording the definition the Call bound for this instance and the business key its
+ * `camunda:in businessKey` gave it, if any. The instance is named by the
  * Call's authored identifier (`programPublicId`), so a Call in another deployment's process that a program carries as a
  * renamed copy names its instance as that process's own deployment does (PC-SCOPE-03).
  */
@@ -22,6 +23,7 @@ export function enterCalled(
   call: Occurrence,
   variables: readonly Binding[],
   definition: DefinitionRef,
+  businessKey: string | null = null,
 ): readonly [State, ScopeOccurrenceId] {
   const caller = instanceOf(state, call.scope);
   const [entered, id] = enterScope(state, call.element, call.scope, variables, call.id);
@@ -31,7 +33,7 @@ export function enterCalled(
       ...entered,
       scopes: orderedModify(entered.scopes, id, compareScopeOccurrenceId, (occurrence) => ({ ...occurrence, calledInstance })),
       calledIn: countMark(entered.calledIn, [calledInstance], compareInstanceName),
-      slots: { ...entered.slots, instances: [...entered.slots.instances, { root: id, businessKey: null, definition }] },
+      slots: { ...entered.slots, instances: [...entered.slots.instances, { root: id, businessKey, definition }] },
     },
     id,
   ];

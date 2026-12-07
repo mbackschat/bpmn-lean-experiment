@@ -53,7 +53,7 @@ import {
   scopeOf,
 } from "../../state.js";
 import { enterCalled } from "../../state/called.js";
-import { ctxEvaluateMappings, ctxNameFits, evalContext, type Ctx } from "../../hooks.js";
+import { ctxEvaluateBusinessKey, ctxEvaluateMappings, ctxNameFits, evalContext, type Ctx } from "../../hooks.js";
 
 /**
  * Evaluate a Call's mappings against `variables`, each by its dialect (`ctxEvaluateMappings`). A Data Association's
@@ -109,9 +109,12 @@ export function invoke(ctx: Ctx, header: Header, payload: ActivityPayload, work:
   const children = programProcessChildren(ctx.program, process.value);
   const inputs = copy(ctx, "call-input-unavailable", evalContext(state, ctx.program, occurrence.scope), work.inputs);
   if (!inputs.ok) return inputs;
+  const businessKey = ctxEvaluateBusinessKey(
+    ctx, evalContext(state, ctx.program, occurrence.scope), "call-business-key-type", work.businessKeys.at(-1) ?? null);
+  if (!businessKey.ok) return businessKey;
   const start = children.map(elementStart).find((entry) => entry !== null && entry[1].subscription === null) ?? null;
   if (start === null) return semanticFailure(SemanticCause.Invariant, "called-process-without-none-start");
-  const [entered, root] = enterCalled(state, ctx.program, occurrence, inputs.value, process.value.definition);
+  const [entered, root] = enterCalled(state, ctx.program, occurrence, inputs.value, process.value.definition, businessKey.value);
   const hosted = payload.envelope.boundaries.length === 0 || payload.envelope.multiInstance !== null
     ? entered
     : signal(entered, { tag: SignalTag.Arm, host: occurrence.id, element: header.id, scope: occurrence.scope });

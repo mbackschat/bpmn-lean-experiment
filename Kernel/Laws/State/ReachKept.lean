@@ -241,8 +241,8 @@ theorem enterScope_reach {s : State} (counted : ReachCounted s) (keyed : ScopesK
 /-- Entering a called instance moves the index as entering its root scope occurrence does: the called root's position
 reads its parent and element alone. -/
 theorem enterCalled_reach {s : State} (counted : ReachCounted s) (keyed : ScopesKeyed s.scopeMap) (program : Program)
-    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) :
-    ReachCounted (s.enterCalled program call variables definition).1 := by
+    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    ReachCounted (s.enterCalled program call variables definition businessKey).1 := by
   rw [enterCalled_eq]
   refine counted.shift _ _ rfl fun x => ?_
   have := count_flatMap_insert (key := ScopeOccurrence.id) keyed (k := call.scope.child call.element (.fresh s.issuing s.issueNext))

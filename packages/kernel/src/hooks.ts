@@ -520,6 +520,50 @@ export function ctxEvaluateMappingsWith(
   return committed(available ? lastWrites(made) : null);
 }
 
+/**
+ * A CIB business key, a Signal throw's (CIB-EXT-0040) or a called instance's (`camunda:in businessKey`): a String,
+ * `null` being none; another type is CIB's failed cast (`CallableElement.getBusinessKey`), which rolls back with
+ * `castFailure`. Features share it here because they never import each other.
+ */
+export function ctxEvaluateBusinessKey(
+  ctx: Ctx,
+  context: EvalContext,
+  castFailure: string,
+  expression: Expression | null,
+): Result<string | null> {
+  if (expression === null) return committed(null);
+  const evaluation = ctx.evaluate(context, expression);
+  switch (evaluation.tag) {
+    case EvaluationTag.Value: {
+      const result = evaluation.result;
+      switch (result.tag) {
+        case ValueTag.String:
+          return committed(result.value);
+        case ValueTag.Null:
+          return committed(null);
+        case ValueTag.Double:
+        case ValueTag.Date:
+          // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+          return failed(FailureTag.Unsupported, "value-kind");
+        case ValueTag.Bool:
+        case ValueTag.Int:
+        case ValueTag.Decimal:
+        case ValueTag.StringList:
+        case ValueTag.List:
+        case ValueTag.Map:
+          // dynamic-only: a key's value type is the run's data.
+          return failed(FailureTag.RolledBack, castFailure);
+      }
+      return assertNever(result);
+    }
+    case EvaluationTag.Failure:
+      return failed(FailureTag.RolledBack, evaluation.code);
+    case EvaluationTag.Unsupported:
+      return failed(FailureTag.Unsupported, evaluation.code);
+  }
+  return assertNever(evaluation);
+}
+
 /** `ctxEvaluateMappingsWith` where every mapping reads `context`, which no earlier mapping changes. */
 export function ctxEvaluateMappings(ctx: Ctx, context: EvalContext, mappings: readonly Mapping[]): Result<readonly Binding[] | null> {
   return ctxEvaluateMappingsWith(ctx, () => context, mappings);

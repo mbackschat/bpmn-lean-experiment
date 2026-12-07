@@ -37,6 +37,7 @@ import {
   utf8ByteSize,
   ImplementationFamily,
   ImplementationKeys,
+  CalledBusinessKey,
   type ActivityPayload,
   type Bounds,
   type DeclaredImplementation,
@@ -385,7 +386,8 @@ function call(program: Program, header: Header, work: CallWork): string | null {
     calledProcess(program, header, work) ?? cycle(program, header, work);
   if (refused !== null) return refused;
   if (work.outputs.some((mapping) => multiInstanceCounters.includes(mapping.target))) return "work.call.multiInstanceCounterOutput";
-  if (work.businessKey !== null) return "work.call.businessKey";
+  if (work.businessKeys.length > 0 && program.options.calledBusinessKey === CalledBusinessKey.Refused) return "work.call.businessKey";
+  if (work.businessKeys.length > 1) return "work.call.businessKeyRepeated";
   if (work.tenant !== null) return "work.call.tenant";
   if (work.propagateAllInputsLocal || work.propagateAllOutputsLocal) return "mapping.local";
   if (work.propagateAllInputs || work.propagateAllOutputs) return "work.call.propagateAll";

@@ -198,7 +198,7 @@ function callWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     calledQName: name,
     binding: callableBinding(ctx, element, "calledElementBinding", "calledElementVersion", "calledElementVersionTag"),
     tenant: tenantSource(ctx, element, "calledElementTenantId"),
-    businessKey: inCopies.businessKey,
+    businessKeys: inCopies.businessKeys,
     inputs: [...dataInputs, ...inCopies.mappings],
     outputs: [...dataOutputs, ...outCopies.mappings],
     propagateAllInputs: inCopies.propagateAll,

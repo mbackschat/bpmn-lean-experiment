@@ -276,6 +276,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       (payload.work.call?.bind fun work =>
         Admission.Data.mappings program.options.evaluator (site program (some header.id)) work.inputs <|>
           Admission.Data.mappings program.options.evaluator (site program (some header.id)) work.outputs <|>
+          work.businessKeys.findSome? (Admission.Data.valueSource program.options.evaluator (site program (some header.id)) true) <|>
           Admission.Data.copies program.options.deploymentErrors (work.inputs ++ work.outputs)) <|>
       Admission.Work.activity program header payload <|>
       activityOrigin program header payload <|>

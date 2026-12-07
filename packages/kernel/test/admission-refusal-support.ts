@@ -112,7 +112,7 @@ export const callWork = (over: Json = {}): Json => {
     call: {
       payload: {
         calledElement, calledQName: typeof literal === "string" ? qName(literal) : null, binding: "latest", tenant: null,
-        businessKey: null, inputs: [], outputs: [], propagateAllInputs: false, propagateAllOutputs: false,
+        businessKeys: [], inputs: [], outputs: [], propagateAllInputs: false, propagateAllOutputs: false,
         propagateAllInputsLocal: false, propagateAllOutputsLocal: false, ...over,
       },
     },

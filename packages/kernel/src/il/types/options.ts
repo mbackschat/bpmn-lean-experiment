@@ -337,6 +337,17 @@ export enum GatewayFlows {
   PassThrough = "passThrough",
 }
 
+/** What a Call's `camunda:in businessKey` gives its called instance (`CallWork.businessKeys`). */
+export enum CalledBusinessKey {
+  /** BPMN 2.0.2 names no business key for a called instance (§10.3.6), so the copy is refused (`work.call.businessKey`). */
+  Refused = "refused",
+  /**
+   * CIB evaluates it in the Call's execution after its inputs, a String the key and `null` none, another type rolling
+   * back (`CallableElementActivityBehavior.java:115-129`, `CallableElement.java:52-63`).
+   */
+  Evaluated = "evaluated",
+}
+
 /** What a declared CIB implementation no binding matches selects (`ServiceWork.keyed`, `MessageThrow.keyed`). */
 export enum ImplementationKeys {
   /**
@@ -660,6 +671,7 @@ export interface ProfileOptions {
   readonly linkCatchInflow: LinkCatchInflow;
   readonly gatewayFlows: GatewayFlows;
   readonly implementationKeys: ImplementationKeys;
+  readonly calledBusinessKey: CalledBusinessKey;
   /**
    * CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8); admission
    * refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it.

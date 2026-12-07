@@ -144,7 +144,7 @@ theorem BeginsKept.enterScope {program : Program} {s : State} (held : BeginsKept
   exact held.frame (fun _ inside => inside) (fun _ named => named) rfl rfl rfl
 
 theorem BeginsKept.enterCalled {program : Program} {s : State} (held : BeginsKept program T log unit s) (called : Program)
-    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) : BeginsKept program T log unit (s.enterCalled called call variables definition).1 := by
+    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) : BeginsKept program T log unit (s.enterCalled called call variables definition businessKey).1 := by
   rw [Laws.State.enterCalled_eq _ _ _ _ _]
   exact held.frame (fun _ inside => inside) (fun element named => pending_kept (.of_eq rfl rfl rfl rfl) rfl named) rfl rfl rfl
 
@@ -474,8 +474,8 @@ theorem beginsKept_occursAlongside (program : Program) (T : TreeMap UnitKey Tran
     exact named.elim (boundaryOf_unlooped apart) (PendingIn.unlooped fun _ kept => (kept apart).1.occurs)
   throwCompensate s _ _ _ _ _ _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
   raise s _ _ _ _ held := held.signal _ fun _ _ inside => absurd inside List.not_mem_nil
-  enterCalled _ call variables definition formed _ _ _ _ _ held :=
-    held.enterCalled program call variables definition
+  enterCalled _ call variables definition businessKey formed _ _ _ _ _ held :=
+    held.enterCalled program call variables definition businessKey
 
 
 /-! ## The frame records -/

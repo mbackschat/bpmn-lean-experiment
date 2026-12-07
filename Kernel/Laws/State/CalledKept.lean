@@ -71,8 +71,8 @@ theorem enterScope_called {s : State} (indexed : CalledIndexed s) (keyed : Scope
 
 /-- Entering a called instance adds the instance its root calls, less the one of the entry it replaces. -/
 theorem enterCalled_called {s : State} (indexed : CalledIndexed s) (keyed : ScopesKeyed s.scopeMap) (program : Program)
-    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) :
-    CalledIndexed (s.enterCalled program call variables definition).1 := by
+    (call : Occurrence) (variables : List (String × Value)) (definition : DefinitionRef) (businessKey : Option String) :
+    CalledIndexed (s.enterCalled program call variables definition businessKey).1 := by
   rw [enterCalled_eq]
   intro x
   refine countUnmark_shift indexed _ _ (fun y => ?_) (fun y => ?_) x

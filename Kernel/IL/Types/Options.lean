@@ -465,6 +465,15 @@ inductive GatewayFlows where
   | passThrough
   deriving DecidableEq
 
+/-- What a Call's `camunda:in businessKey` gives its called instance (`CallWork.businessKeys`). -/
+inductive CalledBusinessKey where
+  /-- BPMN 2.0.2 names no business key for a called instance (§10.3.6), so the copy is refused (`work.call.businessKey`). -/
+  | refused
+  /-- CIB evaluates it in the Call's execution after its inputs, a String the key and `null` none, another type
+  rolling back (`CallableElementActivityBehavior.java:115-129`, `CallableElement.java:52-63`). -/
+  | evaluated
+  deriving DecidableEq
+
 /-- What a declared CIB implementation no binding matches selects (`ServiceWork.keyed`, `MessageThrow.keyed`). -/
 inductive ImplementationKeys where
   /-- No handler: the work is refused as unbound (`work.service.unboundImplementation`,
@@ -586,6 +595,7 @@ structure ProfileOptions where
   linkCatchInflow : LinkCatchInflow := .refused
   gatewayFlows : GatewayFlows := .mergeOrSplit
   implementationKeys : ImplementationKeys := .refused
+  calledBusinessKey : CalledBusinessKey := .refused
   /-- CIB's engine-wide `failedJobRetryTimeCycle` text, the retry cycle of a job whose element states none (AD8);
   admission refuses one (`profile.defaultRetryCycle`) until the job model's stage reads it. -/
   defaultRetryCycle : Option String := none

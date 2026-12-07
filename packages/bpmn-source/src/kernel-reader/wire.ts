@@ -137,6 +137,7 @@ export type KernelProfileOptions = Readonly<{
   linkCatchInflow: "refused" | "passesOn";
   gatewayFlows: "mergeOrSplit" | "passThrough";
   implementationKeys: "refused" | "opaque";
+  calledBusinessKey: "refused" | "evaluated";
   defaultRetryCycle: string | null;
   inertExtensions: { elementType: string; name: { namespace: string | null; localName: string } }[];
 }>;
@@ -221,9 +222,10 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     messageThrowForms: selects("CIB-EXT-0039", "CIB-INT-0027") ? "cibForms" : "refused",
     deploymentErrors: selects("CIB-LIM-0075") ? "cibDeployment" : "bpmnValidity",
     // No relation selects these yet: A4 the handler escalation reading, the job model's stage the engine-wide default
-    // cycle (AD8), and A2 OD1's handler keys; each alternative is refused at admission until then.
+    // cycle (AD8), A2 OD1's handler keys and a Call's business key; each alternative is refused at admission until then.
     handlerEscalation: "passesHandler",
     implementationKeys: "refused",
+    calledBusinessKey: "refused",
     taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
     soleConditionalOutflow: selects("CIB-EXT-0053") ? "evaluated" : "refused",
     startOutflow: selects("CIB-EXT-0054") ? "endsPath" : "required",

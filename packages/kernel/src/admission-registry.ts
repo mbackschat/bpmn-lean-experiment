@@ -444,6 +444,7 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
           ? null
           : Data.mappings(program.options.evaluator, site(program, header.id), call.inputs) ??
             Data.mappings(program.options.evaluator, site(program, header.id), call.outputs) ??
+            firstOf(call.businessKeys, (key) => Data.valueSource(program.options.evaluator, site(program, header.id), true, key)) ??
             Data.copies(program.options.deploymentErrors, [...call.inputs, ...call.outputs])),
         () => Work.activity(program, header, payload),
         () => activityOrigin(program, header, payload),

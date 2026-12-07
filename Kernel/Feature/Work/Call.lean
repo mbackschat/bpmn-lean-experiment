@@ -55,11 +55,13 @@ def invoke (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : Cal
   let process ← calledProcess ctx header work
   let children := ctx.program.processChildren process
   let inputs ← copy ctx "call-input-unavailable" (state.evalContext ctx.program occurrence.scope) work.inputs
+  let businessKey ← ctx.evaluateBusinessKey (state.evalContext ctx.program occurrence.scope) "call-business-key-type"
+    work.businessKeys.getLast?
   match children.findSome? fun child => child.start?.bind fun (start, payload) =>
       if payload.subscription.isNone then some start else none with
   | none => .error (.semanticFailure .invariant "called-process-without-none-start")
   | some start =>
-    let (state, root) := state.enterCalled ctx.program occurrence inputs process.definition
+    let (state, root) := state.enterCalled ctx.program occurrence inputs process.definition businessKey
     let state :=
       if payload.envelope.boundaries.isEmpty || payload.envelope.multiInstance.isSome then state
       else state.signal (.arm occurrence.id header.id occurrence.scope)

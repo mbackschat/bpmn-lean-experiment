@@ -29,7 +29,7 @@ export interface CallWork {
   readonly calledQName: QName | null;
   readonly binding: CallBinding;
   readonly tenant: ValueSource | null;
-  readonly businessKey: Expression | null;
+  readonly businessKeys: readonly Expression[];
   readonly inputs: readonly Mapping[];
   readonly outputs: readonly Mapping[];
   readonly propagateAllInputs: boolean;

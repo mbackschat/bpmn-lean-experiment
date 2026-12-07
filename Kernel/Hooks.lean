@@ -287,6 +287,26 @@ def Ctx.evaluateMappingsWith (ctx : Ctx) (reads : List (String × Value) → Eva
       | .callVariable => .ok (made ++ [(mapping.target, Value.null)], available)
   return if available then some (lastWrites made) else none
 
+/-- A CIB business key, a Signal throw's (CIB-EXT-0040) or a called instance's (`camunda:in businessKey`): a String,
+`null` being none; another type is CIB's failed cast (`CallableElement.getBusinessKey`), which rolls back with
+`castFailure`. Features share it here because they never import each other. -/
+def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : String) :
+    Option Expression → Except Failure (Option String)
+  | none => .ok none
+  | some expression =>
+    match ctx.evaluate context expression with
+    | .value value =>
+      match value with
+      | .string key => .ok (some key)
+      | .null => .ok none
+      -- dynamic-only: a key's value type is the run's data.
+      -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      | .double _ | .date _ => .error (.unsupported "value-kind")
+      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
+        .error (.rolledBack castFailure)
+    | .failure code => .error (.rolledBack code)
+    | .unsupported code => .error (.unsupported code)
+
 /-- `evaluateMappingsWith` where every mapping reads `context`, which no earlier mapping changes. -/
 def Ctx.evaluateMappings (ctx : Ctx) (context : EvalContext) (mappings : List Mapping) :
     Except Failure (Option (List (String × Value))) :=

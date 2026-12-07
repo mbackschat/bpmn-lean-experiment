@@ -239,14 +239,9 @@ def loopExpression (counters : Bool) : Expression → Option String := loopAt { 
 /-- A Multi-Instance cardinality under `Evaluator.juel` (`loopAt`), whose empty text is refused. -/
 def loopCardinality : Expression → Option String := loopAt { cardinality := true }
 
-/-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
-an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
-`camunda:out` copy marked `local="true"` reads only the source scope's own variables (`CallableElementParameter.java:54-55`),
-a scope the kernel's variable model does not name, so it is refused under every profile. -/
-def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option String :=
-  let cib := entry.dialect != .dataAssociation
-  let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
-  scopeLocal <|> scopedReference site entry <|> associationItem site entry <|> match entry.source with
+/-- A value source at `site`, a CIB one (`cib`) or a Data Association's; `mapping` and a Call's business key read
+their source by it. -/
+def valueSource (evaluator : Evaluator) (site : Site) (cib : Bool) : Expression → Option String
   | .unread form => some form.refusal
   | .foreign _ _ => if evaluator == .juel && cib then some "expression.juel.syntax" else some "mapping.expression"
   | .juel nodes =>
@@ -255,6 +250,15 @@ def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option Str
   | .simpleBoolean _ => if evaluator == .juel then some "expression.outsideJuel" else none
   | .literal value => literal value
   | .variable name => if evaluator == .juel then juelName site name else none
+
+/-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
+an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
+`camunda:out` copy marked `local="true"` reads only the source scope's own variables (`CallableElementParameter.java:54-55`),
+a scope the kernel's variable model does not name, so it is refused under every profile. -/
+def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option String :=
+  let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
+  scopeLocal <|> scopedReference site entry <|> associationItem site entry <|>
+    valueSource evaluator site (entry.dialect != .dataAssociation) entry.source
 
 def mappings (evaluator : Evaluator) (site : Site) (list : List Mapping) : Option String :=
   list.findSome? (mapping evaluator site)

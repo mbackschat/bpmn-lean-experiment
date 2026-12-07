@@ -64,10 +64,10 @@ structure OccursAlongside (program : Program) (rel : State → Prop) : Prop wher
     Laws.State.RaisesFrom (fun t => WellFormed program t ∧ rel t) occurrence s → rel s →
     rel (s.signal (.raise raised { element := occurrence.element, scope := occurrence.scope,
                                    activation := occurrence.activation, thrower := occurrence.id }))
-  enterCalled : ∀ s call variables definition, WellFormed program s → call ∈ s.occurrences → call.begun = true →
+  enterCalled : ∀ s call variables definition businessKey, WellFormed program s → call ∈ s.occurrences → call.begun = true →
     call.role = .element → ((program.element? call.element).bind (·.activity?)).isSome →
     (∀ root ∈ s.scopes, root.calledInstance.isSome → root.occurrence ≠ some call.id) → rel s →
-    rel (s.enterCalled program call variables definition).1
+    rel (s.enterCalled program call variables definition businessKey).1
 
 /-- The compensation runs `compensation` resume only reservations pending in `s` or in a state that kept `rel`: what
 storing them needs (`StoresAlongside.storeRuns`). -/

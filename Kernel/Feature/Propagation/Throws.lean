@@ -49,23 +49,6 @@ Signal's address in its own State, the root instance tree, before it leaves, and
 other States (CIB-OP-0019): receivers are listed before any is delivered, so one armed during the delivery is not, an
 item gone by its turn is skipped (`Step`'s `fire`), and the thrower leaves before any receiver's cancellation (#151). -/
 
-/-- A business key (CIB-EXT-0040): a String, `null` being none; another type is CIB's failed cast, which rolls back. -/
-def signalBusinessKey (ctx : Ctx) (context : EvalContext) : Option Expression → Except Failure (Option String)
-  | none => .ok none
-  | some expression =>
-    match ctx.evaluate context expression with
-    | .value value =>
-      match value with
-      | .string key => .ok (some key)
-      | .null => .ok none
-      -- dynamic-only: a key's value type is the run's data.
-      -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
-      | .double _ | .date _ => .error (.unsupported "value-kind")
-      | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ =>
-        .error (.rolledBack "signal-business-key-type")
-    | .failure code => .error (.rolledBack code)
-    | .unsupported code => .error (.unsupported code)
-
 /-- The payload (CIB-EXT-0040): the `camunda:in` copies in document order, `variables="all"` copying every variable
 `visible` from the throw at its position, a later target replacing an earlier (`VariableMap.put`). `visible` lists the
 innermost frame first, and CIB collects a name from the nearest frame that holds it
@@ -124,7 +107,7 @@ def thrownFiring (address : SignalAddress) (variables : List (String × Value)) 
 def throwSignal (ctx : Ctx) (payload : EventPayload) (record : SignalThrow) (origin : Origin) (occurrence : Occurrence)
     (state : State) : Outcome := do
   let context := state.evalContext ctx.program occurrence.scope
-  let businessKey ← signalBusinessKey ctx context record.businessKey
+  let businessKey ← ctx.evaluateBusinessKey context "signal-business-key-type" record.businessKey
   let variables ← signalPayload ctx context (state.visible ctx.program occurrence.scope) record
   let address ← thrownAddress ctx context record
   let fired := (ownReceivers ctx state address).foldl (fun state item =>

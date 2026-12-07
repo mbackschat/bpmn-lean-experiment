@@ -424,7 +424,8 @@ export type VariableCopies = Readonly<{
   propagateAllAt: number | null;
   /** That entry also carries `local="true"`, so it copies only the local variables. */
   localOnly: boolean;
-  businessKey: KernelJson | null;
+  /** Each nonempty `businessKey` entry in document order; CIB keeps the last (`BpmnParse.java:4078-4083`). */
+  businessKeys: KernelJson[];
 }>;
 
 /** CIB `camunda:in`/`camunda:out` copies (`BpmnParse#parseInputParameter`, `#parseCallableElementProvider`). */
@@ -433,14 +434,15 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
   let propagateAll = false;
   let propagateAllAt: number | null = null;
   let localOnly = false;
-  let businessKey: KernelJson | null = null;
+  const businessKeys: KernelJson[] = [];
   for (const entry of entries) {
     if (entry.variables === "all") {
       propagateAll = true;
       propagateAllAt = mappings.length;
       localOnly ||= entry.local === "true";
-    } else if (typeof entry.businessKey === "string") {
-      businessKey = businessKeyExpression(entry.businessKey);
+    } else if (typeof entry.businessKey === "string" && entry.businessKey.length > 0) {
+      // An empty one is an ordinary copy to CIB, which reads it for its source and target (`BpmnParse.java:4080-4086`).
+      businessKeys.push(businessKeyExpression(entry.businessKey));
     } else if (typeof entry.target === "string") {
       // A `sourceExpression` fails on an absent name like any CIB expression (`ElValueProvider`); a `source` copy reads
       // null (CIB-EXT-0021). CIB reads `source` whenever it is present, the expression only without it
@@ -459,5 +461,5 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
       throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, optionalId(element), "camunda variable copy without a target");
     }
   }
-  return { mappings, propagateAll, propagateAllAt, localOnly, businessKey };
+  return { mappings, propagateAll, propagateAllAt, localOnly, businessKeys };
 }

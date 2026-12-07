@@ -76,6 +76,7 @@
     "linkCatchInflow": "refused",
     "gatewayFlows": "mergeOrSplit",
     "implementationKeys": "refused",
+    "calledBusinessKey": "refused",
     "defaultRetryCycle": null,
     "inertExtensions": []
   },

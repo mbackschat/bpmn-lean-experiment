@@ -73,7 +73,7 @@ import {
   orderedSelect,
 } from "../../state.js";
 import {
-  EvaluationTag, clearInside, ctxNameText, ctxPositionLe, ctxRequireMappings, evalContext, lastWrites, type Ctx,
+  EvaluationTag, clearInside, ctxEvaluateBusinessKey, ctxNameText, ctxPositionLe, ctxRequireMappings, evalContext, lastWrites, type Ctx,
 } from "../../hooks.js";
 
 /** How a throw Event leaves once it has done its work. */
@@ -119,41 +119,6 @@ function throwCompensation(header: Header, payload: EventPayload, thrown: Compen
 // Signal's address in its own State, the root instance tree, before it leaves, and appends one `BroadcastIntent` for the
 // other States (CIB-OP-0019): receivers are listed before any is delivered, so one armed during the delivery is not, an
 // item gone by its turn is skipped (`step.ts`'s `fire`), and the thrower leaves before any receiver's cancellation (#151).
-
-/** A business key (CIB-EXT-0040): a String, `null` being none; another type is CIB's failed cast, which rolls back. */
-function signalBusinessKey(ctx: Ctx, context: EvalContext, expression: Expression | null): Result<string | null> {
-  if (expression === null) return committed(null);
-  const evaluation = ctx.evaluate(context, expression);
-  switch (evaluation.tag) {
-    case EvaluationTag.Value: {
-      const result = evaluation.result;
-      switch (result.tag) {
-        case ValueTag.String:
-          return committed(result.value);
-        case ValueTag.Null:
-          return committed(null);
-        case ValueTag.Double:
-        case ValueTag.Date:
-          // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
-          return failed(FailureTag.Unsupported, "value-kind");
-        case ValueTag.Bool:
-        case ValueTag.Int:
-        case ValueTag.Decimal:
-        case ValueTag.StringList:
-        case ValueTag.List:
-        case ValueTag.Map:
-          // dynamic-only: a key's value type is the run's data.
-          return failed(FailureTag.RolledBack, "signal-business-key-type");
-      }
-      return assertNever(result);
-    }
-    case EvaluationTag.Failure:
-      return failed(FailureTag.RolledBack, evaluation.code);
-    case EvaluationTag.Unsupported:
-      return failed(FailureTag.Unsupported, evaluation.code);
-  }
-  return assertNever(evaluation);
-}
 
 /**
  * The payload (CIB-EXT-0040): the `camunda:in` copies in document order, `variables="all"` copying every variable
@@ -266,7 +231,7 @@ function thrownFiring(address: SignalAddress, variables: readonly Binding[]): Si
 
 function throwSignal(ctx: Ctx, payload: EventPayload, record: SignalThrow, origin: Origin, occurrence: Occurrence, state: State): Outcome {
   const context = evalContext(state, ctx.program, occurrence.scope);
-  const businessKey = signalBusinessKey(ctx, context, record.businessKey);
+  const businessKey = ctxEvaluateBusinessKey(ctx, context, "signal-business-key-type", record.businessKey);
   if (!businessKey.ok) return failedWith(businessKey.failure);
   const variables = signalPayload(ctx, context, visible(state, ctx.program, occurrence.scope), record);
   if (!variables.ok) return failedWith(variables.failure);

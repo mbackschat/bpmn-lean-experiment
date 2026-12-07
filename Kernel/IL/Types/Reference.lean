@@ -31,7 +31,7 @@ structure CallWork where
   calledQName : Option QName := none
   binding : CallBinding := .latest
   tenant : Option ValueSource := none
-  businessKey : Option Expression := none
+  businessKeys : List Expression := []
   inputs : List Mapping := []
   outputs : List Mapping := []
   propagateAllInputs : Bool := false

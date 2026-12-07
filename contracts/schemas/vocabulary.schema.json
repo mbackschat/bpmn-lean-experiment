@@ -500,6 +500,12 @@
             "refused",
             "opaque"
           ]
+        },
+        "calledBusinessKey": {
+          "enum": [
+            "refused",
+            "evaluated"
+          ]
         }
       }
     },
@@ -795,6 +801,7 @@
         "work.call.binding",
         "work.call.bindingExpression",
         "work.call.businessKey",
+        "work.call.businessKeyRepeated",
         "work.call.calledElementExpression",
         "work.call.calledElementUnbound",
         "work.call.calledProcessMissing",
