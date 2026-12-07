@@ -246,14 +246,16 @@
       "name": "Review context",
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "Property_ReviewContext",
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     }
   ]
 }

@@ -401,13 +401,6 @@ export const rows: readonly Row[] = [
     control: { xml: model(looped(`behavior="Complex"`, complexBehavior(""))) },
   },
   {
-    code: "reader.unknownProperty",
-    description: "a Task Data Input no Data Association fills",
-    evidence: `unbound ${JSON.stringify(["I"])}`,
-    refused: { xml: model(withData("")) },
-    control: { xml: model(withData(`<bpmn:dataInputAssociation id="A"><bpmn:sourceRef>DO</bpmn:sourceRef><bpmn:targetRef>I</bpmn:targetRef></bpmn:dataInputAssociation>`)) },
-  },
-  {
     code: "source.flowIncidence",
     description: "an outgoing list naming a Sequence Flow that leaves another node",
     refused: { xml: model(`<bpmn:startEvent id="S"><bpmn:outgoing>F2</bpmn:outgoing></bpmn:startEvent><bpmn:endEvent id="E"/><bpmn:endEvent id="E2"/>${flow("F", "S", "E")}<bpmn:startEvent id="S2"/>${flow("F2", "S2", "E2")}`) },

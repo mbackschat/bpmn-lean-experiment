@@ -66,12 +66,15 @@ def itemReference (access : ItemAccess) (accessible : List String) (name : Strin
   else none
 
 /-- A Data Object Reference naming no Data Object where an association or loop reads or writes it, which no item backs
-(BPMN 2.0.2 Tables 10.53 and 12.21; `data.objectReferenceUnbound`); then an ItemAwareElement whose `isCollection`
-differs from its ItemDefinition's, which BPMN 2.0.2 forbids (Tables 10.52, 10.59, 10.60: it "MUST have the same value
-as the isCollection attribute of the referenced itemDefinition"); one referencing none, and a Property, which has no
+(BPMN 2.0.2 Tables 10.53 and 12.21; `data.objectReferenceUnbound`); an Activity's Data Input or Output no Data
+Association or loop reference binds, whose availability §10.4.2 leaves open or which it copies nowhere
+(`data.ioUnassociated`, a forward-compatible restriction); then an ItemAwareElement whose `isCollection` differs from
+its ItemDefinition's, which BPMN 2.0.2 forbids (Tables 10.52, 10.59, 10.60: it "MUST have the same value as the
+isCollection attribute of the referenced itemDefinition"); one referencing none, and a Property, which has no
 `isCollection`, are admitted. Pinned CIB reads neither attribute. -/
 def declaration (decl : ItemDecl) : Option String :=
   if decl.unboundReference then some "data.objectReferenceUnbound" else
+  if decl.unassociated then some "data.ioUnassociated" else
   match decl.itemRef, decl.collection with
   | some item, some collection => if item.isCollection == collection then none else some "data.itemCollection"
   | some _, none => none

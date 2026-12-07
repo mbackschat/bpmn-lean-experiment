@@ -377,7 +377,8 @@
         "isCollection": false
       },
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "DataInput_Items",
@@ -387,7 +388,8 @@
         "isCollection": true
       },
       "collection": true,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "DataObject_Items",
@@ -397,7 +399,8 @@
         "isCollection": true
       },
       "collection": true,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "DataObject_Results",
@@ -407,7 +410,8 @@
         "isCollection": true
       },
       "collection": true,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "DataOutput_Result",
@@ -417,7 +421,8 @@
         "isCollection": false
       },
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "DataOutput_Results",
@@ -427,7 +432,8 @@
         "isCollection": true
       },
       "collection": true,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "InputDataItem_Item",
@@ -437,7 +443,8 @@
         "isCollection": false
       },
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "OutputDataItem_Result",
@@ -447,7 +454,8 @@
         "isCollection": false
       },
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     }
   ]
 }

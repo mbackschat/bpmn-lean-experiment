@@ -140,7 +140,6 @@ function check(element: ElementRecord, property: string, which: Check): void {
       return;
     case Check.ActivityData:
       requireDataSets(asElement(element[property]) ?? {});
-      requireBoundData(element);
       return;
   }
   assertNever(which);
@@ -176,23 +175,5 @@ function requireDataSets(owner: ElementRecord): void {
     if (!sameElements(list(set, "dataOutputRefs"), list(owner, "dataOutputs"))) refuse("an OutputSet not listing exactly the Data Outputs");
     if (list(set, "optionalOutputRefs").length > 0 || list(set, "whileExecutingOutputRefs").length > 0) refuse("an optional or while-executing Data Output");
     if (!list(set, "inputSetRefs").every((paired) => inputSets.includes(paired))) refuse("an OutputSet paired outside its owner");
-  }
-}
-
-/**
- * An Activity reads its Data Inputs and Outputs only through its Data Associations and its Multi-Instance loop references
- * (`work.ts`, `multi-instance.ts`); a Data Input no association targets would start the Activity with an input BPMN 2.0.2
- * §10.4.1 leaves without a value, and a Data Output no association reads would be dropped, so both are refused. A Receive
- * Task's Data Outputs are read whole (`receiveWork`) and its row is consumed.
- */
-function requireBoundData(activity: ElementRecord): void {
-  const specification = asElement(activity.ioSpecification) ?? {};
-  const loop = asElement(activity.loopCharacteristics) ?? {};
-  const targets = [...list(activity, "dataInputAssociations").map((association) => association.targetRef), loop.loopDataInputRef];
-  const sources = [...list(activity, "dataOutputAssociations").flatMap((association) => list(association, "sourceRef")), loop.loopDataOutputRef];
-  const unbound = [...list(specification, "dataInputs").filter((input) => !targets.includes(input)),
-    ...list(specification, "dataOutputs").filter((output) => !sources.includes(output))];
-  if (unbound.length > 0) {
-    throw new ReadRefusal(ReadRefusalCode.UnknownProperty, optionalId(activity), `unbound ${JSON.stringify(unbound.map(optionalId))}`);
   }
 }

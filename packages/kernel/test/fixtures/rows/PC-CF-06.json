@@ -351,14 +351,16 @@
       "name": "Review route",
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "route",
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     }
   ]
 }

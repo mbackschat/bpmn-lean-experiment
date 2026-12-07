@@ -502,6 +502,7 @@
         "compensation.unorderedDependency",
         "data.associationItem",
         "data.associationSources",
+        "data.ioUnassociated",
         "data.itemCollection",
         "data.itemInaccessible",
         "data.objectReferenceUnbound",

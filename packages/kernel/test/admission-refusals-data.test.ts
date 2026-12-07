@@ -358,6 +358,13 @@ export const rows: readonly Row[] = [
     mutate: declares({ ...itemDecl("Ref"), collection: null, unboundReference: true }),
     control: declares({ ...itemDecl("Ref"), collection: null }),
   },
+  // BPMN 2.0.2 §10.4.2: no Data Association fills an unassociated Data Input nor reads an unassociated Data Output.
+  {
+    code: "data.ioUnassociated",
+    description: "an Activity's Data Input that no Data Association or loop reference binds",
+    mutate: declares({ ...itemDecl("I"), unassociated: true }),
+    control: declares(itemDecl("I")),
+  },
   // BPMN 2.0.2 §10.4.1: a Data Association links one ItemDefinition or carries a transformation.
   {
     code: "data.associationItem",

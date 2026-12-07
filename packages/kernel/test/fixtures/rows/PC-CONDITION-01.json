@@ -361,7 +361,8 @@
       "name": "Account level",
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     }
   ]
 }

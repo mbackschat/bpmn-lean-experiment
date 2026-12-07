@@ -44,13 +44,18 @@ structure MessageTrigger where
 different ItemDefinitions (§10.4.1); it checks no value against either. `unboundReference` marks a Data Object
 Reference whose `dataObjectRef` names no Data Object, declared in its own name where a Data Association end or a loop
 names it: Table 10.53 makes the reference the Data Object's, and Table 12.21 depicts one left unspecified, which no item
-backs; admission refuses it (`data.objectReferenceUnbound`). -/
+backs; admission refuses it (`data.objectReferenceUnbound`). `unassociated` marks an Activity's Data Input that no
+Data Association targets and its loop does not read (`loopDataInputRef`), or its Data Output that none reads and its
+loop does not write (`loopDataOutputRef`): BPMN 2.0.2 §10.4.2 fills an input and copies an output only through Data
+Associations, so it leaves open whether such an input is available and copies the output nowhere; admission refuses
+it (`data.ioUnassociated`). -/
 structure ItemDecl where
   id : String
   name : Option String := none
   itemRef : Option ItemRef := none
   collection : Option Bool := none
   unboundReference : Bool := false
+  unassociated : Bool := false
 
 structure EffectBinding where
   protocol : String

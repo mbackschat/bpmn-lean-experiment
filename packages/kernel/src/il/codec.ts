@@ -274,7 +274,7 @@ const messageTrigger = struct<MessageTrigger>("MessageTrigger", {
 });
 
 const itemDecl = struct<ItemDecl>("ItemDecl", {
-  id: string, name: option(string), itemRef: option(itemRef), collection: option(bool), unboundReference: bool,
+  id: string, name: option(string), itemRef: option(itemRef), collection: option(bool), unboundReference: bool, unassociated: bool,
 });
 
 const qName = struct<QName>("QName", { namespace: option(string), localName: string });

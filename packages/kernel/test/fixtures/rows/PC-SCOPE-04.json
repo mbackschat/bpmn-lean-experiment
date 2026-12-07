@@ -519,28 +519,32 @@
           "name": "Supplier summary",
           "itemRef": null,
           "collection": false,
-          "unboundReference": false
+          "unboundReference": false,
+          "unassociated": false
         },
         {
           "id": "Input_TaskSummary",
           "name": "Summary to assess",
           "itemRef": null,
           "collection": false,
-          "unboundReference": false
+          "unboundReference": false,
+          "unassociated": false
         },
         {
           "id": "Output_ProcessDecision",
           "name": "Due diligence decision",
           "itemRef": null,
           "collection": false,
-          "unboundReference": false
+          "unboundReference": false,
+          "unassociated": false
         },
         {
           "id": "Output_TaskDecision",
           "name": "Assessment result",
           "itemRef": null,
           "collection": false,
-          "unboundReference": false
+          "unboundReference": false,
+          "unassociated": false
         }
       ]
     }
@@ -554,56 +558,64 @@
       "name": "Supplier summary",
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "Input_FinalReviewDecision",
       "name": "Decision to review",
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "Output_CallDecision",
       "name": "Due diligence decision",
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "Output_FinalReviewReceipt",
       "name": "Onboarding receipt",
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "Property_DueDiligenceDecision",
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "Property_InternalNote",
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "Property_OnboardingReceipt",
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "Property_SupplierSummary",
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     }
   ]
 }

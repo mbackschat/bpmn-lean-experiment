@@ -50,6 +50,13 @@ export interface ItemDecl {
   readonly itemRef: ItemRef | null;
   readonly collection: boolean | null;
   readonly unboundReference: boolean;
+  /**
+   * An Activity's Data Input no Data Association targets and its loop does not read, or Data Output none reads and its
+   * loop does not write: BPMN 2.0.2 §10.4.2 fills an input and copies an output only through Data Associations, so it
+   * leaves open whether such an input is available and copies the output nowhere; admission refuses it
+   * (`data.ioUnassociated`).
+   */
+  readonly unassociated: boolean;
 }
 
 export interface EffectBinding { readonly protocol: string; readonly operation: string; }

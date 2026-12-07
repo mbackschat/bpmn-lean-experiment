@@ -351,49 +351,56 @@
       "name": null,
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "archive_out",
       "name": null,
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "assess_in",
       "name": null,
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "assess_out",
       "name": null,
       "itemRef": null,
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "decision",
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "receipt",
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "summary",
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     }
   ]
 }

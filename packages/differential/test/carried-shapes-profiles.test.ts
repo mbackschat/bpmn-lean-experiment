@@ -44,6 +44,12 @@ const filled = (sources: readonly string[]): string => `<bpmn:dataObject id="One
   <bpmn:ioSpecification><bpmn:dataInput id="In" name="in"/><bpmn:inputSet><bpmn:dataInputRefs>In</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification>
   <bpmn:dataInputAssociation id="DA">${sources.map((source) => `<bpmn:sourceRef>${source}</bpmn:sourceRef>`).join("")}<bpmn:targetRef>In</bpmn:targetRef></bpmn:dataInputAssociation>
 </bpmn:userTask>`);
+/** A User Task `X` with the Data Input `In` and Data Output `Out`, filled and read by `associations` only. */
+const specified = (associations: string): string => `<bpmn:dataObject id="One"/>` + through(`<bpmn:userTask id="X">
+  <bpmn:ioSpecification><bpmn:dataInput id="In"/><bpmn:dataOutput id="Out"/><bpmn:inputSet><bpmn:dataInputRefs>In</bpmn:dataInputRefs></bpmn:inputSet>
+  <bpmn:outputSet><bpmn:dataOutputRefs>Out</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>${associations}</bpmn:userTask>`);
+const fillsIn = `<bpmn:dataInputAssociation id="DI"><bpmn:sourceRef>One</bpmn:sourceRef><bpmn:targetRef>In</bpmn:targetRef></bpmn:dataInputAssociation>`;
+const readsOut = `<bpmn:dataOutputAssociation id="DO"><bpmn:sourceRef>Out</bpmn:sourceRef><bpmn:targetRef>One</bpmn:targetRef></bpmn:dataOutputAssociation>`;
 /** A Call `X` of the second process `Called`, with `copies` its Camunda variable copies. */
 const calling = (copies: string): Readonly<{ body: string; root: string }> => ({
   body: through(`<bpmn:callActivity id="X" calledElement="Called"><bpmn:extensionElements>${copies}</bpmn:extensionElements></bpmn:callActivity>`),
@@ -101,6 +107,8 @@ const cases: ReadonlyArray<Case> = [
     { body: choice(`xsi:type="bpmn:tFormalExpression" language="javascript" camunda:resource="r.js">`) }, conditions, "expression.resource"],
   ["a Data Association with two sources", { body: filled(["One", "Two"]) }, { body: filled(["One"]) }, "data.associationSources"],
   ["a Data Association with no source", { body: filled([]) }, { body: filled(["One"]) }, "data.associationSources"],
+  ["a Data Input no Data Association fills", { body: specified(readsOut) }, { body: specified(fillsIn + readsOut) }, "data.ioUnassociated"],
+  ["a Data Output no Data Association reads", { body: specified(fillsIn) }, { body: specified(fillsIn + readsOut) }, "data.ioUnassociated"],
   ["a Call input copied local", calling(`<camunda:in source="a" target="b" local="true"/>`), calling(`<camunda:in source="a" target="b"/>`), "mapping.local"],
   ["a Call output copied local", calling(`<camunda:out source="a" target="b" local="true"/>`), calling(`<camunda:out source="a" target="b"/>`), "mapping.local"],
   ["an Activity with two retry cycles",

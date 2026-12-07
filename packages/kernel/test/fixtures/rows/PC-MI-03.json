@@ -477,7 +477,8 @@
         "isCollection": false
       },
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "DataInput_Recipients",
@@ -487,7 +488,8 @@
         "isCollection": true
       },
       "collection": true,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "DataObject_Recipients",
@@ -497,7 +499,8 @@
         "isCollection": true
       },
       "collection": true,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     },
     {
       "id": "InputDataItem_Recipient",
@@ -507,7 +510,8 @@
         "isCollection": false
       },
       "collection": false,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     }
   ]
 }

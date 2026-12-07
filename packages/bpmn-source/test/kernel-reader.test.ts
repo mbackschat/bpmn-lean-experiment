@@ -179,17 +179,31 @@ test("a process's ItemAwareElements are declared with their ItemDefinitions, a R
   const single = { id: "Single", isCollection: false };
   const many = { id: "Many", isCollection: true };
   assert.deepEqual(p.declarations, [
-    { id: "Bare", name: null, itemRef: null, collection: false, unboundReference: false },
-    { id: "Ins", name: null, itemRef: many, collection: true, unboundReference: false },
-    { id: "Item", name: null, itemRef: single, collection: false, unboundReference: false },
-    { id: "Obj", name: null, itemRef: many, collection: true, unboundReference: false },
-    { id: "Prop", name: null, itemRef: single, collection: null, unboundReference: false },
-    { id: "SObj", name: null, itemRef: single, collection: false, unboundReference: false },
-    { id: "SProp", name: null, itemRef: null, collection: null, unboundReference: false },
-    { id: "UOut", name: "out", itemRef: single, collection: false, unboundReference: false },
+    { id: "Bare", name: null, itemRef: null, collection: false, unboundReference: false, unassociated: false },
+    { id: "Ins", name: null, itemRef: many, collection: true, unboundReference: false, unassociated: false },
+    { id: "Item", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false },
+    { id: "Obj", name: null, itemRef: many, collection: true, unboundReference: false, unassociated: false },
+    { id: "Prop", name: null, itemRef: single, collection: null, unboundReference: false, unassociated: false },
+    { id: "SObj", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false },
+    { id: "SProp", name: null, itemRef: null, collection: null, unboundReference: false, unassociated: false },
+    { id: "UOut", name: "out", itemRef: single, collection: false, unboundReference: false, unassociated: false },
   ]);
-  assert.deepEqual(element(p, "R").activity.payload.work.receive.payload.dataOutputs, [{ id: "ROut", name: null, itemRef: single, collection: false, unboundReference: false }]);
-  assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs, [{ id: "COut", name: null, itemRef: single, collection: false, unboundReference: false }]);
+  assert.deepEqual(element(p, "R").activity.payload.work.receive.payload.dataOutputs, [{ id: "ROut", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false }]);
+  assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs, [{ id: "COut", name: null, itemRef: single, collection: false, unboundReference: false, unassociated: false }]);
+});
+
+test("an Activity's Data Input or Output no Data Association or loop reference binds is declared unassociated", async () => {
+  const p = await program(model(`<bpmn:dataObject id="DO"/><bpmn:userTask id="U"><bpmn:ioSpecification>
+        <bpmn:dataInput id="In"/><bpmn:dataInput id="Free"/><bpmn:dataInput id="Ins"/>
+        <bpmn:dataOutput id="Out"/><bpmn:dataOutput id="Lost"/><bpmn:dataOutput id="Outs"/>
+        <bpmn:inputSet><bpmn:dataInputRefs>In</bpmn:dataInputRefs><bpmn:dataInputRefs>Free</bpmn:dataInputRefs><bpmn:dataInputRefs>Ins</bpmn:dataInputRefs></bpmn:inputSet>
+        <bpmn:outputSet><bpmn:dataOutputRefs>Out</bpmn:dataOutputRefs><bpmn:dataOutputRefs>Lost</bpmn:dataOutputRefs><bpmn:dataOutputRefs>Outs</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>
+      <bpmn:dataInputAssociation><bpmn:sourceRef>DO</bpmn:sourceRef><bpmn:targetRef>In</bpmn:targetRef></bpmn:dataInputAssociation>
+      <bpmn:dataOutputAssociation><bpmn:sourceRef>Out</bpmn:sourceRef><bpmn:targetRef>DO</bpmn:targetRef></bpmn:dataOutputAssociation>
+      <bpmn:multiInstanceLoopCharacteristics><bpmn:loopDataInputRef>Ins</bpmn:loopDataInputRef><bpmn:loopDataOutputRef>Outs</bpmn:loopDataOutputRef>
+      </bpmn:multiInstanceLoopCharacteristics></bpmn:userTask>`));
+  const unassociated = p.declarations.filter((decl: { unassociated: boolean }) => decl.unassociated).map((decl: { id: string }) => decl.id);
+  assert.deepEqual(unassociated, ["Free", "Lost"]);
 });
 
 test("a Multi-Instance loop carries its own asynchronous continuations and the literal names CIB binds", async () => {
@@ -602,7 +616,7 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
   const timer = element(p, "W").event.payload.role.catch.subscription;
   assert.deepEqual([timer.trigger.timer.payload.exclusive, timer.retryCycles], [true, ["R5/PT1M"]]);
   assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs,
-    [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false, unboundReference: false }]);
+    [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false, unboundReference: false, unassociated: false }]);
 });
 
 test("a candidate list's entries are trimmed as Java's String.trim trims them, and a bare last comma ends the list", async () => {

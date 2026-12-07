@@ -303,7 +303,23 @@ export const itemDecl = (element: ElementRecord): KernelJson => ({
   itemRef: itemReference(element, "itemSubjectRef"),
   collection: element.$type === "bpmn:Property" ? null : element.isCollection === true,
   unboundReference: false,
+  unassociated: false,
 });
+
+/**
+ * The Data Inputs of an Activity's `ioSpecification` that no Data Association targets and its loop's
+ * `loopDataInputRef` does not name, and the Data Outputs no Data Association reads and its `loopDataOutputRef` does not
+ * name (`ItemDecl.unassociated`): BPMN 2.0.2 §10.4.2 fills an input only through its associations and copies an output
+ * only through them. A Receive Task's Data Outputs stay on its record (`ReceiveWork.dataOutputs`).
+ */
+function unassociatedData(activity: ElementRecord): ReadonlySet<ElementRecord> {
+  const specification = asElement(activity.ioSpecification) ?? {};
+  const loop = asElement(activity.loopCharacteristics) ?? {};
+  const targets = [...list(activity, "dataInputAssociations").map((association) => association.targetRef), loop.loopDataInputRef];
+  const sources = [...list(activity, "dataOutputAssociations").flatMap((association) => list(association, "sourceRef")), loop.loopDataOutputRef];
+  return new Set([...list(specification, "dataInputs").filter((input) => !targets.includes(input)),
+    ...list(specification, "dataOutputs").filter((output) => !sources.includes(output))]);
+}
 
 /** An unbound Data Object Reference declared in its own name (`itemName`); it has no `isCollection` of its own. */
 const unboundDecl = (element: ElementRecord): KernelJson => ({
@@ -326,11 +342,13 @@ const namedItems = (element: ElementRecord): ElementRecord[] => {
  * Multi-Instance loop's data items, a throw Event's Data Inputs and a None start Event's Data Outputs. A Receive Task's
  * and a triggered catch Event's Data Outputs are left to their records (`ReceiveWork.dataOutputs`,
  * `Subscription.dataOutputs`), which carry them. A Data Object Reference without its Data Object that a Data
- * Association end or a loop's data reference names is declared in its own name as unbound, which `itemName` gives it.
+ * Association end or a loop's data reference names is declared in its own name as unbound, which `itemName` gives it,
+ * and an Activity's Data Input or Output no association or loop reference binds is marked so (`unassociatedData`).
  */
 export function processDeclarations(process: ElementRecord): KernelJson[] {
   const found: ElementRecord[] = [];
   const unbound = new Map<string, ElementRecord>();
+  const unassociated = new Set<ElementRecord>();
   const specification = (owner: ElementRecord, outputs: boolean): void => {
     const io = asElement(owner.ioSpecification) ?? {};
     found.push(...list(io, "dataInputs"), ...(outputs ? list(io, "dataOutputs") : []));
@@ -342,6 +360,7 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
       if (type === "bpmn:DataObject") found.push(element);
       for (const named of namedItems(element)) if (isUnboundReference(named)) unbound.set(requireId(named), named);
       if (element.ioSpecification !== undefined) specification(element, type !== "bpmn:ReceiveTask");
+      if (element.ioSpecification !== undefined && type !== "bpmn:ReceiveTask") for (const item of unassociatedData(element)) unassociated.add(item);
       const loop = asElement(element.loopCharacteristics);
       if (loop !== undefined) found.push(...[asElement(loop.inputDataItem), asElement(loop.outputDataItem)].filter((item) => item !== undefined));
       if (type === "bpmn:IntermediateThrowEvent" || type === "bpmn:EndEvent") found.push(...list(element, "dataInputs"));
@@ -352,7 +371,9 @@ export function processDeclarations(process: ElementRecord): KernelJson[] {
   };
   specification(process, true);
   container(process);
-  return [...found.map((element) => [element, itemDecl(element)] as const), ...[...unbound.values()].map((element) => [element, unboundDecl(element)] as const)]
+  const declared = (element: ElementRecord): KernelJson =>
+    unassociated.has(element) ? { ...(itemDecl(element) as Readonly<Record<string, KernelJson>>), unassociated: true } : itemDecl(element);
+  return [...found.map((element) => [element, declared(element)] as const), ...[...unbound.values()].map((element) => [element, unboundDecl(element)] as const)]
     .sort(([left], [right]) => compareIds(requireId(left), requireId(right))).map(([, decl]) => decl);
 }
 

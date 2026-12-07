@@ -183,7 +183,8 @@
                       "isCollection": false
                     },
                     "collection": false,
-                    "unboundReference": false
+                    "unboundReference": false,
+                    "unassociated": false
                   }
                 ],
                 "retryCycles": []
@@ -318,7 +319,8 @@
       "name": null,
       "itemRef": null,
       "collection": null,
-      "unboundReference": false
+      "unboundReference": false,
+      "unassociated": false
     }
   ]
 }
