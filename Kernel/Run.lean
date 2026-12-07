@@ -46,6 +46,9 @@ a harness error with a stable `fixture-` code.
 its `entry` names over inline documents (`batchAnswer`), so the TypeScript kernel's unit cases replay against this kernel
 in one process. Besides the modes above it answers `ungated` (`ungatedRun`), `evaluate` (`evaluationAnswer`) and
 `stimulus` (the stimulus codec's refusal).
+
+`kernelRun --key-order` prints, per scope-led key order, whether a map keyed by it lists its keys in the opposite of the
+order as written (`keyOrderProbe`): only the opposite-key-order test build answers `true`.
 -/
 
 public section
@@ -594,6 +597,30 @@ def runBatch (path : String) : IO Json := do
     | .ok answer => Json.mkObj [("answer", answer)]
     | .error message => Json.mkObj [("error", Json.str message)]))
 
+/-! ## Key-order probe -/
+
+/-- Whether a map keyed by `α` holding `earlier` and `later` alone lists `later` first, though `α`'s order as written puts
+`earlier` first. -/
+def listsReversed {α : Type} [Ord α] [Std.TransOrd α] [DecidableEq α] (earlier later : α) : Bool :=
+  (((∅ : TreeMap α Unit compare).insert earlier ()).insert later ()).keys.head? == some later
+
+/-- Each scope-led key order and whether a map keyed by it lists two keys reversed (`listsReversed`), the keys differing
+in the part the order orients (`orientCmp`). It reads maps and comparisons as this module and the key modules compiled
+them, never `keyOrderOpposite`, so the opposite-key-order test build (`checkKeyOrientation` in
+`packages/differential/test/kernel-targets.ts`) answers an order reversed only if its change reached that order's
+compiled comparison, which an executable that merely differs does not show. Nothing a scenario, result or observation
+reads. -/
+def keyOrderProbe : Json :=
+  let root : ScopeOccurrenceId := default
+  let occurrence : OccurrenceId := { scope := root, element := ⟨"a"⟩, ordinal := 0 }
+  let name (activation : Issue) : OccurrenceName := { processInstanceId := default, element := ⟨"a"⟩, activation }
+  Json.mkObj [
+    ("scopeOccurrence", Json.bool (listsReversed root (root.child ⟨"a"⟩ 0))),
+    ("scopeSlot", Json.bool (listsReversed ({ parent := root, element := ⟨"a"⟩ } : ScopeSlot) { parent := root, element := ⟨"b"⟩ })),
+    ("occurrence", Json.bool (listsReversed occurrence { occurrence with ordinal := 1 })),
+    ("item", Json.bool (listsReversed ({ occurrence, role := .wait, ordinal := 0 } : ItemKey) { occurrence, role := .wait, ordinal := 1 })),
+    ("run", Json.bool (listsReversed ({ scope := root, trigger := name 0 } : RunKey) { scope := root, trigger := name 1 }))]
+
 end Kernel.Run
 
 def main (args : List String) : IO UInt32 := do
@@ -613,6 +640,9 @@ def main (args : List String) : IO UInt32 := do
   | ["--host-view", programPath, scenarioPath] =>
     IO.println (← Kernel.Run.runHostView programPath scenarioPath).compress
     pure 0
+  | ["--key-order"] =>
+    IO.println Kernel.Run.keyOrderProbe.compress
+    pure 0
   | [programPath, scenarioPath] =>
     IO.println (← Kernel.Run.run programPath scenarioPath).compress
     pure 0
@@ -622,5 +652,6 @@ def main (args : List String) : IO UInt32 := do
       "       kernelRun --population <digests.json> <source.json>... <population-scenario.json>\n" ++
       "       kernelRun --decode <program.json>...\n" ++
       "       kernelRun --fixture <fixture.json>...\n" ++
-      "       kernelRun --batch <cases.json>")
+      "       kernelRun --batch <cases.json>\n" ++
+      "       kernelRun --key-order")
     pure 64
