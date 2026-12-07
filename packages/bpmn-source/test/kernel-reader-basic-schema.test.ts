@@ -22,11 +22,19 @@ const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url));
 function model(body: string, roots = "", diagram = ""): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+  xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
   xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="D" targetNamespace="urn:t">
 ${roots}<bpmn:process id="P" isExecutable="true">${body}</bpmn:process>${diagram}</bpmn:definitions>`;
 }
 
 const flow = `<bpmn:startEvent id="S"/><bpmn:task id="T"/><bpmn:sequenceFlow id="F" sourceRef="S" targetRef="T"/>`;
+/** A diagram of `flow` whose plane holds `content`. */
+const diagram = (content: string, attributes = ""): string =>
+  `<bpmndi:BPMNDiagram id="Di"${attributes}><bpmndi:BPMNPlane id="Pl" bpmnElement="P">${content}</bpmndi:BPMNPlane></bpmndi:BPMNDiagram>`;
+const bounds = `<dc:Bounds x="0" y="0" width="36" height="36"/>`;
+const shape = (body: string, attributes = ""): string => `<bpmndi:BPMNShape id="ShS" bpmnElement="S"${attributes}>${body}</bpmndi:BPMNShape>`;
+const edge = (body: string): string => `<bpmndi:BPMNEdge id="EdF" bpmnElement="F">${body}</bpmndi:BPMNEdge>`;
+const waypoints = `<di:waypoint x="36" y="18"/><di:waypoint x="100" y="18"/>`;
 const operation = `<bpmn:message id="M"/><bpmn:interface id="If" name="If"><bpmn:operation id="O" name="O"><bpmn:inMessageRef>M</bpmn:inMessageRef></bpmn:operation></bpmn:interface>`;
 
 /** Each facet: a valid case and the invalid case that breaks only that facet. */
@@ -37,6 +45,24 @@ const cases: ReadonlyArray<readonly [string, string]> = [
   ["valid-xsi-type", model(`${flow}<bpmn:endEvent id="E"/><bpmn:sequenceFlow id="G" sourceRef="T" targetRef="E"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">a</bpmn:conditionExpression></bpmn:sequenceFlow>`)],
   ["valid-operation-element", model(`<bpmn:intermediateCatchEvent id="C"><bpmn:messageEventDefinition messageRef="M"><bpmn:operationRef>O</bpmn:operationRef></bpmn:messageEventDefinition></bpmn:intermediateCatchEvent>`, operation)],
   ["valid-artifact-after", model(`${flow}<bpmn:textAnnotation id="N"/>`)],
+  ["valid-diagram", model(flow, "", diagram(`<di:extension><bpmn:documentation>d</bpmn:documentation></di:extension>`
+    + shape(`${bounds}<bpmndi:BPMNLabel labelStyle="LS"><dc:Bounds x="-INF" y="NaN" width="1e3" height=" .5E-2 "/></bpmndi:BPMNLabel>`, ` isHorizontal="true" camunda:color="red"`)
+    + `<bpmndi:BPMNShape id="ShT" bpmnElement="T">${bounds}</bpmndi:BPMNShape>`
+    + edge(`${waypoints}<bpmndi:BPMNLabel/>`)).replace("</bpmndi:BPMNDiagram>",
+    `<bpmndi:BPMNLabelStyle id="LS"><dc:Font name="Arial" size="9.5" isBold="false"/></bpmndi:BPMNLabelStyle></bpmndi:BPMNDiagram>`))],
+  ["invalid-shape-without-bounds", model(flow, "", diagram(shape("")))],
+  ["invalid-edge-one-waypoint", model(flow, "", diagram(edge(`<di:waypoint x="36" y="18"/>`)))],
+  ["invalid-coordinate", model(flow, "", diagram(shape(`<dc:Bounds x="a" y="0" width="36" height="36"/>`)))],
+  ["invalid-coordinate-signed-infinity", model(flow, "", diagram(shape(`<dc:Bounds x="+INF" y="0" width="36" height="36"/>`)))],
+  ["invalid-required-coordinate", model(flow, "", diagram(edge(`<di:waypoint x="36"/><di:waypoint x="100" y="18"/>`)))],
+  ["invalid-waypoint-namespace", model(flow, "", diagram(edge(`<bpmndi:waypoint x="36" y="18"/><di:waypoint x="100" y="18"/>`)))],
+  ["invalid-strict-wildcard", model(flow, "", diagram(`<di:extension><camunda:x/></di:extension>`))],
+  ["invalid-wildcard-own-namespace", model(flow, "", diagram(`<di:extension><di:Style/></di:extension>`))],
+  ["invalid-diagram-attribute", model(flow, "", diagram("", ` camunda:color="red"`))],
+  ["invalid-di-namespace-attribute", model(flow, "", diagram(shape(bounds, ` di:color="red"`)))],
+  ["invalid-di-enumeration", model(flow, "", diagram(shape(bounds, ` participantBandKind="sideways"`)))],
+  ["invalid-di-abstract-element", model(flow, "", diagram(`<di:DiagramElement/>`))],
+  ["invalid-di-text", model(flow, "", diagram(shape(`x${bounds}`)))],
   ["invalid-operation-attribute", model(`<bpmn:intermediateCatchEvent id="C"><bpmn:messageEventDefinition messageRef="M" operationRef="O"/></bpmn:intermediateCatchEvent>`, operation)],
   ["invalid-artifact-before", model(`<bpmn:textAnnotation id="N"/>${flow}`)],
   ["invalid-incoming-after-outgoing", model(`<bpmn:startEvent id="S"><bpmn:outgoing>F</bpmn:outgoing></bpmn:startEvent><bpmn:task id="T"><bpmn:outgoing>G</bpmn:outgoing><bpmn:incoming>F</bpmn:incoming></bpmn:task><bpmn:endEvent id="E"/><bpmn:sequenceFlow id="F" sourceRef="S" targetRef="T"/><bpmn:sequenceFlow id="G" sourceRef="T" targetRef="E"/>`)],
@@ -87,6 +113,13 @@ test("the reader refuses each facet case xmllint rejects, and refuses no valid o
     }
   } finally {
     rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
+test("the reader refuses a shape without bounds, an edge with one waypoint and a non-numeric coordinate as source.schema", async () => {
+  for (const name of ["invalid-shape-without-bounds", "invalid-edge-one-waypoint", "invalid-coordinate"]) {
+    const xml = cases.find(([caseName]) => caseName === name)?.[1] ?? "";
+    assert.equal(await refusal(xml), "source.schema", name);
   }
 });
 

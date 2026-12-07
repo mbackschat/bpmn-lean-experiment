@@ -43,8 +43,9 @@ const ownProperties = (element: Element): ReadonlyArray<string> =>
 test("every concrete schema type is a type the parser creates, or text content it reads as its owner's string", () => {
   // `tScript` and `tText` are such content: `bpmn-moddle` reads them as `ScriptTask.script` and `TextAnnotation.text`.
   const textOnly = (type: SchemaType): boolean => type.base === null && type.mixed && Object.keys(type.attributes).length === 0;
+  // The table keys the BPMN model namespace bare; the prefixed Diagram Interchange types are no parser type of this walk.
   const missing = Object.entries(table.types)
-    .filter(([name, type]) => !type.abstract && !creatable(`bpmn:${name.slice(1)}`) && !textOnly(type)).map(([name]) => name);
+    .filter(([name, type]) => !name.includes(":") && !type.abstract && !creatable(`bpmn:${name.slice(1)}`) && !textOnly(type)).map(([name]) => name);
   assert.deepEqual(missing, []);
 });
 

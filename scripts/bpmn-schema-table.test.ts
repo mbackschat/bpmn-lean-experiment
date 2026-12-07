@@ -4,13 +4,33 @@
  * fails this guard.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { projectRoot, renderTable, tablePath } from "./bpmn-schema-table.ts";
+import { projectRoot, renderTable, schemaDirectory, tablePath } from "./bpmn-schema-table.ts";
 
 test("the committed schema table is the generator's output", () => {
   assert.equal(readFileSync(path.join(projectRoot, tablePath), "utf8"), renderTable(),
     "run node scripts/bpmn-schema-table.ts --write");
+});
+
+test("the table reads every pinned XSD, so Diagram Interchange is checked like the model namespace", () => {
+  const table = JSON.parse(readFileSync(path.join(projectRoot, tablePath), "utf8")) as Readonly<{
+    source: ReadonlyArray<Readonly<{ artifact: string }>>;
+  }>;
+  assert.deepEqual(table.source.map(({ artifact }) => artifact).sort(),
+    readdirSync(schemaDirectory).filter((file) => file.endsWith(".xsd")).sort());
+});
+
+test("a schema construct the table cannot express fails generation instead of being skipped", () => {
+  const directory = mkdtempSync(path.join(tmpdir(), "bpmn-schema-table-"));
+  try {
+    writeFileSync(path.join(directory, "BPMN20.xsd"), `<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="urn:t"
+  targetNamespace="urn:t" elementFormDefault="qualified"><xsd:complexType name="t"><xsd:all/></xsd:complexType></xsd:schema>`);
+    assert.throws(() => renderTable(directory), /xsd:all is not supported/u);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
