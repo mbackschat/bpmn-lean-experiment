@@ -437,6 +437,12 @@ holdsItsGround("guard 12 (admission refusal tests)", refusalTestFindings, {
   "Kernel/Admission/Work.lean": "module\ndef work (value : Nat) : Option String := if value == 0 then some \"work.user.untested\" else none\n",
 }, /refusal code work\.user\.untested has no refusal test/u);
 
+test("guard 12 reads an IL refusal owner's codes as admission codes", () => {
+  seeded(refusalTestFindings, {
+    "Kernel/IL/Types/Expression.lean": "module\ndef UnreadExpression.refusal (x : Nat) : String := \"expression.untested\"\n",
+  }, /refusal code expression\.untested has no refusal test/u);
+});
+
 holdsItsGround("guard 12 (reader codes)", readerCodeFindings, {
   "packages/bpmn-source/src/kernel-reader/model.ts":
     "export enum ReadRefusalCode {\n  ParserFailure = \"parser.failure\",\n  Semantic = \"reader.semanticShape\",\n}\n",

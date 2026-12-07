@@ -31,10 +31,7 @@ def eventsExpression (options : ProfileOptions) (reading : Reading) (refusal : S
   | .simpleBoolean _ => some refusal
   | .literal _ => some refusal
   | .foreign _ _ => some refusal
-  -- `Kernel.Admission.Data.unread`'s codes; an admission module imports no other (ARCHITECTURE-SPEC module table).
-  | .unread (.informal _) => some "expression.informal"
-  | .unread (.resource _) => some "expression.resource"
-  | .unread .unsourced => some "data.associationSources"
+  | .unread form => some form.refusal
 
 /-- A Conditional catch, boundary or Event Sub-Process start. Its predicate is read by the profile's evaluator: Simple
 Boolean, or JUEL at the Events level (CIB-EXT-0030 for a condition without a language). CIB's filters

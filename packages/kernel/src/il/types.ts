@@ -13,7 +13,7 @@ import { CalledElementResolution, type ProfileOptions, type QName } from "./type
 import {
   ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
   type Expression, type Mapping, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
-  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource,
+  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource, unreadExpressionRefusal,
 } from "./types/expression.js";
 import type { Decision, DecisionResource } from "./types/decision.js";
 import {
@@ -42,7 +42,7 @@ export {
 export {
   ExpressionTag, MappingDialect, ParameterNodeTag, SimpleBooleanTag, UnreadExpressionTag, ValueSourceTag, ValueTag,
   type Expression, type Mapping, type ParameterEntry, type ParameterNode, type ParameterScript, type SimpleBoolean,
-  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource,
+  type ResourceExpression, type StructuredParameter, type UnreadExpression, type Value, type ValueSource, unreadExpressionRefusal,
 };
 export {
   type CallBinding, CallBindingTag, type CallWork, callWorkSelects, callWorkNamesDefinition, type DefinitionRef, definitionRefEquals,

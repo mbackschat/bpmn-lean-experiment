@@ -58,6 +58,13 @@ inductive UnreadExpression where
   | unsourced
   deriving Repr
 
+/-- The one refusal code of each unread form, which admission returns at every site that reads an expression and
+evaluation returns as its run-time twin: `expression.informal`, `expression.resource` and `data.associationSources`. -/
+def UnreadExpression.refusal : UnreadExpression → String
+  | .informal _ => "expression.informal"
+  | .resource _ => "expression.resource"
+  | .unsourced => "data.associationSources"
+
 /-- An expression. `literal`, `simpleBoolean`, `variable` and `juel` are evaluated by the kernel, `juel` only under
 `Evaluator.juel`; admission refuses `foreign`, a text the reader could not read, and `unread`. -/
 inductive Expression where

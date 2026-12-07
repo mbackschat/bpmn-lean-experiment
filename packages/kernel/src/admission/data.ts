@@ -7,10 +7,10 @@
  * ([expression semantics](../../../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#admission-at-core)).
  */
 import {
-  Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, UnreadExpressionTag, assertNever, elementEnvelope, elementScope,
+  Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, assertNever, elementEnvelope, elementScope,
   firstOf, integerLexeme, multiInstanceCounterNames, programElement, programProcessOf, type Envelope, type Expression,
   type Flow, type Header, type ItemDecl, type ItemRef, type Mapping, type MultiInstance, type Program,
-  type UnreadExpression, type Value, ValueTag,
+  type Value, ValueTag, unreadExpressionRefusal,
 } from "../il/types.js";
 import {
   JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
@@ -78,24 +78,6 @@ function variableName(expression: Expression): string[] {
 }
 
 /**
- * The refusal of an expression the kernel reads no text of, under every profile: a `tExpression` condition, which
- * BPMN 2.0.2 §8.4.6 makes not executable and CIB refuses (`BpmnParse.java:4404-4407`); a `camunda:resource` script,
- * which CIB runs from a resource no program carries (`BpmnParse.java:4413-4416`); and a Data Association with no
- * transformation and not exactly one source, whose value §10.4.2 does not define.
- */
-export function unread(form: UnreadExpression): string {
-  switch (form.tag) {
-    case UnreadExpressionTag.Informal:
-      return "expression.informal";
-    case UnreadExpressionTag.Resource:
-      return "expression.resource";
-    case UnreadExpressionTag.Unsourced:
-      return "data.associationSources";
-  }
-  return assertNever(form);
-}
-
-/**
  * A reference to the Scope item `name` where `accessible` lists the items it may name: one outside the declaring Scope
  * is invalid (`data.itemInaccessible`, §10.4.1); one whose declaring occurrence may have ended where it runs is the
  * restriction `data.scopedItem`.
@@ -150,11 +132,6 @@ function scopedReference(site: Site, entry: Mapping): string | null {
 }
 
 /**
- * A Multi-Instance loop's item references: its input collection and the collection it counts are read, its output
- * collection written, each in the context enclosing the loop, which `site` describes: for a Sub-Process, BPMN 2.0.2
- * §10.3.8 makes `loopDataInputRef` and `loopDataOutputRef` collections "in the context that is visible to" it.
- */
-/**
  * A Data Association folded into a Multi-Instance loop, whose names take its first source: one with several sources or
  * none (`data.associationSources`, BPMN 2.0.2 §10.4.2) or a transformation (`mapping.expression`, as `mapping` refuses a
  * Data Association's) would be read as something it does not say.
@@ -165,7 +142,7 @@ function foldedAssociation(entry: Mapping): string | null {
     case ExpressionTag.Variable:
       return null;
     case ExpressionTag.Unread:
-      return unread(source.form);
+      return unreadExpressionRefusal(source.form);
     case ExpressionTag.Foreign:
     case ExpressionTag.Juel:
     case ExpressionTag.SimpleBoolean:
@@ -175,6 +152,12 @@ function foldedAssociation(entry: Mapping): string | null {
   return assertNever(source);
 }
 
+/**
+ * A Multi-Instance loop's item references: its input collection and the collection it counts are read, its output
+ * collection written, each in the context enclosing the loop, which `site` describes: for a Sub-Process, BPMN 2.0.2
+ * §10.3.8 makes `loopDataInputRef` and `loopDataOutputRef` collections "in the context that is visible to" it. Its
+ * folded Data Associations come first (`foldedAssociation`).
+ */
 function loopItems(site: Site, loop: MultiInstance): string | null {
   const counted = ((): string[] => {
     const count = loop.count;
@@ -269,7 +252,7 @@ function loopAt(site: Site, expression: Expression): string | null {
     case ExpressionTag.Foreign:
       return expression.language === juelLanguage ? "expression.juel.syntax" : "multiInstance.expressionLanguage";
     case ExpressionTag.Unread:
-      return unread(expression.form);
+      return unreadExpressionRefusal(expression.form);
   }
   return assertNever(expression);
 }
@@ -384,7 +367,7 @@ export function mapping(evaluator: Evaluator, site: Site, entry: Mapping): strin
   const cib = entry.dialect !== MappingDialect.DataAssociation;
   switch (source.tag) {
     case ExpressionTag.Unread:
-      return unread(source.form);
+      return unreadExpressionRefusal(source.form);
     case ExpressionTag.Foreign:
       return evaluator === Evaluator.Juel && cib ? "expression.juel.syntax" : "mapping.expression";
     case ExpressionTag.Juel:
@@ -452,7 +435,7 @@ export function flowCondition(evaluator: Evaluator, site: Site, flow: Flow): str
     case ExpressionTag.Foreign:
       return "flow.condition.foreign";
     case ExpressionTag.Unread:
-      return unread(condition.form);
+      return unreadExpressionRefusal(condition.form);
   }
   return assertNever(condition);
 }

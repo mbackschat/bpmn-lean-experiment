@@ -24,10 +24,7 @@ def standardCondition : Expression → Option String
   | .variable _ => some "multiInstance.completionConditionExpression"
   | .juel _ => some "expression.outsideSimpleBoolean"
   | .foreign _ _ => some "expression.outsideSimpleBoolean"
-  -- `Kernel.Admission.Data.unread`'s codes; an admission module imports no other (ARCHITECTURE-SPEC module table).
-  | .unread (.informal _) => some "expression.informal"
-  | .unread (.resource _) => some "expression.resource"
-  | .unread .unsourced => some "data.associationSources"
+  | .unread form => some form.refusal
 
 /-- A count under the standards profile: a variable-read collection; Simple Boolean expresses no Integer, so a
 cardinality is refused. -/
@@ -37,7 +34,7 @@ def standardCount : InstanceCount → Option String
   | .collection (.simpleBoolean _) => some "multiInstance.collectionExpression"
   | .collection (.juel _) => some "expression.outsideSimpleBoolean"
   | .collection (.foreign _ _) => some "expression.outsideSimpleBoolean"
-  | .collection (.unread form) => standardCondition (.unread form)
+  | .collection (.unread form) => some form.refusal
   | .cardinality _ => some "multiInstance.cardinality"
   | .countAndCollection _ _ => some "multiInstance.countAndCollection"
   | .absent => some "multiInstance.withoutCount"

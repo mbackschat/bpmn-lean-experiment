@@ -27,8 +27,14 @@ import {
 
 type RefusalCode = Readonly<{ code: string; source: Source; line: number }>;
 
+/**
+ * The IL modules that own a type's refusal codes, which every admission site of the type returns through one total
+ * function (`UnreadExpression.refusal`, `unreadExpressionRefusal`), so their codes are admission codes too.
+ */
+export const refusalOwnerFiles: ReadonlyArray<string> = ["Kernel/IL/Types/Expression.lean", "packages/kernel/src/il/types/expression.ts"];
+
 function isAdmissionModule(file: string): boolean {
-  return /^Kernel\/Admission\//u.test(file) || /^packages\/kernel\/src\/admission\//u.test(file);
+  return /^Kernel\/Admission\//u.test(file) || /^packages\/kernel\/src\/admission\//u.test(file) || refusalOwnerFiles.includes(file);
 }
 
 /** Every stable code a Lean or TypeScript admission module, or the modules `scanned` selects, can return. */

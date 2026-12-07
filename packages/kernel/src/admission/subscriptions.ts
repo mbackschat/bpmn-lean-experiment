@@ -23,7 +23,7 @@ import {
   ValueSourceTag,
   assertNever,
   triggerUnlisted,
-  UnreadExpressionTag,
+  unreadExpressionRefusal,
   definitionRefEquals,
   triggerMessage,
   triggerTimer,
@@ -93,13 +93,7 @@ export function eventsExpression(options: ProfileOptions, reading: Reading, refu
     case ExpressionTag.Foreign:
       return refusal;
     case ExpressionTag.Unread:
-      // `admission/data.ts` `unread`'s codes; an admission module imports no other (ARCHITECTURE-SPEC module table).
-      switch (expression.form.tag) {
-        case UnreadExpressionTag.Informal: return "expression.informal";
-        case UnreadExpressionTag.Resource: return "expression.resource";
-        case UnreadExpressionTag.Unsourced: return "data.associationSources";
-      }
-      return assertNever(expression.form);
+      return unreadExpressionRefusal(expression.form);
   }
   return assertNever(expression);
 }

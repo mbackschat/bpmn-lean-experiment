@@ -74,6 +74,22 @@ export type UnreadExpression =
   | { readonly tag: UnreadExpressionTag.Unsourced };
 
 /**
+ * The one refusal code of each unread form, which admission returns at every site that reads an expression and
+ * evaluation returns as its run-time twin: `expression.informal`, `expression.resource` and `data.associationSources`.
+ */
+export function unreadExpressionRefusal(form: UnreadExpression): string {
+  switch (form.tag) {
+    case UnreadExpressionTag.Informal:
+      return "expression.informal";
+    case UnreadExpressionTag.Resource:
+      return "expression.resource";
+    case UnreadExpressionTag.Unsourced:
+      return "data.associationSources";
+  }
+  return assertNever(form);
+}
+
+/**
  * An expression; the kernel evaluates every arm but `foreign`, unread text, and `unread`, and `juel` only under
  * `Evaluator.juel`.
  */

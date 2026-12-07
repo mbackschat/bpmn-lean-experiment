@@ -56,15 +56,6 @@ def variableName : Expression → List String
   | .foreign _ _ => []
   | .unread _ => []
 
-/-- The refusal of an expression the kernel reads no text of, under every profile: a `tExpression` condition, which
-BPMN 2.0.2 §8.4.6 makes not executable and CIB refuses (`BpmnParse.java:4404-4407`); a `camunda:resource` script, which
-CIB runs from a resource no program carries (`BpmnParse.java:4413-4416`); and a Data Association with no
-transformation and not exactly one source, whose value §10.4.2 does not define. -/
-def unread : UnreadExpression → String
-  | .informal _ => "expression.informal"
-  | .resource _ => "expression.resource"
-  | .unsourced => "data.associationSources"
-
 /-- A reference to the Scope item `name` where `accessible` lists the items it may name: one outside the declaring
 Scope is invalid (`data.itemInaccessible`, §10.4.1); one whose declaring occurrence may have ended where it runs is
 the restriction `data.scopedItem`. -/
@@ -116,7 +107,7 @@ a Data Association's) would be read as something it does not say. -/
 def foldedAssociation (entry : Mapping) : Option String :=
   match entry.source with
   | .variable _ => none
-  | .unread form => some (unread form)
+  | .unread form => some form.refusal
   | .foreign _ _ => some "mapping.expression"
   | .juel _ => some "mapping.expression"
   | .simpleBoolean _ => some "mapping.expression"
@@ -237,7 +228,7 @@ def loopAt (site : Site) : Expression → Option String
   | .literal value => literal value
   | .simpleBoolean _ => some "expression.outsideJuel"
   | .foreign language _ => if language == juelLanguage then some "expression.juel.syntax" else some "multiInstance.expressionLanguage"
-  | .unread form => some (unread form)
+  | .unread form => some form.refusal
 
 /-- A Multi-Instance collection or completion condition under `Evaluator.juel` (`loopAt`). -/
 def loopExpression (counters : Bool) : Expression → Option String := loopAt { counters }
@@ -253,7 +244,7 @@ def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option Str
   let cib := entry.dialect != .dataAssociation
   let scopeLocal := if entry.scopeLocal then some "mapping.local" else none
   scopeLocal <|> scopedReference site entry <|> associationItem site entry <|> match entry.source with
-  | .unread form => some (unread form)
+  | .unread form => some form.refusal
   | .foreign _ _ => if evaluator == .juel && cib then some "expression.juel.syntax" else some "mapping.expression"
   | .juel nodes =>
     if evaluator == .simpleBoolean then some "mapping.expression"
@@ -293,7 +284,7 @@ def flowCondition (evaluator : Evaluator) (site : Site) (flow : Flow) : Option S
   | some (.variable name) => if evaluator == .juel then juelName site name else some "flow.condition.foreign"
   | some (.literal _) => some "flow.condition.foreign"
   | some (.foreign _ _) => some "flow.condition.foreign"
-  | some (.unread form) => some (unread form)
+  | some (.unread form) => some form.refusal
 
 /-- `origin.sourceId`, and each of the element's boundaries' `sourceId`, is what publication shows, so an identifier is
 the one its author wrote, or, in a copy of another deployment's process, exactly `<sourceId>@<deploymentId>` with that
