@@ -160,10 +160,9 @@ def scopeJson (scope : Publish.PublishedScope) : Json :=
 
 /-- The state observation; `failure` appears only in a failed state, `broadcasts` only after an input that threw a
 Signal to the population. A state whose scopes cannot be published (`Publish.publishedScopes`) has none: its invariant
-failure is the answer. -/
-def observationJson (program : Program) (state : State) : Except Failure Json := do
+failure is the answer. `view` is `Host.hostView program state`, which a host-view run keeps (`observedStep`). -/
+def observationOf (program : Program) (state : State) (view : Host.View) : Except Failure Json := do
   let scopes ← Publish.publishedScopes program state
-  let view := Host.hostView program state
   let waits := (view.openWaits.map renderWait).mergeSort PublishedWait.canonicalLe
   let fields : List (String × Json) := [("kind", "state"), ("instanceId", Json.str state.instanceId),
     ("status", Json.str (Publish.statusName view.status)), ("logicalTimeMs", toJson state.logicalTimeMs),
@@ -172,6 +171,9 @@ def observationJson (program : Program) (state : State) : Except Failure Json :=
     ("openWaits", Json.arr (waits.map (·.json)).toArray)]
   .ok (Json.mkObj (fields ++
     (view.failure.map fun failure => ("failure", failureJson failure)).toList ++ broadcastsJson view.broadcasts))
+
+def observationJson (program : Program) (state : State) : Except Failure Json :=
+  observationOf program state (Host.hostView program state)
 
 /-- `code` appears only on an input that did not commit. -/
 def commandJson (commandId outcome : String) (code : Option String) : Json :=
@@ -193,44 +195,53 @@ def runStep (program : Program) (state : Option State) (input : Input) (firing :
 /-- A scenario stimulus: its command identifier, its input and the Timer firing it states. -/
 abbrev RunStimulus := String × Input × Option Codec.TimerFiring
 
-/-- `runStep`, then the committed state's observation, whose failure (`observationJson`) fails the input as the step's
-would. -/
+/-- `runStep`, then the committed state's observation and host view, whose failure (`observationOf`) fails the input as
+the step's would. -/
 def observedStep (program : Program) (state : Option State) (input : Input) (firing : Option Codec.TimerFiring) :
-    Except Failure (State × Json) := do
+    Except Failure (State × Json × Host.View) := do
   let next ← runStep program state input firing
-  .ok (next, ← observationJson program next)
+  let view := Host.hostView program next
+  .ok (next, ← observationOf program next view, view)
 
-/-- The trace after deployment and the scenario outcome; `shown` is the observation of the state reached so far, which a
-rejected input repeats. -/
-def execute (program : Program) : Option State → List Json → List RunStimulus → List Json × String
-  | _, _, [] => ([], "committed")
+/-- The trace after deployment, the scenario outcome and every committed input's host view; `shown` is the observation
+of the state reached so far, which a rejected input repeats. One pass yields the trace and the views, so a host-view
+run steps each input once (2026-12-07: stepping twice took `automatic-loop-tail-at-closure-bound` from 2.3 s to 4.4 s
+user). -/
+def execute (program : Program) : Option State → List Json → List RunStimulus → List Json × String × List Host.View
+  | _, _, [] => ([], "committed", [])
   | state, shown, (commandId, input, firing) :: rest =>
     match observedStep program state input firing with
-    | .ok (next, observed) =>
-      let (trace, outcome) := execute program (some next) [observed] rest
-      (commandJson commandId "committed" none :: observed :: trace, outcome)
+    | .ok (next, observed, view) =>
+      let (trace, outcome, views) := execute program (some next) [observed] rest
+      (commandJson commandId "committed" none :: observed :: trace, outcome, view :: views)
     | .error failure =>
       let name := Codec.failureName failure
       let observed := commandJson commandId name (some (Codec.failureCode failure)) :: shown
       match failure, rest with
       | .rejected _ _, _ :: _ =>
-        let (trace, outcome) := execute program state shown rest
-        (observed ++ trace, outcome)
-      | _, _ => (observed, name)
+        let (trace, outcome, views) := execute program state shown rest
+        (observed ++ trace, outcome, views)
+      | _, _ => (observed, name, [])
 
 /-- `code` appears only on a refused deployment. -/
 def deploymentJson (outcome : String) (code : Option String) : Json :=
   let fields : List (String × Json) := [("kind", "deployment"), ("outcome", Json.str outcome)]
   Json.mkObj (fields ++ code.toList.map fun code => ("code", Json.str code))
 
-def result (program : Program) (stimuli : List RunStimulus) : Json :=
+/-- The result and every committed input's host view, none when admission refuses the program. -/
+def resultAndViews (program : Program) (stimuli : List RunStimulus) : Json × List Host.View :=
   let semantic (outcome : String) := Json.mkObj [("kind", "semantic"), ("outcome", Json.str outcome)]
   match AdmissionRegistry.admit program with
   | some code =>
-    Json.mkObj [("outcome", semantic "unsupported"), ("trace", Json.arr #[deploymentJson "unsupported" (some code)])]
+    (Json.mkObj [("outcome", semantic "unsupported"), ("trace", Json.arr #[deploymentJson "unsupported" (some code)])],
+      [])
   | none =>
-    let (trace, outcome) := execute program none [] stimuli
-    Json.mkObj [("outcome", semantic outcome), ("trace", Json.arr (deploymentJson "committed" none :: trace).toArray)]
+    let (trace, outcome, views) := execute program none [] stimuli
+    (Json.mkObj [("outcome", semantic outcome), ("trace", Json.arr (deploymentJson "committed" none :: trace).toArray)],
+      views)
+
+def result (program : Program) (stimuli : List RunStimulus) : Json :=
+  (resultAndViews program stimuli).1
 
 /-- A scenario's stimuli, decoded by the stimulus codec with the Timer firing each states. -/
 def stimuliFromJson (json : Json) : Except String (List RunStimulus) := do
@@ -314,16 +325,6 @@ def hostViewJson (view : Host.View) : Json :=
     (view.failure.map fun failure => ("failure", failureViewJson failure)).toList ++ broadcastsJson view.broadcasts ++
     (if view.addresses.isEmpty then [] else [("addresses", Json.arr (view.addresses.map addressJson).toArray)]))
 
-/-- Every committed input's host view, up to where `execute`'s trace stops: the first input that neither commits nor is
-rejected, an input whose committed state's observation fails included (`observedStep`). -/
-def hostViews (program : Program) : Option State → List RunStimulus → List Host.View
-  | _, [] => []
-  | state, (_, input, firing) :: rest =>
-    match observedStep program state input firing with
-    | .ok (next, _) => Host.hostView program next :: hostViews program (some next) rest
-    | .error (.rejected _ _) => hostViews program state rest
-    | .error _ => []
-
 def requirementsJson (requirements : Host.Requirements) : Json :=
   Json.mkObj [("timers", toJson requirements.timers), ("messages", toJson requirements.messages),
     ("effects", toJson requirements.effects), ("userTasks", toJson requirements.userTasks),
@@ -365,8 +366,8 @@ def capabilitiesJson (capabilities : Host.Capabilities) : Json :=
 /-- The host-view run of `stimuli` over `program`: its result, host requirements, definition capabilities and the host
 view of every committed input, none when admission refuses the program. -/
 def hostViewRun (program : Program) (stimuli : List RunStimulus) : Json :=
-  let views := if (AdmissionRegistry.admit program).isSome then [] else hostViews program none stimuli
-  Json.mkObj [("result", result program stimuli),
+  let (outcome, views) := resultAndViews program stimuli
+  Json.mkObj [("result", outcome),
     ("hostRequirements", requirementsJson (Host.hostRequirements program)),
     ("definitionCapabilities", capabilitiesJson (Host.definitionCapabilities program)),
     ("hostViews", Json.arr (views.map hostViewJson).toArray)]
@@ -539,10 +540,10 @@ def runFixtures (paths : List String) : IO Json := do
 only to pair the TypeScript kernel's unit cases that step a program admission refuses (a profile option admission does
 not admit yet); no product path runs a refused program. It steps through the one `runStep`. -/
 def ungatedRun (program : Program) (stimuli : List RunStimulus) : Json :=
-  let (trace, outcome) := execute program none [] stimuli
+  let (trace, outcome, views) := execute program none [] stimuli
   Json.mkObj [("admission", nullable (AdmissionRegistry.admit program) Json.str), ("outcome", Json.str outcome),
     ("trace", Json.arr trace.toArray),
-    ("hostViews", Json.arr ((hostViews program none stimuli).map hostViewJson).toArray)]
+    ("hostViews", Json.arr (views.map hostViewJson).toArray)]
 
 /-- The registry's evaluator, the one `Step` uses, applied to an IL expression over wire bindings. -/
 def evaluationAnswer (case : Json) : Except String Json := do
