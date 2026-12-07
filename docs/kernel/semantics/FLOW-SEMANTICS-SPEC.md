@@ -152,7 +152,7 @@ The kernel reader admits inert notation under every profile and never executes i
 - the `id` of an element nothing executes or addresses, such as an Event Definition, a set or an expression;
 - a Correlation Property's retrieval expressions: a publication carries its key criteria itself ([population](POPULATION-SEMANTICS-SPEC.md)), so no message path is evaluated;
 - a Process's `processType` (BPMN 2.0.2 §10.2: informational) and `definitionalCollaborationRef`;
-- a `name` the IL does not carry, `gatewayDirection` and the Definitions' `exporter` and `exporterVersion` attributes; a User Task's name is published metadata, and a Signal's and a Link's name address their Event;
+- a `name` the IL does not carry and the Definitions' `exporter` and `exporterVersion` attributes (`gatewayDirection` is checked, below); a User Task's name is published metadata, and a Signal's and a Link's name address their Event;
 - a User Task's opaque `rendering` content inside its `extensionElements`;
 - a root-level EventDefinition, which acts only through an `eventDefinitionRef`, which admission refuses (`event.definitionRef`).
 
