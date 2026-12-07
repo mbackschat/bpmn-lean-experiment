@@ -149,7 +149,8 @@ test("a population lists its registered deployments in deploy order with their p
   const tasks = await userTaskProgram();
   // Kernel admission refuses a Call nothing carries; the refused request still takes deploy ordinal 2.
   const refused = await read(`<bpmn:process id="Caller" isExecutable="true"><bpmn:startEvent id="S"/>
-    <bpmn:callActivity id="Call" calledElement="Nowhere"/><bpmn:sequenceFlow id="f" sourceRef="S" targetRef="Call"/></bpmn:process>`);
+    <bpmn:callActivity id="Call" calledElement="Nowhere"/><bpmn:endEvent id="E"/><bpmn:sequenceFlow id="f" sourceRef="S" targetRef="Call"/>
+    <bpmn:sequenceFlow id="g" sourceRef="Call" targetRef="E"/></bpmn:process>`);
   const population = createMemoryProcessHost({ taskQueue: "q" }).population("listed", durable);
   assert.deepEqual(await population.deployments(), []);
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "a", digest: "a", program: tasks }));
