@@ -30,14 +30,15 @@ def ValuesRejectedWhole (hooks : Hooks) : Prop :=
     (∃ binding ∈ values, ¬ Laws.Data.InDomain program.options.bounds binding.2) →
     ∃ code, Step.step hooks program before input = .error (.rejected code)
 
-/-- PC-SCOPE-04 (`CVM-IN-01`, `CVM-OUT-01`): a mapping whose expression source fails to evaluate reads by its dialect
-(`Laws.Data.FailedSource`): a Data Association's makes its set unavailable, an input or output parameter's rolls the
-command back with the evaluation's code (CIB-EXT-0024), and a Call variable's copies a present null (CIB-EXT-0021).
+/-- PC-SCOPE-04 (`CVM-IN-01`, `CVM-OUT-01`): a mapping whose source fails to evaluate, an expression or a structured
+value (CIB-EXT-0063), reads by its dialect (`Laws.Data.FailedSource`): a Data Association's makes its set unavailable,
+an input or output parameter's rolls the command back with the evaluation's code (CIB-EXT-0024), and a Call variable's
+copies a present null (CIB-EXT-0021).
 Stated of `Ctx.evaluateMappings` for one mapping, read at its target; it is the failed-source half of the former
 snapshot theorem, whose installing half is `Kernel.Proofs.Former.CallInstallsSnapshot`. -/
 def FailedSourcesRead : Prop :=
-  ∀ (ctx : Ctx) (context : EvalContext) (mapping : Mapping) (body : Expression) (code : String),
-    mapping.source = .expression body → ctx.evaluate context body = .failure code →
+  ∀ (ctx : Ctx) (context : EvalContext) (mapping : Mapping) (code : String),
+    ctx.evaluateSource context mapping.source = .failure code →
     Laws.Data.FailedSource mapping.dialect code
       ((fun read => read.bind (·.lookup mapping.target)) <$> ctx.evaluateMappings context [mapping])
 
@@ -55,8 +56,8 @@ theorem valuesRejectedWhole (hooks : Hooks) : ValuesRejectedWhole hooks := by
 /-- `FailedSourcesRead`: `Laws.Hooks.evaluateMappings_failed`, read at the mapping's target; a Call variable's null is
 the one binding of its target, which `lastWrites` keeps. -/
 theorem failedSourcesRead : FailedSourcesRead := by
-  intro ctx context mapping body code source unresolved
-  rw [Laws.Hooks.evaluateMappings_failed source unresolved]
+  intro ctx context mapping code unresolved
+  rw [Laws.Hooks.evaluateMappings_failed unresolved]
   refine ⟨fun association => ?_, fun parameter => ?_, fun copied => ?_⟩
   · simp only [association]; rfl
   · simp only [parameter]; rfl

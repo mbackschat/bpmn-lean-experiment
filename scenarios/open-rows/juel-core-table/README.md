@@ -14,7 +14,7 @@ Answer-free schedules for [PC-DATA-07](../../../docs/PRACTICAL-CIB7-COVERAGE-TAR
 
 [limit-probes.bpmn](limit-probes.bpmn) has the shape of kernel-limits and holds one form per probe that the kernel's evaluable subset leaves out, because Java's answer depends on a class, a rendering, a resolver or a number the kernel does not represent. The kernel answers `unsupported`, and the code names the reason; each row states the answer predicted from the pinned Java source.
 
-[computed-method.bpmn](computed-method.bpmn), [collection-parameter.bpmn](collection-parameter.bpmn), [counter-outside-multi-instance.bpmn](counter-outside-multi-instance.bpmn) and [decimal-against-double.bpmn](decimal-against-double.bpmn) each have the shape of *value-forms* and hold one form the core level refuses, with the start variables of the probe models minus `probe`.
+[computed-method.bpmn](computed-method.bpmn), [counter-outside-multi-instance.bpmn](counter-outside-multi-instance.bpmn) and [decimal-against-double.bpmn](decimal-against-double.bpmn) each have the shape of *value-forms* and hold one form the core level refuses, with the start variables of the probe models minus `probe`. [collection-parameter.bpmn](collection-parameter.bpmn) has the same shape and holds a `camunda:list` input, which the core level refused until A2 and the kernel now builds ([CIB-EXT-0063](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-ext-0063--a-camundalist-or-camundamap-parameter-builds-its-value-at-its-document-position)).
 
 | Schedule | Model | Case it separates | Row |
 |---|---|---|---|

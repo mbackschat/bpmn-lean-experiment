@@ -127,7 +127,7 @@ def envelopeData (program : Program) (header : Header) (envelope : Envelope) (da
     items := { here.items with sources := outside.sources, targets := [] } }
   let outputs := { here with items := { here.items with targets := outside.targets } }
   let loop := { here with items := { here.items with sources := outside.sources, targets := outside.targets } }
-  dataOutputs.findSome? Admission.Data.declaration <|> Admission.Data.envelope program.options.evaluator inputs outputs loop envelope
+  dataOutputs.findSome? Admission.Data.declaration <|> Admission.Data.envelope program.options inputs outputs loop envelope
 
 def outputTargets (program : Program) (header : Header) (outputs : List Mapping) : Option String :=
   Admission.MultiInstance.counterTarget (Admission.MultiInstance.countersAt program (some header.id)) (targets outputs)

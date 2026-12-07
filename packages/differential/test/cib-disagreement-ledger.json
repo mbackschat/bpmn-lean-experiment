@@ -1206,13 +1206,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/juel-core-table/collection-parameter.cibseven-evidence.json",
-    "firstDifference": "trace[0].outcome",
-    "owners": [
-      "CIB-LIM-0009"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/juel-core-table/composite-part-list.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [

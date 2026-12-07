@@ -56,9 +56,9 @@
     "profile": "cibseven-2.2.0"
   },
   "PC-DATA-05": {
-    "scenario": "scenarios/activity-data-input-user-task/absent.scenario.json",
-    "source": "scenarios/activity-data-input-user-task/process.bpmn",
-    "profile": "bpmn-2.0.2"
+    "scenario": "scenarios/open-rows/structured-parameters/nested-kinds.scenario.json",
+    "source": "scenarios/open-rows/structured-parameters/nested-kinds.bpmn",
+    "profile": "cibseven-2.2.0"
   },
   "PC-DATA-06": {
     "scenario": "scenarios/activity-data-output-user-task/null.scenario.json",
@@ -461,6 +461,11 @@
   "PC-BASIC-04": {
     "scenario": "scenarios/open-rows/event-race-compositions/parallel-race-message-then-payment-late-timer.scenario.json",
     "source": "scenarios/open-rows/event-race-compositions/parallel-race.bpmn",
+    "profile": "cibseven-2.2.0"
+  },
+  "PC-BASIC-05": {
+    "scenario": "scenarios/open-rows/inert-extensions/every-item.scenario.json",
+    "source": "scenarios/open-rows/inert-extensions/every-item.bpmn",
     "profile": "cibseven-2.2.0"
   },
   "PC-DELIVERY-01": {

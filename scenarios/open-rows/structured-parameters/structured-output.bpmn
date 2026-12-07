@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_StructuredOutput" targetNamespace="urn:bpmn-lean:scenarios:structured-parameters:structured-output">
+  <process id="Process_StructuredOutput" name="Write built outputs" isExecutable="true">
+    <startEvent id="StartEvent_Start" />
+    <sequenceFlow id="Flow_Start_Review" sourceRef="StartEvent_Start" targetRef="UserTask_Review" />
+    <userTask id="UserTask_Review" name="Review">
+      <extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="summary">
+            <camunda:map>
+              <camunda:entry key="verdict">${verdict}</camunda:entry>
+              <camunda:entry key="fixed">yes</camunda:entry>
+            </camunda:map>
+          </camunda:outputParameter>
+          <camunda:outputParameter name="tags">
+            <camunda:list>
+              <camunda:value>b</camunda:value>
+              <camunda:value>a</camunda:value>
+            </camunda:list>
+          </camunda:outputParameter>
+        </camunda:inputOutput>
+      </extensionElements>
+    </userTask>
+    <sequenceFlow id="Flow_Review_Next" sourceRef="UserTask_Review" targetRef="UserTask_Next" />
+    <userTask id="UserTask_Next" name="Next" />
+    <sequenceFlow id="Flow_Next_Done" sourceRef="UserTask_Next" targetRef="EndEvent_Done" />
+    <endEvent id="EndEvent_Done" />
+  </process>
+</definitions>

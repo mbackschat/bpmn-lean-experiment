@@ -60,6 +60,25 @@ const declaring = (items: string[], inner: Json, env: Json = {}) => (program: Js
 const association = (target: string, source: string, dialect = "dataAssociation"): Json => mapping(target, variable(source), dialect);
 /** A structured value: a `camunda:list` of the one leaf `true`. */
 const listOfTrue: Json[] = [{ value: { body: literalValue(bool(true)) } }, { list: { items: [0] } }];
+const trueLeaf: Json = { value: { body: literalValue(bool(true)) } };
+const scriptNode: Json = { script: { payload: { format: "javascript", source: "1", resource: null } } };
+/** A `camunda:map` with the one entry `sum` naming node 0. */
+const sumMap: Json = { map: { entries: [{ key: "sum", keyValue: literalValue({ kind: "string", value: "sum" }), value: 0 }] } };
+/** A holder of two `true` leaves (`ParameterNode.several`). */
+const severalTrue: Json[] = [trueLeaf, trueLeaf, { several: { values: [0, 1] } }];
+/** A `camunda:map` of the one entry `key ↦ true`, its key read as `keyValue`. */
+const keyed = (keyValue: Json, key = "k"): Json[] => [trueLeaf, { map: { entries: [{ key, keyValue, value: 0 }] } }];
+/** A `camunda:list` of `count` `true` leaves. */
+const listOf = (count: number): Json[] =>
+  [...Array.from({ length: count }, () => trueLeaf), { list: { items: Array.from({ length: count }, (_, index) => index) } }];
+/** `levels` Lists nested in one another around one `true` leaf. */
+const nestedLists = (levels: number): Json[] =>
+  [trueLeaf, ...Array.from({ length: levels }, (_, index) => ({ list: { items: [index] } }))];
+/** A `camunda:map` of `count` entries with `distinct` key texts, the later ones repeating the last text. */
+const mapOf = (count: number, distinct: number): Json[] => [trueLeaf, { map: { entries: Array.from({ length: count }, (_, index) => {
+  const key = `k${String(Math.min(index, distinct - 1))}`;
+  return { key, keyValue: literalValue({ kind: "string", value: key }), value: 0 };
+}) } }];
 /** `T` becomes a Sub-Process whose inputs are `inputs`, their targets its local variables, running `TS → W → TE`. */
 const inputScope = (inputs: Json[]) => (program: Json): Json =>
   withFlows(append(task(scope("T", "embedded", { localVariables: inputs.map((input) => String(input.target)) }, { inputs }))(program),
@@ -320,47 +339,109 @@ export const rows: readonly Row[] = [
       sourceId: "T",
     })),
   },
-  // A structured parameter value is its mapping's source, refused at that mapping (AD3, E12).
+  // A structured parameter is admitted where each leaf passes the scalar parameter rule and each key is literal text
+  // (CIB-EXT-0063); what it cannot build is refused at its own mapping.
   {
-    code: "mapping.structuredParameter",
-    description: "an input parameter whose value is a camunda:list",
-    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("items", listOfTrue)] })),
-    control: task(activity("T", userWork(), { inputs: [mapping("items", literalValue(bool(true)))] })),
-  },
-  {
-    code: "mapping.structuredParameter",
+    code: "mapping.structuredParameter.script",
     description: "an output parameter whose value is a camunda:map holding a camunda:script",
-    mutate: task(activity("T", userWork(), { outputs: [structuredMapping("totals", [
-      { script: { payload: { format: "javascript", source: "1", resource: null } } },
-      { map: { entries: [{ key: "sum", keyValue: literalValue({ kind: "string", value: "sum" }), value: 0 }] } },
-    ])] })),
-    control: task(activity("T", userWork(), { outputs: [mapping("totals", literalValue(bool(true)))] })),
+    mutate: task(activity("T", userWork(), { outputs: [structuredMapping("totals", [scriptNode, sumMap])] })),
+    control: task(activity("T", userWork(), { outputs: [structuredMapping("totals", [{ value: { body: literalValue(bool(true)) } }, sumMap])] })),
   },
   {
     // R-A Q1: the Sub-Process's local variable is its one input's target, structured or not.
-    code: "mapping.structuredParameter",
-    description: "a Sub-Process whose only input parameter is structured",
-    mutate: inputScope([structuredMapping("items", listOfTrue)]),
-    control: inputScope([mapping("items", literalValue(bool(true)))]),
+    code: "mapping.structuredParameter.script",
+    description: "a Sub-Process whose only input parameter is structured and holds a camunda:script",
+    mutate: inputScope([structuredMapping("items", [scriptNode, { list: { items: [0] } }])]),
+    control: inputScope([structuredMapping("items", listOfTrue)]),
   },
   {
     // The refusal sits at the structured mapping's place: a refused input before it decides first.
     code: "mapping.local",
     description: "a structured input parameter after an input refused on its own",
     mutate: task(activity("T", userWork(), { inputs: [mapping("a", variable("x"), "ioParameter", [], true), structuredMapping("items", listOfTrue)] })),
-    control: task(activity("T", userWork(), { inputs: [mapping("a", variable("x")), mapping("items", literalValue(bool(true)))] })),
+    control: task(activity("T", userWork(), { inputs: [mapping("a", variable("x")), structuredMapping("items", listOfTrue)] })),
   },
   {
-    code: "mapping.structuredParameter",
-    description: "a structured input parameter after an admitted one",
-    mutate: task(activity("T", userWork(), { inputs: [mapping("a", variable("x")), structuredMapping("items", listOfTrue)] })),
-    control: task(activity("T", userWork(), { inputs: [mapping("a", variable("x")), mapping("items", literalValue(bool(true)))] })),
+    code: "mapping.structuredParameter.keyExpression",
+    description: "a camunda:map entry whose key is an expression",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(variable("k")))] })),
+    control: task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" })))] })),
   },
   {
-    code: "mapping.structuredParameter",
-    description: "a catch Event's structured output parameter",
-    mutate: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", listOfTrue)])),
-    control: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [mapping("items", literalValue(bool(true)))])),
+    code: "expression.juel.engineContext",
+    description: "a structured leaf reading what no scalar parameter may read",
+    mutate: underJuel(task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ value: { body: variable("execution") } }, { list: { items: [0] } }])] }))),
+    control: underJuel(task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ value: { body: variable("order") } }, { list: { items: [0] } }])] }))),
+  },
+  {
+    code: "mapping.expression",
+    description: "a structured JUEL leaf under the Simple Boolean evaluator",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ value: { body: admittedJuel } }, { list: { items: [0] } }])] })),
+    control: underJuel(task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ value: { body: admittedJuel } }, { list: { items: [0] } }])] }))),
+  },
+  {
+    code: "mapping.structuredParameter.malformed",
+    description: "a structured value whose list names a later node",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("items", [{ list: { items: [1] } }, { value: { body: literalValue(bool(true)) } }])] })),
+    control: task(activity("T", userWork(), { inputs: [structuredMapping("items", listOfTrue)] })),
+  },
+  {
+    code: "mapping.structuredParameter.malformed",
+    description: "a structured value without nodes",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("items", [])] })),
+  },
+  {
+    code: "mapping.structuredParameter.severalValues",
+    description: "a parameter holding two values under the standards reading",
+    mutate: (program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("items", severalTrue)] }))(program), { deploymentErrors: "bpmnValidity" }),
+  },
+  {
+    code: "deployment.parameter.severalValues",
+    description: "a parameter holding two values, which CIB refuses deploying",
+    mutate: (program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("items", severalTrue)] }))(program), { deploymentErrors: "cibDeployment" }),
+  },
+  {
+    code: "deployment.parameter.entryKey",
+    description: "a camunda:map entry without a key, which CIB refuses deploying",
+    mutate: (program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "" }), ""))] }))(program), { deploymentErrors: "cibDeployment" }),
+    control: (program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "" }), ""))] }))(program), { deploymentErrors: "bpmnValidity" }),
+  },
+  {
+    // The deployment rule decides before the script refusal every profile makes.
+    code: "deployment.parameter.scriptFormat",
+    description: "a camunda:script value without a scriptFormat, which CIB refuses deploying",
+    mutate: (program) => withOptions(task(activity("T", userWork(), { outputs: [structuredMapping("totals", [{ script: { payload: { format: "", source: "1", resource: null } } }, sumMap])] }))(program), { deploymentErrors: "cibDeployment" }),
+  },
+  {
+    code: "mapping.structuredParameter.bounds",
+    description: "a list with one member more than the bounds admit",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("items", listOf(33))] })),
+    control: task(activity("T", userWork(), { inputs: [structuredMapping("items", listOf(32))] })),
+  },
+  {
+    code: "mapping.structuredParameter.bounds",
+    description: "lists nested one level deeper than the bounds admit",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("items", nestedLists(5))] })),
+    control: task(activity("T", userWork(), { inputs: [structuredMapping("items", nestedLists(4))] })),
+  },
+  {
+    // A repeated key text is one entry, so 33 entries with one repeat are 32 members.
+    code: "mapping.structuredParameter.bounds",
+    description: "a map with one distinct key more than the bounds admit",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("m", mapOf(33, 33))] })),
+    control: task(activity("T", userWork(), { inputs: [structuredMapping("m", mapOf(33, 32))] })),
+  },
+  {
+    code: "mapping.structuredParameter.bounds",
+    description: "a map key text over the bounds' text bytes",
+    mutate: task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" }), "k".repeat(1025)))] })),
+    control: task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" }), "k".repeat(1024)))] })),
+  },
+  {
+    code: "mapping.structuredParameter.script",
+    description: "a catch Event's structured output parameter holding a camunda:script",
+    mutate: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [scriptNode, { list: { items: [0] } }])])),
+    control: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", listOfTrue)])),
   },
   // No syntax writes a structured source outside `ioParameter`; the IL carries the shape and refuses it.
   {

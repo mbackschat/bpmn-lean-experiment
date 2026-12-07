@@ -1,0 +1,41 @@
+{
+  "kind": "scenario",
+  "id": "inert-extensions-every-item",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "inert-extensions-every-item",
+    "relativePath": "scenarios/open-rows/inert-extensions/every-item.bpmn",
+    "sha256": "d53dbd0a636d68069d6aadfdef689625082f12eb6354297afb7dea707f070d05",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Request_1",
+      "variables": []
+    },
+    {
+      "kind": "command",
+      "commandId": "complete-review",
+      "occurrence": {
+        "processInstanceId": "Request_1",
+        "elementId": "Review",
+        "activation": 1
+      },
+      "action": {
+        "kind": "completeUserTask",
+        "values": []
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

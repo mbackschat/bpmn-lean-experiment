@@ -936,6 +936,7 @@ export const defaultHooks: Hooks = {
   cancelled: (_ctx, _occurrence, state) => committed(state),
   written: (_ctx, _writes, state) => committed(state),
   evaluate: () => ({ tag: EvaluationTag.Failure, code: "no-evaluator" }),
+  // dynamic-only: a registry that builds no structured value answers this for a source admission admitted.
   construct: () => ({ tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter" }),
   catches: () => null,
   eventStart: () => null,

@@ -1,0 +1,40 @@
+{
+  "kind": "scenario",
+  "id": "structured-parameters-nested-kinds",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "structured-parameters-nested-kinds",
+    "relativePath": "scenarios/open-rows/structured-parameters/nested-kinds.bpmn",
+    "sha256": "6981f94e0d51820a3905b8051c976aa3bf8b79258c3d9bceba97a46032cd3634",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Run_1",
+      "variables": [
+        {
+          "name": "n",
+          "value": {
+            "kind": "integer",
+            "value": 3
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.3.3",
+      "BPMN 2.0.2 Clause 10.4.1"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParseUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/value/ListValueProvider.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/core/variable/mapping/value/MapValueProvider.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/ElValueProvider.java"
+    ]
+  }
+}

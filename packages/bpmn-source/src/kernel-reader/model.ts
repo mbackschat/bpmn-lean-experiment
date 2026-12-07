@@ -1,6 +1,6 @@
 import { asElement, asElementArray, readNamespaceUriForPrefix } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { compareIds } from "./wire.js";
+import { camundaNamespace, compareIds } from "./wire.js";
 import type { DeploymentForm, KernelJson } from "./wire.js";
 
 /** Stable refusal codes of the reader: parse, preservation and unknown or unrepresentable source shapes only. */
@@ -245,7 +245,6 @@ export type ReadContext = Readonly<{
   noteDeploymentFact: (kind: DeploymentForm, element: string | null) => void;
 }>;
 
-export const camundaNamespace = "http://camunda.org/schema/1.0/bpmn";
 /**
  * CIB reads every Camunda attribute and extension element under this namespace when the Camunda name is absent
  * (`BpmnParse.CAMUNDA_BPMN_EXTENSIONS_NS`, `util/xml/Element.java:77-83,130-136`; CIB-EXT-0051).

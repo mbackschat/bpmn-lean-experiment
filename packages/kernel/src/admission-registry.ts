@@ -241,7 +241,7 @@ function envelopeData(program: Program, header: Header, envelope: Envelope, data
   const inputs = { ...here, hidden, items: { ...here.items, sources: outside.sources, targets: [] } };
   const outputs = { ...here, items: { ...here.items, targets: outside.targets } };
   const loop = { ...here, items: { ...here.items, sources: outside.sources, targets: outside.targets } };
-  return firstOf(dataOutputs, Data.declaration) ?? Data.envelope(program.options.evaluator, inputs, outputs, loop, envelope);
+  return firstOf(dataOutputs, Data.declaration) ?? Data.envelope(program.options, inputs, outputs, loop, envelope);
 }
 
 function outputTargets(program: Program, header: Header, outputs: readonly Mapping[]): string | null {

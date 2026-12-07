@@ -89,6 +89,8 @@ def hooks : Hooks :=
     -- The evaluators read no issuer yet: JUEL's readers of it stay refused (`expression.juel.engineContext`,
     -- `expression.juel.function`).
     evaluate := fun _ => Feature.Data.evaluate
+    -- A structured value's leaves and keys are read by the same evaluator.
+    construct := fun _ => Feature.Data.construct Feature.Data.evaluate
     catches := Feature.Subscriptions.catches
     competes := Feature.Subscriptions.competes
     correlates := Feature.Correlation.correlates

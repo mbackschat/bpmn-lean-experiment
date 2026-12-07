@@ -579,6 +579,23 @@ test("the profile options are the full record, each non-default selected by the 
     elementType: "bpmn:Process", name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "properties" }, form: "element",
   };
   assert.equal(inert.form, "element");
+  // AD1's inert table: each register entry selects its own items, per element type, name and form.
+  const camunda = "http://camunda.org/schema/1.0/bpmn";
+  const modeler = "http://camunda.org/schema/modeler/1.0";
+  const entries = (relation: string) => kernelProfileOptions([relation]).inertExtensions
+    .map(({ elementType, name, form }) => `${form} ${elementType} ${name.namespace ?? ""}#${name.localName}`);
+  assert.deepEqual(entries("CIB-AGR-0034"), [`attribute bpmn:Process ${camunda}#historyTimeToLive`]);
+  assert.deepEqual(entries("CIB-AGR-0035"), [`attribute bpmn:Process ${camunda}#isStartableInTasklist`]);
+  assert.deepEqual(entries("CIB-AGR-0036"),
+    [`attribute bpmn:Definitions ${modeler}#executionPlatform`, `attribute bpmn:Definitions ${modeler}#executionPlatformVersion`]);
+  const properties = entries("CIB-AGR-0037");
+  assert.ok(properties.every((entry) => /^element bpmn:\w+ http:\/\/camunda\.org\/schema\/1\.0\/bpmn#properties$/u.test(entry)), properties.join());
+  assert.ok(properties.includes(`element bpmn:UserTask ${camunda}#properties`));
+  // CIB hands an external task's worker its properties; these types may carry one, which the table cannot tell apart.
+  for (const type of ["ServiceTask", "SendTask", "BusinessRuleTask", "IntermediateThrowEvent", "EndEvent"]) {
+    assert.ok(!properties.includes(`element bpmn:${type} ${camunda}#properties`), type);
+  }
+  assert.deepEqual(kernelProfileOptions([]).inertExtensions, []);
   assert.equal(kernelProfileOptions(["CIB-EXT-0039"]).messageThrowForms, "cibForms");
   assert.equal(kernelProfileOptions(["CIB-LIM-0075"]).deploymentErrors, "cibDeployment");
   assert.equal(kernelProfileOptions(["CIB-INT-0027"]).messageThrowForms, "cibForms");

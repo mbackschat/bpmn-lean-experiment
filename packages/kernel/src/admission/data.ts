@@ -7,10 +7,11 @@
  * ([expression semantics](../../../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#admission-at-core)).
  */
 import {
-  DeploymentErrors, Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, MappingSourceTag, assertNever, elementEnvelope, elementScope,
-  firstOf, integerLexeme, multiInstanceCounterNames, programElement, programProcessOf, type Envelope, type Expression,
-  type Flow, type Header, type ItemDecl, type ItemRef, type Mapping, type MultiInstance, type Program,
-  type Value, ValueTag, mappingExpression, unreadExpressionRefusal,
+  DeploymentErrors, Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, MappingSourceTag, ParameterNodeTag, assertNever,
+  elementEnvelope, elementScope, firstOf, integerLexeme, multiInstanceCounterNames, programElement, programProcessOf,
+  utf8ByteSize, type Bounds, type Envelope, type Expression, type Flow, type Header, type ItemDecl, type ItemRef, type Mapping,
+  type MultiInstance, type ParameterNode, type ProfileOptions, type Program, type Value, ValueTag, mappingExpression,
+  unreadExpressionRefusal,
 } from "../il/types.js";
 import {
   JuelBinary, JuelCallTag, JuelNodeTag, juelMethodCounts, type JuelCall, type JuelFunctionNode, type JuelNode,
@@ -140,14 +141,9 @@ function sourceNames(entry: Mapping): readonly string[] {
   return body === null ? [] : variableName(body);
 }
 
-/**
- * A structured source (`MappingSource`), refused at its mapping while carried (a forward-compatible restriction, AD3):
- * its value is built from a `camunda:list`, `map` or `script` (`BpmnParseUtil.java:152-239`), which no kernel mapping
- * builds yet (`mapping.structuredParameter`); outside `ioParameter` no syntax writes one
- * (`mapping.structuredParameter.dialect`).
- */
-function structured(entry: Mapping): string {
-  return entry.dialect === MappingDialect.IoParameter ? "mapping.structuredParameter" : "mapping.structuredParameter.dialect";
+/** Outside `ioParameter` no syntax writes a structured source, so one is refused whole. */
+function structuredDialect(entry: Mapping): string | null {
+  return entry.dialect === MappingDialect.IoParameter ? null : "mapping.structuredParameter.dialect";
 }
 
 /**
@@ -157,7 +153,7 @@ function structured(entry: Mapping): string {
  */
 function foldedAssociation(entry: Mapping): string | null {
   const source = mappingExpression(entry.source);
-  if (source === null) return structured(entry);
+  if (source === null) return structuredDialect(entry) ?? "mapping.expression";
   switch (source.tag) {
     case ExpressionTag.Variable:
       return null;
@@ -374,16 +370,185 @@ function juelCall(target: JuelCall, count: number): string | null {
 }
 
 /**
+ * A structured value's map key: literal text, which CIB's EL reads as that String. A key expression is refused
+ * (`mapping.structuredParameter.keyExpression`, CIB-LIM-0085): it is the only source of a null, non-String or
+ * incomparable key, which CIB's `TreeMap` throws on and the value domain cannot hold; a text outside the grammar or an
+ * unread one is refused as a scalar source's is.
+ */
+function parameterKey(evaluator: Evaluator, site: Site, key: Expression): string | null {
+  switch (key.tag) {
+    case ExpressionTag.Literal:
+      switch (key.value.tag) {
+        case ValueTag.String:
+          return null;
+        case ValueTag.Null:
+        case ValueTag.Bool:
+        case ValueTag.Int:
+        case ValueTag.Decimal:
+        case ValueTag.Double:
+        case ValueTag.Date:
+        case ValueTag.StringList:
+        case ValueTag.List:
+        case ValueTag.Map:
+          return "mapping.structuredParameter.keyExpression";
+      }
+      return assertNever(key.value);
+    case ExpressionTag.Foreign:
+    case ExpressionTag.Unread:
+      return valueSource(evaluator, site, true, key);
+    case ExpressionTag.Variable:
+    case ExpressionTag.Juel:
+    case ExpressionTag.SimpleBoolean:
+      return "mapping.structuredParameter.keyExpression";
+  }
+  return assertNever(key);
+}
+
+/** Node `position`'s refusal at `site`; a child must be an earlier node. */
+function parameterNode(evaluator: Evaluator, site: Site, position: number, node: ParameterNode): string | null {
+  const earlier = (children: readonly number[]): string | null =>
+    children.every((child) => child < position) ? null : "mapping.structuredParameter.malformed";
+  switch (node.tag) {
+    case ParameterNodeTag.Value:
+      return valueSource(evaluator, site, true, node.body);
+    case ParameterNodeTag.List:
+      return earlier(node.items);
+    case ParameterNodeTag.Map:
+      return earlier(node.entries.map((entry) => entry.value)) ?? firstOf(node.entries, (entry) => parameterKey(evaluator, site, entry.keyValue));
+    case ParameterNodeTag.Script:
+      return "mapping.structuredParameter.script";
+    case ParameterNodeTag.Several:
+      return earlier(node.values) ?? "mapping.structuredParameter.severalValues";
+  }
+  return assertNever(node);
+}
+
+/**
+ * A structured source (`MappingSource`, CIB-EXT-0063): one `ioParameter` step whose value CIB builds from its node table
+ * (`BpmnParseUtil.java:152-239`), admitted where each leaf passes the scalar parameter rule at the mapping's site
+ * (`valueSource`) and each map key is literal text (`parameterKey`). Refused: one outside `ioParameter`, where no syntax
+ * writes one (`mapping.structuredParameter.dialect`); a table without a root or with a child that is no earlier node
+ * (`mapping.structuredParameter.malformed`), which the reader never builds; a `camunda:script` at any depth
+ * (`mapping.structuredParameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
+ * of several values (`mapping.structuredParameter.severalValues`), which CIB refuses deploying and the deployment rule
+ * refuses first under `DeploymentErrors.cibDeployment` (`parameterDeployment`).
+ */
+function structured(evaluator: Evaluator, site: Site, entry: Mapping, nodes: readonly ParameterNode[]): string | null {
+  const dialect = structuredDialect(entry);
+  if (dialect !== null) return dialect;
+  if (nodes.length === 0) return "mapping.structuredParameter.malformed";
+  return firstOf(nodes.map((node, position) => [node, position] as const),
+    ([node, position]) => parameterNode(evaluator, site, position, node));
+}
+
+/**
+ * A structured parameter CIB refuses deploying (`BpmnParseUtil.java:152-227`, CIB-LIM-0075's class), under
+ * `DeploymentErrors.cibDeployment` only: a holder of several values (`deployment.parameter.severalValues`), a map entry
+ * without a `key` or with an empty one (`deployment.parameter.entryKey`), and a `camunda:script` without a
+ * `scriptFormat` (`deployment.parameter.scriptFormat`). The standards reading takes the carried shape.
+ */
+function parameterDeployment(errors: DeploymentErrors, entry: Mapping): string | null {
+  if (errors === DeploymentErrors.BpmnValidity) return null;
+  switch (entry.source.tag) {
+    case MappingSourceTag.Expression:
+      return null;
+    case MappingSourceTag.Structured:
+      return firstOf(entry.source.nodes, (node) => {
+        switch (node.tag) {
+          case ParameterNodeTag.Several:
+            return "deployment.parameter.severalValues";
+          case ParameterNodeTag.Map:
+            return node.entries.some((item) => item.key.length === 0) ? "deployment.parameter.entryKey" : null;
+          case ParameterNodeTag.Script:
+            return node.payload.format.length === 0 ? "deployment.parameter.scriptFormat" : null;
+          case ParameterNodeTag.Value:
+          case ParameterNodeTag.List:
+            return null;
+        }
+        return assertNever(node);
+      });
+  }
+  return assertNever(entry.source);
+}
+
+/** The containers nested in each node of a table, its own included; a malformed child counts as none. */
+function containerDepths(nodes: readonly ParameterNode[]): readonly number[] {
+  const depths: number[] = [];
+  const deepest = (children: readonly number[]): number => Math.max(0, ...children.map((child) => depths[child] ?? 0));
+  const depth = (node: ParameterNode): number => {
+    switch (node.tag) {
+      case ParameterNodeTag.Value:
+      case ParameterNodeTag.Script:
+        return 0;
+      case ParameterNodeTag.List:
+        return 1 + deepest(node.items);
+      case ParameterNodeTag.Map:
+        return 1 + deepest(node.entries.map((entry) => entry.value));
+      case ParameterNodeTag.Several:
+        return deepest(node.values);
+    }
+    return assertNever(node);
+  };
+  for (const node of nodes) depths.push(depth(node));
+  return depths;
+}
+
+/**
+ * A structured value whose static shape leaves the value domain under `bounds` (DATA-SEMANTICS-SPEC "Values"):
+ * containers nested deeper than `containerLevels`, a List with more than `containerMembers` items, a Map with more
+ * than `containerMembers` distinct key texts, or a key text over `textBytes` (`mapping.structuredParameter.bounds`).
+ * What a leaf evaluates to is the run's data, so the built value is checked again (`feature/data.ts` `construct`).
+ */
+function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
+  switch (entry.source.tag) {
+    case MappingSourceTag.Expression:
+      return null;
+    case MappingSourceTag.Structured: {
+      const { nodes } = entry.source;
+      const members = (node: ParameterNode): number => {
+        switch (node.tag) {
+          case ParameterNodeTag.List:
+            return node.items.length;
+          case ParameterNodeTag.Map:
+            return new Set(node.entries.map((item) => item.key)).size;
+          case ParameterNodeTag.Value:
+          case ParameterNodeTag.Script:
+          case ParameterNodeTag.Several:
+            return 0;
+        }
+        return assertNever(node);
+      };
+      const keys = (node: ParameterNode): readonly string[] => {
+        switch (node.tag) {
+          case ParameterNodeTag.Map:
+            return node.entries.map((item) => item.key);
+          case ParameterNodeTag.Value:
+          case ParameterNodeTag.List:
+          case ParameterNodeTag.Script:
+          case ParameterNodeTag.Several:
+            return [];
+        }
+        return assertNever(node);
+      };
+      const within = (containerDepths(nodes).at(-1) ?? 0) <= bounds.containerLevels &&
+        nodes.every((node) => members(node) <= bounds.containerMembers && keys(node).every((key) => utf8ByteSize(key) <= bounds.textBytes));
+      return within ? null : "mapping.structuredParameter.bounds";
+    }
+  }
+  return assertNever(entry.source);
+}
+
+/**
  * A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and
  * an unreadable one is the reader's `foreign`; a Data Association never carries JUEL at Core. A `camunda:in` or
  * `camunda:out` copy marked `local="true"` reads only the source scope's own variables
  * (`CallableElementParameter.java:54-55`), a scope the kernel's variable model does not name, so it is refused under
- * every profile. A structured source is refused before anything else of its mapping is read (`structured`).
+ * every profile. A structured source is read by `structured`.
  */
 export function mapping(evaluator: Evaluator, site: Site, entry: Mapping): string | null {
   switch (entry.source.tag) {
     case MappingSourceTag.Structured:
-      return structured(entry);
+      return structured(evaluator, site, entry, entry.source.nodes);
     case MappingSourceTag.Expression:
       if (entry.scopeLocal) return "mapping.local";
       return scopedReference(site, entry) ?? associationItem(site, entry) ??
@@ -496,10 +661,14 @@ export function standardLoop(fields: Envelope): string | null {
 /**
  * An Activity's default flow is read by `feature/flow.ts` `ownFlows` (PC-CF-07). The asynchronous continuations are
  * admitted: `step.ts` reads them as transaction boundaries (CIB-EXT-0027). The inputs, the outputs and the loop each
- * have their site.
+ * have their site. A structured parameter CIB refuses deploying is refused before any mapping is read
+ * (`parameterDeployment`), and its static bounds after every mapping is (`structuredBounds`).
  */
-export function envelope(evaluator: Evaluator, inputs: Site, outputs: Site, loop: Site, fields: Envelope): string | null {
-  return standardLoop(fields) ?? mappings(evaluator, inputs, fields.inputs) ?? mappings(evaluator, outputs, fields.outputs) ??
+export function envelope(options: ProfileOptions, inputs: Site, outputs: Site, loop: Site, fields: Envelope): string | null {
+  const parameters = [...fields.inputs, ...fields.outputs];
+  return standardLoop(fields) ?? firstOf(parameters, (entry) => parameterDeployment(options.deploymentErrors, entry)) ??
+    mappings(options.evaluator, inputs, fields.inputs) ?? mappings(options.evaluator, outputs, fields.outputs) ??
+    firstOf(parameters, (entry) => structuredBounds(options.bounds, entry)) ??
     (fields.multiInstance === null ? null : loopItems(loop, fields.multiInstance));
 }
 
