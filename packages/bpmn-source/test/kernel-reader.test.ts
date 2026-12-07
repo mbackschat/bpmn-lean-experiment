@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { kernelProfileOptions, readKernelProgram, ReadRefusalCode } from "@bpmn-lean/bpmn-source";
-import type { KernelJson, KernelRead } from "@bpmn-lean/bpmn-source";
+import type { KernelJson, KernelProfileOptions, KernelRead } from "@bpmn-lean/bpmn-source";
 
 type Json = Record<string, any>;
 
@@ -573,6 +573,12 @@ test("the profile options are the full record, each non-default selected by the 
       [field, (kernelProfileOptions([relation!]) as Record<string, unknown>)[field!]]),
     [["calledBusinessKey", "evaluated"], ["startForm", "initialMetadata"], ["implementationKeys", "opaque"],
       ["initiator", "installsActor"]]);
+  // The wire entry is the IL's `InertExtension`, whose form keeps an attribute and an element of one name apart; only
+  // the harness type check (`check:harness-types`) sees a wire type without it.
+  const inert: KernelProfileOptions["inertExtensions"][number] = {
+    elementType: "bpmn:Process", name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "properties" }, form: "element",
+  };
+  assert.equal(inert.form, "element");
   assert.equal(kernelProfileOptions(["CIB-EXT-0039"]).messageThrowForms, "cibForms");
   assert.equal(kernelProfileOptions(["CIB-LIM-0075"]).deploymentErrors, "cibDeployment");
   assert.equal(kernelProfileOptions(["CIB-INT-0027"]).messageThrowForms, "cibForms");

@@ -145,7 +145,7 @@ export type KernelProfileOptions = Readonly<{
   startForm: "refused" | "initialMetadata";
   initiator: "refused" | "installsActor";
   defaultRetryCycle: string | null;
-  inertExtensions: { elementType: string; name: { namespace: string | null; localName: string } }[];
+  inertExtensions: { elementType: string; name: { namespace: string | null; localName: string }; form: "attribute" | "element" }[];
 }>;
 
 /** The kernel IL's `Bounds` in its wire form. */
