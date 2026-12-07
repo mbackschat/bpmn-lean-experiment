@@ -697,6 +697,7 @@
         "reader.unknownElement",
         "reader.unknownExtension",
         "reader.unknownProperty",
+        "scope.endWithoutStart",
         "scope.eventSubProcess.boundary",
         "scope.eventSubProcess.errorDuplicateCode",
         "scope.eventSubProcess.escalationDuplicate",

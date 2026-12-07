@@ -1,6 +1,6 @@
 /**
- * Flow forms BPMN 2.0.2 forbids, read from BPMN under every catalog profile's own relations. Five of them pinned CIB
- * deploys and runs as themselves (CIB-EXT-0053..0056): each is refused at admission under a profile that does not select
+ * Flow forms BPMN 2.0.2 forbids, read from BPMN under every catalog profile's own relations. Six of them pinned CIB
+ * deploys and runs as themselves (CIB-EXT-0053..0057): each is refused at admission under a profile that does not select
  * its relation and admitted under one that does. A Sequence Flow that is not immediate and a Mixed Gateway that does not
  * both merge and split CIB never reads (CIB-LIM-0073, CIB-LIM-0069): they are refused under every profile. Each form has
  * a control that differs from it only in the forbidden fact and is admitted under every profile, so the fact alone

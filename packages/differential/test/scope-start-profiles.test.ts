@@ -3,7 +3,9 @@
  * §13.3.4 lets such a Scope begin its Activities without incoming flow, which the standards profile runs. CIB Seven
  * `2.2.0` refuses deploying a Sub-Process without a start Event (`BpmnParse.java:967-968`) and fails entering such a
  * Transaction (`SubProcessActivityBehavior.java:41-43`), so the cibseven profiles refuse both at admission. Each model
- * is read from BPMN under the profile's own relations, so the selection, not a hand-set option, is under test.
+ * is read from BPMN under the profile's own relations, so the selection, not a hand-set option, is under test. A Scope
+ * that holds an End Event needs a start Event under every profile: "If there is an End Event, then there MUST be at
+ * least one Start Event" at each process level (§10.5.2, `BPMN-2.0.2.md:7302`, `:7294`).
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -26,6 +28,11 @@ const definitions = (body: string): Uint8Array => new TextEncoder().encode(`<?xm
 const startless = (tag: "subProcess" | "transaction"): Uint8Array =>
   definitions(`<bpmn:${tag} id="Region"><bpmn:userTask id="A"/><bpmn:userTask id="B"/></bpmn:${tag}>`);
 
+/** `Region` holds the User Task `A` ending at its End Event `RE`, and no start Event. */
+const endedStartless = (tag: "subProcess" | "transaction"): Uint8Array =>
+  definitions(`<bpmn:${tag} id="Region"><bpmn:userTask id="A"/><bpmn:endEvent id="RE"/>
+    <bpmn:sequenceFlow id="r1" sourceRef="A" targetRef="RE"/></bpmn:${tag}>`);
+
 /** The same Scope with a none start Event forking to `A` and `B`. */
 const started = (tag: "subProcess" | "transaction"): Uint8Array =>
   definitions(`<bpmn:${tag} id="Region"><bpmn:startEvent id="RS"/><bpmn:parallelGateway id="RG"/>
@@ -44,6 +51,12 @@ for (const tag of ["subProcess", "transaction"] as const) {
       assert.deepEqual(kernelAdmission(await read(started(tag), profile)), { status: "accepted" }, "the control has a start Event");
     });
   }
+
+  test(`a ${tag} with an End Event and no start Event is refused under bpmn-2.0.2`, async () => {
+    assert.deepEqual(kernelAdmission(await read(endedStartless(tag), "bpmn-2.0.2")),
+      { status: "rejected", refusal: "scope.endWithoutStart" });
+    assert.deepEqual(kernelAdmission(await read(startless(tag), "bpmn-2.0.2")), { status: "accepted" }, "the control has no End Event");
+  });
 
   test(`a ${tag} without a start Event begins its Activities under bpmn-2.0.2`, async () => {
     const program = await read(startless(tag), "bpmn-2.0.2");

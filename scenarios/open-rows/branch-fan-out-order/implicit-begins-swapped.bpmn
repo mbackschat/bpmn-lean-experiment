@@ -11,9 +11,7 @@
         <endEvent id="WriteB_E" />
         <sequenceFlow id="WriteB_F" sourceRef="WriteB_S" targetRef="WriteB_E" />
       </subProcess>
-      <endEvent id="EndB" />
       <sequenceFlow id="Flow_B" sourceRef="B" targetRef="WriteB" />
-      <sequenceFlow id="Flow_WB" sourceRef="WriteB" targetRef="EndB" />
       <task id="A" />
       <subProcess id="WriteA">
         <extensionElements><camunda:inputOutput><camunda:outputParameter name="outcome">a</camunda:outputParameter></camunda:inputOutput></extensionElements>
@@ -21,9 +19,7 @@
         <endEvent id="WriteA_E" />
         <sequenceFlow id="WriteA_F" sourceRef="WriteA_S" targetRef="WriteA_E" />
       </subProcess>
-      <endEvent id="EndA" />
       <sequenceFlow id="Flow_A" sourceRef="A" targetRef="WriteA" />
-      <sequenceFlow id="Flow_WA" sourceRef="WriteA" targetRef="EndA" />
     </subProcess>
     <endEvent id="Finished" />
     <sequenceFlow id="Flow_Started" sourceRef="Started" targetRef="Holder" />

@@ -5,7 +5,7 @@
   "bpmn": {
     "id": "branch-fan-out-order-implicit-begins",
     "relativePath": "scenarios/open-rows/branch-fan-out-order/implicit-begins.bpmn",
-    "sha256": "12b7df3f7ec90ce254f11cfbef957fb0dfcaf78180cbf21529b7ab7371ef5b7c",
+    "sha256": "fa4522e34025b1f370e9ca5ca0a7f4466547731c32040a68c9da233fb8d19324",
     "sourceOverlay": null
   },
   "stimuli": [

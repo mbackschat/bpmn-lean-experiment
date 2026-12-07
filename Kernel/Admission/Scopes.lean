@@ -90,14 +90,19 @@ def eventSubProcessIoParameter (payload : ScopePayload) : Option String :=
 
 /-- Under `ScopeStart.required` (CIB-LIM-0024) an embedded Sub-Process or Transaction holds a start Event: CIB refuses
 deploying a Sub-Process without one (`BpmnParse.java:967-968`) and fails entering such a Transaction, which has no
-initial activity (`SubProcessActivityBehavior.java:41-43`). An Event Sub-Process always holds its triggering start. -/
+initial activity (`SubProcessActivityBehavior.java:41-43`). An Event Sub-Process always holds its triggering start.
+Under `ScopeStart.implicit` such a Scope begins its Activities without incoming flow (§13.3.4) unless it holds an End
+Event: "If there is an End Event, then there MUST be at least one Start Event" at each process level (§10.5.2,
+`BPMN-2.0.2.md:7302`, `:7294`), so that form is refused as `scope.endWithoutStart`. -/
 def withoutStart (program : Program) (header : Header) (payload : ScopePayload) : Option String :=
-  match program.options.scopeStart with
-  | .implicit => none
-  | .required =>
-    if (eventSubProcess? payload).isNone && !(program.children (some header.id)).any (·.start?.isSome) then
-      some "scope.withoutStart"
-    else none
+  let children := program.children (some header.id)
+  if (eventSubProcess? payload).isSome || children.any (·.start?.isSome) then none
+  else
+    match program.options.scopeStart with
+    | .required => some "scope.withoutStart"
+    | .implicit =>
+      if children.any (·.event?.any fun (_, event) => event.placement == .finish) then some "scope.endWithoutStart"
+      else none
 
 /-- A local variable is declared by an input mapping; a declared local without one has no initial value the
 kernel could choose. An embedded Sub-Process or Transaction may loop, which `Kernel.Admission.MultiInstance` admits

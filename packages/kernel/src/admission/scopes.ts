@@ -2,6 +2,7 @@
 import {
   ImplicitCompensation,
   MappingDialect,
+  Placement,
   ScopeKindTag,
   ScopeStart,
   TransactionMethodTag,
@@ -10,6 +11,7 @@ import {
   elementActivity,
   elementBeginsImplicitly,
   elementEnvelope,
+  elementEvent,
   elementHeader,
   elementScope,
   elementStart,
@@ -155,14 +157,18 @@ function eventSubProcessIoParameter(payload: ScopePayload): string | null {
  * Under `ScopeStart.Required` (CIB-LIM-0024) an embedded Sub-Process or Transaction holds a start Event: CIB refuses
  * deploying a Sub-Process without one (`BpmnParse.java:967-968`) and fails entering such a Transaction, which has no
  * initial activity (`SubProcessActivityBehavior.java:41-43`). An Event Sub-Process always holds its triggering start.
+ * Under `ScopeStart.Implicit` such a Scope begins its Activities without incoming flow (§13.3.4) unless it holds an End
+ * Event: "If there is an End Event, then there MUST be at least one Start Event" at each process level (§10.5.2,
+ * `BPMN-2.0.2.md:7302`, `:7294`), so that form is refused as `scope.endWithoutStart`.
  */
 function withoutStart(program: Program, header: Header, payload: ScopePayload): string | null {
+  const children = programChildren(program, header.id);
+  if (eventSubProcessOf(payload) !== null || children.some((child) => elementStart(child) !== null)) return null;
   switch (program.options.scopeStart) {
-    case ScopeStart.Implicit:
-      return null;
     case ScopeStart.Required:
-      if (eventSubProcessOf(payload) !== null) return null;
-      return programChildren(program, header.id).some((child) => elementStart(child) !== null) ? null : "scope.withoutStart";
+      return "scope.withoutStart";
+    case ScopeStart.Implicit:
+      return children.some((child) => elementEvent(child)?.[1].placement === Placement.Finish) ? "scope.endWithoutStart" : null;
   }
   return assertNever(program.options.scopeStart);
 }

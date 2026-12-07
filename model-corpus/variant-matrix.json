@@ -2994,6 +2994,36 @@
       }
     },
     {
+      "id": "flow.subProcess.endWithoutStart",
+      "bpmn": "forbidden",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "scope.endWithoutStart"
+        },
+        "cibseven-2.2.0": {
+          "refused": "scope.withoutStart"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "scope.withoutStart"
+        }
+      }
+    },
+    {
+      "id": "flow.transaction.endWithoutStart",
+      "bpmn": "forbidden",
+      "outcomes": {
+        "bpmn-2.0.2": {
+          "refused": "scope.endWithoutStart"
+        },
+        "cibseven-2.2.0": {
+          "refused": "scope.withoutStart"
+        },
+        "cibseven-2.2.0-scope-chain": {
+          "refused": "scope.withoutStart"
+        }
+      }
+    },
+    {
       "id": "flow.gateway.unspecified",
       "bpmn": "forbidden",
       "admittedBy": "CIB-EXT-0057",

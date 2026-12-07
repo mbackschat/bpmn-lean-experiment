@@ -259,12 +259,19 @@ const flowVariants: readonly Variant[] = [
     flowXml("Flow_Handler_After", "Handler", "After") },
   // §10.5.2 (:7302): a process with an End Event MUST have a start Event.
   { id: "flow.process.withoutStart", bpmn: "forbidden", body: () => task("Task") + end("End") + flowsXml("Task", "End") },
+  // §10.5.2 (:7302, per level by :7294): an embedded Sub-Process or Transaction with an End Event MUST have a start Event.
+  { id: "flow.subProcess.endWithoutStart", bpmn: "forbidden", body: () =>
+    start("Start") + `<bpmn:subProcess id="Sub">${task("Inner")}${end("InnerEnd")}${flowsXml("Inner", "InnerEnd")}</bpmn:subProcess>` +
+    end("End") + flowsXml("Start", "Sub", "End") },
+  { id: "flow.transaction.endWithoutStart", bpmn: "forbidden", body: () =>
+    start("Start") + transaction("Sub", task("Inner") + end("InnerEnd") + flowsXml("Inner", "InnerEnd")) + end("End") +
+    flowsXml("Start", "Sub", "End") },
   // §10.6.1 (:8723): a Gateway MUST merge or split, whatever its direction; CIB runs one that does neither by its kind
   // (CIB-EXT-0057).
   { id: "flow.gateway.unspecified", bpmn: "forbidden", admittedBy: "CIB-EXT-0057", body: () =>
     start("Start") + `<bpmn:exclusiveGateway id="Gate" gatewayDirection="Unspecified"/>` + end("End") + flowsXml("Start", "Gate", "End") },
   // §10.6.1 (:8729): a Mixed Gateway MUST have multiple incoming and multiple outgoing flows; CIB never reads the
-  // direction (CIB-LIM-0073), so the form is refused under every profile.
+  // direction (CIB-LIM-0069), so the form is refused under every profile.
   { id: "flow.gateway.mixed", bpmn: "forbidden", body: () =>
     start("Start") + `<bpmn:parallelGateway id="Gate" gatewayDirection="Mixed"/>` + end("End") + end("Other") +
     flowsXml("Start", "Gate", "End") + flowsXml("Gate", "Other") },

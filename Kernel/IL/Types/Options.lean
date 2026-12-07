@@ -405,7 +405,7 @@ inductive DeploymentErrors where
   | bpmnValidity
   /-- CIB-LIM-0075: CIB also refuses deploying forms BPMN 2.0.2 or the Camunda extension schema allows, each classified
   in the register with its own refusal code (`Program.deploymentFacts`, an empty `camunda:in` or `camunda:out`
-  attribute). -/
+  attribute, and CIB-LIM-0080's Exclusive Gateway outflows and Escalation boundary hosts). -/
   | cibDeployment
   deriving DecidableEq
 
