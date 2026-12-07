@@ -124,6 +124,7 @@
             "detail": {
               "kind": "userTask",
               "name": "Review exception",
+              "description": "Review the expense exception and choose a resolution.",
               "assignee": null,
               "candidateUsers": [],
               "candidateGroups": [
@@ -162,6 +163,7 @@
             "detail": {
               "kind": "userTask",
               "name": "Review exception",
+              "description": "Review the expense exception and choose a resolution.",
               "assignee": null,
               "candidateUsers": [],
               "candidateGroups": [
