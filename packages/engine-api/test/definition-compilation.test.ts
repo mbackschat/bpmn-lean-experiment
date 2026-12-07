@@ -154,6 +154,8 @@ test("unreadable bytes and a digest other than expected are refused with the rea
   if (drifted.status !== EngineDefinitionCompilationStatus.Rejected) return;
   assert.equal(drifted.diagnostics.length, 1);
   assert.match(drifted.diagnostics[0].code, /^source\./u);
+  // Reading stops at its first refusal, so admission never ran and the report is partial.
+  assert.equal(drifted.complete, false);
   assert.deepEqual([drifted.source.declaredEncoding, drifted.source.decodedAs], ["UTF-8", null]);
 });
 
@@ -164,6 +166,18 @@ test("a kernel admission refusal of one element names that element", async () =>
   assert.equal(result.status, EngineDefinitionCompilationStatus.Rejected);
   if (result.status !== EngineDefinitionCompilationStatus.Rejected) return;
   assert.deepEqual(result.diagnostics.map(({ code, element }) => [code, element]), [["work.script", "UserTask_Approve"]]);
+});
+
+test("admission reports a refusal of every subject, and says when a refusal skipped checks that read its guarantee", async () => {
+  const source = new TextDecoder().decode(await scenarioBytes("user-task-preserved-notation/process.bpmn"));
+  const script = source.replaceAll("bpmn:userTask", "bpmn:scriptTask");
+  const result = await compileBpmnDefinition({
+    bytes: new TextEncoder().encode(script), sourceId: "x", profile: standardProfile, limits });
+  assert.equal(result.status, EngineDefinitionCompilationStatus.Rejected);
+  if (result.status !== EngineDefinitionCompilationStatus.Rejected) return;
+  // An element's refusal skips the start, loop, fan-out, order and Conditional start checks, which read admitted shapes.
+  assert.equal(result.complete, false);
+  assert.match(result.diagnostics[0].evidence, /work\.script/u);
 });
 
 test("the host refusal table names the first required capability a deployment does not serve", () => {

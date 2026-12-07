@@ -5,7 +5,8 @@
  */
 import { declaredSourceEncoding, kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import {
-  admitLocated,
+  admitAll,
+  type AdmissionRefusal,
   capabilitiesJson,
   decodeProgram,
   definitionCapabilities,
@@ -60,7 +61,13 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
 export type EngineRejectedDefinitionCompilation = Readonly<{
   status: EngineDefinitionCompilationStatus.Rejected;
   source: EngineSourceIdentity;
-  diagnostics: readonly [EngineDiagnostic];
+  /** Every refusal admission reports, one per check and element, in admission's order; the first is the deciding one. */
+  diagnostics: readonly [EngineDiagnostic, ...EngineDiagnostic[]];
+  /**
+   * Whether every admission check ran: false when a refusal skipped a check that reads its guarantee, or when reading
+   * or decoding refused, which stop at their first refusal.
+   */
+  complete: boolean;
 }>;
 
 export type EngineDefinitionCompilationResult = EngineAcceptedDefinitionCompilation | EngineRejectedDefinitionCompilation;
@@ -128,14 +135,24 @@ export async function readDefinition(
   return { source, profile, overlay, program: programJson, decoded: decoded.value };
 }
 
-/** Admits a decoded source: its compilation, or the kernel's refusal as one diagnostic naming the refused element. */
+/**
+ * One admission refusal as a diagnostic: a refusal of a pair names its other elements, and one about a property its
+ * expanded name, only in the evidence, so the diagnostic's shape stays one element.
+ */
+function admissionDiagnostic(refusal: AdmissionRefusal): EngineDiagnostic {
+  const named = refusal.related.length === 0 ? "" : `; elements ${JSON.stringify([refusal.element, ...refusal.related])}`;
+  const property = refusal.property === null ? ""
+    : `; property ${refusal.property.namespace === null ? "" : `{${refusal.property.namespace}}`}${refusal.property.localName}`;
+  return { code: refusal.code, element: refusal.element, evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}.` };
+}
+
+/** Admits a decoded source: its compilation, or every refusal the kernel reports, each naming its refused element. */
 export function admitDefinition(read: ReadDefinition): CompiledDefinition | EngineRejectedDefinitionCompilation {
   const { source, profile, overlay, decoded } = read;
-  const refusal = admitLocated(decoded);
-  if (refusal !== null) {
-    // A refusal of a pair names its other elements only here, so the diagnostic's shape stays one element.
-    const named = refusal.related.length === 0 ? "" : `; elements ${JSON.stringify([refusal.element, ...refusal.related])}`;
-    return rejected(source, refusal.code, refusal.element, `Kernel admission refused the definition: ${refusal.code}${named}.`);
+  const report = admitAll(decoded);
+  const [first, ...rest] = report.refusals.map(admissionDiagnostic);
+  if (first !== undefined) {
+    return { status: EngineDefinitionCompilationStatus.Rejected, source, diagnostics: [first, ...rest], complete: report.skipped.length === 0 };
   }
   return {
     program: read.program,
@@ -153,10 +170,10 @@ export function admitDefinition(read: ReadDefinition): CompiledDefinition | Engi
   };
 }
 
-/** One coded refusal of `source`. */
+/** The one coded refusal of a stage that stops at its first, so the report is not complete. */
 export function rejected(source: EngineSourceIdentity, code: string, element: string | null, evidence: string):
   EngineRejectedDefinitionCompilation {
-  return { status: EngineDefinitionCompilationStatus.Rejected, source, diagnostics: [{ code, element, evidence }] };
+  return { status: EngineDefinitionCompilationStatus.Rejected, source, diagnostics: [{ code, element, evidence }], complete: false };
 }
 
 /** The compiled definition as the deployed `version` the platform stored it under. */
