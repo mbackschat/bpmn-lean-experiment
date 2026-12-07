@@ -463,16 +463,28 @@ def occurrenceAnswers (programs : List Program) (input : Json) : Except String J
     Json.arr (startEvents.map fun startEvent =>
       toJson (Population.timerOccurrences summary startEvent fromMs limit)).toArray).toArray)
 
+/-- One refusal as a fixture answers it: its code, element, related elements and refused property. -/
+def refusalJson (refusal : AdmissionRegistry.AdmissionRefusal) : Json :=
+  Json.mkObj [("code", Json.str refusal.code), ("element", (refusal.element.map Json.str).getD Json.null),
+    ("related", Json.arr (refusal.related.map Json.str).toArray),
+    ("property", (refusal.property.map fun name => Json.mkObj [("namespace", (name.namespace.map Json.str).getD Json.null),
+      ("localName", Json.str name.localName)]).getD Json.null)]
+
 /-- The located refusal (`AdmissionRegistry.admitLocated`) of a fixture's one program, decoded but not admitted, since
-the refusal is the answer: `null` when admitted, else its code, element and related elements. -/
+the refusal is the answer: `null` when admitted, else the refusal (`refusalJson`). -/
 def admitLocatedAnswer (fixture : Json) : Except String Json := do
   let programs ← (← fixture.getObjValAs? (Array Json) "programs").toList.mapM Codec.programFromJson
-  pure <| match AdmissionRegistry.admitLocated (← onlyProgram programs) with
-    | none => Json.null
-    | some refusal => Json.mkObj [("code", Json.str refusal.code), ("element", (refusal.element.map Json.str).getD Json.null),
-        ("related", Json.arr (refusal.related.map Json.str).toArray)]
+  pure <| ((AdmissionRegistry.admitLocated (← onlyProgram programs)).map refusalJson).getD Json.null
 
-/-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `rootStarts`, `refusesSignalVariables`,
+/-- Every refusal of a fixture's one program (`AdmissionRegistry.admitAll`), and the skipped checks as their positions
+in `Check.sequence`, so the answer names no check by a second spelling. -/
+def admitAllAnswer (fixture : Json) : Except String Json := do
+  let programs ← (← fixture.getObjValAs? (Array Json) "programs").toList.mapM Codec.programFromJson
+  let report := AdmissionRegistry.admitAll (← onlyProgram programs)
+  pure <| Json.mkObj [("refusals", Json.arr (report.refusals.map refusalJson).toArray),
+    ("skipped", Json.arr (report.skipped.map fun check => Json.num (AdmissionRegistry.Check.sequence.idxOf check)).toArray)]
+
+/-- The answer of the host-facing function a fixture's `entry` names: `admitLocated`, `admitAll`, `rootStarts`, `refusesSignalVariables`,
 `registerSummary` or
 `definitionCapabilities` (as the host view renders it) or `timerOccurrences`, or one of the population functions of
 `Kernel.Run.Fixture`, the Signal address codec's round trip (`signalAddress`) and the ranking a stimulus decodes to
@@ -481,6 +493,7 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
   let input ← fixture.getObjVal? "input"
   match ← fixture.getObjValAs? String "entry" with
   | "admitLocated" => admitLocatedAnswer fixture
+  | "admitAll" => admitAllAnswer fixture
   | "rootStarts" =>
     let starts := Host.rootStarts (← onlyProgram (← fixturePrograms fixture))
     pure (Json.arr (starts.map fun (publicId, own) => Json.arr #[Json.str publicId, Json.str own.value]).toArray)

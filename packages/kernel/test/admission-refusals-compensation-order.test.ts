@@ -58,7 +58,7 @@ function parallelPair(waits = false): Json {
 }
 
 test("two dependent Sub-Processes completing concurrently in one closure are refused, naming both", () => {
-  assert.deepEqual(located(parallelPair()), { code: "compensation.unorderedDependency", element: "SA", related: ["SB"] });
+  assert.deepEqual(located(parallelPair()), { code: "compensation.unorderedDependency", element: "SA", related: ["SB"], property: null });
 });
 
 test("two dependent Sub-Processes in sequence in one closure are admitted: the second follows the first", () => {
@@ -85,7 +85,7 @@ function looping(waits: boolean): Json {
 }
 
 test("a Sub-Process that may complete again after itself in one closure is refused", () => {
-  assert.deepEqual(located(looping(false)), { code: "compensation.repeatsInClosure", element: "A", related: [] });
+  assert.deepEqual(located(looping(false)), { code: "compensation.repeatsInClosure", element: "A", related: [], property: null });
 });
 
 test("a Sub-Process whose loop passes a wait is admitted: each completion is in a closure of its own", () => {
@@ -100,7 +100,7 @@ function instances(mode: string, waits: boolean): Json {
 }
 
 test("a sequential Multi-Instance Sub-Process whose instances complete in one closure is refused", () => {
-  assert.deepEqual(located(instances("sequential", false)), { code: "compensation.sequentialInstancesInClosure", element: "M", related: [] });
+  assert.deepEqual(located(instances("sequential", false)), { code: "compensation.sequentialInstancesInClosure", element: "M", related: [], property: null });
 });
 
 test("a sequential Multi-Instance Sub-Process whose body waits is admitted", () => {
@@ -124,7 +124,7 @@ function writingHandler(schedule: string): Json {
 }
 
 test("a parallel Multi-Instance Sub-Process's writing handler runs once per unordered record, so the runs race and are refused", () => {
-  assert.deepEqual(located(writingHandler("orderInvariant")), { code: "flow.concurrentWrite", element: "E", related: [] });
+  assert.deepEqual(located(writingHandler("orderInvariant")), { code: "flow.concurrentWrite", element: "E", related: [], property: null });
 });
 
 test("a parallel Multi-Instance Sub-Process's writing handler is admitted under CIB's schedule, which orders the records", () => {

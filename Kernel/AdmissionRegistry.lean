@@ -453,48 +453,114 @@ structure AdmissionRefusal where
   element : Option String
   /-- The other elements a refusal of several names: the second subject of a pair (`compensation.unorderedDependency`). -/
   related : List String := []
+  /-- The refused property of `element`, when the refusal is about one of its properties (`extension.retained`). -/
+  property : Option QName := none
   deriving DecidableEq
 
 /-- A check of the whole program, which names no element. -/
-def unlocated (code : Option String) : Option AdmissionRefusal :=
-  code.map ({ code := ·, element := none })
+def unlocated (code : Option String) : List AdmissionRefusal :=
+  code.toList.map ({ code := ·, element := none })
 
-/-- The first of `items` whose own check refuses, named by `id`. -/
-def located {α : Type} (items : List α) (id : α → String) (check : α → Option String) : Option AdmissionRefusal :=
-  items.findSome? fun item => (check item).map ({ code := ·, element := some (id item) })
+/-- Every one of `items` whose own check refuses, named by `id`, in the order of `items`. -/
+def located {α : Type} (items : List α) (id : α → String) (check : α → Option String) : List AdmissionRefusal :=
+  items.filterMap fun item => (check item).map ({ code := ·, element := some (id item) })
 
-/-- The first refusal: references, profile options, a process not marked executable, a process's ItemAwareElement whose
-`isCollection` differs from its ItemDefinition's (`Admission.Data.declaration`), a retained extension attribute
-outside the profile's inert table, the carried DMN resources, then
-called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
-levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the instances of
-each loop, the units each element's run fans out to (`Admission.Flow.Concurrency.fanOutConflict`), the order of one closure's
-compensation records (`Admission.Flow.Order.unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal names of the whole program, and last the deployment facts, so a form another rule refuses keeps that rule's code. A flow's, an element's or a loop's own
-refusal names it, so a host can point at the refused element; a deployment fact names its source element. -/
-def admitLocated (program : Program) : Option AdmissionRefusal :=
+/-- The checks of admission, in the order they run and report: references, membership, profile options, a process not
+marked executable, a process's ItemAwareElement whose `isCollection` differs from its ItemDefinition's
+(`Admission.Data.declaration`), a retained extension attribute outside the profile's inert table, the carried DMN
+resources, then called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order,
+the process levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own
+refusal), the instances of each loop, the units each element's run fans out to
+(`Admission.Flow.Concurrency.fanOutConflict`), the order of one closure's compensation records
+(`Admission.Flow.Order.unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal
+names of the whole program, and last the deployment facts, so a form another rule refuses reports that rule's code
+first. `sequence` is the one enumeration of the checks; `prerequisites` and `findings` are their only dispatch. -/
+inductive Check where
+  | references | membership | options | executable | declarations | retainedExtensions | decisionResources
+  | calledProcesses | eventSubProcesses | flows | elements | processStarts | loopInstances | fanOut
+  | compensationOrder | startConditions | messageNames | signalDeclarations | deploymentFacts
+  deriving DecidableEq, Repr
+
+namespace Check
+
+/-- Every check, in the order admission runs them. -/
+def sequence : List Check :=
+  [.references, .membership, .options, .executable, .declarations, .retainedExtensions, .decisionResources,
+    .calledProcesses, .eventSubProcesses, .flows, .elements, .processStarts, .loopInstances, .fanOut,
+    .compensationOrder, .startConditions, .messageNames, .signalDeclarations, .deploymentFacts]
+
+/-- The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). Every earlier check is the
+default, which is the guarantee a check had when admission stopped at the first refusal. The Message and Signal name
+checks and the deployment facts read only names and facts the reader recorded, never an element's admitted shape, so
+they need only the model-wide checks before `flows`, and report beside an element's refusal. -/
+def prerequisites (check : Check) : List Check :=
+  match check with
+  | .messageNames | .signalDeclarations | .deploymentFacts => sequence.takeWhile (· != .flows)
+  | _ => sequence.takeWhile (· != check)
+
+end Check
+
+/-- The refusals of one check, each naming its subject; a subject's own check reports its first code. -/
+def Check.findings (program : Program) (check : Check) : List AdmissionRefusal :=
   let elementId (element : Element) : String := element.header.id.value
-  unlocated (Admission.Flow.references program) <|> unlocated (Admission.Scopes.membership program) <|>
-    unlocated (Admission.Profile.options
+  match check with
+  | .references => unlocated (Admission.Flow.references program)
+  | .membership => unlocated (Admission.Scopes.membership program)
+  | .options => unlocated (Admission.Profile.options
       { abnormalScope := abnormalScope program, loops := loops program, errorExit := errorExit program
-        loopedHandler := loopedHandler program } program.options) <|>
-    unlocated (executable program) <|>
-    unlocated ((program.declarations ++ program.processes.flatMap (·.declarations)).findSome? Admission.Data.declaration) <|>
-    located program.retainedExtensions (·.element) (retainedExtension program.options) <|>
-    unlocated (Admission.Work.Decision.resources program) <|>
-    unlocated (program.processes.findSome? calledProcessBinding) <|>
-    unlocated (processEventSubProcesses program) <|>
-    located program.flows (·.id.value) (flow program) <|>
-    located program.elements elementId (element program (program.elements.filter (reading program).compensates)) <|>
-    unlocated (processStart program) <|>
-    located program.elements elementId (loopInstances program) <|>
-    located program.elements elementId (Admission.Flow.Concurrency.fanOutConflict (reading program) program) <|>
-    ((Admission.Flow.Order.unorderedRecords (reading program) program).map fun (code, subject, others) =>
-      { code, element := some subject.value, related := others.map (·.value) }) <|>
-    unlocated (Admission.Subscriptions.startConditions program) <|>
-    unlocated (Admission.Subscriptions.messageNames program.options (program.elements.flatMap (sites program messages))) <|>
-    unlocated (signalDeclarations program) <|>
-    program.deploymentFacts.findSome? fun fact =>
+        loopedHandler := loopedHandler program } program.options)
+  | .executable => unlocated (AdmissionRegistry.executable program)
+  | .declarations =>
+    unlocated ((program.declarations ++ program.processes.flatMap (·.declarations)).findSome? Admission.Data.declaration)
+  | .retainedExtensions => program.retainedExtensions.filterMap fun extension =>
+      (retainedExtension program.options extension).map
+        ({ code := ·, element := some extension.element, property := some extension.name })
+  | .decisionResources => unlocated (Admission.Work.Decision.resources program)
+  | .calledProcesses => unlocated (program.processes.findSome? calledProcessBinding)
+  | .eventSubProcesses => unlocated (processEventSubProcesses program)
+  | .flows => located program.flows (·.id.value) (flow program)
+  | .elements => located program.elements elementId (element program (program.elements.filter (reading program).compensates))
+  | .processStarts => unlocated (processStart program)
+  | .loopInstances => located program.elements elementId (AdmissionRegistry.loopInstances program)
+  | .fanOut => located program.elements elementId (Admission.Flow.Concurrency.fanOutConflict (reading program) program)
+  | .compensationOrder => (Admission.Flow.Order.unorderedRecords (reading program) program).toList.map
+      fun (code, subject, others) => { code, element := some subject.value, related := others.map (·.value) }
+  | .startConditions => unlocated (Admission.Subscriptions.startConditions program)
+  | .messageNames =>
+    unlocated (Admission.Subscriptions.messageNames program.options (program.elements.flatMap (sites program messages)))
+  | .signalDeclarations => unlocated (AdmissionRegistry.signalDeclarations program)
+  | .deploymentFacts => program.deploymentFacts.filterMap fun fact =>
       (deploymentFact program.options.deploymentErrors fact.kind).map ({ code := ·, element := fact.element })
+
+/-- Every refusal admission reports (AD2), in check order and, within a check, in program order; and the checks it
+skipped because a prerequisite refused, so an empty `refusals` with a non-empty `skipped` cannot occur and a host can
+tell a complete report from a partial one. -/
+structure AdmissionReport where
+  refusals : List AdmissionRefusal
+  skipped : List Check
+  deriving DecidableEq
+
+/-- The report of `checks`, given the checks that already refused. -/
+def runChecks (program : Program) : List Check → List Check → AdmissionReport
+  | [], _ => { refusals := [], skipped := [] }
+  | check :: rest, refused =>
+    if check.prerequisites.any refused.contains then
+      let report := runChecks program rest refused
+      { report with skipped := check :: report.skipped }
+    else
+      let found := check.findings program
+      let report := runChecks program rest (if found.isEmpty then refused else check :: refused)
+      { report with refusals := found ++ report.refusals }
+
+/-- Every refusal of `program` and the checks skipped (AD2). -/
+def admitAll (program : Program) : AdmissionReport :=
+  runChecks program Check.sequence []
+
+/-- The first refusal (`admitAll`'s head): the refusal admission reported when it stopped at the first. A flow's, an
+element's or a loop's own refusal names it, so a host can point at the refused element; a deployment fact names its
+source element. -/
+def admitLocated (program : Program) : Option AdmissionRefusal :=
+  (admitAll program).refusals.head?
 
 /-- The code of the first refusal (`admitLocated`). -/
 def admit (program : Program) : Option String :=

@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admitLocated, decodeProgram } from "./lean-paired.ts";
+import { admitAll, admitLocated, Check, decodeProgram } from "./lean-paired.ts";
 import {
   activity, append, base, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
   refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
@@ -198,7 +198,7 @@ test("registry: a deployment fact is refused last and names its source element",
   const recorded = recording("collaborationRepeated", "C2", "cibDeployment");
   const decoded = decodeProgram(wired(recorded(base())));
   assert.ok(decoded.ok);
-  assert.deepEqual(admitLocated(decoded.value), { code: "deployment.collaboration.repeated", element: "C2", related: [] });
+  assert.deepEqual(admitLocated(decoded.value), { code: "deployment.collaboration.repeated", element: "C2", related: [], property: null });
   assert.equal(refusalOf(recorded(task(activity("T", sendWork()))(base()))), refusalOf(task(activity("T", sendWork()))(base())));
 });
 
@@ -233,4 +233,62 @@ test("registry: the first refused element in program order is reported", () => {
   assert.equal(refusalOf(append(task(send)(base()), script)), "work.send");
   assert.equal(refusalOf(withFlows(append(replace(base(), "T", script), activity("Y", sendWork(), { incoming: [], outgoing: [] })),
     flow("sx", "S", "X"), flow("xe", "X", "E"))), "work.script");
+});
+
+/** The decoded program of `json`, wired unless `raw`. */
+function decoded(json: Json, raw = false) {
+  const result = decodeProgram(raw ? json : wired(json));
+  assert.ok(result.ok, result.ok ? "" : result.refusal);
+  return result.value;
+}
+
+/** `S -> T -> U -> E`, where `T` and `U` are Send Tasks, which no profile admits. */
+const twoSends = (program: Json): Json => ({ ...program,
+  elements: [start("S"), activity("T", sendWork()), activity("U", sendWork()), end("E")],
+  flows: [flow("f1", "S", "T"), flow("fu", "T", "U"), flow("f2", "U", "E")] });
+
+test("registry: an admitted program's report holds no refusal and skips no check", () => {
+  assert.deepEqual(admitAll(decoded(base())), { refusals: [], skipped: [] });
+});
+
+test("registry: every refused element is reported in program order, and the first is the located refusal", () => {
+  const program = decoded(twoSends(base()));
+  const report = admitAll(program);
+  assert.deepEqual(report.refusals.map((refusal) => refusal.element), ["T", "U"]);
+  assert.equal(report.refusals[0]!.code, report.refusals[1]!.code);
+  assert.deepEqual(admitLocated(program), report.refusals[0]);
+});
+
+test("registry: a refused check skips every check that reads its guarantee, and the report says which", () => {
+  // The default prerequisite is every earlier check: an element's refusal skips the start, loop, fan-out, order and
+  // Conditional checks, which read admitted element shapes, but not the name checks and deployment facts.
+  const report = admitAll(decoded(twoSends(base())));
+  assert.deepEqual(report.skipped, [Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions]);
+});
+
+test("registry: a dangling reference skips every later check", () => {
+  // References gate everything: every lookup a later check makes assumes they resolve.
+  const dangling = { ...base(), flows: [...(base().flows as Json[]), flow("fx", "T", "Nowhere")] };
+  const report = admitAll(decoded(dangling, true));
+  assert.equal(report.refusals.length, 1);
+  assert.deepEqual(report.skipped, [Check.Membership, Check.Options, Check.Executable, Check.Declarations,
+    Check.RetainedExtensions, Check.DecisionResources, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows,
+    Check.Elements, Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions,
+    Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts]);
+});
+
+test("registry: a deployment fact is reported beside an element's refusal, after it", () => {
+  // The planted element refusal would skip the facts if they kept the default prerequisite.
+  const program = decoded(recording("collaborationRepeated", "C2", "cibDeployment")(twoSends(base())));
+  const report = admitAll(program);
+  assert.deepEqual(report.refusals.map((refusal) => [refusal.code, refusal.element]).slice(2),
+    [["deployment.collaboration.repeated", "C2"]]);
+  assert.equal(admitLocated(program)!.element, "T");
+});
+
+test("registry: every deployment fact is reported, in the order the reader recorded them", () => {
+  const recorded = withOptions({ ...base(), deploymentFacts: [{ kind: "collaborationRepeated", element: "C2" },
+    { kind: "signalWithoutName", element: "G1" }] }, { deploymentErrors: "cibDeployment" });
+  assert.deepEqual(admitAll(decoded(recorded)).refusals.map((refusal) => refusal.code),
+    ["deployment.collaboration.repeated", "deployment.signal.unnamed"]);
 });

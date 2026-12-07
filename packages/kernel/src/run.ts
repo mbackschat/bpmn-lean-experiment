@@ -86,7 +86,7 @@ import { deploymentSummary, registerSummary, type DeploymentSummary } from "./po
 import { signalStartReceivers } from "./population/signals.js";
 import { EvaluationTag } from "./hooks.js";
 import { hooks } from "./registry.js";
-import { admit, admitLocated } from "./admission-registry.js";
+import { admit, admitAll, admitLocated, checkSequence, type AdmissionRefusal } from "./admission-registry.js";
 import { arrayField, field, nullable, referenceJson, requiredString, stimulusOf } from "./run/wire.js";
 import {
   definitionRefFromJson, deploymentSourceFromJson, populationResultJson, receiverJson, stimuliOfPopulation, type Declared,
@@ -688,18 +688,36 @@ function occurrenceAnswers(programs: readonly Program[], input: unknown): JsonVa
   });
 }
 
+/** One refusal as a fixture answers it: its code, element, related elements and refused property. */
+function refusalJson(refusal: AdmissionRefusal): JsonValue {
+  return {
+    code: refusal.code, element: refusal.element, related: [...refusal.related],
+    property: refusal.property === null ? null : { namespace: refusal.property.namespace, localName: refusal.property.localName },
+  };
+}
+
 /**
  * The located refusal (`admitLocated`) of a fixture's one program, decoded but not admitted, since the refusal is the
- * answer: `null` when admitted, else its code, element and related elements.
+ * answer: `null` when admitted, else the refusal (`refusalJson`).
  */
 function admitLocatedAnswer(fixture: unknown): JsonValue {
   const refusal = admitLocated(onlyProgram(arrayField(fixture, "programs", "fixture").map((json) => programFromJson(json, "fixture"))));
-  return refusal === null ? null : { code: refusal.code, element: refusal.element, related: [...refusal.related] };
+  return refusal === null ? null : refusalJson(refusal);
+}
+
+/**
+ * Every refusal of a fixture's one program (`admitAll`), and the skipped checks as their positions in `checkSequence`, so
+ * the answer names no check by a second spelling.
+ */
+function admitAllAnswer(fixture: unknown): JsonValue {
+  const report = admitAll(onlyProgram(arrayField(fixture, "programs", "fixture").map((json) => programFromJson(json, "fixture"))));
+  return { refusals: report.refusals.map(refusalJson), skipped: report.skipped.map((check) => checkSequence.indexOf(check)) };
 }
 
 /** The host-facing functions a fixture's `entry` names, each over the fixture and its `input`. */
 const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown) => JsonValue>> = {
   admitLocated: (fixture) => admitLocatedAnswer(fixture),
+  admitAll: (fixture) => admitAllAnswer(fixture),
   rootStarts: (fixture) => rootStarts(onlyProgram(fixturePrograms(fixture))).map(([publicId, own]) => [publicId, own]),
   refusesSignalVariables: (fixture) => refusesSignalVariables(onlyProgram(fixturePrograms(fixture))),
   registerSummary: (fixture, input) => registrations(fixturePrograms(fixture), arrayField(input, "deploymentIds", "fixture")),

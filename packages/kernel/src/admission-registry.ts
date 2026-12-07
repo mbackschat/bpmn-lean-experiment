@@ -44,6 +44,7 @@ import {
   type MessageTrigger,
   type ProfileOptions,
   type Program,
+  type QName,
   type RetainedExtension,
   type SignalTrigger,
   type Subscription,
@@ -697,82 +698,178 @@ function deploymentFact(errors: DeploymentErrors, kind: DeploymentFactKind): str
 }
 
 /**
- * A refusal code, the element or flow it names when that element's or flow's own check refused, and the other elements
- * a refusal of several names: the second subject of a pair (`compensation.unorderedDependency`).
+ * A refusal code, the element or flow it names when that element's or flow's own check refused, the other elements
+ * a refusal of several names: the second subject of a pair (`compensation.unorderedDependency`), and the refused
+ * property of `element` when the refusal is about one of its properties (`extension.retained`).
  */
-export type AdmissionRefusal = Readonly<{ code: string; element: string | null; related: readonly string[] }>;
+export type AdmissionRefusal = Readonly<{ code: string; element: string | null; related: readonly string[]; property: QName | null }>;
 
 /** A check of the whole program, which names no element. */
-function unlocated(check: () => string | null): () => AdmissionRefusal | null {
-  return () => {
-    const code = check();
-    return code === null ? null : { code, element: null, related: [] };
-  };
+function unlocated(code: string | null): AdmissionRefusal[] {
+  return code === null ? [] : [{ code, element: null, related: [], property: null }];
 }
 
-/** The first of `items` whose own check refuses, named by `id`. */
-function located<T>(items: readonly T[], id: (item: T) => string, check: (item: T) => string | null): () => AdmissionRefusal | null {
-  return () => {
-    for (const item of items) {
-      const code = check(item);
-      if (code !== null) return { code, element: id(item), related: [] };
-    }
-    return null;
-  };
+/** Every one of `items` whose own check refuses, named by `id`, in the order of `items`. */
+function located<T>(items: readonly T[], id: (item: T) => string, check: (item: T) => string | null): AdmissionRefusal[] {
+  return items.flatMap((item) => {
+    const code = check(item);
+    return code === null ? [] : [{ code, element: id(item), related: [], property: null }];
+  });
 }
 
 /**
- * The first refusal: references, profile options, a process not marked executable, a process's ItemAwareElement whose
- * `isCollection` differs from its ItemDefinition's (`Data.declaration`), a retained extension attribute
- * outside the profile's inert table, the carried DMN resources, then
- * called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
- * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the instances
- * of each loop, the units each element's run fans out to (`admission/flow/concurrency.ts` `fanOutConflict`), the order of
- * one closure's compensation records (`admission/flow/order.ts` `unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal names of the whole program,
- * and last the deployment facts, so a form another rule refuses keeps that rule's code.
- * A flow's, an element's or a loop's own refusal names it, so a host can point at the refused element; a deployment fact
- * names its source element.
+ * The checks of admission, in the order they run and report: references, membership, profile options, a process not
+ * marked executable, a process's ItemAwareElement whose `isCollection` differs from its ItemDefinition's
+ * (`Data.declaration`), a retained extension attribute outside the profile's inert table, the carried DMN resources,
+ * then called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
+ * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the
+ * instances of each loop, the units each element's run fans out to (`admission/flow/concurrency.ts` `fanOutConflict`),
+ * the order of one closure's compensation records (`admission/flow/order.ts` `unorderedRecords`), the Conditional starts
+ * of each process level, then the Message and the Signal names of the whole program, and last the deployment facts, so a
+ * form another rule refuses reports that rule's code first. `checkSequence` is the one enumeration of the checks;
+ * `prerequisites` and `checkFindings` are their only dispatch.
  */
-export function admitLocated(program: Program): AdmissionRefusal | null {
-  const throws = program.elements.filter(reading(program).compensates);
+export enum Check {
+  References = "references",
+  Membership = "membership",
+  Options = "options",
+  Executable = "executable",
+  Declarations = "declarations",
+  RetainedExtensions = "retainedExtensions",
+  DecisionResources = "decisionResources",
+  CalledProcesses = "calledProcesses",
+  EventSubProcesses = "eventSubProcesses",
+  Flows = "flows",
+  Elements = "elements",
+  ProcessStarts = "processStarts",
+  LoopInstances = "loopInstances",
+  FanOut = "fanOut",
+  CompensationOrder = "compensationOrder",
+  StartConditions = "startConditions",
+  MessageNames = "messageNames",
+  SignalDeclarations = "signalDeclarations",
+  DeploymentFacts = "deploymentFacts",
+}
+
+/** Every check, in the order admission runs them. */
+export const checkSequence: readonly Check[] = [
+  Check.References, Check.Membership, Check.Options, Check.Executable, Check.Declarations, Check.RetainedExtensions,
+  Check.DecisionResources, Check.CalledProcesses, Check.EventSubProcesses, Check.Flows, Check.Elements,
+  Check.ProcessStarts, Check.LoopInstances, Check.FanOut, Check.CompensationOrder, Check.StartConditions,
+  Check.MessageNames, Check.SignalDeclarations, Check.DeploymentFacts,
+];
+
+const before = (check: Check): readonly Check[] => checkSequence.slice(0, checkSequence.indexOf(check));
+
+/**
+ * The checks whose refusal skips `check`, since it reads the guarantee they give (AD2). Every earlier check is the
+ * default, which is the guarantee a check had when admission stopped at the first refusal. The Message and Signal name
+ * checks and the deployment facts read only names and facts the reader recorded, never an element's admitted shape, so
+ * they need only the model-wide checks before `flows`, and report beside an element's refusal.
+ */
+function prerequisites(check: Check): readonly Check[] {
+  switch (check) {
+    case Check.MessageNames:
+    case Check.SignalDeclarations:
+    case Check.DeploymentFacts:
+      return before(Check.Flows);
+    case Check.References:
+    case Check.Membership:
+    case Check.Options:
+    case Check.Executable:
+    case Check.Declarations:
+    case Check.RetainedExtensions:
+    case Check.DecisionResources:
+    case Check.CalledProcesses:
+    case Check.EventSubProcesses:
+    case Check.Flows:
+    case Check.Elements:
+    case Check.ProcessStarts:
+    case Check.LoopInstances:
+    case Check.FanOut:
+    case Check.CompensationOrder:
+    case Check.StartConditions:
+      return before(check);
+  }
+  return assertNever(check);
+}
+
+/** The refusals of one check, each naming its subject; a subject's own check reports its first code. */
+function checkFindings(program: Program, check: Check): AdmissionRefusal[] {
   const elementId = (entry: Element): string => elementHeader(entry).id;
-  for (const check of [
-    unlocated(() => FlowAdmission.references(program)),
-    unlocated(() => Scopes.membership(program)),
-    unlocated(() => Profile.options({
+  switch (check) {
+    case Check.References: return unlocated(FlowAdmission.references(program));
+    case Check.Membership: return unlocated(Scopes.membership(program));
+    case Check.Options: return unlocated(Profile.options({
       abnormalScope: abnormalScope(program), loops: loops(program), errorExit: errorExit(program),
       loopedHandler: loopedHandler(program),
-    }, program.options)),
-    unlocated(() => executable(program)),
-    unlocated(() => firstOf([...program.declarations, ...program.processes.flatMap((process) => process.declarations)], Data.declaration)),
-    located(program.retainedExtensions, (entry) => entry.element, (entry) => retainedExtension(program.options, entry)),
-    unlocated(() => Decision.resources(program)),
-    unlocated(() => firstOf(program.processes, calledProcessBinding)),
-    unlocated(() => processEventSubProcesses(program)),
-    located(program.flows, (entry) => entry.id, (entry) => flow(program, entry)),
-    located(program.elements, elementId, (entry) => element(program, throws, entry)),
-    unlocated(() => processStart(program)),
-    located(program.elements, elementId, (entry) => loopInstances(program, entry)),
-    located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(reading(program), program, entry)),
-    () => {
+    }, program.options));
+    case Check.Executable: return unlocated(executable(program));
+    case Check.Declarations:
+      return unlocated(firstOf([...program.declarations, ...program.processes.flatMap((process) => process.declarations)], Data.declaration));
+    case Check.RetainedExtensions: return program.retainedExtensions.flatMap((entry) => {
+      const code = retainedExtension(program.options, entry);
+      return code === null ? [] : [{ code, element: entry.element, related: [], property: entry.name }];
+    });
+    case Check.DecisionResources: return unlocated(Decision.resources(program));
+    case Check.CalledProcesses: return unlocated(firstOf(program.processes, calledProcessBinding));
+    case Check.EventSubProcesses: return unlocated(processEventSubProcesses(program));
+    case Check.Flows: return located(program.flows, (entry) => entry.id, (entry) => flow(program, entry));
+    case Check.Elements: {
+      const throws = program.elements.filter(reading(program).compensates);
+      return located(program.elements, elementId, (entry) => element(program, throws, entry));
+    }
+    case Check.ProcessStarts: return unlocated(processStart(program));
+    case Check.LoopInstances: return located(program.elements, elementId, (entry) => loopInstances(program, entry));
+    case Check.FanOut:
+      return located(program.elements, elementId, (entry) => Concurrency.fanOutConflict(reading(program), program, entry));
+    case Check.CompensationOrder: {
       const refused = Order.unorderedRecords(reading(program), program);
-      return refused === null ? null : { code: refused[0], element: refused[1], related: refused[2] };
-    },
-    unlocated(() => Starts.startConditions(program)),
-    unlocated(() => Subscriptions.messageNames(program.options, program.elements.flatMap((entry) => sites(program, messages, entry)))),
-    unlocated(() => signalDeclarations(program)),
-    () => {
-      for (const fact of program.deploymentFacts) {
-        const code = deploymentFact(program.options.deploymentErrors, fact.kind);
-        if (code !== null) return { code, element: fact.element, related: [] };
-      }
-      return null;
-    },
-  ]) {
-    const refused = check();
-    if (refused !== null) return refused;
+      return refused === null ? [] : [{ code: refused[0], element: refused[1], related: refused[2], property: null }];
+    }
+    case Check.StartConditions: return unlocated(Starts.startConditions(program));
+    case Check.MessageNames:
+      return unlocated(Subscriptions.messageNames(program.options, program.elements.flatMap((entry) => sites(program, messages, entry))));
+    case Check.SignalDeclarations: return unlocated(signalDeclarations(program));
+    case Check.DeploymentFacts: return program.deploymentFacts.flatMap((fact) => {
+      const code = deploymentFact(program.options.deploymentErrors, fact.kind);
+      return code === null ? [] : [{ code, element: fact.element, related: [], property: null }];
+    });
   }
-  return null;
+  return assertNever(check);
+}
+
+/**
+ * Every refusal admission reports (AD2), in check order and, within a check, in program order; and the checks it
+ * skipped because a prerequisite refused, so an empty `refusals` with a non-empty `skipped` cannot occur and a host can
+ * tell a complete report from a partial one.
+ */
+export type AdmissionReport = Readonly<{ refusals: readonly AdmissionRefusal[]; skipped: readonly Check[] }>;
+
+/** Every refusal of `program` and the checks skipped (AD2). */
+export function admitAll(program: Program): AdmissionReport {
+  const refusals: AdmissionRefusal[] = [];
+  const skipped: Check[] = [];
+  const refused = new Set<Check>();
+  for (const check of checkSequence) {
+    if (prerequisites(check).some((prerequisite) => refused.has(prerequisite))) {
+      skipped.push(check);
+      continue;
+    }
+    const found = checkFindings(program, check);
+    if (found.length > 0) refused.add(check);
+    refusals.push(...found);
+  }
+  return { refusals, skipped };
+}
+
+/**
+ * The first refusal (`admitAll`'s head): the refusal admission reported when it stopped at the first. A flow's, an
+ * element's or a loop's own refusal names it, so a host can point at the refused element; a deployment fact names its
+ * source element.
+ */
+export function admitLocated(program: Program): AdmissionRefusal | null {
+  return admitAll(program).refusals[0] ?? null;
 }
 
 /** The code of the first refusal (`admitLocated`). */
