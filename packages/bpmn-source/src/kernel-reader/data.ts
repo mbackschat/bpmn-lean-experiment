@@ -189,9 +189,17 @@ function parameterNode(parameter: string, provider: ElementRecord, nodes: Kernel
 /** Whether a parameter's value is a nested provider (`BpmnParseUtil#parseNestedParamValueProvider`) rather than its text. */
 const structured = (parameter: ElementRecord): boolean => asElementArray(parameter.$children) !== undefined;
 
+/**
+ * A parameter's `name`, the variable it writes. CIB refuses one without a name or with an empty name at deployment
+ * (`BpmnParseUtil.java:119-122`, `:138-141`), and no profile gives a nameless parameter a target, so neither reads.
+ */
+function parameterName(owner: string | null, parameter: ElementRecord): string {
+  if (typeof parameter.name === "string" && parameter.name.length > 0) return parameter.name;
+  throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, owner, `${String(parameter.$type)} without a name`);
+}
+
 /** A structured parameter: its target, its index among its direction's scalar parameters, and its node table. */
-function structuredParameter(parameter: ElementRecord, position: number): KernelJson {
-  const target = String(parameter.name);
+function structuredParameter(target: string, parameter: ElementRecord, position: number): KernelJson {
   const children = childrenOf(parameter);
   const only = children[0];
   if (children.length !== 1 || only === undefined) {
@@ -211,12 +219,13 @@ export type ParameterMappings = Readonly<{
 }>;
 
 /** One direction's scalar mappings and, apart, its structured parameters, each at the scalar position it precedes. */
-function direction(parameters: ReadonlyArray<ElementRecord>): Readonly<{ scalar: KernelJson[]; structured: KernelJson[] }> {
+function direction(owner: string | null, parameters: ReadonlyArray<ElementRecord>): Readonly<{ scalar: KernelJson[]; structured: KernelJson[] }> {
   const scalar: KernelJson[] = [];
   const nested: KernelJson[] = [];
   for (const parameter of parameters) {
-    if (structured(parameter)) nested.push(structuredParameter(parameter, scalar.length));
-    else scalar.push(mapping(String(parameter.name), parameterText(parameter), MappingSyntax.IoParameter));
+    const target = parameterName(owner, parameter);
+    if (structured(parameter)) nested.push(structuredParameter(target, parameter, scalar.length));
+    else scalar.push(mapping(target, parameterText(parameter), MappingSyntax.IoParameter));
   }
   return { scalar, structured: nested };
 }
@@ -232,14 +241,15 @@ export function inputOutputParameters(ctx: ReadContext, element: ElementRecord):
   const parameters = blocks.flatMap((block) => asElementArray(block.$children) ?? []);
   const named = (localName: string): ElementRecord[] => parameters
     .filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
-  const inputs = direction(named("inputParameter"));
-  const outputs = direction(named("outputParameter"));
+  const owner = optionalId(element);
+  const inputs = direction(owner, named("inputParameter"));
+  const outputs = direction(owner, named("outputParameter"));
   return {
     inputs: inputs.scalar,
     outputs: outputs.scalar,
     structuredInputs: inputs.structured,
     structuredOutputs: outputs.structured,
-    targets: named("inputParameter").map((parameter) => String(parameter.name)),
+    targets: named("inputParameter").map((parameter) => parameterName(owner, parameter)),
   };
 }
 
@@ -430,11 +440,18 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
       businessKey = businessKeyExpression(entry.businessKey);
     } else if (typeof entry.target === "string") {
       // A `sourceExpression` fails on an absent name like any CIB expression (`ElValueProvider`); a `source` copy reads
-      // null (CIB-EXT-0021). A `local` copy is carried as `scopeLocal` for admission to refuse.
+      // null (CIB-EXT-0021). CIB reads `source` whenever it is present, the expression only without it
+      // (`BpmnParse.java:4136-4160`); an empty one is carried as written for admission (CIB-LIM-0078). A copy with
+      // neither has no source, which CIB refuses at deployment (`:4165-4167`) and no profile gives a meaning. A `local`
+      // copy is carried as `scopeLocal` for admission to refuse.
       const local = entry.local === "true";
-      mappings.push(typeof entry.sourceExpression === "string"
-        ? mapping(entry.target, valueExpression(entry.sourceExpression), MappingSyntax.IoParameter, [], local)
-        : mapping(entry.target, variable(String(entry.source)), MappingSyntax.CallVariable, [], local));
+      if (typeof entry.source === "string") {
+        mappings.push(mapping(entry.target, variable(entry.source), MappingSyntax.CallVariable, [], local));
+      } else if (typeof entry.sourceExpression === "string") {
+        mappings.push(mapping(entry.target, valueExpression(entry.sourceExpression), MappingSyntax.IoParameter, [], local));
+      } else {
+        throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, optionalId(element), "camunda variable copy without a source");
+      }
     } else {
       throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, optionalId(element), "camunda variable copy without a target");
     }

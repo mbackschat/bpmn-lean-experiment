@@ -56,6 +56,13 @@ const timer = (duration = "PT1S"): string =>
 
 const flow = (id: string, source: string, target: string): string =>
   `<bpmn:sequenceFlow id="${id}" sourceRef="${source}" targetRef="${target}"/>`;
+/** A Call Activity of a carried process, with `extensions` as its extension elements. */
+const calling = (extensions: string): string =>
+  model(`<bpmn:callActivity id="C" calledElement="Q"><bpmn:extensionElements>${extensions}</bpmn:extensionElements></bpmn:callActivity>`)
+    .replace("</bpmn:process>", `</bpmn:process><bpmn:process id="Q" isExecutable="true"><bpmn:task id="QT"/></bpmn:process>`);
+/** A User Task whose `camunda:inputOutput` holds `parameters`. */
+const parameterOn = (parameters: string): string =>
+  model(`<bpmn:userTask id="U"><bpmn:extensionElements><camunda:inputOutput>${parameters}</camunda:inputOutput></bpmn:extensionElements></bpmn:userTask>`);
 const looped = (attributes: string, behaviors = ""): string =>
   `<bpmn:task id="T"><bpmn:multiInstanceLoopCharacteristics ${attributes}><bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality>${behaviors}</bpmn:multiInstanceLoopCharacteristics></bpmn:task>`;
 /** A `complexBehaviorDefinition` whose ImplicitThrowEvent holds `definitions`. */
@@ -369,6 +376,37 @@ export const rows: readonly Row[] = [
     description: "a decision result mapping the reader does not know",
     refused: { xml: model(`<bpmn:businessRuleTask id="R" camunda:decisionRef="d" camunda:mapDecisionResult="other"/>`) },
     control: { xml: model(`<bpmn:businessRuleTask id="R" camunda:decisionRef="d" camunda:mapDecisionResult="singleEntry"/>`) },
+  },
+  {
+    // Defect (A1 census, found 2026-12-07): the copy read as one of the variable named `undefined`.
+    code: "reader.unknownAttributeValue",
+    description: "a camunda:in copy with neither source nor sourceExpression",
+    evidence: "without a source",
+    refused: { xml: calling(`<camunda:in target="t"/>`) },
+    control: { xml: calling(`<camunda:in source="s" target="t"/>`) },
+  },
+  {
+    code: "reader.unknownAttributeValue",
+    description: "a camunda:out copy with neither source nor sourceExpression",
+    evidence: "without a source",
+    refused: { xml: calling(`<camunda:out target="t"/>`) },
+    control: { xml: calling(`<camunda:out sourceExpression="\${s}" target="t"/>`) },
+  },
+  {
+    // Defect (A1 census, found 2026-12-07): the parameter read as one targeting the variable named `undefined`.
+    code: "reader.unknownAttributeValue",
+    description: "a camunda:inputParameter without a name",
+    evidence: "without a name",
+    refused: { xml: parameterOn(`<camunda:inputParameter>1</camunda:inputParameter>`) },
+    control: { xml: parameterOn(`<camunda:inputParameter name="a">1</camunda:inputParameter>`) },
+  },
+  {
+    // `BpmnParseUtil.java:121`, `:140` read an empty name as none.
+    code: "reader.unknownAttributeValue",
+    description: "a camunda:outputParameter with an empty name",
+    evidence: "without a name",
+    refused: { xml: parameterOn(`<camunda:outputParameter name="">1</camunda:outputParameter>`) },
+    control: { xml: parameterOn(`<camunda:outputParameter name="a">1</camunda:outputParameter>`) },
   },
   {
     code: "reader.unknownExtension",

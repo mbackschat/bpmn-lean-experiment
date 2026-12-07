@@ -1860,6 +1860,16 @@ BPMN 2.0.2 lets a Sequence Flow whose `isImmediate` is false admit unmodeled Act
 
 **Boundary:** Every Sequence Flow of an executable Process. `isImmediate="true"` and an absent attribute read alike and are admitted.
 
+### CIB-LIM-0074 — CIB refuses a Call copy or an inputOutput parameter without a source, a target or a name
+
+**Status:** Known CIB limitation within reviewed scope; selected by no profile, since the reader refuses the absent forms under every profile (`reader.unknownAttributeValue`); not a deviation
+
+`camunda:in`, `camunda:out` and `camunda:inputOutput` are CIB extensions BPMN 2.0.2 does not define (CIB-EXT-0020, CIB-EXT-0021, CIB-EXT-0040). With its strict Call-parameter validation, on by default (`disableStrictCallActivityValidation` false), CIB Seven `2.2.0` refuses deploying a `camunda:in` or `camunda:out` copy that names neither a `source` nor a `sourceExpression`, and an `inputParameter` or `outputParameter` without a `name` or with an empty one. A copy without a source has no value to copy, and a parameter without a name no variable to write, under any profile, so the reader refuses both as source it cannot represent; CIB refuses the same deployments, so no admitted model differs. A copy with both attributes copies its `source`, as CIB reads it.
+
+**Evidence:** Pinned `bpmn/parser/BpmnParse.java:4124-4180` (`parseCallableElementProvider`: `source` read first, `sourceExpression` only without it, `:4165-4167` the missing source), reached from `:4071-4096` and `:4098-4115` for a Call and from `:3550` for a Signal throw; `bpmn/parser/BpmnParseUtil.java:117-122` and `:136-141` (a null or empty `name`), whose `BpmnParseException` `BpmnParse.java:4789-4793` adds as an error. The reader's refusal rows in `packages/bpmn-source/test/kernel-reader-refusals.test.ts` (**H**: CIB's refusal read from the parser, not probed; census probes J3b, J3e and K3g of A1 found both forms admitted, as copies of and writes to the variable named `undefined`).
+
+**Boundary:** The absent attributes of a copy and the name of a scalar or structured parameter, on every element the reader reads them on. A copy without a `target` was already refused by the reader. Not covered: an empty `source`, `sourceExpression` or `target`, which the reader carries as written.
+
 ## Extension register
 
 ### CIB-LIM-0058 — CIB re-arms the boundary Timers of a scope that completes holding compensation records

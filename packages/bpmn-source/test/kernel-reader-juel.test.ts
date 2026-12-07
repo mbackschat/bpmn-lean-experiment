@@ -121,6 +121,24 @@ test("juel reader: a Call sourceExpression is an ioParameter mapping, a source c
   ]);
 });
 
+// Defect (A1, found 2026-12-07): a copy with both attributes read its `sourceExpression`, where CIB reads `source`
+// whenever it is present (`BpmnParse.java:4136-4152`); an empty attribute is carried as written, for admission.
+test("juel reader: a Call copy with both a source and a sourceExpression copies the source, and an empty one is carried", async () => {
+  const xml = model(`<bpmn:callActivity id="C" calledElement="Q"><bpmn:extensionElements>
+<camunda:in source="y" sourceExpression="\${b}" target="z"/><camunda:in source="" target="e"/><camunda:out sourceExpression="" target=""/>
+</bpmn:extensionElements></bpmn:callActivity>`)
+    .replace("</bpmn:process>", `</bpmn:process><bpmn:process id="Q" isExecutable="true"><bpmn:task id="QT"/></bpmn:process>`);
+  const payload = elementOf(await program(xml), "C").payload as Record<string, Record<string, unknown>>;
+  const work = (payload.work as Record<string, Record<string, unknown>>).call?.payload as Record<string, unknown>;
+  assert.deepEqual(work.inputs, [
+    { target: "z", source: { variable: { name: "y" } }, dialect: "callVariable", sources: [], scopeLocal: false },
+    { target: "e", source: { variable: { name: "" } }, dialect: "callVariable", sources: [], scopeLocal: false },
+  ]);
+  assert.deepEqual(work.outputs, [
+    { target: "", source: { literal: { value: { kind: "string", value: "" } } }, dialect: "ioParameter", sources: [], scopeLocal: false },
+  ]);
+});
+
 test("juel reader: an undeclared condition is JUEL, text alone included; a declared language stays foreign", async () => {
   const condition = (attributes: string, body: string): string => model(`<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/>
 <bpmn:endEvent id="E"/><bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G"/>
