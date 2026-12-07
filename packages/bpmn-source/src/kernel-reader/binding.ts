@@ -15,13 +15,20 @@ const builtInBindings: ReadonlyArray<EffectBinding> = [
 ];
 const compensationEffectImplementation = "urn:bpmn-lean:effect:compensation-single-effect-v1";
 
-/** CIB attributes that select a Java or external implementation (`BpmnParse#isServiceTaskLike`). */
-const implementationAttributes = ["delegateExpression", "class", "expression", "type", "topic"] as const;
+/** CIB attributes that select a Java or external implementation (`BpmnParse#isServiceTaskLike`, :4763-4771). */
+const implementationAttributes = ["delegateExpression", "class", "expression", "type"] as const;
 
+/**
+ * The first CIB implementation the element declares. An external implementation (`type="external"`, matched without
+ * case as `BpmnParse.java:2282` does) also reads its `topic` (`:2558`), which selects nothing on its own; a `topic`
+ * beside any other declaration stays unread and refused, as CIB reads it nowhere else.
+ */
 export function declaredImplementation(ctx: ReadContext, element: ElementRecord): Readonly<{ name: string; value: string }> | null {
   for (const name of implementationAttributes) {
     const value = ctx.attribute(element, name);
-    if (value !== null) return { name, value };
+    if (value === null) continue;
+    if (name === "type" && value.toLowerCase() === "external") ctx.attribute(element, "topic");
+    return { name, value };
   }
   return null;
 }
