@@ -177,16 +177,16 @@ Only a reviewed source-reading relation the profile selects makes a warning safe
 
 **Invariant:** a model the reader admits is valid against the pinned OMG `BPMN20.xsd`. Pinned CIB validates every deployment against its own copy of that schema (`BpmnParse:324`, `DeploymentEntity:46`, `BpmnDeployer:102`). That copy differs from OMG only at `Semantic.xsd` line 149, where it types `calledElement` as `xsd:string`.
 
-**How it is checked.** [`schema.ts`](../../../packages/bpmn-source/src/kernel-reader/schema.ts) walks the exact source bytes, since the parsed tree loses child order and the attribute-or-element form. It walks them against a table that [`scripts/bpmn-schema-table.ts`](../../../scripts/bpmn-schema-table.ts) generates from `BPMN20.xsd` and `Semantic.xsd`. A violation is refused as `source.schema`, after the parse, the references and the containment check, and before the reader reads any element.
+**How it is checked.** [`schema.ts`](../../../packages/bpmn-source/src/kernel-reader/schema.ts) walks the exact source bytes, since the parsed tree loses child order and the attribute-or-element form. It walks them against a table that [`scripts/bpmn-schema-table.ts`](../../../scripts/bpmn-schema-table.ts) generates from `BPMN20.xsd` and every schema it includes or imports: `Semantic.xsd` and the Diagram Interchange schemas `BPMNDI.xsd`, `DI.xsd` and `DC.xsd`. The generator fails on a schema construct the table cannot express, so no schema is read partially. A violation is refused as `source.schema`, after the parse, the references and the containment check, and before the reader reads any element.
 
-**Facets the table covers,** in the BPMN model namespace:
+**Facets the table covers,** in the BPMN model namespace and in Diagram Interchange alike:
 - the root element;
-- each element's place in its parent's content model: order, cardinality, required children, substitution groups and wildcards;
+- each element's place in its parent's content model: order, cardinality, required children, substitution groups, and wildcards with their namespace constraint and strict or lax processing;
 - undeclared and required attributes;
 - model-namespace attributes, and foreign-namespace attributes outside the attribute wildcard;
 - text in element-only content;
-- abstract types and `xsi:type`;
-- the lexical forms of `xsd:ID`, `xsd:IDREF`, `xsd:QName` (with its prefix bound in scope), `xsd:boolean`, `xsd:integer`, `xsd:int` and the enumerations.
+- abstract types, and `xsi:type` naming a schema type derived from the declared one;
+- the lexical forms of `xsd:ID`, `xsd:IDREF`, `xsd:QName` (with its prefix bound in scope), `xsd:boolean`, `xsd:integer`, `xsd:int`, `xsd:double` (XML Schema 1.0, so no `+INF`) and the enumerations.
 
 **Facets that earlier codes refuse first or cover:**
 - well-formedness: `parser.failure`;
@@ -194,7 +194,7 @@ Only a reviewed source-reading relation the profile selects makes a warning safe
 - an `xsd:IDREF` or reference that names no identifier: `source.reference`;
 - a `1` boolean lexeme: `source.ambiguousBoolean`.
 
-**Not covered:** the BPMN DI content, which stays in the exact bytes, and the value range of `xsd:int`.
+**Not covered:** the value range of `xsd:int`.
 
 **Guards.** The [oracle guard](../../../packages/bpmn-source/test/kernel-reader-basic-schema.test.ts) runs [`validate-bpmn-xml.sh`](../../../scripts/validate-bpmn-xml.sh) over:
 - one valid case and one invalid case per facet, written only to a temporary directory and so outside the set `verify.sh` validates;
