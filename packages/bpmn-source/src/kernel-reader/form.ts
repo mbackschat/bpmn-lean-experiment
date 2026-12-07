@@ -1,0 +1,93 @@
+/**
+ * The form a User Task declares, as CIB's `DefaultFormHandler` reads it (`DefaultFormHandler.java:76-200`). This module
+ * is the one owner of a `camunda:formData` block's content (AD1, AD6): each attribute and child is consumed (a field's
+ * `id` and `type`), inert or refused. Inert content is published nowhere and stays only in the exact source bytes: the
+ * block's `businessKey`, a field's `label`, `defaultValue` and `datePattern`, and its `camunda:properties`,
+ * `camunda:validation` and enum `camunda:value` children. CIB applies them only through `FormService`, which the kernel's
+ * `TaskService.complete` contract never runs (WORK-SEMANTICS-SPEC), and Product 2 renders them from its own definition
+ * projection. They are inert under every profile, since the form they belong to is profile-independent metadata
+ * (CIB-EXT-0012), so they are not entries of the profile's inert table: that table classifies only the extensions a BPMN
+ * element leaves unconsumed (`retainedExtensionsOf`), and a block read here is consumed whole. Anything else in the
+ * block is refused, `reader.unknownAttribute` or `reader.unknownExtension`, although CIB ignores it.
+ */
+import { asElementArray } from "../moddle-graph.js";
+import type { ElementRecord } from "../moddle-graph.js";
+import { ReadRefusal, ReadRefusalCode, extensionLocalName, extensionNamespaceOf, optionalId } from "./model.js";
+import type { ReadContext } from "./model.js";
+import { DeploymentForm } from "./wire.js";
+import type { KernelJson } from "./wire.js";
+
+/** The attributes and the children, by local name in the block's own namespace, one form element may hold. */
+type Content = Readonly<{ attributes: ReadonlySet<string>; children: ReadonlyMap<string, Content> }>;
+
+const content = (attributes: readonly string[], children: ReadonlyArray<readonly [string, Content]> = []): Content =>
+  ({ attributes: new Set(attributes), children: new Map(children) });
+
+/** A field's details CIB reads (`DefaultFormHandler.java:146-196`, `FormTypes.java:62-90`, `EnumFormType`'s `value`s). */
+const formField: Content = content(["id", "type", "label", "defaultValue", "datePattern"], [
+  ["properties", content([], [["property", content(["id", "value"])]])],
+  ["validation", content([], [["constraint", content(["name", "config"])]])],
+  ["value", content(["id", "name"])],
+]);
+
+const formData: Content = content(["businessKey"], [["formField", formField]]);
+
+/**
+ * Refuses whatever `element` holds beyond `allowed`: an attribute outside its unqualified names, a child outside its
+ * names or in another namespace than the block's, and text other than whitespace; then checks each child likewise.
+ */
+function classify(ctx: ReadContext, owner: string | null, element: ElementRecord, allowed: Content, namespace: string | undefined): void {
+  const type = String(element.$type);
+  for (const [name, value] of Object.entries(element)) {
+    if (name.startsWith("$") || name === "xmlns" || name.startsWith("xmlns:") || value === undefined) continue;
+    if (name.includes(":") || !allowed.attributes.has(name)) {
+      throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, owner, `${type} ${name}`);
+    }
+  }
+  if (typeof element.$body === "string" && element.$body.trim() !== "") {
+    throw new ReadRefusal(ReadRefusalCode.UnknownExtension, owner, `${type} text`);
+  }
+  for (const child of asElementArray(element.$children) ?? []) {
+    const childContent = allowed.children.get(extensionLocalName(child));
+    if (childContent === undefined || extensionNamespaceOf(child, ctx.definitions) !== namespace) {
+      throw new ReadRefusal(ReadRefusalCode.UnknownExtension, owner, `${type} ${String(child.$type)}`);
+    }
+    classify(ctx, owner, child, childContent, namespace);
+  }
+}
+
+/** The validators the pinned engine registers by default (`ProcessEngineConfigurationImpl.java:2645-2654`). */
+const registeredValidators: ReadonlySet<string> = new Set(["min", "max", "minlength", "maxlength", "required", "readonly"]);
+
+const childrenNamed = (element: ElementRecord, localName: string): ReadonlyArray<ElementRecord> =>
+  (asElementArray(element.$children) ?? []).filter((child) => extensionLocalName(child) === localName);
+
+/**
+ * Records the constraints of a form field CIB refuses at deployment (`FormValidators.java:47-90`): a `validator` one
+ * without a `config`, or with an empty one, and one whose `name` no default validator has, an absent name included.
+ */
+function noteConstraints(ctx: ReadContext, owner: string | null, field: ElementRecord): void {
+  for (const constraint of childrenNamed(field, "validation").flatMap((validation) => childrenNamed(validation, "constraint"))) {
+    if (constraint.name === "validator") {
+      if (typeof constraint.config !== "string" || constraint.config.length === 0) {
+        ctx.noteDeploymentFact(DeploymentForm.ValidatorWithoutConfig, owner);
+      }
+    } else if (typeof constraint.name !== "string" || !registeredValidators.has(constraint.name)) {
+      ctx.noteDeploymentFact(DeploymentForm.ConstraintUnregistered, owner);
+    }
+  }
+}
+
+/** The `(id, type)` of each field of `element`'s `camunda:formData`, after classifying the whole block. */
+export function formFields(ctx: ReadContext, element: ElementRecord): KernelJson[] {
+  const owner = optionalId(element);
+  const blocks = ctx.extensions(element, "formData");
+  // CIB reads one block and refuses a second at deployment (`DefaultFormHandler.java:95`, `util/xml/Element.java:109-111`).
+  if (blocks.length > 1) ctx.noteDeploymentFact(DeploymentForm.FormDataRepeated, owner);
+  for (const block of blocks) classify(ctx, owner, block, formData, extensionNamespaceOf(block, ctx.definitions));
+  return blocks.flatMap((block) => childrenNamed(block, "formField")).map((field) => {
+    noteConstraints(ctx, owner, field);
+    // An absent id or type reads as empty, which admission refuses as CIB's deployment does (`work.user.formField`).
+    return [typeof field.id === "string" ? field.id : "", typeof field.type === "string" ? field.type : ""];
+  });
+}

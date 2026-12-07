@@ -1,6 +1,7 @@
-import { asElement, asElementArray } from "../moddle-graph.js";
+import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { envelopeFor, formRef, headerOf } from "./build.js";
+import { formFields } from "./form.js";
 import { activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, fieldInjections, keyed, operation } from "./binding.js";
 import {
   associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
@@ -13,7 +14,7 @@ import {
 } from "./model.js";
 import type { Built, ModelNode, QualifiedName, ReadContext } from "./model.js";
 import { readMultiInstance } from "./multi-instance.js";
-import { assertNever, ctor, DeploymentForm } from "./wire.js";
+import { assertNever, ctor } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
 const configuredHandlers: ReadonlyMap<string, string> = new Map([["urn:bpmn-lean:task-handler:probe-v1", operation("probe")]]);
@@ -66,44 +67,6 @@ function candidateList(ctx: ReadContext, element: ElementRecord, attribute: "can
 }
 
 const optionalSource = (value: string | null): KernelJson => (value === null ? null : valueSource(value));
-
-/** The validators the pinned engine registers by default (`ProcessEngineConfigurationImpl.java:2645-2654`). */
-const registeredValidators: ReadonlySet<string> = new Set(["min", "max", "minlength", "maxlength", "required", "readonly"]);
-
-const localTag = (element: ElementRecord): string => String(element.$type).slice(String(element.$type).indexOf(":") + 1);
-
-/**
- * Records the constraints of a form field CIB refuses at deployment (`FormValidators.java:47-90`): a `validator` one
- * without a `config`, or with an empty one, and one whose `name` no default validator has, an absent name included.
- */
-function noteConstraints(ctx: ReadContext, owner: string | null, field: ElementRecord): void {
-  const validations = (asElementArray(field.$children) ?? []).filter((child) => localTag(child) === "validation");
-  for (const constraint of validations.flatMap((validation) => asElementArray(validation.$children) ?? [])) {
-    if (localTag(constraint) !== "constraint") continue;
-    if (constraint.name === "validator") {
-      if (typeof constraint.config !== "string" || constraint.config.length === 0) {
-        ctx.noteDeploymentFact(DeploymentForm.ValidatorWithoutConfig, owner);
-      }
-    } else if (typeof constraint.name !== "string" || !registeredValidators.has(constraint.name)) {
-      ctx.noteDeploymentFact(DeploymentForm.ConstraintUnregistered, owner);
-    }
-  }
-}
-
-function formFields(ctx: ReadContext, element: ElementRecord): KernelJson[] {
-  const blocks = ctx.extensions(element, "formData");
-  // CIB reads one block and refuses a second at deployment (`DefaultFormHandler.java:95`, `util/xml/Element.java:109-111`).
-  if (blocks.length > 1) ctx.noteDeploymentFact(DeploymentForm.FormDataRepeated, optionalId(element));
-  return blocks.flatMap((formData) => asElementArray(formData.$children) ?? [])
-    .map((field) => {
-      if (asElementArray(field.$children) !== undefined) {
-        ctx.noteNotCarried({ element: optionalId(element), fact: `camunda:formField ${String(field.id)} children` });
-        noteConstraints(ctx, optionalId(element), field);
-      }
-      // An absent id or type reads as empty, which admission refuses as CIB's deployment does (`work.user.formField`).
-      return [typeof field.id === "string" ? field.id : "", typeof field.type === "string" ? field.type : ""];
-    });
-}
 
 /**
  * The User Task's `documentation` joined as CIB joins it (`BpmnParse#parseDocumentation`): each text trimmed, a blank

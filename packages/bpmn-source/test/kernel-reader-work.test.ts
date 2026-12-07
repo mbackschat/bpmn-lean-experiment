@@ -16,13 +16,17 @@ import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source"
 
 type Json = Record<string, any>;
 
-async function workOf(task: string): Promise<Json> {
+async function readOf(task: string) {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" xmlns:x="urn:x" id="D" targetNamespace="urn:t">
 <bpmn:process id="P" isExecutable="true">${task}</bpmn:process></bpmn:definitions>`;
-  const result = await readKernelProgram({
+  return readKernelProgram({
     bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
   }, kernelProfileOptions([]));
+}
+
+async function workOf(task: string): Promise<Json> {
+  const result = await readOf(task);
   assert.equal(result.kind, "read", JSON.stringify(result));
   const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
   const element = program.elements.find((entry: Json) => (Object.values(entry)[0] as Json).header.id === "U");
@@ -42,6 +46,43 @@ test("a form field's id and type are read as declared", async () => {
 test("a form field without an id or type reads as empty", async () => {
   assert.deepEqual(await formFieldsOf(`<camunda:formField type="string"/><camunda:formField id="route"/>`), [["", "string"], ["route", ""]]);
 });
+
+const userTaskForm = (formData: string): string =>
+  `<bpmn:userTask id="U"><bpmn:extensionElements>${formData}</bpmn:extensionElements></bpmn:userTask>`;
+
+test("a form's business key and its fields' details are inert: read nowhere, refused nowhere", async () => {
+  const result = await readOf(userTaskForm(`<camunda:formData businessKey="route">
+<camunda:formField id="route" type="enum" label="Route" defaultValue="a" datePattern="dd.MM.yyyy">
+<camunda:properties><camunda:property id="hint" value="h"/></camunda:properties>
+<camunda:validation><camunda:constraint name="required"/><camunda:constraint name="maxlength" config="9"/></camunda:validation>
+<camunda:value id="a" name="A"/><camunda:value id="b" name="B"/>
+</camunda:formField></camunda:formData>`));
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  const read = result as Extract<typeof result, { kind: "read" }>;
+  assert.deepEqual(read.notCarried, []);
+  const program = read.program as Json;
+  assert.deepEqual(program.retainedExtensions, []);
+  const element = program.elements.find((entry: Json) => (Object.values(entry)[0] as Json).header.id === "U");
+  assert.deepEqual(element.activity.payload.work.user.payload.formFields, [["route", "enum"]]);
+});
+
+for (const [name, attributes, fields, code, evidence] of [
+  ["an unknown field attribute", "", `<camunda:formField id="f" type="string" placeholder="p"/>`, "reader.unknownAttribute", "camunda:formField placeholder"],
+  ["a foreign field attribute", "", `<camunda:formField id="f" type="string" x:hint="p"/>`, "reader.unknownAttribute", "camunda:formField x:hint"],
+  ["an unknown form attribute", ` key="k"`, `<camunda:formField id="f" type="string"/>`, "reader.unknownAttribute", "camunda:formData key"],
+  ["a foreign field child", "", `<camunda:formField id="f" type="string"><x:hint/></camunda:formField>`, "reader.unknownExtension", "camunda:formField x:hint"],
+  ["an unknown field child", "", `<camunda:formField id="f" type="string"><camunda:hint/></camunda:formField>`, "reader.unknownExtension",
+    "camunda:formField camunda:hint"],
+  ["a foreign constraint", "", `<camunda:formField id="f" type="string"><camunda:validation><x:constraint name="required"/></camunda:validation></camunda:formField>`,
+    "reader.unknownExtension", "camunda:validation x:constraint"],
+  ["a form child other than a field", "", `<camunda:formProperty id="f"/>`, "reader.unknownExtension", "camunda:formData camunda:formProperty"],
+  ["text in a field", "", `<camunda:formField id="f" type="string">note</camunda:formField>`, "reader.unknownExtension", "camunda:formField text"],
+] as const) {
+  test(`${name} in a form is refused by the reader, never dropped`, async () => {
+    const result = await readOf(userTaskForm(`<camunda:formData${attributes}>${fields}</camunda:formData>`));
+    assert.deepEqual(result, { kind: "refused", code, element: "U", evidence });
+  });
+}
 
 test("a Script Task's camunda:resource is read beside an absent inline script", async () => {
   const work = await workOf(`<bpmn:scriptTask id="U" scriptFormat="javascript" camunda:resource="scripts/total.js"/>`);

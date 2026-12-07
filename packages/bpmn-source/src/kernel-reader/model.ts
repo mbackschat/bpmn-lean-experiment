@@ -297,6 +297,10 @@ const localNameOf = (qualifiedName: string): string =>
 
 export const extensionLocalName = (element: ElementRecord): string => localNameOf(String(element.$type));
 
+/** The namespace an extension element's prefix is bound to, as `namespaceOf` resolves it. */
+export const extensionNamespaceOf = (element: ElementRecord, definitions: ElementRecord): string | undefined =>
+  namespaceOf(element, definitions, prefixOf(String(element.$type)));
+
 export function extensionValues(element: ElementRecord): ReadonlyArray<ElementRecord> {
   return list(asElement(element.extensionElements) ?? {}, "values");
 }
