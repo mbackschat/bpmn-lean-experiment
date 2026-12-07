@@ -6,7 +6,8 @@ import {
 } from "./model.js";
 import type { ReadContext } from "./model.js";
 import {
-  compareIds, ctor, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, unread, variable,
+  compareIds, ctor, DeploymentForm, expressionSource, foreign, literalSource, mapping, MappingSyntax, stringLiteral, unread,
+  variable,
 } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
@@ -238,6 +239,8 @@ function direction(owner: string | null, parameters: ReadonlyArray<ElementRecord
  */
 export function inputOutputParameters(ctx: ReadContext, element: ElementRecord): ParameterMappings {
   const blocks = ctx.extensions(element, "inputOutput");
+  // CIB reads one block and refuses a second at deployment (`BpmnParseUtil.java:71`, `util/xml/Element.java:109-111`).
+  if (blocks.length > 1) ctx.noteDeploymentFact(DeploymentForm.InputOutputRepeated, optionalId(element));
   const parameters = blocks.flatMap((block) => asElementArray(block.$children) ?? []);
   const named = (localName: string): ElementRecord[] => parameters
     .filter((parameter) => String(parameter.$type).endsWith(`:${localName}`));
@@ -441,7 +444,7 @@ export function variableCopies(element: ElementRecord, entries: ReadonlyArray<El
     } else if (typeof entry.target === "string") {
       // A `sourceExpression` fails on an absent name like any CIB expression (`ElValueProvider`); a `source` copy reads
       // null (CIB-EXT-0021). CIB reads `source` whenever it is present, the expression only without it
-      // (`BpmnParse.java:4136-4160`); an empty one is carried as written for admission (CIB-LIM-0078). A copy with
+      // (`BpmnParse.java:4136-4160`); an empty one is carried as written for admission (CIB-LIM-0074). A copy with
       // neither has no source, which CIB refuses at deployment (`:4165-4167`) and no profile gives a meaning. A `local`
       // copy is carried as `scopeLocal` for admission to refuse.
       const local = entry.local === "true";

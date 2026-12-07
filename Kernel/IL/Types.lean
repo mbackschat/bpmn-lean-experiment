@@ -412,6 +412,53 @@ structure RetainedExtension where
   -- guard-exception(19): only an inert extension passes admission, and an inert one's text has no effect.
   value : String
 
+/-- A form of the source that CIB Seven refuses deploying although BPMN 2.0.2 or the Camunda extension schema allows it,
+in content the IL deliberately carries nothing else of (AD7): inert root declarations, a second single-valued element,
+Diagram Interchange and form-field constraints. The reader records each as found, whatever the profile; admission
+refuses the first under `DeploymentErrors.cibDeployment` and reads none under `bpmnValidity`
+([CIB-LIM-0075](../../docs/CIB-BPMN-RELATION-REGISTER.md)). -/
+inductive DeploymentFactKind where
+  /-- A root Signal whose `name` an earlier root Signal has (`BpmnParse.java:478-482`). -/
+  | signalNameRepeated
+  /-- A root Signal without `id` (`BpmnParse.java:485-486`). -/
+  | signalWithoutId
+  /-- A root Signal without `name` (`BpmnParse.java:487-488`). -/
+  | signalWithoutName
+  /-- A root Error without `id` (`BpmnParse.java:505-506`). -/
+  | errorWithoutId
+  /-- A root Escalation without `id` (`BpmnParse.java:528-529`). -/
+  | escalationWithoutId
+  /-- A root Message whose `name` no JUEL parse reads (`BpmnParse.java:458-461`, `JuelExpressionManager.java:71-87`). -/
+  | messageNameUnparsed
+  /-- A root Signal whose `name` no JUEL parse reads (`BpmnParse.java:490`). -/
+  | signalNameUnparsed
+  /-- A second `bpmn:collaboration` of the Definitions (`BpmnParse.java:584`, `util/xml/Element.java:109-111`). -/
+  | collaborationRepeated
+  /-- A `bpmndi:BPMNPlane` without `bpmnElement` (`BpmnParse.java:4564-4566`). -/
+  | planeWithoutElement
+  /-- A `bpmndi:BPMNShape` without `bpmnElement` (`BpmnParse.java:4610-4612`). -/
+  | shapeWithoutElement
+  /-- A `bpmndi:BPMNEdge` without `bpmnElement` (`BpmnParse.java:4651-4653`). -/
+  | edgeWithoutElement
+  /-- A second `camunda:inputOutput` of one element (`BpmnParseUtil.java:71`, `util/xml/Element.java:109-111`). -/
+  | inputOutputRepeated
+  /-- A `camunda:inputOutput`, an empty one included, on an Event Sub-Process (`BpmnParse.java:4837-4840`). -/
+  | eventSubProcessInputOutput
+  /-- A second `camunda:formData` of one element (`DefaultFormHandler.java:95`, `util/xml/Element.java:109-111`). -/
+  | formDataRepeated
+  /-- A form field's `validator` constraint without a `config` or with an empty one (`FormValidators.java:52-57`). -/
+  | validatorWithoutConfig
+  /-- A form field's constraint whose `name` the pinned engine's default validator registry lacks
+  (`FormValidators.java:79-82`, `ProcessEngineConfigurationImpl.java:2645-2654`). -/
+  | constraintUnregistered
+
+/-- One recorded `DeploymentFactKind` and the source identifier of the element it is about: the Signal, Error,
+Escalation, Message, Collaboration or diagram element itself, the element holding the extension block, or the form's
+User Task; `none` where that element has no identifier. -/
+structure DeploymentFact where
+  kind : DeploymentFactKind
+  element : Option String
+
 /-- `processes` lists the called processes; every other parentless element belongs to the root process, whose
 declared item names are `variables` and whose ItemAwareElements are `declarations` (as `CalledProcess`'s). -/
 structure Program where
@@ -427,6 +474,8 @@ structure Program where
   decisionResources : List DecisionResource := []
   retainedExtensions : List RetainedExtension := []
   declarations : List ItemDecl := []
+  /-- The source forms CIB refuses deploying that the IL carries nothing else of, in source order. -/
+  deploymentFacts : List DeploymentFact := []
 
 /-! ## Queries
 

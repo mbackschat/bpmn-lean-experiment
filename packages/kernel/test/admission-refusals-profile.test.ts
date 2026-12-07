@@ -81,12 +81,6 @@ export const rows: readonly Row[] = [
     control: option({ timerZone: null }),
   },
   {
-    code: "profile.deploymentErrors.cibDeployment",
-    description: "CIB's deployment errors over forms BPMN 2.0.2 defines, before A1 classifies them (AD7)",
-    mutate: option({ deploymentErrors: "cibDeployment" }),
-    control: option({ deploymentErrors: "bpmnValidity" }),
-  },
-  {
     code: "profile.handlerEscalation.reentersHandler",
     description: "CIB's re-entry of a handler an Escalation from deeper inside it matches",
     mutate: option({ handlerEscalation: "reentersHandler" }),

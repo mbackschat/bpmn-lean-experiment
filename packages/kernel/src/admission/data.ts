@@ -7,7 +7,7 @@
  * ([expression semantics](../../../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#admission-at-core)).
  */
 import {
-  Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, assertNever, elementEnvelope, elementScope,
+  DeploymentErrors, Evaluator, ExpressionTag, InstanceCountTag, MappingDialect, assertNever, elementEnvelope, elementScope,
   firstOf, integerLexeme, multiInstanceCounterNames, programElement, programProcessOf, type Envelope, type Expression,
   type Flow, type Header, type ItemDecl, type ItemRef, type Mapping, type MultiInstance, type Program,
   type Value, ValueTag, unreadExpressionRefusal,
@@ -392,6 +392,67 @@ export function mappings(evaluator: Evaluator, site: Site, list: readonly Mappin
     if (refused !== null) return refused;
   }
   return null;
+}
+
+/** Whether a carried source is the empty String literal an empty `sourceExpression` reads as. */
+function emptyText(expression: Expression): boolean {
+  switch (expression.tag) {
+    case ExpressionTag.Literal:
+      switch (expression.value.tag) {
+        case ValueTag.String:
+          return expression.value.value.length === 0;
+        case ValueTag.Null:
+        case ValueTag.Bool:
+        case ValueTag.Int:
+        case ValueTag.Decimal:
+        case ValueTag.Double:
+        case ValueTag.Date:
+        case ValueTag.StringList:
+        case ValueTag.List:
+        case ValueTag.Map:
+          return false;
+      }
+      return assertNever(expression.value);
+    case ExpressionTag.SimpleBoolean:
+    case ExpressionTag.Variable:
+    case ExpressionTag.Juel:
+    case ExpressionTag.Foreign:
+    case ExpressionTag.Unread:
+      return false;
+  }
+  return assertNever(expression);
+}
+
+/** Whether a carried source reads the variable of the empty name, as an empty `source` does. */
+function emptyName(expression: Expression): boolean {
+  switch (expression.tag) {
+    case ExpressionTag.Variable:
+      return expression.name.length === 0;
+    case ExpressionTag.Literal:
+    case ExpressionTag.SimpleBoolean:
+    case ExpressionTag.Juel:
+    case ExpressionTag.Foreign:
+    case ExpressionTag.Unread:
+      return false;
+  }
+  return assertNever(expression);
+}
+
+/**
+ * A `camunda:in` or `camunda:out` copy of a Call or a Signal throw that CIB's strict call-parameter validation, its
+ * default, refuses at deployment (`BpmnParse.java:4124-4180`, CIB-LIM-0074): an empty `source`, carried as a read of the
+ * empty name, an empty `sourceExpression`, carried as the empty text, and an empty `target`. Refused under
+ * `DeploymentErrors.cibDeployment`; the standards reading copies them as carried. A Data Association is never one.
+ */
+function copyRefusal(errors: DeploymentErrors, entry: Mapping): string | null {
+  if (errors === DeploymentErrors.BpmnValidity || entry.dialect === MappingDialect.DataAssociation) return null;
+  if (entry.dialect === MappingDialect.CallVariable && emptyName(entry.source)) return "deployment.copy.emptySource";
+  if (entry.dialect === MappingDialect.IoParameter && emptyText(entry.source)) return "deployment.copy.emptySourceExpression";
+  return entry.target.length === 0 ? "deployment.copy.emptyTarget" : null;
+}
+
+export function copies(errors: DeploymentErrors, list: readonly Mapping[]): string | null {
+  return firstOf(list, (entry) => copyRefusal(errors, entry));
 }
 
 /**

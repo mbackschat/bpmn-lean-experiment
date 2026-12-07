@@ -159,7 +159,9 @@ def throwSite (program : Program) (header : Header) : Admission.Propagation.Thro
   let reading := subscriptionReading program (some header.id)
   { signalAddress := Admission.Subscriptions.signalAddress program.options reading false
     eventsExpression := Admission.Subscriptions.eventsExpression program.options reading
-    mappings := Admission.Data.mappings program.options.evaluator (typed program header [] (site program (some header.id)))
+    mappings := fun list =>
+      Admission.Data.mappings program.options.evaluator (typed program header [] (site program (some header.id))) list <|>
+        Admission.Data.copies program.options.deploymentErrors list
     handlerKey := Admission.Work.handlerKey program
     reference := compensationTarget program header }
 
@@ -280,7 +282,8 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
       (payload.work.call?.bind fun work =>
         Admission.Data.mappings program.options.evaluator (site program (some header.id)) work.inputs <|>
-          Admission.Data.mappings program.options.evaluator (site program (some header.id)) work.outputs) <|>
+          Admission.Data.mappings program.options.evaluator (site program (some header.id)) work.outputs <|>
+          Admission.Data.copies program.options.deploymentErrors (work.inputs ++ work.outputs)) <|>
       Admission.Work.activity program header payload <|>
       activityOrigin program header payload <|>
       handlerPlacement program header payload.envelope false <|>
@@ -422,6 +425,28 @@ def retainedExtension (options : ProfileOptions) (extension : RetainedExtension)
   if options.inertExtensions.any fun inert => inert.elementType == extension.elementType && inert.name == extension.name
   then none else some "extension.retained"
 
+/-- The code of a deployment fact under `DeploymentErrors.cibDeployment`, which refuses each such form as CIB's deployment
+does (CIB-LIM-0075); the standards reading refuses none, as BPMN 2.0.2 or the Camunda schema allows each. -/
+def deploymentFact (errors : DeploymentErrors) (kind : DeploymentFactKind) : Option String :=
+  if errors == .bpmnValidity then none
+  else some (match kind with
+    | .signalNameRepeated => "deployment.signal.nameRepeated"
+    | .signalWithoutId => "deployment.signal.withoutId"
+    | .signalWithoutName => "deployment.signal.unnamed"
+    | .errorWithoutId => "deployment.error.withoutId"
+    | .escalationWithoutId => "deployment.escalation.withoutId"
+    | .messageNameUnparsed => "deployment.message.nameSyntax"
+    | .signalNameUnparsed => "deployment.signal.nameSyntax"
+    | .collaborationRepeated => "deployment.collaboration.repeated"
+    | .planeWithoutElement => "deployment.diagram.planeWithoutElement"
+    | .shapeWithoutElement => "deployment.diagram.shapeWithoutElement"
+    | .edgeWithoutElement => "deployment.diagram.edgeWithoutElement"
+    | .inputOutputRepeated => "deployment.inputOutput.repeated"
+    | .eventSubProcessInputOutput => "deployment.inputOutput.eventSubProcess"
+    | .formDataRepeated => "deployment.formData.repeated"
+    | .validatorWithoutConfig => "deployment.formField.validatorWithoutConfig"
+    | .constraintUnregistered => "deployment.formField.constraintUnregistered")
+
 /-- A refusal code, and the element or flow it names when that element's or flow's own check refused. -/
 structure AdmissionRefusal where
   code : String
@@ -444,8 +469,8 @@ outside the profile's inert table, the carried DMN resources, then
 called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
 levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the instances of
 each loop, the units each element's run fans out to (`Admission.Flow.Concurrency.fanOutConflict`), the order of one closure's
-compensation records (`Admission.Flow.Order.unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal names of the whole program. A flow's, an element's or a loop's own
-refusal names it, so a host can point at the refused element. -/
+compensation records (`Admission.Flow.Order.unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal names of the whole program, and last the deployment facts, so a form another rule refuses keeps that rule's code. A flow's, an element's or a loop's own
+refusal names it, so a host can point at the refused element; a deployment fact names its source element. -/
 def admitLocated (program : Program) : Option AdmissionRefusal :=
   let elementId (element : Element) : String := element.header.id.value
   unlocated (Admission.Flow.references program) <|> unlocated (Admission.Scopes.membership program) <|>
@@ -467,7 +492,9 @@ def admitLocated (program : Program) : Option AdmissionRefusal :=
       { code, element := some subject.value, related := others.map (·.value) }) <|>
     unlocated (Admission.Subscriptions.startConditions program) <|>
     unlocated (Admission.Subscriptions.messageNames program.options (program.elements.flatMap (sites program messages))) <|>
-    unlocated (signalDeclarations program)
+    unlocated (signalDeclarations program) <|>
+    program.deploymentFacts.findSome? fun fact =>
+      (deploymentFact program.options.deploymentErrors fact.kind).map ({ code := ·, element := fact.element })
 
 /-- The code of the first refusal (`admitLocated`). -/
 def admit (program : Program) : Option String :=

@@ -43,6 +43,16 @@ const callsCopy = (suffix: string, boundarySource = "QB") => (program: Json): Js
   };
 };
 
+/**
+ * `T` calls the carried process `Q` (`QS → QE`) with the variable copies `copies`, read under the profile's
+ * `deploymentErrors`.
+ */
+const copying = (copies: Json, deploymentErrors: string) => (program: Json): Json => {
+  const called = task(activity("T", callWork({ calledElement: text("Q"), ...copies })))(withOptions(program, { deploymentErrors }));
+  return { ...withFlows(append(called, start("QS"), end("QE")), flow("q1", "QS", "QE")),
+    processes: [{ definition: definitionRef("Q"), children: ["QS", "QE"], variables: [], executable: true, declarations: [] }] };
+};
+
 /** `T` becomes a Sub-Process declaring `items`, with the envelope `env`, whose instance runs `TS → inner → TE`. */
 const declaring = (items: string[], inner: Json, env: Json = {}) => (program: Json): Json =>
   withFlows(append(task(scope("T", "embedded", { items }, env))(program), start("TS", null, [], "T"), inner, end("TE", "none", "T")),
@@ -441,6 +451,26 @@ export const rows: readonly Row[] = [
     description: "a Multi-Instance loop's collection association with a transformation",
     mutate: folding(mapping("items", foreign(), "dataAssociation")),
     control: folding(mapping("items", variable("items"), "dataAssociation")),
+  },
+  // CIB-LIM-0074: CIB's strict call-parameter validation refuses an empty source, sourceExpression or target
+  // (`BpmnParse.java:4124-4180`); the standards reading copies them as carried.
+  {
+    code: "deployment.copy.emptySource",
+    description: "a Call input copy with an empty source, under CIB's deployment errors",
+    mutate: copying({ inputs: [mapping("x", variable(""), "callVariable")] }, "cibDeployment"),
+    control: copying({ inputs: [mapping("x", variable(""), "callVariable")] }, "bpmnValidity"),
+  },
+  {
+    code: "deployment.copy.emptySourceExpression",
+    description: "a Call output copy with an empty sourceExpression, under CIB's deployment errors",
+    mutate: copying({ outputs: [mapping("x", literalValue({ kind: "string", value: "" }))] }, "cibDeployment"),
+    control: copying({ outputs: [mapping("x", literalValue({ kind: "string", value: "" }))] }, "bpmnValidity"),
+  },
+  {
+    code: "deployment.copy.emptyTarget",
+    description: "a Call input copy with an empty target, under CIB's deployment errors",
+    mutate: copying({ inputs: [mapping("", variable("y"), "callVariable")] }, "cibDeployment"),
+    control: copying({ inputs: [mapping("y", variable("y"), "callVariable")] }, "cibDeployment"),
   },
 ];
 

@@ -288,5 +288,6 @@
   "executable": true,
   "decisionResources": [],
   "retainedExtensions": [],
-  "declarations": []
+  "declarations": [],
+  "deploymentFacts": []
 }

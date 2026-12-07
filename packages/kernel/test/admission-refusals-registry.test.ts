@@ -1,14 +1,16 @@
 /**
  * Refusal tests of `admission-registry.ts`: the codes it owns (a compensation handler's origin, a called process's
- * binding) and the order in which it reports the first refusal: profile options, called processes, flows, then
- * elements in program order.
+ * binding, a deployment fact under CIB's deployment errors) and the order in which it reports the first refusal: profile
+ * options, called processes, flows, then elements in program order, and deployment facts last.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { admitLocated, decodeProgram } from "./lean-paired.ts";
 import {
   activity, append, base, compensationTrigger, conditionOn, definitionRef, elementId, end, endAfter, eventSubProcess, flow, foreign, loop, mapping, model, receiveWork,
   refusalOf, refusalTests, replace, scope, scriptWork, sendWork, serviceWork, start, task, text, userWork, variable, withFlows, withOptions, withOrigin,
+  wired,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
 
@@ -47,6 +49,18 @@ const calledWithoutStart = (program: Json): Json => {
 /** `E` becomes a Multiple End Event throwing an Error and an Escalation (BPMN 2.0.2 §10.5.1). */
 const multipleEnd = (alternatives: Array<Json | string>) => (program: Json): Json =>
   replace(program, "E", end("E", { error: { payload: { code: "E1", message: null } } }, null, alternatives));
+
+/** The program records the deployment fact `kind` about `element`, read under the profile's `deploymentErrors`. */
+const recording = (kind: string, element: string | null, deploymentErrors: string) => (program: Json): Json =>
+  withOptions({ ...program, deploymentFacts: [{ kind, element }] }, { deploymentErrors });
+
+/** One row per deployment fact: refused under `cibDeployment`, admitted under `bpmnValidity` (CIB-LIM-0075). */
+const deploymentRow = (code: string, kind: string, description: string): Row => ({
+  code,
+  description: `${description}, under CIB's deployment errors`,
+  mutate: recording(kind, "X", "cibDeployment"),
+  control: recording(kind, "X", "bpmnValidity"),
+});
 
 export const rows: readonly Row[] = [
   {
@@ -137,6 +151,22 @@ export const rows: readonly Row[] = [
     mutate: multipleEnd([{ escalation: { payload: { code: "X1" } } }]),
     control: multipleEnd([]),
   },
+  deploymentRow("deployment.signal.nameRepeated", "signalNameRepeated", "a root Signal repeating an earlier one's name"),
+  deploymentRow("deployment.signal.withoutId", "signalWithoutId", "a root Signal without an id"),
+  deploymentRow("deployment.signal.unnamed", "signalWithoutName", "a root Signal without a name"),
+  deploymentRow("deployment.error.withoutId", "errorWithoutId", "a root Error without an id"),
+  deploymentRow("deployment.escalation.withoutId", "escalationWithoutId", "a root Escalation without an id"),
+  deploymentRow("deployment.message.nameSyntax", "messageNameUnparsed", "a root Message whose name JUEL does not parse"),
+  deploymentRow("deployment.signal.nameSyntax", "signalNameUnparsed", "a root Signal whose name JUEL does not parse"),
+  deploymentRow("deployment.collaboration.repeated", "collaborationRepeated", "a second Collaboration"),
+  deploymentRow("deployment.diagram.planeWithoutElement", "planeWithoutElement", "a BPMNPlane without bpmnElement"),
+  deploymentRow("deployment.diagram.shapeWithoutElement", "shapeWithoutElement", "a BPMNShape without bpmnElement"),
+  deploymentRow("deployment.diagram.edgeWithoutElement", "edgeWithoutElement", "a BPMNEdge without bpmnElement"),
+  deploymentRow("deployment.inputOutput.repeated", "inputOutputRepeated", "a second camunda:inputOutput of one element"),
+  deploymentRow("deployment.inputOutput.eventSubProcess", "eventSubProcessInputOutput", "a camunda:inputOutput on an Event Sub-Process"),
+  deploymentRow("deployment.formData.repeated", "formDataRepeated", "a second camunda:formData of one element"),
+  deploymentRow("deployment.formField.validatorWithoutConfig", "validatorWithoutConfig", "a form field's validator constraint without a config"),
+  deploymentRow("deployment.formField.constraintUnregistered", "constraintUnregistered", "a form field constraint no default validator has"),
 ];
 
 refusalTests("registry", rows);
@@ -161,6 +191,15 @@ test("registry: a called process's population stamps are admitted, since the pop
   const renamed = { ...copied, flows: (copied.flows as Json[]).map((entry) => (entry.id === "QS_toEnd" ? flow("QS_toEnd@1", "QS@1", "QSEnd@1") : entry)),
     processes: (stamped.processes as Json[]).map((process) => ({ ...process, children: ["QS@1", "QSEnd@1"] })) };
   assert.equal(refusalOf(renamed), null);
+});
+
+test("registry: a deployment fact is refused last and names its source element", () => {
+  // The fact's own element is the refusal's; any other refusal of the program comes first, so it keeps its code.
+  const recorded = recording("collaborationRepeated", "C2", "cibDeployment");
+  const decoded = decodeProgram(wired(recorded(base())));
+  assert.ok(decoded.ok);
+  assert.deepEqual(admitLocated(decoded.value), { code: "deployment.collaboration.repeated", element: "C2", related: [] });
+  assert.equal(refusalOf(recorded(task(activity("T", sendWork()))(base()))), refusalOf(task(activity("T", sendWork()))(base())));
 });
 
 test("registry: profile options are refused before called processes, flows and elements", () => {

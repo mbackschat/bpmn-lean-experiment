@@ -142,6 +142,7 @@
       "CIB-LIM-0028",
       "CIB-LIM-0052",
       "CIB-LIM-0054",
+      "CIB-LIM-0075",
       "CIB-OP-0001",
       "CIB-OP-0005",
       "CIB-OP-0006",
@@ -209,7 +210,7 @@
     "conditionalStart": "submittedContext",
     "calledElementResolution": "cibKey",
     "messageThrowForms": "cibForms",
-    "deploymentErrors": "bpmnValidity",
+    "deploymentErrors": "cibDeployment",
     "handlerEscalation": "passesHandler",
     "taskDescription": "published",
     "soleConditionalOutflow": "evaluated",
@@ -586,5 +587,6 @@
   "executable": true,
   "decisionResources": [],
   "retainedExtensions": [],
-  "declarations": []
+  "declarations": [],
+  "deploymentFacts": []
 }

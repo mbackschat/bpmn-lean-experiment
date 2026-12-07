@@ -28,6 +28,7 @@ import {
   ConditionalStart,
   ContinuationFailure,
   CycleDialect,
+  DeploymentFactKind,
   DecisionResultMapping,
   DeliveryVariables,
   ElementTag,
@@ -657,6 +658,7 @@ const program = struct<Program>("Program", {
   decisionResources: list(decisionResource),
   retainedExtensions: list(struct("RetainedExtension", { name: qName, elementType: string, element: string, value: string })),
   declarations: list(itemDecl),
+  deploymentFacts: list(struct("DeploymentFact", { kind: members("DeploymentFactKind", DeploymentFactKind), element: option(string) })),
 });
 
 /** A kernel IL program, strictly (`Kernel.Codec.programFromJson`). */

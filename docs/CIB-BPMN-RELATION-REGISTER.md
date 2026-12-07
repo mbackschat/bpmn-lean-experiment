@@ -28,7 +28,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 | CIB interpretations of BPMN gaps or inconsistencies | 44 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 53 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 69 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 75 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -592,7 +592,7 @@ The repository-wide audit on 2026-07-24 found no previously visited observation 
 
 **Evidence:** At pinned `834a9874` CIB reads of the Definitions only `targetNamespace` and the namespace prefixes (`BpmnParse.java:388-397`), and parses DI after the processes (`:372-377`, `parseDiagramInterchangeElements` at `:4528`) only to give activities, lanes, participants and Sequence Flows their bounds and waypoints (`:4546-4654`); its repository builds a diagram layout by reading the deployed resource again (`RepositoryService.java:578`, `cmd/GetDeploymentProcessDiagramLayoutCmd.java:66`). The reader walks no element outside the `bpmn:` namespace, so nothing below `Definitions.diagrams` is read (`containment.ts`), and a program keeps only the source's digest. The retained [preserved-notation witness](../scenarios/user-task-preserved-notation/README.md) carries complete DI, `exporter` and `exporterVersion`, and CIB Seven `2.2.0` commits each of its steps.
 
-**Boundary:** `bpmndi:*`, `dc:*` and `di:*` content and the Definitions' `id`, `name`, `exporter` and `exporterVersion`. A diagram layout is a repository fact outside the instance observation contract; Product 2's diagram rendering is the platform's definition projection, with no semantic authority. Not covered: CIB refuses at deployment a `BPMNPlane`, `BPMNShape` or `BPMNEdge` without `bpmnElement`, which `BPMNDI.xsd` leaves optional, a shape or Sequence Flow edge naming no element, and a shape without `Bounds` (`BpmnParse.java:4546-4567`, `:4569-4625`, `:4627-4654`), which the reader admits under every profile; this deployment-outcome difference is not yet classified (**H**: read from the parser, not probed).
+**Boundary:** `bpmndi:*`, `dc:*` and `di:*` content and the Definitions' `id`, `name`, `exporter` and `exporterVersion`. A diagram layout is a repository fact outside the instance observation contract; Product 2's diagram rendering is the platform's definition projection, with no semantic authority. A `bpmnElement` naming no element, or an empty one, is refused by the reader under every profile as an unresolved reference (`source.reference`), as CIB refuses a shape or Sequence Flow edge naming no element. A `BPMNPlane`, `BPMNShape` or `BPMNEdge` without `bpmnElement` is CIB-LIM-0078's. Not covered: CIB refuses at deployment a shape without `Bounds` (`BpmnParse.java:4569-4625`), which the reader admits under every profile; this deployment-outcome difference is not yet classified (**H**: read from the parser, not probed).
 
 ### CIB-AGR-0029 — Lane Sets and Lanes are inert
 
@@ -632,7 +632,7 @@ The repository-wide audit on 2026-07-24 found no previously visited observation 
 
 **Evidence:** At pinned `834a9874` CIB collects every element's id (`BpmnParse.java:384-386`) only to accept an Association or DI end that names an element it parses no activity for (`:864-866`, `:4601`, `:4644`). The reader resolves references by identifier and carries an executed or addressed element's identifier through the row of its concrete type.
 
-**Boundary:** The `id` of Event Definitions, Errors, Escalations, Input and Output Sets, associations, expressions and every other element without an identifier row of its own (`BaseElement.id`, `InputSet.id`, `OutputSet.id`). Identifiers inside another inert group are that group's.
+**Boundary:** The `id` of Event Definitions, Errors, Escalations, Input and Output Sets, associations, expressions and every other element without an identifier row of its own (`BaseElement.id`, `InputSet.id`, `OutputSet.id`). Identifiers inside another inert group are that group's. The value is inert, its presence not for CIB: CIB refuses deploying a root Signal, Error or Escalation without `id` (`BpmnParse.java:486`, `:506`, `:529`), which CIB-LIM-0076 classifies.
 
 ### CIB-AGR-0033 — a Process's `processType` and `definitionalCollaborationRef` are inert
 
@@ -1228,7 +1228,8 @@ BPMN 2.0.2 gives a reusable EventDefinition (`eventDefinitionRef`, §10.5.1), a 
 - it has no reader for `eventDefinitionRef`: a catch carrying one fails to parse, and any other Event runs as a None Event;
 - it keeps one of several definitions by a precedence that depends on the position: Start `BpmnParse:1021-1040`; Event Sub-Process Start, Error first, `:1114`; Boundary `:3317-3347`; End `:3140` ff.; intermediate catch `:1535-1555`;
 - it never reads `parallelMultiple`, a Receive Task's `instantiate`, or an Event-Based Gateway's `instantiate` and `eventGatewayType`, so a gateway reached by a flow runs as a non-instantiating one;
-- it deploys no process whose `isExecutable` is absent or false on a new deployment (`BpmnParse:560-574`).
+- it deploys no process whose `isExecutable` is absent or false on a new deployment (`BpmnParse:560-574`);
+- it reads each definition kind of an Event as one child, so two definitions of one type on one Event fail the deployment where its `element` lookup throws (`util/xml/Element.java:104-112`), as a second Collaboration does (CIB-LIM-0077).
 
 The kernel refuses every one of these forms rather than imitate the erasure: admission refuses `event.definitionRef`, `event.multipleDefinitions`, `event.parallelMultiple`, `event.parallelMultiple.withoutDefinition`, `work.receive.instantiate`, `gateway.eventBased.instantiate` and `process.notExecutable`, whose facts the IL carries (`Subscription.definitionRefs`, `EventPayload.definitionRefs`, `Subscription.alternatives`, `Subscription.parallelMultiple`, `EventPayload.alternativeThrows`, `ReceiveWork.instantiate`, `GatewayKind.eventBased`, `Program.executable`, `CalledProcess.executable`).
 
@@ -1711,13 +1712,13 @@ BPMN 2.0.2 §10.4.2 executes an Activity's output Data Associations "When an Act
 
 ### CIB-LIM-0059 — CIB refuses `camunda:inputOutput` on an Event Sub-Process
 
-**Status:** Known CIB limitation within reviewed scope; selected by no profile, since the kernel refuses the same form at admission under every profile (`scope.eventSubProcess.ioParameter`); not a deviation
+**Status:** Known CIB limitation within reviewed scope; selected by no profile itself, since the kernel refuses a block with parameters at admission under every profile (`scope.eventSubProcess.ioParameter`) and an empty block through CIB-LIM-0075 (`deployment.inputOutput.eventSubProcess`); not a deviation
 
 `camunda:inputOutput` is a CIB extension BPMN 2.0.2 does not define. CIB Seven `2.2.0` accepts it on an ordinary embedded Sub-Process (CIB-EXT-0020) and refuses it at deployment on a Sub-Process with `triggeredByEvent="true"`, whatever parameters it holds, an empty block included. The kernel refuses an Event Sub-Process whose envelope carries an `ioParameter` mapping or which declares a local, under every profile.
 
 **Evidence:** Pinned `bpmn/parser/BpmnParse.java:4837-4840`, reached from `parseActivityInputOutput` (`:4788-4799`), and `bpmn/parser/BpmnParseUtil.java:70-78`, which returns a mapping for an empty block too; the kernel refuses the witness `event-subprocess-entry` of [input-mapping-contexts](../scenarios/open-rows/input-mapping-contexts/README.md) (profile `cibseven-2.2.0`) with `scope.eventSubProcess.ioParameter`, and CIB refuses its deployment (retained from Verify run 43921697728).
 
-**Boundary:** Parameters on the Event Sub-Process itself; those of the Activities inside it stay admitted, and its Data Associations remain CIB-LIM-0013's. An empty `<camunda:inputOutput/>` reaches the IL as nothing, since the IL carries parameters and no block, so the kernel admits it while CIB refuses the deployment; an IL presence flag would close the difference if a corpus model ever holds one.
+**Boundary:** Parameters on the Event Sub-Process itself; those of the Activities inside it stay admitted, and its Data Associations remain CIB-LIM-0013's. An empty `<camunda:inputOutput/>` carries no parameter, so the reader records the block as a deployment fact (`Program.deploymentFacts`), which the CIB profiles refuse and the standards profile admits as an empty mapping.
 
 ### CIB-LIM-0060 — CIB links a compensation Association only from a scope holding its boundary and its handler
 
@@ -1862,13 +1863,63 @@ BPMN 2.0.2 lets a Sequence Flow whose `isImmediate` is false admit unmodeled Act
 
 ### CIB-LIM-0074 — CIB refuses a Call copy or an inputOutput parameter without a source, a target or a name
 
-**Status:** Known CIB limitation within reviewed scope; selected by no profile, since the reader refuses the absent forms under every profile (`reader.unknownAttributeValue`); not a deviation
+**Status:** Known CIB limitation within reviewed scope; selected by no profile itself, since the reader refuses the absent forms under every profile (`reader.unknownAttributeValue`) and the empty forms are refused through CIB-LIM-0075 (`deployment.copy.emptySource`, `deployment.copy.emptySourceExpression`, `deployment.copy.emptyTarget`); not a deviation
 
-`camunda:in`, `camunda:out` and `camunda:inputOutput` are CIB extensions BPMN 2.0.2 does not define (CIB-EXT-0020, CIB-EXT-0021, CIB-EXT-0040). With its strict Call-parameter validation, on by default (`disableStrictCallActivityValidation` false), CIB Seven `2.2.0` refuses deploying a `camunda:in` or `camunda:out` copy that names neither a `source` nor a `sourceExpression`, and an `inputParameter` or `outputParameter` without a `name` or with an empty one. A copy without a source has no value to copy, and a parameter without a name no variable to write, under any profile, so the reader refuses both as source it cannot represent; CIB refuses the same deployments, so no admitted model differs. A copy with both attributes copies its `source`, as CIB reads it.
+`camunda:in`, `camunda:out` and `camunda:inputOutput` are CIB extensions BPMN 2.0.2 does not define (CIB-EXT-0020, CIB-EXT-0021, CIB-EXT-0040). With its strict Call-parameter validation, on by default (`disableStrictCallActivityValidation` false), CIB Seven `2.2.0` refuses deploying a `camunda:in` or `camunda:out` copy that names neither a `source` nor a `sourceExpression`, and an `inputParameter` or `outputParameter` without a `name` or with an empty one. A copy without a source has no value to copy, and a parameter without a name no variable to write, under any profile, so the reader refuses both as source it cannot represent; CIB refuses the same deployments, so no admitted model differs. A copy with both attributes copies its `source`, as CIB reads it. An empty `source`, `sourceExpression` or `target` is a copy the Camunda schema allows and a reading exists for (a copy of the variable of the empty name, the empty text, a write to the variable of the empty name), which CIB also refuses deploying (`:4143`, `:4160`, `:4176`); the reader carries each as written, and admission refuses it under `DeploymentErrors.cibDeployment` only.
 
-**Evidence:** Pinned `bpmn/parser/BpmnParse.java:4124-4180` (`parseCallableElementProvider`: `source` read first, `sourceExpression` only without it, `:4165-4167` the missing source), reached from `:4071-4096` and `:4098-4115` for a Call and from `:3550` for a Signal throw; `bpmn/parser/BpmnParseUtil.java:117-122` and `:136-141` (a null or empty `name`), whose `BpmnParseException` `BpmnParse.java:4789-4793` adds as an error. The reader's refusal rows in `packages/bpmn-source/test/kernel-reader-refusals.test.ts` (**H**: CIB's refusal read from the parser, not probed; census probes J3b, J3e and K3g of A1 found both forms admitted, as copies of and writes to the variable named `undefined`).
+**Evidence:** Pinned `bpmn/parser/BpmnParse.java:4124-4180` (`parseCallableElementProvider`: `source` read first, `sourceExpression` only without it, `:4165-4167` the missing source), reached from `:4071-4096` and `:4098-4115` for a Call and from `:3550` for a Signal throw; `bpmn/parser/BpmnParseUtil.java:117-122` and `:136-141` (a null or empty `name`), whose `BpmnParseException` `BpmnParse.java:4789-4793` adds as an error. The reader's refusal rows in `packages/bpmn-source/test/kernel-reader-refusals.test.ts` (**H**: CIB's refusal read from the parser, not probed; census probes J3b, J3e and K3g of A1 found both forms admitted, as copies of and writes to the variable named `undefined`). The empty forms: the `deployment.copy.*` rows of `packages/kernel/test/admission-refusals-data.test.ts` and `admission-refusals-propagation.test.ts`, and census probes J3a, J3d and J3f, which the CIB profiles now refuse.
 
-**Boundary:** The absent attributes of a copy and the name of a scalar or structured parameter, on every element the reader reads them on. A copy without a `target` was already refused by the reader. Not covered: an empty `source`, `sourceExpression` or `target`, which the reader carries as written.
+**Boundary:** The absent attributes of a copy and the name of a scalar or structured parameter, on every element the reader reads them on, and the empty `source`, `sourceExpression` and `target` of a Call's or a Signal throw's copy. A copy without a `target` was already refused by the reader. Not covered: a `camunda:in` with an empty `businessKey` and a `camunda:out` with any `businessKey`, which the reader reads as the business key while CIB reads each as an ordinary copy (`BpmnParse.java:4080-4089`, `:4098-4115`), refused without a `source`.
+
+### CIB-LIM-0075 — CIB refuses deploying forms BPMN 2.0.2 or the Camunda schema allows
+
+**Status:** Known CIB limitation within reviewed scope; selected by the [`cibseven-2.2.0`](../profiles/cibseven-2.2.0/profile.json) and [`cibseven-2.2.0-scope-chain`](../profiles/cibseven-2.2.0-scope-chain/profile.json) profiles, which it gives `DeploymentErrors.cibDeployment`; not a deviation
+
+BPMN 2.0.2 decides what a conforming model is, and CIB Seven `2.2.0` refuses deploying some models it allows: forms BPMN leaves optional or unbounded, and forms of the Camunda extension schema its parser refuses. Each such class is classified in its own entry (CIB-LIM-0059's empty block, CIB-LIM-0074's empty copies, CIB-LIM-0076 to CIB-LIM-0079), and none is a deviation: CIB executes nothing for a model it refuses. A profile selecting this relation refuses each class at admission with that class's own code; the standards profile admits each, with the meaning BPMN gives it (an unreferenced declaration, a diagram, a form constraint are inert at the observation boundary). A form neither BPMN nor the Camunda schema defines is refused under every profile and is no entry of this relation.
+
+**Evidence:** The kernel's `deploymentFact` (`Kernel/AdmissionRegistry.lean`, `packages/kernel/src/admission-registry.ts`) and `Admission.Data.copies`, checked last so a form another rule refuses keeps that rule's code; the `deployment.*` rows of the kernel's admission refusal tests, each admitted under `bpmnValidity`; the census of CIB's `addError` sites of A1, whose remaining class B, C and D rows over admitted forms are the entries listed above.
+
+**Boundary:** The deployment outcome of the classes listed above. A class of CIB's deployment errors that a later census finds admitted gains its own entry and code through this relation, never a profile identifier. The facts the IL carries for these classes are recorded under every profile (`Program.deploymentFacts`); only admission reads the option.
+
+### CIB-LIM-0076 — CIB refuses root Signals, Errors and Escalations without an identifier, a Signal name repeated or unnamed, and an unparsable Message or Signal name
+
+**Status:** Known CIB limitation within reviewed scope; selected by no profile itself, refused through CIB-LIM-0075 (`deployment.signal.nameRepeated`, `deployment.signal.withoutId`, `deployment.signal.unnamed`, `deployment.error.withoutId`, `deployment.escalation.withoutId`, `deployment.message.nameSyntax`, `deployment.signal.nameSyntax`); not a deviation
+
+BPMN 2.0.2 requires an `id` only on an element something references (Table 8.5, `BPMN-2.0.2.md:1796`), leaves a Signal's `name` optional (`tSignal`, `:8563`) and says nothing of two Signals of one name. CIB Seven `2.2.0` parses every root Signal, Error, Escalation and Message, referenced or not, and refuses deploying a Signal whose name an earlier Signal with an identifier and a name has, a Signal, Error or Escalation without `id`, a Signal without `name`, and a Message or Signal whose `name` its JUEL parser rejects (`createExpression` parses eagerly). An Event referencing such a declaration meets the existing rules first (`message.nameExpression`, `signal.*`); these codes cover what remains, an unreferenced declaration included.
+
+**Evidence:** Pinned `bpmn/parser/BpmnParse.java:454-462` (Messages, the name parsed at `:461`), `:476-492` (Signals: the repeated name at `:478-482`, compared only with the Signals stored, `:486` without `id`, `:488` without `name`, the name parsed at `:490`), `:503-507` (an Error without `id`), `:527-530` (an Escalation without `id`) and `el/JuelExpressionManager.java:71-87`; the reader records each fact for every root declaration (`rootDeploymentFacts`, `packages/bpmn-source/src/kernel-reader/index.ts`), tested in `packages/bpmn-source/test/kernel-reader-deployment-facts.test.ts`; census probes A3 to A7, K2d and K2e of A1, which the CIB profiles now refuse (**H**: CIB's refusal read from the parser, not probed).
+
+**Boundary:** Root Signals, Errors, Escalations and Messages. The reader judges a name unparsable when its own JUEL reader reads no expression from it, which also holds for a name whose `${}` body names a non-ASCII identifier that CIB's parser accepts (CIB-LIM-0009): such a name is refused under the CIB profiles though CIB deploys it.
+
+### CIB-LIM-0077 — CIB refuses a second Collaboration, a second `camunda:inputOutput` and a second `camunda:formData`
+
+**Status:** Known CIB limitation within reviewed scope; selected by no profile itself, refused through CIB-LIM-0075 (`deployment.collaboration.repeated`, `deployment.inputOutput.repeated`, `deployment.formData.repeated`); not a deviation
+
+BPMN 2.0.2 lets a Definitions hold any number of root elements, Collaborations included (`BPMN-2.0.2.md:1742`, `:4100`), and the Camunda extension schema does not bound the extension elements of one element. CIB Seven `2.2.0` reads each of these as a single child: its `element` lookup throws on a second child of the name, which fails the deployment. A second Collaboration is inert in the kernel, as the first is (CIB-AGR-0028's group), and a second block's parameters or fields are read with the first's.
+
+**Evidence:** Pinned `util/xml/Element.java:104-112` (`elementNS` throwing `ProcessEngineException` on more than one), reached from `bpmn/parser/BpmnParse.java:584` (`collaboration`), `bpmn/parser/BpmnParseUtil.java:71` (`inputOutput`) and `form/handler/DefaultFormHandler.java:95` (`formData`); the reader's facts (`kernel-reader-deployment-facts.test.ts`); census probes A8, O7, L5, L2, L2b and O6 of A1, which the CIB profiles now refuse (**H**: read from the parser, not probed).
+
+**Boundary:** A second Collaboration of the Definitions and a second block on one element the reader reads blocks on. Not covered: two event definitions of one type on one Event, which the same lookup throws on and admission refuses under every profile (`event.multipleDefinitions`, CIB-LIM-0008), and two `camunda:validation` or `camunda:properties` children of one form field, children the reader carries nothing of.
+
+### CIB-LIM-0078 — CIB refuses a `BPMNPlane`, `BPMNShape` or `BPMNEdge` without `bpmnElement`
+
+**Status:** Known CIB limitation within reviewed scope; selected by no profile itself, refused through CIB-LIM-0075 (`deployment.diagram.planeWithoutElement`, `deployment.diagram.shapeWithoutElement`, `deployment.diagram.edgeWithoutElement`); not a deviation
+
+`BPMNDI.xsd` leaves `bpmnElement` optional on a plane, a shape and an edge, and Diagram Interchange has no execution meaning (CIB-AGR-0028). CIB Seven `2.2.0` refuses deploying a diagram element without one, reading an empty attribute as an absent one. The kernel reads nothing else of the diagrams; the reader records each such element as a fact.
+
+**Evidence:** Pinned `bpmn/parser/BpmnParse.java:4528-4567` (the plane, `:4565`), `:4569-4612` (shapes, `:4611`) and `:4627-4653` (edges, `:4652`), and `../oss/omg-bpmn-2.0.2/machine-readable/BPMNDI.xsd` (`bpmnElement` with no `use="required"`); the reader's facts (`diagramDeploymentFacts`, `kernel-reader-deployment-facts.test.ts`); census probes K4b, K4f and K4g of A1, which the CIB profiles now refuse (**H**: read from the parser, not probed).
+
+**Boundary:** The absent attribute. An empty one names no element, which the reader refuses under every profile as an unresolved reference, as it does a `bpmnElement` naming no element. CIB checks shapes and edges only below a plane with `bpmnElement`; the reader records them under any plane, which refuses no further model, since the plane's own fact comes first. Not covered: a shape without `Bounds` and the other DI forms CIB-AGR-0028 lists.
+
+### CIB-LIM-0079 — CIB refuses a form field constraint that names no default validator, or a custom validator without a configuration
+
+**Status:** Known CIB limitation within reviewed scope; selected by no profile itself, refused through CIB-LIM-0075 (`deployment.formField.constraintUnregistered`, `deployment.formField.validatorWithoutConfig`); not a deviation
+
+`camunda:formData` is a CIB extension (CIB-EXT-0010) whose form field may hold `camunda:validation` constraints. The kernel carries no constraint (a field's children are a source fact not carried) and the Camunda extension schema bounds neither a constraint's `name` nor its `config`. CIB Seven `2.2.0` refuses deploying a constraint whose `name` is none of the validators its default configuration registers (`min`, `max`, `minlength`, `maxlength`, `required`, `readonly`), an absent name included, and a `validator` constraint whose `config` is absent or empty.
+
+**Evidence:** Pinned `impl/form/validator/FormValidators.java:47-90` (the `validator` constraint at `:52-57`, an unregistered name at `:79-82`), `impl/cfg/ProcessEngineConfigurationImpl.java:2645-2654` (the default registry), reached from `form/handler/DefaultFormHandler.java:177`; the reader's facts (`noteConstraints`, `packages/bpmn-source/src/kernel-reader/work.ts`; `kernel-reader-deployment-facts.test.ts`); census probes L1g and L1h of A1, which the CIB profiles now refuse (**H**: read from the parser, not probed).
+
+**Boundary:** The constraints of a User Task's form fields under the pinned default validator registry; an engine configuring further validators is outside the profile's declared environment.
 
 ## Extension register
 

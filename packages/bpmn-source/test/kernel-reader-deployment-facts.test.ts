@@ -1,0 +1,164 @@
+/**
+ * The reader's deployment facts (`Program.deploymentFacts`): each source form CIB refuses deploying although BPMN 2.0.2
+ * or the Camunda extension schema allows it, in content the IL carries nothing else of, recorded with the element it is
+ * about whatever the profile, and none recorded for the corrected form beside it. Admission alone decides by the
+ * profile's `deploymentErrors` (CIB-LIM-0075); the CIB line each form fails at is cited on its kind
+ * (`Kernel.DeploymentFactKind`).
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
+
+const namespaces = [
+  `xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"`,
+  `xmlns:camunda="http://camunda.org/schema/1.0/bpmn"`,
+  `xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"`,
+  `xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"`,
+  `xmlns:di="http://www.omg.org/spec/DD/20100524/DI"`,
+].join(" ");
+
+const flow = (id: string, source: string, target: string): string =>
+  `<bpmn:sequenceFlow id="${id}" sourceRef="${source}" targetRef="${target}"/>`;
+/** `S -> T -> E`, where `T` is the given Task element. */
+const around = (task: string): string =>
+  `<bpmn:startEvent id="S"/>${task}<bpmn:endEvent id="E"/>${flow("f1", "S", "T")}${flow("f2", "T", "E")}`;
+const plain = around(`<bpmn:task id="T"/>`);
+
+/** A Definitions of `roots`, the process `P` holding `body`, then `after` (diagrams, a second collaboration). */
+function model(body: string, roots = "", after = ""): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions ${namespaces} id="D" targetNamespace="urn:t">${roots}<bpmn:process id="P" isExecutable="true">${body}</bpmn:process>${after}</bpmn:definitions>`;
+}
+
+async function factsOf(xml: string, relations: readonly string[] = []): Promise<unknown> {
+  const read = await readKernelProgram({
+    bytes: new TextEncoder().encode(xml),
+    overlay: null,
+    profile: "deployment-facts",
+    limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+  }, kernelProfileOptions(relations));
+  assert.equal(read.kind, "read", JSON.stringify(read));
+  return (read as unknown as { program: { deploymentFacts: unknown } }).program.deploymentFacts;
+}
+
+const extensions = (inner: string): string => `<bpmn:extensionElements>${inner}</bpmn:extensionElements>`;
+const io = (inner = ""): string => `<camunda:inputOutput>${inner}</camunda:inputOutput>`;
+const userTask = (inner: string): string => around(`<bpmn:userTask id="T">${extensions(inner)}</bpmn:userTask>`);
+const field = (constraints: string): string =>
+  `<camunda:formData><camunda:formField id="f" type="string"><camunda:validation>${constraints}</camunda:validation></camunda:formField></camunda:formData>`;
+const diagram = (plane: string, shown: string): string =>
+  `<bpmndi:BPMNDiagram id="DG"><bpmndi:BPMNPlane id="PL"${plane}>${shown}</bpmndi:BPMNPlane></bpmndi:BPMNDiagram>`;
+const shape = (attributes: string): string =>
+  `<bpmndi:BPMNShape id="Sh"${attributes}><dc:Bounds x="0" y="0" width="10" height="10"/></bpmndi:BPMNShape>`;
+const edge = (attributes: string): string =>
+  `<bpmndi:BPMNEdge id="Ed"${attributes}><di:waypoint x="0" y="0"/><di:waypoint x="1" y="0"/></bpmndi:BPMNEdge>`;
+const collaboration = (id: string): string =>
+  `<bpmn:collaboration id="${id}"><bpmn:participant id="${id}p" processRef="P"/></bpmn:collaboration>`;
+/** `T` becomes an embedded Sub-Process beside the Event Sub-Process `K`, whose extension elements are `inner`. */
+const eventSubProcess = (inner: string): string => around(`<bpmn:subProcess id="T"><bpmn:startEvent id="TS"/><bpmn:endEvent id="TE"/>${flow("t1", "TS", "TE")}`
+  + `<bpmn:subProcess id="K" triggeredByEvent="true">${inner}<bpmn:startEvent id="KS"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1M</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:startEvent>`
+  + `<bpmn:endEvent id="KE"/>${flow("k1", "KS", "KE")}</bpmn:subProcess></bpmn:subProcess>`);
+
+type Row = Readonly<{ kind: string; element: string | null; description: string; recorded: string; control: string }>;
+
+const rows: readonly Row[] = [
+  {
+    kind: "signalNameRepeated", element: "G2", description: "a root Signal repeating an earlier Signal's name",
+    recorded: model(plain, `<bpmn:signal id="G1" name="g"/><bpmn:signal id="G2" name="g"/>`),
+    control: model(plain, `<bpmn:signal id="G1" name="g"/><bpmn:signal id="G2" name="h"/>`),
+  },
+  {
+    kind: "signalWithoutId", element: null, description: "a root Signal without an id",
+    recorded: model(plain, `<bpmn:signal name="g"/>`), control: model(plain, `<bpmn:signal id="G" name="g"/>`),
+  },
+  {
+    kind: "signalWithoutName", element: "G", description: "a root Signal without a name",
+    recorded: model(plain, `<bpmn:signal id="G"/>`), control: model(plain, `<bpmn:signal id="G" name="g"/>`),
+  },
+  {
+    kind: "errorWithoutId", element: null, description: "a root Error without an id",
+    recorded: model(plain, `<bpmn:error errorCode="X"/>`), control: model(plain, `<bpmn:error id="R" errorCode="X"/>`),
+  },
+  {
+    kind: "escalationWithoutId", element: null, description: "a root Escalation without an id",
+    recorded: model(plain, `<bpmn:escalation escalationCode="X"/>`), control: model(plain, `<bpmn:escalation id="X1" escalationCode="X"/>`),
+  },
+  {
+    kind: "messageNameUnparsed", element: "M", description: "an unreferenced root Message whose name JUEL does not parse",
+    recorded: model(plain, `<bpmn:message id="M" name="\${a +}"/>`), control: model(plain, `<bpmn:message id="M" name="\${a + 1}"/>`),
+  },
+  {
+    kind: "signalNameUnparsed", element: "G", description: "an unreferenced root Signal whose name JUEL does not parse",
+    recorded: model(plain, `<bpmn:signal id="G" name="\${a +}"/>`), control: model(plain, `<bpmn:signal id="G" name="\${a + 1}"/>`),
+  },
+  {
+    kind: "collaborationRepeated", element: "C2", description: "a second Collaboration",
+    recorded: model(plain, collaboration("C1") + collaboration("C2")), control: model(plain, collaboration("C1")),
+  },
+  {
+    kind: "planeWithoutElement", element: "PL", description: "a BPMNPlane without bpmnElement",
+    recorded: model(plain, "", diagram("", "")), control: model(plain, "", diagram(` bpmnElement="P"`, "")),
+  },
+  {
+    kind: "shapeWithoutElement", element: "Sh", description: "a BPMNShape without bpmnElement",
+    recorded: model(plain, "", diagram(` bpmnElement="P"`, shape(""))),
+    control: model(plain, "", diagram(` bpmnElement="P"`, shape(` bpmnElement="T"`))),
+  },
+  {
+    kind: "edgeWithoutElement", element: "Ed", description: "a BPMNEdge without bpmnElement",
+    recorded: model(plain, "", diagram(` bpmnElement="P"`, edge(""))),
+    control: model(plain, "", diagram(` bpmnElement="P"`, edge(` bpmnElement="f1"`))),
+  },
+  {
+    kind: "inputOutputRepeated", element: "T", description: "a second camunda:inputOutput of one element",
+    recorded: model(userTask(io() + io())), control: model(userTask(io())),
+  },
+  {
+    kind: "eventSubProcessInputOutput", element: "K", description: "an empty camunda:inputOutput on an Event Sub-Process",
+    recorded: model(eventSubProcess(extensions(io()))), control: model(eventSubProcess("")),
+  },
+  {
+    kind: "formDataRepeated", element: "T", description: "a second camunda:formData of one element",
+    recorded: model(userTask(`<camunda:formData/><camunda:formData/>`)), control: model(userTask(`<camunda:formData/>`)),
+  },
+  {
+    kind: "validatorWithoutConfig", element: "T", description: "a form field's validator constraint with an empty config",
+    recorded: model(userTask(field(`<camunda:constraint name="validator" config=""/>`))),
+    control: model(userTask(field(`<camunda:constraint name="validator" config="org.example.Check"/>`))),
+  },
+  {
+    kind: "constraintUnregistered", element: "T", description: "a form field constraint no default validator has",
+    recorded: model(userTask(field(`<camunda:constraint name="pattern" config="x"/>`))),
+    control: model(userTask(field(`<camunda:constraint name="maxlength" config="3"/>`))),
+  },
+];
+
+for (const row of rows) {
+  test(`deployment facts: ${row.description} is recorded as ${row.kind}`, async () => {
+    assert.deepEqual(await factsOf(row.recorded), [{ kind: row.kind, element: row.element }]);
+    // The reader records the same fact under a CIB profile: it reads no profile option to find one.
+    assert.deepEqual(await factsOf(row.recorded, ["CIB-LIM-0075"]), [{ kind: row.kind, element: row.element }]);
+    assert.deepEqual(await factsOf(row.control), [], "the corrected form records none");
+  });
+}
+
+test("deployment facts: a Signal repeating a name is recorded once per Signal, and only after an earlier Signal with an id", async () => {
+  // CIB compares a Signal only with the Signals it stored, each having an id and a name (`BpmnParse.java:478-492`).
+  assert.deepEqual(await factsOf(model(plain, `<bpmn:signal name="g"/><bpmn:signal id="G2" name="g"/><bpmn:signal id="G3" name="g"/>`)),
+    [{ kind: "signalWithoutId", element: null }, { kind: "signalNameRepeated", element: "G3" }]);
+});
+
+test("deployment facts: a Shape whose bpmnElement is empty is refused by the reader under every profile, before any fact", async () => {
+  // CIB reads an empty attribute as an absent one (`BpmnParse.java:4610-4612`); the empty reference resolves to no element,
+  // which the reader refuses (a parser warning, or `source.reference` where a relation admits the warning).
+  for (const relations of [[], ["CIB-LIM-0075"]]) {
+    const read = await readKernelProgram({
+      bytes: new TextEncoder().encode(model(plain, "", diagram(` bpmnElement="P"`, shape(` bpmnElement=""`)))),
+      overlay: null,
+      profile: "deployment-facts",
+      limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    }, kernelProfileOptions(relations));
+    assert.equal(read.kind === "refused" ? read.element : read.kind, "Sh");
+  }
+});

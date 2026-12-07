@@ -5,7 +5,7 @@ import { FlowElementKind, containerItems, list, requireId, text } from "./model.
 import type { Built, ModelNode, ReadContext } from "./model.js";
 import { inputOutputParameters } from "./data.js";
 import { readActivityData } from "./work.js";
-import { assertNever, ctor } from "./wire.js";
+import { assertNever, ctor, DeploymentForm } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
 /** Children of one container: its own nodes in document order, then the compensation handlers it holds in subject order. */
@@ -57,6 +57,11 @@ function scopeKind(ctx: ReadContext, node: ModelNode, kind: ScopeKind): KernelJs
 export function readScope(ctx: ReadContext, node: ModelNode, kind: ScopeKind): Built {
   const id = requireId(node.element);
   const data = readActivityData(ctx, node.element, true);
+  // CIB refuses `camunda:inputOutput` on an Event Sub-Process, an empty block included (`BpmnParse.java:4837-4840`),
+  // which the IL carries as no parameter at all.
+  if (node.element.triggeredByEvent === true && ctx.extensions(node.element, "inputOutput").length > 0) {
+    ctx.noteDeploymentFact(DeploymentForm.EventSubProcessInputOutput, id);
+  }
   const payload = {
     kind: scopeKind(ctx, node, kind),
     children: childIds(ctx, node.element),

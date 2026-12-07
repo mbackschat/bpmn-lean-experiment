@@ -180,6 +180,14 @@ export const rows: readonly Row[] = [
     control: (program) => throwing(signalThrow({ payload: [mapping("x", variable("y"), "callVariable")] }))(withOptions(program, carrying)),
   },
   {
+    // CIB-LIM-0074: a Signal throw's `camunda:in` copies pass CIB's call-parameter validation (`BpmnParse.java:3550`).
+    code: "deployment.copy.emptySource",
+    description: "a Signal throw copying the variable of an empty source, under CIB's deployment errors",
+    mutate: (program) => throwing(signalThrow({ payload: [mapping("x", variable(""), "callVariable")] }))(
+      withOptions(program, { ...carrying, deploymentErrors: "cibDeployment" })),
+    control: (program) => throwing(signalThrow({ payload: [mapping("x", variable(""), "callVariable")] }))(withOptions(program, carrying)),
+  },
+  {
     code: "throw.signal.payload",
     description: "a Signal throw copying variables where a Signal carries no data",
     mutate: throwing(signalThrow({ payload: [mapping("x", variable("y"), "callVariable")] })),

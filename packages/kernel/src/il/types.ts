@@ -577,6 +577,60 @@ export interface RetainedExtension {
 }
 
 /**
+ * A form of the source that CIB Seven refuses deploying although BPMN 2.0.2 or the Camunda extension schema allows it,
+ * in content the IL deliberately carries nothing else of (AD7): inert root declarations, a second single-valued element,
+ * Diagram Interchange and form-field constraints. The reader records each as found, whatever the profile; admission
+ * refuses the first under `DeploymentErrors.cibDeployment` and reads none under `bpmnValidity` (CIB-LIM-0075).
+ */
+export enum DeploymentFactKind {
+  /** A root Signal whose `name` an earlier root Signal has (`BpmnParse.java:478-482`). */
+  SignalNameRepeated = "signalNameRepeated",
+  /** A root Signal without `id` (`BpmnParse.java:485-486`). */
+  SignalWithoutId = "signalWithoutId",
+  /** A root Signal without `name` (`BpmnParse.java:487-488`). */
+  SignalWithoutName = "signalWithoutName",
+  /** A root Error without `id` (`BpmnParse.java:505-506`). */
+  ErrorWithoutId = "errorWithoutId",
+  /** A root Escalation without `id` (`BpmnParse.java:528-529`). */
+  EscalationWithoutId = "escalationWithoutId",
+  /** A root Message whose `name` no JUEL parse reads (`BpmnParse.java:458-461`, `JuelExpressionManager.java:71-87`). */
+  MessageNameUnparsed = "messageNameUnparsed",
+  /** A root Signal whose `name` no JUEL parse reads (`BpmnParse.java:490`). */
+  SignalNameUnparsed = "signalNameUnparsed",
+  /** A second `bpmn:collaboration` of the Definitions (`BpmnParse.java:584`, `util/xml/Element.java:109-111`). */
+  CollaborationRepeated = "collaborationRepeated",
+  /** A `bpmndi:BPMNPlane` without `bpmnElement` (`BpmnParse.java:4564-4566`). */
+  PlaneWithoutElement = "planeWithoutElement",
+  /** A `bpmndi:BPMNShape` without `bpmnElement` (`BpmnParse.java:4610-4612`). */
+  ShapeWithoutElement = "shapeWithoutElement",
+  /** A `bpmndi:BPMNEdge` without `bpmnElement` (`BpmnParse.java:4651-4653`). */
+  EdgeWithoutElement = "edgeWithoutElement",
+  /** A second `camunda:inputOutput` of one element (`BpmnParseUtil.java:71`, `util/xml/Element.java:109-111`). */
+  InputOutputRepeated = "inputOutputRepeated",
+  /** A `camunda:inputOutput`, an empty one included, on an Event Sub-Process (`BpmnParse.java:4837-4840`). */
+  EventSubProcessInputOutput = "eventSubProcessInputOutput",
+  /** A second `camunda:formData` of one element (`DefaultFormHandler.java:95`, `util/xml/Element.java:109-111`). */
+  FormDataRepeated = "formDataRepeated",
+  /** A form field's `validator` constraint without a `config` or with an empty one (`FormValidators.java:52-57`). */
+  ValidatorWithoutConfig = "validatorWithoutConfig",
+  /**
+   * A form field's constraint whose `name` the pinned engine's default validator registry lacks
+   * (`FormValidators.java:79-82`, `ProcessEngineConfigurationImpl.java:2645-2654`).
+   */
+  ConstraintUnregistered = "constraintUnregistered",
+}
+
+/**
+ * One recorded `DeploymentFactKind` and the source identifier of the element it is about: the Signal, Error, Escalation,
+ * Message, Collaboration or diagram element itself, the element holding the extension block, or the form's User Task;
+ * `null` where that element has no identifier.
+ */
+export interface DeploymentFact {
+  readonly kind: DeploymentFactKind;
+  readonly element: string | null;
+}
+
+/**
  * `processes` lists the called processes; every other parentless element belongs to the root process, whose declared
  * item names are `variables` and whose ItemAwareElements are `declarations` (as `CalledProcess`'s).
  */
@@ -593,6 +647,8 @@ export interface Program {
   readonly decisionResources: readonly DecisionResource[];
   readonly retainedExtensions: readonly RetainedExtension[];
   readonly declarations: readonly ItemDecl[];
+  /** The source forms CIB refuses deploying that the IL carries nothing else of, in source order. */
+  readonly deploymentFacts: readonly DeploymentFact[];
 }
 
 // Queries: read-only projections of a `Program`, in this module so that no module beyond the three hubs has more than

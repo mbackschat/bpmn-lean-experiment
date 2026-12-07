@@ -167,7 +167,6 @@ export function options(reach: Reach, selected: ProfileOptions): string | null {
   if (selected.callBindingTime === CallBindingTime.Invocation) return "profile.callBindingTime.invocation";
   if (selected.timerZone !== null) return "profile.timerZone";
   if (reach.abnormalScope && selected.abnormalScopeEnd === AbnormalScopeEnd.WithoutOutflow) return "profile.abnormalScopeEnd.withoutOutflow";
-  if (selected.deploymentErrors === DeploymentErrors.CibDeployment) return "profile.deploymentErrors.cibDeployment";
   if (selected.handlerEscalation === HandlerEscalation.ReentersHandler) return "profile.handlerEscalation.reentersHandler";
   if (selected.defaultRetryCycle !== null) return "profile.defaultRetryCycle";
   if (selected.inertExtensions.length > 0) return "profile.inertExtensions";

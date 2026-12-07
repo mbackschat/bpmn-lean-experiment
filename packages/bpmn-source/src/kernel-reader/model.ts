@@ -1,7 +1,7 @@
 import { asElement, asElementArray, readNamespaceUriForPrefix } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { compareIds } from "./wire.js";
-import type { KernelJson } from "./wire.js";
+import type { DeploymentForm, KernelJson } from "./wire.js";
 
 /** Stable refusal codes of the reader: parse, preservation and unknown or unrepresentable source shapes only. */
 export enum ReadRefusalCode {
@@ -239,6 +239,8 @@ export type ReadContext = Readonly<{
   attribute: (element: ElementRecord, localName: string) => string | null;
   extensions: (element: ElementRecord, localName: string) => ReadonlyArray<ElementRecord>;
   noteNotCarried: (fact: SourceFactNotCarried) => void;
+  /** Records a source form CIB refuses deploying (`Program.deploymentFacts`), once per form and element. */
+  noteDeploymentFact: (kind: DeploymentForm, element: string | null) => void;
 }>;
 
 export const camundaNamespace = "http://camunda.org/schema/1.0/bpmn";

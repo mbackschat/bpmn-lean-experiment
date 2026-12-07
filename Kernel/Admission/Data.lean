@@ -259,6 +259,32 @@ def mapping (evaluator : Evaluator) (site : Site) (entry : Mapping) : Option Str
 def mappings (evaluator : Evaluator) (site : Site) (list : List Mapping) : Option String :=
   list.findSome? (mapping evaluator site)
 
+/-- Whether a carried source is the empty String literal an empty `sourceExpression` reads as. -/
+def emptyText : Expression → Bool
+  | .literal value => match value with
+    | .string text => text.isEmpty
+    | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+  | .simpleBoolean _ | .variable _ | .juel _ | .foreign _ _ | .unread _ => false
+
+/-- Whether a carried source reads the variable of the empty name, as an empty `source` does. -/
+def emptyName : Expression → Bool
+  | .variable name => name.isEmpty
+  | .literal _ | .simpleBoolean _ | .juel _ | .foreign _ _ | .unread _ => false
+
+/-- A `camunda:in` or `camunda:out` copy of a Call or a Signal throw that CIB's strict call-parameter validation, its
+default, refuses at deployment (`BpmnParse.java:4124-4180`, CIB-LIM-0074): an empty `source`, carried as a read of the
+empty name, an empty `sourceExpression`, carried as the empty text, and an empty `target`. Refused under
+`DeploymentErrors.cibDeployment`; the standards reading copies them as carried. A Data Association is never one. -/
+def copyRefusal (errors : DeploymentErrors) (entry : Mapping) : Option String :=
+  if errors == .bpmnValidity || entry.dialect == .dataAssociation then none
+  else if entry.dialect == .callVariable && emptyName entry.source then some "deployment.copy.emptySource"
+  else if entry.dialect == .ioParameter && emptyText entry.source then some "deployment.copy.emptySourceExpression"
+  else if entry.target.isEmpty then some "deployment.copy.emptyTarget"
+  else none
+
+def copies (errors : DeploymentErrors) (list : List Mapping) : Option String :=
+  list.findSome? (copyRefusal errors)
+
 /-- A Standard Loop, which BPMN 2.0.2 gives operational semantics (§13.3.6) and pinned CIB never reads, so it runs the
 Activity once (`BpmnParse.java:1797-1801`, CIB-LIM-0067); refused under every profile while carried. -/
 def standardLoop (fields : Envelope) : Option String :=

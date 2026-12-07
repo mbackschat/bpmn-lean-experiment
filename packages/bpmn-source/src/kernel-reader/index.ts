@@ -34,8 +34,9 @@ import { requireClassified } from "./containment.js";
 import { childIds, readScope } from "./scopes.js";
 import { parseKernelSource } from "./source.js";
 import type { KernelSource } from "./source.js";
-import { assertNever, compareIds, defaultKernelProfileOptions } from "./wire.js";
-import type { KernelJson, KernelProfileOptions } from "./wire.js";
+import { parseJuel } from "./juel.js";
+import { assertNever, compareIds, defaultKernelProfileOptions, DeploymentForm } from "./wire.js";
+import type { DeploymentFactJson, KernelJson, KernelProfileOptions } from "./wire.js";
 import { calledQName, readActivity } from "./work.js";
 import { readDecisionResource } from "./decision.js";
 
@@ -93,6 +94,7 @@ function selectRootProcess(definitions: ElementRecord, processes: ReadonlyArray<
 
 function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<typeof parseKernelSource>>, scan: Scan,
   processes: ReadonlyArray<ElementRecord>, notCarried: SourceFactNotCarried[], namespaces: ReadonlySet<string | undefined>,
+  deploymentFacts: DeploymentFactJson[],
 ): ReadContext & { consumedBy: (element: ElementRecord) => ReadonlySet<string> } {
   const compensation = indexCompensation(scan.nodes, scan.containers);
   // Flows keep document order, never the identifiers', so every `outgoing` list is declaration order: CIB's branch
@@ -115,7 +117,64 @@ function createContext(definitions: ElementRecord, parsed: Awaited<ReturnType<ty
     inertAttributes: parsed.inertAttributes,
     expressionLanguage: Object.hasOwn(definitions, "expressionLanguage") ? text(definitions, "expressionLanguage") : null,
     noteNotCarried: (fact) => notCarried.push(fact),
+    noteDeploymentFact: (kind, element) => {
+      if (!deploymentFacts.some((fact) => fact.kind === kind && fact.element === element)) deploymentFacts.push({ kind, element });
+    },
   };
+}
+
+const stringAttribute = (element: ElementRecord, key: string): string | null =>
+  typeof element[key] === "string" ? element[key] : null;
+
+/**
+ * The root declarations CIB refuses deploying although BPMN 2.0.2 allows each, whether or not an Event references it
+ * (`BpmnParse.java:454-531`, `:584`): a Signal whose name an earlier named Signal with an identifier has, a Signal, Error
+ * or Escalation without an identifier, a Signal without a name, a Message or Signal name no JUEL parse reads, which
+ * `JuelExpressionManager#createExpression` rejects, and a second Collaboration.
+ */
+function rootDeploymentFacts(rootElements: ReadonlyArray<ElementRecord>, note: ReadContext["noteDeploymentFact"]): void {
+  const signalNames: string[] = [];
+  let collaborations = 0;
+  for (const element of rootElements) {
+    const id = stringAttribute(element, "id");
+    const name = stringAttribute(element, "name");
+    if (element.$type === "bpmn:Signal") {
+      if (name !== null && signalNames.includes(name)) note(DeploymentForm.SignalNameRepeated, id);
+      if (id === null) note(DeploymentForm.SignalWithoutId, null);
+      else if (name === null) note(DeploymentForm.SignalWithoutName, id);
+      else {
+        if (parseJuel(name) === null) note(DeploymentForm.SignalNameUnparsed, id);
+        signalNames.push(name);
+      }
+    } else if (element.$type === "bpmn:Message") {
+      if (name !== null && parseJuel(name) === null) note(DeploymentForm.MessageNameUnparsed, id);
+    } else if (element.$type === "bpmn:Error") {
+      if (id === null) note(DeploymentForm.ErrorWithoutId, null);
+    } else if (element.$type === "bpmn:Escalation") {
+      if (id === null) note(DeploymentForm.EscalationWithoutId, null);
+    } else if (element.$type === "bpmn:Collaboration") {
+      collaborations += 1;
+      if (collaborations > 1) note(DeploymentForm.CollaborationRepeated, id);
+    }
+  }
+}
+
+/**
+ * The Diagram Interchange elements CIB refuses deploying although `BPMNDI.xsd` leaves `bpmnElement` optional: a
+ * `BPMNPlane`, a `BPMNShape` or a `BPMNEdge` without one (`BpmnParse.java:4528-4654`). The reader reads nothing else of
+ * the diagrams (CIB-AGR-0028).
+ */
+function diagramDeploymentFacts(definitions: ElementRecord, note: ReadContext["noteDeploymentFact"]): void {
+  for (const diagram of asElementArray(definitions.diagrams) ?? []) {
+    const plane = asElement(diagram.plane);
+    if (plane === undefined) continue;
+    if (plane.bpmnElement === undefined) note(DeploymentForm.PlaneWithoutElement, stringAttribute(plane, "id"));
+    for (const shown of asElementArray(plane.planeElement) ?? []) {
+      if (shown.bpmnElement !== undefined) continue;
+      if (shown.$type === "bpmndi:BPMNShape") note(DeploymentForm.ShapeWithoutElement, stringAttribute(shown, "id"));
+      else if (shown.$type === "bpmndi:BPMNEdge") note(DeploymentForm.EdgeWithoutElement, stringAttribute(shown, "id"));
+    }
+  }
 }
 
 function readNode(ctx: ReadContext, node: ModelNode): Built {
@@ -247,8 +306,10 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
     const scan: Scan = { nodes: new Map(), flows: [], containers: [] };
     for (const process of processes) scanContainer(scan, process, null);
     const notCarried: SourceFactNotCarried[] = [];
+    const deploymentFacts: DeploymentFactJson[] = [];
     const extensionNamespaces = extensionNamespacesOf(options.relations);
-    const ctx = createContext(parsed.definitions, parsed, scan, processes, notCarried, extensionNamespaces);
+    const ctx = createContext(parsed.definitions, parsed, scan, processes, notCarried, extensionNamespaces, deploymentFacts);
+    rootDeploymentFacts(rootElements, ctx.noteDeploymentFact);
     const targetNamespace = targetNamespaceOf(parsed.definitions);
     const elements = buildProgramElements(ctx);
     // Read before the classification check, which refuses what no reading consumed (a condition's `camunda:resource`).
@@ -260,6 +321,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
         children: childIds(ctx, process), variables: declaredItems(process), executable: process.isExecutable === true,
         declarations: processDeclarations(process) }));
     requireClassified({ definitions: ctx.definitions, consumedBy: ctx.consumedBy, inertAttributes: ctx.inertAttributes, extensionNamespaces });
+    diagramDeploymentFacts(ctx.definitions, ctx.noteDeploymentFact);
     const program: KernelJson = {
       identity: {
         processId: requireId(ctx.rootProcess), namespace: targetNamespace, sourceSha256: parsed.sha256, profile: source.profile,
@@ -276,6 +338,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       // AD1: the reader still refuses every unconsumed extension attribute, so it retains none for admission.
       retainedExtensions: [],
       declarations: processDeclarations(ctx.rootProcess),
+      deploymentFacts: deploymentFacts.map((fact) => ({ ...fact })),
     };
     return { kind: "read", program, notCarried, versionTag };
   } catch (error: unknown) {

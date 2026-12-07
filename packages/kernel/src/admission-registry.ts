@@ -3,6 +3,8 @@
  * order. Only `run.ts` imports it.
  */
 import {
+  DeploymentErrors,
+  DeploymentFactKind,
   ElementTag,
   EventRoleTag,
   assertNever,
@@ -174,7 +176,8 @@ function throwSite(program: Program, header: Header): Propagation.ThrowSite {
   return {
     signalAddress: (signalRef, name) => Subscriptions.signalAddress(program.options, reading, false, signalRef, name),
     eventsExpression: (refusal, expression) => Subscriptions.eventsExpression(program.options, reading, refusal, expression),
-    mappings: (list) => Data.mappings(program.options.evaluator, typed(program, header, [], site(program, header.id)), list),
+    mappings: (list) => Data.mappings(program.options.evaluator, typed(program, header, [], site(program, header.id)), list) ??
+      Data.copies(program.options.deploymentErrors, list),
     handlerKey: (token) => Work.handlerKey(program, token),
     reference: (target) => compensationTarget(program, header, target),
   };
@@ -446,7 +449,8 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         () => (call === null
           ? null
           : Data.mappings(program.options.evaluator, site(program, header.id), call.inputs) ??
-            Data.mappings(program.options.evaluator, site(program, header.id), call.outputs)),
+            Data.mappings(program.options.evaluator, site(program, header.id), call.outputs) ??
+            Data.copies(program.options.deploymentErrors, [...call.inputs, ...call.outputs])),
         () => Work.activity(program, header, payload),
         () => activityOrigin(program, header, payload),
         () => handlerPlacement(program, header, payload.envelope, false),
@@ -666,6 +670,33 @@ function retainedExtension(options: ProfileOptions, extension: RetainedExtension
 }
 
 /**
+ * The code of a deployment fact under `DeploymentErrors.cibDeployment`, which refuses each such form as CIB's deployment
+ * does (CIB-LIM-0075); the standards reading refuses none, as BPMN 2.0.2 or the Camunda schema allows each.
+ */
+function deploymentFact(errors: DeploymentErrors, kind: DeploymentFactKind): string | null {
+  if (errors === DeploymentErrors.BpmnValidity) return null;
+  switch (kind) {
+    case DeploymentFactKind.SignalNameRepeated: return "deployment.signal.nameRepeated";
+    case DeploymentFactKind.SignalWithoutId: return "deployment.signal.withoutId";
+    case DeploymentFactKind.SignalWithoutName: return "deployment.signal.unnamed";
+    case DeploymentFactKind.ErrorWithoutId: return "deployment.error.withoutId";
+    case DeploymentFactKind.EscalationWithoutId: return "deployment.escalation.withoutId";
+    case DeploymentFactKind.MessageNameUnparsed: return "deployment.message.nameSyntax";
+    case DeploymentFactKind.SignalNameUnparsed: return "deployment.signal.nameSyntax";
+    case DeploymentFactKind.CollaborationRepeated: return "deployment.collaboration.repeated";
+    case DeploymentFactKind.PlaneWithoutElement: return "deployment.diagram.planeWithoutElement";
+    case DeploymentFactKind.ShapeWithoutElement: return "deployment.diagram.shapeWithoutElement";
+    case DeploymentFactKind.EdgeWithoutElement: return "deployment.diagram.edgeWithoutElement";
+    case DeploymentFactKind.InputOutputRepeated: return "deployment.inputOutput.repeated";
+    case DeploymentFactKind.EventSubProcessInputOutput: return "deployment.inputOutput.eventSubProcess";
+    case DeploymentFactKind.FormDataRepeated: return "deployment.formData.repeated";
+    case DeploymentFactKind.ValidatorWithoutConfig: return "deployment.formField.validatorWithoutConfig";
+    case DeploymentFactKind.ConstraintUnregistered: return "deployment.formField.constraintUnregistered";
+  }
+  return assertNever(kind);
+}
+
+/**
  * A refusal code, the element or flow it names when that element's or flow's own check refused, and the other elements
  * a refusal of several names: the second subject of a pair (`compensation.unorderedDependency`).
  */
@@ -697,8 +728,10 @@ function located<T>(items: readonly T[], id: (item: T) => string, check: (item: 
  * called-process bindings, the process levels' Event Sub-Processes, flows and elements in program order, the process
  * levels' start Events (after the elements, so an instantiating gateway or Receive Task names its own refusal), the instances
  * of each loop, the units each element's run fans out to (`admission/flow/concurrency.ts` `fanOutConflict`), the order of
- * one closure's compensation records (`admission/flow/order.ts` `unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal names of the whole program.
- * A flow's, an element's or a loop's own refusal names it, so a host can point at the refused element.
+ * one closure's compensation records (`admission/flow/order.ts` `unorderedRecords`), the Conditional starts of each process level, then the Message and the Signal names of the whole program,
+ * and last the deployment facts, so a form another rule refuses keeps that rule's code.
+ * A flow's, an element's or a loop's own refusal names it, so a host can point at the refused element; a deployment fact
+ * names its source element.
  */
 export function admitLocated(program: Program): AdmissionRefusal | null {
   const throws = program.elements.filter(reading(program).compensates);
@@ -728,6 +761,13 @@ export function admitLocated(program: Program): AdmissionRefusal | null {
     unlocated(() => Starts.startConditions(program)),
     unlocated(() => Subscriptions.messageNames(program.options, program.elements.flatMap((entry) => sites(program, messages, entry)))),
     unlocated(() => signalDeclarations(program)),
+    () => {
+      for (const fact of program.deploymentFacts) {
+        const code = deploymentFact(program.options.deploymentErrors, fact.kind);
+        if (code !== null) return { code, element: fact.element, related: [] };
+      }
+      return null;
+    },
   ]) {
     const refused = check();
     if (refused !== null) return refused;

@@ -27,6 +27,32 @@ export enum MappingSyntax {
   CallVariable = "callVariable",
 }
 
+/**
+ * A source form CIB refuses deploying that the IL carries nothing else of (`Kernel.DeploymentFactKind`), recorded under
+ * every profile; admission decides by the profile's `deploymentErrors`.
+ */
+export enum DeploymentForm {
+  SignalNameRepeated = "signalNameRepeated",
+  SignalWithoutId = "signalWithoutId",
+  SignalWithoutName = "signalWithoutName",
+  ErrorWithoutId = "errorWithoutId",
+  EscalationWithoutId = "escalationWithoutId",
+  MessageNameUnparsed = "messageNameUnparsed",
+  SignalNameUnparsed = "signalNameUnparsed",
+  CollaborationRepeated = "collaborationRepeated",
+  PlaneWithoutElement = "planeWithoutElement",
+  ShapeWithoutElement = "shapeWithoutElement",
+  EdgeWithoutElement = "edgeWithoutElement",
+  InputOutputRepeated = "inputOutputRepeated",
+  EventSubProcessInputOutput = "eventSubProcessInputOutput",
+  FormDataRepeated = "formDataRepeated",
+  ValidatorWithoutConfig = "validatorWithoutConfig",
+  ConstraintUnregistered = "constraintUnregistered",
+}
+
+/** One `Kernel.DeploymentFact`: the form and the source identifier of the element it is about, `null` without one. */
+export type DeploymentFactJson = Readonly<{ kind: DeploymentForm; element: string | null }>;
+
 /** An expression the kernel reads no text of (`Kernel.UnreadExpression`), which admission refuses. */
 export const unread = (form: KernelJson): KernelJson => ctor("unread", { form });
 export const mapping = (target: string, source: KernelJson, dialect: MappingSyntax, sources: readonly string[] = [],
@@ -191,9 +217,9 @@ export function kernelProfileOptions(relations: readonly string[]): KernelProfil
     conditionalStart: selects("CIB-EXT-0044") ? "submittedContext" : "refused",
     calledElementResolution: selects("CIB-EXT-0045") ? "cibKey" : "qualifiedName",
     messageThrowForms: selects("CIB-EXT-0039", "CIB-INT-0027") ? "cibForms" : "refused",
-    // No relation selects these yet: A1 classifies CIB's deployment errors (AD7), A4 the handler escalation reading, and
-    // the job model's stage the engine-wide default cycle (AD8); each alternative is refused at admission until then.
-    deploymentErrors: "bpmnValidity",
+    deploymentErrors: selects("CIB-LIM-0075") ? "cibDeployment" : "bpmnValidity",
+    // No relation selects these yet: A4 the handler escalation reading, and the job model's stage the engine-wide default
+    // cycle (AD8); each alternative is refused at admission until then.
     handlerEscalation: "passesHandler",
     taskDescription: selects("CIB-EXT-0050") ? "published" : "informational",
     soleConditionalOutflow: selects("CIB-EXT-0053") ? "evaluated" : "refused",

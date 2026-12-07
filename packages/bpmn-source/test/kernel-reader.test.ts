@@ -505,6 +505,7 @@ test("the profile options are the full record, each non-default selected by the 
     [["soleConditionalOutflow", "evaluated"], ["startOutflow", "endsPath"], ["levelEnd", "implicit"],
       ["linkCatchInflow", "passesOn"], ["gatewayFlows", "passThrough"]]);
   assert.equal(kernelProfileOptions(["CIB-EXT-0039"]).messageThrowForms, "cibForms");
+  assert.equal(kernelProfileOptions(["CIB-LIM-0075"]).deploymentErrors, "cibDeployment");
   assert.equal(kernelProfileOptions(["CIB-INT-0027"]).messageThrowForms, "cibForms");
   assert.equal(kernelProfileOptions(["CIB-INT-0014"]).multiInstanceBinding, "loopReferences");
   assert.equal(kernelProfileOptions(["CIB-EXT-0015"]).effectResultValues, "activityLocals");
