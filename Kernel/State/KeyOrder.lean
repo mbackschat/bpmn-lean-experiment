@@ -24,9 +24,9 @@ def keyOrderOpposite : Bool := false
 
 /-- `order` as the scope-led key orders give it, or its opposite in the opposite-key-order test build
 (`keyOrderOpposite`). Every scope-led key's order reads its scope-led head through an oriented order and orients the
-rest of its comparison, so that build reverses the whole order of every map keyed by such a key. Never inlined: the
-compiler folds the constant into an importer that inlines it, which that build, rebuilding this module alone, would then
-not reverse. -/
+rest of its comparison, so that build reverses the whole order of every map keyed by such a key. Never inlined, which
+keeps that build a rebuild of this module alone: an importer inlining it folds the constant into its own compiled code,
+so Lake rebuilds every importer (33 C files, measured 2026-12-07 on Lean v4.34.1), though the result still reverses. -/
 @[noinline] def orientKeyOrder (order : Ordering) : Ordering := bif keyOrderOpposite then order.swap else order
 
 /-- `cmp`, oriented (`orientKeyOrder`), with the fact the orders' lawfulness reads proved inline: orienting keeps which
