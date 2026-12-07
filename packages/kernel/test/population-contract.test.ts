@@ -57,13 +57,13 @@ test("a program admission refuses is a refused deployment, and an instance of it
 });
 
 test("each deployment takes the next source in deploy order, and a source the reader refused deploys refused", () => {
-  const result = run([program, { refused: "reader.factNotCarried" }, program], ["a", "b"], [
+  const result = run([program, { refused: "reader.unknownExtension" }, program], ["a", "b"], [
     { kind: "deploy", definitionRef: "a" }, { kind: "deploy", definitionRef: "b" }, { kind: "deploy", definitionRef: "a" }, instance("b", "I"),
   ]);
   const key = identity.processId;
   assert.deepEqual(result.deployments, [
     { deploymentId: 1, definitionRef: "a", versions: [{ key, version: 1 }], outcome: { kind: "deployed" } },
-    { deploymentId: 2, definitionRef: "b", versions: [], outcome: { kind: "deploymentRefused", code: "reader.factNotCarried" } },
+    { deploymentId: 2, definitionRef: "b", versions: [], outcome: { kind: "deploymentRefused", code: "reader.unknownExtension" } },
     { deploymentId: 3, definitionRef: "a", versions: [{ key, version: 2 }], outcome: { kind: "deployed" } },
   ]);
   assert.deepEqual(result.inputFailures, [{ commandId: "start-I", outcome: "rejected", code: "definition-not-deployed" }]);

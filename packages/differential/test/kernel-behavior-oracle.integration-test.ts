@@ -415,7 +415,7 @@ test("the Lean and TypeScript kernels agree on the population contract's deploym
     ["deployments and versions", [refused, program], ["a", "b"], [
       { kind: "deploy", definitionRef: "a", at: 3 }, instance("a", "I", 4), instance("b", "J"), instance("a", "K", 5, 5),
     ]],
-    ["a redeployed definition and a source the reader refused", [program, { refused: "reader.factNotCarried" }, program], ["a", "b"], [
+    ["a redeployed definition and a source the reader refused", [program, { refused: "reader.unknownExtension" }, program], ["a", "b"], [
       { kind: "deploy", definitionRef: "a", at: 1 }, { kind: "deploy", definitionRef: "b", at: 2 }, { kind: "deploy", definitionRef: "a", at: 3 },
       instance("a", "I", 4), instance("b", "J", 5),
     ]],
