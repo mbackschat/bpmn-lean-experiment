@@ -245,6 +245,14 @@
             "key": null,
             "fields": [],
             "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
           }
         }
       }
@@ -295,7 +303,15 @@
             "Flow_ToMapCollection",
             "Flow_ToNullCollection",
             "Flow_NoProbe"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1775,7 +1791,15 @@
           ],
           "outgoing": [
             "Flow_Merge_Done"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1802,7 +1826,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     }

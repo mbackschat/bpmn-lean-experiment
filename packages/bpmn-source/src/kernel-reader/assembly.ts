@@ -247,9 +247,10 @@ function copyOf(deployment: AssemblyDeployment, source: Source): Copy {
   };
   const members = elements.filter((element) => topLevel.has(top(string(headerFields(element)["id"], "element id"))));
   const owned = new Set(members.flatMap((element) => {
-    const [, args] = variant(element, "element");
-    const envelope = fields(args["payload"], "payload")["envelope"];
-    const boundaries = envelope === undefined ? [] : jsonList(fields(envelope, "envelope")["boundaries"], "boundaries");
+    const [tag, args] = variant(element, "element");
+    // Only an Activity's or a Sub-Process's envelope holds boundaries; an Event's or Gateway's is an `EventEnvelope`.
+    const bounded = tag === ElementKind.Activity || tag === ElementKind.Scope;
+    const boundaries = bounded ? jsonList(fields(fields(args["payload"], "payload")["envelope"], "envelope")["boundaries"], "boundaries") : [];
     const boundaryIds = boundaries.map((entry) => string(fields(entry, "boundary")["id"], "boundary id"));
     return [string(headerFields(element)["id"], "element id"), ...boundaryIds];
   }));

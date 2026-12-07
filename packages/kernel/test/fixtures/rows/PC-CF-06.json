@@ -132,6 +132,14 @@
             "key": null,
             "fields": [],
             "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
           }
         }
       }
@@ -163,7 +171,15 @@
           ],
           "outgoing": [
             "Flow_Merge_Review"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -272,7 +288,15 @@
             "Flow_Repeat",
             "Flow_Rework",
             "Flow_Exit"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -299,7 +323,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     }

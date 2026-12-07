@@ -246,6 +246,14 @@
             "key": null,
             "fields": [],
             "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
           }
         }
       }
@@ -420,6 +428,14 @@
             "key": null,
             "fields": [],
             "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
           }
         }
       }
@@ -506,7 +522,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -540,7 +564,15 @@
             "Flow_TaxResidency",
             "Flow_IdentityDocument",
             "Flow_Standard"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -609,6 +641,14 @@
             "key": null,
             "fields": [],
             "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
           }
         }
       }
@@ -695,7 +735,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -928,7 +976,15 @@
           ],
           "outgoing": [
             "Flow_ChecksComplete"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1014,7 +1070,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     }

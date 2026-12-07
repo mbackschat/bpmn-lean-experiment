@@ -245,6 +245,14 @@
             "key": null,
             "fields": [],
             "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
           }
         }
       }
@@ -268,7 +276,15 @@
           "outgoing": [
             "Flow_Fork_Race",
             "Flow_Fork_Select"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -295,7 +311,15 @@
           "outgoing": [
             "Flow_Race_Approval",
             "Flow_Race_Wait"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -334,8 +358,7 @@
                 "alternatives": [],
                 "parallelMultiple": false,
                 "definitionRefs": [],
-                "dataOutputs": [],
-                "retryCycles": []
+                "dataOutputs": []
               }
             }
           },
@@ -347,7 +370,15 @@
             "Flow_Approval_Done"
           ],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -386,8 +417,7 @@
                 "alternatives": [],
                 "parallelMultiple": false,
                 "definitionRefs": [],
-                "dataOutputs": [],
-                "retryCycles": []
+                "dataOutputs": []
               }
             }
           },
@@ -399,7 +429,15 @@
             "Flow_Wait_Done"
           ],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -429,7 +467,15 @@
           ],
           "outgoing": [
             "Flow_Done_Join"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -459,7 +505,15 @@
           "outgoing": [
             "Flow_Select_Fast",
             "Flow_Select_Standard"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -605,7 +659,15 @@
           ],
           "outgoing": [
             "Flow_Merge_Join"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -628,7 +690,15 @@
           ],
           "outgoing": [
             "Flow_Join_End"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -655,7 +725,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     }

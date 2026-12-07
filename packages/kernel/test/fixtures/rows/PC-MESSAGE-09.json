@@ -245,6 +245,14 @@
             "key": null,
             "fields": [],
             "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
           }
         }
       }
@@ -276,10 +284,6 @@
                     "payload": [],
                     "implementation": null,
                     "resultVariable": null,
-                    "inputs": [],
-                    "outputs": [],
-                    "asyncBefore": false,
-                    "asyncAfter": false,
                     "listeners": []
                   }
                 }
@@ -294,7 +298,15 @@
             "Flow_Shipped_Closed"
           ],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -325,10 +337,6 @@
                     "payload": [],
                     "implementation": null,
                     "resultVariable": null,
-                    "inputs": [],
-                    "outputs": [],
-                    "asyncBefore": false,
-                    "asyncAfter": false,
                     "listeners": []
                   }
                 }
@@ -341,7 +349,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     }

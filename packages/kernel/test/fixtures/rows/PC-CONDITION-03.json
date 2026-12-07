@@ -245,6 +245,14 @@
             "key": null,
             "fields": [],
             "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
           }
         }
       }
@@ -332,7 +340,15 @@
             "Flow_Gateway_Race_Catch_Approved",
             "Flow_Gateway_Race_Catch_Rejected",
             "Flow_Gateway_Race_Catch_Expired"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -388,8 +404,7 @@
                 "alternatives": [],
                 "parallelMultiple": false,
                 "definitionRefs": [],
-                "dataOutputs": [],
-                "retryCycles": []
+                "dataOutputs": []
               }
             }
           },
@@ -401,7 +416,15 @@
             "Flow_Catch_Approved_Approved"
           ],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -440,8 +463,7 @@
                 "alternatives": [],
                 "parallelMultiple": false,
                 "definitionRefs": [],
-                "dataOutputs": [],
-                "retryCycles": []
+                "dataOutputs": []
               }
             }
           },
@@ -453,7 +475,15 @@
             "Flow_Catch_Rejected_Rejected"
           ],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -492,8 +522,7 @@
                 "alternatives": [],
                 "parallelMultiple": false,
                 "definitionRefs": [],
-                "dataOutputs": [],
-                "retryCycles": []
+                "dataOutputs": []
               }
             }
           },
@@ -505,7 +534,15 @@
             "Flow_Catch_Expired_Expired"
           ],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -709,7 +746,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -736,7 +781,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -763,7 +816,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     }

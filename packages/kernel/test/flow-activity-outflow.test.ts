@@ -67,7 +67,7 @@ function program(shape: Shape): Json {
       conditionOrder: shape.conditionOrder ?? "afterOutputs",
     },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
       userTask("Review", ["To_Review"], branches.map((branch) => `To_${branch}`), shape.defaultD === true ? "To_D" : null,
         shape.routeOutput === undefined ? [] : [{ target: "route", source: { expression: { body: { literal: { value: { kind: "string", value: shape.routeOutput } } } } }, dialect: "ioParameter", sources: [], scopeLocal: false }]),
       ...branches.flatMap((branch) => [
@@ -75,7 +75,7 @@ function program(shape: Shape): Json {
         {
           event: {
             header: header(`End_${branch}`, "endEvent"),
-            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [] },
+            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
           },
         },
       ]),

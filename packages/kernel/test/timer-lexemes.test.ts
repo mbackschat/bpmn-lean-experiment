@@ -23,8 +23,9 @@ const catchEvent = (id: string, schedule: Json, incoming: string, outgoing: stri
   event: {
     header: header(id, "intermediateCatchEvent"),
     payload: {
-      role: { catch: { subscription: { trigger: { timer: { payload: { schedule, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [], retryCycles: [] } } },
+      role: { catch: { subscription: { trigger: { timer: { payload: { schedule, exclusive: null } } }, outputs: [], alternatives: [], parallelMultiple: false, definitionRefs: [], dataOutputs: [] } } },
       placement: "intermediate", incoming: [incoming], outgoing: [outgoing], alternativeThrows: [], definitionRefs: [],
+      envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] },
     },
   },
 });
@@ -32,9 +33,9 @@ const catchEvent = (id: string, schedule: Json, incoming: string, outgoing: stri
 /** `Start → [Delay →] Wait → End`; `Delay` waits `delay` first, so `Wait` arms at a later logical time. */
 function programJson(schedule: Json, delay: string | null): Json {
   const elements: Json[] = [
-    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["f0"], initiator: null, form: { key: null, fields: [], ref: null } } } },
+    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["f0"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
     catchEvent("Wait", schedule, delay === null ? "f0" : "f1", "f2"),
-    { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["f2"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
+    { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: ["f2"], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
   ];
   const flows: Json[] = [
     { id: "f0", source: "Start", target: delay === null ? "Wait" : "Delay", condition: null, immediate: true },

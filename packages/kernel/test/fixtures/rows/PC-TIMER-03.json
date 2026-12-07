@@ -245,6 +245,14 @@
             "key": null,
             "fields": [],
             "ref": null
+          },
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
           }
         }
       }
@@ -339,7 +347,15 @@
             "Flow_Gateway_Route_Host_Work",
             "Flow_Gateway_Route_Catch_Due",
             "Flow_Gateway_Route_Host_Remind"
-          ]
+          ],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -382,8 +398,7 @@
                 "alternatives": [],
                 "parallelMultiple": false,
                 "definitionRefs": [],
-                "dataOutputs": [],
-                "retryCycles": []
+                "dataOutputs": []
               }
             }
           },
@@ -395,7 +410,15 @@
             "Flow_Catch_Delay_Proceed_Catch"
           ],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -481,7 +504,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -558,13 +589,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": true,
                 "outgoing": [
                   "Flow_Limit_Handler_Limit"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               }
             ],
             "multiInstance": null,
@@ -663,7 +701,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -690,7 +736,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -733,8 +787,7 @@
                 "alternatives": [],
                 "parallelMultiple": false,
                 "definitionRefs": [],
-                "dataOutputs": [],
-                "retryCycles": []
+                "dataOutputs": []
               }
             }
           },
@@ -746,7 +799,15 @@
             "Flow_Catch_Due_Proceed_Date"
           ],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -832,7 +893,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -910,13 +979,20 @@
                   "alternatives": [],
                   "parallelMultiple": false,
                   "definitionRefs": [],
-                  "dataOutputs": [],
-                  "retryCycles": []
+                  "dataOutputs": []
                 },
                 "interrupting": false,
                 "outgoing": [
                   "Flow_Cadence_Handler_Cadence"
-                ]
+                ],
+                "envelope": {
+                  "asyncBefore": false,
+                  "asyncAfter": false,
+                  "exclusive": null,
+                  "retryCycles": [],
+                  "inputs": [],
+                  "outputs": []
+                }
               }
             ],
             "multiInstance": null,
@@ -1015,7 +1091,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     },
@@ -1042,7 +1126,15 @@
           ],
           "outgoing": [],
           "alternativeThrows": [],
-          "definitionRefs": []
+          "definitionRefs": [],
+          "envelope": {
+            "asyncBefore": false,
+            "asyncAfter": false,
+            "exclusive": null,
+            "retryCycles": [],
+            "inputs": [],
+            "outputs": []
+          }
         }
       }
     }

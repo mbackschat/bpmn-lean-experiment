@@ -64,21 +64,21 @@ function program(shape: Shape = {}): Json {
   const choice = (incoming: string): Json => ({
     gateway: {
       header: header("Choice", "exclusiveGateway"),
-      payload: { kind: { exclusive: { candidates: ["Never", "Nor"], default: null } }, incoming: [incoming], outgoing: ["Never", "Nor"] },
+      payload: { kind: { exclusive: { candidates: ["Never", "Nor"], default: null } }, incoming: [incoming], outgoing: ["Never", "Nor"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
     },
   });
   const never = { simpleBoolean: { body: { literal: { value: false } } } };
   const elements: Json[] = [
-    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [into], initiator: null, form: { key: null, fields: [], ref: null } } } },
+    { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: [into], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
     task,
     { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
       incoming: [...(shape.failingAfter === true ? [] : [outOf]), ...(shape.failingSibling === true || shape.failingAfter === true ? ["Never", "Nor"] : [])],
-      outgoing: [], alternativeThrows: [], definitionRefs: [] } } },
+      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
   ];
   const flows: Json[] = [{ id: outOf, source: "T", target: shape.failingAfter === true ? "Choice" : "End", condition: null, immediate: true }];
   if (shape.failingSibling === true) {
     elements.push(
-      { gateway: { header: header("Fork", "parallelGateway"), payload: { kind: "parallel", incoming: ["To_Fork"], outgoing: ["To_T", "To_Z"] } } },
+      { gateway: { header: header("Fork", "parallelGateway"), payload: { kind: "parallel", incoming: ["To_Fork"], outgoing: ["To_T", "To_Z"], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
       choice("To_Z"));
     flows.push({ id: "To_Fork", source: "Start", target: "Fork", condition: null, immediate: true },
       { id: "To_T", source: "Fork", target: "T", condition: null, immediate: true },

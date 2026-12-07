@@ -29,7 +29,7 @@ const throwing = (id: string): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent: null },
     payload: { role: { throw: { record: { escalation: { payload: { code: "X" } } } } }, placement: "intermediate", incoming: [],
-      outgoing: [], alternativeThrows: [], definitionRefs: [] },
+      outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
   },
 });
 

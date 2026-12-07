@@ -56,14 +56,14 @@ function program(shape: Shape): Json {
       ...(slice["options"] as Json), submission: "installsVariables", undeclaredWrite: "atInstanceRoot", conditionOrder: "beforeOutputs",
     },
     elements: [
-      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null } } } },
+      { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_Review"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } },
       userTask("Review", ["To_Review"], ["To_A", "To_D"], shape),
       ...branches.flatMap((branch) => [
         userTask(branch, [`To_${branch}`], [`End_${branch}_In`]),
         {
           event: {
             header: header(`End_${branch}`, "endEvent"),
-            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [] },
+            payload: { role: { throw: { record: "none" } }, placement: "finish", incoming: [`End_${branch}_In`], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
           },
         },
       ]),

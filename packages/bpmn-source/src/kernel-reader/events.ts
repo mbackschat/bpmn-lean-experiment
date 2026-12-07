@@ -1,6 +1,6 @@
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { asyncContinuations, fixed, headerOf, retryCycles } from "./build.js";
+import { eventEnvelope, fixed, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
 import { declaredImplementation, delegateRoot, effectBinding, fieldInjections, keyed } from "./binding.js";
 import {
@@ -79,7 +79,6 @@ function catchSubscription(ctx: ReadContext, event: ElementRecord, first: Elemen
       laterDefinitions(event).map((definition) => readTrigger(ctx, event, definition)), event.parallelMultiple === true,
       definitionRefs(event)) as Record<string, KernelJson>),
     dataOutputs: list(event, "dataOutputs").map(itemDecl),
-    retryCycles: retryCycles(ctx, event),
   };
 }
 
@@ -267,8 +266,8 @@ function executionListener(listener: ElementRecord): KernelJson {
 /**
  * CIB executes a Message throw with a declared implementation as a Service Task (`BpmnParse.java:1643-1653`,
  * `3174-3184`); without one it is an unbound pass-through. Beside a `camunda:delegateExpression` binding the throw
- * carries what else CIB would run, another implementation, a result variable, parameters, asynchronous continuations
- * and listeners, for admission to refuse. It has no field for the Message or Operation it names, which CIB never reads,
+ * carries what else CIB would run, another implementation, a result variable and listeners, for admission to refuse;
+ * its Event's parameters and asynchronous continuations are the Event's envelope's. It has no field for the Message or Operation it names, which CIB never reads,
  * so those are reported.
  */
 function messageThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRecord): KernelJson {
@@ -281,7 +280,6 @@ function messageThrow(ctx: ReadContext, event: ElementRecord, definition: Elemen
   if (reference(definition, "operationRef", "bpmn:Operation") !== null) {
     ctx.noteNotCarried({ element: optionalId(event), fact: "operationRef" });
   }
-  const parameters = inputOutputParameters(ctx, event);
   return {
     binding,
     keyed: declared !== null && keyed(ctx, definition),
@@ -290,9 +288,6 @@ function messageThrow(ctx: ReadContext, event: ElementRecord, definition: Elemen
     payload: eventInputs(ctx, event),
     implementation: declared === null || declared.name === "delegateExpression" ? null : declared.name,
     resultVariable: ctx.attribute(definition, "resultVariable"),
-    inputs: parameters.inputs,
-    outputs: parameters.outputs,
-    ...asyncContinuations(ctx, event),
     listeners: ctx.extensions(event, "executionListener").map(executionListener),
   };
 }
@@ -350,13 +345,19 @@ function readThrow(ctx: ReadContext, event: ElementRecord, definition: ElementRe
   return assertNever(kind);
 }
 
-/** `refs` are the Event's `definitionRefs`, `[]` for a catch, whose subscription carries them. */
+/**
+ * An intermediate catch or throw or an End Event; `refs` are its `definitionRefs`, `[]` for a catch, whose subscription
+ * carries them. CIB parses the `camunda:inputOutput` of each of them (`EventEnvelope`).
+ */
 function eventElement(ctx: ReadContext, node: ModelNode, sourceType: string, role: KernelJson, placement: string,
   refs: string[], alternativeThrows: KernelJson[] = []): Built {
   const id = requireId(node.element);
   return fixed(id, ctor("event", {
     header: headerOf(node, sourceType),
-    payload: { role, placement, incoming: ctx.incoming(id), outgoing: ctx.outgoing(id), alternativeThrows, definitionRefs: refs },
+    payload: {
+      role, placement, incoming: ctx.incoming(id), outgoing: ctx.outgoing(id), alternativeThrows, definitionRefs: refs,
+      envelope: eventEnvelope(ctx, node.element, inputOutputParameters(ctx, node.element)),
+    },
   }));
 }
 
@@ -375,7 +376,7 @@ function startSubscription(ctx: ReadContext, event: ElementRecord): KernelJson |
  */
 export function eventSubProcessSubscription(ctx: ReadContext, start: ElementRecord | undefined): KernelJson {
   if (start !== undefined) return catchSubscription(ctx, start, firstDefinition(start));
-  return { ...(subscription(unlistedDefinition("absent")) as Record<string, KernelJson>), dataOutputs: [], retryCycles: [] };
+  return { ...(subscription(unlistedDefinition("absent")) as Record<string, KernelJson>), dataOutputs: [] };
 }
 
 function readStart(ctx: ReadContext, node: ModelNode): Built {
@@ -387,6 +388,7 @@ function readStart(ctx: ReadContext, node: ModelNode): Built {
       outgoing: ctx.outgoing(id),
       initiator: ctx.attribute(node.element, "initiator"),
       form: formMetadata(ctx, node.element),
+      envelope: eventEnvelope(ctx, node.element, null),
     },
   }));
 }
@@ -442,6 +444,7 @@ function readBoundary(ctx: ReadContext, node: ModelNode): Built {
       subscription: catchSubscription(ctx, node.element, definition),
       interrupting,
       outgoing: ctx.outgoing(id),
+      envelope: eventEnvelope(ctx, node.element, null),
     },
   };
 }

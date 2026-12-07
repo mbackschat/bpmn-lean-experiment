@@ -200,9 +200,13 @@ def gatewayKind (program : Program) (payload : GatewayPayload) : Option String :
 selects nothing rolls back (CIB-INT-0012). One without an outgoing flow would consume every token it takes, where CIB
 deploys it and rolls back each activation (`InclusiveGatewayActivityBehavior#execute`, `stuckExecutionException`), so it
 is refused (PC-CF-04). An instantiating Event-Based Gateway starts its Process (BPMN 2.0.2 §10.6.6), which pinned CIB
-never reads (CIB-LIM-0008) (PC-BASIC-04). A kind's own refusal comes before `mergeOrSplit`. -/
+never reads (CIB-LIM-0008) (PC-BASIC-04). CIB refuses deploying an Event-Based Gateway marked `asyncAfter`
+(`BpmnParse.java:2103-2105`), refused under every profile (`gateway.eventBased.asyncAfter`). A kind's own refusal comes
+before `mergeOrSplit`. -/
 def gateway (program : Program) (payload : GatewayPayload) : Option String :=
-  gatewayKind program payload <|> mergeOrSplit program.options payload
+  gatewayKind program payload <|>
+    (if (routing payload).waits && payload.envelope.asyncAfter then some "gateway.eventBased.asyncAfter" else none) <|>
+    mergeOrSplit program.options payload
 
 /-- A condition is read on a conditional Gateway's candidates and on an Activity's or Scope's flows other than its
 default (BPMN 2.0.2 §13.3.1). Elsewhere it is refused: BPMN gives it no meaning on a default (§10.3.1 "SHALL be

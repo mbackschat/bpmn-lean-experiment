@@ -51,6 +51,7 @@ import {
   type DefinitionRef,
   type Header,
   type Envelope,
+  type EventEnvelope,
   type FormMetadata,
   formMetadataDeclaresForm,
   type Mapping,
@@ -185,6 +186,25 @@ export function jobs(fields: Envelope): string | null {
   if (cycles.some((list) => list.length > 1)) return "job.retryCycleRepeated";
   if (fields.exclusive !== null || (loop !== null && loop.exclusive !== null)) return "job.exclusive";
   if (cycles.some((list) => list.length > 0)) return "job.retryCycle";
+  return null;
+}
+
+/**
+ * What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads yet, so each is refused
+ * while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`), first
+ * (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable scope
+ * (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it; then the job settings in `jobs`' order; then an asynchronous continuation, refused as `asynchronous`
+ * names it for the element's position (`job.asynchronous.<position>`).
+ */
+export function eventEnvelope(asynchronous: string, finish: boolean, envelope: EventEnvelope): string | null {
+  if (finish && envelope.outputs.length > 0) return "event.inputOutput.endOutput";
+  if (envelope.inputs.length + envelope.outputs.length > 0) {
+    return "event.inputOutput";
+  }
+  if (envelope.retryCycles.length > 1) return "job.retryCycleRepeated";
+  if (envelope.exclusive !== null) return "job.exclusive";
+  if (envelope.retryCycles.length > 0) return "job.retryCycle";
+  if (envelope.asyncBefore || envelope.asyncAfter) return asynchronous;
   return null;
 }
 

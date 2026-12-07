@@ -12,7 +12,7 @@ import {
   errorTrigger, escalationTrigger, eventBased, eventSubProcess, flow, foreign, gateway, itemDecl, itemRef, juel, literalValue, loop, bool,
   mapping, message,
   qName, receiveWork, refusalTests, replace, scope, signal, simpleBoolean, start, task, unlisted, userWork, variable, computed, text,
-  withFlows, withOptions,
+  eventEnvelope, withEventEnvelope, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import { UnlistedTrigger } from "./lean-paired.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -55,6 +55,11 @@ const eventSubProcessOn = (trigger: Json | string, interrupting: boolean) => (pr
     interrupting ? withOptions(program, { abnormalScopeEnd: "completesNormally" }) : program);
 
 const named = message({ messageRef: "M", name: text("M") });
+
+/** `program` with `over` merged into the `EventEnvelope` of its element `id`. */
+const enveloped = (program: Json, id: string, over: Json): Json =>
+  ({ ...program, elements: (program.elements as Json[]).map((element) =>
+    (((Object.values(element)[0] as Json).header as Json).id === id ? withEventEnvelope(element, over) : element)) });
 
 /** `program` with `over` merged into every subscription its elements and boundaries carry. */
 const subscribed = (program: Json, over: Json): Json => {
@@ -763,20 +768,20 @@ export const rows: readonly Row[] = [
   {
     code: "job.retryCycle",
     description: "a catch Timer with a camunda:failedJobRetryTimeCycle",
-    mutate: (program) => subscribed(catching(duration("PT1S"))(program), { retryCycles: ["R5/PT1M"] }),
+    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: ["R5/PT1M"] })),
     control: catching(duration("PT1S")),
   },
   {
     code: "job.retryCycle",
     description: "a boundary Timer with a camunda:failedJobRetryTimeCycle",
-    mutate: (program) => subscribed(bounded(duration("PT1S"))(program), { retryCycles: ["R5/PT1M"] }),
+    mutate: bounded(duration("PT1S"), { envelope: eventEnvelope({ retryCycles: ["R5/PT1M"] }) }),
     control: bounded(duration("PT1S")),
   },
   {
     code: "job.retryCycle",
     description: "an Event Sub-Process Timer start with a camunda:failedJobRetryTimeCycle",
-    mutate: (program) => subscribed(eventSubProcessOn(duration("PT1S"), false)(program), { retryCycles: ["R5/PT1M"] }),
-    control: eventSubProcessOn(duration("PT1S"), false),
+    mutate: (program) => enveloped(nested(duration("PT1S"))(program), "SS", { retryCycles: ["R5/PT1M"] }),
+    control: nested(duration("PT1S")),
   },
   {
     code: "event.dataOutputItem",
@@ -844,7 +849,7 @@ export const rows: readonly Row[] = [
   {
     code: "job.retryCycleRepeated",
     description: "a catch Timer with two camunda:failedJobRetryTimeCycle elements",
-    mutate: (program) => subscribed(catching(duration("PT1S"))(program), { retryCycles: ["R5/PT1M", "R1/PT1S"] }),
+    mutate: task(withEventEnvelope(catchEvent("T", duration("PT1S")), { retryCycles: ["R5/PT1M", "R1/PT1S"] })),
     control: catching(duration("PT1S")),
   },
   {

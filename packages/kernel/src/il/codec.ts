@@ -105,6 +105,7 @@ import {
   assertNever,
   compareStrings,
   type Boundary,
+  type EventEnvelope,
   type CallBinding,
   type AssociationContainer,
   type CompensationAssociation,
@@ -324,7 +325,15 @@ const subscription = struct<Subscription>("Subscription", {
   parallelMultiple: bool,
   definitionRefs: list(string),
   dataOutputs: list(itemDecl),
+});
+
+const eventEnvelope = struct<EventEnvelope>("EventEnvelope", {
+  asyncBefore: bool,
+  asyncAfter: bool,
+  exclusive: option(bool),
   retryCycles: list(string),
+  inputs: list(mapping),
+  outputs: list(mapping),
 });
 
 const boundary = struct<Boundary>("Boundary", {
@@ -333,6 +342,7 @@ const boundary = struct<Boundary>("Boundary", {
   subscription,
   interrupting: bool,
   outgoing: list(string),
+  envelope: eventEnvelope,
 });
 
 const effectBinding = struct<EffectBinding>("EffectBinding", { protocol: string, operation: string });
@@ -349,10 +359,6 @@ const throwRecord = inductive<Throw>("Throw", {
       payload: list(mapping),
       implementation: option(string),
       resultVariable: option(string),
-      inputs: list(mapping),
-      outputs: list(mapping),
-      asyncBefore: bool,
-      asyncAfter: bool,
       listeners: list(struct<ExecutionListener>("ExecutionListener", { event: option(string), implementation: option(string) })),
     }),
   },
@@ -569,11 +575,12 @@ const element = inductive<Element>("Element", {
       outgoing: list(string),
       alternativeThrows: list(throwRecord),
       definitionRefs: list(string),
+      envelope: eventEnvelope,
     }),
   },
   [ElementTag.Gateway]: {
     header,
-    payload: struct("GatewayPayload", { kind: gatewayKind, incoming: list(string), outgoing: list(string) }),
+    payload: struct("GatewayPayload", { kind: gatewayKind, incoming: list(string), outgoing: list(string), envelope: eventEnvelope }),
   },
   [ElementTag.Start]: {
     header,
@@ -582,6 +589,7 @@ const element = inductive<Element>("Element", {
       outgoing: list(string),
       initiator: option(string),
       form: formMetadata,
+      envelope: eventEnvelope,
     }),
   },
 });

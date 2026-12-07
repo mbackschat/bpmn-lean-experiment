@@ -105,9 +105,12 @@ def subscriptionData (program : Program) (owner : Header) (id : Option ElementId
     Admission.Data.mappings program.options.evaluator (typed program owner outputs (site program id)) subscription.outputs <|>
     Admission.MultiInstance.counterTarget (Admission.MultiInstance.countersAt program id) (targets subscription.outputs)
 
-/-- A boundary belongs to its host's body, so its outputs are in the scope enclosing the host. -/
+/-- A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope follows its
+data. -/
 def boundaryData (program : Program) (host : Header) (boundaries : List Boundary) : Option String :=
-  boundaries.findSome? (subscriptionData program host host.parent ·.subscription)
+  boundaries.findSome? fun boundary =>
+    subscriptionData program host host.parent boundary.subscription <|>
+      Admission.Work.eventEnvelope "job.asynchronous.boundary" false boundary.envelope
 
 /-- An element's own data: its envelope's mappings and its Call's, each at its site, and the outputs it writes in its
 scope, which `counterTarget` checks after `activityLoop` has refused a looping element's own outputs. A looping
@@ -154,8 +157,9 @@ def compensationTarget (program : Program) (header : Header) (target : ElementId
       else { level := .eventSubProcessParent, activity }
     | none => { level := .elsewhere, activity }
 
-/-- How a throw Event in `header`'s place reads its trigger's expressions, its mappings and its Compensation reference. -/
-def throwSite (program : Program) (header : Header) : Admission.Propagation.ThrowSite :=
+/-- How a throw Event in `header`'s place, with `envelope`, reads its trigger's expressions, its mappings and its
+Compensation reference. -/
+def throwSite (program : Program) (header : Header) (envelope : EventEnvelope) : Admission.Propagation.ThrowSite :=
   let reading := subscriptionReading program (some header.id)
   { signalAddress := Admission.Subscriptions.signalAddress program.options reading false
     eventsExpression := Admission.Subscriptions.eventsExpression program.options reading
@@ -163,7 +167,8 @@ def throwSite (program : Program) (header : Header) : Admission.Propagation.Thro
       Admission.Data.mappings program.options.evaluator (typed program header [] (site program (some header.id))) list <|>
         Admission.Data.copies program.options.deploymentErrors list
     delegateRoot := Admission.Work.delegateRoot program
-    reference := compensationTarget program header }
+    reference := compensationTarget program header
+    envelope }
 
 /-- What an element throws, if it is a throw Event. -/
 def thrown (element : Element) : Option (Header × ThrowView) :=
@@ -312,17 +317,19 @@ def element (program : Program) (throws : List Element) : Element → Option Str
   | .event header payload =>
     Admission.Data.origin program header <|> Admission.Flow.endOutflow payload <|>
       Admission.Subscriptions.definitionRefs payload.definitionRefs <|>
-      match payload.role with
-      | .catch subscription =>
-        Admission.Subscriptions.catchEvent program.options (subscriptionReading program (some header.id)) subscription <|>
-          subscriptionData program header (some header.id) subscription
-      | .throw record =>
-        Admission.Propagation.throwRecord program.options (throwSite program header) (cancelSite program header)
-          payload.placement record payload.alternativeThrows
-      | .linkCatch _ => Admission.Flow.link program header payload
-      | .linkThrow _ => Admission.Flow.link program header payload
+      (match payload.role with
+        | .catch subscription =>
+          Admission.Subscriptions.catchEvent program.options (subscriptionReading program (some header.id)) subscription <|>
+            subscriptionData program header (some header.id) subscription
+        | .throw record =>
+          Admission.Propagation.throwRecord program.options (throwSite program header payload.envelope)
+            (cancelSite program header) payload.placement record payload.alternativeThrows
+        | .linkCatch _ => Admission.Flow.link program header payload
+        | .linkThrow _ => Admission.Flow.link program header payload) <|>
+      Admission.Work.eventEnvelope "job.asynchronous.event" (payload.placement == .finish) payload.envelope
   | .gateway header payload =>
-    Admission.Data.origin program header <|> Admission.Flow.gateway program payload
+    Admission.Data.origin program header <|> Admission.Flow.gateway program payload <|>
+      Admission.Work.eventEnvelope "job.asynchronous.gateway" false payload.envelope
   | .start header payload =>
     Admission.Data.origin program header <|>
       Admission.Work.startExtensions program.options header.parent.isNone (Admission.Flow.initialStart program header) payload <|>
@@ -330,6 +337,7 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       Admission.Scopes.subProcessStart program header payload <|> (payload.subscription.bind fun subscription =>
         Admission.Subscriptions.start program.options (subscriptionReading program (some header.id)) header.parent.isSome subscription <|>
           subscriptionData program header (some header.id) subscription) <|>
+      Admission.Work.eventEnvelope "job.asynchronous.start" false payload.envelope <|>
       Admission.Flow.startFlows program header payload
 
 /-- Whether the program's shape reaches an abnormal scope end: a Terminate in a Sub-Process or at a called process's

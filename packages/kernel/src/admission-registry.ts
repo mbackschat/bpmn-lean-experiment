@@ -7,6 +7,7 @@ import {
   DeploymentFactKind,
   ElementTag,
   EventRoleTag,
+  Placement,
   assertNever,
   elementActivity,
   elementEnvelope,
@@ -35,6 +36,7 @@ import {
   type Element,
   type ElementId,
   type Envelope,
+  type EventEnvelope,
   type ScopePayload,
   type EventPayload,
   type Flow,
@@ -173,7 +175,7 @@ function compensationTarget(program: Program, header: Header, target: ElementId)
   };
 }
 
-function throwSite(program: Program, header: Header): Propagation.ThrowSite {
+function throwSite(program: Program, header: Header, envelope: EventEnvelope): Propagation.ThrowSite {
   const reading = subscriptionReading(program, header.id);
   return {
     signalAddress: (signalRef, name) => Subscriptions.signalAddress(program.options, reading, false, signalRef, name),
@@ -182,6 +184,7 @@ function throwSite(program: Program, header: Header): Propagation.ThrowSite {
       Data.copies(program.options.deploymentErrors, list),
     delegateRoot: (token) => Work.delegateRoot(program, token),
     reference: (target) => compensationTarget(program, header, target),
+    envelope,
   };
 }
 
@@ -213,10 +216,11 @@ function subscriptionData(program: Program, owner: Header, id: ElementId | null,
     MultiInstance.counterTarget(MultiInstance.countersAt(program, id), targets(subscription.outputs));
 }
 
-/** A boundary belongs to its host's body, so its outputs are in the scope enclosing the host. */
+/** A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope follows its data. */
 function boundaryData(program: Program, host: Header, boundaries: readonly Boundary[]): string | null {
   for (const boundary of boundaries) {
-    const refused = subscriptionData(program, host, host.parent, boundary.subscription);
+    const refused = subscriptionData(program, host, host.parent, boundary.subscription) ??
+      Work.eventEnvelope("job.asynchronous.boundary", false, boundary.envelope);
     if (refused !== null) return refused;
   }
   return null;
@@ -276,7 +280,7 @@ function eventRole(program: Program, header: Header, payload: EventPayload): str
     case EventRoleTag.Catch:
       return Subscriptions.catchEvent(program.options, subscriptionReading(program, header.id), role.subscription) ?? subscriptionData(program, header, header.id, role.subscription);
     case EventRoleTag.Throw:
-      return Propagation.throwRecord(program.options, throwSite(program, header), cancelSite(program, header), payload.placement, role.record,
+      return Propagation.throwRecord(program.options, throwSite(program, header, payload.envelope), cancelSite(program, header), payload.placement, role.record,
         payload.alternativeThrows);
     case EventRoleTag.LinkCatch:
     case EventRoleTag.LinkThrow:
@@ -492,9 +496,11 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
       );
     }
     case ElementTag.Event:
-      return Data.origin(program, header) ?? FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload);
+      return Data.origin(program, header) ?? FlowAdmission.endOutflow(entry.payload) ?? eventRole(program, header, entry.payload) ??
+        Work.eventEnvelope("job.asynchronous.event", entry.payload.placement === Placement.Finish, entry.payload.envelope);
     case ElementTag.Gateway:
-      return Data.origin(program, header) ?? FlowAdmission.gateway(program, entry.payload);
+      return Data.origin(program, header) ?? FlowAdmission.gateway(program, entry.payload) ??
+        Work.eventEnvelope("job.asynchronous.gateway", false, entry.payload.envelope);
     case ElementTag.Start: {
       const subscription = entry.payload.subscription;
       return first(
@@ -506,6 +512,7 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
           ? null
           : Starts.start(program.options, subscriptionReading(program, header.id), header.parent !== null, subscription) ??
             subscriptionData(program, header, header.id, subscription)),
+        () => Work.eventEnvelope("job.asynchronous.start", false, entry.payload.envelope),
         () => FlowAdmission.startFlows(program, header, entry.payload),
       );
     }
@@ -556,6 +563,9 @@ const neutralSite: Propagation.ThrowSite = {
   mappings: () => null,
   delegateRoot: () => null,
   reference: () => ({ level: Propagation.ReferenceLevel.Elsewhere, activity: false }),
+  envelope: {
+    asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [],
+  },
 };
 
 /**

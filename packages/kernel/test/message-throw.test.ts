@@ -19,7 +19,7 @@ import {
 import type { Json } from "./admission-refusal-support.ts";
 
 const cib = { messageThrowForms: "cibForms", technicalFailure: "incident" };
-const cibFacts = { implementation: null, resultVariable: null, inputs: [], outputs: [], asyncBefore: false, asyncAfter: false, listeners: [] };
+const cibFacts = { implementation: null, resultVariable: null, listeners: [] };
 const bound: Json = { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
 const unbound: Json = { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], ...cibFacts } } };
 
@@ -27,7 +27,7 @@ const unbound: Json = { message: { payload: { binding: null, keyed: false, deleg
 const throwing = (id: string, record: Json, parent: string | null = null): Json => ({
   event: {
     header: { id, origin: { definition: null, sourceId: id }, sourceType: "intermediateThrowEvent", parent },
-    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] },
+    payload: { role: { throw: { record } }, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } },
   },
 });
 

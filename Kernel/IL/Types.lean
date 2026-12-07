@@ -118,9 +118,8 @@ inductive Trigger where
 Parallel Multiple mark, also on an Event written without a definition (BPMN 2.0.2 §10.5.1); admission refuses both
 (CIB-LIM-0008). `definitionRefs` name the reusable EventDefinitions the Event references (`eventDefinitionRef`,
 §10.5.1), which `trigger` and `alternatives` read after its own definitions and admission refuses (CIB-LIM-0008).
-`dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114), and `retryCycles` the texts of its
-`camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:49-80`), which admission refuses
-(`job.retryCycle`, `job.retryCycleRepeated`). -/
+`dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114). The Event's job settings live on its
+`EventEnvelope`. -/
 structure Subscription where
   trigger : Trigger
   outputs : List Mapping := []
@@ -128,7 +127,25 @@ structure Subscription where
   parallelMultiple : Bool := false
   definitionRefs : List String := []
   dataOutputs : List ItemDecl := []
+
+/-- What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
+(`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
+intermediate throw's `:1628`, an End's `:3220`, a boundary's `:3281`, a Gateway's `:2069`, `:2086`, `:2101`, `:2155`),
+the `camunda:exclusive` of their jobs (`:4750-4752`) and the texts of its `camunda:failedJobRetryTimeCycle` elements
+(`DefaultFailedJobParseListener.java:49-80`, `:83-102`), with the types `Envelope` gives an Activity's; and its
+`camunda:inputOutput` parameters, which CIB parses only on an intermediate catch or throw and an End
+(`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`), refusing an End's outputs at deployment (`:4851-4853`), and with which
+the Event becomes a variable scope (`:4800-4815`), each list in document order with a structured parameter as a mapping
+whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them.
+Admission refuses each (`Kernel.Admission.Work.eventEnvelope`); a Message throw refuses its own parameters and
+continuations first (`throw.message.ioMapping`, `throw.message.asynchronous`). -/
+structure EventEnvelope where
+  asyncBefore : Bool := false
+  asyncAfter : Bool := false
+  exclusive : Option Bool := none
   retryCycles : List String := []
+  inputs : List Mapping := []
+  outputs : List Mapping := []
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows; `id` is unique in the program, as
 `Header.id` is. -/
@@ -138,6 +155,7 @@ structure Boundary where
   subscription : Subscription
   interrupting : Bool
   outgoing : List FlowId
+  envelope : EventEnvelope := {}
 
 /-! ## Throws -/
 
@@ -153,9 +171,10 @@ structure ExecutionListener where
 bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
 `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
 `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable` as
-`ScriptWork.resultVariable`; the `camunda:inputOutput` parameters and asynchronous continuations as `Envelope`'s; and
-its execution listeners, and the `camunda:field` injections beside a delegate expression. Admission refuses each
-(`throw.message.implementation`, `.resultVariable`, `.ioMapping`, `.asynchronous`, `.listener`, `.field`). -/
+`ScriptWork.resultVariable`; and its execution listeners, and the `camunda:field` injections beside a delegate
+expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
+(`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
+`.asynchronous`, `.listener`, `.field`). -/
 structure MessageThrow where
   binding : Option EffectBinding := none
   /-- As `ServiceWork.keyed`, for `binding`. -/
@@ -165,10 +184,6 @@ structure MessageThrow where
   payload : List Mapping := []
   implementation : Option String := none
   resultVariable : Option String := none
-  inputs : List Mapping := []
-  outputs : List Mapping := []
-  asyncBefore : Bool := false
-  asyncAfter : Bool := false
   listeners : List ExecutionListener := []
 
 /-- `signalRef` and `name` as `SignalTrigger`'s; `payload` is the throw's copy list in document order, its Data Input
@@ -322,6 +337,7 @@ structure EventPayload where
   outgoing : List FlowId := []
   alternativeThrows : List Throw := []
   definitionRefs : List String := []
+  envelope : EventEnvelope := {}
 
 /-- How an Event-Based Gateway begins (BPMN 2.0.2 §10.6.6): `instantiate="false"` is `none`; `instantiate="true"` is
 `exclusive`, or `parallel` with `eventGatewayType="Parallel"`, which also reads `parallel` without `instantiate`. -/
@@ -342,6 +358,7 @@ structure GatewayPayload where
   kind : GatewayKind
   incoming : List FlowId := []
   outgoing : List FlowId := []
+  envelope : EventEnvelope := {}
 
 /-- `initiator` is the `camunda:initiator` variable name (`BpmnParse.java:1009-1012`), which admission refuses
 (`start.initiator`), and `form` the start's form, which CIB reads only on its process's initial start
@@ -351,6 +368,7 @@ structure StartPayload where
   outgoing : List FlowId := []
   initiator : Option String := none
   form : FormMetadata := {}
+  envelope : EventEnvelope := {}
 
 /-- `sourceId` is the identifier the model's author wrote, which publication shows. `Header.id` is unique in the
 program, so that two versions of one called definition can coexist. -/

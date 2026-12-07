@@ -102,6 +102,20 @@ def jobs (envelope : Envelope) : Option String :=
   else if cycles.any (!·.isEmpty) then some "job.retryCycle"
   else none
 
+/-- What an Event's or Gateway's envelope carries (`EventEnvelope`), none of which the kernel reads yet, so each is
+refused while carried (AD3): an End's output parameters, which CIB refuses at deployment (`BpmnParse.java:4851-4853`),
+first (`event.inputOutput.endOutput`); then any parameter (`event.inputOutput`), which would make the Event a variable
+scope (`:4800-4815`), whatever its source, so a structured one gets this code before any mapping rule reads it; then the job settings in `jobs`' order; then an asynchronous continuation, refused as
+`asynchronous` names it for the element's position (`job.asynchronous.<position>`). -/
+def eventEnvelope (asynchronous : String) (finish : Bool) (envelope : EventEnvelope) : Option String :=
+  if finish && !envelope.outputs.isEmpty then some "event.inputOutput.endOutput"
+  else if !(envelope.inputs.isEmpty && envelope.outputs.isEmpty) then some "event.inputOutput"
+  else if envelope.retryCycles.length > 1 then some "job.retryCycleRepeated"
+  else if envelope.exclusive.isSome then some "job.exclusive"
+  else if !envelope.retryCycles.isEmpty then some "job.retryCycle"
+  else if envelope.asyncBefore || envelope.asyncAfter then some asynchronous
+  else none
+
 /-- The names CIB installs from the model as variables an expression may read: every element's parameter targets and
 loop item names, and its work's names (`workNames`). A process-level item is none, since CIB parses no Property, Data
 Object or process I/O specification (`BpmnParse.java:726`). -/

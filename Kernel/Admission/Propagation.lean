@@ -25,13 +25,15 @@ structure Reference where
 /-- What a throw's admission asks of its site, which the registry fills from the other admissions at that site: a
 Signal address's refusal (`Kernel.Admission.Subscriptions.signalAddress`, the one rule catches, starts and throws
 share), an Events-level expression's refused as the given code, its mappings' refusal, a delegate token's
-(`Kernel.Admission.Work.delegateRoot`, CIB-LIM-0017), and where a Compensation throw's reference lies. -/
+(`Kernel.Admission.Work.delegateRoot`, CIB-LIM-0017), where a Compensation throw's reference lies, and the throwing
+Event's envelope, whose parameters and continuations a Message throw refuses as its own. -/
 structure ThrowSite where
   signalAddress : Option QName → Option ValueSource → Option String := fun _ _ => none
   eventsExpression : String → Expression → Option String := fun _ _ => none
   mappings : List Mapping → Option String := fun _ => none
   delegateRoot : Option String → Option String := fun _ => none
   reference : ElementId → Reference := fun _ => { level := .elsewhere, activity := false }
+  envelope : EventEnvelope := {}
 
 /-- A CIB business key expression: a String literal, else read at the Events level. -/
 def businessKey (site : ThrowSite) : Expression → Option String
@@ -68,8 +70,8 @@ not modeled. -/
 def messageThrow (options : ProfileOptions) (site : ThrowSite) (record : MessageThrow) : Option String :=
   if record.implementation.isSome then some "throw.message.implementation"
   else if record.resultVariable.isSome then some "throw.message.resultVariable"
-  else if !(record.inputs.isEmpty && record.outputs.isEmpty) then some "throw.message.ioMapping"
-  else if record.asyncBefore || record.asyncAfter then some "throw.message.asynchronous"
+  else if !(site.envelope.inputs.isEmpty && site.envelope.outputs.isEmpty) then some "throw.message.ioMapping"
+  else if site.envelope.asyncBefore || site.envelope.asyncAfter then some "throw.message.asynchronous"
   else if !record.listeners.isEmpty then some "throw.message.listener"
   else if !record.fields.isEmpty then some "throw.message.field"
   else if !record.payload.isEmpty then some "throw.message.payload"

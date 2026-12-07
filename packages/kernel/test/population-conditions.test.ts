@@ -164,7 +164,7 @@ const model = (key: string, elements: Json[], flows: Json[]): Json => {
 const echo = (key: string): Json => {
   const header = { id: "Th", origin: { definition: null, sourceId: "Th" }, sourceType: "intermediateThrowEvent", parent: null };
   const role = { throw: { record: throwOf("Sig") } };
-  const rethrow = { event: { header, payload: { role, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [] } } };
+  const rethrow = { event: { header, payload: { role, placement: "intermediate", incoming: [], outgoing: [], alternativeThrows: [], definitionRefs: [], envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] } } } };
   return model(key, [start("S"), catchEvent("C", signal()), gateway("G", { exclusive: { candidates: ["g1"], default: "gd" } }), rethrow, end("E")],
     [flow("f1", "S", "C"), flow("f2", "C", "G"), flow("g1", "G", "Th", juel({ bool: { value: true } })), flow("gd", "G", "E"), flow("f3", "Th", "C")]);
 };

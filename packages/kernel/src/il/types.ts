@@ -225,9 +225,8 @@ export type Trigger =
  * Parallel Multiple mark, also on an Event written without a definition (BPMN 2.0.2 §10.5.1); admission refuses both
  * (CIB-LIM-0008). `definitionRefs` name the reusable EventDefinitions the Event references (`eventDefinitionRef`,
  * §10.5.1), which `trigger` and `alternatives` read after its own definitions and admission refuses (CIB-LIM-0008).
- * `dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114), and `retryCycles` the texts of its
- * `camunda:failedJobRetryTimeCycle` elements (`DefaultFailedJobParseListener.java:49-80`), which admission refuses
- * (`job.retryCycle`, `job.retryCycleRepeated`).
+ * `dataOutputs` are the catching Event's Data Outputs, which `outputs` read (#114). The Event's job settings live on its
+ * `EventEnvelope`.
  */
 export interface Subscription {
   readonly trigger: Trigger;
@@ -236,7 +235,28 @@ export interface Subscription {
   readonly parallelMultiple: boolean;
   readonly definitionRefs: readonly string[];
   readonly dataOutputs: readonly ItemDecl[];
+}
+
+/**
+ * What CIB parses on an Event or Gateway besides its definition: its asynchronous continuations
+ * (`BpmnParse#parseAsynchronousContinuation`, `:2435-2444`; a start's `:953`, an intermediate catch's `:1523`, an
+ * intermediate throw's `:1628`, an End's `:3220`, a boundary's `:3281`, a Gateway's `:2069`, `:2086`, `:2101`, `:2155`),
+ * the `camunda:exclusive` of their jobs (`:4750-4752`) and the texts of its `camunda:failedJobRetryTimeCycle` elements
+ * (`DefaultFailedJobParseListener.java:49-80`, `:83-102`), with the types `Envelope` gives an Activity's; and its
+ * `camunda:inputOutput` parameters, which CIB parses only on an intermediate catch or throw and an End
+ * (`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`), refusing an End's outputs at deployment (`:4851-4853`), and with
+ * which the Event becomes a variable scope (`:4800-4815`), each list in document order with a structured parameter as a
+ * mapping whose source is structured (`MappingSource`). The reader fills the parameters only where CIB parses them.
+ * Admission refuses each (`admission/work.ts` `eventEnvelope`); a Message throw refuses its own parameters and
+ * continuations first (`throw.message.ioMapping`, `throw.message.asynchronous`).
+ */
+export interface EventEnvelope {
+  readonly asyncBefore: boolean;
+  readonly asyncAfter: boolean;
+  readonly exclusive: boolean | null;
   readonly retryCycles: readonly string[];
+  readonly inputs: readonly Mapping[];
+  readonly outputs: readonly Mapping[];
 }
 
 /** `sourceId` as `ElementOrigin.sourceId`: the identifier the author wrote; `id` is unique in the program. */
@@ -246,6 +266,7 @@ export interface Boundary {
   readonly subscription: Subscription;
   readonly interrupting: boolean;
   readonly outgoing: readonly FlowId[];
+  readonly envelope: EventEnvelope;
 }
 
 // Throws
@@ -265,9 +286,10 @@ export interface ExecutionListener {
  * bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also carries what a Service Task's runs:
  * `implementation` names a declared CIB implementation attribute other than `camunda:delegateExpression` (`class`,
  * `expression`, `type` or `topic`), whose text names product code, as an unbound Service Task's does; `resultVariable`
- * as `ScriptWork.resultVariable`; the `camunda:inputOutput` parameters and asynchronous continuations as `Envelope`'s;
- * its execution listeners, and the `camunda:field` injections beside a delegate expression. Admission refuses each
- * (`throw.message.implementation`, `.resultVariable`, `.ioMapping`, `.asynchronous`, `.listener`, `.field`).
+ * as `ScriptWork.resultVariable`; and its execution listeners, and the `camunda:field` injections beside a delegate
+ * expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
+ * (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
+ * `.asynchronous`, `.listener`, `.field`).
  */
 export interface MessageThrow {
   readonly binding: EffectBinding | null;
@@ -278,10 +300,6 @@ export interface MessageThrow {
   readonly payload: readonly Mapping[];
   readonly implementation: string | null;
   readonly resultVariable: string | null;
-  readonly inputs: readonly Mapping[];
-  readonly outputs: readonly Mapping[];
-  readonly asyncBefore: boolean;
-  readonly asyncAfter: boolean;
   readonly listeners: readonly ExecutionListener[];
 }
 
@@ -460,6 +478,7 @@ export interface EventPayload {
   readonly outgoing: readonly FlowId[];
   readonly alternativeThrows: readonly Throw[];
   readonly definitionRefs: readonly string[];
+  readonly envelope: EventEnvelope;
 }
 
 /**
@@ -489,6 +508,7 @@ export interface GatewayPayload {
   readonly kind: GatewayKind;
   readonly incoming: readonly FlowId[];
   readonly outgoing: readonly FlowId[];
+  readonly envelope: EventEnvelope;
 }
 
 /**
@@ -501,6 +521,7 @@ export interface StartPayload {
   readonly outgoing: readonly FlowId[];
   readonly initiator: string | null;
   readonly form: FormMetadata;
+  readonly envelope: EventEnvelope;
 }
 
 /**

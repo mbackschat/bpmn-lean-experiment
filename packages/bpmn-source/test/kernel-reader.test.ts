@@ -185,6 +185,41 @@ test("an Activity carries its default flow and asynchronous continuations in its
   assert.deepEqual(p.flows.find((entry: Json) => entry.id === "c").condition, { simpleBoolean: { body: { literal: { value: true } } } });
 });
 
+test("an Event or Gateway carries its continuations and job settings, and its parameters where CIB parses them", async () => {
+  // CIB parses the continuations on every Event and Gateway (`BpmnParse#parseAsynchronousContinuation`) and the
+  // parameters only on an intermediate catch or throw and an End (`BpmnParse.java:782`, `:1426`, `:2135`, `:3217`).
+  const io = `<bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="a">x</camunda:inputParameter>
+    <camunda:outputParameter name="b">y</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>`;
+  const result = await read(model(`<bpmn:startEvent id="S" camunda:asyncAfter="true" camunda:exclusive="false">${io}</bpmn:startEvent>
+    <bpmn:intermediateCatchEvent id="C" camunda:async="true"><bpmn:extensionElements><camunda:failedJobRetryTimeCycle>R3/PT1M</camunda:failedJobRetryTimeCycle>
+      <camunda:inputOutput><camunda:inputParameter name="a">x</camunda:inputParameter>
+        <camunda:inputParameter name="items"><camunda:list><camunda:value>one</camunda:value></camunda:list></camunda:inputParameter>
+      </camunda:inputOutput></bpmn:extensionElements>
+      <bpmn:timerEventDefinition><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+    <bpmn:parallelGateway id="G" camunda:asyncBefore="true"/>
+    <bpmn:task id="T"/><bpmn:boundaryEvent id="B" attachedToRef="T" camunda:asyncBefore="true">
+      <bpmn:timerEventDefinition><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+    <bpmn:endEvent id="E" camunda:asyncBefore="true">${io}</bpmn:endEvent>`));
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  const p = (result as Extract<KernelRead, { kind: "read" }>).program as Json;
+  const none = { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [] };
+  const text = (value: string): Json => ({ expression: { body: { literal: { value: { kind: "string", value } } } } });
+  const input = { target: "a", source: text("x"), dialect: "ioParameter", sources: [], scopeLocal: false };
+  const output = { target: "b", source: text("y"), dialect: "ioParameter", sources: [], scopeLocal: false };
+  // A structured parameter is one of the Event's mappings, at its document position, as an Activity's is.
+  const items = { target: "items", source: { structured: { nodes: [
+    { value: { body: { literal: { value: { kind: "string", value: "one" } } } } },
+    { list: { items: [0] } },
+  ] } }, dialect: "ioParameter", sources: [], scopeLocal: false };
+  assert.deepEqual(element(p, "S").start.payload.envelope, { ...none, asyncAfter: true, exclusive: false });
+  assert.deepEqual(element(p, "C").event.payload.envelope, { ...none, asyncBefore: true, retryCycles: ["R3/PT1M"], inputs: [input, items] });
+  assert.deepEqual(element(p, "G").gateway.payload.envelope, { ...none, asyncBefore: true });
+  assert.deepEqual(element(p, "T").activity.payload.envelope.boundaries[0].envelope, { ...none, asyncBefore: true });
+  assert.deepEqual(element(p, "E").event.payload.envelope, { ...none, asyncBefore: true, inputs: [input], outputs: [output] });
+  // A start's parameters, which CIB ignores, stay unconsumed for admission's inert table.
+  assert.deepEqual((p.retainedExtensions as Json[]).map((entry) => [entry.element, entry.name.localName]), [["S", "inputOutput"]]);
+});
+
 test("a process's ItemAwareElements are declared with their ItemDefinitions, a Receive Task's and a catch's Data Outputs on their records", async () => {
   // BPMN 2.0.2 Tables 10.52, 10.59 and 10.60: each declares its own isCollection; a Property has none (Table 10.53's
   // Property carries no isCollection). Admission compares them (`data.itemCollection`, `data.associationItem`).
@@ -337,7 +372,7 @@ test("throws carry their message, binding and Signal propagation", async () => {
   const record = (id: string): Json => element(p, id).event.payload.role.throw.record;
   assert.deepEqual(record("Err"), { error: { payload: { code: "c1", message: { literal: { value: "failed" } } } } });
   assert.deepEqual(record("ErrX").error.payload.message, { expression: { body: { variable: { name: "why" } } } });
-  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, inputs: [], outputs: [], asyncBefore: false, asyncAfter: false, listeners: [] } } });
+  assert.deepEqual(record("Msg"), { message: { payload: { binding: null, keyed: false, delegateRoot: null, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [] } } });
   assert.deepEqual(record("MsgD").message.payload.binding, { protocol: "urn:bpmn-lean:effect-protocol:camunda-delegate-expression-v1", operation: "\${sender}" });
   assert.equal(record("MsgD").message.payload.delegateRoot, "sender");
   assert.deepEqual(record("Sig"), { signal: { payload: {
@@ -664,8 +699,8 @@ test("the breadth facts are carried for admission to refuse: initiator, form ref
     { script: { payload: { format: "javascript", source: "1", resource: null } } },
     { map: { entries: [{ key: "sum", keyValue: { literal: { value: { kind: "string", value: "sum" } } }, value: 0 }] } },
   ] } }, dialect: "ioParameter", sources: [], scopeLocal: false }]);
-  const timer = element(p, "W").event.payload.role.catch.subscription;
-  assert.deepEqual([timer.trigger.timer.payload.exclusive, timer.retryCycles], [true, ["R5/PT1M"]]);
+  const timer = element(p, "W").event.payload;
+  assert.deepEqual([timer.role.catch.subscription.trigger.timer.payload.exclusive, timer.envelope.retryCycles], [true, ["R5/PT1M"]]);
   assert.deepEqual(element(p, "C").event.payload.role.catch.subscription.dataOutputs,
     [{ id: "Out", name: null, itemRef: { id: "Order", isCollection: false }, collection: false, unboundReference: false, unassociated: false }]);
 });

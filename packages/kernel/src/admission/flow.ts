@@ -321,10 +321,14 @@ function gatewayKind(program: Program, payload: GatewayPayload): string | null {
  * nothing rolls back (CIB-INT-0012). One without an outgoing flow would consume every token it takes, where CIB deploys
  * it and rolls back each activation (`InclusiveGatewayActivityBehavior#execute`, `stuckExecutionException`), so it is
  * refused (PC-CF-04). An instantiating Event-Based Gateway starts its Process (BPMN 2.0.2 §10.6.6), which pinned CIB
- * never reads (CIB-LIM-0008) (PC-BASIC-04). A kind's own refusal comes before `mergeOrSplit`.
+ * never reads (CIB-LIM-0008) (PC-BASIC-04). CIB refuses deploying an Event-Based Gateway marked `asyncAfter`
+ * (`BpmnParse.java:2103-2105`), refused under every profile (`gateway.eventBased.asyncAfter`). A kind's own refusal comes
+ * before `mergeOrSplit`.
  */
 export function gateway(program: Program, payload: GatewayPayload): string | null {
-  return gatewayKind(program, payload) ?? mergeOrSplit(program.options, payload);
+  return gatewayKind(program, payload) ??
+    (routing(payload).waits && payload.envelope.asyncAfter ? "gateway.eventBased.asyncAfter" : null) ??
+    mergeOrSplit(program.options, payload);
 }
 
 /**

@@ -2,7 +2,7 @@
 import {
   CompensationReferenceScope, ExpressionTag, MappingDialect, MessageThrowForms, ImplementationKeys, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
   allVariables, assertNever, copiedMappings,
-  type ElementId, type Expression,
+  type ElementId, type EventEnvelope, type Expression,
   type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type ValueSource,
 } from "../il/types.js";
 
@@ -27,7 +27,8 @@ export interface Reference {
  * What a throw's admission asks of its site, which the registry fills from the other admissions at that site: a Signal
  * address's refusal (`admission/subscriptions.ts#signalAddress`, the one rule catches, starts and throws share), an
  * Events-level expression's refused as the given code, its mappings' refusal, a delegate token's
- * (`admission/work.ts#delegateRoot`, CIB-LIM-0017), and where a Compensation throw's reference lies.
+ * (`admission/work.ts#delegateRoot`, CIB-LIM-0017), where a Compensation throw's reference lies, and the throwing
+ * Event's envelope, whose parameters and continuations a Message throw refuses as its own.
  */
 export interface ThrowSite {
   readonly signalAddress: (signalRef: QName | null, name: ValueSource | null) => string | null;
@@ -35,6 +36,7 @@ export interface ThrowSite {
   readonly mappings: (list: readonly Mapping[]) => string | null;
   readonly delegateRoot: (token: string | null) => string | null;
   readonly reference: (target: ElementId) => Reference;
+  readonly envelope: EventEnvelope;
 }
 
 /** A CIB business key expression: a String literal, else read at the Events level. */
@@ -81,8 +83,9 @@ function signalThrow(options: ProfileOptions, site: ThrowSite, record: SignalThr
 function messageThrow(options: ProfileOptions, site: ThrowSite, record: MessageThrow): string | null {
   if (record.implementation !== null) return "throw.message.implementation";
   if (record.resultVariable !== null) return "throw.message.resultVariable";
-  if (record.inputs.length + record.outputs.length > 0) return "throw.message.ioMapping";
-  if (record.asyncBefore || record.asyncAfter) return "throw.message.asynchronous";
+  const envelope = site.envelope;
+  if (envelope.inputs.length + envelope.outputs.length > 0) return "throw.message.ioMapping";
+  if (envelope.asyncBefore || envelope.asyncAfter) return "throw.message.asynchronous";
   if (record.listeners.length > 0) return "throw.message.listener";
   if (record.fields.length > 0) return "throw.message.field";
   if (record.payload.length > 0) return "throw.message.payload";
