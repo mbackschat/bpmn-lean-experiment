@@ -144,6 +144,7 @@ structure Boundary where
 /-- A CIB execution listener (`camunda:executionListener`, `BpmnParse.java:4432-4523`): its `event`, which CIB requires
 to be `start` or `end`, and the name of what selects its implementation, `class`, `expression`, `delegateExpression` or
 `script`, `none` with none; that implementation's text names product code, which stays out of the program. -/
+-- guard-exception(19): refused whole with its holder (`throw.message.listener`), so no field is read.
 structure ExecutionListener where
   event : Option String := none
   implementation : Option String := none
@@ -221,6 +222,7 @@ inductive Throw where
 /-- A Standard Loop (BPMN 2.0.2 §10.3.8, Table 10.28; §13.3.6): the `loopCondition`, whether it is tested before each
 iteration, and the `loopMaximum`, `none` when unbounded. Admission refuses it under every profile
 (`activity.standardLoop`, CIB-LIM-0067). -/
+-- guard-exception(19): refused whole (`activity.standardLoop`, `Kernel.Admission.Data`), so no field is read.
 structure StandardLoop where
   loopCondition : Option Expression := none
   testBefore : Bool := false
