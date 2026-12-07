@@ -73,6 +73,12 @@ def signalReceiversOf (program : Program) (state : State) (address : SignalAddre
       decide (leftInstance < rightInstance) || (leftInstance == rightInstance && Issue.notAfter UnitKey.breadth.val leftItem rightItem)
     ordered.map (·.2.2)
 
+/-- Whether `target` is one of `signalReceiversOf program state address none`, read without linearizing them: a
+delivery asks after its one target, which the order of the others cannot change. -/
+def isSignalReceiver (program : Program) (state : State) (address : SignalAddress) (target : OccurrenceRef) : Bool :=
+  state.status == .running && (itemList state.openItems).any fun item =>
+    item.kind.view.signal.any (address.matches ·.address) && occurrence program state item == target
+
 /-- The root Signal starts of `program`, deployed as `deploymentId`, that a delivery of `address` carrying `variables`
 fires (`Hooks.startsFired`), in document order. A start whose firing fails is a receiver too, so its start step records
 the failure as its `failed` entry instead of the scan dropping it. -/
@@ -121,7 +127,7 @@ inductive OccurrenceReach where
 place a delivery takes the `broadcast` reach. -/
 def reachOccurrence (hooks : Hooks) (program : Program) (state : State) (address : SignalAddress)
     (variables : List (String × Value)) (issuer : Option Issuer) (target : OccurrenceRef) (atMs : Nat) : OccurrenceReach :=
-  if (signalReceiversOf program state address none).contains target then
+  if isSignalReceiver program state address target then
     .stepped (Step.step hooks program (some state)
       (.deliver { occurrence := target, trigger := .signal address .broadcast, variables, atMs := some atMs, issuer }))
   else .skipped

@@ -157,6 +157,17 @@ export function signalReceiversOf(
 }
 
 /**
+ * Whether `target` is one of `signalReceiversOf(program, state, address, null)`, read without linearizing them: a
+ * delivery asks after its one target, which the order of the others cannot change.
+ */
+export function isSignalReceiver(program: Program, state: State, address: SignalAddress, target: OccurrenceRef): boolean {
+  return state.status === InstanceStatus.Running && itemList(state.openItems).some((item) => {
+    const signal = openKindView(item.kind).signal;
+    return signal !== null && signalAddressMatches(address, signal.address) && sameOccurrence(occurrence(program, state, item), target);
+  });
+}
+
+/**
  * The root Signal starts of `program`, deployed as `deploymentId`, that a delivery of `address` carrying `variables`
  * fires (`Hooks.startsFired`), in document order. A start whose firing fails is a receiver too, so its start step records
  * the failure as its `failed` entry instead of the scan dropping it.
@@ -247,7 +258,7 @@ export function reachOccurrence(
   target: OccurrenceRef,
   atMs: number,
 ): OccurrenceReach {
-  if (!signalReceiversOf(program, state, address, null).some((ref) => sameOccurrence(ref, target))) return { skipped: true };
+  if (!isSignalReceiver(program, state, address, target)) return { skipped: true };
   const outcome = step(hooks, program, state, {
     tag: InputTag.Deliver,
     payload: {
