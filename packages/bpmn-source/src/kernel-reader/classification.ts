@@ -1,21 +1,22 @@
 /**
  * The classification of every standard property of every BPMN 2.0.2 element type (AD6, A1): each property an element
- * carries is consumed by the reader, inert (no effect at the observation boundary, one register entry per group),
- * checked against what the IL derives, or refused, which is the default. Rows sit on the type declaring the property, a
- * concrete type's row overriding its ancestors' where the reader reads the property only there; `containment.ts` walks
- * every element and applies them. Extension content is classified by the extension tracker, not here.
+ * carries is consumed by the reader, inert (no effect at the observation boundary, one entry per group in
+ * `docs/CIB-BPMN-RELATION-REGISTER.md`, named beside each `InertGroup`), checked against what the IL derives, or
+ * refused, which is the default. Rows sit on the type declaring the property, a concrete type's row overriding its
+ * ancestors' where the reader reads the property only there; `containment.ts` walks every element and applies them.
+ * Extension content is classified by the extension tracker, not here.
  */
 export enum InertGroup {
-  Rendering = "rendering",
-  Correlation = "correlation",
-  Artifacts = "artifacts",
-  Collaboration = "collaboration",
-  Definitions = "definitions",
-  Documentation = "documentation",
-  Identity = "identity",
-  Lanes = "lanes",
-  Name = "name",
-  Process = "process",
+  Rendering = "rendering", // CIB-AGR-0025
+  Correlation = "correlation", // CIB-LIM-0071
+  Artifacts = "artifacts", // CIB-AGR-0031
+  Collaboration = "collaboration", // CIB-AGR-0030; a Message Flow's delivery contract is CIB-INT-0045
+  Definitions = "definitions", // CIB-AGR-0028
+  Documentation = "documentation", // CIB-AGR-0027; a User Task's is consumed, CIB-EXT-0050
+  Identity = "identity", // CIB-AGR-0032
+  Lanes = "lanes", // CIB-AGR-0029
+  Name = "name", // CIB-EXT-0052
+  Process = "process", // CIB-AGR-0033
 }
 
 export enum Check {

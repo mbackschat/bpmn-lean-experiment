@@ -22,13 +22,13 @@ The counts below cover only entries recorded by this project, including the sepa
 
 | Lane | Recorded entries | Open candidates | Meaning |
 |---|---:|---:|---|
-| Normative agreement records | 26 | 0 | A bounded BPMN requirement and pinned CIB observation agree; candidates remain unapproved |
+| Normative agreement records | 33 | 0 | A bounded BPMN requirement and pinned CIB observation agree; candidates remain unapproved |
 | Permitted operational details | 18 | 0 | CIB or the oracle adapter chooses host mechanics without changing required BPMN observations |
 | Confirmed normative deviations | 0 | 13 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
-| CIB interpretations of BPMN gaps or inconsistencies | 41 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
-| CIB extension records | 47 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
+| CIB interpretations of BPMN gaps or inconsistencies | 43 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
+| CIB extension records | 48 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 61 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 65 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -574,6 +574,76 @@ The repository-wide audit on 2026-07-24 found no previously visited observation 
 
 **Boundary:** `messageRef` and `signalRef` prefixed with a prefix the root Definitions bind to the `targetNamespace`, naming an element of the expected type. A prefix bound elsewhere or below the root, and a prefixed `errorRef` or `escalationRef`, which CIB looks up by its raw text (`errorRef` at `:1217` and `:3146`, `escalationRef` at `:3676` and `:3689`), refuse as `source.reference`.
 
+### CIB-AGR-0027 — documentation outside a User Task is inert
+
+**Status:** Recorded agreement from the pinned source, applied by the reader under every profile (`InertGroup.Documentation`, `packages/bpmn-source/src/kernel-reader/classification.ts`); selected by no profile
+
+**BPMN basis:** BPMN 2.0.2 gives every BaseElement `documentation` "to annotate the BPMN element, such as descriptions and other documentation" (Table 8.5, `BPMN-2.0.2.md:1797`); the execution semantics of Clause 13 read none of it.
+
+**Evidence:** At pinned `834a9874` CIB keeps the documentation of a Process, an Activity and a Sequence Flow as a parse property (`BpmnParse.java:627`, `:1910`, `:4369`), and only the Process's leaves the engine, as the process definition's description in the repository (`ProcessDefinitionImpl.java:176-178`, `ProcessDefinitionEntity.java:306-308`); no other read of the property exists in `engine/src/main/java` (searched 2026-12-07). The reader carries no `documentation` outside a User Task into the IL. The retained [preserved-notation witness](../scenarios/user-task-preserved-notation/README.md) carries Process documentation, and CIB Seven `2.2.0` commits each of its steps.
+
+**Boundary:** The `documentation` of every element except a `bpmn:userTask`, whose documentation is CIB-EXT-0050's, with its `id`, `text` and `textFormat`. A process definition's description is a repository fact outside the instance observation contract, and the kernel publishes none. The documentation of an element inside an inert Lane, Participant or Artifact is classified with that element's group.
+
+### CIB-AGR-0028 — Diagram Interchange and the Definitions' name, identifier and exporter are inert
+
+**Status:** Recorded agreement from the pinned source, applied by the reader under every profile (`InertGroup.Definitions`, `packages/bpmn-source/src/kernel-reader/classification.ts`); selected by no profile
+
+**BPMN basis:** BPMN DI "is meant to facilitate interchange of BPMN diagrams between tools" (§12.1, `BPMN-2.0.2.md:10529`), and a tool claiming Process Execution Conformance "is not required to support graphical syntax and semantics" (§2.3.1, `:866`). Table 8.1 lists the Definitions' `diagrams` and names in `exporter` and `exporterVersion` the tool that exported the file (`:1707`, `:1711-1712`).
+
+**Evidence:** At pinned `834a9874` CIB reads of the Definitions only `targetNamespace` and the namespace prefixes (`BpmnParse.java:388-397`), and parses DI after the processes (`:372-377`, `parseDiagramInterchangeElements` at `:4528`) only to give activities, lanes, participants and Sequence Flows their bounds and waypoints (`:4546-4654`); its repository builds a diagram layout by reading the deployed resource again (`RepositoryService.java:578`, `cmd/GetDeploymentProcessDiagramLayoutCmd.java:66`). The reader walks no element outside the `bpmn:` namespace, so nothing below `Definitions.diagrams` is read (`containment.ts`), and a program keeps only the source's digest. The retained [preserved-notation witness](../scenarios/user-task-preserved-notation/README.md) carries complete DI, `exporter` and `exporterVersion`, and CIB Seven `2.2.0` commits each of its steps.
+
+**Boundary:** `bpmndi:*`, `dc:*` and `di:*` content and the Definitions' `id`, `name`, `exporter` and `exporterVersion`. A diagram layout is a repository fact outside the instance observation contract; Product 2's diagram rendering is the platform's definition projection, with no semantic authority. Not covered: CIB refuses at deployment a `BPMNPlane`, `BPMNShape` or `BPMNEdge` without `bpmnElement`, which `BPMNDI.xsd` leaves optional, a shape or Sequence Flow edge naming no element, and a shape without `Bounds` (`BpmnParse.java:4546-4567`, `:4569-4625`, `:4627-4654`), which the reader admits under every profile; this deployment-outcome difference is not yet classified (**H**: read from the parser, not probed).
+
+### CIB-AGR-0029 — Lane Sets and Lanes are inert
+
+**Status:** Recorded agreement from the pinned source, applied by the reader under every profile (`InertGroup.Lanes`, `packages/bpmn-source/src/kernel-reader/classification.ts`); selected by no profile
+
+**BPMN basis:** "The meaning of the Lanes is up to the modeler. BPMN does not specify the usage of Lanes" (§10.8, `BPMN-2.0.2.md:9200`); a Lane's `flowNodeRefs` list the flow nodes it partitions (Table 10.135, `:9240`).
+
+**Evidence:** At pinned `834a9874` CIB parses a Process's own Lane Sets (`BpmnParse.java:646`, `parseLaneSets` and `parseLanes` at `:674-708`), keeping each Lane's id, name and flow node ids, and reads them back only to place a DI shape (`:4596-4600`); it reads no `childLaneSet` and no Sub-Process's Lane Set. The reader reads a container's `flowElements` only. The retained [preserved-notation witness](../scenarios/user-task-preserved-notation/README.md) carries a Lane with one `flowNodeRef`, and CIB Seven `2.2.0` commits each of its steps.
+
+**Boundary:** `LaneSet` and `Lane` with `flowNodeRef`, `childLaneSet`, `partitionElement` and `partitionElementRef`, under a Process or a Sub-Process.
+
+### CIB-AGR-0030 — a Collaboration and its Participants are inert
+
+**Status:** Recorded agreement from the pinned source, applied by the reader under every profile (`InertGroup.Collaboration`, `packages/bpmn-source/src/kernel-reader/classification.ts`); selected by no profile
+
+**BPMN basis:** A tool claiming Process Execution Conformance "MUST support import of BPMN Process diagram types including its definitional Collaboration" (§2.3.2, `BPMN-2.0.2.md:870`). BPMN gives a Collaboration execution meaning only through the correlation information of its Conversations (§8.4.2, `:2538`), which also groups the Start Events of one Conversation into one instance (§13.2, `:12260`); admission refuses a modeled key on a start under every profile (`message.correlation`).
+
+**Evidence:** At pinned `834a9874` CIB reads the first Collaboration's Participants that name a `processRef` so the Process "can get rendered" (`BpmnParse.java:583-603`) and uses them only for DI (`:4575-4582`); its parser reads no Message Flow, Conversation, Correlation Key or Partner element (searched 2026-12-07). The reader admits a Collaboration as an inert root element (`inertRootTypes`, `model.ts`) and selects the executed Process without its Participants (`selectRootProcess`, `index.ts`). The retained [preserved-notation witness](../scenarios/user-task-preserved-notation/README.md) carries a Collaboration with one Participant, and CIB Seven `2.2.0` commits each of its steps.
+
+**Boundary:** `Collaboration` with its `isClosed`, Artifacts and `choreographyRef`; `Participant` with `processRef`, `interfaceRef`, `endPointRefs` and its multiplicity; Partner Entities and Roles; Participant, Message Flow and Conversation associations and Conversation Links; Sub- and Call Conversations; and a Message Flow's `id`, `name`, `sourceRef` and `messageRef`. A Message Flow delivers nothing (CIB-INT-0045), which states the delivery contract. A Message Flow's `targetRef` and a Conversation's `messageFlowRef` and `correlationKeys` are read, to give a catch the modeled key of a Conversation listing a flow that targets it (CIB-INT-0045). Not covered: `Collaboration.correlationKeys` is classified inert although §8.4.2 applies a Collaboration's keys to its Message Flows (`:2538`), and the reader then reads a catch whose Process subscription binds such a key with no correlation (scratch probe of the [message-key-correlation](../scenarios/message-key-correlation/README.md) model with its key moved to the Collaboration, 2026-12-07); the same holds for a Conversation nested in a Sub-Conversation (**H**: read from the reader, not probed). Both are open.
+
+### CIB-AGR-0031 — Text Annotations, Groups, Categories and an Association's direction are inert
+
+**Status:** Recorded agreement from the pinned source, applied by the reader under every profile (`InertGroup.Artifacts`, `packages/bpmn-source/src/kernel-reader/classification.ts`); selected by no profile
+
+**BPMN basis:** Artifacts show "additional information about a Process that is not directly related to the Sequence Flows or Message Flows of the Process" (§8.4.1, `BPMN-2.0.2.md:2202`), and `associationDirection` "defines whether or not the Association shows any directionality with an arrowhead" (Table 8.20, `:2278`).
+
+**Evidence:** At pinned `834a9874` CIB reads an `association` only to link a Compensation boundary Event to its handler, after checking that each end names an element (`BpmnParse.java:848-884`), and reads no `textAnnotation`, `group`, `category` or `associationDirection` (searched 2026-12-07). The reader reads an Association only as that compensation link (`indexCompensation`, `compensation.ts`). The retained [preserved-notation witness](../scenarios/user-task-preserved-notation/README.md) carries a Text Annotation with its Association, and CIB Seven `2.2.0` commits each of its steps; no tracked BPMN file carries a Group (census 2026-12-07).
+
+**Boundary:** `TextAnnotation` with `text` and `textFormat`, `Group` with `categoryValueRef`, `Category` and `CategoryValue`, and the `associationDirection` of every Association. An Association's ends are read, as the compensation link (CIB-LIM-0060 for its placement), and otherwise ignored.
+
+### CIB-AGR-0032 — the identifier of an element nothing executes or addresses is inert
+
+**Status:** Recorded agreement from the pinned source, applied by the reader under every profile (`InertGroup.Identity`, `packages/bpmn-source/src/kernel-reader/classification.ts`); selected by no profile
+
+**BPMN basis:** `id` "is used to uniquely identify BPMN elements" and is required only when the element is referenced (Table 8.5, `BPMN-2.0.2.md:1796`).
+
+**Evidence:** At pinned `834a9874` CIB collects every element's id (`BpmnParse.java:384-386`) only to accept an Association or DI end that names an element it parses no activity for (`:864-866`, `:4601`, `:4644`). The reader resolves references by identifier and carries an executed or addressed element's identifier through the row of its concrete type.
+
+**Boundary:** The `id` of Event Definitions, Errors, Escalations, Input and Output Sets, associations, expressions and every other element without an identifier row of its own (`BaseElement.id`, `InputSet.id`, `OutputSet.id`). Identifiers inside another inert group are that group's.
+
+### CIB-AGR-0033 — a Process's `processType` and `definitionalCollaborationRef` are inert
+
+**Status:** Recorded agreement from the pinned source, applied by the reader under every profile (`InertGroup.Process`, `packages/bpmn-source/src/kernel-reader/classification.ts`); selected by no profile
+
+**BPMN basis:** `processType` "provides additional information about the level of abstraction modeled by this Process", and `definitionalCollaborationRef` names the Collaboration that "specifies the Participants the Process interacts with" and "need not be displayed" (Table 10.1, `BPMN-2.0.2.md:4483`, `:4501`); Clause 13 reads neither.
+
+**Evidence:** At pinned `834a9874` CIB's parser reads neither attribute (searched 2026-12-07). The reader reads neither; the [message-key-correlation](../scenarios/message-key-correlation/README.md) models name their Collaboration by `definitionalCollaborationRef`.
+
+**Boundary:** Both attributes on every Process, a Public `processType` beside `isExecutable="true"` included, which Table 10.1 says "MAY not be true" (`:4487`) and both engines execute. The Conversations whose keys the reader takes are found without the reference (CIB-INT-0045). A Process's `isClosed`, `auditing`, `monitoring`, `supports` and `resources` are refused.
+
 ## Interpretation register
 
 An interpretation belongs here when BPMN is ambiguous, inconsistent, non-operational, or leaves several permitted behaviors and the pinned CIB engine supplies one concrete meaning. It is not labeled a deviation.
@@ -1037,6 +1107,26 @@ BPMN 2.0.2 §10.3.5 and §13.5.4 let an interrupting Event Sub-Process interrupt
 **Evidence:** Pinned `pvm/runtime/operation/PvmAtomicOperationActivityStartInterruptEventScope.java:32-41` and `PvmAtomicOperationInterruptScope.java:29-48` (the interrupt of the scope execution), `persistence/entity/ExecutionEntity.java:575-588` (`removeJobs` and `removeEventSubscriptionsExceptCompensation` unless `preserveScope`, which only process instance modification sets), `bpmn/parser/BpmnParse.java:3298-3301` (a boundary's event scope is its attached Activity) with its Timer, Signal, Message and Conditional declarations at `:3424`, `:3439`, `:3455` and `:3503`. The separating witnesses [boundaries-under-interruption](../scenarios/open-rows/message-esp-interrupting/README.md) `region-abort-then-deadline` and `region-abort-then-hold`, where the kernel still lists `Region`'s Timer and Message boundaries while `Abort_Handler` waits and lets either remove the handler; their retained answers (profile `cibseven-2.2.0`, Verify run 43370273960) list only `Abort_Handler` after `abortRegion`, reject the Timer firing and the `holdRegion` delivery, complete the handler and `Finish`, and reject `Late` and `Held`. This entry owns both witnesses in the ledger.
 
 **Boundary:** Event-triggered boundaries (Timer, Message, Signal, Conditional) of the Activity whose scope an interrupting Event Sub-Process starts in, at a Sub-Process level; at the process level there is no such boundary. CIB keeps compensation subscriptions through the interrupt. A Cancel End's withdrawal of a Transaction's boundaries is Interpretation M9's I18. A variable write on the path to a Cancel End that a Conditional boundary on the Transaction might see, which CIB dispatches before the interrupt, is outside this entry.
+
+### CIB-INT-0045 — a Message Flow delivers nothing: a Message reaches an instance only through a delivery input
+
+**Status:** Classified interpretation from the pinned source, applied under every profile; selected by no profile, since no option reads it: the IL carries no Message Flow
+
+BPMN 2.0.2 draws a Message Flow "to show the flow of Messages between two Participants that are prepared to send and receive them", between separate Pools (§9.4, `BPMN-2.0.2.md:3705-3708`), and a Process's definitional Collaboration "specifies the Participants the Process interacts with, and more specifically, which individual service, Send or Receive Task, or Message Event, is connected to which Participant through Message Flows" (Table 10.1, `:4501`). The execution semantics send a Send Task's Message on activation and complete a Receive Task "when the Message arrives", matched by correlation (§13.3.3, `:12364-12370`; a catch Message Event likewise, §13.5, `:12610`), and name no transport along a Message Flow. CIB Seven `2.2.0` reads no Message Flow (its parser reads a Collaboration's Participants for rendering only, `BpmnParse.java:583-603`): a Message reaches a waiting execution only through its correlation API (CIB-EXT-0025), and a send happens only through a configured handler (CIB-EXT-0023, CIB-EXT-0039). The kernel takes the same delivery contract under every profile. A Message reaches an instance only through a host delivery input, the occurrence-addressed `deliver` stimulus or the population's `publish` command (the engine API's `publishEngineMessage`), whose criteria `ProfileOptions.messageCorrelation` matches (`modeledKey` or `apiCriteria`). A send is a configured handler's effect the host performs (CIB-EXT-0023, CIB-EXT-0039), an unbound throw that passes on under `MessageThrowForms.cibForms` (CIB-INT-0027), or refused; it never delivers inside the kernel. A Message Flow's ends change nothing: one between two processes the definition executes, a root and a process it calls included, delivers no more than one to an external Participant, and its receiving catch waits for a delivery input in both cases. A Message Flow is otherwise inert (CIB-AGR-0030), except that a catch it targets takes the Correlation Keys of a Conversation listing it (`conversationKeys`, `events.ts`), executed under `modeledKey` and refused under `apiCriteria` (`message.correlation.modeled`, CIB-LIM-0002).
+
+**Evidence:** The cited source. The reader builds a Send Task's `recipient` as `null` (`sendWork`, `work.ts`) and carries no Message Flow into the IL. The retained [unbound-throws-pass-through](../scenarios/open-rows/message-throw-unbound/README.md) answer (CIB Seven `2.2.0`), in which a throw that is the source of a Message Flow passes on, and the [send-task-configured-send](../scenarios/open-rows/send-task-configured-send/README.md) schedule `message-flow-only`, a Send Task with only a `messageRef` and a Message Flow, whose deployment CIB answers `unsupported` and admission refuses (`work.send`). Both flows end at an external Participant. No tracked model holds a Message Flow between two processes the definition executes (7 of the 910 tracked BPMN files carry a Message Flow, census 2026-12-07), so that case rests on the reader and CIB's parser (**H**: CIB delivers nothing along it, read from the parser, not probed).
+
+**Boundary:** The Message Flows of every Collaboration of the document, whatever their ends. The reader takes a Conversation's keys from every Collaboration and does not consult `Process.definitionalCollaborationRef` (CIB-AGR-0033): Table 10.1 says a definitional Collaboration "can be used to include Conversation information within a Process" (`:4501`) without confining correlation to it. Each of the 5 tracked BPMN files with a Conversation has one Collaboration, which its Process names (census 2026-12-07), so no retained model separates the two readings. A Collaboration's own Correlation Keys are outside this entry (CIB-AGR-0030).
+
+### CIB-INT-0046 — `gatewayDirection` refuses only the flow counts both of BPMN's readings forbid
+
+**Status:** Classified resolution of a BPMN inconsistency, applied by the reader under every profile (`Check.GatewayDirection`, `packages/bpmn-source/src/kernel-reader/containment.ts`); selected by no profile; CIB reads no `gatewayDirection` (CIB-LIM-0069)
+
+BPMN 2.0.2 states the constraint a gateway's `gatewayDirection` adds twice, and the two statements disagree. Table 8.46 lets a Converging gateway have multiple incoming Sequence Flows ("MAY") but no more than one outgoing, lets a Diverging one have multiple outgoing but no more than one incoming, and describes a Mixed one as containing multiple of each, without a keyword (`BPMN-2.0.2.md:2878`). §10.6.1 requires a Converging gateway to have multiple incoming flows and a Diverging one multiple outgoing ("MUST"), keeps the same two prohibitions, and requires a Mixed one to have multiple of each (`:8727-8736`). The reader enforces only the prohibitions both statements share: a Converging gateway with more than one outgoing Sequence Flow, or a Diverging one with more than one incoming, is refused as `source.gatewayDirection` under every profile. A Converging gateway with one incoming flow, a Diverging one with one outgoing flow, and every Mixed or Unspecified gateway are admitted. Flows are counted as the IL derives them, from the Sequence Flows of the gateway's container whose `sourceRef` or `targetRef` is the gateway. The attribute is otherwise inert: a gateway behaves by its type and its flows.
+
+**Evidence:** `Check.GatewayDirection` in `check`, `containment.ts`; the reader's `source.gatewayDirection` case in `packages/bpmn-source/test/kernel-reader-refusals.test.ts`; the variant matrix (`model-corpus/variant-matrix.json`), which refuses `flow.gateway.convergingTwoOutgoing` and `flow.gateway.divergingTwoIncoming` and admits `flow.gateway.unspecified` and `flow.gateway.mixed` under every profile. 236 of the 910 tracked BPMN files carry a `gatewayDirection`, and none is refused for it (census with the reader under each catalog profile, 2026-12-07).
+
+**Boundary:** Every gateway kind at every level. Open: §10.6.1 requires a Mixed gateway to have multiple incoming and multiple outgoing flows, which Table 8.46 describes without a keyword, and every gateway to have multiple incoming or multiple outgoing flows (`:8723-8725`); the reader checks neither, and the variant matrix records a Mixed gateway with one incoming flow (`flow.gateway.mixed`) and an Unspecified gateway with one flow of each (`flow.gateway.unspecified`) as allowed by BPMN.
 
 ## Known limitation register
 
@@ -1711,6 +1801,46 @@ BPMN 2.0.2 gives a `standardLoopCharacteristics` its meaning: the Activity runs 
 
 **Boundary:** A Standard Loop on any Activity or Sub-Process, with or without its attributes. A Multi-Instance loop is unaffected.
 
+### CIB-LIM-0068 — CIB deploys a flow node whose `incoming` or `outgoing` list disagrees with its Sequence Flows
+
+**Status:** Known limitation within reviewed scope; a deployment-outcome difference under every profile, not an over-claim; selected by no profile: the reader refuses the form under every profile, as `source.flowIncidence`
+
+BPMN 2.0.2 makes a FlowNode's `incoming` and `outgoing` the opposite ends of the associations whose other ends are a Sequence Flow's `targetRef` and `sourceRef` (Table 8.52, `BPMN-2.0.2.md:3068-3069`; `BPMN20.cmof:772-777`, `A_targetRef_incoming_flow` and `A_sourceRef_outgoing_flow`), so a list that names a flow not ending or starting at the node, or leaves one out, describes no BPMN model. CIB Seven `2.2.0` reads neither list and derives a node's flows from the Sequence Flows alone; its schema types each entry as an `xsd:QName` (`Semantic.xsd:705-706`), so validation accepts any name, and it deploys such a model and runs it by its Sequence Flows. The reader checks each list a node carries: it must name, as a set without repetition, exactly the Sequence Flows of the node's container whose `targetRef` (for `incoming`) or `sourceRef` (for `outgoing`) is the node; an absent list claims nothing. A disagreeing list is refused, so a deployment CIB accepts is refused and no admitted model differs in behavior.
+
+**Evidence:** Pinned `engine/src/main/java` holds no read of `incoming` or `outgoing` (searched 2026-12-07); `Check.Incidence` in `check`, `packages/bpmn-source/src/kernel-reader/containment.ts`; the reader's `source.flowIncidence` case in `packages/bpmn-source/test/kernel-reader-refusals.test.ts`. 103 of the 910 tracked BPMN files carry the lists, and none is refused for them (census with the reader under each catalog profile, 2026-12-07) (**H**: CIB deploys a disagreeing list, read from the parser, not probed).
+
+**Boundary:** `incoming` and `outgoing` of every flow node at every level, a partial list and a repeated entry included.
+
+### CIB-LIM-0069 — CIB deploys a gateway whose flows contradict its `gatewayDirection`
+
+**Status:** Known limitation within reviewed scope; a deployment-outcome difference under every profile, not an over-claim; selected by no profile: the reader refuses the form under every profile, as `source.gatewayDirection`
+
+Both of BPMN 2.0.2's statements of `gatewayDirection` forbid a Converging gateway more than one outgoing Sequence Flow and a Diverging one more than one incoming (Table 8.46, `BPMN-2.0.2.md:2878`; §10.6.1, `:8731-8736`), and the reader refuses these two forms as CIB-INT-0046 resolves the statements. CIB Seven `2.2.0` reads no `gatewayDirection`, which its schema only enumerates (`Semantic.xsd:726`), so it deploys such a gateway and runs it by its type. The kernel refuses it, so a deployment CIB accepts is refused and no admitted model differs in behavior.
+
+**Evidence:** Pinned `engine/src/main/java` holds no read of `gatewayDirection` (searched 2026-12-07); the variant matrix refuses `flow.gateway.convergingTwoOutgoing` and `flow.gateway.divergingTwoIncoming` under every profile (`model-corpus/variant-matrix.json`); no tracked BPMN file is refused for its direction (census 2026-12-07) (**H**: CIB deploys both forms and runs them by type, read from the parser, not probed).
+
+**Boundary:** The two prohibitions of CIB-INT-0046, at every gateway kind and level. The forms CIB-INT-0046 leaves unchecked deploy in both engines.
+
+### CIB-LIM-0070 — CIB deploys an `ioSpecification` whose data sets the kernel cannot carry
+
+**Status:** Known limitation within reviewed scope; a deployment-outcome difference under every profile, not an over-claim; selected by no profile: the reader refuses the forms under every profile, as `source.dataSets`
+
+BPMN 2.0.2 makes an InputOutputSpecification's InputSets alternatives: they are evaluated in order, the first whose Data Inputs are all available starts the Activity, and the Activity otherwise waits (§10.4.2, `BPMN-2.0.2.md:6775-6781`). An InputSet's optional inputs may be unavailable when the Activity starts and its while-executing inputs are evaluated while it runs (Table 10.61, `:6642-6644`), and an OutputSet's optional outputs need not be produced (`:6667`). The kernel's data reading assumes one InputSet listing exactly the Data Inputs and one OutputSet listing exactly the Data Outputs, all required, and at most one such OutputSet on a catch Event, so the reader refuses every other set structure, and an InputSet or OutputSet that pairs with a set of another owner. CIB Seven `2.2.0` reads no `ioSpecification`, set or set member, and ignores an Activity's Data Associations (CIB-LIM-0013), so it deploys these models. The kernel refuses them, so a deployment CIB accepts is refused and no admitted model differs in behavior.
+
+**Evidence:** Pinned `engine/src/main/java` holds no read of `ioSpecification`, `inputSet` or `outputSet` (searched 2026-12-07); `requireDataSets` in `packages/bpmn-source/src/kernel-reader/containment.ts`; the reader's three `source.dataSets` cases in `packages/bpmn-source/test/kernel-reader-refusals.test.ts`. 58 of the 910 tracked BPMN files carry an InputSet, and none is refused for its sets (census with the reader under each catalog profile, 2026-12-07) (**H**: CIB deploys each form, read from the parser, not probed).
+
+**Boundary:** The `ioSpecification` of a Process or an Activity and the `outputSet` of a catch Event. A Receive Task's several OutputSets are carried as their count and bounded by admission (`work.receive.outputSets`), not by this check. BPMN lets an implementation ignore the while-executing references (§13.1, `:12238-12240`); the reader refuses them instead, a restriction.
+
+### CIB-LIM-0071 — the kernel takes a modeled key's value from the delivery, never from a Correlation Property's retrieval expression
+
+**Status:** Profile limitation of the standards profile's key correlation, inert under the cibseven profiles; not a deviation; selected by no profile (`InertGroup.Correlation`, `packages/bpmn-source/src/kernel-reader/classification.ts`)
+
+BPMN 2.0.2 extracts a Correlation Property from a Message's payload by the `messagePath` of the property's retrieval expression for that Message (§8.4.2, Table 8.33, `BPMN-2.0.2.md:2579-2580`), so a key-based receive matches the Message whose extracted key equals the instance's. Under `ProfileOptions.messageCorrelation = modeledKey`, the standards reading, the kernel compares the key criterion a delivery or publication carries, supplied by its caller with the Message, with the waiting instance's context binding ([population](kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation)), and evaluates no `messagePath`: the caller owns the extraction, and a criterion that differs from what the expression would extract from the payload routes by the criterion. A retrieval expression therefore changes nothing at the kernel's observation boundary, and the reader admits it in any language. CIB Seven `2.2.0` executes no modeled key (CIB-LIM-0002) and the cibseven profiles refuse one (`message.correlation.modeled`), so under them no retrieval expression is reached.
+
+**Evidence:** The reader's `correlationCriteria` and `conversationKeys` (`packages/bpmn-source/src/kernel-reader/events.ts`) read a subscription's bindings and a Conversation's keys and no retrieval expression; `readingRefusal` in `packages/kernel/src/state/criteria.ts`; no package, platform or runner source reads a `messagePath` (searched 2026-12-07). The [message-key-correlation](../scenarios/message-key-correlation/README.md) models carry the path `payload`, under which the extracted key is the payload itself.
+
+**Boundary:** `CorrelationPropertyRetrievalExpression` with `messagePath` and `messageRef`, under every profile. A key's initialization by the first Message is the receiving element's data association to the bound Property, not the retrieval expression ([population](kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation)). The capsule account that the [requirement ledger](BPMN-REQUIREMENT-LEDGER.md)'s `BPMN-MESSAGE-CORRELATION-01` row cites selected only the path `payload`; the reader checks no path, so that selection is not enforced.
+
 ## Extension register
 
 ### CIB-LIM-0058 — CIB re-arms the boundary Timers of a scope that completes holding compensation records
@@ -2297,6 +2427,16 @@ BPMN 2.0.2 §8.2.3 leaves extension namespaces to their definers. CIB Seven `2.2
 **Evidence:** The cited source; the reader's alias cases in `packages/bpmn-source/test/kernel-reader.test.ts` and `packages/bpmn-source/test/kernel-reader-refusals.test.ts`.
 
 **Boundary:** Attribute and extension-element names the reader reads; nested children of an extension element are read by local name as before. No retained scenario uses the Activiti namespace.
+
+### CIB-EXT-0052 — CIB publishes process and activity names, which the kernel does not carry
+
+**Status:** Classified publication extension outside the kernel's observation contract; selected by no profile: the reader treats a `name` it does not read as inert (`InertGroup.Name`, `packages/bpmn-source/src/kernel-reader/classification.ts`)
+
+BPMN 2.0.2 gives a FlowElement and a CallableElement a `name`, "the descriptive name of the element" (Table 8.44, `BPMN-2.0.2.md:2832`; Table 10.24, `:5605`), and Clause 13 reads none. CIB Seven `2.2.0` keeps a Process's name as the process definition's name (`BpmnParse.java:625`), which its repository publishes (`ResourceDefinition#getName`) and every history event carries (`DefaultHistoryEventProducer.java:1415`, `HistoricProcessInstance#getProcessDefinitionName`). It keeps an activity's name as a property (`BpmnParse.java:1909`), which its history publishes (`DefaultHistoryEventProducer.java:161`, `HistoricActivityInstance#getActivityName`), as do the runtime activity-instance tree (`cmd/GetActivityInstanceCmd.java:220-224`, `ActivityInstance#getActivityName`) and the execution handed to delegate code (`ExecutionEntity.java:868`). The kernel carries none of these names: its observation contract names elements by identifier, so CIB alone publishes them. A later history contract that publishes them would add passive metadata without reinterpreting an admitted model; that decision belongs to the history approvals (OD7 of the [rewrite proposal](REWRITE-2-PROPOSAL.md)).
+
+**Evidence:** The cited source, identical at `5a45b47e`; CIB keeps a Sequence Flow's name as a property (`BpmnParse.java:4368`) that no engine source reads (searched 2026-12-07). The CIB runner's projections read a task's name and no activity or process name (`runners/cibseven/src/main/java/org/bpmnlean/cibseven/CibSevenOpenWaitProjector.java:200-217`), so no retained CIB answer depends on one.
+
+**Boundary:** `name` on Processes and other Callable Elements, Activities, Events, Gateways, Sequence Flows, Data States and Stores, Errors, Escalations, Interfaces, Operations, Input and Output Sets, Resources with their parameters and roles, and Correlation Keys and Properties. Names the IL reads are outside it: a User Task's name is published task metadata, and one shaped as an expression, which CIB evaluates (`BpmnParse.java:2828-2831`), is refused under every profile (`work.user.name`); a Message's name is carried beside its channel (CIB-LIM-0022, CIB-INT-0024); a Signal's addresses it under `signalNames = addresses` (CIB-INT-0028); a Link's pairs its throw and catch (CIB-AGR-0018); and the names of Data Objects, Properties and Data Inputs and Outputs are read with their items. The names of Lanes, Participants, Message Flows, Conversations and Categories belong to their groups (CIB-AGR-0029, CIB-AGR-0030, CIB-AGR-0031).
 
 ## Permitted operational-detail register
 
