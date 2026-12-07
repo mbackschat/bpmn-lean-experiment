@@ -44,7 +44,8 @@ function program(shape: Shape = {}): Json {
     count: { collection: { items: { variable: { name: "DataObject_Items" } } } },
     elementVariable: null, completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: null,
     outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [],
-    loopDataInputRef: "DataInput_Items", inputDataItemName: "item", associations: [], ...shape.loop,
+    loopDataInputRef: "DataInput_Items", inputDataItemName: "item", associations: [],
+    behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [], ...shape.loop,
   };
   const into = shape.failingSibling === true ? "To_Fork" : "To_T";
   const outOf = shape.failingAfter === true ? "To_Choice" : "To_End";

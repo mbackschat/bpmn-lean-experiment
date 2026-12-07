@@ -28,6 +28,26 @@ inductive InstanceCount where
   admission refuses it (`multiInstance.withoutCount`). -/
   | absent
 
+/-- Which Events an instance throws as it completes (BPMN 2.0.2 §10.3.8, Table 10.29 `behavior`, §13.3.7): `none` the
+`noneBehaviorEventRef` definition for every instance, `one` the `oneBehaviorEventRef` definition for the first, `all`, the
+default, none, and `complex` those its `complexBehaviorDefinition`s select. Admission refuses all but `all` under every
+profile (`multiInstance.behavior`); pinned CIB reads no `behavior` and runs `all` (CIB-LIM-0072). -/
+inductive MultiInstanceBehavior where
+  | none
+  | one
+  | all
+  | complex
+  deriving DecidableEq
+
+/-- A `complexBehaviorDefinition` (BPMN 2.0.2 Table 10.31): its `condition`, a `tFormalExpression` read as a completion
+condition is, and whether it names its `event`, an ImplicitThrowEvent. The event's definitions and data inputs have no
+carrier: the reader refuses them as content it has no field for (`reader.unknownProperty`). Admission refuses every
+definition under every profile (`multiInstance.complexBehavior`). -/
+-- guard-exception(19): refused whole with its loop (`multiInstance.complexBehavior`), so no field is read.
+structure ComplexBehavior where
+  condition : Expression
+  throwsEvent : Bool := false
+
 structure MultiInstance where
   mode : MultiInstanceMode
   count : InstanceCount
@@ -52,5 +72,12 @@ structure MultiInstance where
   first source, so admission refuses every association whose source is not a plain read (`data.associationSources`,
   `mapping.expression`). -/
   associations : List Mapping := []
+  /-- The Events instances throw as they complete (`MultiInstanceBehavior`) and the EventDefinitions `one` and `none`
+  throw, by id; admission refuses a behavior other than `all` (`multiInstance.behavior`) and any reference or complex
+  definition (`multiInstance.behaviorEvent`, `multiInstance.complexBehavior`), which only another behavior reads. -/
+  behavior : MultiInstanceBehavior := .all
+  oneBehaviorEventRef : Option String := none
+  noneBehaviorEventRef : Option String := none
+  complexBehaviors : List ComplexBehavior := []
 
 end Kernel

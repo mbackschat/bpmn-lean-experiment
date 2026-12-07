@@ -143,6 +143,16 @@ def concurrentInstances (options : ProfileOptions) (loop : MultiInstance) (races
     some "multiInstance.concurrentInstances"
   else none
 
+/-- A loop whose instances throw Events as they complete, under every profile: a `behavior` other than `all`
+(`multiInstance.behavior`), and an EventDefinition reference or `complexBehaviorDefinition` only such a behavior reads
+(`multiInstance.behaviorEvent`, `multiInstance.complexBehavior`). BPMN 2.0.2 §13.3.7 throws them for boundary Events of
+the loop to catch, which no kernel feature does; pinned CIB reads none of them and runs `all` (CIB-LIM-0072). -/
+def behavior (loop : MultiInstance) : Option String :=
+  if loop.behavior != .all then some "multiInstance.behavior"
+  else if loop.oneBehaviorEventRef.isSome || loop.noneBehaviorEventRef.isSome then some "multiInstance.behaviorEvent"
+  else if !loop.complexBehaviors.isEmpty then some "multiInstance.complexBehavior"
+  else none
+
 /-- `submits` is `none` for work no instance may do, which `Kernel.Admission.Work` refuses. Under the CIB counters an
 item named like a counter is refused: CIB sets both on one execution, so one overwrites the other. A collection loop
 needs its input data item, or an admitted element variable; a cardinality loop sets none
@@ -150,7 +160,8 @@ needs its input data item, or an admitted element variable; a cardinality loop s
 `ownInputNames` restricts and whose targets `counterTarget` does; own output mappings are a CIB deployment error
 (`BpmnParse.java:4855-4857`). A loop without a collection names no item: BPMN 2.0.2 makes the `inputDataItem` the
 item of the loopDataInput's collection (Table 10.29), and pinned CIB refuses an element variable or a named
-`inputDataItem` without one (`BpmnParse.java:1881-1883`); it deploys an unnamed one (CIB-LIM-0064). -/
+`inputDataItem` without one (`BpmnParse.java:1881-1883`); it deploys an unnamed one (CIB-LIM-0064). The loop's
+`behavior` is checked first. -/
 def activityLoop (options : ProfileOptions) (juel : Bool → Expression → Option String)
     (cardinality : Expression → Option String) (submits : Option Bool) (envelope : Envelope) (loop : MultiInstance) :
     Option String :=
@@ -161,7 +172,7 @@ def activityLoop (options : ProfileOptions) (juel : Bool → Expression → Opti
     | .cardinality _ => false
     | .countAndCollection _ _ => true
     | .absent => false
-  (if underJuel then juelCount juel cardinality loop.count else standardCount loop.count) <|>
+  behavior loop <|> (if underJuel then juelCount juel cardinality loop.count else standardCount loop.count) <|>
     (loop.completionCondition.bind fun condition =>
       if underJuel then juel counters condition else standardCondition condition) <|>
     if !collection && (loop.inputDataItem.isSome || loop.inputDataItemName.isSome || loop.elementVariable.isSome) then

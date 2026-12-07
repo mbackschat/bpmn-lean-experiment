@@ -216,11 +216,34 @@ test("a Multi-Instance loop carries its own asynchronous continuations and the l
       { target: "Ins", source: { variable: { name: "O" } }, dialect: "dataAssociation", sources: ["O"], scopeLocal: false },
       { target: "In", source: { variable: { name: "Item_In" } }, dialect: "dataAssociation", sources: ["Item_In"], scopeLocal: false },
     ],
+    behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [],
   });
   const v = element(p, "V").activity.payload.envelope;
   assert.deepEqual([v.asyncBefore, v.asyncAfter], [false, false]);
   assert.deepEqual([v.multiInstance.asyncBefore, v.multiInstance.asyncAfter, v.multiInstance.loopDataInputRef, v.multiInstance.inputDataItemName],
     [true, false, "Vns", null]);
+});
+
+test("a Multi-Instance loop carries its behavior, the EventDefinitions it names and its complex behavior definitions", async () => {
+  const looped = (id: string, attributes: string, behaviors = ""): string => `<bpmn:userTask id="${id}">
+      <bpmn:multiInstanceLoopCharacteristics ${attributes}><bpmn:loopCardinality>2</bpmn:loopCardinality>${behaviors}</bpmn:multiInstanceLoopCharacteristics>
+    </bpmn:userTask>`;
+  const p = await program(model(`${looped("One", `behavior="One" oneBehaviorEventRef="SD"`)}${looped("None", `noneBehaviorEventRef="SD"`)}
+    ${looped("Complex", `behavior="Complex"`, `<bpmn:complexBehaviorDefinition id="CB"><bpmn:condition>\${done}</bpmn:condition>
+      <bpmn:event id="CE"/></bpmn:complexBehaviorDefinition><bpmn:complexBehaviorDefinition id="CB2">
+      <bpmn:condition>\${late}</bpmn:condition></bpmn:complexBehaviorDefinition>`)}${looped("All", "")}`,
+  `<bpmn:signal id="Sig" name="s"/><bpmn:signalEventDefinition id="SD" signalRef="Sig"/>`));
+  const behavior = (id: string) => {
+    const loop = element(p, id).activity.payload.envelope.multiInstance;
+    return [loop.behavior, loop.oneBehaviorEventRef, loop.noneBehaviorEventRef, loop.complexBehaviors];
+  };
+  assert.deepEqual(behavior("One"), ["one", "SD", null, []]);
+  assert.deepEqual(behavior("None"), ["all", null, "SD", []]);
+  assert.deepEqual(behavior("All"), ["all", null, null, []]);
+  const [kind, , , definitions] = behavior("Complex");
+  assert.equal(kind, "complex");
+  assert.deepEqual(definitions.map((definition: { throwsEvent: boolean }) => definition.throwsEvent), [true, false]);
+  assert.equal(definitions.length, 2);
 });
 
 test("a Call's called element keeps its text and resolves to the QName its prefix binds", async () => {

@@ -269,7 +269,11 @@
                   ],
                   "scopeLocal": false
                 }
-              ]
+              ],
+              "behavior": "all",
+              "oneBehaviorEventRef": null,
+              "noneBehaviorEventRef": null,
+              "complexBehaviors": []
             },
             "compensationHandlers": [],
             "compensationAssociations": [],

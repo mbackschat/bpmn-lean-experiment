@@ -28,7 +28,7 @@ The counts below cover only entries recorded by this project, including the sepa
 | CIB interpretations of BPMN gaps or inconsistencies | 43 | 1 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 48 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
-| Known CIB limitations within reviewed scope | 65 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
+| Known CIB limitations within reviewed scope | 66 | 0 | Unsupported or incomplete behavior that is not yet classified as a normative deviation |
 
 The sequential User Task account has no recorded CIB deviation. That statement is bounded to its clauses, pinned environment, witnesses, and observation surface; it is not a general CIB conformance result.
 
@@ -1840,6 +1840,16 @@ BPMN 2.0.2 extracts a Correlation Property from a Message's payload by the `mess
 **Evidence:** The reader's `correlationCriteria` and `conversationKeys` (`packages/bpmn-source/src/kernel-reader/events.ts`) read a subscription's bindings and a Conversation's keys and no retrieval expression; `readingRefusal` in `packages/kernel/src/state/criteria.ts`; no package, platform or runner source reads a `messagePath` (searched 2026-12-07). The [message-key-correlation](../scenarios/message-key-correlation/README.md) models carry the path `payload`, under which the extracted key is the payload itself.
 
 **Boundary:** `CorrelationPropertyRetrievalExpression` with `messagePath` and `messageRef`, under every profile. A key's initialization by the first Message is the receiving element's data association to the bound Property, not the retrieval expression ([population](kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation)). The capsule account that the [requirement ledger](BPMN-REQUIREMENT-LEDGER.md)'s `BPMN-MESSAGE-CORRELATION-01` row cites selected only the path `payload`; the reader checks no path, so that selection is not enforced.
+
+### CIB-LIM-0072 — CIB reads no Multi-Instance behavior and throws no Event from a completing instance
+
+**Status:** Known limitation within reviewed scope; CIB's reading, selected by no profile: the reader carries the loop's `behavior`, its `oneBehaviorEventRef` and `noneBehaviorEventRef` and its `complexBehaviorDefinition`s (`MultiInstance.behavior`, `complexBehaviors`), and admission refuses a behavior other than `All` under every profile (`multiInstance.behavior`), and at `All` any such reference or definition (`multiInstance.behaviorEvent`, `multiInstance.complexBehavior`)
+
+BPMN 2.0.2 lets a Multi-Instance loop throw Events as its instances complete, for boundary Events on the loop to catch: at `None` the EventDefinition `noneBehaviorEventRef` names for every completing instance, at `One` the one `oneBehaviorEventRef` names for the first, at `Complex` the ImplicitThrowEvent of every `complexBehaviorDefinition` whose condition holds, and at `All`, the default, none (§10.3.8 Tables 10.29 and 10.31, §13.3.7). CIB Seven `2.2.0` validates the attributes against its schema and reads none of them, so every loop runs as `All`: no Event is thrown, and the instances complete as an `All` loop's do. The kernel refuses every other form at admission, so a deployment CIB accepts is refused and no admitted model differs in behavior.
+
+**Evidence:** Pinned `bpmn/parser/BpmnParse.java:1797-1890` (`parseMultiInstanceLoopCharacteristics` reads `isSequential`, `loopCardinality`, `completionCondition`, `camunda:collection`, `loopDataInputRef`, `camunda:elementVariable` and `inputDataItem` only); pinned `engine/src/main/java` holds no read of `behavior`, `oneBehaviorEventRef`, `noneBehaviorEventRef` or `complexBehaviorDefinition` (searched 2026-12-07), which `bpmn/parser/Semantic.xsd:1040-1067` and `:300-309` declare; BPMN 2.0.2 Tables 10.29 and 10.31 and §13.3.7 (`docs/reference/bpmn-2.0.2` text, lines 5731-5736, 5756-5761 and 12466-12478) (**H**: CIB runs such a loop as `All`, read from the parser, not probed). The kernel's admission rows and the end-to-end reading under every catalog profile (`packages/differential/test/carried-shapes-profiles.test.ts`).
+
+**Boundary:** The `behavior`, `oneBehaviorEventRef`, `noneBehaviorEventRef` and `complexBehaviorDefinition` of a Multi-Instance loop on any Activity or Sub-Process. A complex definition's ImplicitThrowEvent with an EventDefinition, a reference or a Data Input Association is refused by the reader as content it has no field for (`reader.unknownProperty`).
 
 ## Extension register
 

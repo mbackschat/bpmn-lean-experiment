@@ -339,7 +339,11 @@
               "retryCycles": [],
               "loopDataInputRef": null,
               "inputDataItemName": null,
-              "associations": []
+              "associations": [],
+              "behavior": "all",
+              "oneBehaviorEventRef": null,
+              "noneBehaviorEventRef": null,
+              "complexBehaviors": []
             },
             "compensationHandlers": [],
             "compensationAssociations": [],
@@ -565,7 +569,11 @@
               "retryCycles": [],
               "loopDataInputRef": null,
               "inputDataItemName": null,
-              "associations": []
+              "associations": [],
+              "behavior": "all",
+              "oneBehaviorEventRef": null,
+              "noneBehaviorEventRef": null,
+              "complexBehaviors": []
             },
             "compensationHandlers": [],
             "compensationAssociations": [],

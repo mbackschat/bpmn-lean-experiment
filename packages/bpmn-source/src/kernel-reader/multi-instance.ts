@@ -2,7 +2,8 @@ import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { asyncContinuations, jobSettings } from "./build.js";
 import { associationMappings, associationRead, associationSourceId, associationTargetId, associationTargetItem, conditionExpression, valueExpression } from "./data.js";
-import { ReadRefusal, ReadRefusalCode, itemName, list, optionalId, text } from "./model.js";
+import { isEventDefinition } from "./events.js";
+import { ReadRefusal, ReadRefusalCode, itemName, list, optionalId, requireId, text } from "./model.js";
 import { scan } from "./schema.js";
 import type { XmlElement } from "./schema.js";
 import type { ReadContext } from "./model.js";
@@ -98,7 +99,42 @@ export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): Mu
       loopDataInputRef: optionalItem(inputCollection),
       inputDataItemName: inputDataItem === undefined ? null : text(inputDataItem, "name"),
       associations,
+      ...behaviorEvents(ctx, activity, loop),
     },
+  };
+}
+
+/** BPMN 2.0.2 Table 10.29's `behavior` lexemes, as `MultiInstanceBehavior` names them. */
+const behaviors: ReadonlyMap<string, string> = new Map([["None", "none"], ["One", "one"], ["All", "all"], ["Complex", "complex"]]);
+
+/** The EventDefinition a behavior reference names, by id; one of another type is malformed source. */
+function behaviorEventRef(activity: ElementRecord, loop: ElementRecord, key: string): string | null {
+  const definition = asElement(loop[key]);
+  if (definition === undefined) return null;
+  if (!isEventDefinition(definition)) {
+    throw new ReadRefusal(ReadRefusalCode.SourceReference, optionalId(activity), `${key} resolves to ${String(definition.$type)}, expected an EventDefinition`);
+  }
+  return requireId(definition);
+}
+
+/**
+ * The Events the loop's instances throw as they complete (BPMN 2.0.2 Tables 10.29 and 10.31, §13.3.7): its `behavior`,
+ * `all` by default, the EventDefinitions `oneBehaviorEventRef` and `noneBehaviorEventRef` name, and each
+ * `complexBehaviorDefinition`'s condition and whether it names its ImplicitThrowEvent, whose own definitions and data the
+ * classification refuses. Admission refuses every one but `all` without them; pinned CIB reads none (CIB-LIM-0072).
+ */
+function behaviorEvents(ctx: ReadContext, activity: ElementRecord, loop: ElementRecord): Record<string, KernelJson> {
+  const written = loop.behavior;
+  const behavior = written === undefined ? "all" : behaviors.get(String(written));
+  if (behavior === undefined) throw new ReadRefusal(ReadRefusalCode.UnknownAttributeValue, optionalId(activity), `behavior ${String(written)}`);
+  return {
+    behavior,
+    oneBehaviorEventRef: behaviorEventRef(activity, loop, "oneBehaviorEventRef"),
+    noneBehaviorEventRef: behaviorEventRef(activity, loop, "noneBehaviorEventRef"),
+    complexBehaviors: list(loop, "complexBehaviorDefinition").map((definition) => ({
+      condition: conditionExpression(ctx, asElement(definition.condition) ?? {}),
+      throwsEvent: asElement(definition.event) !== undefined,
+    })),
   };
 }
 

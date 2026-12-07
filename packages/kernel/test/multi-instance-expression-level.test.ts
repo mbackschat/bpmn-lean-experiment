@@ -32,7 +32,8 @@ function program(shape: Shape = {}): Json {
     mode: "parallel", count: { collection: { items: { variable: { name: "items" } } } }, elementVariable: null,
     completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: shape.user === true ? "DataOutput_Result" : null,
     outputCollection: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [],
-    loopDataInputRef: null, inputDataItemName: "item", associations: [], ...shape.loop,
+    loopDataInputRef: null, inputDataItemName: "item", associations: [],
+    behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [], ...shape.loop,
   };
   const work = shape.user === true
     ? { user: { payload: { name: null, assignee: null, candidateUsers: [], candidateGroups: [], formKey: null, formFields: [],

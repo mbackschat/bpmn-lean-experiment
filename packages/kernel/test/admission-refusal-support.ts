@@ -129,7 +129,8 @@ export const ruleWork = (over: Json = {}): Json =>
 export const loop = (over: Json = {}): Json => ({
   mode: "parallel", count: { collection: { items: variable("items") } }, elementVariable: null, completionCondition: null,
   inputDataItem: "item", outputDataItem: "result", outputCollection: null,
-  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: null, associations: [], ...over,
+  asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: null, associations: [],
+  behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [], ...over,
 });
 
 /** The definition a called process is bound to; a binding field set here is refused. */

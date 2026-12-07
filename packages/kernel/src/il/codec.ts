@@ -66,6 +66,7 @@ import {
   MultiInstanceCounters,
   MultiInstanceInputFailure,
   MultiInstanceFinalBody,
+  MultiInstanceBehavior,
   MultiInstanceMode,
   MultiInstanceOutputs,
   Placement,
@@ -94,6 +95,7 @@ import {
   type CallBinding,
   type AssociationContainer,
   type CompensationAssociation,
+  type ComplexBehavior,
   type CompensationHandlerFailure,
   type CorrelationCriterion,
   type DefinitionRef,
@@ -442,6 +444,10 @@ const multiInstance = struct<MultiInstance>("MultiInstance", {
   loopDataInputRef: option(string),
   inputDataItemName: option(string),
   associations: list(mapping),
+  behavior: members("MultiInstanceBehavior", MultiInstanceBehavior),
+  oneBehaviorEventRef: option(string),
+  noneBehaviorEventRef: option(string),
+  complexBehaviors: list(struct<ComplexBehavior>("ComplexBehavior", { condition: expression, throwsEvent: bool })),
 });
 
 const standardLoop = struct<StandardLoop>("StandardLoop", {

@@ -36,6 +36,7 @@ function program(mode: string, options: Json = cib): Json {
           completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: null, outputCollection: null,
           asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null,
           inputDataItemName: "item", associations: [],
+          behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [],
         }, compensationHandlers: [], compensationAssociations: [], forCompensation: false, defaultFlow: null, asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], structuredInputs: [], structuredOutputs: [], standardLoop: null } } } },
       { event: { header: header("End", "endEvent"), payload: { role: { throw: { record: "none" } }, placement: "finish",
         incoming: ["To_End"], outgoing: [], alternativeThrows: [], definitionRefs: [] } } },

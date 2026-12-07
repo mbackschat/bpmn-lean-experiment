@@ -53,8 +53,11 @@ const timer = (duration = "PT1S"): string =>
 
 const flow = (id: string, source: string, target: string): string =>
   `<bpmn:sequenceFlow id="${id}" sourceRef="${source}" targetRef="${target}"/>`;
-const looped = (attributes: string): string =>
-  `<bpmn:task id="T"><bpmn:multiInstanceLoopCharacteristics ${attributes}><bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics></bpmn:task>`;
+const looped = (attributes: string, behaviors = ""): string =>
+  `<bpmn:task id="T"><bpmn:multiInstanceLoopCharacteristics ${attributes}><bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality>${behaviors}</bpmn:multiInstanceLoopCharacteristics></bpmn:task>`;
+/** A `complexBehaviorDefinition` whose ImplicitThrowEvent holds `definitions`. */
+const complexBehavior = (definitions: string): string =>
+  `<bpmn:complexBehaviorDefinition id="CB"><bpmn:condition xsi:type="bpmn:tFormalExpression">\${true}</bpmn:condition><bpmn:event id="CE">${definitions}</bpmn:event></bpmn:complexBehaviorDefinition>`;
 const forked = (attributes: string): string =>
   `<bpmn:parallelGateway id="G" ${attributes}/><bpmn:endEvent id="E1"/><bpmn:endEvent id="E2"/>${flow("F1", "G", "E1")}${flow("F2", "G", "E2")}`;
 /** A Task whose `ioSpecification` holds `sets` and no Data Input. */
@@ -392,10 +395,10 @@ export const rows: readonly Row[] = [
   },
   {
     code: "reader.unknownProperty",
-    description: "a Multi-Instance behavior that throws an Event for each completing instance",
-    evidence: "behavior",
-    refused: { xml: model(looped(`behavior="None"`)) },
-    control: { xml: model(looped(`behavior="All"`)) },
+    description: "a complex behavior's thrown Event with a definition, which no IL field carries",
+    evidence: "ImplicitThrowEvent.eventDefinitions",
+    refused: { xml: model(looped(`behavior="Complex"`, complexBehavior(`<bpmn:signalEventDefinition id="SD"/>`))) },
+    control: { xml: model(looped(`behavior="Complex"`, complexBehavior(""))) },
   },
   {
     code: "reader.unknownProperty",

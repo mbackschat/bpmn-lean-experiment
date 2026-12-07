@@ -26,7 +26,7 @@ import type { EffectBinding, ItemDecl, MessageTrigger } from "./types/message.js
 import { type FormRef, type Work, workIsService, workIsUser, workReader, workReceive } from "./types/work.js";
 export { integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, withinJavaInt } from "./types/lexical.js";
 export {
-  type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceMode,
+  type ComplexBehavior, type InstanceCount, InstanceCountTag, type MultiInstance, MultiInstanceBehavior, MultiInstanceMode,
 } from "./types/multi-instance.js";
 export {
   AbnormalScopeEnd, CallBindingTime, type CompensationHandlerFailure, CompensationHandlerFailureTag, CompensationOrder,

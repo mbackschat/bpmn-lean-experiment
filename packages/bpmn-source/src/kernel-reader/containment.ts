@@ -135,10 +135,6 @@ function check(element: ElementRecord, property: string, which: Check): void {
       }
       return;
     }
-    case Check.MultiInstanceBehavior:
-      // BPMN 2.0.2 §10.3.8 throws the behavior's events; at `All` with no event reference none is thrown.
-      if (element[property] !== "All") throw new ReadRefusal(ReadRefusalCode.UnknownProperty, id, `behavior ${String(element[property])}`);
-      return;
     case Check.DataSets:
       requireDataSets(setOwner(element));
       return;

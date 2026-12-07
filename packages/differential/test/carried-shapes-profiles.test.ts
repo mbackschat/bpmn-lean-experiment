@@ -63,14 +63,21 @@ const referenced = (reference: string): string => `<bpmn:dataObject id="One"/>${
   <bpmn:ioSpecification><bpmn:dataInput id="In" name="in"/><bpmn:inputSet><bpmn:dataInputRefs>In</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification>
   <bpmn:dataInputAssociation id="DA"><bpmn:sourceRef>Ref</bpmn:sourceRef><bpmn:targetRef>In</bpmn:targetRef></bpmn:dataInputAssociation>
 </bpmn:userTask>`);
-/** A Service Task `X` looping over its Data Input `Is`, which the collection Data Objects `sources` name fill. */
-const looping = (sources: readonly string[]): string => `<bpmn:dataObject id="D" isCollection="true"/><bpmn:dataObject id="D2" isCollection="true"/>` + through(`<bpmn:serviceTask id="X"
+/**
+ * A Service Task `X` looping over its Data Input `Is`, which the collection Data Objects `sources` name fill, its loop
+ * written with `attributes` and holding `behaviors`.
+ */
+const looping = (sources: readonly string[], attributes = "", behaviors = ""): string => `<bpmn:dataObject id="D" isCollection="true"/><bpmn:dataObject id="D2" isCollection="true"/>` + through(`<bpmn:serviceTask id="X"
   implementation="urn:bpmn-lean:effect:probe-v1" camunda:delegateExpression="\${bpmnLeanEffectHandler}">
   <bpmn:ioSpecification><bpmn:dataInput id="Is" isCollection="true"/>
     <bpmn:inputSet><bpmn:dataInputRefs>Is</bpmn:dataInputRefs></bpmn:inputSet><bpmn:outputSet/></bpmn:ioSpecification>
   <bpmn:dataInputAssociation>${sources.map((source) => `<bpmn:sourceRef>${source}</bpmn:sourceRef>`).join("")}<bpmn:targetRef>Is</bpmn:targetRef></bpmn:dataInputAssociation>
-  <bpmn:multiInstanceLoopCharacteristics><bpmn:loopDataInputRef>Is</bpmn:loopDataInputRef>
-    <bpmn:inputDataItem id="Item" name="order"/></bpmn:multiInstanceLoopCharacteristics></bpmn:serviceTask>`);
+  <bpmn:multiInstanceLoopCharacteristics ${attributes}><bpmn:loopDataInputRef>Is</bpmn:loopDataInputRef>
+    <bpmn:inputDataItem id="Item" name="order"/>${behaviors}</bpmn:multiInstanceLoopCharacteristics></bpmn:serviceTask>`);
+/** A `complexBehaviorDefinition` throwing an Event without a definition when its condition holds. */
+const complexBehavior = `<bpmn:complexBehaviorDefinition id="CB"><bpmn:condition xsi:type="bpmn:tFormalExpression">\${true}</bpmn:condition>
+  <bpmn:event id="CE"/></bpmn:complexBehaviorDefinition>`;
+const behaviorSignal = `<bpmn:signal id="Sig" name="done"/><bpmn:signalEventDefinition id="SD" signalRef="Sig"/>`;
 /** `S -> X -> E`, `X` a Message throw with the attributes `attributes`, the extensions `extensions` and the definition `definition`. */
 const sending = (definition: string, extensions = "", attributes = ""): Form => ({ body: through(`<bpmn:intermediateThrowEvent id="X" ${attributes}>${
   extensions === "" ? "" : `<bpmn:extensionElements>${extensions}</bpmn:extensionElements>`}${definition}</bpmn:intermediateThrowEvent>`) });
@@ -134,6 +141,18 @@ const cases: ReadonlyArray<Case> = [
   ["a Data Association reading a Data Object reference that references no Data Object",
     { body: referenced(`<bpmn:dataObjectReference id="Ref"/>`) }, { body: referenced(`<bpmn:dataObjectReference id="Ref" dataObjectRef="One"/>`) },
     "data.objectReferenceUnbound"],
+  ["a Multi-Instance loop throwing an Event for each completing instance", { body: looping(["D"], `behavior="None"`) },
+    { body: looping(["D"]) }, "multiInstance.behavior"],
+  ["a Multi-Instance loop throwing an Event for its first completing instance",
+    { body: looping(["D"], `behavior="One" oneBehaviorEventRef="SD"`), root: behaviorSignal }, { body: looping(["D"]), root: behaviorSignal },
+    "multiInstance.behavior"],
+  ["a Multi-Instance loop whose complex behavior throws an Event", { body: looping(["D"], `behavior="Complex"`, complexBehavior) },
+    { body: looping(["D"]) }, "multiInstance.behavior"],
+  ["a Multi-Instance loop of behavior All naming the Event behavior None throws",
+    { body: looping(["D"], `noneBehaviorEventRef="SD"`), root: behaviorSignal }, { body: looping(["D"]), root: behaviorSignal },
+    "multiInstance.behaviorEvent"],
+  ["a Multi-Instance loop of behavior All with a complex behavior definition", { body: looping(["D"], "", complexBehavior) },
+    { body: looping(["D"]) }, "multiInstance.complexBehavior"],
   ["a loop's collection association with two sources", { body: looping(["D", "D2"]) }, { body: looping(["D"]) }, "data.associationSources"],
   ["a loop's collection association with no source", { body: looping([]) }, { body: looping(["D"]) }, "data.associationSources"],
   ["a Call copying all variables local", calling(`<camunda:in variables="all" local="true"/>`), calling(""), "mapping.local"],

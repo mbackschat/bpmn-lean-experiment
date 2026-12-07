@@ -80,7 +80,52 @@ const forkJoin: [Json[], Json[]] = [[
 const cibSchedule = (shape: (program: Json) => Json) => (program: Json): Json =>
   withOptions(shape(program), { branchSchedule: "declarationDepthFirst" });
 
+/** A `complexBehaviorDefinition` throwing its Event when the Simple Boolean condition holds. */
+const complexBehavior: Json = { condition: simpleBoolean(), throwsEvent: true };
+
 export const rows: readonly Row[] = [
+  {
+    code: "multiInstance.behavior",
+    description: "a loop throwing an Event for each completing instance (behavior None)",
+    mutate: looping({ behavior: "none", noneBehaviorEventRef: "SignalDefinition" }),
+    control: admitted,
+  },
+  {
+    code: "multiInstance.behavior",
+    description: "a loop throwing an Event for its first completing instance (behavior One)",
+    mutate: looping({ behavior: "one" }),
+    control: admitted,
+  },
+  {
+    code: "multiInstance.behavior",
+    description: "a loop whose complex behavior definitions decide its Events (behavior Complex)",
+    mutate: looping({ behavior: "complex", complexBehaviors: [complexBehavior] }),
+    control: admitted,
+  },
+  {
+    code: "multiInstance.behavior",
+    description: "a looping Sub-Process throwing an Event for each completing instance",
+    mutate: instances({ behavior: "none" }),
+    control: instances({}),
+  },
+  {
+    code: "multiInstance.behaviorEvent",
+    description: "a loop of behavior All naming the Event behavior One throws",
+    mutate: looping({ oneBehaviorEventRef: "SignalDefinition" }),
+    control: admitted,
+  },
+  {
+    code: "multiInstance.behaviorEvent",
+    description: "a loop of behavior All naming the Event behavior None throws",
+    mutate: looping({ noneBehaviorEventRef: "SignalDefinition" }),
+    control: admitted,
+  },
+  {
+    code: "multiInstance.complexBehavior",
+    description: "a loop of behavior All with a complex behavior definition",
+    mutate: looping({ complexBehaviors: [complexBehavior] }),
+    control: admitted,
+  },
   {
     code: "expression.outsideSimpleBoolean",
     description: "a collection that is a JUEL expression under Simple Boolean",

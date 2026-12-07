@@ -26,6 +26,7 @@ const loop = (mode: string, collection: string, item: string): Json => ({
   mode, count: { collection: { items: { variable: { name: collection } } } }, elementVariable: null,
   completionCondition: null, inputDataItem: "DataInput_Item", outputDataItem: null, outputCollection: null,
   asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], loopDataInputRef: null, inputDataItemName: item, associations: [],
+  behavior: "all", oneBehaviorEventRef: null, noneBehaviorEventRef: null, complexBehaviors: [],
 });
 const read = (target: string, name: string): Json =>
   ({ target, source: { juel: { nodes: [{ identifier: { name } }] } }, dialect: "ioParameter", sources: [], scopeLocal: false });

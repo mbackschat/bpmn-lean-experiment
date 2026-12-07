@@ -17,6 +17,7 @@ import {
   ExpressionTag,
   InstanceCountTag,
   MultiInstanceBinding,
+  MultiInstanceBehavior,
   MultiInstanceCounters,
   MultiInstanceMode,
   SubmissionRule,
@@ -278,6 +279,18 @@ export function concurrentInstances(options: ProfileOptions, loop: MultiInstance
 }
 
 /**
+ * A loop whose instances throw Events as they complete, under every profile: a `behavior` other than `all`
+ * (`multiInstance.behavior`), and an EventDefinition reference or `complexBehaviorDefinition` only such a behavior reads
+ * (`multiInstance.behaviorEvent`, `multiInstance.complexBehavior`). BPMN 2.0.2 §13.3.7 throws them for boundary Events
+ * of the loop to catch, which no kernel feature does; pinned CIB reads none of them and runs `all` (CIB-LIM-0072).
+ */
+export function behavior(loop: MultiInstance): string | null {
+  if (loop.behavior !== MultiInstanceBehavior.All) return "multiInstance.behavior";
+  if (loop.oneBehaviorEventRef !== null || loop.noneBehaviorEventRef !== null) return "multiInstance.behaviorEvent";
+  return loop.complexBehaviors.length > 0 ? "multiInstance.complexBehavior" : null;
+}
+
+/**
  * `submits` is `null` for work no instance may do, which `admission/work.ts` refuses. Under the CIB counters an item
  * named like a counter is refused: CIB sets both on one execution, so one overwrites the other. A collection loop needs
  * its input data item, or an admitted element variable; a cardinality loop sets none
@@ -285,14 +298,15 @@ export function concurrentInstances(options: ProfileOptions, loop: MultiInstance
  * `ownInputNames` restricts and whose targets `counterTarget` does; own output mappings are a CIB deployment error
  * (`BpmnParse.java:4855-4857`). A loop without a collection names no item: BPMN 2.0.2 makes the `inputDataItem` the
  * item of the loopDataInput's collection (Table 10.29), and pinned CIB refuses an element variable or a named
- * `inputDataItem` without one (`BpmnParse.java:1881-1883`); it deploys an unnamed one (CIB-LIM-0064).
+ * `inputDataItem` without one (`BpmnParse.java:1881-1883`); it deploys an unnamed one (CIB-LIM-0064). The loop's
+ * `behavior` is checked first.
  */
 export function activityLoop(options: ProfileOptions, juel: LoopExpression, cardinality: LoopCardinality,
   submits: boolean | null, envelope: Envelope, loop: MultiInstance): string | null {
   const underJuel = options.evaluator === Evaluator.Juel;
   const counters = options.multiInstanceCounters === MultiInstanceCounters.CibLocals;
   const condition = loop.completionCondition;
-  const refused = (underJuel ? juelCount(juel, cardinality, loop.count) : standardCount(loop.count)) ??
+  const refused = behavior(loop) ?? (underJuel ? juelCount(juel, cardinality, loop.count) : standardCount(loop.count)) ??
     (condition === null ? null : underJuel ? juel(counters, condition) : standardCondition(condition));
   if (refused !== null) return refused;
   const collection = loop.count.tag === InstanceCountTag.Collection || loop.count.tag === InstanceCountTag.CountAndCollection;
