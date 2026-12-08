@@ -11,16 +11,17 @@ the diamond's premise `Apart'` over what two units do at run time (KD8, T4d: nei
 enabled), one lemma per `Laws.Flow.Account` field (footprint, begins, completes, withdraws, resumes, compensates, exposed),
 never per mechanism or pair.
 
-A unit's run-time `Effect` is what K5b's footprint-soundness lemmas (KD2′) read off its micro-step: the variables it reads
-and writes by scope occurrence and name, the elements whose occurrences it begins and completes, the removals it makes,
-each as the set of places it removes, the anchors of the subscriptions it resumes, the subjects of the records it
+A unit's run-time `Effect` is what K5b's footprint-soundness lemmas (KD2′) read off its micro-step: the variables it
+reads and writes by scope occurrence and name, the elements whose occurrences it begins and completes, the removals it
+makes, each as the set of places it removes, the anchors of the subscriptions it resumes, the subjects of the records it
 compensates, and the places its work lies at. `Sound` is the bound K5b proves of each unit against the account its ghost
 lineage gives it (`Ghost.Holds`), one clause per account field but `exposed`. The removal clauses go through `bounded`,
-the run-time reading of a region over the scope tree at the state the units run on. That a removal one unit
-makes within a region it withdraws reaches a place of the other unit's work only at an element the other exposes is a
-fact of the pair, not of either unit (`ExposedApart`): an account that exposes only the holders telling two occurrences
-of one work apart (`Laws.Flow.itselfHeld`) is reached by its own removals inside its own holder occurrence, which remove
-no holder, so no per-unit clause bounds it. Nothing executable imports this module.
+the run-time reading of a region over the scope tree at the state the units run on
+(`Proofs.Concurrency.Removal.RunRemoves`). That a removal one unit makes within a region it withdraws reaches a place of
+the other unit's work only at an element the other exposes is a fact of the pair, not of either unit (`ExposedApart`):
+an account that exposes only the holders telling two occurrences of one work apart (`Laws.Flow.itselfHeld`) is reached
+by its own removals inside its own holder occurrence, which remove no holder, so no per-unit clause bounds it. Nothing
+executable imports this module.
 -/
 
 @[expose] public section

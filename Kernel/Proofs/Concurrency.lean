@@ -813,9 +813,9 @@ theorem paired_enabled (steps : GhostSteps hooks ctx cover) {log : Step.RunLog} 
       parting.inLeft parting.inRight parting.parts)⟩
 
 /-- The `exposed` half of the `withdraws` bridge for every pair of units enabled together at a state the closure
-relation reaches (K5b, from the scope tree's agreement with the IL nesting): for two items whose lineages part at the
-siblings `a` and `b`, a removal the first makes within a region its account against `b` withdraws reaches the second's
-work only at an element the second's account exposes. -/
+relation reaches (K5b, from the scope tree's agreement with the IL nesting, `Removal.removes_of_run`): for two items
+whose lineages part at the siblings `a` and `b`, a removal the first makes within a region its account against `b`
+withdraws reaches the second's work only at an element the second's account exposes. -/
 def ExposedPairs (hooks : Hooks) (ctx : Ctx) (bounded : State → Region → (Place → Prop) → Prop)
     (effect : State → Item → Effect) (log : Step.RunLog) (start : State) : Prop :=
   ∀ d log' state (lineage : Item → List (Branch ctx.program) → Prop) x y lx ly (a b : Branch ctx.program),

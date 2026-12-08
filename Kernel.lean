@@ -141,6 +141,7 @@ public import Kernel.Laws.State.Key
 public import Kernel.Laws.State.KeyOrder
 public import Kernel.Laws.State.Keyed
 public import Kernel.Laws.State.Map
+public import Kernel.Laws.State.Nested
 public import Kernel.Laws.State.Occurrence
 public import Kernel.Laws.State.Owners
 public import Kernel.Laws.State.OwnersKept
@@ -256,6 +257,7 @@ public import Kernel.Proofs.Concurrency.Closure
 public import Kernel.Proofs.Concurrency.Fans
 public import Kernel.Proofs.Concurrency.Ghost
 public import Kernel.Proofs.Concurrency.Join
+public import Kernel.Proofs.Concurrency.Removal
 public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.CallsCompacts
