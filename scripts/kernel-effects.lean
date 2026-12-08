@@ -3,9 +3,10 @@ import Lean
 /-!
 Guards 17 and 18 of the [kernel architecture](../docs/kernel/ARCHITECTURE-SPEC.md#guardrails-against-degradation),
 read from the built environment because who calls what and which state field a structure update writes are only
-visible after elaboration; guard 19, field liveness, is [its own scan](kernel-liveness.lean). The dispatch guards see
-matches and miss effects: nine completers passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes
-rather than matches.
+visible after elaboration; guard 19, field liveness, is [its own scan](kernel-liveness.lean), and KD8's proof estate
+(pairwise statements, ghost premises) [another](kernel-proof-estate.lean). The dispatch guards see matches and miss
+effects: nine completers passed guards 1 and 2 (hence guard 17), so this scan reads calls and writes rather than
+matches.
 
 - One writer per effect (17): one writer per `Token` case, flow tokens emitted only by `Feature.Flow` and deferred begins
   stacked only by `Feature.MultiInstance`; variables are written only by `Feature.Data`; occurrences and activations are created and removed only by `Step` and `State`; the completion pipeline's hooks are
@@ -30,12 +31,6 @@ rather than matches.
   no unit's body reads when another ran. No iteration-order read of a unit-keyed map: an operation that reads a map's
   iteration order, which is its key order and no order of entry, applied at the unit key, only in the choices that break
   every tie by the key itself, the commit's sort by position then key, and the queued tokens' multiset view.
-- No pairwise proof estate (KD8 of [the rewrite-2 proposal](../docs/REWRITE-2-PROPOSAL.md)): no theorem, in any kernel
-  module, states one claim about two distinct `QueuingMechanism` constructors or two distinct wait kinds (`OpenKind`).
-- Ghost premises over the derived ghost only (KD8): no premise (a `Prop`-valued definition, a field of a `Prop`
-  structure, a theorem's hypothesis) quantifies a lineage, a `Ghost.Birth` or a `Ghost.FanOut` universally unless a later
-  hypothesis of the carrier relations (`Paired.Derived`, `Idle.GhostDrains`) binds it: a premise over every lineage
-  satisfying `Holds` was refuted by a fan-out ordering every pair (review F1, the third instance of the class).
 - Raw flags (KD7, T4b D3 of [the rewrite-2 proposal](../docs/REWRITE-2-PROPOSAL.md)): only `Feature.Scopes.eventStart`
   and `Admission.Scopes.eventSubProcess?` bind an Event Sub-Process's declared interrupting flag, in a definition's body,
   a statement or a constructor, in `Laws` and `Proofs` as in admission and runtime; besides them only their laws, the
@@ -530,125 +525,6 @@ def scan (config : Config) : MetaM Report := do
       findings := findings.push s!"G18: {count} match sites on {type}, above its budget of {budget}"
   pure { findings, sites }
 
-/-- The families KD8 keeps out of pairwise statements: the mechanisms that queue more than one unit in a closure, and
-the wait kinds. Commutation is proved once over footprints (`docs/kernel/ARCHITECTURE-SPEC.md#modules-and-build-shape`),
-so a theorem relating two members of one of them is the per-pair estate the first rewrite grew. -/
-def pairFamilies : List Name := [`Kernel.QueuingMechanism, `Kernel.OpenKind]
-
-/-- The separate claims a statement makes: a conjunction's conjuncts, each under the binders and hypotheses above it,
-whose constants every claim below them shares. `∀ d, P (.timer d)) ∧ ∀ d, P (.message d)` is two claims, each about
-one wait kind, and proves no more than two theorems would; `P .timer → Q .message` is one claim relating both. -/
-partial def claims (statement : Expr) : List (Array Name) :=
-  match statement.consumeMData with
-  | .forallE _ domain body _ => (claims body).map (domain.getUsedConstants ++ ·)
-  | claim =>
-    if claim.isAppOfArity ``And 2 then claims claim.appFn!.appArg! ++ claims claim.appArg!
-    else [claim.getUsedConstants]
-
-/-- KD8: every kernel theorem one of whose claims names two distinct constructors of one `pairFamilies` type. A family
-missing from the environment fails, so a renamed type cannot read as clean. -/
-def pairwiseFindings (env : Environment) (moduleOf : Name → Option Name) : Array String := Id.run do
-  let mut findings : Array String := #[]
-  let mut families : Array (Name × List Name) := #[]
-  for family in pairFamilies do
-    match env.find? family with
-    | some (.inductInfo info) => families := families.push (family, info.ctors)
-    | _ => findings := findings.push s!"KD8: {family} is not in the environment, so the pairwise scan read nothing"
-  let theorems := env.constants.fold (init := #[]) fun found declaration info =>
-    match info, moduleOf declaration with
-    | .thmInfo statement, some module => if (`Kernel).isPrefixOf module then found.push (declaration, module, statement.type) else found
-    | _, _ => found
-  for (declaration, module, statement) in theorems do
-    for claim in claims statement do
-      for (_, constructors) in families do
-        let named := constructors.filter claim.contains
-        if named.length ≥ 2 then
-          findings := findings.push s!"KD8 {module} {declaration}: one claim names {named}"
-  return findings
-
-/-- The proof-only provenance ghost's choices (KD8): a lineage relation, a birth, a fan-out. -/
-def ghostChoiceHeads : List Name :=
-  [`Kernel.Proofs.Concurrency.Ghost.Birth, `Kernel.Proofs.Concurrency.Ghost.FanOut, `Kernel.Proofs.Concurrency.Paired.Lineage]
-
-/-- The branch type a lineage relation lists. -/
-def ghostBranch : Name := `Kernel.Proofs.Concurrency.Ghost.Branch
-
-/-- The relations that carry the ghost a rule derives along a run, the only binders of a ghost choice in a premise. -/
-def ghostCarriers : List Name := [`Kernel.Proofs.Concurrency.Paired.Derived, `Kernel.Proofs.Concurrency.Idle.GhostDrains]
-
-/-- The codomain under every binder of a function type. -/
-partial def finalCodomain : Expr → Expr
-  | .forallE _ _ body _ => finalCodomain body
-  | .mdata _ e => finalCodomain e
-  | e => e
-
-/-- A binder type that chooses ghost data: a birth, a fan-out, or a relation into `Prop` over branch lists. -/
-def isGhostChoice (type : Expr) : Bool :=
-  let type := type.consumeMData
-  (type.getAppFn.constName?.any ghostChoiceHeads.contains) ||
-    (type.isForall && (finalCodomain type).isProp && type.getUsedConstants.contains ghostBranch)
-
-/-- A later binder of the same chain is a carrier hypothesis naming the bound variable `index`. -/
-partial def carried (body : Expr) (index : Nat) : Bool :=
-  match body.consumeMData with
-  | .forallE _ domain rest _ =>
-    (domain.consumeMData.getAppFn.constName?.any ghostCarriers.contains && domain.hasLooseBVar index) ||
-      carried rest (index + 1)
-  | _ => false
-
-/-- The ghost choices a premise quantifies universally with no carrier hypothesis binding them, by binder name. -/
-partial def freeChoices (premise : Expr) : List Name :=
-  match premise with
-  | .forallE name domain body _ =>
-    (if isGhostChoice domain && !carried body 0 then [name] else []) ++ freeChoices domain ++ freeChoices body
-  | .lam _ domain body _ => freeChoices domain ++ freeChoices body
-  | .app fn arg => freeChoices fn ++ freeChoices arg
-  | .letE _ type value body _ => freeChoices type ++ freeChoices value ++ freeChoices body
-  | .mdata _ e => freeChoices e
-  | .proj _ _ e => freeChoices e
-  | _ => []
-
-/-- The hypotheses of a statement: the domains of its outer binders. Its outer binders generalize, which a proof
-covers; a hypothesis is assumed, so a ghost choice quantified inside one is a premise. -/
-partial def hypotheses : Expr → List Expr
-  | .forallE _ domain body _ => domain :: hypotheses body
-  | .mdata _ e => hypotheses e
-  | _ => []
-
-/-- KD8, review F1: every kernel premise (a `Prop`-valued definition, a field of a `Prop` structure or inductive, a
-theorem's hypothesis) that quantifies a lineage, a birth or a fan-out universally without a carrier hypothesis binding
-it. Such a premise ranges over ghosts no derivation carries, and a fan-out ordering every pair refutes it wherever two
-units run together. A ghost type or carrier missing from the environment fails, and so does a scan that reads no premise
-over the ghost, so a rename cannot read as clean (guard 23). -/
-def ghostFindings (env : Environment) (moduleOf : Name → Option Name) : Array String := Id.run do
-  let mut findings : Array String := #[]
-  for required in ghostBranch :: ghostChoiceHeads ++ ghostCarriers do
-    unless env.contains required do
-      findings := findings.push s!"KD8 ghost: {required} is not in the environment, so the ghost premise scan read nothing"
-  let mut read := 0
-  for (declaration, info) in env.constants.toList do
-    let some module := moduleOf declaration | continue
-    unless (`Kernel).isPrefixOf module && !isGenerated env declaration do continue
-    if ghostCarriers.contains declaration then continue
-    let premises : List Expr := match info with
-      | .defnInfo value => if (finalCodomain value.type).isProp then [value.value] else []
-      | .thmInfo value => hypotheses value.type
-      | .inductInfo value =>
-        if (finalCodomain value.type).isProp then
-          value.ctors.flatMap fun ctor => match env.find? ctor with
-            | some (.ctorInfo ctorValue) => hypotheses ctorValue.type
-            | _ => []
-        else []
-      | _ => []
-    for premise in premises do
-      unless premise.getUsedConstants.any (fun used => used == ghostBranch || ghostChoiceHeads.contains used) do continue
-      read := read + 1
-      for name in freeChoices premise do
-        findings := findings.push s!"KD8 ghost {module} {declaration}: {name} ranges over ghosts no derivation carries"
-  if read == 0 then
-    findings := findings.push "KD8 ghost: no premise over the ghost was read, so the ghost premise scan read nothing"
-  return findings
-
 /-- KD7's raw-flag rule (T4b D3): the flag a constructor's field carries, read only through its owners. -/
 structure RawFlagRule where
   /-- The constructor and the position of the flag among its arguments. -/
@@ -959,20 +835,6 @@ namespace Laws.State
 def lawWrite (state : State) : State := { state with batchTokens := [], occurrenceMap := [] }
 def lawLifecycle (state : State) : State := state.emit.beginOccurrence
 end Laws.State
-inductive QueuingMechanism where
-  | split
-  | instances
-inductive OpenKind where
-  | timer (detail : Nat)
-  | message (detail : Nat)
-def Awaits (_ : OpenKind) : Prop := True
-namespace Laws.State
-theorem bundledKinds : (∀ detail, Awaits (.timer detail)) ∧ ∀ detail, Awaits (.message detail) :=
-  ⟨fun _ => trivial, fun _ => trivial⟩
-theorem seededKindPair (detail : Nat) (_ : Awaits (.timer detail)) : Awaits (.message detail) := trivial
-theorem seededMechanismPair (queued : QueuingMechanism → Prop) (_ : queued .split) : queued .instances ∨ True :=
-  .inr trivial
-end Laws.State
 inductive Spine where
   | root
   | node (step : Nat) (path : List Nat) (depth : Nat) (fingerprint : UInt64) (parent : Spine)
@@ -1018,31 +880,6 @@ def boundOnly : Nat → Element → Nat
   | 0, _ => 0
   | fuel + 1, element => boundOnly fuel element
 end Step
-namespace Proofs.Concurrency.Ghost
-structure Branch where
-  tag : Nat
-structure Birth where
-  born : Nat → Prop
-structure FanOut where
-  width : Nat
-end Proofs.Concurrency.Ghost
-namespace Proofs.Concurrency.Paired
-abbrev Lineage := Nat → List Ghost.Branch → Prop
-inductive Derived : Lineage → Prop where
-  | refl (g : Lineage) : Derived g
-def Holds (g : Lineage) : Prop := ∀ x, ∃ l, g x l
-def seededUnordered : Prop :=
-  ∀ (lineage : Nat → List Ghost.Branch → Prop), Holds lineage → ∀ x l, lineage x l → l ≠ []
-def derivedUnordered : Prop := ∀ (g : Lineage), Derived g → ∀ x l, g x l → l ≠ []
-structure SeededSteps : Prop where
-  births : ∀ (g : Lineage), Holds g → ∃ birth : Ghost.Birth, birth.born 0
-theorem seededConsumer (_ : ∀ (fan : Ghost.FanOut), fan.width = 0) : True := trivial
-theorem generalized (g : Lineage) (holds : Holds g) : Holds g := holds
-end Proofs.Concurrency.Paired
-namespace Proofs.Concurrency.Idle
-inductive GhostDrains : Paired.Lineage → Prop where
-  | refl (g : Paired.Lineage) : GhostDrains g
-end Proofs.Concurrency.Idle
 inductive ScopeKind where
   | embedded
   | eventSubProcess (start : Nat) (interrupting : Bool)
@@ -1134,15 +971,6 @@ def fixtureContracts : List OrderContract :=
   [⟨`Kernel.Spine.same, cached, [`Kernel.Spine.path]⟩, ⟨`Kernel.Spine.seededPathFirst, cached, [`Kernel.Spine.path]⟩,
    ⟨`Kernel.Spine.seededCachedOnly, cached, [`Kernel.Spine.path]⟩]
 
-def expectedPairs : List String := [
-  "Kernel.Laws.State.seededKindPair: one claim names [Kernel.OpenKind.timer, Kernel.OpenKind.message]",
-  "Kernel.Laws.State.seededMechanismPair: one claim names [Kernel.QueuingMechanism.split, Kernel.QueuingMechanism.instances]"]
-
-def expectedGhost : List String := [
-  "Kernel.Proofs.Concurrency.Paired.seededUnordered: lineage ranges over ghosts no derivation carries",
-  "Kernel.Proofs.Concurrency.Paired.SeededSteps: g ranges over ghosts no derivation carries",
-  "Kernel.Proofs.Concurrency.Paired.seededConsumer: fan ranges over ghosts no derivation carries"]
-
 def expectedRawFlags : List String := [
   "Kernel.Feature.Scopes.seededMatch: reads the flag",
   "Kernel.Feature.Scopes.seededPrivateMatch: reads the flag",
@@ -1179,29 +1007,6 @@ def selfTest : IO UInt32 := do
   if (joined.splitOn "Kernel.Laws").length > 1 then
     IO.eprintln "self-test: a Laws declaration was scanned as executable"
     failed := true
-  let pairs := "\n".intercalate (pairwiseFindings env fixtureModuleOf).toList
-  for expected in expectedPairs do
-    unless (pairs.splitOn expected).length > 1 do
-      IO.eprintln s!"self-test: the seeded pairwise statement was not reported: {expected}"
-      failed := true
-  if (pairs.splitOn "bundledKinds").length > 1 then
-    IO.eprintln "self-test: a conjunction of one-kind claims was reported as pairwise"
-    failed := true
-  unless (pairwiseFindings base fixtureModuleOf).any (fun line => (line.splitOn "read nothing").length > 1) do
-    IO.eprintln "self-test: a pairwise scan of an environment with no kernel did not fail"
-    failed := true
-  let ghost := "\n".intercalate (ghostFindings env fixtureModuleOf).toList
-  for expected in expectedGhost do
-    unless (ghost.splitOn expected).length > 1 do
-      IO.eprintln s!"self-test: the seeded ghost premise was not reported: {expected}"
-      failed := true
-  for clean in ["derivedUnordered", "generalized", "Holds:", "Derived:", "GhostDrains:", "read nothing"] do
-    if (ghost.splitOn clean).length > 1 then
-      IO.eprintln s!"self-test: the ghost premise scan reported {clean}, which reads only derived ghosts"
-      failed := true
-  unless (ghostFindings base fixtureModuleOf).any (fun line => (line.splitOn "read nothing").length > 1) do
-    IO.eprintln "self-test: a ghost premise scan of an environment with no kernel did not fail"
-    failed := true
   let raw := "\n".intercalate (rawFlagFindings env fixtureModuleOf).toList
   for expected in expectedRawFlags do
     unless (raw.splitOn expected).length > 1 do
@@ -1234,8 +1039,6 @@ def selfTest : IO UInt32 := do
     failed := true
   if failed then
     IO.eprintln joined
-    IO.eprintln pairs
-    IO.eprintln ghost
     IO.eprintln raw
     return 1
   IO.println "kernel-effects self-test: every seeded violation was reported and the empty input failed"
@@ -1255,8 +1058,6 @@ unsafe def main (arguments : List String) : IO UInt32 := do
     (env.getModuleIdxFor? declaration).bind fun idx => env.header.moduleNames[idx.toNat]?
   let report ← run env { moduleOf, budgets, orderContracts, requireEveryGuardedType := true }
   for (type, count) in report.sites do IO.println s!"G18 sites {type}: {count}"
-  let lines := (report.findings ++ pairwiseFindings env moduleOf ++ ghostFindings env moduleOf ++
-    rawFlagFindings env moduleOf).toList.eraseDups.toArray.qsort
-    (· < ·)
+  let lines := (report.findings ++ rawFlagFindings env moduleOf).toList.eraseDups.toArray.qsort (· < ·)
   for line in lines do IO.println line
   return if lines.isEmpty then 0 else 1

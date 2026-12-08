@@ -29,6 +29,9 @@ verify_lean_library() {
   # Guards 17, 18 and 19 read it too; each self-test first shows its scan rejects its seeded violations (guard 23).
   ./scripts/lake.sh run scripts/kernel-effects.lean --self-test
   ./scripts/lake.sh run scripts/kernel-effects.lean
+  # Guard 6's KD8 proof estate (pairwise statements, ghost premises), likewise after its self-test.
+  ./scripts/lake.sh run scripts/kernel-proof-estate.lean --self-test
+  ./scripts/lake.sh run scripts/kernel-proof-estate.lean
   ./scripts/lake.sh run scripts/kernel-liveness.lean --self-test
   ./scripts/lake.sh run scripts/kernel-liveness.lean
   # DC29's field table against the state's structures, after its self-test.
