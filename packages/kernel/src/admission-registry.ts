@@ -55,6 +55,7 @@ import {
 } from "./il/types.js";
 import * as Data from "./admission/data.js";
 import * as FlowAdmission from "./admission/flow.js";
+import * as FlowCheck from "./admission/flow/check.js";
 import * as FlowClosure from "./admission/flow/closure.js";
 import * as Concurrency from "./admission/flow/concurrency.js";
 import * as Order from "./admission/flow/order.js";
@@ -626,6 +627,15 @@ function reading(program: Program): FlowClosure.Reading {
  */
 export function closureReach(program: Program, begun: readonly FlowClosure.Visit[]): FlowClosure.Closure {
   return FlowClosure.closureWalk(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun);
+}
+
+/**
+ * Whether `visits`, an answer of `closureReach`'s walk from `begun`, passes the walk checker (`admission/flow/check.ts`
+ * `walkChecked`), with which KD4's corpus guard
+ * (`packages/differential/test/walk-checker-corpus.integration-test.ts`) holds the search to the law.
+ */
+export function closureChecked(program: Program, begun: readonly FlowClosure.Visit[], visits: readonly FlowClosure.Visit[]): boolean {
+  return FlowCheck.walkChecked(reading(program), program, { stop: FlowAdmission.awaitsStimulus, ascends: true }, begun, visits);
 }
 
 /**

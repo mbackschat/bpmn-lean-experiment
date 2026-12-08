@@ -395,7 +395,7 @@ test("the kernel behavior oracle runs in the restored-output integration lane", 
   ]);
   assert.match(
     manifest,
-    /"test:kernel-behavior-oracle:built": "node --import \.\/scripts\/deep-assert-budget\.ts --test --test-concurrency=1 packages\/differential\/test\/kernel-behavior-oracle\.integration-test\.ts packages\/differential\/test\/row-fixtures\.integration-test\.ts packages\/differential\/test\/closure-reach\.integration-test\.ts packages\/differential\/test\/kernel-unit-pairing\.integration-test\.ts packages\/differential\/test\/opposite-key-order\.integration-test\.ts packages\/differential\/test\/schedule-sweep\.integration-test\.ts"/u,
+    /"test:kernel-behavior-oracle:built": "node --import \.\/scripts\/deep-assert-budget\.ts --test --test-concurrency=1 packages\/differential\/test\/kernel-behavior-oracle\.integration-test\.ts packages\/differential\/test\/row-fixtures\.integration-test\.ts packages\/differential\/test\/closure-reach\.integration-test\.ts packages\/differential\/test\/walk-checker-corpus\.integration-test\.ts packages\/differential\/test\/kernel-unit-pairing\.integration-test\.ts packages\/differential\/test\/opposite-key-order\.integration-test\.ts packages\/differential\/test\/schedule-sweep\.integration-test\.ts"/u,
   );
   assert.equal(
     verifyScript.split("\n").filter((line) =>

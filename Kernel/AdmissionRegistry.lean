@@ -2,6 +2,7 @@ module
 
 public import Kernel.Admission.Data
 public import Kernel.Admission.Flow
+public import Kernel.Admission.Flow.Check
 public import Kernel.Admission.Flow.Closure
 public import Kernel.Admission.Flow.Concurrency
 public import Kernel.Admission.Flow.Order
@@ -399,6 +400,13 @@ def reading (program : Program) : Admission.Flow.Reading :=
 closure of a run is held to by the closure law (`packages/differential/test/closure-reach.integration-test.ts`). -/
 def closureReach (program : Program) (begun : List Admission.Flow.Visit) : Admission.Flow.Closure :=
   Admission.Flow.closureWalk (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
+
+/-- Whether `visits`, an answer of `closureReach`'s walk from `begun`, passes the walk checker
+(`Admission.Flow.walkChecked`), with which KD4's corpus guard
+(`packages/differential/test/walk-checker-corpus.integration-test.ts`) holds the search to the law. -/
+def closureChecked (program : Program) (begun visits : List Admission.Flow.Visit) : Bool :=
+  Admission.Flow.walkChecked (reading program) program { stop := Admission.Flow.awaitsStimulus, ascends := true } begun
+    visits
 
 /-- Whether a looping element's instances race one another where they begin: the closure is
 `Admission.Flow`'s, the loop's mode and condition `Admission.MultiInstance`'s. -/
