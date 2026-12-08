@@ -31,7 +31,8 @@ open Kernel Kernel.Laws.State
 /-- **What these laws read of public naming** (`Program.publicNamed`): an identifier is among those its public
 identifier may name, and those are distinct. `Laws.IL.mem_publicNamed_publicId` and `Laws.IL.publicNamed_nodup` prove
 it of every program; a premise here, since only `Kernel.Laws.IL.Types` sees the naming's body and guard 15 holds that
-module at its five direct importers, none of which this module reads. -/
+module at its five direct importers, none of which this module reads.
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 def PublicNaming (program : Program) : Prop :=
   (∀ id, id ∈ program.publicNamed (program.publicId id)) ∧ ∀ id, (program.publicNamed id).Nodup
 

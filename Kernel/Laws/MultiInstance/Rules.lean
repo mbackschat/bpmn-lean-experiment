@@ -45,7 +45,8 @@ Activity, which is no instance, in an instance's scope occurrence: the statement
 2026-11-14). On `RunsShaped` and the lane's
 other statements the premise comes from the invariant's proof, which needs it, and narrows no admitted program. The
 boundary clause ranges over every element the program lists, since a firing finds its boundary among them all
-(`Program.boundary?`). -/
+(`Program.boundary?`).
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 structure IdsUnique (program : Program) : Prop where
   headers : (program.elements.map (·.header.id)).Nodup
   boundaries : ∀ element ∈ program.elements, ∀ envelope, element.envelope? = some envelope →

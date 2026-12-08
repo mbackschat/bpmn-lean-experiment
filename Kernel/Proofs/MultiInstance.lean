@@ -157,7 +157,7 @@ def EndsWithInstances (hooks : Hooks) : Prop :=
 
 /-- No item local of `loop` is named `loopCounter`: under `MultiInstanceCounters.cibLocals` admission refuses such a loop
 (`multiInstance.itemNamedLikeCounter`), since CIB sets the item and the counter on one execution, so one overwrites the
-other. -/
+other. A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 def ItemApart (loop : MultiInstance) : Prop :=
   loop.inputDataItem ≠ some "loopCounter" ∧ loop.inputDataItemName ≠ some "loopCounter" ∧
     loop.elementVariable ≠ some "loopCounter"
@@ -166,7 +166,8 @@ def ItemApart (loop : MultiInstance) : Prop :=
 slot holds an output for the collection to list. Admission refuses the loop of an instance submitting its OutputSet
 without one (`multiInstance.outputDataItem`) and of an instance submitting nothing with an output collection
 (`multiInstance.instanceResult`); an installing submission (CIB-EXT-0005) needs none, except beside an output collection
-under `aggregates`, where admission refuses it too. -/
+under `aggregates`, where admission refuses it too.
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 def OutputsNamed (program : Program) (loop : MultiInstance) : Prop :=
   program.options.multiInstanceOutputs = .aggregates → loop.outputCollection.isSome → loop.outputDataItem.isSome
 

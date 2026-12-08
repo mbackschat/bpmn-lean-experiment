@@ -20,7 +20,8 @@ open Kernel
 /-- The IL's nesting the removal bridge reads: an element's parent is a Scope, an element belongs to its parent's
 process, a top-level element to none, and an Activity is no Scope. Admission's checks give the first three (every
 parent is a Scope listing its child and parent chains end, `Admission.Scopes.membership`; references resolve,
-`Admission.Flow.references`); `Kernel.Laws.AdmissionRegistry.ilNested_of_admit` derives them. -/
+`Admission.Flow.references`); `Kernel.Laws.AdmissionRegistry.ilNested_of_admit` derives them.
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 structure ILNested (program : Program) : Prop where
   parentsScoped : ∀ id element parent, program.element? id = some element → element.header.parent = some parent →
     ∃ scope, program.element? parent = some scope ∧ scope.scope?.isSome = true

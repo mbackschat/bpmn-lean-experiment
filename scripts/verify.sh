@@ -39,7 +39,7 @@ verify_lean_library() {
   ./scripts/lake.sh run scripts/kernel-axioms.lean --self-test
   ./scripts/lake.sh run scripts/kernel-axioms.lean
   # Each premise a proof takes from a module outside its import cap or cone, composed with its discharge; the file's
-  # seeded population check runs with it.
+  # seeded population and premise checks run with it.
   ./scripts/lake.sh env lean scripts/kernel-compositions.lean
 }
 

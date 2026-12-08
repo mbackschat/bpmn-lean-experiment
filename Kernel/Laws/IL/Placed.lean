@@ -49,7 +49,9 @@ compensation handler as `compensation.handlerPlacement`, otherwise (`Admission.F
   `il.reference` (`Admission.Flow.references`, `distinct (elements ++ boundaries)`, `Kernel/Admission/Flow.lean:100`). It
   is the IL identifier contract `Laws.MultiInstance.IdsUnique` cites, read in place, so that `Program.element?` finds
   every element and the outgoing flows of a catching Link found among its siblings leave it
-  (`Kernel.Proofs.Former.shared_linkId_rejected`). -/
+  (`Kernel.Proofs.Former.shared_linkId_rejected`).
+
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 structure ReferencesPlaced (program : Program) : Prop where
   rootChildren : ∀ element ∈ program.children none, definitionAt program element.header.id = none
   processChildren : ∀ process ∈ program.processes, ∀ element ∈ program.processChildren process,

@@ -43,7 +43,8 @@ process's included: two elements of one process with one `ElementOrigin.sourceId
 every program that breaks it (`element.origin.sourceId`): an identifier is its authored one, or in a carried copy of
 another deployment's process exactly that renamed by the deployment (`Admission.Data.origin`), and identifiers are
 distinct (`il.reference`). Two Calls of one process sharing an authored identifier would name
-their instances alike at one activation, so `CalledIdentityUnique` is false of a program that breaks it. -/
+their instances alike at one activation, so `CalledIdentityUnique` is false of a program that breaks it.
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 def PublicIdsApart (program : Program) : Prop :=
   ∀ first ∈ program.elements, ∀ second ∈ program.elements,
     (program.processOf first.header).map (·.definition) = (program.processOf second.header).map (·.definition) →

@@ -21,6 +21,14 @@ change to either statement that breaks the fit fails this file.
   every name listed is such a theorem, each rests on no axiom outside `propext`, `Quot.sound` and `Classical.choice`
   (so `sorry` and `native_decide` cannot close a composition), and an empty list fails (guard 23). The seeded block
   before it shows each of those findings is raised, on every run.
+- `#premises` finds the premises in the built library. A premise is marked by the words `cross-cone premise (guard 15)`
+  in its docstring, and some composition must supply each marked premise: its proof applies a library theorem whose
+  statement carries the premise, directly or through a predicate's body, while its own statement does not. Every
+  theorem under `Laws.AdmissionRegistry` that no library constant applies must be applied by a composition or listed as
+  a law with no consumer, so a new discharge without its composition fails. Every composition must supply a marked
+  premise or apply such a theorem, so the premise of a new composition cannot stay unmarked. An empty mark set fails
+  (guard 23), and a seeded block shows each finding raised. A premise that the importer cap, not the cone, keeps apart
+  from its discharge is found only by its mark, and a premise counts as supplied once one consumer of it is composed.
 
 Usage, after `./scripts/lake.sh build Kernel kernelRun`: `./scripts/lake.sh env lean scripts/kernel-compositions.lean`.
 Exits non-zero on any elaboration error, a failed population check included; on success prints the count it checked.
@@ -59,6 +67,89 @@ elab "#compositions " space:ident names:ident* : command => do
   if found.isEmpty then
     logInfo m!"kernel-compositions: {listed.length} compositions elaborate against their discharges, resting only on \
       {", ".intercalate (allowed.map toString)}"
+
+/-- The words whose presence in a `def`'s or `structure`'s docstring marks it a premise composed here: a `Laws` or
+`Proofs` theorem takes it, and its discharge lies across that theorem's import cap or cone. -/
+def mark : String := "cross-cone premise (guard 15)"
+
+/-- Whether a type is a predicate's: a `Prop` after its binders. -/
+def predicate : Expr → Bool
+  | .forallE _ _ body _ => predicate body
+  | .sort .zero => true
+  | _ => false
+
+/-- Whether `expr` mentions `premise`, itself or through the body of a predicate defined under `root` that it mentions;
+the state holds the predicates already unfolded. Executable definitions are never unfolded, so a program never
+carries a premise. -/
+partial def carries (env : Environment) (root premise : Name) (expr : Expr) : StateM NameSet Bool := do
+  for name in expr.getUsedConstants do
+    if name == premise then return true
+    if root.isPrefixOf name && !(← get).contains name then
+      modify (·.insert name)
+      if let some (.defnInfo info) := env.find? name then
+        if predicate info.type then
+          if ← carries env root premise info.value then return true
+  return false
+
+/-- Whether the composition `composition` supplies `premise`: its proof applies a theorem under `root` whose statement
+carries the premise, and its own statement does not, so the premise was discharged here rather than passed on. -/
+def supplies (env : Environment) (root premise composition : Name) : Bool :=
+  match env.find? composition with
+  | some (.thmInfo info) =>
+    !((carries env root premise info.type).run' {}) && info.value.getUsedConstants.any fun used =>
+      root.isPrefixOf used && match env.find? used with
+        | some (.thmInfo consumer) => (carries env root premise consumer.type).run' {}
+        | _ => false
+  | _ => false
+
+/-- Every finding of the premise check of the library under `root` against the compositions this file declares under
+`space`: a marked premise no composition supplies; a theorem proved under `cone`, which no proof of the library may
+import, that no constant under `root` applies and no composition applies, unless `terminal` lists it as a law with no
+consumer; a `terminal` entry that is no such theorem; and a composition that supplies no marked premise and applies no
+theorem under `cone`, whose premise is then unmarked. An empty mark set fails (guard 23). -/
+def premiseFindings (env : Environment) (root cone space : Name) (terminal : List Name) : CoreM (List String) := do
+  let constants := env.constants.toList.filter fun (name, _) => !name.isInternal
+  let compositions := constants.filterMap fun (name, info) =>
+    if space.isPrefixOf name && info matches .thmInfo _ then some name else none
+  let mut marked : List Name := []
+  for (name, info) in constants do
+    if root.isPrefixOf name && (info matches .defnInfo _ || info matches .inductInfo _) then
+      if let some doc ← (findDocString? env name : IO _) then
+        if (doc.replace "\n" " ").contains mark then marked := name :: marked
+  let usedBy (names : List Name) : NameSet := names.foldl (init := {}) fun set name =>
+    match (env.find? name).bind (·.value? (allowOpaque := true)) with
+    | some value => value.getUsedConstants.foldl NameSet.insert set
+    | none => set
+  let library := usedBy ((env.constants.toList.map (·.1)).filter fun name => root.isPrefixOf name && !space.isPrefixOf name)
+  let composed := usedBy compositions
+  let proved := constants.filterMap fun (name, info) =>
+    if cone.isPrefixOf name && info matches .thmInfo _ then some name else none
+  let mut found : List String := []
+  if marked.isEmpty then found := found ++ [s!"{root}: marks no cross-cone premise, so the check checks nothing"]
+  for premise in marked.mergeSort (·.toString ≤ ·.toString) do
+    unless compositions.any (supplies env root premise) do
+      found := found ++ [s!"{premise}: a cross-cone premise that no composition supplies"]
+  for name in proved.mergeSort (·.toString ≤ ·.toString) do
+    unless library.contains name || composed.contains name || terminal.contains name do
+      found := found ++ [s!"{name}: proved across the cone, applied by no proof and composed by none"]
+  for name in terminal do
+    unless proved.contains name && !library.contains name && !composed.contains name do
+      found := found ++ [s!"{name}: listed as a law with no consumer, but it is no unapplied theorem under {cone}"]
+  for composition in compositions.mergeSort (·.toString ≤ ·.toString) do
+    let viaCone := proved.any fun name => (usedBy [composition]).contains name
+    unless viaCone || marked.any (supplies env root · composition) do
+      found := found ++ [s!"{composition}: supplies no marked premise and applies nothing under {cone}"]
+  return found
+
+/-- `#premises root cone space terminal*` fails with one error per finding of the premise check (`premiseFindings`),
+`terminal` relative to `cone`; with none it reports how many premises and cone theorems it checked. -/
+elab "#premises " root:ident cone:ident space:ident terminal:ident* : command => do
+  let found ← liftCoreM
+    (premiseFindings (← getEnv) root.getId cone.getId space.getId (terminal.toList.map (cone.getId ++ ·.getId)))
+  for finding in found do logError finding
+  if found.isEmpty then
+    logInfo m!"kernel-compositions: every cross-cone premise marked under {root.getId} is supplied, and every theorem \
+      under {cone.getId} is applied, composed or a law with no consumer"
 
 end Check
 
@@ -340,6 +431,53 @@ error: KernelCompositionsSeed.unlisted: declared but not listed
 #guard_msgs in
 #compositions KernelCompositionsEmpty
 
+/-! ## The premise check's seeds
+
+A marked premise one composition supplies and one no composition supplies, a theorem under the seed cone that a
+composition applies, one that nothing applies and one listed as a law with no consumer, a listed law that does not
+exist, and a composition that passes its premise on: each finding is reported, and what passes is not. A seed root
+that marks nothing fails. -/
+
+namespace KernelPremiseSeed
+
+/-- A cross-cone premise (guard 15) that a composition supplies. -/
+def Supplied : Prop := True
+
+/-- A cross-cone premise (guard 15) that no composition supplies. -/
+def Unsupplied : Prop := True
+
+theorem takesSupplied (_premise : Supplied) : True := trivial
+
+theorem takesUnsupplied (_premise : Unsupplied) : True := trivial
+
+theorem Cone.supplied_of_admit : Supplied := trivial
+
+theorem Cone.stray_of_admit : Unsupplied := trivial
+
+theorem Cone.law_of_admit : True := trivial
+
+theorem Compositions.composed : True := takesSupplied Cone.supplied_of_admit
+
+theorem Compositions.passing (premise : Supplied) : True := takesSupplied premise
+
+end KernelPremiseSeed
+
+/--
+error: KernelPremiseSeed.Compositions.passing: supplies no marked premise and applies nothing under KernelPremiseSeed.Cone
+---
+error: KernelPremiseSeed.Cone.missing: listed as a law with no consumer, but it is no unapplied theorem under KernelPremiseSeed.Cone
+---
+error: KernelPremiseSeed.Cone.stray_of_admit: proved across the cone, applied by no proof and composed by none
+---
+error: KernelPremiseSeed.Unsupplied: a cross-cone premise that no composition supplies
+-/
+#guard_msgs (ordering := sorted) in
+#premises KernelPremiseSeed KernelPremiseSeed.Cone KernelPremiseSeed.Compositions law_of_admit missing
+
+/-- error: KernelPremiseSeedEmpty: marks no cross-cone premise, so the check checks nothing -/
+#guard_msgs in
+#premises KernelPremiseSeedEmpty KernelPremiseSeedEmpty.Cone KernelPremiseSeedEmpty.Compositions
+
 #compositions KernelCompositions
   registered_placed registered_placedAtStart registered_placedInPopulation registered_calledIdentityUnique
   registered_runsFormed registered_runsFormedAtStart registered_runsFormedInPopulation registered_runsShaped
@@ -350,3 +488,8 @@ error: KernelCompositionsSeed.unlisted: declared but not listed
   removes_of_run
   declaredIn_admitted
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan
+
+-- The laws under `Laws.AdmissionRegistry` that no proof takes as a premise: each holds of every admitted program and is
+-- stated for itself.
+#premises Kernel Kernel.Laws.AdmissionRegistry KernelCompositions
+  ancestors_settled_of_admit checkedWalk_sound_admitted orderFree_of_admit reaches_settled_of_admit

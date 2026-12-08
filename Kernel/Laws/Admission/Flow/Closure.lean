@@ -769,7 +769,7 @@ theorem flatMap_congr {α β : Type} {first second : α → List β} :
 /-- A Scope's typed view carries its element's own header, which `Kernel.Laws.Step.scope?_header` proves as `Element`'s
 dispatch owner. That module is at guard 15's limit of five direct importers, so neither this module nor
 `Kernel.Laws.AdmissionRegistry` imports it, and a statement that needs the fact takes it as this premise, which every
-program meets. -/
+program meets. A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 @[expose] def ScopesHeaded (program : Program) : Prop :=
   ∀ element ∈ program.elements, ∀ header payload, element.scope? = some (header, payload) → element.header = header
 

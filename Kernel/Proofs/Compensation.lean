@@ -281,7 +281,8 @@ def TransactionHost (host : Element) : Prop :=
 (`start.cancel`) and is the trigger only of interrupting (`boundary.cancel.nonInterrupting`) boundaries of a
 Transaction (`boundary.cancel.host`), the refusal codes that enforce it. This premise reads the start the Scope's kind
 carries (`ScopeKind.eventSubProcess`); `start.cancel` refuses a Cancel on the start Event, whose copy admission requires
-to equal it and to match it in whether it catches Cancel (`scope.eventSubProcess.startDiffers`). -/
+to equal it and to match it in whether it catches Cancel (`scope.eventSubProcess.startDiffers`).
+A cross-cone premise (guard 15), composed with its discharge in `scripts/kernel-compositions.lean`. -/
 def CancelCatchers (program : Program) : Prop :=
   (∀ element ∈ program.elements, ∀ header payload start, element.scope? = some (header, payload) →
     payload.kind.start? = some start → start.trigger ≠ .cancel) ∧
