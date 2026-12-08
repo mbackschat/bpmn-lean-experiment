@@ -859,3 +859,120 @@ theorem apart'_enabled {bounded : State → Region → (Place → Prop) → Prop
   · exact (apart'_of_concurrent apart backward parting.coverRight parting.coverLeft back forth).symm
 
 end Kernel.Proofs.Concurrency.Paired
+
+/-! ## L0: the idle gate over the closure relation
+
+L0's "a unit stays enabled" premise for idle checks, on its hook-free part: an idle check enabled at a state stays
+live across any other unit run there whose effect is apart from its own (`Paired.apart'_enabled`), and a queued token
+stays queued across a unit apart from it (`token_stays`). Re-offers and the instance's completion never run beside an
+enabled unit (`offer_blocked`, `finish_blocked`), and no idle check is enabled while a signal is queued
+(`idle_not_enabled_of_signal`, K3), so the units an idle check is enabled together with are tokens and other idle
+checks.
+
+What a unit's micro-step does to the busy index, the scope tree and the token queue is a hook body's fact, so it enters
+as the premise structure `IdleCovers`, one clause per fact, which K5b discharges per unit kind of `fire` from the hooks
+each kind runs, as it does `Paired.GhostSteps`. A signal a token or idle check queues runs only once that unit is done,
+when no idle check is enabled, so the stability of an idle check across a token and the signal drain it starts is not
+stated here: under `declarationDepthFirst` a token's run may fire a join in place and cut its continuation's lineage
+back to the block the join closes (`Feature.Flow.join`), so the cascade's items do not part from the idle check where
+the token did. The gate lives in this module because a module importing it would reach `Feature.Data` without
+importing `Laws.Data`, which is at guard 15's importer ceiling.
+-/
+
+namespace Kernel.Proofs.Concurrency.Idle
+
+open Kernel Kernel.Proofs.Concurrency Kernel.Proofs.Concurrency.Bridge Kernel.Proofs.Concurrency.Paired
+
+/-- **What a unit's run does to idle checks and queued tokens** (K5b, per unit kind of `fire` from the hooks it runs),
+read through the run-time effect `effect` the diamond's premise `Apart'` is stated over: an idle check's work lies in
+its scope occurrence, which its run removes; a unit that makes an idle scope occurrence busy places work in it; a unit
+that removes a scope occurrence, or changes whether it is an Activity's local scope occurrence, makes a removal reaching
+every place in it; a unit that takes away a queued token other than its own makes a removal reaching a place of the
+token's work. -/
+structure IdleCovers (hooks : Hooks) (ctx : Ctx) (effect : State → Item → Effect) : Prop where
+  idleAt : ∀ s scope, Live ctx s (.idle scope) → ∃ element, (effect s (.idle scope)).places ⟨scope, element⟩
+  idleRemoves : ∀ s scope, Live ctx s (.idle scope) →
+    ∃ removed, (effect s (.idle scope)).removes removed ∧ ∀ element, removed ⟨scope, element⟩
+  busy : ∀ d unit s k after x scope, s.status = .running → fire hooks ctx d unit s = some (.ok (k, after)) →
+    itemOf s unit = some x → s.idle scope = true → after.idle scope = false →
+    ∃ element, (effect s x).places ⟨scope, element⟩
+  stays : ∀ d unit s k after x, s.status = .running → fire hooks ctx d unit s = some (.ok (k, after)) →
+    itemOf s unit = some x → ∀ scope ∈ s.scopes,
+      (∃ scope' ∈ after.scopes, scope'.id = scope.id ∧
+        Step.activityLocal ctx after scope' = Step.activityLocal ctx s scope) ∨
+      ∃ removed, (effect s x).removes removed ∧ ∀ element, removed ⟨scope.id, element⟩
+  tokenStays : ∀ d unit s k after x key token, s.status = .running → fire hooks ctx d unit s = some (.ok (k, after)) →
+    itemOf s unit = some x → x ≠ .token key → s.queuedTokens[key]? = some token →
+      (∃ token', after.queuedTokens[key]? = some token') ∨
+      ∃ removed place, (effect s x).removes removed ∧ (effect s (.token key)).places place ∧ removed place
+
+variable {hooks : Hooks} {ctx : Ctx} {effect : State → Item → Effect}
+
+/-- **A re-offer never runs beside an enabled unit**: `fire` offers a parked arrival again only once none is enabled. -/
+theorem offer_blocked {d : Option UnitKey} {s : State} (index : Nat)
+    (enabled : (Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = false) :
+    fire hooks ctx d (.offer index) s = none := by
+  simp only [fire, enabled, Bool.false_eq_true, ite_false]
+
+/-- **The instance's completion never runs beside an enabled unit**: `fire` completes it only once none is enabled. -/
+theorem finish_blocked {d : Option UnitKey} {s : State}
+    (enabled : (Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = false) : fire hooks ctx d .finish s = none := by
+  simp only [fire, enabled, Bool.false_and, Bool.false_eq_true, ite_false]
+
+/-- **No idle check is enabled while a signal is queued** (K3): an idle check beside a queued signal would complete a
+scope occurrence the signal still needs. -/
+theorem idle_not_enabled_of_signal {s : State} {d : Option UnitKey} {idle : List ScopeOccurrence} {key : UnitKey}
+    {signal : Signal} (queued : s.queuedSignals[key]? = some signal) (scope : ScopeOccurrence) :
+    Step.Enabled.idle scope ∉ Step.enabledUnits s d idle := by
+  intro listed
+  obtain ⟨_, _, same⟩ := (Laws.Step.enabled_heads (d := d) (idle := idle) queued).1 _ listed
+  cases same
+
+/-- **An idle check stays live across another unit apart from it**: the unit removes no place in the idle check's scope
+occurrence, since the check's work lies there, so the scope occurrence stands with its Activity-local reading; and it
+places no work there, since the check's removal reaches every place in it, so the scope occurrence stays idle. -/
+theorem idle_stays (covers : IdleCovers hooks ctx effect) {d : Option UnitKey} {unit : ClosureUnit} {s after : State}
+    {k : UnitKey} {x : Item} {scope : ScopeOccurrenceId} (running : s.status = .running)
+    (fired : fire hooks ctx d unit s = some (.ok (k, after))) (named : itemOf s unit = some x)
+    (live : Live ctx s (.idle scope)) (apart : Apart' (effect s (.idle scope)) (effect s x)) :
+    Live ctx after (.idle scope) := by
+  obtain ⟨checked, listed, rfl⟩ := live
+  have listed' := listed
+  rw [Laws.Step.idleChecks_eq] at listed'
+  obtain ⟨member, keep⟩ := List.mem_filter.mp listed'
+  simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at keep
+  obtain ⟨⟨notRoot, idle⟩, local_⟩ := keep
+  obtain ⟨element, at_⟩ := covers.idleAt s checked.id ⟨checked, listed, rfl⟩
+  obtain ⟨removed, removes, covered⟩ := covers.idleRemoves s checked.id ⟨checked, listed, rfl⟩
+  rcases covers.stays d unit s k after x running fired named checked member with
+    ⟨scope', member', same, local'⟩ | ⟨removed', removes', covered'⟩
+  · refine ⟨scope', ?_, same⟩
+    rw [Laws.Step.idleChecks_eq]
+    refine List.mem_filter.mpr ?_
+    have idle' : after.idle scope'.id = true := by
+      cases busy : after.idle scope'.id with
+      | true => rfl
+      | false =>
+        rw [same] at busy
+        obtain ⟨placed, places⟩ := covers.busy d unit s k after x checked.id running fired named idle busy
+        exact absurd ⟨removes, places, covered placed⟩ ((apart.withdraws _ _).1)
+    rw [same] at idle'
+    simp only [member', same, notRoot, idle', local', local_, Bool.not_false, Bool.and_self, true_and]
+  · exact absurd ⟨removes', at_, covered' element⟩ ((apart.withdraws _ _).2)
+
+/-- **A queued token stays queued across another unit apart from it**: a unit taking it away makes a removal reaching
+a place of the token's work. -/
+theorem token_stays (covers : IdleCovers hooks ctx effect) {d : Option UnitKey} {unit : ClosureUnit} {s after : State}
+    {k key : UnitKey} {x : Item} (running : s.status = .running)
+    (fired : fire hooks ctx d unit s = some (.ok (k, after))) (named : itemOf s unit = some x)
+    (other : x ≠ .token key) (live : Live ctx s (.token key)) (apart : Apart' (effect s (.token key)) (effect s x)) :
+    Live ctx after (.token key) := by
+  obtain ⟨token, queued⟩ := live
+  rcases covers.tokenStays d unit s k after x key token running fired named other queued with
+    kept | reached
+  · exact kept
+  · obtain ⟨removed, place, reaches⟩ := reached
+    obtain ⟨removes, places, inside⟩ := reaches
+    exact absurd ⟨removes, places, inside⟩ ((apart.withdraws _ _).2)
+
+end Kernel.Proofs.Concurrency.Idle
