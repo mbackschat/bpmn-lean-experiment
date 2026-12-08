@@ -9,6 +9,7 @@ import all Kernel.Feature.Propagation
 public import Kernel.Feature.Propagation.Throws
 import all Kernel.Feature.Propagation.Throws
 import Kernel.Laws.State
+import Kernel.Laws.State.Held
 
 /-! # Laws of propagation: the feature's hooks
 
@@ -253,6 +254,8 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
           (entered _ ((ops.disarm _ _ holds).2 ▸ present)) flows
   · split at ran
     · obtain ⟨dropped, steady, -⟩ := search.dropRuns occurrence.id state holds
+      have steady := steady.trans (Laws.State.withdrawHeld_steady _ occurrence.id)
+      have dropped := ops.withdrawHeld _ occurrence.id dropped
       obtain ⟨decided, decision, ran⟩ := ok_bind ran
       obtain ⟨kept, decidedSteady, -⟩ := catchDecided_keeps search dropped (settled.steady steady) decision
       obtain ⟨outputs, out, made⟩ := ok_map ran
@@ -325,12 +328,14 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
         obtain ⟨kept, steady, passedInstances⟩ := passCallOutputs_keeps search holds pass
         split at ran
         · rename_i element start interrupting writes handled
-          have dropped : inv (if interrupting then hooks.dropRuns ctx occurrence.id passed else passed) ∧
-              Steady passed (if interrupting then hooks.dropRuns ctx occurrence.id passed else passed) ∧
-              (if interrupting then hooks.dropRuns ctx occurrence.id passed else passed).slots.instances =
+          have dropped : inv (if interrupting then (hooks.dropRuns ctx occurrence.id passed).withdrawHeld occurrence.id else passed) ∧
+              Steady passed (if interrupting then (hooks.dropRuns ctx occurrence.id passed).withdrawHeld occurrence.id else passed) ∧
+              (if interrupting then (hooks.dropRuns ctx occurrence.id passed).withdrawHeld occurrence.id else passed).slots.instances =
                 passed.slots.instances := by
             split
-            · exact search.dropRuns _ _ kept
+            · obtain ⟨kept, steady, instances⟩ := search.dropRuns occurrence.id _ kept
+              exact ⟨ops.withdrawHeld _ _ kept, steady.trans (Laws.State.withdrawHeld_steady _ _),
+                (Laws.State.withdrawHeld_instances _ _).trans instances⟩
             · exact ⟨kept, .refl _, rfl⟩
           obtain ⟨decided, decision, ran⟩ := ok_bind ran
           obtain ⟨decidedKept, decidedSteady, decidedInstances⟩ :=
@@ -692,7 +697,7 @@ theorem leaveOccurrence_quiet {raised : Raised} {origin : Origin} {occurrence : 
     · obtain ⟨decided, decision, ran⟩ := ok_bind ran
       obtain ⟨outputs, out, made⟩ := ok_map ran
       subst made
-      exact (((Appends.same (calm.dropRuns occurrence.id state)).trans (catchDecided_quiet calm decision)).trans
+      exact (((Appends.same ((Laws.State.withdrawHeld_allSignals _ _).trans (calm.dropRuns occurrence.id state))).trans (catchDecided_quiet calm decision)).trans
         (interruptedOutputs_quiet facts steps out)).trans (fire_quiet facts steps _ _ _ _ _)
     · obtain ⟨decided, decision, ran⟩ := ok_bind ran
       cases ran
@@ -785,9 +790,9 @@ theorem searchScopes_queues {motive : State → Prop} {raised : Raised} {origin 
           obtain ⟨decided, decision, ran⟩ := ok_bind ran
           cases ran
           have dropped : Appends quiet passed
-              (if interrupting then hooks.dropRuns ctx occurrence.id passed else passed) := by
+              (if interrupting then (hooks.dropRuns ctx occurrence.id passed).withdrawHeld occurrence.id else passed) := by
             split
-            · exact .same (calm.dropRuns _ _)
+            · exact .same ((Laws.State.withdrawHeld_allSignals _ _).trans (calm.dropRuns _ _))
             · exact .refl _
           have begun := (dropped.trans (catchDecided_quiet calm decision)).signal facts (steps.begin { element, scope := occurrence.id })
           refine lift.trans (Appends.mono (fun _ => Or.inl) ?_)

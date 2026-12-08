@@ -38,6 +38,13 @@ private theorem withdrawOccurrence_journal (s : State) (id : OccurrenceId) : jou
   exact Prod.ext (kept.draft.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
     (kept.transitions.trans (by rw [Laws.State.disarm_def, Laws.State.closeOwnItems_def]))
 
+private theorem withdrawHeld_journal (s : State) (scope : ScopeOccurrenceId) : journalOf (s.withdrawHeld scope) = journalOf s := by
+  rw [Laws.State.withdrawHeld_eq]
+
+private theorem withdrawHeldOf_journal (s : State) (id : OccurrenceId) : journalOf (s.withdrawHeldOf id) = journalOf s :=
+  Laws.State.withdrawHeldOf_induction (fun t => journalOf t = journalOf s)
+    (fun t scope same => (withdrawHeld_journal t scope).trans same) s id rfl
+
 /-- Opening a subscription keeps the draft: its reservation journals nothing (`Laws.State.Reserves`). -/
 private theorem openSubscription_journal (s : State) (kind : OpenKind)
     (element : ElementId) (scope : ScopeOccurrenceId) (host : Option OccurrenceId) (passive : Bool) :
@@ -68,12 +75,12 @@ theorem subscriptionsOps_journal (program : Program) (keeps : Draft × TreeMap U
   closeComplete s _ _ _ same _ _ := by rw [signal_journal, closeItem_journal]; exact same
   gatewayComplete s _ _ _ _ same _ _ _ := by rw [signal_journal, signal_journal, disarm_journal, closeItem_journal]; exact same
   interruptComplete s _ _ _ _ same _ _ := by
-    rw [signal_journal, signal_journal, withdrawOccurrence_journal, closeItem_journal]
+    rw [signal_journal, signal_journal, withdrawHeldOf_journal, withdrawOccurrence_journal, closeItem_journal]
     exact same
   reopenComplete s _ _ _ _ same _ _ _ := by rw [signal_journal, openSubscription_journal, closeItem_journal]; exact same
   occur s _ _ _ _ same _ _ _ _ := by rw [signal_journal]; exact same
   insideBegin s item _ _ same _ _ _ := by
-    rw [signal_journal, withdrawInside_journal]
+    rw [signal_journal, withdrawHeld_journal, withdrawInside_journal]
     rcases Laws.State.withdrawHost_cases (s.closeItem item.id) item.scope with eq | ⟨host, eq⟩ <;> rw [eq]
     · rw [closeItem_journal]; exact same
     · rw [disarm_journal, closeItem_journal]; exact same

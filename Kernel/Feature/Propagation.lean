@@ -197,7 +197,7 @@ def leaveOccurrence (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (or
       (some (.occur boundary.id parent (.flows boundary.outgoing)))))
   else if boundary.interrupting then
     let host := if state.calledRoot occurrence.id then parent else occurrence.id
-    let state ← catchDecided hooks ctx origin host writes (hooks.dropRuns ctx occurrence.id state)
+    let state ← catchDecided hooks ctx origin host writes ((hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id)
     (interruptedOutputs ctx occurrence parent state).map (boundary.fire occurrence.occurrence none parent [])
   else
     let state ← catchDecided hooks ctx origin parent writes state
@@ -291,7 +291,7 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
       let state ← passCallOutputs hooks ctx origin handled.isSome occurrence state
       match handled, bounded, occurrence.parent with
       | some ((element, _, interrupting), writes), _, _ =>
-        let state := if interrupting then hooks.dropRuns ctx occurrence.id state else state
+        let state := if interrupting then (hooks.dropRuns ctx occurrence.id state).withdrawHeld occurrence.id else state
         let begun := (← catchDecided hooks ctx origin occurrence.id writes state).signal (.begin { element, scope := occurrence.id })
         .ok (if interrupting then begun else throwerLeaves ctx origin begun)
       | none, some (boundary, writes), some parent =>

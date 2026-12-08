@@ -187,4 +187,136 @@ theorem initial_heldBegun (instanceId : String) (variables : List (String × Val
   intro entry member
   simp [initial_eq, held_eq, mem_heldList] at member
 
+/-! ## Withdrawing held entries -/
+
+/-- The held entries inside `scope`, read by key range, are the filter of all of them, for keyed held entries. -/
+theorem heldInside_eq {s : State} (keyed : HeldKeyed s.slots.heldMap) (scope : ScopeOccurrenceId) :
+    s.heldInside scope = (heldList s.slots.heldMap).filter fun held => (s.inside scope).contains held.scope := by
+  rw [heldInside_def, heldWithin_eq, insideHas_inside, List.filter_filter]
+  refine List.filter_congr fun held listed => ?_
+  cases member : (s.inside scope).contains held.scope
+  · simp
+  · rw [← keyed _ _ (mem_heldList.mp listed)]
+    simp [inside_atOrBelow (List.contains_iff_mem.mp member)]
+
+/-- Cutting the keys of the entries a scope filter selects is the complementary filter. -/
+theorem heldCut_eq (m : HeldMap) (q : ScopeOccurrenceId → Bool) :
+    (m.filter fun k _ => !((heldList m).filter fun h => q h.scope).any (·.occurrence == k)) = m.filter fun _ v => !q v := by
+  refine Range.filter_congr_entries _ fun k v found => ?_
+  have any : ((heldList m).filter fun h => q h.scope).any (·.occurrence == k) = q v := by
+    rw [Bool.eq_iff_iff, List.any_eq_true]
+    constructor
+    · rintro ⟨h, listed, same⟩
+      obtain ⟨present, selected⟩ := List.mem_filter.mp listed
+      have at_ := mem_heldList.mp present
+      rw [beq_iff_eq.mp same, found] at at_
+      cases Option.some.inj at_
+      exact selected
+    · intro selected
+      exact ⟨{ occurrence := k, scope := v }, List.mem_filter.mpr ⟨mem_heldList.mpr found, selected⟩, by simp⟩
+  rw [any]
+
+/-- `withdrawHeld` read as the filters it replaces, for keyed held entries. -/
+theorem withdrawHeld_eq_of {s : State} (keyed : HeldKeyed s.slots.heldMap) (scope : ScopeOccurrenceId) :
+    s.withdrawHeld scope = { s with
+      slots := { s.slots with heldMap := s.slots.heldMap.filter fun _ v => !(s.inside scope).contains v }
+      busyCount := busyUnmark s.busyCount
+        (((heldList s.slots.heldMap).filter fun held => (s.inside scope).contains held.scope).map (·.scope))
+      reachIn := reachUnmark s.reachIn
+        (((heldList s.slots.heldMap).filter fun held => (s.inside scope).contains held.scope).flatMap Held.reach)
+      reporting := s.reachReported
+        ((((heldList s.slots.heldMap).filter fun held => (s.inside scope).contains held.scope).flatMap Held.reach).map (·.1))
+      idled := idleReport s.idled s.issuing
+        (((heldList s.slots.heldMap).filter fun held => (s.inside scope).contains held.scope).map (·.scope)) } := by
+  rw [withdrawHeld_eq, heldInside_eq keyed, heldCut_eq]
+
+/-- Withdrawing held entries keeps the busy index counted. -/
+theorem withdrawHeld_busy {s : State} (counted : BusyCounted s) (keyed : HeldKeyed s.slots.heldMap)
+    (scope : ScopeOccurrenceId) : BusyCounted (s.withdrawHeld scope) := by
+  rw [withdrawHeld_eq_of keyed]
+  refine counted.shift [] (((heldList s.slots.heldMap).filter fun held => (s.inside scope).contains held.scope).map (·.scope))
+    (by rw [busyMark_nil]) fun x => ?_
+  have := count_map_filter (heldList s.slots.heldMap) (fun held => (s.inside scope).contains held.scope) (·.scope) x
+  rw [busyScopes_count, busyScopes_count]
+  simp only [allQueuedTokens, occurrences_eq, scopes_eq, keptAlive_eq, heldList_filter, List.map_append,
+    List.count_append, List.count_nil] at *
+  omega
+
+/-- Withdrawing held entries keeps the reach index counted. -/
+theorem withdrawHeld_reach {s : State} (counted : ReachCounted s) (keyed : HeldKeyed s.slots.heldMap)
+    (scope : ScopeOccurrenceId) : ReachCounted (s.withdrawHeld scope) := by
+  rw [withdrawHeld_eq_of keyed]
+  refine counted.shift []
+    (((heldList s.slots.heldMap).filter fun held => (s.inside scope).contains held.scope).flatMap Held.reach)
+    (by simp only [Laws.State.reachMark_nil] <;> rfl) fun x => ?_
+  have := count_flatMap_filter (heldList s.slots.heldMap) (fun held => (s.inside scope).contains held.scope) Held.reach x
+  rw [reachEntries_count, reachEntries_count]
+  simp only [allQueuedTokens, heldList_filter, List.count_nil] at *
+  omega
+
+/-- Withdrawing held entries narrows the slots: only held entries go. -/
+theorem withdrawHeld_slots {s : State} (keyed : HeldKeyed s.slots.heldMap) (scope : ScopeOccurrenceId) :
+    SlotsWithin s (s.withdrawHeld scope) := by
+  rw [withdrawHeld_eq_of keyed]
+  refine ⟨fun _ member => member, fun _ member => member, fun _ member => member, fun indexed => indexed, fun k v found => ?_⟩
+  simp only [Std.ExtTreeMap.getElem?_filter'] at found
+  cases was : s.slots.heldMap[k]? with
+  | none => rw [was] at found; cases found
+  | some w => rw [was] at found; rw [← (Option.filter_eq_some_iff.mp found).1]
+
+/-- Withdrawing held entries keeps a state well-formed. -/
+theorem withdrawHeld_wellFormed {s : State} (formed : WellFormed program s) (scope : ScopeOccurrenceId) :
+    WellFormed program (s.withdrawHeld scope) := by
+  have keyed := formed.rangeKeyed.held
+  have slots := withdrawHeld_slots keyed scope
+  have busy := withdrawHeld_busy formed.busy keyed scope
+  have reach := withdrawHeld_reach formed.reach keyed scope
+  rw [withdrawHeld_eq_of keyed] at slots busy reach ⊢
+  exact formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
+      instances := instanceOf_congr rfl rfl,
+      recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
+      slots := slots, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce busy reach
+
+/-- Withdrawing held entries is `Steady`: it changes no occurrence, scope occurrence, queue, run or table. -/
+theorem withdrawHeld_steady (s : State) (scope : ScopeOccurrenceId) : Steady s (s.withdrawHeld scope) := by
+  rw [withdrawHeld_eq]
+  exact ⟨rfl, rfl, .refl _, rfl, fun _ => id, instanceOf_congr rfl rfl, rfl, fun _ => id,
+    ⟨[], by rw [List.append_nil]; rfl, by simp only [List.not_mem_nil, false_implies, implies_true]⟩, .refl _⟩
+
+theorem withdrawHeld_allSignals (s : State) (scope : ScopeOccurrenceId) :
+    allSignals (s.withdrawHeld scope) = allSignals s := by
+  rw [withdrawHeld_eq]; rfl
+
+theorem withdrawHeld_instances (s : State) (scope : ScopeOccurrenceId) :
+    (s.withdrawHeld scope).slots.instances = s.slots.instances := by
+  rw [withdrawHeld_eq]
+
+theorem withdrawHeld_journal (s : State) (scope : ScopeOccurrenceId) :
+    (s.withdrawHeld scope).journal = s.journal ∧ (s.withdrawHeld scope).draft = s.draft ∧
+      (s.withdrawHeld scope).transitions = s.transitions := by
+  rw [withdrawHeld_eq]; exact ⟨rfl, rfl, rfl⟩
+
+/-- Any property `withdrawHeld` keeps, `withdrawHeldOf` keeps. -/
+theorem withdrawHeldOf_induction (motive : State → Prop) (step : ∀ t scope, motive t → motive (t.withdrawHeld scope))
+    (s : State) (id : OccurrenceId) (holds : motive s) : motive (s.withdrawHeldOf id) := by
+  rw [withdrawHeldOf_def]
+  generalize s.ownedBy id = scopes
+  induction scopes generalizing s with
+  | nil => exact holds
+  | cons scope rest ih => exact ih _ (step _ _ holds)
+
+theorem withdrawHeldOf_steady (s : State) (id : OccurrenceId) : Steady s (s.withdrawHeldOf id) :=
+  withdrawHeldOf_induction (Steady s) (fun t scope steady => steady.trans (withdrawHeld_steady t scope)) s id (.refl s)
+
+theorem withdrawHeldOf_instances (s : State) (id : OccurrenceId) :
+    (s.withdrawHeldOf id).slots.instances = s.slots.instances :=
+  withdrawHeldOf_induction (fun t => t.slots.instances = s.slots.instances)
+    (fun t scope same => (withdrawHeld_instances t scope).trans same) s id rfl
+
+theorem withdrawHeldOf_allSignals (s : State) (id : OccurrenceId) :
+    allSignals (s.withdrawHeldOf id) = allSignals s :=
+  withdrawHeldOf_induction (fun t => allSignals t = allSignals s)
+    (fun t scope same => (withdrawHeld_allSignals t scope).trans same) s id rfl
+
 end Kernel.Laws.State

@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.State.Claim
 public import Kernel.Laws.State.RemovalKeeps
+public import Kernel.Laws.State.Held
 
 /-! # Laws of the kernel state: what a fired subscription leaves
 
@@ -248,5 +249,30 @@ theorem openSubscription_fired {s : State} (formed : WellFormed program s) {item
       obtain ⟨occurrence, present, named, ⟨begun, _⟩⟩ := hangs id hung
       exact ⟨occurrence, present, named, begun⟩
     · exact .inl (reserves.items ▸ old)
+
+/-! ## Withdrawing held entries -/
+
+/-- Withdrawing held entries keeps a state well-formed and what a fired item leaves. -/
+theorem withdrawHeld_fired {s : State} (formed : WellFormed program s) {item : OpenItem} (fired : Fired program s item)
+    (scope : ScopeOccurrenceId) :
+    WellFormed program (s.withdrawHeld scope) ∧ Fired program (s.withdrawHeld scope) item := by
+  have keyed := formed.rangeKeyed.held
+  have slots := withdrawHeld_slots keyed scope
+  have busy := withdrawHeld_busy formed.busy keyed scope
+  have reach := withdrawHeld_reach formed.reach keyed scope
+  rw [withdrawHeld_eq_of keyed] at slots busy reach ⊢
+  exact ⟨formed.narrow {
+      scopeMap := rfl, scopeOrdinals := rfl, occurrenceMap := rfl, activations := rfl, occurrenceOrdinals := rfl,
+      instances := instanceOf_congr rfl rfl,
+      recorded := id, items := .refl _, tokens := .refl _, signals := .refl _, starts := fun _ => id,
+      slots := slots, issued := rfl, issuing := rfl, issueNext := rfl } rfl formed.startedOnce busy reach,
+    fired.transport (.refl _) rfl (instanceOf_congr rfl rfl) (fun found inside => .inl inside)
+      (fun other inside => .inl inside) (fun _ queued => queued) (fun _ _ _ queued => queued) slots
+      (fun _ _ _ _ _ _ queued => queued) fun _ _ queued => queued⟩
+
+theorem withdrawHeldOf_fired {s : State} (formed : WellFormed program s) {item : OpenItem} (fired : Fired program s item)
+    (id : OccurrenceId) : WellFormed program (s.withdrawHeldOf id) ∧ Fired program (s.withdrawHeldOf id) item :=
+  withdrawHeldOf_induction (fun t => WellFormed program t ∧ Fired program t item)
+    (fun _ scope ⟨formed, fired⟩ => withdrawHeld_fired formed fired scope) s id ⟨formed, fired⟩
 
 end Kernel.Laws.State

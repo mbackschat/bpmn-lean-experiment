@@ -279,6 +279,7 @@ theorem propagationOps_alongside {program : Program} (side : FrameAlongside prog
     ⟨ops.begin s element scope holds.1 stands (anchored.mono fun _ => And.left), side.signalBegin _ _ holds.1
       (.fresh rfl rfl) ⟨anchored, fun _ _ none => (by cases none), fun _ none => by cases none⟩ holds.2⟩
   cancel s id holds := ⟨ops.cancel s id holds.1, side.signal holds.2 _⟩
+  withdrawHeld s scope holds := ⟨ops.withdrawHeld s scope holds.1, side.withdrawHeld holds.2 scope⟩
   occur s element scope leave writes rule holds bounded anchored :=
     ⟨ops.occur s element scope leave writes rule holds.1 bounded (anchored.mono fun _ => And.left),
       occurs.occur _ _ _ _ _ _ holds.1 (.inl bounded) anchored holds.2⟩
@@ -488,13 +489,13 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
     ⟨ops.interruptComplete s item host leave writes holds.1 member named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member
         (fun _ inside _ => by
-          rw [Laws.State.signal_eq] at inside
+          rw [Laws.State.signal_eq, (Laws.State.withdrawHeldOf_steady _ host).occurrences] at inside
           have held := kept.1 _ inside
           rwa [Laws.State.closeItem_eq] at held)
-        (by rw [Laws.State.signal_eq, kept.2.1, Laws.State.closeItem_eq])
-        (by rw [Laws.State.signal_eq, kept.2.2, Laws.State.closeItem_eq]) named)
-      (side.signal (side.withdrawOccurrence (Laws.State.closeItem_fired holds.1 member).1 (side.closeItem holds.2 item.id)
-        host) _)⟩
+        (by rw [Laws.State.signal_eq, (Laws.State.withdrawHeldOf_steady _ host).scopes, kept.2.1, Laws.State.closeItem_eq])
+        (by rw [Laws.State.signal_eq, Laws.State.withdrawHeldOf_instances, kept.2.2, Laws.State.closeItem_eq]) named)
+      (side.signal (side.withdrawHeldOf (side.withdrawOccurrence (Laws.State.closeItem_fired holds.1 member).1
+        (side.closeItem holds.2 item.id) host) host) _)⟩
   reopenComplete s item detail leave writes holds member reservable named :=
     ⟨ops.reopenComplete s item detail leave writes holds.1 member reservable named, side.complete _ _ _ _ _
       (item_completesFrom holds.1 holds.2 member
@@ -529,11 +530,12 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
           rw [placed, stands.2]
         · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
     ⟨ops.insideBegin s item element locals holds.1 member start linked,
-      side.signalBegin _ _ (Laws.State.withdrawInside_fired hosted.1 hosted.2.1 item.scope).1 (.fresh rfl rfl)
+      side.signalBegin _ _ (Laws.State.withdrawHeld_wellFormed
+          (Laws.State.withdrawInside_fired hosted.1 hosted.2.1 item.scope).1 item.scope) (.fresh rfl rfl)
         (item_begins_reserved holds.1 member (fun o inside named placed => by
-          rw [Laws.State.withdrawInside_eq]
+          rw [(Laws.State.withdrawHeld_steady _ item.scope).occurrences, Laws.State.withdrawInside_eq]
           exact hosted.2.2.2 o (by rw [Laws.State.closeItem_eq]; exact inside) placed) linked)
-        (side.withdrawInside hosted.2.2.1 item.scope)⟩
+        (side.withdrawHeld (side.withdrawInside hosted.2.2.1 item.scope) item.scope)⟩
   closeBegin s item element locals holds member start linked :=
     ⟨ops.closeBegin s item element locals holds.1 member start linked,
       side.signalBegin _ _ (Laws.State.closeItem_fired holds.1 member).1 (.fresh rfl rfl)

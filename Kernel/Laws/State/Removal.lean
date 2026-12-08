@@ -1012,4 +1012,24 @@ theorem leaveScope_refs {s : State} (indexed : RefsIndexed s) (apart : KeysApart
   rw [(leaveScope_eq (le := le) s scope).1]
   exact clearInside_refs indexed apart le scope []
 
+/-! ## Withdrawing held entries -/
+
+theorem heldInside_def (s : State) (scope : ScopeOccurrenceId) :
+    s.heldInside scope = (s.heldWithin scope).filter fun held => s.insideHas scope held.scope := by
+  simp only [State.heldInside]
+
+theorem withdrawHeld_eq (s : State) (scope : ScopeOccurrenceId) :
+    s.withdrawHeld scope = { s with
+      slots := { s.slots with heldMap := s.slots.heldMap.filter fun k _ => !(s.heldInside scope).any (·.occurrence == k) }
+      busyCount := busyUnmark s.busyCount ((s.heldInside scope).map (·.scope))
+      reachIn := reachUnmark s.reachIn ((s.heldInside scope).flatMap Held.reach)
+      reporting := s.reachReported (((s.heldInside scope).flatMap Held.reach).map (·.1))
+      idled := idleReport s.idled s.issuing ((s.heldInside scope).map (·.scope)) } := by
+  simp only [State.withdrawHeld, Range.foldl_erase_map_eq_filter]
+
+/-- `withdrawHeldOf` is `withdrawHeld` over the scope occurrences the occurrence owns. -/
+theorem withdrawHeldOf_def (s : State) (id : OccurrenceId) :
+    s.withdrawHeldOf id = (s.ownedBy id).foldl (fun state scope => state.withdrawHeld scope.id) s := by
+  simp only [State.withdrawHeldOf]
+
 end Kernel.Laws.State

@@ -101,7 +101,7 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
       (.complete gateway (.flows []) [] .outward)).signal (.complete item.id.occurrence leave writes .outward))
   interruptComplete : ∀ state item host leave writes, inv state → item ∈ itemList state.openItems →
     (∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program item.element flow) →
-    inv ((((state.closeItem item.id).withdrawOccurrence host).signal (.cancel host)).signal
+    inv (((((state.closeItem item.id).withdrawOccurrence host).withdrawHeldOf host).signal (.cancel host)).signal
       (.complete item.id.occurrence leave writes .outward))
   reopenComplete : ∀ state item detail leave writes, inv state → item ∈ itemList state.openItems →
     Laws.IL.Reservable program item.element → (∀ selected, leave = .flows selected → ∀ flow ∈ selected, Laws.Flow.Lists program item.element flow) →
@@ -118,7 +118,7 @@ structure SubscriptionsOps (program : Program) (inv : State → Prop) : Prop whe
   its scope occurrence first (CIB-INT-0044), a cycle Timer reopens first. -/
   insideBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
     ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
-    inv ((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).signal
+    inv (((((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope).withdrawHeld item.scope).signal
       (.begin { element, scope := item.scope, writes, inner := some item.id.occurrence }))
   closeBegin : ∀ state item element writes, inv state → item ∈ itemList state.openItems →
     ((program.element? item.element).bind (·.start?)).isSome = true → Laws.Flow.Linked program item.element element →
