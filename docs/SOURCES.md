@@ -325,6 +325,7 @@ Betsy groups executable cases into gateways, Activities, errors, Events, basics,
 The public evidence pattern across Camunda 7, Camunda 8, Flowable, Activiti, jBPM, and Kogito is a product coverage matrix plus product-specific regression suites. No maintained OMG-issued BPMN Process Execution TCK or public execution-conformance certificate was found.
 
 - Camunda 7’s [`7.24` BPMN implementation reference](https://docs.camunda.org/manual/7.24/reference/bpmn20/) is a coverage map, and its core BPMN package has 261 Java files and 1,144 paired BPMN models. This is the direct lineage of nearly all CIB evidence.
+- Camunda 7’s public examples, `camunda/camunda-bpm-examples` at `6c7f4c4adb4beb9a2f5d4c5e49fc1ddfc6dab3fc` (Apache-2.0), supply the 54 Camunda models of the [third-party model census](THIRD-PARTY-MODEL-CENSUS-LEDGER.md). They are read from that revision's archive, not a registered checkout, and are not redistributed.
 - Activiti exposes named project “conformance” test sets, but they assert Activiti APIs and runtime events rather than OMG conformance points.
 - Flowable, jBPM, Kogito, and Camunda 8 publish substantial execution suites while also documenting subsets, deviations, or separate profiles.
 

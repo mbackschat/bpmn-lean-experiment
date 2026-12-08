@@ -1,6 +1,6 @@
 # BPMN 2.0.2 standards profile
 
-The [profile artifact](profile.json) is the standards reading of the reviewed feature surface. The kernel's behaviour options derive from a profile's relationship identifiers alone (`kernelProfileOptions` in the [kernel reader](../../packages/bpmn-source/src/kernel-reader/wire.ts)), and none of this profile's relationships selects a non-default option but the inert table, so every decision point keeps its BPMN 2.0.2 meaning.
+The [profile artifact](profile.json) is the standards reading of the reviewed feature surface. The kernel's behaviour options derive from a profile's relationship identifiers alone (`kernelProfileOptions` in the [kernel reader](../../packages/bpmn-source/src/kernel-reader/wire.ts)), and none of this profile's relationships selects a non-default option but the inert table, so every decision point keeps its BPMN 2.0.2 meaning. One reading falls outside that: the reader reads a scalar `camunda:inputOutput` mapping under this profile too, with no relationship selecting it, an open owner item in [PLAN](../../docs/PLAN.md#owner-blocked-work).
 
 [OMG BPMN 2.0.2](../../docs/BPMN-CONFORMANCE-TARGET.md) is the normative authority. The profile's clause and table references are the union of those its retired predecessors cited, and a scenario may cite only references inside that set.
 

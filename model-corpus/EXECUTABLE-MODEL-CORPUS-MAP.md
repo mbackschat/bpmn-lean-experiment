@@ -110,8 +110,8 @@ Each row of the kernel status map's Row status table, in its order, with its ker
 | PC-BASIC-01 | accepted | 27 | claim-archiving, employee-offboarding-terminal-fork, employee-onboarding-milestones, equipment-dispatch, expense-claim-settlement, invoice-clearing-single-scope, office-move-clearing, purchase-request-single-scope, warranty-repair-milestones | abstractTask, embeddedSubProcess, exclusiveGateway, manualTask, noneEndEvent, noneIntermediateThrowEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | start.rootCombination, start.subProcessCombination |
 | PC-BASIC-02 | accepted | 17 | employee-onboarding-links, warranty-repair-links | embeddedSubProcess, exclusiveGateway, linkIntermediateEventPair, noneEndEvent, noneIntermediateThrowEvent, noneStartEvent, parallelGateway, process, sequenceFlow, serviceTask, userTask | gateway.eventBased.linkArm, link.catch, link.duplicateCatch |
 | PC-BASIC-03 | accepted | 102 | — | — | flow.concurrentInterference, flow.concurrentWrite, gateway.eventBased.instantiate, gateway.eventBased.linkArm, gateway.eventBased.receiveArm, gateway.exclusive.singleConditionWithoutDefault, gateway.exclusive.unconditionedFlow, link.catch, link.duplicateCatch, multiInstance.concurrentInstances |
-| PC-BASIC-04 | accepted | 15 | — | — | event.definitionRef, event.multipleDefinitions, event.parallelMultiple, source.reference, work.receive.instantiate |
-| PC-BASIC-05 | slice | 8 | — | — | — |
+| PC-BASIC-04 | accepted | 18 | — | — | event.definitionRef, event.multipleDefinitions, event.parallelMultiple, source.reference, work.receive.instantiate |
+| PC-BASIC-05 | accepted | 15 | — | — | deployment.historyTimeToLive |
 | PC-DELIVERY-01 | accepted | 16 | invoice-business-error-recovery, invoice-validation-classification, invoice-validation-rework | errorBoundaryEvent, exclusiveGateway, noneEndEvent, noneStartEvent, process, sequenceFlow, serviceTask, serviceTaskBoundaryErrorEvent, userTask | — |
 | PC-JOURNEY-01 | accepted | 8 | — | — | — |
 | PC-JOURNEY-02 | accepted | 7 | — | — | — |
