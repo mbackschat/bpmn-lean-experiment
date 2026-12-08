@@ -124,6 +124,13 @@ test("a subject's boundary that would fire into a scope occurrence that no longe
   assert.deepEqual(failure(drive(program, complete("W"), complete("HR"))), unsupported("compensation-context-boundary-unplaced"));
 });
 
+test("a subject's boundary that would fire into a group's compensation context is refused", () => {
+  // `P`'s record is retained in `U`'s group context, which its run leaves once `H` completes: the boundary's path would
+  // be dropped with it, where CIB rolls the raise back (CIB-LIM-0095).
+  const program = subject({ within: true, options: { implicitCompensation: "everySubProcess" } });
+  assert.deepEqual(failure(drive(program, complete("W"), complete("HR"))), unsupported("compensation-context-boundary-unplaced"));
+});
+
 test("a boundary handler beside its subject passes the subject's catchers to the process's", () => {
   assert.deepEqual(waiting(drive(subject({ handler: "beside" }), complete("W"), complete("HR"))), ["After", "RW"]);
 });

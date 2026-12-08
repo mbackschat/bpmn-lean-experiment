@@ -41,7 +41,7 @@ import {
   stands,
   orderedAny, orderedSize,
 } from "../../state.js";
-import { type Ctx } from "../../hooks.js";
+import { ScopeRole, type Ctx } from "../../hooks.js";
 
 /** The catcher with the lowest precedence among `candidates`, the first in document order on a tie, with what it writes. */
 export function best<T>(ctx: Ctx, raised: Raised, trigger: (candidate: T) => Trigger, candidates: readonly T[]): readonly [T, readonly Binding[]] | null {
@@ -183,11 +183,14 @@ function contextCandidates(ctx: Ctx, state: State, record: Compensable, raising:
 }
 
 /**
- * The catcher a compensation handler's context offers (`contextCandidates`) that fires. A catcher there has no chosen
- * meaning yet, so these are refused, dynamic-only, as they rest on what a running handler raises: an Event Sub-Process
- * that catches, which would start into a completed subject; a boundary that interrupts, or catches a Cancel, which
- * interrupts whatever the boundary declares (`leaveOccurrence`); a boundary's catch variables (CIB-EXT-0028); and a
- * boundary whose flows would leave into a scope occurrence that does not declare the subject. What is left is a
+ * The catcher a compensation handler's context offers (`contextCandidates`) that fires. BPMN 2.0.2 defines no catch by
+ * a Compensating Activity's own handlers (§13.3.2 allows new non-interrupting handlers only while it is Active), so
+ * these are refused, dynamic-only, as they rest on what a running handler raises: an Event Sub-Process that catches,
+ * which would start into a completed subject, and a boundary that interrupts, or catches a Cancel, which interrupts
+ * whatever the boundary declares (`leaveOccurrence`), both of which CIB fails or strands (CIB-LIM-0095); a boundary's
+ * catch variables (CIB-EXT-0028); and a boundary whose flows would leave into a scope occurrence that does not declare
+ * the subject, or into a compensation context, a group's, which its run leaves with whatever stands in it once its
+ * children are done (`compensation.ts` `advance`), where CIB rolls the raise back (CIB-LIM-0095). What is left is a
  * non-interrupting boundary, which the search fires (`contextFires`).
  */
 export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: Compensable, raising: ElementId | null): Result<Boundary | null> {
@@ -204,7 +207,7 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
   if (writes.length > 0) {
     return failed(FailureTag.Unsupported, "compensation-context-catch-variables"); // dynamic-only: what a running handler raises
   }
-  if (!(stands(state, record.scope) &&
+  if (!(stands(state, record.scope) && ctx.scopeRole(state, record.scope) !== ScopeRole.CompensationHandler &&
     childrenOf(state, ctx.program, record.scope).some((child) => child.header.id === record.subject))) {
     return failed(FailureTag.Unsupported, "compensation-context-boundary-unplaced"); // dynamic-only: where the record was retained
   }

@@ -1,0 +1,30 @@
+{
+  "kind": "scenario",
+  "id": "compensation-handler-form-refusals-handler-with-boundary",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "compensation-handler-form-refusals-handler-with-boundary",
+    "relativePath": "scenarios/open-rows/compensation-handler-form-refusals/handler-with-boundary.bpmn",
+    "sha256": "46867f816fc4ff213ca89020afe6df517eab207d599e05cb5d3343886a927c2e",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "s01-start",
+      "instanceId": "Instance_1",
+      "variables": []
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.5.4",
+      "BPMN 2.0.2 §10.7.1",
+      "BPMN 2.0.2 §13.5.5"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

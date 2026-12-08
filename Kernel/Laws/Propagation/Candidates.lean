@@ -181,13 +181,15 @@ theorem contextCandidates_boundaries {ctx : Ctx} {state : State} {record : Compe
   · simp at member
 
 /-- What a compensation handler's context fires (`Propagation.contextCatcher`): one of the compensated subject's
-boundaries, neither interrupting nor catching a Cancel, from a scope occurrence that stands and declares the subject. -/
+boundaries, neither interrupting nor catching a Cancel, from a scope occurrence that stands, is no compensation context
+and declares the subject. -/
 theorem contextCatcher_some {ctx : Ctx} {raised : Raised} {state : State} {record : Compensable}
     {raising : Option ElementId} {boundary : Boundary}
     (found : Feature.Propagation.contextCatcher ctx raised state record raising = .ok (some boundary)) :
     boundary ∈ Feature.Propagation.boundariesOf ctx record.subject ∧ boundary.interrupting = false ∧
       raised.isCancel = false ∧ (∃ entry ∈ state.scopes, entry.id = record.scope) ∧
-      ∃ child ∈ state.childrenOf ctx.program record.scope, child.header.id = record.subject := by
+      (∃ child ∈ state.childrenOf ctx.program record.scope, child.header.id = record.subject) ∧
+      ctx.scopeRole state record.scope ≠ .compensationHandler := by
   unfold Feature.Propagation.contextCatcher at found
   dsimp only at found
   split at found
@@ -208,8 +210,9 @@ theorem contextCatcher_some {ctx : Ctx} {raised : Raised} {state : State} {recor
             simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at interrupts
             simp only [Bool.not_eq_true', Bool.not_eq_false, Bool.and_eq_true, List.any_eq_true, beq_iff_eq]
               at placed
-            obtain ⟨standing, child, childIn, childNamed⟩ := placed
-            exact ⟨inside, interrupts.1, interrupts.2, Laws.State.mem_of_stands standing, child, childIn, childNamed⟩
+            obtain ⟨⟨standing, ordinary⟩, child, childIn, childNamed⟩ := placed
+            exact ⟨inside, interrupts.1, interrupts.2, Laws.State.mem_of_stands standing, ⟨child, childIn, childNamed⟩,
+              by simpa using ordinary⟩
 
 /-- A compensation handler's context offers nothing of a subject that does not enclose the handler the raise runs in,
 `raising` (R1 of the #159 review): the search goes on from the scope occurrence holding the record. -/

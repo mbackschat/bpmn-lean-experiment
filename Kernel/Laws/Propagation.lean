@@ -328,7 +328,7 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
             cases caught with
             | some boundary =>
               obtain ⟨member, -, -, placed⟩ := contextCatcher_some catcher
-              exact contextFires_keeps ops search holds settled thrown member placed.1 placed.2 ran
+              exact contextFires_keeps ops search holds settled thrown member placed.1 placed.2.1 ran
             | none => exact searchScopes_keeps ops search popped fuel _ _ _ _ holds settled thrown walked (.inr standing) ran
       · obtain ⟨handlers, candidates, ran⟩ := ok_bind ran
         obtain ⟨passed, pass, ran⟩ := ok_bind ran

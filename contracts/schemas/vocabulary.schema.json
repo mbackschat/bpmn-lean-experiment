@@ -556,6 +556,7 @@
         "codec.unknownField",
         "compensation.associationScope",
         "compensation.dependency.boundary",
+        "compensation.handlerBoundary",
         "compensation.handlerCount",
         "compensation.handlerFlow",
         "compensation.handlerMultiInstance",
