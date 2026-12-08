@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  id="Definitions_SignalReachesBoth"
+  targetNamespace="urn:bpmn-lean:scenarios:message-esp-interrupting:signal-reaches-both">
+  <bpmn:signal id="Signal_Halt" name="regionHalt" />
+  <bpmn:process id="Process_SignalReachesBoth" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="Region" name="Inspect the lot">
+      <bpmn:startEvent id="Start_Inner" />
+      <bpmn:userTask id="Inner" name="Inspect the lot" />
+      <bpmn:intermediateThrowEvent id="Throw_Halt">
+        <bpmn:signalEventDefinition id="SED_Throw_Halt" signalRef="Signal_Halt" />
+      </bpmn:intermediateThrowEvent>
+      <bpmn:endEvent id="End_Inner" />
+      <bpmn:sequenceFlow id="Flow_Start_Inner_Inner" sourceRef="Start_Inner" targetRef="Inner" />
+      <bpmn:sequenceFlow id="Flow_Inner_Throw_Halt" sourceRef="Inner" targetRef="Throw_Halt" />
+      <bpmn:sequenceFlow id="Flow_Throw_Halt_End_Inner" sourceRef="Throw_Halt" targetRef="End_Inner" />
+      <bpmn:subProcess id="ESP_RegionHalt" triggeredByEvent="true">
+        <bpmn:startEvent id="Start_RegionHalt">
+          <bpmn:signalEventDefinition id="SED_RegionHalt" signalRef="Signal_Halt" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="Halt_Handler" name="Record the halted lot" />
+        <bpmn:endEvent id="End_Halt_Handler" />
+        <bpmn:sequenceFlow id="Flow_Start_RegionHalt_Halt_Handler" sourceRef="Start_RegionHalt" targetRef="Halt_Handler" />
+        <bpmn:sequenceFlow id="Flow_Halt_Handler_End" sourceRef="Halt_Handler" targetRef="End_Halt_Handler" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Boundary_Region_Halt" attachedToRef="Region" cancelActivity="false">
+      <bpmn:signalEventDefinition id="SED_Region_Halt" signalRef="Signal_Halt" />
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Halted" name="Report the halt" />
+    <bpmn:endEvent id="End_Halted" />
+    <bpmn:userTask id="Finish" name="Release the order" />
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Region" sourceRef="Start_Order" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_Finish" sourceRef="Region" targetRef="Finish" />
+    <bpmn:sequenceFlow id="Flow_Finish_End_Order" sourceRef="Finish" targetRef="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Halt_Halted" sourceRef="Boundary_Region_Halt" targetRef="Halted" />
+    <bpmn:sequenceFlow id="Flow_Halted_End" sourceRef="Halted" targetRef="End_Halted" />
+  </bpmn:process>
+</bpmn:definitions>

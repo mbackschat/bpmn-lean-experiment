@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_EspBoundariesKinds"
+  targetNamespace="urn:bpmn-lean:scenarios:message-esp-interrupting:boundary-kinds-under-interruption">
+  <bpmn:message id="Message_Abort" name="abortRegion" />
+  <bpmn:signal id="Signal_Halt" name="regionHalt" />
+  <bpmn:process id="Process_EspBoundariesKinds" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:subProcess id="Region" name="Inspect the lot">
+      <bpmn:startEvent id="Start_Inner" />
+      <bpmn:userTask id="Inner" name="Inspect the lot" />
+      <bpmn:endEvent id="End_Inner" />
+      <bpmn:sequenceFlow id="Flow_Start_Inner_Inner" sourceRef="Start_Inner" targetRef="Inner" />
+      <bpmn:sequenceFlow id="Flow_Inner_End_Inner" sourceRef="Inner" targetRef="End_Inner" />
+      <bpmn:subProcess id="ESP_RegionAbort" triggeredByEvent="true">
+        <bpmn:startEvent id="Start_RegionAbort">
+          <bpmn:messageEventDefinition id="MED_RegionAbort" messageRef="Message_Abort" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="Abort_Handler" name="Record the aborted lot" />
+        <bpmn:userTask id="Abort_Confirm" name="Confirm the abort" />
+        <bpmn:endEvent id="End_Abort_Handler" />
+        <bpmn:sequenceFlow id="Flow_Start_RegionAbort_Abort_Handler" sourceRef="Start_RegionAbort" targetRef="Abort_Handler" />
+        <bpmn:sequenceFlow id="Flow_Abort_Handler_Confirm" sourceRef="Abort_Handler" targetRef="Abort_Confirm" />
+        <bpmn:sequenceFlow id="Flow_Confirm_End" sourceRef="Abort_Confirm" targetRef="End_Abort_Handler" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:boundaryEvent id="Boundary_Region_Reminder" attachedToRef="Region" cancelActivity="false">
+      <bpmn:timerEventDefinition id="TED_Region_Reminder">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="Boundary_Region_Halt" attachedToRef="Region">
+      <bpmn:signalEventDefinition id="SED_Region_Halt" signalRef="Signal_Halt" />
+    </bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="Boundary_Region_Level" attachedToRef="Region" cancelActivity="false">
+      <bpmn:conditionalEventDefinition id="CED_Region_Level">
+        <bpmn:condition xsi:type="bpmn:tFormalExpression">${level &gt; 5}</bpmn:condition>
+      </bpmn:conditionalEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Reminded" name="Send a reminder" />
+    <bpmn:endEvent id="End_Reminded" />
+    <bpmn:userTask id="Halted" name="Halt the lot" />
+    <bpmn:endEvent id="End_Halted" />
+    <bpmn:userTask id="Leveled" name="Level reached" />
+    <bpmn:endEvent id="End_Leveled" />
+    <bpmn:userTask id="Finish" name="Release the order" />
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Start_Order_Region" sourceRef="Start_Order" targetRef="Region" />
+    <bpmn:sequenceFlow id="Flow_Region_Finish" sourceRef="Region" targetRef="Finish" />
+    <bpmn:sequenceFlow id="Flow_Finish_End_Order" sourceRef="Finish" targetRef="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Reminder_Reminded" sourceRef="Boundary_Region_Reminder" targetRef="Reminded" />
+    <bpmn:sequenceFlow id="Flow_Reminded_End" sourceRef="Reminded" targetRef="End_Reminded" />
+    <bpmn:sequenceFlow id="Flow_Halt_Halted" sourceRef="Boundary_Region_Halt" targetRef="Halted" />
+    <bpmn:sequenceFlow id="Flow_Halted_End" sourceRef="Halted" targetRef="End_Halted" />
+    <bpmn:sequenceFlow id="Flow_Level_Leveled" sourceRef="Boundary_Region_Level" targetRef="Leveled" />
+    <bpmn:sequenceFlow id="Flow_Leveled_End" sourceRef="Leveled" targetRef="End_Leveled" />
+  </bpmn:process>
+</bpmn:definitions>

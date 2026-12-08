@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  id="Definitions_SibEspInCalled"
+  targetNamespace="urn:bpmn-lean:scenarios:message-esp-interrupting:interrupted-called-process">
+  <bpmn:message id="Message_Abort" name="abortChild" />
+  <bpmn:process id="Process_Caller" isExecutable="true">
+    <bpmn:startEvent id="Start_Order" />
+    <bpmn:callActivity id="Call_Child" name="Run the child" calledElement="Process_Child" />
+    <bpmn:boundaryEvent id="Boundary_Call_Reminder" attachedToRef="Call_Child" cancelActivity="false">
+      <bpmn:timerEventDefinition id="TED_Call_Reminder">
+        <bpmn:timeDuration xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration>
+      </bpmn:timerEventDefinition>
+    </bpmn:boundaryEvent>
+    <bpmn:userTask id="Reminded" name="Send a reminder" />
+    <bpmn:endEvent id="End_Reminded" />
+    <bpmn:userTask id="Finish" name="Release the order" />
+    <bpmn:endEvent id="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Start_Call" sourceRef="Start_Order" targetRef="Call_Child" />
+    <bpmn:sequenceFlow id="Flow_Call_Finish" sourceRef="Call_Child" targetRef="Finish" />
+    <bpmn:sequenceFlow id="Flow_Finish_End" sourceRef="Finish" targetRef="End_Order" />
+    <bpmn:sequenceFlow id="Flow_Reminder_Reminded" sourceRef="Boundary_Call_Reminder" targetRef="Reminded" />
+    <bpmn:sequenceFlow id="Flow_Reminded_End" sourceRef="Reminded" targetRef="End_Reminded" />
+  </bpmn:process>
+  <bpmn:process id="Process_Child" isExecutable="true">
+    <bpmn:startEvent id="Start_Child" />
+    <bpmn:userTask id="Inner" name="Inspect" />
+    <bpmn:endEvent id="End_Child" />
+    <bpmn:sequenceFlow id="Flow_StartChild_Inner" sourceRef="Start_Child" targetRef="Inner" />
+    <bpmn:sequenceFlow id="Flow_Inner_EndChild" sourceRef="Inner" targetRef="End_Child" />
+    <bpmn:subProcess id="ESP_ChildAbort" triggeredByEvent="true">
+      <bpmn:startEvent id="Start_ChildAbort">
+        <bpmn:messageEventDefinition id="MED_ChildAbort" messageRef="Message_Abort" />
+      </bpmn:startEvent>
+      <bpmn:userTask id="Abort_Handler" name="Record the abort" />
+      <bpmn:endEvent id="End_Abort_Handler" />
+      <bpmn:sequenceFlow id="Flow_StartAbort_Handler" sourceRef="Start_ChildAbort" targetRef="Abort_Handler" />
+      <bpmn:sequenceFlow id="Flow_Handler_End" sourceRef="Abort_Handler" targetRef="End_Abort_Handler" />
+    </bpmn:subProcess>
+  </bpmn:process>
+</bpmn:definitions>
