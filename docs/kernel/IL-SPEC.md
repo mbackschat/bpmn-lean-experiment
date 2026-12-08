@@ -127,7 +127,7 @@ One enumerated field per decision point the kernel branches on, each defaulting 
 | `initiator` | `refused` (a process-level start's `camunda:initiator` is refused as `start.initiator`), `installsActor` (CIB-EXT-0062: every root instance begins with the variable a start of its process names, bound to the start input's `issuer.userId`, or `null` without an issuer, before the start variables) |
 | `structuredParameters` | `refused` (a `camunda:inputParameter` or `outputParameter` whose value is a `camunda:list`, `camunda:map` or `camunda:script` is refused as `mapping.structuredParameter`), `built` (CIB-EXT-0063: its value is built from its node table at its document position) |
 | `defaultRetryCycle` | `null` or CIB's engine-wide `failedJobRetryTimeCycle` text (refused as `profile.defaultRetryCycle` until the job model reads it, AD8) |
-| `inertExtensions` | AD1's inert table: the element type, expanded name and form (attribute or element) of each retained extension admission lets pass, derived by the reader from the selected relations, one register entry per item |
+| `inertExtensions` | AD1's inert table: the expanded name and form (attribute or element) of each retained extension admission lets pass, and `readOn`, the closed list of element types on which pinned CIB reads it into execution; the item passes on every other element type and is refused on those. Derived by the reader from the selected relations, one register entry per item, its element type names drawn from the reader's list of concrete BPMN 2.0.2 types (`element-types.ts`) |
 
 ## Inputs
 

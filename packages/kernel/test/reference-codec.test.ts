@@ -58,10 +58,7 @@ const everyOption: Json = {
   implementationKeys: "opaque", calledBusinessKey: "evaluated", startForm: "initialMetadata",
   initiator: "installsActor", structuredParameters: "built", defaultRetryCycle: "R3/PT5M",
   inertExtensions: [
-    {
-      elementType: "bpmn:Process", name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"),
-      form: "attribute",
-    },
+    { name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), form: "attribute", readOn: ["bpmn:ServiceTask"] },
   ],
 };
 

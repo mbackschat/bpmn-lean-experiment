@@ -423,8 +423,8 @@ structure CalledProcess where
 /-- An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
 `elementType` it sits on, the source identifier of that `element` (a process's own included) and its `form`. Only an
 item whose register entry finds it without effect at the observation boundary may ever pass, so no value text is
-carried: an item with effect is a typed field. The profile's inert table (`ProfileOptions.inertExtensions`) decides per
-element type, name and form, and admission refuses every other (`extension.retained`). -/
+carried: an item with effect is a typed field. The profile's inert table (`ProfileOptions.inertExtensions`) decides by name,
+form and element type, and admission refuses every other (`extension.retained`). -/
 structure RetainedExtension where
   name : QName
   elementType : String

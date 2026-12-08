@@ -3,6 +3,9 @@
  * every field, a nullary constructor a string, any other constructor `{"<name>": {<arguments>}}`. The reader builds
  * this form directly so `@bpmn-lean/bpmn-source` needs no dependency on the kernel package.
  */
+import { bpmnElementTypes } from "./element-types.js";
+import type { BpmnElementType } from "./element-types.js";
+
 export type KernelJson = null | boolean | number | string | KernelJson[] | { [key: string]: KernelJson };
 
 /** Exhaustiveness witness for every `switch` over a reader enum; no such switch has a `default:` arm. */
@@ -146,7 +149,7 @@ export type KernelProfileOptions = Readonly<{
   initiator: "refused" | "installsActor";
   structuredParameters: "refused" | "built";
   defaultRetryCycle: string | null;
-  inertExtensions: { elementType: string; name: { namespace: string | null; localName: string }; form: "attribute" | "element" }[];
+  inertExtensions: { name: { namespace: string | null; localName: string }; form: "attribute" | "element"; readOn: string[] }[];
 }>;
 
 /** The kernel IL's `Bounds` in its wire form. */
@@ -174,20 +177,21 @@ export const camundaNamespace = "http://camunda.org/schema/1.0/bpmn";
 const modelerNamespace = "http://camunda.org/schema/modeler/1.0";
 
 type InertExtensionJson = KernelProfileOptions["inertExtensions"][number];
-const inertEntry = (form: InertExtensionJson["form"], elementType: string, namespace: string, localName: string): InertExtensionJson =>
-  ({ elementType, name: { namespace, localName }, form });
+/** The entry of an item inert on exactly the element types `inertOn`: its `readOn` is every other BPMN element type. */
+const inertEntry = (form: InertExtensionJson["form"], inertOn: readonly BpmnElementType[], namespace: string, localName: string): InertExtensionJson =>
+  ({ name: { namespace, localName }, form, readOn: bpmnElementTypes.filter((type) => !inertOn.includes(type)) });
 
 /**
  * The element types whose `camunda:properties` CIB never reads (CIB-AGR-0037): it reads them only for an external task,
  * from a Service, Send or Business Rule Task or a Message throw's Event (`BpmnParse.java:2264-2283`, `:2553-2561`), and
  * this table cannot tell an external binding apart, so those five types stay refused.
  */
-const propertiesInertTypes = [
+const propertiesInertTypes: readonly BpmnElementType[] = [
   "bpmn:Process", "bpmn:SubProcess", "bpmn:Transaction", "bpmn:CallActivity", "bpmn:Task", "bpmn:UserTask",
   "bpmn:ManualTask", "bpmn:ScriptTask", "bpmn:ReceiveTask", "bpmn:StartEvent", "bpmn:IntermediateCatchEvent",
   "bpmn:BoundaryEvent", "bpmn:ExclusiveGateway", "bpmn:ParallelGateway", "bpmn:InclusiveGateway",
   "bpmn:EventBasedGateway", "bpmn:SequenceFlow",
-] as const;
+];
 
 /**
  * The element types the table lists a misplaced Camunda attribute on (CIB-AGR-0034, CIB-AGR-0038): the Definitions, the
@@ -195,13 +199,13 @@ const propertiesInertTypes = [
  * declarations). Each listed type is one entry per name in every program, so every other element type keeps
  * `extension.retained` until a model needs it.
  */
-const attributeHosts = [
+const attributeHosts: readonly BpmnElementType[] = [
   "bpmn:Definitions", "bpmn:Process", "bpmn:SubProcess", "bpmn:Transaction", "bpmn:CallActivity", "bpmn:Task",
   "bpmn:UserTask", "bpmn:ManualTask", "bpmn:ScriptTask", "bpmn:ReceiveTask", "bpmn:ServiceTask", "bpmn:SendTask",
   "bpmn:BusinessRuleTask", "bpmn:StartEvent", "bpmn:IntermediateCatchEvent", "bpmn:IntermediateThrowEvent",
   "bpmn:BoundaryEvent", "bpmn:EndEvent", "bpmn:ExclusiveGateway", "bpmn:ParallelGateway", "bpmn:InclusiveGateway",
   "bpmn:EventBasedGateway", "bpmn:SequenceFlow",
-] as const;
+];
 
 /**
  * The element types whose own attributes `parseServiceTaskLike` reads (`BpmnParse.java:2264-2275`, from `:2240`, `:2331`
@@ -209,7 +213,7 @@ const attributeHosts = [
  * so all three stay read. A Message throw's implementation is its Event Definition's (`:1648`, `:3178`), a type the
  * table never lists, so the throw Event's own attributes are unread.
  */
-const serviceTaskLike = ["bpmn:ServiceTask", "bpmn:SendTask", "bpmn:BusinessRuleTask"] as const;
+const serviceTaskLike: readonly BpmnElementType[] = ["bpmn:ServiceTask", "bpmn:SendTask", "bpmn:BusinessRuleTask"];
 
 /**
  * Each attribute of CIB's Java and external task implementation with the `attributeHosts` CIB reads it on
@@ -217,25 +221,25 @@ const serviceTaskLike = ["bpmn:ServiceTask", "bpmn:SendTask", "bpmn:BusinessRule
  * external task's `topic` and `taskPriority` (`:2558-2559`), the Process's default `taskPriority` (`:632`), and the
  * result variable and its legacy name, which a Script Task reads too (`parseResultVariable`, `:2202`, `:2221-2228`).
  */
-const implementationReaders: ReadonlyArray<readonly [localName: string, readers: readonly string[]]> = [
+const implementationReaders: ReadonlyArray<readonly [localName: string, readers: readonly BpmnElementType[]]> = [
   ["class", serviceTaskLike], ["delegateExpression", serviceTaskLike], ["expression", serviceTaskLike],
   ["type", serviceTaskLike], ["topic", serviceTaskLike], ["taskPriority", [...serviceTaskLike, "bpmn:Process"]],
   ["resultVariable", [...serviceTaskLike, "bpmn:ScriptTask"]], ["resultVariableName", [...serviceTaskLike, "bpmn:ScriptTask"]],
 ];
 
 /**
- * AD1's inert table of the selected relations, one register entry per item: each lists the element types, expanded
- * names and forms CIB gives no effect at the observation boundary.
+ * AD1's inert table of the selected relations, one register entry per item: each lists the expanded names and forms
+ * CIB gives no effect at the observation boundary, and the element types it is not inert on.
  */
 function inertExtensions(selects: (id: string) => boolean): InertExtensionJson[] {
   return [
-    ...(selects("CIB-AGR-0034") ? attributeHosts.map((type) => inertEntry("attribute", type, camundaNamespace, "historyTimeToLive")) : []),
-    ...(selects("CIB-AGR-0035") ? [inertEntry("attribute", "bpmn:Process", camundaNamespace, "isStartableInTasklist")] : []),
-    ...(selects("CIB-AGR-0036") ? [inertEntry("attribute", "bpmn:Definitions", modelerNamespace, "executionPlatform"),
-      inertEntry("attribute", "bpmn:Definitions", modelerNamespace, "executionPlatformVersion")] : []),
-    ...(selects("CIB-AGR-0037") ? propertiesInertTypes.map((type) => inertEntry("element", type, camundaNamespace, "properties")) : []),
-    ...(selects("CIB-AGR-0038") ? implementationReaders.flatMap(([localName, readers]) => attributeHosts
-      .filter((type) => !readers.includes(type)).map((type) => inertEntry("attribute", type, camundaNamespace, localName))) : []),
+    ...(selects("CIB-AGR-0034") ? [inertEntry("attribute", attributeHosts, camundaNamespace, "historyTimeToLive")] : []),
+    ...(selects("CIB-AGR-0035") ? [inertEntry("attribute", ["bpmn:Process"], camundaNamespace, "isStartableInTasklist")] : []),
+    ...(selects("CIB-AGR-0036") ? [inertEntry("attribute", ["bpmn:Definitions"], modelerNamespace, "executionPlatform"),
+      inertEntry("attribute", ["bpmn:Definitions"], modelerNamespace, "executionPlatformVersion")] : []),
+    ...(selects("CIB-AGR-0037") ? [inertEntry("element", propertiesInertTypes, camundaNamespace, "properties")] : []),
+    ...(selects("CIB-AGR-0038") ? implementationReaders.map(([localName, readers]) =>
+      inertEntry("attribute", attributeHosts.filter((type) => !readers.includes(type)), camundaNamespace, localName)) : []),
   ];
 }
 

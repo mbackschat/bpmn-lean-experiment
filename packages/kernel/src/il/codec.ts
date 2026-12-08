@@ -677,7 +677,7 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   initiator: members("Initiator", Initiator),
   structuredParameters: members("StructuredParameters", StructuredParameters),
   defaultRetryCycle: option(string),
-  inertExtensions: list(struct("InertExtension", { elementType: string, name: qName, form: members("ExtensionForm", ExtensionForm) })),
+  inertExtensions: list(struct("InertExtension", { name: qName, form: members("ExtensionForm", ExtensionForm), readOn: list(string) })),
 });
 
 const program = struct<Program>("Program", {

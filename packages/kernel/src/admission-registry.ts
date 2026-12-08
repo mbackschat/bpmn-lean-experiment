@@ -669,13 +669,13 @@ function executable(marked: boolean): string | null {
 }
 
 /**
- * A retained extension passes only where the profile's inert table lists its element type, expanded name and form
- * (AD1); every other is refused.
+ * A retained extension passes only where the profile's inert table lists its expanded name and form and its element
+ * type is outside the entry's `readOn` (AD1); every other is refused.
  */
 function retainedExtension(options: ProfileOptions, extension: RetainedExtension): string | null {
-  return options.inertExtensions.some((inert) => inert.elementType === extension.elementType &&
-    inert.name.namespace === extension.name.namespace && inert.name.localName === extension.name.localName &&
-    inert.form === extension.form)
+  return options.inertExtensions.some((inert) => inert.name.namespace === extension.name.namespace &&
+    inert.name.localName === extension.name.localName && inert.form === extension.form &&
+    !inert.readOn.includes(extension.elementType))
     ? null : "extension.retained";
 }
 

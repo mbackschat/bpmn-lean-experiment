@@ -6,6 +6,9 @@ import { test } from "node:test";
 import { kernelProfileOptions, readKernelProgram, ReadRefusalCode } from "@bpmn-lean/bpmn-source";
 import type { KernelJson, KernelProfileOptions, KernelRead } from "@bpmn-lean/bpmn-source";
 
+const { bpmnElementTypes } = (await import(new URL("../dist/kernel-reader/element-types.js", import.meta.url).href)) as
+  Readonly<{ bpmnElementTypes: ReadonlyArray<string> }>;
+
 type Json = Record<string, any>;
 
 const camunda = "http://camunda.org/schema/1.0/bpmn";
@@ -578,14 +581,16 @@ test("the profile options are the full record, each non-default selected by the 
   // The wire entry is the IL's `InertExtension`, whose form keeps an attribute and an element of one name apart; only
   // the harness type check (`check:harness-types`) sees a wire type without it.
   const inert: KernelProfileOptions["inertExtensions"][number] = {
-    elementType: "bpmn:Process", name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "properties" }, form: "element",
+    name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "properties" }, form: "element", readOn: ["bpmn:ServiceTask"],
   };
   assert.equal(inert.form, "element");
-  // AD1's inert table: each register entry selects its own items, per element type, name and form.
+  // AD1's inert table: each register entry selects its own items by name and form, each inert on every element type
+  // outside its `readOn`; expanded here to the element types it is inert on.
   const camunda = "http://camunda.org/schema/1.0/bpmn";
   const modeler = "http://camunda.org/schema/modeler/1.0";
   const entries = (relation: string) => kernelProfileOptions([relation]).inertExtensions
-    .map(({ elementType, name, form }) => `${form} ${elementType} ${name.namespace ?? ""}#${name.localName}`);
+    .flatMap(({ readOn, name, form }) => bpmnElementTypes.filter((type) => !readOn.includes(type))
+      .map((type) => `${form} ${type} ${name.namespace ?? ""}#${name.localName}`));
   // The element types the table lists a misplaced Camunda attribute on: the Definitions, the Process, every flow node
   // and the Sequence Flow.
   const hosts = ["Definitions", "Process", "SubProcess", "Transaction", "CallActivity", "Task", "UserTask", "ManualTask",
@@ -594,6 +599,8 @@ test("the profile options are the full record, each non-default selected by the 
     "EventBasedGateway", "SequenceFlow"];
   const on = (types: readonly string[], localName: string) => types.map((type) => `attribute bpmn:${type} ${camunda}#${localName}`);
   // CIB reads `historyTimeToLive` on the Process alone, where CIB-LIM-0081 checks its value.
+  const hostOrder = (left: string, right: string): number => bpmnElementTypes.indexOf(`bpmn:${left}`) - bpmnElementTypes.indexOf(`bpmn:${right}`);
+  hosts.sort(hostOrder);
   assert.deepEqual(entries("CIB-AGR-0034"), on(hosts, "historyTimeToLive"));
   // CIB reads each implementation attribute on its service-task-like elements only, a Message throw's on its Event
   // Definition, the Process's default `taskPriority` and a Script Task's `resultVariable` beside them.

@@ -651,8 +651,12 @@ export enum ExtensionForm {
   Element = "element",
 }
 
-/** An extension a profile finds inert (AD1): the BPMN element type it sits on, its expanded name and its form. */
-export interface InertExtension { readonly elementType: string; readonly name: QName; readonly form: ExtensionForm; }
+/**
+ * An extension a profile finds inert (AD1) by its expanded name and form, on every BPMN element type but those in
+ * `readOn`, the closed list on which pinned CIB reads it into execution; there it stays retained and refused. An element
+ * type is the reader's `bpmn:` type name, as `RetainedExtension.elementType` carries it.
+ */
+export interface InertExtension { readonly name: QName; readonly form: ExtensionForm; readonly readOn: readonly string[]; }
 
 export interface ProfileOptions {
   readonly relations: readonly string[];
@@ -729,11 +733,12 @@ export interface ProfileOptions {
    */
   readonly defaultRetryCycle: string | null;
   /**
-   * AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass; every other is
-   * refused (`extension.retained`). The reader derives it from the selected relations, one register entry per item, each
-   * stating why the item has no effect at the observation boundary: CIB-AGR-0034 (a Process's `historyTimeToLive`),
-   * CIB-AGR-0035 (its `isStartableInTasklist`), CIB-AGR-0036 (the Definitions' `executionPlatform` and its version) and
-   * CIB-AGR-0037 (`camunda:properties` on the element types CIB never reads it on).
+   * AD1's inert table: the retained extensions (`Program.retainedExtensions`) admission lets pass, each on every
+   * element type outside its entry's `readOn`; every other is refused (`extension.retained`). The reader derives it from
+   * the selected relations, each stating why the item has no effect at the observation boundary where it passes:
+   * CIB-AGR-0034 (`historyTimeToLive`), CIB-AGR-0035 (`isStartableInTasklist`), CIB-AGR-0036 (the Camunda Modeler's
+   * `executionPlatform` and its version), CIB-AGR-0037 (`camunda:properties`) and CIB-AGR-0038 (CIB's Java and external
+   * task implementation attributes).
    */
   readonly inertExtensions: readonly InertExtension[];
 }

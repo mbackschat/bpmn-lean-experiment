@@ -119,1604 +119,1481 @@
     "defaultRetryCycle": null,
     "inertExtensions": [
       {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "historyTimeToLive"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       },
       {
-        "elementType": "bpmn:Process",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ScriptTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ServiceTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SendTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BusinessRuleTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateThrowEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EndEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "historyTimeToLive"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Process",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "isStartableInTasklist"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BoundaryEvent",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallActivity",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Definitions",
+          "bpmn:Documentation",
+          "bpmn:EndEvent",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:EventBasedGateway",
+          "bpmn:ExclusiveGateway",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InclusiveGateway",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:IntermediateCatchEvent",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:ManualTask",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:ParallelGateway",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:ReceiveTask",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:ScriptTask",
+          "bpmn:SendTask",
+          "bpmn:SequenceFlow",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:StartEvent",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:SubProcess",
+          "bpmn:Task",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition",
+          "bpmn:Transaction",
+          "bpmn:UserTask"
+        ]
       },
       {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/modeler/1.0",
           "localName": "executionPlatform"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BoundaryEvent",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallActivity",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndEvent",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:EventBasedGateway",
+          "bpmn:ExclusiveGateway",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InclusiveGateway",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:IntermediateCatchEvent",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:ManualTask",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:ParallelGateway",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Process",
+          "bpmn:Property",
+          "bpmn:ReceiveTask",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:ScriptTask",
+          "bpmn:SendTask",
+          "bpmn:SequenceFlow",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:StartEvent",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:SubProcess",
+          "bpmn:Task",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition",
+          "bpmn:Transaction",
+          "bpmn:UserTask"
+        ]
       },
       {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/modeler/1.0",
           "localName": "executionPlatformVersion"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BoundaryEvent",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallActivity",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndEvent",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:EventBasedGateway",
+          "bpmn:ExclusiveGateway",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InclusiveGateway",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:IntermediateCatchEvent",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:ManualTask",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:ParallelGateway",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Process",
+          "bpmn:Property",
+          "bpmn:ReceiveTask",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:ScriptTask",
+          "bpmn:SendTask",
+          "bpmn:SequenceFlow",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:StartEvent",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:SubProcess",
+          "bpmn:Task",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition",
+          "bpmn:Transaction",
+          "bpmn:UserTask"
+        ]
       },
       {
-        "elementType": "bpmn:Process",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "properties"
         },
-        "form": "element"
+        "form": "element",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Definitions",
+          "bpmn:Documentation",
+          "bpmn:EndEvent",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:IntermediateThrowEvent",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:SendTask",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       },
       {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:ScriptTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "properties"
-        },
-        "form": "element"
-      },
-      {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "class"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:SendTask",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       },
       {
-        "elementType": "bpmn:Process",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ScriptTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateThrowEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EndEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "class"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "delegateExpression"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:SendTask",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       },
       {
-        "elementType": "bpmn:Process",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ScriptTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateThrowEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EndEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "delegateExpression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "expression"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:SendTask",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       },
       {
-        "elementType": "bpmn:Process",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ScriptTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateThrowEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EndEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "expression"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "type"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:SendTask",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       },
       {
-        "elementType": "bpmn:Process",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ScriptTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateThrowEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EndEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "type"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "topic"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:SendTask",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       },
       {
-        "elementType": "bpmn:Process",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ScriptTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateThrowEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EndEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "topic"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "taskPriority"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Process",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:SendTask",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       },
       {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ScriptTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateThrowEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EndEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "taskPriority"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "resultVariable"
         },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:ScriptTask",
+          "bpmn:SendTask",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       },
       {
-        "elementType": "bpmn:Process",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateThrowEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EndEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariable"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Definitions",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "resultVariableName"
         },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Process",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SubProcess",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Transaction",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:CallActivity",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:Task",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:UserTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ManualTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ReceiveTask",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:StartEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateCatchEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:IntermediateThrowEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:BoundaryEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EndEvent",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ExclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:ParallelGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:InclusiveGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:EventBasedGateway",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
-      },
-      {
-        "elementType": "bpmn:SequenceFlow",
-        "name": {
-          "namespace": "http://camunda.org/schema/1.0/bpmn",
-          "localName": "resultVariableName"
-        },
-        "form": "attribute"
+        "form": "attribute",
+        "readOn": [
+          "bpmn:AdHocSubProcess",
+          "bpmn:Assignment",
+          "bpmn:Association",
+          "bpmn:Auditing",
+          "bpmn:BusinessRuleTask",
+          "bpmn:CallChoreography",
+          "bpmn:CallConversation",
+          "bpmn:CancelEventDefinition",
+          "bpmn:Category",
+          "bpmn:CategoryValue",
+          "bpmn:Choreography",
+          "bpmn:ChoreographyTask",
+          "bpmn:Collaboration",
+          "bpmn:CompensateEventDefinition",
+          "bpmn:ComplexBehaviorDefinition",
+          "bpmn:ComplexGateway",
+          "bpmn:ConditionalEventDefinition",
+          "bpmn:Conversation",
+          "bpmn:ConversationAssociation",
+          "bpmn:ConversationLink",
+          "bpmn:CorrelationKey",
+          "bpmn:CorrelationProperty",
+          "bpmn:CorrelationPropertyBinding",
+          "bpmn:CorrelationPropertyRetrievalExpression",
+          "bpmn:CorrelationSubscription",
+          "bpmn:DataAssociation",
+          "bpmn:DataInput",
+          "bpmn:DataInputAssociation",
+          "bpmn:DataObject",
+          "bpmn:DataObjectReference",
+          "bpmn:DataOutput",
+          "bpmn:DataOutputAssociation",
+          "bpmn:DataState",
+          "bpmn:DataStore",
+          "bpmn:DataStoreReference",
+          "bpmn:Documentation",
+          "bpmn:EndPoint",
+          "bpmn:Error",
+          "bpmn:ErrorEventDefinition",
+          "bpmn:Escalation",
+          "bpmn:EscalationEventDefinition",
+          "bpmn:Expression",
+          "bpmn:Extension",
+          "bpmn:ExtensionAttributeDefinition",
+          "bpmn:ExtensionDefinition",
+          "bpmn:ExtensionElements",
+          "bpmn:FormalExpression",
+          "bpmn:GlobalBusinessRuleTask",
+          "bpmn:GlobalChoreographyTask",
+          "bpmn:GlobalConversation",
+          "bpmn:GlobalManualTask",
+          "bpmn:GlobalScriptTask",
+          "bpmn:GlobalTask",
+          "bpmn:GlobalUserTask",
+          "bpmn:Group",
+          "bpmn:HumanPerformer",
+          "bpmn:ImplicitThrowEvent",
+          "bpmn:Import",
+          "bpmn:InputOutputBinding",
+          "bpmn:InputOutputSpecification",
+          "bpmn:InputSet",
+          "bpmn:Interface",
+          "bpmn:ItemAwareElement",
+          "bpmn:ItemDefinition",
+          "bpmn:Lane",
+          "bpmn:LaneSet",
+          "bpmn:LinkEventDefinition",
+          "bpmn:Message",
+          "bpmn:MessageEventDefinition",
+          "bpmn:MessageFlow",
+          "bpmn:MessageFlowAssociation",
+          "bpmn:Monitoring",
+          "bpmn:MultiInstanceLoopCharacteristics",
+          "bpmn:Operation",
+          "bpmn:OutputSet",
+          "bpmn:Participant",
+          "bpmn:ParticipantAssociation",
+          "bpmn:ParticipantMultiplicity",
+          "bpmn:PartnerEntity",
+          "bpmn:PartnerRole",
+          "bpmn:Performer",
+          "bpmn:PotentialOwner",
+          "bpmn:Property",
+          "bpmn:Relationship",
+          "bpmn:Rendering",
+          "bpmn:Resource",
+          "bpmn:ResourceAssignmentExpression",
+          "bpmn:ResourceParameter",
+          "bpmn:ResourceParameterBinding",
+          "bpmn:ResourceRole",
+          "bpmn:ScriptTask",
+          "bpmn:SendTask",
+          "bpmn:ServiceTask",
+          "bpmn:Signal",
+          "bpmn:SignalEventDefinition",
+          "bpmn:StandardLoopCharacteristics",
+          "bpmn:SubChoreography",
+          "bpmn:SubConversation",
+          "bpmn:TerminateEventDefinition",
+          "bpmn:TextAnnotation",
+          "bpmn:TimerEventDefinition"
+        ]
       }
     ]
   },

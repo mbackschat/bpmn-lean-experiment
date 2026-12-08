@@ -21,6 +21,7 @@ const compiled = async <T>(path: string): Promise<T> => (await import(new URL(`.
 const { propertyClass } = await compiled<Containment>("kernel-reader/containment.js");
 const { propertyClasses } = await compiled<Classification>("kernel-reader/classification.js");
 const { bpmn202ModdleDescriptor } = await compiled<Descriptor>("bpmn-2.0.2-moddle-descriptor.js");
+const { bpmnElementTypes } = await compiled<Readonly<{ bpmnElementTypes: ReadonlyArray<string> }>>("kernel-reader/element-types.js");
 
 const moddle = new BpmnModdle({ bpmn: bpmn202ModdleDescriptor });
 type SchemaType = Readonly<{ base: string | null; abstract: boolean; mixed: boolean; attributes: Readonly<Record<string, unknown>> }>;
@@ -28,6 +29,10 @@ const table = tableJson as unknown as Readonly<{ types: Readonly<Record<string, 
 /** The walk meets only what the parser creates, so the guard covers the parser's concrete types. */
 const concrete = (bpmn202ModdleDescriptor as Readonly<{ types: ReadonlyArray<Readonly<{ name: string; isAbstract?: boolean }>> }>).types
   .filter((type) => type.isAbstract !== true).map((type) => `bpmn:${type.name}`);
+test("the owned element-type list is every concrete type of the parser descriptor", () => {
+  assert.deepEqual([...bpmnElementTypes], [...concrete].sort());
+});
+
 const create = (type: string): Element => (moddle as unknown as Readonly<{ create: (type: string) => unknown }>).create(type) as Element;
 const creatable = (type: string): boolean => {
   try {

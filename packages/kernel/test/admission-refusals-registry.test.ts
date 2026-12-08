@@ -56,7 +56,7 @@ const recording = (kind: string, element: string | null, deploymentErrors: strin
 
 /** One row per deployment fact: refused under `cibDeployment`, admitted under `bpmnValidity` (CIB-LIM-0075). */
 const ttlName = { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "historyTimeToLive" };
-const ttlInert = (form: string): Json => ({ elementType: "bpmn:Process", name: ttlName, form });
+const ttlInert = (form: string, readOn: readonly string[] = []): Json => ({ name: ttlName, form, readOn: [...readOn] });
 const ttlRetained: Json = { name: ttlName, elementType: "bpmn:Process", element: "Process_SimpleBooleanChoice", form: "attribute" };
 
 const deploymentRow = (code: string, kind: string, description: string): Row => ({
@@ -142,11 +142,18 @@ export const rows: readonly Row[] = [
     control: calledProcess({}, true, [activity("QT", "manual")]),
   },
   {
-    // AD1: an inert entry matches its element type, expanded name and form; an element of the same name stays refused.
+    // AD1: an inert entry matches its expanded name and form; an element of the same name stays refused.
     code: "extension.retained",
     description: "a retained extension attribute the inert table lists only as an element",
     mutate: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("element")] }), retainedExtensions: [ttlRetained] }),
     control: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("attribute")] }), retainedExtensions: [ttlRetained] }),
+  },
+  {
+    // AD1: an entry is inert on every element type but those CIB reads it on (`readOn`), where it stays refused.
+    code: "extension.retained",
+    description: "a retained extension attribute on an element type its inert entry's readOn lists",
+    mutate: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("attribute", ["bpmn:Process"])] }), retainedExtensions: [ttlRetained] }),
+    control: (program) => ({ ...withOptions(program, { inertExtensions: [ttlInert("attribute", ["bpmn:SubProcess"])] }), retainedExtensions: [ttlRetained] }),
   },
   {
     code: "event.multipleDefinitions",
