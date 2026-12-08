@@ -24,7 +24,7 @@ The counts below cover only live entries recorded by this project, one lane per 
 |---|---:|---:|---|
 | Normative agreement records | 40 | 0 | A bounded BPMN requirement and pinned CIB observation agree; candidates remain unapproved |
 | Permitted operational details | 19 | 0 | CIB or the oracle adapter chooses host mechanics without changing required BPMN observations |
-| Confirmed normative deviations | 0 | 13 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
+| Confirmed normative deviations | 1 | 12 | Clear BPMN requirement and pinned CIB evidence establish incompatible behavior |
 | CIB interpretations of BPMN gaps or inconsistencies | 46 | 0 | CIB selects an operational meaning where BPMN does not uniquely settle it |
 | CIB extension records | 60 | 2 | Project profile deliberately includes behavior beyond bare BPMN execution; candidates remain unselected |
 | Configuration-specific realizations | 14 | 0 | Behavior is permitted or meaningful only under a declared CIB environment |
@@ -36,7 +36,38 @@ The sequential User Task account has no recorded CIB deviation. That statement i
 
 ### Confirmed deviations
 
-None recorded.
+### CIB-DEV-0003 — CIB starts a sibling Event Sub-Process for an event an interrupting handler rethrows
+
+**Status:** Confirmed deviation (owner, 2026-12-09, O-A4-1); the kernel takes §13.5.4's reading under every profile, and the CIB profiles claim no compatibility for this shape
+
+**Summary:** When an interrupting Event Sub-Process raises an Error or Escalation that another Event Sub-Process of the same scope catches, pinned CIB Seven `2.2.0` starts that sibling handler while the first one's interruption of the scope is under way. It does the same when a compensation handler raises into the scope holding its subject's record while an interrupting Event Sub-Process runs there.
+
+**BPMN requirement:** BPMN 2.0.2 §13.5.4: while an interrupting Event Sub-Process runs, its parent is Failing or Terminating, and "new Event Handlers MUST NOT be started"; a rethrow passes "control … to the boundary Event" outside the Sub-Process.
+
+**BPMN sources and issues:** §13.5.4 and §10.5.6; no open issue found that weakens the clause.
+
+**CIB release and configuration:** CIB Seven `2.2.0` executed at its `v2.2.0` revision `834a9874760de8a0107f7c1b32806e37f17fb017` (the retained evidence's `producer.engineRevision`), Java 21, H2 `2.3.232`, UTC, under CIB-CFG-0001; the source lines cited below are read in the checkout `5a45b47`, where the three files are byte-identical to `v2.2.0` (`git diff 834a987 5a45b47`, 2026-12-09); no setting changes the finder. Observation boundary: the CIB runner's trace of open waits and command outcomes, which the differential compares, the first difference of both scenarios being which User Task is open (`trace[6].openWaits`, [disagreement ledger](../packages/differential/test/cib-disagreement-ledger.json)).
+
+**Separating model and scenario:** [rethrow-sibling-handler](../scenarios/open-rows/error-event-subprocess-rethrow/README.md): the interrupting handler `Handler_Raw` of the Sub-Process `Core` raises `SECOND`, which the sibling interrupting handler `Handler_Second` and `Core`'s boundary (to `Recover_Second`) both catch. [escalation-interrupted-scope-handler-raises](../scenarios/open-rows/compensation-handler-failure-at-wait/README.md) is the compensation form: the handler `SubProcess_Undo`, run by the interrupting Event Sub-Process `EventSubProcess_Failed` of `SubProcess_Order`, raises `UNDO_ESCALATED`, which `SubProcess_Order`'s non-interrupting Escalation Event Sub-Process and its non-interrupting boundary both catch.
+
+**CIB observation:** Probes of 2026-12-08 against the pristine oracle, retained from Verify run 48140743665: in rethrow-sibling-handler CIB opens `Handle_Second` after `Translate` completes, completes the instance when it completes and rejects `Recover_Second`; in escalation-interrupted-scope-handler-raises it opens `UserTask_CaughtInOrder` beside `UserTask_AfterUndo` and rejects `UserTask_CaughtOutside`. The kernel opens `Recover_Second` and `UserTask_CaughtOutside`. Source: `bpmn/helper/ErrorDeclarationForProcessInstanceFinder.java:41-58` skips only the Event Sub-Process the thrower runs in (`pvm/process/ScopeImpl.java:170-182`), and `EscalationEventDefinitionFinder.java:58-61` only the thrower's direct flow scope, so a sibling handler at the same scope remains a candidate.
+
+**Expected normative behavior:** The sibling is not started (§13.5.4). That the raise then goes on to the boundaries of the scope and outward is the project's interpretation: it reads the propagation of a raised Error or Escalation to a catcher on the parent's boundary (§10.5.1) as starting no new Event Handler of the parent, since the raising handler has ended, so §10.5.6's one handler at a time holds, and §10.5.6 expects a boundary to take an Event a handler raises. The rejected alternative passes all of the parent's catchers, its boundaries too, and propagates outward. The deviation rests on the sibling's start alone.
+
+**Alternative explanations excluded:** The separating scenarios ran on the pristine oracle lane under CIB-CFG-0001 and their answers are retained beside them (`*.cibseven-evidence.json`). Parser and harness: both models deploy and run to a trace, and CIB's answers follow its finders' source, so the difference arises in the engine's handler search. Configuration: no CIB-CFG-0001 setting reaches the finders. Scheduling: neither model has an asynchronous continuation, a Timer or a parallel split, and CIB-CFG-0001 disables automatic job execution, so each run has one schedule. Projection and instrumentation: the first difference is which User Task is open, a direct observation of the open-wait trace.
+
+**Classification rationale:** §13.5.4 states the prohibition as a requirement, not a gap, and the entry meets the [evidence threshold](#evidence-threshold-for-a-confirmed-deviation) with the owner's decision of 2026-12-09.
+
+**Profile decision:** §13.5.4's reading under every profile: the visited scope occurrence offers no Event Sub-Process while an interrupting one runs there (`Propagation.handlerCandidates`, and `Propagation.jumpCandidates` for the compensation form). The CIB profiles claim no compatibility for this shape, and this entry owns the disagreement of both separating scenarios.
+
+**Capsule and semantic rule IDs:** PC-ERROR-02, PC-COMPENSATION-04; [propagation semantics, PC-ERROR-02](kernel/semantics/PROPAGATION-SEMANTICS-SPEC.md#pc-error-02-rethrow-from-an-event-sub-process).
+
+**Lean, TypeScript, Temporal, and compatibility impact:** Lean `Kernel.Feature.Propagation.Candidates`, paired with `packages/kernel/src/feature/propagation/candidates.ts`. No checked-source, IL, Hooks or State change and no profile option; no Temporal, replay or persisted-shape change. BPMN conformance follows §13.5.4 under every profile; the CIB profiles' compatibility claim excludes this shape, and this entry owns both scenarios' disagreements.
+
+**Owner decision:** The refusal of 2026-11-10 is lifted under the root's A4 decision O2, taken under the owner's delegation (2026-12-08): BPMN's meaning under every profile, with no option. The owner confirmed the deviation on 2026-12-09 (O-A4-1).
+
+**Last reviewed:** 2026-12-09.
+
 
 ### Candidate deviations requiring classification
 
@@ -125,38 +156,6 @@ Ready joins are independent. When they are offered, the arrivals parked at one j
 **Owner decision:** Owner decision taken by the root under the owner's standing direction of 2026-11-10 to decide autonomously: the kernel follows Table 13.3 under every profile, as CIB-DEV-0001 does, and the candidate owns CIB's arrival-only trigger.
 
 **Last reviewed:** 2026-11-10.
-
-### CIB-DEV-0003 — CIB starts a sibling Event Sub-Process for an event an interrupting handler rethrows
-
-**Status:** Candidate deviation; the kernel takes §13.5.4's reading under every profile, and the CIB profiles claim no compatibility for this shape; separating evidence retained (Verify run 48140743665), confirmation awaiting the owner review the evidence threshold requires
-
-**Summary:** When an interrupting Event Sub-Process raises an Error or Escalation that another Event Sub-Process of the same scope catches, pinned CIB Seven `2.2.0` starts that sibling handler while the first one's interruption of the scope is under way. It does the same when a compensation handler raises into the scope holding its subject's record while an interrupting Event Sub-Process runs there.
-
-**BPMN requirement:** BPMN 2.0.2 §13.5.4: while an interrupting Event Sub-Process runs, its parent is Failing or Terminating, and "new Event Handlers MUST NOT be started"; a rethrow passes "control … to the boundary Event" outside the Sub-Process.
-
-**BPMN sources and issues:** §13.5.4 and §10.5.6; no open issue found that weakens the clause.
-
-**CIB release and configuration:** CIB Seven `2.2.0` at pinned `5a45b47` under CIB-CFG-0001; no setting changes the finder.
-
-**Separating model and scenario:** [rethrow-sibling-handler](../scenarios/open-rows/error-event-subprocess-rethrow/README.md): the interrupting handler `Handler_Raw` of the Sub-Process `Core` raises `SECOND`, which the sibling interrupting handler `Handler_Second` and `Core`'s boundary (to `Recover_Second`) both catch. [escalation-interrupted-scope-handler-raises](../scenarios/open-rows/compensation-handler-failure-at-wait/README.md) is the compensation form: the handler `SubProcess_Undo`, run by the interrupting Event Sub-Process `EventSubProcess_Failed` of `SubProcess_Order`, raises `UNDO_ESCALATED`, which `SubProcess_Order`'s non-interrupting Escalation Event Sub-Process and its non-interrupting boundary both catch.
-
-**CIB observation:** Probes of 2026-12-08 against the pristine oracle, retained from Verify run 48140743665: in rethrow-sibling-handler CIB opens `Handle_Second` after `Translate` completes, completes the instance when it completes and rejects `Recover_Second`; in escalation-interrupted-scope-handler-raises it opens `UserTask_CaughtInOrder` beside `UserTask_AfterUndo` and rejects `UserTask_CaughtOutside`. The kernel opens `Recover_Second` and `UserTask_CaughtOutside`. Source: `bpmn/helper/ErrorDeclarationForProcessInstanceFinder.java:41-58` skips only the Event Sub-Process the thrower runs in (`pvm/process/ScopeImpl.java:170-182`), and `EscalationEventDefinitionFinder.java:58-61` only the thrower's direct flow scope, so a sibling handler at the same scope remains a candidate.
-
-**Expected normative behavior:** The sibling is not started (§13.5.4). That the raise then goes on to the boundaries of the scope and outward is the project's interpretation: it reads the propagation of a raised Error or Escalation to a catcher on the parent's boundary (§10.5.1) as starting no new Event Handler of the parent, since the raising handler has ended, so §10.5.6's one handler at a time holds, and §10.5.6 expects a boundary to take an Event a handler raises. The rejected alternative passes all of the parent's catchers, its boundaries too, and propagates outward. The deviation rests on the sibling's start alone.
-
-**Alternative explanations excluded:** The separating scenarios ran on the pristine oracle under CIB-CFG-0001, and CIB's answers follow its finders' source. The answers are retained; the entry stays a candidate until the owner review the evidence threshold requires.
-
-**Classification rationale:** §13.5.4 states the prohibition as a requirement, not a gap. The entry stays a candidate because the [evidence threshold](#evidence-threshold-for-a-confirmed-deviation) is unmet.
-
-**Profile decision:** §13.5.4's reading under every profile: the visited scope occurrence offers no Event Sub-Process while an interrupting one runs there (`Propagation.handlerCandidates`, and `Propagation.jumpCandidates` for the compensation form). The CIB profiles claim no compatibility for this shape, and this entry owns the disagreement of both separating scenarios.
-
-**Capsule and semantic rule IDs:** PC-ERROR-02, PC-COMPENSATION-04; [propagation semantics, PC-ERROR-02](kernel/semantics/PROPAGATION-SEMANTICS-SPEC.md#pc-error-02-rethrow-from-an-event-sub-process).
-
-**Lean, TypeScript, Temporal, and compatibility impact:** Lean `Kernel.Feature.Propagation.Candidates`, paired with `packages/kernel/src/feature/propagation/candidates.ts`. No IL, Hooks or State change and no profile option.
-
-**Owner decision:** The refusal of 2026-11-10 is lifted under the root's A4 decision O2, taken under the owner's delegation (2026-12-08): BPMN's meaning under every profile, with no option.
-
-**Last reviewed:** 2026-12-08.
 
 ### CIB-DEV-0004 — a non-interrupting Conditional Event fires again while its condition stays true
 
