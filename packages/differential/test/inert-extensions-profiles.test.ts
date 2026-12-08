@@ -1,10 +1,9 @@
 /**
- * AD1's inert tier as the shipped profiles select it (CIB-AGR-0034 to CIB-AGR-0038): `historyTimeToLive` on the
- * Definitions, the Process and every flow node and Sequence Flow, a Process's `isStartableInTasklist`, the Camunda
- * Modeler's `executionPlatform` and its version on the Definitions, `camunda:properties` and each attribute of CIB's
- * Java and external task implementation on the element types CIB never reads it on are admitted under every catalog
- * profile. Each item is inert on its listed element types only, so the same name elsewhere keeps `extension.retained`;
- * each refused form has a control that differs from it only in that name and is admitted under every profile.
+ * AD1's inert tier as the shipped profiles select it (CIB-AGR-0034 to CIB-AGR-0038): `historyTimeToLive`,
+ * `isStartableInTasklist` and the Camunda Modeler's `executionPlatform` and its version anywhere, and
+ * `camunda:properties` and every other Camunda attribute on the element types CIB never reads it on, are admitted under
+ * every catalog profile. On an element type its entry's `readOn` lists, the same name keeps `extension.retained`; each
+ * refused form has a control that differs from it only in that name and is admitted under every profile.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -67,13 +66,13 @@ test("every selected inert item on the element types it is inert on is admitted 
 
 /** A name outside the element types its entry lists, beside a control without it. */
 const misplaced: ReadonlyArray<readonly [description: string, refused: Form, control: Form]> = [
-  ["a Process's executionPlatform, which the Modeler writes on the Definitions",
-    { process: `modeler:executionPlatform="Camunda Platform"`, body: userTask() }, { body: userTask() }],
-  ["a None throw's camunda:properties, an element type whose Message throw CIB binds like a Service Task",
+  ["a None throw's camunda:properties, which CIB ignores but the table cannot tell from a Message throw's",
     { body: through(`<bpmn:intermediateThrowEvent id="X">${properties}</bpmn:intermediateThrowEvent>`) },
     { body: through(`<bpmn:intermediateThrowEvent id="X"/>`) }],
   ["a Process's taskPriority, CIB's default priority of its external tasks",
     { process: `camunda:taskPriority="5"`, body: userTask() }, { body: userTask() }],
+  ["a Process's candidateStarterUsers, which CIB authorizes its starters by",
+    { process: `camunda:candidateStarterUsers="alice"`, body: userTask() }, { body: userTask() }],
   ["a historyTimeToLive written as an extension element",
     { body: userTask(`<bpmn:extensionElements><camunda:historyTimeToLive>P180D</camunda:historyTimeToLive></bpmn:extensionElements>`) },
     { body: userTask() }],
@@ -96,6 +95,13 @@ const misplacedInert: ReadonlyArray<readonly [description: string, form: Form]> 
   ["a Call Activity's camunda:expression", { body: callActivity(`camunda:expression="\${true}"`) }],
   ["a None throw's camunda:class, which CIB reads on a Message throw's Event Definition only",
     { body: through(`<bpmn:intermediateThrowEvent id="X" camunda:class="org.example.Never"/>`) }],
+  ["a Process's executionPlatform, which the Modeler writes on the Definitions",
+    { process: `modeler:executionPlatform="Camunda Platform"`, body: userTask() }],
+  ["a Sequence Flow's asyncBefore, which CIB reads on a flow node", { body: through(`<bpmn:userTask id="X"/>`).replace(
+    `<bpmn:sequenceFlow id="f1"`, `<bpmn:sequenceFlow camunda:asyncBefore="true" id="f1"`) }],
+  ["a Sub-Process's isStartableInTasklist", { body: subProcess(`camunda:isStartableInTasklist="false"`) }],
+  ["a Call Activity's camunda:variables, which CIB reads on a camunda:in mapping only", { body: callActivity(`camunda:variables="all"`) }],
+  ["a Manual Task's camunda:assignee", { body: through(`<bpmn:manualTask id="X" camunda:assignee="alice"/>`) }],
   ["a User Task's external-task attributes", { body: through(`<bpmn:userTask id="X" camunda:type="external" camunda:topic="t"
     camunda:taskPriority="5" camunda:resultVariable="r" camunda:resultVariableName="r" camunda:delegateExpression="\${d}"/>`) }],
 ];

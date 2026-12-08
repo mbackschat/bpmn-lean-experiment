@@ -585,43 +585,50 @@ test("the profile options are the full record, each non-default selected by the 
   };
   assert.equal(inert.form, "element");
   // AD1's inert table: each register entry selects its own items by name and form, each inert on every element type
-  // outside its `readOn`; expanded here to the element types it is inert on.
+  // outside its `readOn`, the element types CIB reads it on.
   const camunda = "http://camunda.org/schema/1.0/bpmn";
   const modeler = "http://camunda.org/schema/modeler/1.0";
   const entries = (relation: string) => kernelProfileOptions([relation]).inertExtensions
-    .flatMap(({ readOn, name, form }) => bpmnElementTypes.filter((type) => !readOn.includes(type))
-      .map((type) => `${form} ${type} ${name.namespace ?? ""}#${name.localName}`));
-  // The element types the table lists a misplaced Camunda attribute on: the Definitions, the Process, every flow node
-  // and the Sequence Flow.
-  const hosts = ["Definitions", "Process", "SubProcess", "Transaction", "CallActivity", "Task", "UserTask", "ManualTask",
-    "ScriptTask", "ReceiveTask", "ServiceTask", "SendTask", "BusinessRuleTask", "StartEvent", "IntermediateCatchEvent",
-    "IntermediateThrowEvent", "BoundaryEvent", "EndEvent", "ExclusiveGateway", "ParallelGateway", "InclusiveGateway",
-    "EventBasedGateway", "SequenceFlow"];
-  const on = (types: readonly string[], localName: string) => types.map((type) => `attribute bpmn:${type} ${camunda}#${localName}`);
-  // CIB reads `historyTimeToLive` on the Process alone, where CIB-LIM-0081 checks its value.
-  const hostOrder = (left: string, right: string): number => bpmnElementTypes.indexOf(`bpmn:${left}`) - bpmnElementTypes.indexOf(`bpmn:${right}`);
-  hosts.sort(hostOrder);
-  assert.deepEqual(entries("CIB-AGR-0034"), on(hosts, "historyTimeToLive"));
-  // CIB reads each implementation attribute on its service-task-like elements only, a Message throw's on its Event
-  // Definition, the Process's default `taskPriority` and a Script Task's `resultVariable` beside them.
-  const serviceTaskLike = ["ServiceTask", "SendTask", "BusinessRuleTask"];
-  const readers: ReadonlyArray<readonly [string, readonly string[]]> = [
-    ["class", serviceTaskLike], ["delegateExpression", serviceTaskLike], ["expression", serviceTaskLike], ["type", serviceTaskLike],
-    ["topic", serviceTaskLike], ["taskPriority", [...serviceTaskLike, "Process"]],
-    ["resultVariable", [...serviceTaskLike, "ScriptTask"]], ["resultVariableName", [...serviceTaskLike, "ScriptTask"]],
-  ];
-  assert.deepEqual(entries("CIB-AGR-0038"),
-    readers.flatMap(([localName, read]) => on(hosts.filter((type) => !read.includes(type)), localName)));
-  assert.deepEqual(entries("CIB-AGR-0035"), [`attribute bpmn:Process ${camunda}#isStartableInTasklist`]);
+    .map(({ name, form, readOn }) => `${form} ${name.namespace ?? ""}#${name.localName} [${readOn.join(" ")}]`);
+  const readOn = (relation: string, localName: string): readonly string[] | undefined =>
+    kernelProfileOptions([relation]).inertExtensions.find((entry) => entry.name.localName === localName)?.readOn;
+  // CIB reads `historyTimeToLive` and `isStartableInTasklist` on the Process for history and the repository alone, and
+  // never the Modeler's names.
+  assert.deepEqual(entries("CIB-AGR-0034"), [`attribute ${camunda}#historyTimeToLive []`]);
+  assert.deepEqual(entries("CIB-AGR-0035"), [`attribute ${camunda}#isStartableInTasklist []`]);
   assert.deepEqual(entries("CIB-AGR-0036"),
-    [`attribute bpmn:Definitions ${modeler}#executionPlatform`, `attribute bpmn:Definitions ${modeler}#executionPlatformVersion`]);
-  const properties = entries("CIB-AGR-0037");
-  assert.ok(properties.every((entry) => /^element bpmn:\w+ http:\/\/camunda\.org\/schema\/1\.0\/bpmn#properties$/u.test(entry)), properties.join());
-  assert.ok(properties.includes(`element bpmn:UserTask ${camunda}#properties`));
+    [`attribute ${modeler}#executionPlatform []`, `attribute ${modeler}#executionPlatformVersion []`]);
   // CIB hands an external task's worker its properties; these types may carry one, which the table cannot tell apart.
-  for (const type of ["ServiceTask", "SendTask", "BusinessRuleTask", "IntermediateThrowEvent", "EndEvent"]) {
-    assert.ok(!properties.includes(`element bpmn:${type} ${camunda}#properties`), type);
+  assert.deepEqual(entries("CIB-AGR-0037"),
+    [`element ${camunda}#properties [bpmn:ServiceTask bpmn:SendTask bpmn:BusinessRuleTask bpmn:IntermediateThrowEvent bpmn:EndEvent]`]);
+  // CIB-AGR-0038 lists each Camunda attribute once, in the Camunda namespace, read only on the parser's element types.
+  const map = kernelProfileOptions(["CIB-AGR-0038"]).inertExtensions;
+  const names = map.map((entry) => entry.name.localName);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(map.every((entry) => entry.form === "attribute" && entry.name.namespace === camunda
+    && entry.readOn.every((type) => bpmnElementTypes.includes(type))), names.join());
+  // The schema's attribute names on BPMN elements and on its own extension elements are all there.
+  for (const name of ["asyncBefore", "decisionRef", "formKey", "variableMappingClass", "errorMessage", "name", "variables"]) {
+    assert.ok(names.includes(name), name);
   }
+  // One witness per read family: a flow node's continuation, the implementation family with the Message Event
+  // Definition, the Process's defaults, a Business Rule Task's decision, a User Task's assignment, a `bpmn:property`'s
+  // mapping, and an extension element's attribute CIB never reads from a BPMN element.
+  assert.deepEqual(readOn("CIB-AGR-0038", "asyncBefore"), ["bpmn:StartEvent", "bpmn:IntermediateCatchEvent",
+    "bpmn:IntermediateThrowEvent", "bpmn:BoundaryEvent", "bpmn:EndEvent", "bpmn:ExclusiveGateway", "bpmn:InclusiveGateway",
+    "bpmn:ParallelGateway", "bpmn:EventBasedGateway", "bpmn:Task", "bpmn:ManualTask", "bpmn:UserTask", "bpmn:ScriptTask",
+    "bpmn:ServiceTask", "bpmn:SendTask", "bpmn:ReceiveTask", "bpmn:BusinessRuleTask", "bpmn:SubProcess", "bpmn:Transaction",
+    "bpmn:CallActivity", "bpmn:MultiInstanceLoopCharacteristics"]);
+  assert.ok(!readOn("CIB-AGR-0038", "asyncBefore")!.includes("bpmn:SequenceFlow"));
+  assert.deepEqual(readOn("CIB-AGR-0038", "class"),
+    ["bpmn:ServiceTask", "bpmn:BusinessRuleTask", "bpmn:SendTask", "bpmn:MessageEventDefinition"]);
+  assert.deepEqual(readOn("CIB-AGR-0038", "taskPriority"),
+    ["bpmn:ServiceTask", "bpmn:BusinessRuleTask", "bpmn:SendTask", "bpmn:MessageEventDefinition", "bpmn:Process"]);
+  assert.deepEqual(readOn("CIB-AGR-0038", "decisionRefVersionTag"), ["bpmn:BusinessRuleTask"]);
+  assert.deepEqual(readOn("CIB-AGR-0038", "candidateGroups"), ["bpmn:UserTask"]);
+  assert.deepEqual(readOn("CIB-AGR-0038", "type"),
+    ["bpmn:ServiceTask", "bpmn:BusinessRuleTask", "bpmn:SendTask", "bpmn:MessageEventDefinition", "bpmn:Property"]);
+  assert.deepEqual(readOn("CIB-AGR-0038", "variables"), []);
   assert.deepEqual(kernelProfileOptions([]).inertExtensions, []);
   assert.equal(kernelProfileOptions(["CIB-EXT-0039"]).messageThrowForms, "cibForms");
   assert.equal(kernelProfileOptions(["CIB-LIM-0075"]).deploymentErrors, "cibDeployment");
