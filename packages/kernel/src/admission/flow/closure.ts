@@ -92,9 +92,9 @@ export type Visit =
   | { readonly tag: VisitTag.Passes; readonly element: Element };
 
 export const toEnter = (element: Element): Visit => ({ tag: VisitTag.Enters, element });
-const toComplete = (element: Element): Visit => ({ tag: VisitTag.Completes, element });
+export const toComplete = (element: Element): Visit => ({ tag: VisitTag.Completes, element });
 const toFire = (attached: Boundary): Visit => ({ tag: VisitTag.Fires, boundary: attached });
-const toPass = (element: Element): Visit => ({ tag: VisitTag.Passes, element });
+export const toPass = (element: Element): Visit => ({ tag: VisitTag.Passes, element });
 
 /**
  * A region a closure may remove at once with all the work in it: the interior of `root`, its own occurrence included
@@ -110,7 +110,9 @@ export type Withdrawal = Readonly<{ source: ElementId; root: ElementId | null; i
  * (walked through, stopped at or fired), and the names written into scope occurrences of their own; and what it may do
  * to other work in the instance (`interferes`): the elements it begins and completes, the regions it may remove, the
  * elements whose open Signal subscriptions (`resumes`) or compensation records (`compensates`) it may act on, and the
- * resumptions of the Signal subscriptions it leaves open (`wakes`).
+ * resumptions of the Signal subscriptions it leaves open (`wakes`). `visits` are the visits the walk took, each once;
+ * `checked` is whether `admission/flow/check.ts` `walkChecked` accepted them as closed under the walk's rules, which the
+ * search alone never sets.
  */
 export type Closure = Readonly<{
   footprint: Footprint;
@@ -123,6 +125,8 @@ export type Closure = Readonly<{
   resumes: readonly ElementId[];
   compensates: readonly ElementId[];
   wakes: readonly Visit[];
+  visits: readonly Visit[];
+  checked: boolean;
 }>;
 
 /** The elements enclosing the element whose parent is `parent`, innermost first. */
@@ -338,7 +342,7 @@ export function after(reading: Reading, program: Program, walk: Walk, element: E
  * may run no instance completes at once; a Conditional boundary, an Event Sub-Process Conditional start and an
  * Event-Based Gateway's Conditional arm may fire on entry.
  */
-function entering(reading: Reading, program: Program, element: Element): Visit[] {
+export function entering(reading: Reading, program: Program, element: Element): Visit[] {
   const conditions = (elementEnvelope(element)?.boundaries ?? []).filter((attached) => conditional(attached.subscription)).map(toFire);
   const gateway = elementGateway(element);
   const arms = gateway !== null && routing(gateway[1]).waits
@@ -357,7 +361,7 @@ function entering(reading: Reading, program: Program, element: Element): Visit[]
 }
 
 /** Whether a stop runs through anyway: a loop that may run no instance, or a Conditional catch whose condition may hold on arrival. */
-function runsThrough(reading: Reading, element: Element): boolean {
+export function runsThrough(reading: Reading, element: Element): boolean {
   const event = elementEvent(element);
   const caught = event === null ? null : eventPayloadCatch(event[1]);
   return reading.mayRunNone(element) || (caught !== null && conditional(caught));
@@ -674,6 +678,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
   const resumes: ElementId[] = [];
   const compensates: ElementId[] = [];
   const wakes: Visit[] = [];
+  const visits: Visit[] = [];
   let armed = false;
   const add = (part: Contribution): void => {
     found = joined(found, part.footprint);
@@ -749,6 +754,7 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     const key = visitKey(visit);
     if (seen.has(key)) continue;
     seen.add(key);
+    visits.unshift(visit);
     const withdrawn = withdraws.length;
     const next = visited(visit);
     // Removing a carrier ends its Conditional subscriptions as completing it does.
@@ -757,5 +763,5 @@ export function closureWalk(reading: Reading, program: Program, walk: Walk, begu
     frontier = arms ? [...rest, ...next, ...conditionalCatches(program)] : [...rest, ...next];
     armed ||= arms;
   }
-  return { footprint: found, ends, reached, locals, begun: begunIds, completed, withdraws, resumes, compensates, wakes };
+  return { footprint: found, ends, reached, locals, begun: begunIds, completed, withdraws, resumes, compensates, wakes, visits, checked: false };
 }

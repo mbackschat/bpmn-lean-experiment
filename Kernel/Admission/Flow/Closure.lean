@@ -70,7 +70,9 @@ structure Withdrawal where
 reached (walked through, stopped at or fired), and the names written into scope occurrences of their own; and what it
 may do to other work in the instance (`interferes`): the elements it begins and completes, the regions it may remove,
 the elements whose open Signal subscriptions (`resumes`) or compensation records (`compensates`) it may act on, and
-the resumptions of the Signal subscriptions it leaves open (`wakes`). -/
+the resumptions of the Signal subscriptions it leaves open (`wakes`). `visits` are the visits the walk took, each once;
+`checked` is whether `Kernel.Admission.Flow.walkChecked` accepted them as closed under the walk's rules, which the
+search alone never sets. -/
 structure Closure where
   footprint : Footprint := {}
   ends : Bool := false
@@ -82,6 +84,8 @@ structure Closure where
   resumes : List ElementId := []
   compensates : List ElementId := []
   wakes : List Visit := []
+  visits : List Visit := []
+  checked : Bool := false
 
 /-- The elements enclosing `element`, innermost first. -/
 def ancestors (program : Program) : Nat → Option ElementId → List Element
@@ -450,6 +454,7 @@ def closureWalk (reading : Reading) (program : Program) (walk : Walk) (begun : L
       if seen.contains (key visit) then go fuel rest seen found armed
       else
         let seen := key visit :: seen
+        let found := { found with visits := visit :: found.visits }
         let withdrawn := found.withdraws.length
         let stopsAt (element : Element) : Bool := walk.stop element && !runsThrough reading element
         let reach (id : ElementId) (found : Closure) : Closure := { found with reached := id :: found.reached }

@@ -59,7 +59,6 @@ import {
   callers,
   catchers,
   catching,
-  closureWalk,
   conditional,
   conditionalCatches,
   contribution,
@@ -83,14 +82,15 @@ import {
   type Withdrawal,
 } from "./closure.js";
 import { awaitsStimulus, flowTargets, leaving, routing } from "../flow.js";
+import { checkedWalk } from "./check.js";
 
 /** The closure a token on `start` runs in: the work it reaches, stopping where it waits and passing every join (#162). */
 const branchClosure = (reading: Reading, program: Program, start: FlowId): Closure =>
-  closureWalk(reading, program, { stop: awaitsStimulus, ascends: false }, flowTargets(program, [start]).map(toEnter));
+  checkedWalk(reading, program, { stop: awaitsStimulus, ascends: false }, flowTargets(program, [start]).map(toEnter));
 
 /** The closure the resumptions in `wakes` run in, which one Signal broadcast may start together. */
 const wakeClosure = (reading: Reading, program: Program, wakes: readonly Visit[]): Closure =>
-  closureWalk(reading, program, { stop: awaitsStimulus, ascends: false }, wakes);
+  checkedWalk(reading, program, { stop: awaitsStimulus, ascends: false }, wakes);
 
 /**
  * Whether `own` acts on work `other` begins or completes, so their order decides what is left: it removes a region
@@ -105,9 +105,11 @@ function interferes(program: Program, own: Closure, other: Closure): boolean {
 /**
  * What two closures that may run in either order would answer differently: a name one writes and the other reads or
  * writes, opening or ending a Conditional subscription counting as reading its condition's names (`closureWalk`;
- * `flow.concurrentWrite`), or work one acts on that the other begins or completes (`flow.concurrentInterference`).
+ * `flow.concurrentWrite`), or work one acts on that the other begins or completes (`flow.concurrentInterference`). A
+ * closure the checker did not accept (`checkedWalk`) may hold work its walk missed, so it counts as interfering.
  */
 function conflict(program: Program, own: Closure, other: Closure): string | null {
+  if (!own.checked || !other.checked) return "flow.concurrentInterference";
   if (races(own.footprint, other.footprint)) return "flow.concurrentWrite";
   return interferes(program, own, other) || interferes(program, other, own) ? "flow.concurrentInterference" : null;
 }
@@ -318,6 +320,7 @@ function preempts(reading: Reading, program: Program, visit: Visit, element: Ele
  */
 function againstHolders(program: Program, held: readonly ElementId[], wake: Closure): string | null {
   if (held.length === 0) return null;
+  if (!wake.checked) return "flow.concurrentInterference";
   if (races(wake.footprint, wake.footprint)) return "flow.concurrentWrite";
   return wake.withdraws.some((withdrawal) => held.some((id) => removesElement(program, withdrawal, program.elements.length + 1, id)))
     ? "flow.concurrentInterference"
@@ -400,12 +403,12 @@ function againstItself(reading: Reading, program: Program, visit: Visit): string
     return holder !== null && heldTwice(reading, program, holder);
   };
   return againstHolders(program, holders(reading, program, visit),
-    closureWalk(reading, program, { stop: awaitsStimulus, ascends: true, ascendsInto: apart }, [visit]));
+    checkedWalk(reading, program, { stop: awaitsStimulus, ascends: true, ascendsInto: apart }, [visit]));
 }
 
 /** The walk of a resumption's or catcher's path: a branch's, stopping where it waits and passing every join. */
 const pathOf = (reading: Reading, program: Program, begun: readonly Visit[]): Closure =>
-  closureWalk(reading, program, { stop: awaitsStimulus, ascends: false }, begun);
+  checkedWalk(reading, program, { stop: awaitsStimulus, ascends: false }, begun);
 
 /**
  * What a token leaving `element` runs next in its closure, through every join: its flows and, ascending, the completion
@@ -414,7 +417,7 @@ const pathOf = (reading: Reading, program: Program, begun: readonly Visit[]): Cl
  */
 function continuation(reading: Reading, program: Program, element: Element): Closure {
   const walk: Walk = { stop: awaitsStimulus, ascends: true };
-  return closureWalk(reading, program, walk, onwardVisits(reading, program, walk, element));
+  return checkedWalk(reading, program, walk, onwardVisits(reading, program, walk, element));
 }
 
 /**
@@ -444,7 +447,7 @@ function signalFanOut(reading: Reading, program: Program, element: Element): str
     return anchor === null ? [] : enclosingAcross(program, program.processes.length + 1, anchor);
   };
   const thrower = enclosingAcross(program, program.processes.length + 1, element);
-  const ascending = (visit: Visit, other: readonly ElementId[]): Closure => closureWalk(reading, program, {
+  const ascending = (visit: Visit, other: readonly ElementId[]): Closure => checkedWalk(reading, program, {
     stop: awaitsStimulus, ascends: true, ascendsInto: (id) => !(around(visit).includes(id) && other.includes(id)),
   }, [visit]);
   const pairs = (visits: readonly Visit[]): string | null => {
@@ -598,7 +601,7 @@ function writeFanOut(reading: Reading, program: Program, element: Element): stri
   const fired = (): string | null => firstOf(elementEnvelope(element)?.boundaries ?? [], (attached) => {
     const names = reading.fires(attached);
     if (names.length === 0) return null;
-    const next = closureWalk(reading, program, { stop: awaitsStimulus, ascends: true }, flowTargets(program, attached.outgoing).map(toEnter));
+    const next = checkedWalk(reading, program, { stop: awaitsStimulus, ascends: true }, flowTargets(program, attached.outgoing).map(toEnter));
     return firstOf(resumed({ names, all: false }), ([, wake]) => conflict(program, next, wake));
   });
   const reads = (visit: Visit): NameSet => {
@@ -642,7 +645,7 @@ function compensationFanOut(reading: Reading, program: Program, element: Element
   if (!reading.compensates(element)) return null;
   const unit = (handlerElement: Element): Closure => {
     const id = elementHeader(handlerElement).id;
-    const begun = closureWalk(reading, program, { stop: (other) => elementHeader(other).id === id || awaitsStimulus(other), ascends: false },
+    const begun = checkedWalk(reading, program, { stop: (other) => elementHeader(other).id === id || awaitsStimulus(other), ascends: false },
       [toEnter(handlerElement)]);
     if (awaitsStimulus(handlerElement)) return begun;
     const run = contribution(reading, program, handlerElement);
@@ -802,7 +805,7 @@ export type InstanceClosure = Readonly<{ races: boolean; completes: boolean }>;
  * condition selects and whether a nested Call waits.
  */
 export function instanceClosure(reading: Reading, program: Program, element: Element): InstanceClosure {
-  const walk = (begun: readonly Visit[]): Closure => closureWalk(reading, program, { stop: awaitsStimulus, ascends: false }, begun);
+  const walk = (begun: readonly Visit[]): Closure => checkedWalk(reading, program, { stop: awaitsStimulus, ascends: false }, begun);
   const id = elementHeader(element).id;
   // An instance meets a sibling when it may remove the body, which holds them all, or act on what the sibling opens or
   // completes.
@@ -810,7 +813,8 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
     closure.withdraws.some((withdrawal) => removesElement(program, withdrawal, program.elements.length + 1, id)) ||
     closure.resumes.some((resumedId) => closure.begun.includes(resumedId)) ||
     closure.compensates.some((subject) => closure.completed.includes(subject));
-  const conflicts = (closure: Closure): boolean => races(closure.footprint, closure.footprint) || meetsSibling(closure);
+  const conflicts = (closure: Closure): boolean =>
+    !closure.checked || races(closure.footprint, closure.footprint) || meetsSibling(closure);
   const scope = elementScope(element);
   if (scope !== null) {
     const closure = walk(programEnteredChildren(program, scope[0].id).map(toEnter));
@@ -818,13 +822,19 @@ export function instanceClosure(reading: Reading, program: Program, element: Ele
     // order (`step.ts` `settle`), so an instance completing there meets the completion condition in an order no input
     // states.
     const woken = closure.wakes.length === 0 ? null : walk(closure.wakes);
-    return { races: conflicts(closure) || (woken !== null && conflicts(woken)), completes: closure.ends || (woken?.ends ?? false) };
+    // A walk the checker did not accept may miss where an instance ends, so it counts as completing.
+    const ends = (walked: Closure): boolean => !walked.checked || walked.ends;
+    return { races: conflicts(closure) || (woken !== null && conflicts(woken)), completes: ends(closure) || (woken !== null && ends(woken)) };
   }
   if (awaitsStimulus(element)) return { races: false, completes: false };
   // The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included.
   const run = contribution(reading, program, element);
   const beside = walk(beyond(reading, program, element, true));
-  return { races: races(run.footprint, run.footprint) || meetsSibling({ ...beside, withdraws: [...run.withdraws, ...beside.withdraws] }), completes: true };
+  return {
+    races: !beside.checked || races(run.footprint, run.footprint) ||
+      meetsSibling({ ...beside, withdraws: [...run.withdraws, ...beside.withdraws] }),
+    completes: true,
+  };
 }
 
 /**

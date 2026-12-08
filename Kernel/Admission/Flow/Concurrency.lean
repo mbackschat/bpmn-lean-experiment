@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Admission.Flow.Closure
+public import Kernel.Admission.Flow.Check
 
 /-! # Order invariance of concurrent branches and instances
 
@@ -22,11 +22,11 @@ open Kernel.Admission.Flow
 /-- The closure a token on `start` runs in: the work it reaches, stopping where it waits and passing every join
 (#162). -/
 def branchClosure (reading : Reading) (program : Program) (start : FlowId) : Closure :=
-  closureWalk reading program { stop := awaitsStimulus, ascends := false } ((flowTargets program [start]).map Visit.enters)
+  checkedWalk reading program { stop := awaitsStimulus, ascends := false } ((flowTargets program [start]).map Visit.enters)
 
 /-- The closure the resumptions in `wakes` run in, which one Signal broadcast may start together. -/
 def wakeClosure (reading : Reading) (program : Program) (wakes : List Visit) : Closure :=
-  closureWalk reading program { stop := awaitsStimulus, ascends := false } wakes
+  checkedWalk reading program { stop := awaitsStimulus, ascends := false } wakes
 
 /-- Whether `own` acts on work `other` begins or completes, so their order decides what is left: it removes a region
 holding an element `other` begins, resumes a Signal subscription `other` opens, or compensates an Activity `other`
@@ -39,9 +39,11 @@ def interferes (program : Program) (own other : Closure) : Bool :=
 
 /-- What two closures that may run in either order would answer differently: a name one writes and the other reads or
 writes, opening or ending a Conditional subscription counting as reading its condition's names (`closureWalk`;
-`flow.concurrentWrite`), or work one acts on that the other begins or completes (`flow.concurrentInterference`). -/
+`flow.concurrentWrite`), or work one acts on that the other begins or completes (`flow.concurrentInterference`). A
+closure the checker did not accept (`checkedWalk`) may hold work its walk missed, so it counts as interfering. -/
 def conflict (program : Program) (own other : Closure) : Option String :=
-  if own.footprint.races other.footprint then some "flow.concurrentWrite"
+  if !own.checked || !other.checked then some "flow.concurrentInterference"
+  else if own.footprint.races other.footprint then some "flow.concurrentWrite"
   else if interferes program own other || interferes program other own then some "flow.concurrentInterference"
   else none
 
@@ -193,6 +195,7 @@ def preempts (reading : Reading) (program : Program) (visit : Visit) (element : 
 write a name, nor remove an element holding the other occurrence. -/
 def againstHolders (program : Program) (held : List ElementId) (wake : Closure) : Option String :=
   if held.isEmpty then none
+  else if !wake.checked then some "flow.concurrentInterference"
   else if wake.footprint.races wake.footprint then some "flow.concurrentWrite"
   else if wake.withdraws.any (fun withdrawal =>
       held.any (removesElement program withdrawal (program.elements.length + 1))) then
@@ -247,18 +250,18 @@ only after both, as a pair's ascent stops below what the pair shares (`signalFan
 def againstItself (reading : Reading) (program : Program) (visit : Visit) : Option String :=
   let apart (id : ElementId) : Bool := (program.element? id).any (heldTwice reading program)
   againstHolders program (holders reading program visit)
-    (closureWalk reading program { stop := awaitsStimulus, ascends := true, ascendsInto := apart } [visit])
+    (checkedWalk reading program { stop := awaitsStimulus, ascends := true, ascendsInto := apart } [visit])
 
 /-- The walk of a resumption's or catcher's path: a branch's, stopping where it waits and passing every join. -/
 def pathOf (reading : Reading) (program : Program) (begun : List Visit) : Closure :=
-  closureWalk reading program { stop := awaitsStimulus, ascends := false } begun
+  checkedWalk reading program { stop := awaitsStimulus, ascends := false } begun
 
 /-- What a token leaving `element` runs next in its closure, through every join: its flows and, ascending, the
 completion of the Scope or called process its token may end (review change 4: `Step.settle` completes an idle scope
 only after every signal and token, so that completion goes on beside the other units). -/
 def continuation (reading : Reading) (program : Program) (element : Element) : Closure :=
   let walk : Walk := { stop := awaitsStimulus, ascends := true }
-  closureWalk reading program walk (onwardVisits reading program walk element)
+  checkedWalk reading program walk (onwardVisits reading program walk element)
 
 /-- Under `BranchSchedule.orderInvariant`, the work one Signal throw starts in its closure may not conflict
 (`conflict`): its thrower's continuation and the resumption of every Signal subscription it may resume, any of the
@@ -283,7 +286,7 @@ def signalFanOut (reading : Reading) (program : Program) (element : Element) : O
     let thrower := enclosingAcross program (program.processes.length + 1) element
     let ascending (visit : Visit) (other : List ElementId) : Closure :=
       let into (id : ElementId) : Bool := !((around visit).contains id && other.contains id)
-      closureWalk reading program { stop := awaitsStimulus, ascends := true, ascendsInto := into } [visit]
+      checkedWalk reading program { stop := awaitsStimulus, ascends := true, ascendsInto := into } [visit]
     let rec pairs : List Visit → Option String
       | [] => none
       | visit :: rest => rest.findSome? (fun other =>
@@ -394,7 +397,7 @@ def writeFanOut (reading : Reading) (program : Program) (element : Element) : Op
   let fired := ((element.envelope?.map (·.boundaries)).getD []).findSome? fun boundary =>
     if (reading.fires boundary).isEmpty then none
     else
-      let next := closureWalk reading program { stop := awaitsStimulus, ascends := true }
+      let next := checkedWalk reading program { stop := awaitsStimulus, ascends := true }
         ((flowTargets program boundary.outgoing).map Visit.enters)
       (resumed { names := reading.fires boundary }).findSome? fun (_, wake) => conflict program next wake
   let reads (visit : Visit) : NameSet := ((visitSubscription visit).bind fun subscription =>
@@ -422,27 +425,31 @@ structure InstanceClosure where
 instance is its work, which completes at once unless it awaits a stimulus. `completes` over-approximates: a token reaching an element that neither waits nor continues, ignoring that a sibling branch of a
 Parallel split may wait, which flows a condition selects and whether a nested Call waits. -/
 def instanceClosure (reading : Reading) (program : Program) (element : Element) : InstanceClosure :=
-  let walk := closureWalk reading program { stop := awaitsStimulus, ascends := false }
+  let walk := checkedWalk reading program { stop := awaitsStimulus, ascends := false }
   -- An instance meets a sibling when it may remove the body, which holds them all, or act on what the sibling opens or
   -- completes.
   let meetsSibling (closure : Closure) : Bool :=
     closure.withdraws.any (removesElement program · (program.elements.length + 1) element.header.id) ||
       closure.resumes.any closure.begun.contains || closure.compensates.any closure.completed.contains
-  let conflicts (closure : Closure) : Bool := closure.footprint.races closure.footprint || meetsSibling closure
+  let conflicts (closure : Closure) : Bool :=
+    !closure.checked || closure.footprint.races closure.footprint || meetsSibling closure
   match element.scope? with
   | some (header, _) =>
     let closure := walk ((program.enteredChildren header.id).map Visit.enters)
     -- A broadcast resumes every instance's subscription in one closure, which completes the idle instances in scope
     -- order (`Step.settle`), so an instance completing there meets the completion condition in an order no input states.
     let woken := if closure.wakes.isEmpty then none else some (walk closure.wakes)
-    { races := conflicts closure || woken.any conflicts, completes := closure.ends || woken.any (·.ends) }
+    -- A walk the checker did not accept may miss where an instance ends, so it counts as completing.
+    let ends (closure : Closure) : Bool := !closure.checked || closure.ends
+    { races := conflicts closure || woken.any conflicts, completes := ends closure || woken.any ends }
   | none =>
     if awaitsStimulus element then { races := false, completes := false }
     else
       -- The instance's run counts as every path counts a run (`contribution`), its unhandled Error's withdrawal included.
       let run := contribution reading program element
       let beside := walk (beyond reading program element true)
-      { races := run.footprint.races run.footprint || meetsSibling { beside with withdraws := run.withdraws ++ beside.withdraws }
+      { races := !beside.checked || run.footprint.races run.footprint ||
+          meetsSibling { beside with withdraws := run.withdraws ++ beside.withdraws }
         completes := true }
 
 /-- Whether `subject` may complete twice in one closure, so that its records there have no order and their handlers run
@@ -478,7 +485,7 @@ def compensationFanOut (reading : Reading) (program : Program) (element : Elemen
   if !reading.compensates element then none
   else
     let unit (handler : Element) : Closure :=
-      let begun := closureWalk reading program
+      let begun := checkedWalk reading program
         { stop := fun other => other.header.id == handler.header.id || awaitsStimulus other, ascends := false }
         [Visit.enters handler]
       if awaitsStimulus handler then begun
