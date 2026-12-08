@@ -273,6 +273,10 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   requirements: hostRequirements,
   capabilities: (program) => capabilitiesJson(definitionCapabilities(program)),
   decodeStimulus: (json) => {
+    // Only the host's request loop authors script answers (SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3).
+    if (typeof json === "object" && json !== null && !Array.isArray(json) && Object.hasOwn(json, "answers")) {
+      throw new Error("stimulus-answers: script answers are host-authored, never a caller's");
+    }
     const [commandId, input, firing] = decoded(firingStimulusFromJson(json), "stimulus");
     return { commandId, input: { input, firing } };
   },
