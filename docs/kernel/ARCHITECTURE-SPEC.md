@@ -57,7 +57,7 @@ The [row traceability map](ROW-TRACEABILITY-MAP.md) maps every open row to the I
 
 ### Runtime state and step
 
-State is flat and identifier-indexed: scope occurrences (parent by identifier); tokens (the closure's work stack: flow tokens and deferred begins); variables per scope occurrence; one list of open items (waits, timers, subscriptions, effects) keyed by engine-issued identity; Multi-Instance controllers; completed-work records; one slot per feature. The open-item kind is a fixed guarded type that only `Step` and `Publish` match. Feature slots are fixed from the traceability map, always present and empty by default, so the state codec never varies by program. Cancellation is one generic subtree removal that notifies the owning features through `Hooks`; publication is one generic projection.
+State is flat and identifier-indexed: scope occurrences (parent by identifier); tokens (the closure's work stack: flow tokens and deferred begins); variables per scope occurrence; one list of open items (waits, timers, subscriptions, effects) keyed by engine-issued identity; Multi-Instance controllers; completed-work records; one slot per feature. The open-item kind is a fixed guarded type that only `Step` and `Publish` match. Feature slots are fixed from the traceability map, always present and empty by default, so the state codec never varies by program. Cancellation is one generic subtree removal that notifies the owning features through `Hooks`; publication is one projection, the open-item kind matched only in `Step` and `Publish` (guard 1).
 
 The step function is pure and total. Its inputs:
 
@@ -267,7 +267,7 @@ Codecs and each type's own `Admission` module may also match it.
 ## Review
 
 - The W0.1 architecture checkpoint had one cold review of the first kernel commit against the guardrails and the module table.
-- Each mechanism track has one combined review of meaning and structure, run when the track's first row is green, where a rejection is still cheap. Its approval covers every row the track closes under that seam; a later row that changes shape reopens it. Its checklist names the degradation classes of the guardrails, that no TypeScript code is proof-motivated, and that each register entry is in the commit of the profile behavior it governs.
+- Each mechanism track has one combined review of meaning and structure, run when the track's first row is green, where a rejection is still cheap. Its approval covers every row the track closes under that seam; a later row that changes shape reopens it. Its checklist names the degradation classes of the guardrails, that no TypeScript code is proof-motivated, and that each register entry is in the commit of the profile behavior it governs; and the promises with no checkable form (restated 2026-12-08): every new projection first gets a verifier mutation, the three denominators stay separate, no product façade, data shape or deployment assumption and no CIB algorithm enters the kernel, and no report claim exceeds its declared evidence.
 - A row that needs a new BPMN or CIB interpretation takes one cold review of that interpretation before its code: PC-BASIC-04 (M1), PC-DATA-07 (M2), PC-AUTO-05 and PC-AUTO-07 (M3), PC-SCOPE-03 (gates M8), PC-COMPENSATION-01 and PC-TX-01 (gate M9).
 - A correction gets at most one audit; the verdict is recorded in the correction commit's message.
 

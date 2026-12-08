@@ -45,7 +45,8 @@ Compatibility claims remain level-specific:
 - only selected namespace-expanded QNames and exact contexts enter source admission;
 - selected bindings normalize to project-owned protocol and handler descriptors before the kernel IL;
 - behavioral compatibility is established row by row against the pinned CIB profile;
-- handler, Java, scripting, expression, and worker-protocol compatibility require their own contracts and evidence.
+- handler, Java, scripting, expression, and worker-protocol compatibility require their own contracts and evidence;
+- a CIB profile admits a form BPMN 2.0.2 calls invalid only as a classified CIB extension under admission's Rule S, which keeps the BPMN meaning of everything the model writes, and the standards profile refuses every such form ([admission semantics](kernel/semantics/ADMISSION-SEMANTICS-SPEC.md#interpretation); ratified 2026-12-08).
 
 “CIB-compatible” without one of these boundaries is prohibited.
 
