@@ -360,7 +360,6 @@ export type RetainedExtensionJson = Readonly<{
   elementType: string;
   element: string;
   form: "attribute" | "element";
-  value: string;
 }>;
 
 /**
@@ -386,7 +385,7 @@ export function retainedExtensionsOf(
     if (id === null) throw new ReadRefusal(code, id, evidence);
     retained.push({ ...entry, elementType, element: id });
   };
-  for (const [qualifiedName, value] of Object.entries(asElement(element.$attrs) ?? {})) {
+  for (const qualifiedName of Object.keys(asElement(element.$attrs) ?? {})) {
     if (qualifiedName === "xmlns" || qualifiedName.startsWith("xmlns:")) continue;
     const namespace = namespaceOf(element, definitions, prefixOf(qualifiedName));
     const localName = localNameOf(qualifiedName);
@@ -396,7 +395,7 @@ export function retainedExtensionsOf(
     if (read === undefined || read === bpmnNamespace) throw new ReadRefusal(ReadRefusalCode.UnknownAttribute, id, qualifiedName);
     const code = namespaces.has(namespace) ? ReadRefusalCode.UnknownExtension : ReadRefusalCode.UnknownAttribute;
     retain(code, namespaces.has(namespace) ? `camunda:${localName}` : qualifiedName,
-      { name: { namespace: read, localName }, form: "attribute", value: String(value) });
+      { name: { namespace: read, localName }, form: "attribute" });
   }
   for (const value of extensionValues(element)) {
     const type = String(value.$type);
@@ -407,7 +406,7 @@ export function retainedExtensionsOf(
     const read = namespace === activitiNamespace && namespaces.has(namespace) ? camundaNamespace : namespace;
     if (read === undefined || read === bpmnNamespace) throw new ReadRefusal(ReadRefusalCode.UnknownExtension, id, type);
     retain(ReadRefusalCode.UnknownExtension, namespaces.has(namespace) ? `camunda:${localName}` : type,
-      { name: { namespace: read, localName }, form: "element", value: "" });
+      { name: { namespace: read, localName }, form: "element" });
   }
   return retained;
 }

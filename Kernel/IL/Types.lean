@@ -418,18 +418,15 @@ structure CalledProcess where
   declarations : List ItemDecl := []
 
 /-- An extension the reader retained without consuming it (AD1's inert tier): its expanded `name`, the BPMN
-`elementType` it sits on, the source identifier of that `element` (a process's own included), its `form` and, for an
-attribute, its `value` text (an element's is empty). Only
-an item whose register entry finds it without effect at the observation boundary may ever pass; the profile's
-inert table (`ProfileOptions.inertExtensions`) decides per element type and name, and admission refuses every other
-(`extension.retained`). -/
+`elementType` it sits on, the source identifier of that `element` (a process's own included) and its `form`. Only an
+item whose register entry finds it without effect at the observation boundary may ever pass, so no value text is
+carried: an item with effect is a typed field. The profile's inert table (`ProfileOptions.inertExtensions`) decides per
+element type, name and form, and admission refuses every other (`extension.retained`). -/
 structure RetainedExtension where
   name : QName
   elementType : String
   element : String
   form : ExtensionForm
-  -- guard-exception(19): only an inert extension passes admission, and an inert one's text has no effect.
-  value : String
 
 /-- A form of the source that CIB Seven refuses deploying although BPMN 2.0.2 or the Camunda extension schema allows it,
 in content the IL deliberately carries nothing else of (AD7): inert root declarations, a second single-valued element,

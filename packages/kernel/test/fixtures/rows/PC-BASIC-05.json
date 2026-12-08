@@ -566,8 +566,7 @@
       },
       "elementType": "bpmn:Definitions",
       "element": "Definitions_InertEveryItem",
-      "form": "attribute",
-      "value": "Camunda Platform"
+      "form": "attribute"
     },
     {
       "name": {
@@ -576,8 +575,7 @@
       },
       "elementType": "bpmn:Definitions",
       "element": "Definitions_InertEveryItem",
-      "form": "attribute",
-      "value": "7.21.0"
+      "form": "attribute"
     },
     {
       "name": {
@@ -586,8 +584,7 @@
       },
       "elementType": "bpmn:Process",
       "element": "Process_InertEveryItem",
-      "form": "attribute",
-      "value": "P180D"
+      "form": "attribute"
     },
     {
       "name": {
@@ -596,8 +593,7 @@
       },
       "elementType": "bpmn:Process",
       "element": "Process_InertEveryItem",
-      "form": "attribute",
-      "value": "false"
+      "form": "attribute"
     },
     {
       "name": {
@@ -606,8 +602,7 @@
       },
       "elementType": "bpmn:Process",
       "element": "Process_InertEveryItem",
-      "form": "element",
-      "value": ""
+      "form": "element"
     },
     {
       "name": {
@@ -616,8 +611,7 @@
       },
       "elementType": "bpmn:StartEvent",
       "element": "RequestReceived",
-      "form": "element",
-      "value": ""
+      "form": "element"
     },
     {
       "name": {
@@ -626,8 +620,7 @@
       },
       "elementType": "bpmn:UserTask",
       "element": "Review",
-      "form": "element",
-      "value": ""
+      "form": "element"
     },
     {
       "name": {
@@ -636,8 +629,7 @@
       },
       "elementType": "bpmn:SequenceFlow",
       "element": "Flow_Received",
-      "form": "element",
-      "value": ""
+      "form": "element"
     }
   ],
   "declarations": [],

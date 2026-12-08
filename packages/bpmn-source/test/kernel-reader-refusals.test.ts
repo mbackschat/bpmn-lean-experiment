@@ -481,32 +481,32 @@ const retainedRows: ReadonlyArray<Readonly<{ description: string; source: Case; 
   {
     description: "an attribute outside the BPMN and CIB namespaces",
     source: { xml: foreignAttribute(`x:a="1"`) },
-    retained: [{ name: { namespace: "urn:x", localName: "a" }, elementType: "bpmn:Task", element: "T", form: "attribute", value: "1" }],
+    retained: [{ name: { namespace: "urn:x", localName: "a" }, elementType: "bpmn:Task", element: "T", form: "attribute" }],
   },
   {
     description: "a CIB attribute the IL has no field for",
     source: { xml: model(`<bpmn:serviceTask id="T" camunda:delegateExpression="\${x}" camunda:jobPriority="5"/>`) },
-    retained: [{ name: { namespace: camundaUri, localName: "jobPriority" }, elementType: "bpmn:ServiceTask", element: "T", form: "attribute", value: "5" }],
+    retained: [{ name: { namespace: camundaUri, localName: "jobPriority" }, elementType: "bpmn:ServiceTask", element: "T", form: "attribute" }],
   },
   {
     description: "a process's CIB history configuration",
     source: { xml: model("").replace('<bpmn:process id="P"', '<bpmn:process id="P" camunda:historyTimeToLive="180"') },
-    retained: [{ name: { namespace: camundaUri, localName: "historyTimeToLive" }, elementType: "bpmn:Process", element: "P", form: "attribute", value: "180" }],
+    retained: [{ name: { namespace: camundaUri, localName: "historyTimeToLive" }, elementType: "bpmn:Process", element: "P", form: "attribute" }],
   },
   {
     description: "an Activiti attribute under a profile not selecting CIB-EXT-0051, where the namespace is foreign",
     source: { xml: activitiModel(`<bpmn:userTask id="T" activiti:assignee="bob"/>`) },
-    retained: [{ name: { namespace: activitiUri, localName: "assignee" }, elementType: "bpmn:UserTask", element: "T", form: "attribute", value: "bob" }],
+    retained: [{ name: { namespace: activitiUri, localName: "assignee" }, elementType: "bpmn:UserTask", element: "T", form: "attribute" }],
   },
   {
     description: "an Activiti attribute the IL has no field for, read under its Camunda name where the profile selects CIB-EXT-0051",
     source: { xml: activitiModel(`<bpmn:userTask id="T" activiti:jobPriority="5"/>`), relations: [activitiAlias] },
-    retained: [{ name: { namespace: camundaUri, localName: "jobPriority" }, elementType: "bpmn:UserTask", element: "T", form: "attribute", value: "5" }],
+    retained: [{ name: { namespace: camundaUri, localName: "jobPriority" }, elementType: "bpmn:UserTask", element: "T", form: "attribute" }],
   },
   {
     description: "an Activiti extension element under a profile not selecting CIB-EXT-0051, retained whole",
     source: { xml: activitiModel(`<bpmn:userTask id="T"><bpmn:extensionElements><activiti:formData><activiti:formField id="route" type="string"/></activiti:formData></bpmn:extensionElements></bpmn:userTask>`) },
-    retained: [{ name: { namespace: activitiUri, localName: "formData" }, elementType: "bpmn:UserTask", element: "T", form: "element", value: "" }],
+    retained: [{ name: { namespace: activitiUri, localName: "formData" }, elementType: "bpmn:UserTask", element: "T", form: "element" }],
   },
 ];
 
@@ -589,6 +589,6 @@ test("an external Service Task's topic is its handler key, and one without a top
   const mail = await read({ xml: task(` camunda:topic="t"`).replace(`camunda:type="external"`, `camunda:type="mail"`) });
   assert.deepEqual(mail.kind === "read" && (mail.program as { retainedExtensions: unknown }).retainedExtensions, [{
     name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "topic" }, elementType: "bpmn:ServiceTask", element: "T",
-    form: "attribute", value: "t",
+    form: "attribute",
   }]);
 });

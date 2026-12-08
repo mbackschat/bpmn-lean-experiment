@@ -44,7 +44,6 @@ function referencing(): Json {
     identity: { ...(called.identity as Json), namespace: "urn:example:root", deployment: 3 },
     retainedExtensions: [{
       name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), elementType: "bpmn:Process", element: "P", form: "attribute",
-      value: "P180D",
     }],
     processes: [{
       definition: definitionRef("Called", { namespace, deployment: 2 }), children: ["CS", "CC", "CE", "CT"], variables: [],

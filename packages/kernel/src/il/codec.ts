@@ -694,7 +694,7 @@ const program = struct<Program>("Program", {
   executable: bool,
   decisionResources: list(decisionResource),
   retainedExtensions: list(struct("RetainedExtension", {
-    name: qName, elementType: string, element: string, form: members("ExtensionForm", ExtensionForm), value: string,
+    name: qName, elementType: string, element: string, form: members("ExtensionForm", ExtensionForm),
   })),
   declarations: list(itemDecl),
   deploymentFacts: list(struct("DeploymentFact", { kind: members("DeploymentFactKind", DeploymentFactKind), element: option(string) })),

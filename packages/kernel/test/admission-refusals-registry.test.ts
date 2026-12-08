@@ -57,7 +57,7 @@ const recording = (kind: string, element: string | null, deploymentErrors: strin
 /** One row per deployment fact: refused under `cibDeployment`, admitted under `bpmnValidity` (CIB-LIM-0075). */
 const ttlName = { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "historyTimeToLive" };
 const ttlInert = (form: string): Json => ({ elementType: "bpmn:Process", name: ttlName, form });
-const ttlRetained: Json = { name: ttlName, elementType: "bpmn:Process", element: "Process_SimpleBooleanChoice", form: "attribute", value: "P180D" };
+const ttlRetained: Json = { name: ttlName, elementType: "bpmn:Process", element: "Process_SimpleBooleanChoice", form: "attribute" };
 
 const deploymentRow = (code: string, kind: string, description: string): Row => ({
   code,

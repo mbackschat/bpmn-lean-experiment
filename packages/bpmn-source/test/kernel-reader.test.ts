@@ -994,7 +994,7 @@ test("a CIB attribute the IL has no field for is retained for admission, never d
   assert.equal(result.kind, "read", JSON.stringify(result));
   assert.deepEqual(((result as Extract<KernelRead, { kind: "read" }>).program as unknown as { retainedExtensions: unknown }).retainedExtensions, [{
     name: { namespace: "http://camunda.org/schema/1.0/bpmn", localName: "resultVariableName" }, elementType: "bpmn:BusinessRuleTask",
-    element: "R", form: "attribute", value: "r",
+    element: "R", form: "attribute",
   }]);
 });
 
