@@ -57,8 +57,9 @@ import {
   ancestors,
   beyond,
   callers,
-  catchers,
+  callersOf,
   catching,
+  chainOf,
   conditional,
   conditionalCatches,
   contribution,
@@ -67,6 +68,7 @@ import {
   interruption,
   mayRemove,
   onwardVisits,
+  originsOf,
   reaches,
   removal,
   signalled,
@@ -83,7 +85,7 @@ import {
   type Withdrawal,
 } from "./closure.js";
 import { awaitsStimulus, flowTargets, leaving, routing } from "../flow.js";
-import { checkedWalk } from "./check.js";
+import { catchersChecked, checkedWalk } from "./check.js";
 
 /** The closure a token on `start` runs in: the work it reaches, stopping where it waits and passing every join (#162). */
 const branchClosure = (reading: Reading, program: Program, start: FlowId): Closure =>
@@ -189,15 +191,16 @@ export function anchorOf(program: Program, visit: Visit): Element | null {
 
 /**
  * The elements enclosing `element` across Call boundaries: its Scopes and, from its process level, every Call of that
- * process with what encloses it.
+ * process with what encloses it, read from closed sets: `element` and the Calls around it outward (`originsOf`), and each
+ * one's Scopes (`chainOf`); `null` where a set is not closed.
  */
-function enclosingAcross(program: Program, fuel: number, element: Element): ElementId[] {
-  if (fuel === 0) return [];
-  const scopes = ancestors(program, elementHeader(element).parent);
-  const top = scopes.at(-1) ?? element;
-  const process = programProcessOf(program, elementHeader(top));
-  return [...scopes.map((scope) => elementHeader(scope).id),
-    ...(process === null ? [] : callers(program, process).flatMap((call) => [elementHeader(call).id, ...enclosingAcross(program, fuel - 1, call)]))];
+function enclosingAcross(program: Program, element: Element): ElementId[] | null {
+  const origins = originsOf(program, element);
+  if (origins === null) return null;
+  const chains = origins.map((origin) => chainOf(program, origin));
+  if (chains.some((chain) => chain === null)) return null;
+  return origins.flatMap((origin, index) => [...(chains[index] ?? []).map((scope) => elementHeader(scope).id),
+    ...callersOf(program, origin).map((call) => elementHeader(call).id)]);
 }
 
 /**
@@ -434,7 +437,8 @@ function continuation(reading: Reading, program: Program, element: Element): Clo
  * completions of the Scopes and Calls not enclosing both (`enclosingAcross`, `Walk.ascendsInto`): one that holds only one
  * of them may complete in this closure, its completion running beside the other, while one enclosing both completes
  * only after both, so an ascent stops below the least Scope or Call the pair shares, and their shared completion is not
- * held against itself.
+ * held against itself. Where the elements around the thrower or a resumption are not settled (`enclosingAcross`), the
+ * throw refuses with `flow.concurrentInterference`.
  */
 function signalFanOut(reading: Reading, program: Program, element: Element): string | null {
   const event = elementEvent(element);
@@ -442,12 +446,14 @@ function signalFanOut(reading: Reading, program: Program, element: Element): str
   if (thrown === null || throwView(thrown).signal === null) return null;
   const wakes = program.elements.flatMap((other) => catching(signalled, other))
     .filter((visit) => !closedAt(reading, program, element, visit));
-  const own = continuation(reading, program, element);
-  const around = (visit: Visit): ElementId[] => {
+  const enclosing = (visit: Visit): ElementId[] | null => {
     const anchor = anchorOf(program, visit);
-    return anchor === null ? [] : enclosingAcross(program, program.processes.length + 1, anchor);
+    return anchor === null ? [] : enclosingAcross(program, anchor);
   };
-  const thrower = enclosingAcross(program, program.processes.length + 1, element);
+  const thrower = enclosingAcross(program, element);
+  if (thrower === null || wakes.some((visit) => enclosing(visit) === null)) return "flow.concurrentInterference";
+  const own = continuation(reading, program, element);
+  const around = (visit: Visit): ElementId[] => enclosing(visit) ?? [];
   const ascending = (visit: Visit, other: readonly ElementId[]): Closure => checkedWalk(reading, program, {
     stop: awaitsStimulus, ascends: true, ascendsInto: (id) => !(around(visit).includes(id) && other.includes(id)),
   }, [visit]);
@@ -467,11 +473,14 @@ function signalFanOut(reading: Reading, program: Program, element: Element): str
 /**
  * Under `BranchSchedule.OrderInvariant`, an Escalation thrower's continuation may not conflict with what a catcher that
  * does not interrupt it runs: BPMN 2.0.2 §10.5.1 continues the thrower, an End Event's Scope included, while the
- * catcher's path runs, in an order no input states (issue #81).
+ * catcher's path runs, in an order no input states (issue #81). The catchers are read from closed sets (`catchersChecked`);
+ * where one is not closed the throw refuses with `flow.concurrentInterference`.
  */
 function escalationFanOut(reading: Reading, program: Program, element: Element): string | null {
   if (!reading.escalates(element)) return null;
-  const beside = catchers(reading, program, element, program.elements.length + 1).filter((visit) => {
+  const caught = catchersChecked(reading, program, element);
+  if (caught === null) return "flow.concurrentInterference";
+  const beside = caught.filter((visit) => {
     switch (visit.tag) {
       case VisitTag.Fires:
         return !visit.boundary.interrupting;

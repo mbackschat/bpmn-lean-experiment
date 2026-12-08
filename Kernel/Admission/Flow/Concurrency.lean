@@ -101,15 +101,14 @@ def anchorOf (program : Program) : Visit → Option Element
   | .passes _ => none
 
 /-- The elements enclosing `element` across Call boundaries: its Scopes and, from its process level, every Call of that
-process with what encloses it. -/
-def enclosingAcross (program : Program) (fuel : Nat) (element : Element) : List ElementId :=
-  match fuel with
-  | 0 => []
-  | fuel + 1 =>
-    let scopes := ancestors program program.elements.length element.header.parent
-    let top := (scopes.getLast?).getD element
-    scopes.map (·.header.id) ++ ((program.processOf top.header).map fun process =>
-      (callers program process).flatMap fun call => call.header.id :: enclosingAcross program fuel call).getD []
+process with what encloses it, read from closed sets: `element` and the Calls around it outward (`originsOf`), and
+each one's Scopes (`chainOf`); `none` where a set is not closed. -/
+def enclosingAcross (program : Program) (element : Element) : Option (List ElementId) :=
+  (originsOf program element).bind fun origins =>
+    if origins.all fun origin => (chainOf program origin).isSome then
+      some (origins.flatMap fun origin =>
+        (((chainOf program origin).getD []).map (·.header.id)) ++ (callersOf program origin).map (·.header.id))
+    else none
 
 /-- Whether a level, the children of a Scope or the elements of a process level, may hold two tokens at once: two
 starts or implicitly begun children, a split (a concurrent Gateway or any other element or boundary with several
@@ -275,39 +274,52 @@ resumption is compared with the continuation, and two resumptions pairwise, alon
 completions of the Scopes and Calls not enclosing both (`enclosingAcross`, `Walk.ascendsInto`): one that holds only
 one of them may complete in this closure, its completion running beside the other, while one enclosing both completes
 only after both, so an ascent stops below the least Scope or Call the pair shares, and their shared completion is not
-held against itself. -/
+held against itself. Where the elements around the thrower or a resumption are not settled (`enclosingAcross`), the
+throw refuses with `flow.concurrentInterference`. -/
 def signalFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   if !((element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).signal.isSome) then none
   else
     let wakes := (program.elements.flatMap (catching signalled)).filter (!closedAt reading program element ·)
-    let own := continuation reading program element
-    let around (visit : Visit) : List ElementId :=
-      ((anchorOf program visit).map (enclosingAcross program (program.processes.length + 1))).getD []
-    let thrower := enclosingAcross program (program.processes.length + 1) element
-    let ascending (visit : Visit) (other : List ElementId) : Closure :=
-      let into (id : ElementId) : Bool := !((around visit).contains id && other.contains id)
-      checkedWalk reading program { stop := awaitsStimulus, ascends := true, ascendsInto := into } [visit]
-    let rec pairs : List Visit → Option String
-      | [] => none
-      | visit :: rest => rest.findSome? (fun other =>
-          conflict program (ascending visit (around other)) (ascending other (around visit))) <|> pairs rest
-    (wakes.filter (!preempts reading program · element)).findSome? (fun visit => conflict program own (ascending visit thrower)) <|>
-      pairs wakes <|> wakes.findSome? (againstItself reading program)
+    let enclosing (visit : Visit) : Option (List ElementId) :=
+      match anchorOf program visit with
+      | some anchor => enclosingAcross program anchor
+      | none => some []
+    match enclosingAcross program element with
+    | none => some "flow.concurrentInterference"
+    | some thrower =>
+      if wakes.any fun visit => (enclosing visit).isNone then some "flow.concurrentInterference"
+      else
+        let own := continuation reading program element
+        let around (visit : Visit) : List ElementId := (enclosing visit).getD []
+        let ascending (visit : Visit) (other : List ElementId) : Closure :=
+          let into (id : ElementId) : Bool := !((around visit).contains id && other.contains id)
+          checkedWalk reading program { stop := awaitsStimulus, ascends := true, ascendsInto := into } [visit]
+        let rec pairs : List Visit → Option String
+          | [] => none
+          | visit :: rest => rest.findSome? (fun other =>
+              conflict program (ascending visit (around other)) (ascending other (around visit))) <|> pairs rest
+        (wakes.filter (!preempts reading program · element)).findSome?
+            (fun visit => conflict program own (ascending visit thrower)) <|>
+          pairs wakes <|> wakes.findSome? (againstItself reading program)
 
 /-- Under `BranchSchedule.orderInvariant`, an Escalation thrower's continuation may not conflict with what a catcher
 that does not interrupt it runs: BPMN 2.0.2 §10.5.1 continues the thrower, an End Event's Scope included, while the
-catcher's path runs, in an order no input states (issue #81). -/
+catcher's path runs, in an order no input states (issue #81). The catchers are read from closed sets
+(`catchersChecked`); where one is not closed the throw refuses with `flow.concurrentInterference`. -/
 def escalationFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   if !reading.escalates element then none
   else
-    let beside := (catchers reading program element (program.elements.length + 1)).filter fun visit =>
-      match visit with
-      | .fires boundary => !boundary.interrupting
-      | .enters started => !reading.interrupts started
-      | .completes _ => false
-      | .passes _ => false
-    if beside.isEmpty then none
-    else conflict program (continuation reading program element) (pathOf reading program beside)
+    match catchersChecked reading program element with
+    | none => some "flow.concurrentInterference"
+    | some caught =>
+      let beside := caught.filter fun visit =>
+        match visit with
+        | .fires boundary => !boundary.interrupting
+        | .enters started => !reading.interrupts started
+        | .completes _ => false
+        | .passes _ => false
+      if beside.isEmpty then none
+      else conflict program (continuation reading program element) (pathOf reading program beside)
 
 /-- Whether a write of `written` may make true the Conditional subscription `visit` resumes: under
 `ConditionalRetrigger.edge` only a write of a name its condition reads can turn it true (BPMN 2.0.2 Tables 10.89, 10.90);

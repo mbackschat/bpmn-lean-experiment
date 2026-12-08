@@ -132,7 +132,7 @@ function localCatchers(reading: Reading, program: Program, element: Element): Vi
 }
 
 /** Where a raise from `element` may be caught: the catchers of every origin's own level and every Call a raise passes. */
-function catchersChecked(reading: Reading, program: Program, element: Element): Visit[] | null {
+export function catchersChecked(reading: Reading, program: Program, element: Element): Visit[] | null {
   const origins = originsOf(program, element);
   if (origins === null) return null;
   const found: Visit[] = [];
