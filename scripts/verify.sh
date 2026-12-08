@@ -38,6 +38,9 @@ verify_lean_library() {
   # owns the library build, so guard 15's clean-build measurement in `verify_lean_checks` never includes it.
   ./scripts/lake.sh run scripts/kernel-axioms.lean --self-test
   ./scripts/lake.sh run scripts/kernel-axioms.lean
+  # Each premise a proof takes from a module outside its import cap or cone, composed with its discharge; the file's
+  # seeded population check runs with it.
+  ./scripts/lake.sh env lean scripts/kernel-compositions.lean
 }
 
 # The integration lane restores this stage's output, so it builds every native driver a package test runs.
