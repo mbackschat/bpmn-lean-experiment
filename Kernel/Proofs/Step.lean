@@ -21,6 +21,7 @@ public import Kernel.Proofs.Former.PlacedFrame
 public import Kernel.Proofs.Concurrency
 public import Kernel.Laws.Step.Bodied
 public import Kernel.Laws.Step.Held
+public import Kernel.Laws.Step.Nested
 
 /-! # Proofs: composition over the registered hooks
 
@@ -743,8 +744,8 @@ theorem registered_populationKeeps : Proofs.State.PopulationKeepsWellFormed Regi
 
 The closure relation runs any enabled unit where `Step.settle` runs one (`Concurrency.fire`), and an invariant whose
 phases hold whichever unit runs holds at every state it reaches (`Concurrency.reaches_carries`). The registered phases
-give `WellFormed` there, and the pairs beside it of the parked arrivals and of the running bodies from their hooks'
-obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. Where the
+give `WellFormed` there, and the pairs beside it of the parked arrivals, of the running bodies, of the held entries and
+of the scope tree's nesting (`reaches_nested`) from their hooks' obligations, as `Laws.Step.settle_parked` and `Laws.Step.settle_bodied` give them over `Step.settle`'s order. Where the
 parked arrivals' pair holds, an offer fails only as the gateway's hook or the offer's micro-step does, neither of
 `Step.offerParked`'s invariant failures (`fire_offer_failed`, `reaches_offer_failed`). -/
 
@@ -790,6 +791,19 @@ theorem reaches_held (obligations : Laws.Step.HeldHooks Registry.hooks) {ctx : C
   Concurrency.reaches_carries obligations.contract (Laws.Step.phases_held phases).toClosurePhases Proofs.State.stateFacts
     (Laws.Step.complete_keeps obligations.contract (Laws.Step.bodyPhases_held bodyPhases)
       (Laws.Step.pipelinePhases_held pipelinePhases) Proofs.State.stateFacts) registered_framing
+    (fun _ _ held => held.1) reach holds between
+
+/-- The scope tree and the work in it follow the IL nesting at every state the closure relation reaches under the
+registered hooks, from the pair's hook contract (`Laws.Step.NestedInv`, DC17), which the removal bridge reads
+(`Concurrency.Removal.removes_of_run`). -/
+theorem reaches_nested (contract : Laws.Step.HookContract Registry.hooks Laws.Step.NestedInv) {ctx : Ctx}
+    {d d' : Option UnitKey} {log log' : Step.RunLog} {state after : State}
+    (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : Laws.Step.NestedInv ctx.program state) (between : Laws.Step.Between state) :
+    Laws.Step.NestedInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries contract (Laws.Step.closurePhases_nested phases.toClosurePhases) Proofs.State.stateFacts
+    (Laws.Step.complete_keeps contract (Laws.Step.bodyPhases_nested bodyPhases)
+      (Laws.Step.pipelinePhases_nested pipelinePhases) Proofs.State.stateFacts) registered_framing
     (fun _ _ held => held.1) reach holds between
 
 /-- **An offer of the closure relation fails only as the gateway's hook or the offer's micro-step does**, in a state

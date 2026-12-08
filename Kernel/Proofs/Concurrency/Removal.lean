@@ -8,15 +8,16 @@ public import Kernel.Laws.State.Nested
 
 The run-time reading of a region over the scope tree (`RunRemoves`), the `bounded` K5b instantiates `Bridge.Sound` and
 `Bridge.ExposedApart` with, and the bridge from it to the IL's `Laws.Flow.Removes` (`removes_of_run`): under
-`Laws.State.NestedKey`, a removal a region bounds at run time reaches work of an element, lying where `Laws.State.LiesIn`
-places it, only if the region removes that element in the IL. A removal lies within an anchor: an occurrence of the
+`Laws.State.NestedKey`, a removal a region bounds at run time reaches work of an element, lying where
+`Laws.State.PlacedIn` places it, only if the region removes that element in the IL. A removal lies within an anchor: an occurrence of the
 region's root, or, for a process level, the instance root running the source's process (`Anchors`); the anchor's own
 element is removed only by a region that holds its occurrence, since a self-nested occurrence of it (a Multi-Instance
 instance, a compensation handler) lies outside the occurrence whose interior a region that leaves it removes.
 
-Two IL facts enter as the premise `ILNested`, which admission's membership checks give (every parent is a Scope listing
-its child, `Admission.Scopes.membership`; parent chains end, `Laws.Admission.Flow.Closure`'s parent-cycle refusal), and
-which K5b discharges on an admitted program. Nothing executable imports this module.
+Three IL facts enter as the premise `ILNested`, which admission's checks give (every parent is a Scope listing its
+child, `Admission.Scopes.membership`; parent chains end, `Laws.Admission.Flow.Closure`'s parent-cycle refusal; a
+root-process element's identifier names it alone, so the element it finds belongs to no called process), and which K5b
+discharges on an admitted program. Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -32,6 +33,8 @@ structure ILNested (program : Program) : Prop where
     ∃ scope, program.element? parent = some scope ∧ scope.scope?.isSome = true
   processes : ∀ id element parent scope, program.element? id = some element → element.header.parent = some parent →
     program.element? parent = some scope → program.processOf element.header = program.processOf scope.header
+  tops : ∀ top ∈ program.children none, ∀ element, program.element? top.header.id = some element →
+    program.processOf element.header = none
 
 /-- The Call `call` binds only the process `source` belongs to. -/
 inductive CallBinds (program : Program) (source : Element) (call : ElementId) : Prop where
@@ -148,6 +151,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
   | root rooted named rootFound scopeOk =>
     cases lies with
     | root none_ _ _ => rw [named] at none_; cases none_
+    | top none_ _ => rw [named] at none_; cases none_
     | inside named' parent =>
       rw [named] at named'
       cases named'
@@ -169,6 +173,9 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
   | level rooted inclusive sourced atRoot calls =>
     cases lies with
     | root none_ _ top => exact .inl (.level rooted sourced here (by rw [atRoot none_, top element here]))
+    | top none_ found =>
+      obtain ⟨start, member, named⟩ := found
+      exact .inl (.level rooted sourced here (by rw [atRoot none_, il.tops start member element (named ▸ here)]))
     | inside named parent =>
       cases calls _ named with
       | intro found activity _ _ =>
@@ -182,7 +189,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
 /-- A scope occurrence entered under a covered one is covered. -/
 theorem covered_child {program : Program} (il : ILNested program) {region : Region}
     {anchor holder child : ScopeOccurrence} (anchors : Anchors program region anchor)
-    (covered : Covered program region anchor holder) (enters : Enters program holder child) :
+    (covered : Covered program region anchor holder) (enters : EnteredUnder program holder child) :
     Covered program region anchor child := by
   cases enters with
   | intro named knownC lies =>
@@ -191,6 +198,7 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
   have outer := covered _ lies knownC
   cases lies' with
   | root none_ _ _ => rw [named] at none_; cases none_
+  | top none_ _ => rw [named] at none_; cases none_
   | inside named' parent =>
     rw [named] at named'
     cases named'
@@ -225,6 +233,14 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
       | level rooted _ sourced _ calls =>
         exact .inl (levelOf_call rooted sourced (calls _ anchored) found activity works bound_mem same here' processOf)
 
+/-- A scope occurrence within a standing one stands. -/
+theorem within_held {s : State} {inner outer : ScopeOccurrenceId} (within : Laws.State.Within s inner outer)
+    {anchor : ScopeOccurrence} (member : anchor ∈ s.scopes) (at_ : outer = anchor.id) :
+    ∃ up ∈ s.scopes, up.id = inner := by
+  cases within with
+  | refl => exact ⟨anchor, member, at_.symm⟩
+  | parent child _ _ inside _ _ => exact ⟨child, inside, rfl⟩
+
 /-- Every scope occurrence within the anchor is covered. -/
 theorem covered_within {program : Program} (il : ILNested program) {s : State} (nested : NestedKey program s)
     (distinct : Distinct s) {region : Region} {anchor : ScopeOccurrence} (member : anchor ∈ s.scopes)
@@ -236,30 +252,47 @@ theorem covered_within {program : Program} (il : ILNested program) {s : State} (
     have := scope_unique distinct held member (same.trans at_)
     subst this
     exact covered_anchor il anchors
-  | parent child parent outer _ link _ ih =>
+  | parent child parent outer _ link upWithin ih =>
     intro holder held same
-    have linked : holder.parent = some parent := by
+    obtain ⟨up, upHeld, upId⟩ := within_held upWithin member at_
+    have linked : holder.parent = some up.id := by
       simp only [ScopeOccurrence.parent] at link ⊢
-      rw [same]; exact link
-    obtain ⟨up, upHeld, upId, enters⟩ := nested holder held parent linked
-    exact covered_child il anchors (ih at_ up upHeld upId) enters
+      rw [same, upId]; exact link
+    exact covered_child il anchors (ih at_ up upHeld upId) (nested holder held up upHeld linked)
 
 /-- **The removal bridge** (T55): under `NestedKey`, a removal a region bounds at run time reaches work of an element,
-lying in its scope occurrence where `LiesIn` places it, only if the region removes that element in the IL. -/
+lying in its scope occurrence where `PlacedIn` places it, only if the region removes that element in the IL. One IL
+level below what lies in the scope occurrence (DC26's reserved Event Sub-Process start), the region removes the work
+with its parent, or the anchor is an occurrence of that parent, a Scope, which a region holding it removes inside. -/
 theorem removes_of_run {program : Program} (il : ILNested program) {s : State} (nested : NestedKey program s)
     (distinct : Distinct s) {region : Region} {removed : Place → Prop} (bounded : RunRemoves program s region removed)
     {place : Place} {holder : ScopeOccurrence} (held : holder ∈ s.scopes) (at_ : holder.id = place.scope)
-    (lies : LiesIn program holder place.element) (known : (program.element? place.element).isSome = true)
+    (placed : PlacedIn program holder place.element) (known : (program.element? place.element).isSome = true)
     (reached : removed place) : Removes program region place.element := by
   rcases bounded with everything | within
   · exact .everything everything
   obtain ⟨element, here⟩ := Option.isSome_iff_exists.mp known
   rcases within place reached with ⟨inclusive, rooted⟩ | ⟨anchor, anchored⟩
   · exact .host rooted inclusive here
-  · rcases covered_within il nested distinct anchored.member anchored.anchors anchored.within rfl holder held at_
-        place.element lies known with removes | ⟨inclusive, named⟩
+  have covered := covered_within il nested distinct anchored.member anchored.anchors anchored.within rfl holder held at_
+  cases placed with
+  | lies lies =>
+    rcases covered place.element lies known with removes | ⟨inclusive, named⟩
     · exact removes
     · rw [anchored.own named] at inclusive
       cases inclusive
+  | below parent lies =>
+    rw [ilParent_of_element here] at parent
+    obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped _ element _ here parent
+    rcases covered _ lies (by rw [scopeFound]; rfl) with removes | ⟨_, named⟩
+    · exact removes_child il here parent removes
+    · cases anchored.anchors with
+      | root rooted namedRoot rootFound _ =>
+        rw [named] at namedRoot
+        cases namedRoot
+        exact .inside rooted here rootFound (.parent here parent)
+      | level _ _ _ _ calls =>
+        cases calls _ named with
+        | intro found activity _ _ => exact (not_scope_of_activity found activity scopeFound scopeOk).elim
 
 end Kernel.Proofs.Concurrency.Removal
