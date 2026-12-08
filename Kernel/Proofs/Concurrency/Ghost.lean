@@ -319,4 +319,50 @@ theorem Birth.Valid.carries {birth : Birth program Item} {live live' : Item → 
           coverLeft := keepsY _ parting.coverLeft
           coverRight := keepsZ _ parting.coverRight }⟩
 
+/-! ## Steps that keep whole lineages -/
+
+/-- A lineage extended below its parting branch still parts there. -/
+theorem Parts.append {left right : List (Branch program)} {a b : Branch program} (parts : Parts left right a b)
+    (ext : List (Branch program)) : Parts (left ++ ext) right a b := by
+  obtain ⟨common, ⟨rest, l⟩, rest', r⟩ := parts.splits
+  exact ⟨parts.sibling, common, ⟨rest ++ ext, by simp [l]⟩, rest', r⟩
+
+/-- The left parting branch lies in the left lineage. -/
+theorem Parts.mem_left {left right : List (Branch program)} {a b : Branch program} (parts : Parts left right a b) :
+    a ∈ left := by
+  obtain ⟨common, ⟨rest, l⟩, -⟩ := parts.splits
+  simp [l]
+
+/-- **A step that keeps every lineage whole** before `live`: each born item keeps the consumed item's whole lineage
+(`keep`), nothing is re-rooted (`rerooted`), and only an item not live before is born (`born`), so every item live
+before and after keeps its lineages. -/
+structure Birth.Whole (birth : Birth program Item) (live : Item → Prop) : Prop where
+  keeps : ∀ y lu, lu.length ≤ birth.keep y lu
+  unrooted : ∀ y, ¬ birth.rerooted y
+  fresh : ∀ y, birth.born y → ¬ live y
+
+/-- An item live before a step that keeps lineages whole survives it. -/
+theorem Birth.Whole.survives {birth : Birth program Item} {live : Item → Prop} (whole : birth.Whole live) {y : Item}
+    (was : live y) : birth.Survives y :=
+  ⟨whole.unrooted y, fun born => whole.fresh y born was⟩
+
+/-- A surviving item keeps its lineages. -/
+theorem Birth.lineage_survives {birth : Birth program Item} {lineage : Item → List (Branch program) → Prop}
+    {parent y : Item} {l : List (Branch program)} (survives : birth.Survives y) (inY : lineage y l) :
+    birth.lineage lineage parent y l :=
+  .inr (.inr ⟨survives.1, survives.2, inY⟩)
+
+/-- **An item born to a step that keeps lineages whole extends the consumed item's lineage** and is covered by every
+account against a branch of it that covered the consumed item. -/
+theorem Birth.Valid.wholeBorn {birth : Birth program Item} {live live' : Item → Prop}
+    {cover cover' : Account → Item → Prop} {lineage : Item → List (Branch program) → Prop} {parent : Item}
+    (valid : birth.Valid live live' cover cover' lineage parent) (whole : birth.Whole live) {y : Item}
+    {lu : List (Branch program)} (liveY : live' y) (born : birth.born y) (inU : lineage parent lu) {a b : Branch program}
+    (inA : a ∈ lu) (covered : cover (a.against b) parent) :
+    birth.lineage lineage parent y (lu ++ birth.ext y) ∧ cover' (a.against b) y := by
+  have whole' : lu.take (birth.keep y lu) = lu := List.take_of_length_le (whole.keeps y lu)
+  refine ⟨.inr (.inl ⟨whole.unrooted y, born, lu, inU, by rw [whole']⟩), ?_⟩
+  have inCut : a ∈ lu.take (birth.keep y lu) := by rw [whole']; exact inA
+  exact valid.descends y lu liveY (whole.unrooted y) born inU a inCut b covered
+
 end Kernel.Proofs.Concurrency.Ghost
