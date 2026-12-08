@@ -261,4 +261,109 @@ theorem ilNested_of_admit {program : Program} (admitted : AdmissionRegistry.admi
         exact Laws.Admission.Flow.processAt_root canonical member
       activityUnscoped := unscoped }
 
+/-! ## What an element's own check enforces
+
+The premise `envelopes` of these laws holds of every element (`Laws.Step.envelope?_some`); it is a premise because this
+module may not case on `Element` (guard 1) and `Laws.Step.Elements` holds guard 15's five importers. -/
+
+/-- An admitted program passed every element's own check. -/
+theorem element_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {element : Element}
+    (member : element ∈ program.elements) :
+    AdmissionRegistry.element program (program.elements.filter (reading program).compensates) element = none := by
+  have passed := findings_nil_of_admit admitted .elements (by simp [Check.sequence])
+  simp only [Check.findings, located, List.filterMap_eq_nil_iff, Option.map_eq_none_iff] at passed
+  exact passed element member
+
+/-- An admitted program's loop passed `Admission.MultiInstance.activityLoop` under the program's options, on its
+element's envelope, for work an instance may do (`activity.multiInstanceBody`). -/
+theorem loop_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
+      (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope)
+    {element : Element} (member : element ∈ program.elements) {envelope : Envelope}
+    (has : element.envelope? = some envelope) {loop : MultiInstance} (looped : envelope.multiInstance = some loop) :
+    ∃ juel cardinality submits,
+      Admission.MultiInstance.activityLoop program.options juel cardinality (some submits) envelope loop = none := by
+  have passed := element_of_admit admitted member
+  rcases envelopes has with ⟨header, payload, same, enveloped⟩ | ⟨header, payload, same, enveloped⟩ <;>
+    subst same enveloped <;>
+    simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff,
+      looped, Option.bind_some] at passed
+  · -- An Activity's check runs its work's (sixth) before its loop's (ninth).
+    have checked := passed.2.2.2.2.2.2.2.2.1
+    obtain ⟨submits, body⟩ := Option.isSome_iff_exists.mp
+      (Laws.Admission.Work.instanceBody_of_activity passed.2.2.2.2.2.1 (Option.isSome_iff_exists.mpr ⟨_, looped⟩))
+    rw [body] at checked
+    exact ⟨_, _, _, checked⟩
+  · -- A Scope's check runs its loop's eighth.
+    exact ⟨_, _, _, passed.2.2.2.2.2.2.2.1⟩
+
+/-- **The item premise on admitted programs.** Under `MultiInstanceCounters.cibLocals` no loop of an admitted program
+names an item `loopCounter` (`multiInstance.itemNamedLikeCounter`): `Kernel.Proofs.MultiInstance.ItemApart` of every
+loop (`Laws.MultiInstance.LoopOf`), which `Kernel.Proofs.MultiInstance.CountersEntered` takes. -/
+theorem itemApart_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
+      (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope)
+    (counters : program.options.multiInstanceCounters = .cibLocals) :
+    ∀ element loop, ((program.element? element).bind (·.envelope?)).bind (·.multiInstance) = some loop →
+      loop.inputDataItem ≠ some "loopCounter" ∧ loop.inputDataItemName ≠ some "loopCounter" ∧
+        loop.elementVariable ≠ some "loopCounter" := by
+  intro id loop looped
+  cases found : program.element? id with
+  | none => simp [found] at looped
+  | some element =>
+    cases has : element.envelope? with
+    | none => simp [found, has] at looped
+    | some envelope =>
+      simp only [found, has, Option.bind_some] at looped
+      obtain ⟨_, _, _, passed⟩ := loop_of_admit admitted envelopes (Laws.IL.element?_mem found) has looped
+      exact Laws.Admission.MultiInstance.itemApart_of_activityLoop passed counters
+
+/-- Under `SubmissionRule.outputSet` and `MultiInstanceOutputs.aggregates` every loop of an admitted program with an output
+collection names its output data item (`multiInstance.outputDataItem`, `multiInstance.instanceResult`): the shape of
+`Kernel.Proofs.MultiInstance.OutputsNamed`. `outputSet` is a premise because admission does not refuse an installing
+submission (CIB-EXT-0005) beside `aggregates`, which needs no output data item, so `OutputsNamed` fails without it. -/
+theorem outputsNamed_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
+      (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope)
+    (outputSet : program.options.submission = .outputSet) :
+    ∀ element loop, ((program.element? element).bind (·.envelope?)).bind (·.multiInstance) = some loop →
+      program.options.multiInstanceOutputs = .aggregates → loop.outputCollection.isSome → loop.outputDataItem.isSome := by
+  intro id loop looped _ collection
+  cases found : program.element? id with
+  | none => simp [found] at looped
+  | some element =>
+    cases has : element.envelope? with
+    | none => simp [found, has] at looped
+    | some envelope =>
+      simp only [found, has, Option.bind_some] at looped
+      obtain ⟨_, _, _, passed⟩ := loop_of_admit admitted envelopes (Laws.IL.element?_mem found) has looped
+      exact Laws.Admission.MultiInstance.outputsNamed_of_activityLoop passed outputSet collection
+
+/-- Every Cancel boundary of an admitted program interrupts and hangs on a Transaction (`boundary.cancel.host`,
+`boundary.cancel.nonInterrupting`): the boundary half of `Kernel.Proofs.Compensation.CancelCatchers`. -/
+theorem cancelBoundaries_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    (envelopes : ∀ {element : Element} {envelope : Envelope}, element.envelope? = some envelope →
+      (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+        ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope) :
+    ∀ host ∈ program.elements, ∀ envelope, host.envelope? = some envelope → ∀ boundary ∈ envelope.boundaries,
+      boundary.subscription.trigger = .cancel → boundary.interrupting = true ∧
+        ∃ header payload transaction, host.scope? = some (header, payload) ∧ payload.kind = .transaction transaction := by
+  intro host member envelope has boundary listed cancel
+  have passed := element_of_admit admitted member
+  rcases envelopes has with ⟨header, payload, same, enveloped⟩ | ⟨header, payload, same, enveloped⟩ <;>
+    subst same enveloped <;>
+    simp only [AdmissionRegistry.element, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_none_iff]
+      at passed
+  · -- An Activity's boundaries, its check's eleventh, hang on no Transaction.
+    exact absurd (Laws.Admission.Subscriptions.cancel_of_boundaries passed.2.2.2.2.2.2.2.2.2.2.1 listed cancel).1
+      Bool.false_ne_true
+  · -- A Scope's boundaries are its check's twelfth.
+    obtain ⟨transaction, interrupting⟩ :=
+      Laws.Admission.Subscriptions.cancel_of_boundaries passed.2.2.2.2.2.2.2.2.2.2.2.1 listed cancel
+    obtain ⟨record, kind⟩ := Laws.Admission.Scopes.transaction_of_isTransaction transaction
+    exact ⟨interrupting, header, payload, record, Laws.IL.scope?_scope header payload, kind⟩
+
 end Kernel.Laws.AdmissionRegistry

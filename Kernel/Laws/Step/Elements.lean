@@ -46,6 +46,13 @@ theorem event?_outgoing {element : Element} {header : Header} {payload : EventPa
   cases element <;> simp_all [Laws.IL.event?_event, Laws.IL.outgoing_event, Laws.IL.event?_activity,
     Laws.IL.event?_scope, Laws.IL.event?_gateway, Laws.IL.event?_start]
 
+/-- An element with an envelope is an Activity or a Scope carrying it. -/
+theorem envelope?_some {element : Element} {envelope : Envelope} (typed : element.envelope? = some envelope) :
+    (∃ header payload, element = .activity header payload ∧ payload.envelope = envelope) ∨
+      ∃ header payload, element = .scope header payload ∧ payload.envelope = envelope := by
+  cases element <;> simp_all [Laws.IL.envelope?_activity, Laws.IL.envelope?_scope, Laws.IL.envelope?_event,
+    Laws.IL.envelope?_gateway, Laws.IL.envelope?_start] <;> exact ⟨_, _, ⟨rfl, rfl⟩, typed⟩
+
 /-- An Activity is no Scope. -/
 theorem activity?_scope? {element : Element} (typed : element.activity?.isSome) : element.scope? = none := by
   cases element <;> simp_all [Laws.IL.activity?_activity, Laws.IL.scope?_activity, Laws.IL.activity?_scope,

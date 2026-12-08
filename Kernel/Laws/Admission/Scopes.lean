@@ -10,7 +10,7 @@ import all Kernel.Admission.Scopes
 fewer elements than the program holds (`rooted`), a parent cycle among them. `rooted` decides the law's `ChainEnds`
 (`rooted_iff`), so an admitted program's chains all end (`membership_chainEnds`), which bounds the admission readers that
 climb or descend a parent chain on a fuel bound of the element count (`Kernel.Laws.Admission.Flow.ancestors_settled`,
-`declaredIn_admitted`).
+`declaredIn_admitted`). A Scope `isTransaction` reads as one is a Transaction (`transaction_of_isTransaction`).
 -/
 
 public section
@@ -114,5 +114,14 @@ theorem membership_unshared {program : Program} (admitted : membership program =
     rw [Bool.and_eq_true, bne_iff_ne]
     exact ⟨apart, List.any_eq_true.mpr ⟨child, List.contains_iff_mem.mp shares, lists⟩⟩
   · cases admitted
+
+/-- A Scope `isTransaction` reads as one is a Transaction. -/
+theorem transaction_of_isTransaction {payload : ScopePayload} (transaction : isTransaction payload = true) :
+    ∃ record, payload.kind = .transaction record := by
+  unfold Kernel.Admission.Scopes.isTransaction Kernel.Admission.Scopes.transaction? at transaction
+  cases kind : payload.kind with
+  | transaction record => exact ⟨record, rfl⟩
+  | embedded => simp [kind] at transaction
+  | eventSubProcess start interrupting => simp [kind] at transaction
 
 end Kernel.Laws.Admission.Scopes

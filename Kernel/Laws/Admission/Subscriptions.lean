@@ -10,7 +10,7 @@ What admission's readings of a subscription mean, for the proofs that take an ad
 closure walk's catch readings are the law's (`catchView_raised`, `compensates_iff`). An Event Sub-Process interrupts its
 parent as `Kernel.Admission.Subscriptions.startInterrupts` reads it, and `Kernel.Laws.Flow.Interrupts` states exactly
 that reading, so the closure walk's removals and admission's agree on a Compensation start declared interrupting
-(BPMN 2.0.2 Table 10.87).
+(BPMN 2.0.2 Table 10.87). An admitted Cancel boundary hangs on a Transaction and interrupts (`cancel_of_boundaries`).
 -/
 
 public section
@@ -44,5 +44,38 @@ theorem interrupts_iff_startInterrupts {element : Element} :
     Laws.Flow.Interrupts element ↔ ∃ header payload start declared, element.scope? = some (header, payload) ∧
       payload.kind = .eventSubProcess start declared ∧ startInterrupts start declared = true := by
   simp only [Laws.Flow.Interrupts, startInterrupts_iff]
+
+/-- Every step of a fold `boundaries` admits succeeded on its boundary, from some host record. -/
+theorem boundary_of_foldlM {options : ProfileOptions} {reading : Reading} {host : Host} :
+    ∀ {list : List Boundary} {seen : Declared} {result : Declared},
+      list.foldlM (boundary options reading host) seen = .ok result → ∀ entry ∈ list,
+        ∃ earlier later, boundary options reading host earlier entry = .ok later
+  | [], _, _, _, entry, member => absurd member List.not_mem_nil
+  | first :: rest, seen, result, folded, entry, member => by
+    rw [List.foldlM_cons] at folded
+    cases step : boundary options reading host seen first with
+    | error code => simp [step] at folded; cases folded
+    | ok next =>
+      rw [step] at folded
+      rcases List.mem_cons.mp member with same | later
+      · exact ⟨seen, next, same ▸ step⟩
+      · exact boundary_of_foldlM folded entry later
+
+/-- A Cancel boundary `boundaries` admits hangs on a Transaction (`boundary.cancel.host`) and interrupts
+(`boundary.cancel.nonInterrupting`). -/
+theorem cancel_of_boundaries {options : ProfileOptions} {reading : Reading} {host : Host} {list : List Boundary}
+    (passed : boundaries options reading host list = none) {entry : Boundary} (member : entry ∈ list)
+    (cancel : entry.subscription.trigger = .cancel) : host.transaction = true ∧ entry.interrupting = true := by
+  unfold Kernel.Admission.Subscriptions.boundaries at passed
+  cases folded : list.foldlM (boundary options reading host) {} with
+  | error code => simp [folded] at passed
+  | ok result =>
+    obtain ⟨earlier, later, step⟩ := boundary_of_foldlM folded entry member
+    unfold Kernel.Admission.Subscriptions.boundary at step
+    split at step
+    · cases step
+    · simp only [cancel] at step
+      cases transaction : host.transaction <;> cases interrupting : entry.interrupting <;>
+        simp_all [bind, Except.bind]
 
 end Kernel.Laws.Admission.Subscriptions

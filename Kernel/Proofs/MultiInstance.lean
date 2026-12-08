@@ -16,10 +16,11 @@ the cancellation lane (`Kernel.Proofs.Cancellation`). Each is stated over a hook
 The model premises are the loop a run's element carries (`LoopOf`), read from the IL, two loop conditions, and, for the
 statements that read instance identity, the IL contract that the program's identifiers are unique (`IdsUnique`), which
 the codec does not check. Admission enforces `ItemApart` under `MultiInstanceCounters.cibLocals`, the only option the
-statements taking it read it under (`multiInstance.itemNamedLikeCounter`), and `OutputsNamed` for every instance but
-one whose submission installs variables (CIB-EXT-0005), which needs no output data item and which no shipped profile
-pairs with `MultiInstanceOutputs.aggregates` (`multiInstance.outputDataItem` under `SubmissionRule.outputSet`,
-`multiInstance.instanceResult`). That admission refuses the loops the kernel does not run (`multiInstance.*`,
+statements taking it read it under (`multiInstance.itemNamedLikeCounter`, `Laws.AdmissionRegistry.itemApart_of_admit`),
+and `OutputsNamed` for every instance but one whose submission installs variables (CIB-EXT-0005), which needs no output
+data item and which no shipped profile pairs with `MultiInstanceOutputs.aggregates` (`multiInstance.outputDataItem` under
+`SubmissionRule.outputSet`, `multiInstance.instanceResult`, `Laws.AdmissionRegistry.outputsNamed_of_admit`): admission
+does not refuse that pair, so `OutputsNamed` is not a law of every admitted program. That admission refuses the loops the kernel does not run (`multiInstance.*`,
 `scope.multiInstance`) stays scenario evidence (guard 12's refusal tests): no statement here names the admission
 evaluator. Nothing executable imports this module.
 
@@ -167,7 +168,7 @@ def ItemApart (loop : MultiInstance) : Prop :=
 slot holds an output for the collection to list. Admission refuses the loop of an instance submitting its OutputSet
 without one (`multiInstance.outputDataItem`) and of an instance submitting nothing with an output collection
 (`multiInstance.instanceResult`); an installing submission (CIB-EXT-0005) needs none, and no shipped profile pairs it with
-`aggregates`. -/
+`aggregates`, though admission does not refuse the pair. -/
 def OutputsNamed (program : Program) (loop : MultiInstance) : Prop :=
   program.options.multiInstanceOutputs = .aggregates → loop.outputCollection.isSome → loop.outputDataItem.isSome
 

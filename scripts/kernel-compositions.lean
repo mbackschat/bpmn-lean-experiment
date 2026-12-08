@@ -155,6 +155,31 @@ theorem registered_beginOrder {program : Program} (admitted : AdmissionRegistry.
   Proofs.MultiInstance.registered_beginOrder program before after element loop processInstance
     (Laws.AdmissionRegistry.referencesPlaced_of_admit admitted).ids depthFirst commits looped
 
+/-! ## `Proofs.MultiInstance.ItemApart`, from `Laws.AdmissionRegistry.itemApart_of_admit` and `Laws.Step.envelope?_some`
+
+The counters' item premise under `MultiInstanceCounters.cibLocals`, of every loop of an admitted program. -/
+
+/-- `Proofs.Step.registered_countersEntered`'s arrival, for a loop of an admitted program, under `cibLocals`. -/
+theorem registered_countersEnteredOnArrival {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    {header : Header} {envelope : Envelope} {loop : MultiInstance} {element : ElementId} {occurrence : Occurrence}
+    {state after : State} (looped : Laws.MultiInstance.LoopOf ctx.program element loop)
+    (formed : Laws.State.WellFormed ctx.program state) (member : occurrence ∈ state.occurrences)
+    (begun : occurrence.begun = true) (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
+    (ran : Registry.hooks.arriveMultiInstance ctx header envelope loop occurrence state = .ok after) :
+    Laws.MultiInstance.SlotsCounted state after :=
+  Proofs.Step.registered_countersEntered.1 ctx header envelope loop occurrence state after formed member begun cib
+    (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib element loop looped) ran
+
+/-- `Proofs.Step.registered_countersEntered`'s instance completion on an admitted program under `cibLocals`. -/
+theorem registered_countersEnteredOnCompletion {ctx : Ctx} (admitted : AdmissionRegistry.admit ctx.program = none)
+    {body : OccurrenceId} {occurrence : Occurrence} {writes : List (String × Value)} {state after : State}
+    (formed : Laws.State.WellFormed ctx.program state) (stands : occurrence.scope ∈ Laws.State.scopeIds state)
+    (cib : ctx.program.options.multiInstanceCounters = .cibLocals)
+    (ran : Registry.hooks.instanceCompleted ctx body occurrence writes state = .ok after) :
+    Laws.MultiInstance.SlotsCounted state after :=
+  Proofs.Step.registered_countersEntered.2 ctx body occurrence writes state after formed stands cib
+    (Laws.AdmissionRegistry.itemApart_of_admit admitted Laws.Step.envelope?_some cib) ran
+
 /-! ## `Laws.IL.ILNested`, from `Laws.AdmissionRegistry.ilNested_of_admit` and `Laws.Step.activity?_scope?`
 
 The removal bridge's model premise. -/
@@ -264,6 +289,7 @@ error: KernelCompositionsSeed.unlisted: declared but not listed
   registered_placed registered_placedAtStart registered_placedInPopulation registered_calledIdentityUnique
   registered_runsFormed registered_runsFormedAtStart registered_runsFormedInPopulation registered_runsShaped
   registered_beginOrder
+  registered_countersEnteredOnArrival registered_countersEnteredOnCompletion
   removes_of_run
   declaredIn_admitted
   refOccurrences_complete candidates_complete itemDetail?_none_scan itemDetail?_isSome_scan itemDetail?_eq_scan
