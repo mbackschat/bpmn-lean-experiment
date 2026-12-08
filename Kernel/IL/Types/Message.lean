@@ -75,8 +75,7 @@ structure FieldInjection where
 attributes, `none` when absent. CIB hands them to an external task's worker as a map (`BpmnParse.java:2553-2561`,
 `BpmnParseUtil.java:242-253`, `LockedExternalTaskImpl.java:184`) and reads them nowhere else; a holder keeps every one
 in document order, repeats included, since the handler input contract that would read them is not settled (O-A2-1). -/
--- guard-exception(19): admission refuses an external task with properties (`work.service.externalProperties`), and no
--- other family's reading has effect, so no field is read.
+-- guard-exception(19): refused on an external task (`work.service.externalProperties`); no other family reads them.
 structure ExtensionProperty where
   name : Option String := none
   value : Option String := none
