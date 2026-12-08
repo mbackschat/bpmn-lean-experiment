@@ -911,7 +911,8 @@
                 "delegateRoot": "orderLaptop",
                 "resultVariable": null,
                 "fields": [],
-                "taskDefinition": false
+                "taskDefinition": false,
+                "properties": []
               }
             }
           },

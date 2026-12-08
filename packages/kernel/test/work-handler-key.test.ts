@@ -55,7 +55,7 @@ const declarations: ReadonlyArray<readonly [string, (name: string) => (program: 
  */
 const messageEnd = (name: string) => (program: Json): Json => withOptions(replace(
   user(() => ({}), (field) => ({ form: { key: null, fields: [[field, "string"]], ref: null } }))(name)(program), "E",
-  end("E", { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, keyed: false, delegateRoot: token, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [] } } })),
+  end("E", { message: { payload: { binding: { protocol: "urn:p", operation: "urn:send" }, keyed: false, delegateRoot: token, fields: [], payload: [], implementation: null, resultVariable: null, listeners: [], properties: [] } } })),
 { messageThrowForms: "cibForms" });
 
 const rows: Row[] = [

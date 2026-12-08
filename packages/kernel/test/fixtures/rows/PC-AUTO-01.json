@@ -343,7 +343,8 @@
                 "delegateRoot": null,
                 "resultVariable": null,
                 "fields": [],
-                "taskDefinition": true
+                "taskDefinition": true,
+                "properties": []
               }
             }
           },

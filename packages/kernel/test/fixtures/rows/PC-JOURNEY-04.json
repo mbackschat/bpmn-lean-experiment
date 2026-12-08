@@ -578,7 +578,8 @@
                 "delegateRoot": "bpmnLeanEffectHandler",
                 "resultVariable": null,
                 "fields": [],
-                "taskDefinition": false
+                "taskDefinition": false,
+                "properties": []
               }
             }
           },

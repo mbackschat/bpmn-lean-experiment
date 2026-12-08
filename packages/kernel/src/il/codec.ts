@@ -116,6 +116,7 @@ import {
   type CorrelationCriterion,
   type DefinitionRef,
   type EffectBinding,
+  type ExtensionProperty,
   type FieldInjection,
   type Element,
   type Envelope,
@@ -350,6 +351,7 @@ const boundary = struct<Boundary>("Boundary", {
 
 const effectBinding = struct<EffectBinding>("EffectBinding", { protocol: string, operation: string });
 const fieldInjection = struct<FieldInjection>("FieldInjection", { name: string, stringValue: option(string), expression: option(string) });
+const extensionProperty = struct<ExtensionProperty>("ExtensionProperty", { name: option(string), value: option(string) });
 
 const throwRecord = inductive<Throw>("Throw", {
   [ThrowTag.None]: {},
@@ -363,6 +365,7 @@ const throwRecord = inductive<Throw>("Throw", {
       implementation: option(string),
       resultVariable: option(string),
       listeners: list(struct<ExecutionListener>("ExecutionListener", { event: option(string), implementation: option(string) })),
+      properties: list(extensionProperty),
     }),
   },
   [ThrowTag.Signal]: {
@@ -423,6 +426,7 @@ const work = inductive<Work>("Work", {
       resultVariable: option(string),
       fields: list(fieldInjection),
       taskDefinition: bool,
+      properties: list(extensionProperty),
     }),
   },
   [WorkTag.Send]: {
@@ -434,6 +438,7 @@ const work = inductive<Work>("Work", {
       correlation: list(correlationCriterion),
       messageRef: option(string),
       operationRef: option(string),
+      properties: list(extensionProperty),
     }),
   },
   [WorkTag.Script]: {

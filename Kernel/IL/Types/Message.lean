@@ -71,4 +71,14 @@ structure FieldInjection where
   stringValue : Option String := none
   expression : Option String := none
 
+/-- One `camunda:property` of a `camunda:properties` block on a Service Task-like element: its `name` and `value`
+attributes, `none` when absent. CIB hands them to an external task's worker as a map (`BpmnParse.java:2553-2561`,
+`BpmnParseUtil.java:242-253`, `LockedExternalTaskImpl.java:184`) and reads them nowhere else; a holder keeps every one
+in document order, repeats included, since the handler input contract that would read them is not settled (O-A2-1). -/
+-- guard-exception(19): admission refuses an external task with properties (`work.service.externalProperties`), and no
+-- other family's reading has effect, so no field is read.
+structure ExtensionProperty where
+  name : Option String := none
+  value : Option String := none
+
 end Kernel

@@ -470,7 +470,8 @@
                     "payload": [],
                     "implementation": null,
                     "resultVariable": null,
-                    "listeners": []
+                    "listeners": [],
+                    "properties": []
                   }
                 }
               }
@@ -523,7 +524,8 @@
                     "payload": [],
                     "implementation": null,
                     "resultVariable": null,
-                    "listeners": []
+                    "listeners": [],
+                    "properties": []
                   }
                 }
               }

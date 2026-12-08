@@ -561,7 +561,8 @@
                 "delegateRoot": "invoiceValidator",
                 "resultVariable": null,
                 "fields": [],
-                "taskDefinition": false
+                "taskDefinition": false,
+                "properties": []
               }
             }
           },

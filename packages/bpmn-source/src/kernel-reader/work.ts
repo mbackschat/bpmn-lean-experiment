@@ -2,7 +2,9 @@ import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { envelopeFor, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
-import { activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, fieldInjections, keyed, operation } from "./binding.js";
+import {
+  activityProtocol, declaredImplementation, declaredJson, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed, operation,
+} from "./binding.js";
 import {
   associationMapping, associationMappings, associationTargetId, associationTargetItem, inputOutputParameters, itemDecl, javaTrim,
   valueCopy, valueSource, variableCopies,
@@ -34,6 +36,7 @@ function serviceWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     resultVariable: resultVariable ?? legacyResultVariable,
     fields: fieldInjections(ctx, element),
     taskDefinition: false,
+    properties: extensionProperties(ctx, element),
   } });
 }
 
@@ -48,7 +51,7 @@ function configuredTaskWork(element: ElementRecord): KernelJson | null {
   return ctor("service", {
     payload: {
       protocol: activityProtocol, operation: configuredHandlers.get(handler) ?? handler, keyed: false, declared: null, delegateRoot: null, resultVariable: null,
-      fields: [], taskDefinition: true,
+      fields: [], taskDefinition: true, properties: [],
     },
   });
 }
@@ -202,6 +205,7 @@ function sendWork(ctx: ReadContext, element: ElementRecord): KernelJson {
     correlation: [],
     messageRef: optionalId(reference(element, "messageRef", "bpmn:Message") ?? {}),
     operationRef: optionalId(reference(element, "operationRef", "bpmn:Operation") ?? {}),
+    properties: extensionProperties(ctx, element),
   } });
 }
 

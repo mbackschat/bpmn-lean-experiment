@@ -53,6 +53,7 @@ import {
   type Header,
   type Envelope,
   type EventEnvelope,
+  type ExtensionProperty,
   type FormMetadata,
   formMetadataDeclaresForm,
   type Mapping,
@@ -609,18 +610,35 @@ function declaredImplementation(bounds: Bounds, declared: DeclaredImplementation
   return null;
 }
 
+/** A declared implementation's `camunda:properties`, read only by an external task's worker. */
+function externalProperties(family: ImplementationFamily, properties: readonly ExtensionProperty[]): string | null {
+  switch (family) {
+    case ImplementationFamily.ExternalTask:
+      return properties.length === 0 ? null : "work.service.externalProperties";
+    case ImplementationFamily.JavaClass:
+    case ImplementationFamily.DelegateExpression:
+    case ImplementationFamily.Expression:
+      return null;
+  }
+  return assertNever(family);
+}
+
 /**
  * Service work without a binding has no handler to invoke (CIB-LIM-0051), and so has one whose descriptor the declared
  * implementation keys unless the profile selects `ImplementationKeys.Opaque` (OD1). The work of a Task carrying the
  * `bpmnLean:taskDefinition` extension is refused under `ConfiguredTask.Refused`, since CIB ignores the extension and
  * passes the Task through (CIB-LIM-0011). A result variable is read only beside a `camunda:expression`: CIB refuses one
  * beside a class or delegate expression and drops one beside an external task (`BpmnParse.java:2287-2297`,
- * `2553-2561`). Field injection is not modeled (scope row 76).
+ * `2553-2561`). Field injection is not modeled (scope row 76). CIB hands an external task's `camunda:properties` to its
+ * worker (`LockedExternalTaskImpl.java:184`), an input the handler contract does not carry yet (O-A2-1), so an external
+ * task with properties is refused (`work.service.externalProperties`); beside every other family CIB reads them
+ * nowhere, so they are admitted and run nothing (CIB-AGR-0037).
  */
 function service(options: ProfileOptions, work: ServiceWork): string | null {
   if (work.taskDefinition && options.configuredTask === ConfiguredTask.Refused) return "work.configuredTask";
   if (work.keyed && options.implementationKeys === ImplementationKeys.Refused) return "work.service.unboundImplementation";
-  const declared = work.declared === null ? null : declaredImplementation(options.bounds, work.declared);
+  const declared = work.declared === null ? null
+    : declaredImplementation(options.bounds, work.declared) ?? externalProperties(work.declared.family, work.properties);
   if (declared !== null) return declared;
   if (work.resultVariable !== null && work.declared?.family !== ImplementationFamily.Expression) return "work.service.resultVariable";
   if (work.fields.length > 0) return "work.field";

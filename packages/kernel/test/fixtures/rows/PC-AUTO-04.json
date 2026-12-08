@@ -467,7 +467,8 @@
                 "recipient": null,
                 "correlation": [],
                 "messageRef": "Message_Notice",
-                "operationRef": null
+                "operationRef": null,
+                "properties": []
               }
             }
           },

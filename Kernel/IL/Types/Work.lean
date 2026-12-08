@@ -85,7 +85,9 @@ its beans (CIB-LIM-0017); admission compares it with the declared names. `result
 `camunda:expression`'s value is written to (`camunda:resultVariable`, or `resultVariableName` without it), which the
 handler's success result writes; `fields` are the `camunda:field` injections. `taskDefinition` marks the work of a Task
 that carries the project's `bpmnLean:taskDefinition` extension, which CIB ignores (CIB-LIM-0011), so admission can refuse
-it where a profile selects `ConfiguredTask.refused`. -/
+it where a profile selects `ConfiguredTask.refused`. `properties` are the element's `camunda:properties`, which CIB reads
+only for an external task; admission refuses them there (`work.service.externalProperties`) and admits them beside
+every other implementation, where they run nothing. -/
 structure ServiceWork where
   protocol : String
   operation : String
@@ -95,6 +97,7 @@ structure ServiceWork where
   resultVariable : Option String := none
   fields : List FieldInjection := []
   taskDefinition : Bool := false
+  properties : List ExtensionProperty := []
 
 -- guard-exception(19): a Send Task is refused whole (`work.send`), so only admission's `delegateRoot` check reads one.
 structure SendWork where
@@ -106,6 +109,8 @@ structure SendWork where
   correlation : List CorrelationCriterion := []
   messageRef : Option String := none
   operationRef : Option String := none
+  /-- As `ServiceWork.properties`. -/
+  properties : List ExtensionProperty := []
 
 /-- `source` is the inline `script` element's text, `none` when the element is absent, which CIB refuses at deployment
 unless a resource is given (`ScriptUtil#getScript`); `resource` is the external script a `camunda:resource` names

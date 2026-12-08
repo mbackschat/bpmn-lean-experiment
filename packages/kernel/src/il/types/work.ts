@@ -3,7 +3,7 @@
  * Part of `il/types.ts`, which re-exports it.
  */
 import { assertNever, type ValueSource } from "./expression.js";
-import type { CorrelationCriterion, EffectBinding, FieldInjection, ItemDecl, MessageTrigger } from "./message.js";
+import type { CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger } from "./message.js";
 import type { CallBinding, CallWork } from "./reference.js";
 
 /**
@@ -89,7 +89,9 @@ export interface DeclaredImplementation { readonly family: ImplementationFamily;
  * `camunda:expression`'s value is written to (`camunda:resultVariable`, or `resultVariableName` without it), which the
  * handler's success result writes; `fields` are the `camunda:field` injections. `taskDefinition` marks the work of a
  * Task that carries the project's `bpmnLean:taskDefinition` extension, which CIB ignores (CIB-LIM-0011), so admission
- * can refuse it where a profile selects `ConfiguredTask.Refused`.
+ * can refuse it where a profile selects `ConfiguredTask.Refused`. `properties` are the element's `camunda:properties`,
+ * which CIB reads only for an external task; admission refuses them there (`work.service.externalProperties`) and
+ * admits them beside every other implementation, where they run nothing.
  */
 export interface ServiceWork {
   readonly protocol: string;
@@ -100,6 +102,7 @@ export interface ServiceWork {
   readonly resultVariable: string | null;
   readonly fields: readonly FieldInjection[];
   readonly taskDefinition: boolean;
+  readonly properties: readonly ExtensionProperty[];
 }
 
 export interface SendWork {
@@ -113,6 +116,8 @@ export interface SendWork {
   // guard-exception(19): refused with its Send Task, as `recipient` above.
   readonly messageRef: string | null;
   readonly operationRef: string | null;
+  /** As `ServiceWork.properties`. */
+  readonly properties: readonly ExtensionProperty[];
 }
 
 export interface ScriptWork {

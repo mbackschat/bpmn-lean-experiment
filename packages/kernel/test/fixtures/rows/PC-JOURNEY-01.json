@@ -714,7 +714,8 @@
                 "delegateRoot": "bpmnLeanEffectHandler",
                 "resultVariable": null,
                 "fields": [],
-                "taskDefinition": false
+                "taskDefinition": false,
+                "properties": []
               }
             }
           },
@@ -767,7 +768,8 @@
                 "recipient": null,
                 "correlation": [],
                 "messageRef": "Message_Notice",
-                "operationRef": null
+                "operationRef": null,
+                "properties": []
               }
             }
           },

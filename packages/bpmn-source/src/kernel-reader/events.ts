@@ -2,7 +2,7 @@ import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { eventEnvelope, fixed, headerOf } from "./build.js";
 import { formMetadata } from "./form.js";
-import { declaredImplementation, delegateRoot, effectBinding, fieldInjections, keyed } from "./binding.js";
+import { declaredImplementation, delegateRoot, effectBinding, extensionProperties, fieldInjections, keyed } from "./binding.js";
 import {
   conditionExpression, eventInputs, eventOutputs, inputOutputParameters, itemDecl, itemReference, valueCopy, valueSource, variableCopies,
 } from "./data.js";
@@ -289,6 +289,7 @@ function messageThrow(ctx: ReadContext, event: ElementRecord, definition: Elemen
     implementation: declared === null || declared.name === "delegateExpression" ? null : declared.name,
     resultVariable: ctx.attribute(definition, "resultVariable"),
     listeners: ctx.extensions(event, "executionListener").map(executionListener),
+    properties: extensionProperties(ctx, event),
   };
 }
 

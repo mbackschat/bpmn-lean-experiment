@@ -175,7 +175,8 @@ bound throw as a Service Task (`BpmnParse.java:1643-1653`), so the throw also ca
 `ScriptWork.resultVariable`; and its execution listeners, and the `camunda:field` injections beside a delegate
 expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
 (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
-`.asynchronous`, `.listener`, `.field`). -/
+`.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
+external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing. -/
 structure MessageThrow where
   binding : Option EffectBinding := none
   /-- As `ServiceWork.keyed`, for `binding`. -/
@@ -186,6 +187,8 @@ structure MessageThrow where
   implementation : Option String := none
   resultVariable : Option String := none
   listeners : List ExecutionListener := []
+  -- guard-exception(19): read by CIB only for an external task, which `throw.message.implementation` refuses whole.
+  properties : List ExtensionProperty := []
 
 /-- `signalRef` and `name` as `SignalTrigger`'s; `payload` is the throw's copy list in document order, its Data Input
 Associations, then the `camunda:in` entries of its definition, a `variables="all"` one copying every visible variable

@@ -1,6 +1,7 @@
 import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { optionalId, text } from "./model.js";
+import { classify, content } from "./form.js";
+import { extensionNamespaceOf, optionalId, text } from "./model.js";
 import type { EffectBinding, ReadContext } from "./model.js";
 import type { KernelJson } from "./wire.js";
 
@@ -81,6 +82,27 @@ export function fieldInjections(ctx: ReadContext, element: ElementRecord): Kerne
     name: text(field, "name") ?? "",
     stringValue: text(field, "stringValue") ?? child(field, "string"),
     expression: text(field, "expression") ?? child(field, "expression"),
+  }));
+}
+
+/** A `camunda:properties` block: `camunda:property` elements with the Camunda model's `id`, `name` and `value`. */
+const propertiesBlock = content([], [["property", content(["id", "name", "value"])]]);
+
+/**
+ * The element's `camunda:properties` (the IL's `ExtensionProperty`): each `camunda:property`'s `name` and `value`, `null`
+ * when absent, in document order with repeats, across every block. CIB reads them only for an external task, from its
+ * one block into a map (`BpmnParse.java:2553-2561`, `BpmnParseUtil.java:242-253`), refusing a second block at deployment
+ * there (`util/xml/Element.java:109-111`); admission refuses an external task with any, so the IL keeps what the source
+ * says rather than CIB's map. Anything else in a block is refused, `reader.unknownAttribute` or `reader.unknownExtension`,
+ * although CIB ignores it, as the form reader refuses it (`form.ts`).
+ */
+export function extensionProperties(ctx: ReadContext, element: ElementRecord): KernelJson[] {
+  const owner = optionalId(element);
+  const blocks = ctx.extensions(element, "properties");
+  for (const block of blocks) classify(ctx, owner, block, propertiesBlock, extensionNamespaceOf(block, ctx.definitions));
+  return blocks.flatMap((block) => asElementArray(block.$children) ?? []).map((property) => ({
+    name: typeof property.name === "string" ? property.name : null,
+    value: typeof property.value === "string" ? property.value : null,
   }));
 }
 

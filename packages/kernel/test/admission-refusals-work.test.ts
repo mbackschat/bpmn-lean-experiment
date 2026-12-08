@@ -561,6 +561,20 @@ const rows: readonly Row[] = [
     mutate: withTask(service({ declared: { family: "delegateExpression", text: "${notifier}" }, resultVariable: "r" })),
     control: withTask(service({ declared: { family: "expression", text: "${calc.total()}" }, resultVariable: "r" })),
   },
+  // CIB hands `camunda:properties` only to an external task's worker (`BpmnParse.java:2553-2561`); beside any other
+  // family it reads them nowhere, so they are admitted there and run nothing.
+  ...(["javaClass", "delegateExpression", "expression"] as const).map((family): Row => ({
+    code: "work.service.externalProperties",
+    description: `an external Service Task with camunda:properties, against a ${family} one with the same properties`,
+    mutate: withTask(service({ declared: { family: "externalTask", text: "invoices" }, properties: [{ name: "k", value: "v" }] })),
+    control: withTask(service({ declared: { family, text: "${notifier}" }, properties: [{ name: "k", value: "v" }, { name: "k", value: null }] })),
+  })),
+  {
+    code: "work.service.externalProperties",
+    description: "an external Service Task with one camunda:property, against one with none",
+    mutate: withTask(service({ declared: { family: "externalTask", text: "invoices" }, properties: [{ name: null, value: null }] })),
+    control: withTask(service({ declared: { family: "externalTask", text: "invoices" } })),
+  },
   {
     code: "work.field",
     description: "a Service Task injecting a field into its delegate",

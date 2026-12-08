@@ -189,3 +189,45 @@ test("a delegate that a built-in binding matches reads as its operation", async 
   assert.deepEqual([work.service.payload.protocol, work.service.payload.operation],
     ["urn:bpmn-lean:effect-protocol:activity-v1", "urn:bpmn-lean:effect-operation:probe-v1"]);
 });
+
+/** The `camunda:properties` block of a Service Task declaring `declared`. */
+const propertiesTask = (declared: string, block: string): string =>
+  `<bpmn:serviceTask id="U" ${declared}><bpmn:extensionElements>${block}</bpmn:extensionElements></bpmn:serviceTask>`;
+
+test("a Service Task's camunda:properties are carried in document order with repeats and absent parts, never retained", async () => {
+  const block = `<camunda:properties><camunda:property name="b" value="2"/><camunda:property id="p" name="a" value="1"/>` +
+    `<camunda:property name="b" value="2"/><camunda:property name="c"/><camunda:property value="v"/></camunda:properties>`;
+  for (const declared of [`camunda:class="org.example.Notify"`, `camunda:type="external" camunda:topic="invoices"`]) {
+    const result = await readOf(propertiesTask(declared, block));
+    assert.equal(result.kind, "read", JSON.stringify(result));
+    const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+    const work = program.elements.find((entry: Json) => entry.activity?.header.id === "U").activity.payload.work;
+    assert.deepEqual(work.service.payload.properties, [
+      { name: "b", value: "2" }, { name: "a", value: "1" }, { name: "b", value: "2" }, { name: "c", value: null }, { name: null, value: "v" },
+    ], declared);
+    assert.deepEqual(program.retainedExtensions, [], declared);
+  }
+});
+
+test("a Message throw carries its Event's camunda:properties, where CIB reads them", async () => {
+  const result = await readOf(`<bpmn:intermediateThrowEvent id="U"><bpmn:extensionElements><camunda:properties>` +
+    `<camunda:property name="k" value="v"/></camunda:properties></bpmn:extensionElements>` +
+    `<bpmn:messageEventDefinition camunda:delegateExpression="\${sender}"/></bpmn:intermediateThrowEvent>`);
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  const program = (result as Extract<typeof result, { kind: "read" }>).program as Json;
+  const event = program.elements.find((entry: Json) => entry.event?.header.id === "U").event;
+  assert.deepEqual(event.payload.role.throw.record.message.payload.properties, [{ name: "k", value: "v" }]);
+  assert.deepEqual(program.retainedExtensions, []);
+});
+
+test("content of a camunda:properties block beyond its properties' id, name and value is refused", async () => {
+  for (const [block, code] of [
+    [`<camunda:properties><camunda:property name="k" value="v" x:other="o"/></camunda:properties>`, "reader.unknownAttribute"],
+    [`<camunda:properties><camunda:property name="k" value="v"><camunda:value/></camunda:property></camunda:properties>`, "reader.unknownExtension"],
+    [`<camunda:properties><camunda:field name="k"/></camunda:properties>`, "reader.unknownExtension"],
+    [`<camunda:properties>text</camunda:properties>`, "reader.unknownExtension"],
+  ] as const) {
+    const result = await readOf(propertiesTask(`camunda:class="org.example.Notify"`, block));
+    assert.deepEqual([result.kind, (result as { code?: string }).code], ["refused", code], block);
+  }
+});

@@ -113,7 +113,7 @@ export const userWork = (over: Json = {}): Json => ({
 });
 /** Service work; `taskDefinition` marks a Task's `bpmnLean:taskDefinition` extension. */
 export const serviceWork = (protocol = "http", operation = "get", delegateRoot: string | null = null, taskDefinition = false): Json =>
-  ({ service: { payload: { protocol, operation, keyed: false, declared: null, delegateRoot, resultVariable: null, fields: [], taskDefinition } } });
+  ({ service: { payload: { protocol, operation, keyed: false, declared: null, delegateRoot, resultVariable: null, fields: [], taskDefinition, properties: [] } } });
 export const receiveWork = (over: Json = {}, instantiate = false, data: Json = {}): Json =>
   ({ receive: { payload: { message: messageBody(over), instantiate, dataOutputs: [], outputSets: 0, ...data } } });
 /**
@@ -133,7 +133,7 @@ export const callWork = (over: Json = {}): Json => {
   };
 };
 
-export const sendWork = (): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, delegateRoot: null, fields: [], recipient: null, correlation: [], messageRef: null, operationRef: null } } });
+export const sendWork = (): Json => ({ send: { payload: { binding: { protocol: "http", operation: "post" }, delegateRoot: null, fields: [], recipient: null, correlation: [], messageRef: null, operationRef: null, properties: [] } } });
 export const scriptWork = (over: Json = {}): Json =>
   ({ script: { payload: { format: "js", source: "1", resultVariable: null, resource: null, ...over } } });
 export const ruleWork = (over: Json = {}): Json =>

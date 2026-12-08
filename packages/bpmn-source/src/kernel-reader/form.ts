@@ -21,9 +21,9 @@ import { DeploymentForm } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 
 /** The attributes and the children, by local name in the block's own namespace, one form element may hold. */
-type Content = Readonly<{ attributes: ReadonlySet<string>; children: ReadonlyMap<string, Content> }>;
+export type Content = Readonly<{ attributes: ReadonlySet<string>; children: ReadonlyMap<string, Content> }>;
 
-const content = (attributes: readonly string[], children: ReadonlyArray<readonly [string, Content]> = []): Content =>
+export const content = (attributes: readonly string[], children: ReadonlyArray<readonly [string, Content]> = []): Content =>
   ({ attributes: new Set(attributes), children: new Map(children) });
 
 /** A field's details CIB reads (`DefaultFormHandler.java:146-196`, `FormTypes.java:62-90`, `EnumFormType`'s `value`s). */
@@ -39,7 +39,7 @@ const formData: Content = content(["businessKey"], [["formField", formField]]);
  * Refuses whatever `element` holds beyond `allowed`: an attribute outside its unqualified names, a child outside its
  * names or in another namespace than the block's, and text other than whitespace; then checks each child likewise.
  */
-function classify(ctx: ReadContext, owner: string | null, element: ElementRecord, allowed: Content, namespace: string | undefined): void {
+export function classify(ctx: ReadContext, owner: string | null, element: ElementRecord, allowed: Content, namespace: string | undefined): void {
   const type = String(element.$type);
   for (const [name, value] of Object.entries(element)) {
     if (name.startsWith("$") || name === "xmlns" || name.startsWith("xmlns:") || value === undefined) continue;

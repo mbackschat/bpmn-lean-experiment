@@ -413,16 +413,28 @@ def declaredImplementation (bounds : Bounds) (declared : DeclaredImplementation)
   else if declared.family == .externalTask && sourceExpression declared.text then some "work.service.topicExpression"
   else none
 
+/-- A declared implementation's `camunda:properties`, read only by an external task's worker. -/
+def externalProperties (family : ImplementationFamily) (properties : List ExtensionProperty) : Option String :=
+  match family with
+  | .externalTask => if properties.isEmpty then none else some "work.service.externalProperties"
+  | .javaClass => none
+  | .delegateExpression => none
+  | .expression => none
+
 /-- Service work without a binding has no handler to invoke (CIB-LIM-0051), and so has one whose descriptor the
 declared implementation keys unless the profile selects `ImplementationKeys.opaque` (OD1). The work of a Task carrying the
 `bpmnLean:taskDefinition` extension is refused under `ConfiguredTask.refused`, since CIB ignores the extension and passes
 the Task through (CIB-LIM-0011). A result variable is read only beside a `camunda:expression`: CIB refuses one beside a
 class or delegate expression and drops one beside an external task (`BpmnParse.java:2287-2297`, `2553-2561`). Field
-injection is not modeled (scope row 76). -/
+injection is not modeled (scope row 76). CIB hands an external task's `camunda:properties` to its worker
+(`LockedExternalTaskImpl.java:184`), an input the handler contract does not carry yet (O-A2-1), so an external task with
+properties is refused (`work.service.externalProperties`); beside every other family CIB reads them nowhere, so they are
+admitted and run nothing (CIB-AGR-0037). -/
 def service (options : ProfileOptions) (work : ServiceWork) : Option String :=
   if work.taskDefinition && options.configuredTask == .refused then some "work.configuredTask"
   else if work.keyed && options.implementationKeys == .refused then some "work.service.unboundImplementation"
   else (work.declared.bind (declaredImplementation options.bounds)) <|>
+    (work.declared.bind fun declared => externalProperties declared.family work.properties) <|>
     (if work.resultVariable.isSome && (work.declared.map (·.family)) != some .expression then some "work.service.resultVariable"
     else if !work.fields.isEmpty then some "work.field"
     else if work.protocol.isEmpty || work.operation.isEmpty then some "work.service.unboundImplementation" else none)

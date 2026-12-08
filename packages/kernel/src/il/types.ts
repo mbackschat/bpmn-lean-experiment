@@ -23,7 +23,7 @@ import {
 } from "./types/reference.js";
 import type { MultiInstance } from "./types/multi-instance.js";
 import { assertNever } from "./types/expression.js";
-import type { EffectBinding, FieldInjection, ItemDecl, MessageTrigger } from "./types/message.js";
+import type { EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, MessageTrigger } from "./types/message.js";
 import { type FormMetadata, type Work, workIsService, workIsUser, workReader, workReceive } from "./types/work.js";
 export { candidateSplit, integerLexeme, isAscii, parseJavaInt, parseJavaLong, signedDigits, taskPriority, utcInstant, withinJavaInt } from "./types/lexical.js";
 export {
@@ -52,7 +52,7 @@ export {
   definitionRefEligibleFor, type ProgramIdentity,
 } from "./types/reference.js";
 export { assertNever };
-export type { CorrelationCriterion, EffectBinding, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
+export type { CorrelationCriterion, EffectBinding, ExtensionProperty, FieldInjection, ItemDecl, ItemRef, MessageTrigger } from "./types/message.js";
 export { itemRefEquals } from "./types/message.js";
 export { durationExactMs, RecurrenceRuleTag, type Duration, type RecurrenceInterval, type RecurrenceRule, type TimerRecurrence } from "./types/recurrence.js";
 export {
@@ -290,7 +290,8 @@ export interface ExecutionListener {
  * as `ScriptWork.resultVariable`; and its execution listeners, and the `camunda:field` injections beside a delegate
  * expression. Its Event's `camunda:inputOutput` parameters and asynchronous continuations are the Event's
  * (`EventEnvelope`). Admission refuses each (`throw.message.implementation`, `.resultVariable`, `.ioMapping`,
- * `.asynchronous`, `.listener`, `.field`).
+ * `.asynchronous`, `.listener`, `.field`). `properties` are its Event's `camunda:properties`, which CIB reads only for an
+ * external task, a declared `camunda:type` admission refuses whole (`throw.message.implementation`), so they run nothing.
  */
 export interface MessageThrow {
   readonly binding: EffectBinding | null;
@@ -302,6 +303,8 @@ export interface MessageThrow {
   readonly implementation: string | null;
   readonly resultVariable: string | null;
   readonly listeners: readonly ExecutionListener[];
+  // guard-exception(19): read by CIB only for an external task, which `throw.message.implementation` refuses whole.
+  readonly properties: readonly ExtensionProperty[];
 }
 
 /**
