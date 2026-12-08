@@ -32,6 +32,10 @@ rather than matches.
   every tie by the key itself, the commit's sort by position then key, and the queued tokens' multiset view.
 - No pairwise proof estate (KD8 of [the rewrite-2 proposal](../docs/REWRITE-2-PROPOSAL.md)): no theorem, in any kernel
   module, states one claim about two distinct `QueuingMechanism` constructors or two distinct wait kinds (`OpenKind`).
+- Ghost premises over the derived ghost only (KD8): no premise (a `Prop`-valued definition, a field of a `Prop`
+  structure, a theorem's hypothesis) quantifies a lineage, a `Ghost.Birth` or a `Ghost.FanOut` universally unless a later
+  hypothesis of the carrier relations (`Paired.Derived`, `Idle.GhostDrains`) binds it: a premise over every lineage
+  satisfying `Holds` was refuted by a fan-out ordering every pair (review F1, the third instance of the class).
 
 Usage, after `./scripts/lake.sh build Kernel kernelRun`: `./scripts/lake.sh run scripts/kernel-effects.lean`.
 Prints one line per finding and exits 1 when it prints any. `--self-test` elaborates the fixture below with violations
@@ -557,6 +561,89 @@ def pairwiseFindings (env : Environment) (moduleOf : Name → Option Name) : Arr
           findings := findings.push s!"KD8 {module} {declaration}: one claim names {named}"
   return findings
 
+/-- The proof-only provenance ghost's choices (KD8): a lineage relation, a birth, a fan-out. -/
+def ghostChoiceHeads : List Name :=
+  [`Kernel.Proofs.Concurrency.Ghost.Birth, `Kernel.Proofs.Concurrency.Ghost.FanOut, `Kernel.Proofs.Concurrency.Paired.Lineage]
+
+/-- The branch type a lineage relation lists. -/
+def ghostBranch : Name := `Kernel.Proofs.Concurrency.Ghost.Branch
+
+/-- The relations that carry the ghost a rule derives along a run, the only binders of a ghost choice in a premise. -/
+def ghostCarriers : List Name := [`Kernel.Proofs.Concurrency.Paired.Derived, `Kernel.Proofs.Concurrency.Idle.GhostDrains]
+
+/-- The codomain under every binder of a function type. -/
+partial def finalCodomain : Expr → Expr
+  | .forallE _ _ body _ => finalCodomain body
+  | .mdata _ e => finalCodomain e
+  | e => e
+
+/-- A binder type that chooses ghost data: a birth, a fan-out, or a relation into `Prop` over branch lists. -/
+def isGhostChoice (type : Expr) : Bool :=
+  let type := type.consumeMData
+  (type.getAppFn.constName?.any ghostChoiceHeads.contains) ||
+    (type.isForall && (finalCodomain type).isProp && type.getUsedConstants.contains ghostBranch)
+
+/-- A later binder of the same chain is a carrier hypothesis naming the bound variable `index`. -/
+partial def carried (body : Expr) (index : Nat) : Bool :=
+  match body.consumeMData with
+  | .forallE _ domain rest _ =>
+    (domain.consumeMData.getAppFn.constName?.any ghostCarriers.contains && domain.hasLooseBVar index) ||
+      carried rest (index + 1)
+  | _ => false
+
+/-- The ghost choices a premise quantifies universally with no carrier hypothesis binding them, by binder name. -/
+partial def freeChoices (premise : Expr) : List Name :=
+  match premise with
+  | .forallE name domain body _ =>
+    (if isGhostChoice domain && !carried body 0 then [name] else []) ++ freeChoices domain ++ freeChoices body
+  | .lam _ domain body _ => freeChoices domain ++ freeChoices body
+  | .app fn arg => freeChoices fn ++ freeChoices arg
+  | .letE _ type value body _ => freeChoices type ++ freeChoices value ++ freeChoices body
+  | .mdata _ e => freeChoices e
+  | .proj _ _ e => freeChoices e
+  | _ => []
+
+/-- The hypotheses of a statement: the domains of its outer binders. Its outer binders generalize, which a proof
+covers; a hypothesis is assumed, so a ghost choice quantified inside one is a premise. -/
+partial def hypotheses : Expr → List Expr
+  | .forallE _ domain body _ => domain :: hypotheses body
+  | .mdata _ e => hypotheses e
+  | _ => []
+
+/-- KD8, review F1: every kernel premise (a `Prop`-valued definition, a field of a `Prop` structure or inductive, a
+theorem's hypothesis) that quantifies a lineage, a birth or a fan-out universally without a carrier hypothesis binding
+it. Such a premise ranges over ghosts no derivation carries, and a fan-out ordering every pair refutes it wherever two
+units run together. A ghost type or carrier missing from the environment fails, and so does a scan that reads no premise
+over the ghost, so a rename cannot read as clean (guard 23). -/
+def ghostFindings (env : Environment) (moduleOf : Name → Option Name) : Array String := Id.run do
+  let mut findings : Array String := #[]
+  for required in ghostBranch :: ghostChoiceHeads ++ ghostCarriers do
+    unless env.contains required do
+      findings := findings.push s!"KD8 ghost: {required} is not in the environment, so the ghost premise scan read nothing"
+  let mut read := 0
+  for (declaration, info) in env.constants.toList do
+    let some module := moduleOf declaration | continue
+    unless (`Kernel).isPrefixOf module && !isGenerated env declaration do continue
+    if ghostCarriers.contains declaration then continue
+    let premises : List Expr := match info with
+      | .defnInfo value => if (finalCodomain value.type).isProp then [value.value] else []
+      | .thmInfo value => hypotheses value.type
+      | .inductInfo value =>
+        if (finalCodomain value.type).isProp then
+          value.ctors.flatMap fun ctor => match env.find? ctor with
+            | some (.ctorInfo ctorValue) => hypotheses ctorValue.type
+            | _ => []
+        else []
+      | _ => []
+    for premise in premises do
+      unless premise.getUsedConstants.any (fun used => used == ghostBranch || ghostChoiceHeads.contains used) do continue
+      read := read + 1
+      for name in freeChoices premise do
+        findings := findings.push s!"KD8 ghost {module} {declaration}: {name} ranges over ghosts no derivation carries"
+  if read == 0 then
+    findings := findings.push "KD8 ghost: no premise over the ghost was read, so the ghost premise scan read nothing"
+  return findings
+
 def run (env : Environment) (config : Config) : IO Report :=
   Prod.fst <$> (scan config).run'.toIO { fileName := "kernel-effects", fileMap := default } { env }
 
@@ -738,6 +825,31 @@ def boundOnly : Nat → Element → Nat
   | 0, _ => 0
   | fuel + 1, element => boundOnly fuel element
 end Step
+namespace Proofs.Concurrency.Ghost
+structure Branch where
+  tag : Nat
+structure Birth where
+  born : Nat → Prop
+structure FanOut where
+  width : Nat
+end Proofs.Concurrency.Ghost
+namespace Proofs.Concurrency.Paired
+abbrev Lineage := Nat → List Ghost.Branch → Prop
+inductive Derived : Lineage → Prop where
+  | refl (g : Lineage) : Derived g
+def Holds (g : Lineage) : Prop := ∀ x, ∃ l, g x l
+def seededUnordered : Prop :=
+  ∀ (lineage : Nat → List Ghost.Branch → Prop), Holds lineage → ∀ x l, lineage x l → l ≠ []
+def derivedUnordered : Prop := ∀ (g : Lineage), Derived g → ∀ x l, g x l → l ≠ []
+structure SeededSteps : Prop where
+  births : ∀ (g : Lineage), Holds g → ∃ birth : Ghost.Birth, birth.born 0
+theorem seededConsumer (_ : ∀ (fan : Ghost.FanOut), fan.width = 0) : True := trivial
+theorem generalized (g : Lineage) (holds : Holds g) : Holds g := holds
+end Proofs.Concurrency.Paired
+namespace Proofs.Concurrency.Idle
+inductive GhostDrains : Paired.Lineage → Prop where
+  | refl (g : Paired.Lineage) : GhostDrains g
+end Proofs.Concurrency.Idle
 end Kernel
 "
 
@@ -787,6 +899,11 @@ def expectedPairs : List String := [
   "Kernel.Laws.State.seededKindPair: one claim names [Kernel.OpenKind.timer, Kernel.OpenKind.message]",
   "Kernel.Laws.State.seededMechanismPair: one claim names [Kernel.QueuingMechanism.split, Kernel.QueuingMechanism.instances]"]
 
+def expectedGhost : List String := [
+  "Kernel.Proofs.Concurrency.Paired.seededUnordered: lineage ranges over ghosts no derivation carries",
+  "Kernel.Proofs.Concurrency.Paired.SeededSteps: g ranges over ghosts no derivation carries",
+  "Kernel.Proofs.Concurrency.Paired.seededConsumer: fan ranges over ghosts no derivation carries"]
+
 def selfTest : IO UInt32 := do
   let base ← importModules #[{ module := `Init }] {} (loadExts := true)
   let (env, messages) ← Elab.process fixture base {} (some "kernel-effects-fixture")
@@ -825,6 +942,18 @@ def selfTest : IO UInt32 := do
   unless (pairwiseFindings base fixtureModuleOf).any (fun line => (line.splitOn "read nothing").length > 1) do
     IO.eprintln "self-test: a pairwise scan of an environment with no kernel did not fail"
     failed := true
+  let ghost := "\n".intercalate (ghostFindings env fixtureModuleOf).toList
+  for expected in expectedGhost do
+    unless (ghost.splitOn expected).length > 1 do
+      IO.eprintln s!"self-test: the seeded ghost premise was not reported: {expected}"
+      failed := true
+  for clean in ["derivedUnordered", "generalized", "Holds:", "Derived:", "GhostDrains:", "read nothing"] do
+    if (ghost.splitOn clean).length > 1 then
+      IO.eprintln s!"self-test: the ghost premise scan reported {clean}, which reads only derived ghosts"
+      failed := true
+  unless (ghostFindings base fixtureModuleOf).any (fun line => (line.splitOn "read nothing").length > 1) do
+    IO.eprintln "self-test: a ghost premise scan of an environment with no kernel did not fail"
+    failed := true
   let empty ← run base { moduleOf := fixtureModuleOf, budgets := [], orderContracts, requireEveryGuardedType := false }
   unless empty.findings.any (fun line => (line.splitOn "read nothing").length > 1 || (line.splitOn "read no ").length > 1) do
     IO.eprintln "self-test: a scan of an environment with no kernel did not fail"
@@ -832,6 +961,7 @@ def selfTest : IO UInt32 := do
   if failed then
     IO.eprintln joined
     IO.eprintln pairs
+    IO.eprintln ghost
     return 1
   IO.println "kernel-effects self-test: every seeded violation was reported and the empty input failed"
   return 0
@@ -850,6 +980,7 @@ unsafe def main (arguments : List String) : IO UInt32 := do
     (env.getModuleIdxFor? declaration).bind fun idx => env.header.moduleNames[idx.toNat]?
   let report ← run env { moduleOf, budgets, orderContracts, requireEveryGuardedType := true }
   for (type, count) in report.sites do IO.println s!"G18 sites {type}: {count}"
-  let lines := (report.findings ++ pairwiseFindings env moduleOf).toList.eraseDups.toArray.qsort (· < ·)
+  let lines := (report.findings ++ pairwiseFindings env moduleOf ++ ghostFindings env moduleOf).toList.eraseDups.toArray.qsort
+    (· < ·)
   for line in lines do IO.println line
   return if lines.isEmpty then 0 else 1
