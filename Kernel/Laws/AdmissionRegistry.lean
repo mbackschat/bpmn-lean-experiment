@@ -483,4 +483,15 @@ theorem cancelStarts_of_admit {program : Program} (admitted : AdmissionRegistry.
     rw [starts typedChild] at childPassed
     exact Laws.Admission.Subscriptions.catchView_cancel_of_start (start_of_start childPassed read)
 
+/-- `Laws.Flow.Interrupts` is admission's reading of an Event Sub-Process's interruption, through the flag's admission
+owner (`Admission.Scopes.eventSubProcess?`) and `startInterrupts`. It lives here because only this module's cone holds
+both admission modules: the raw-flag scan admits the law's restatement over the IL only while this bridge names that
+owner (`scripts/kernel-effects.lean`, KD7). -/
+theorem interrupts_iff_startInterrupts {element : Element} :
+    Laws.Flow.Interrupts element ↔ ∃ header payload start declared, element.scope? = some (header, payload) ∧
+      Admission.Scopes.eventSubProcess? payload = some (start, declared) ∧
+      Admission.Subscriptions.startInterrupts start declared = true := by
+  simp only [Laws.Flow.Interrupts, Laws.Admission.Subscriptions.startInterrupts_iff,
+    Laws.Admission.Scopes.eventSubProcess?_eq_some]
+
 end Kernel.Laws.AdmissionRegistry

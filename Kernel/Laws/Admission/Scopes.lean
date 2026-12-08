@@ -129,4 +129,10 @@ theorem eventSubProcess?_of_kind {payload : ScopePayload} {start : Subscription}
     (kind : payload.kind = .eventSubProcess start declared) : eventSubProcess? payload = some (start, declared) := by
   simp only [Kernel.Admission.Scopes.eventSubProcess?, kind]
 
+/-- `eventSubProcess?` reads a start and flag off exactly the Event Sub-Process kinds declaring them. -/
+theorem eventSubProcess?_eq_some {payload : ScopePayload} {start : Subscription} {declared : Bool} :
+    eventSubProcess? payload = some (start, declared) ↔ payload.kind = .eventSubProcess start declared := by
+  unfold Kernel.Admission.Scopes.eventSubProcess?
+  cases payload.kind <;> simp
+
 end Kernel.Laws.Admission.Scopes

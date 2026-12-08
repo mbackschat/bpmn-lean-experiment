@@ -10,9 +10,10 @@ import all Kernel.Admission.Subscriptions.Starts
 
 What admission's readings of a subscription mean, for the proofs that take an admitted program as a premise (KD4): the
 closure walk's catch readings are the law's (`catchView_raised`, `compensates_iff`). An Event Sub-Process interrupts its
-parent as `Kernel.Admission.Subscriptions.startInterrupts` reads it, and `Kernel.Laws.Flow.Interrupts` states exactly
-that reading, so the closure walk's removals and admission's agree on a Compensation start declared interrupting
-(BPMN 2.0.2 Table 10.87). An admitted Cancel boundary hangs on a Transaction and interrupts (`cancel_of_boundaries`).
+parent as `Kernel.Admission.Subscriptions.startInterrupts` reads it (`startInterrupts_iff`), and
+`Kernel.Laws.Flow.Interrupts` states exactly that reading (`Kernel.Laws.AdmissionRegistry.interrupts_iff_startInterrupts`),
+so the closure walk's removals and admission's agree on a Compensation start declared interrupting (BPMN 2.0.2 Table
+10.87). An admitted Cancel boundary hangs on a Transaction and interrupts (`cancel_of_boundaries`).
 -/
 
 public section
@@ -40,12 +41,6 @@ theorem startInterrupts_iff {start : Subscription} {declared : Bool} :
     startInterrupts start declared = true ↔ declared = true ∧ start.trigger ≠ .compensation := by
   unfold Admission.Subscriptions.startInterrupts Admission.Subscriptions.compensates Admission.Subscriptions.catchView
   cases start.trigger <;> simp
-
-/-- `Laws.Flow.Interrupts` is admission's reading of an Event Sub-Process's interruption. -/
-theorem interrupts_iff_startInterrupts {element : Element} :
-    Laws.Flow.Interrupts element ↔ ∃ header payload start declared, element.scope? = some (header, payload) ∧
-      payload.kind = .eventSubProcess start declared ∧ startInterrupts start declared = true := by
-  simp only [Laws.Flow.Interrupts, startInterrupts_iff]
 
 /-- Every step of a fold `boundaries` admits succeeded on its boundary, from some host record. -/
 theorem boundary_of_foldlM {options : ProfileOptions} {reading : Reading} {host : Host} :

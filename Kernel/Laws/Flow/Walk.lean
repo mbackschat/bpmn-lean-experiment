@@ -136,7 +136,9 @@ def EventSubProcess (element : Element) : Prop := ∃ subscription, EventSubProc
 
 /-- An interrupting Event Sub-Process, whose start removes everything else in its parent's interior: declared
 interrupting and no Compensation start, to which BPMN 2.0.2 Table 10.87 does not apply the attribute
-(`Admission.Subscriptions.startInterrupts`, `Laws.Admission.Subscriptions.interrupts_iff_startInterrupts`). -/
+(`Admission.Subscriptions.startInterrupts`). It is the one law that binds the declared flag outside the flag's owners
+(KD7's raw-flag rule), since this module may import no admission module: the raw-flag scan admits it only while
+`Laws.AdmissionRegistry.interrupts_iff_startInterrupts` equates it with the admission owner's reading. -/
 def Interrupts (element : Element) : Prop :=
   ∃ header payload start declared, element.scope? = some (header, payload) ∧
     payload.kind = .eventSubProcess start declared ∧ declared = true ∧ start.trigger ≠ .compensation
