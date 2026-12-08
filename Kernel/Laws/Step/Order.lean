@@ -643,12 +643,16 @@ theorem issuerOrder_tied (schedule : BranchSchedule) (log : RunLog) (a b : UnitK
     exact Std.LawfulEqOrd.eq_of_compare (compareLex_eq_eq.mp tie).2
 
 /-- The batch signals `Step.conclude` keys under a root of their own rather than under its unit (`State.queueBatch`'s
-`grouped`) are completions and compensation readinesses only: a Multi-Instance body's finish and a compensation run's
-readiness work (DC30). -/
+`grouped`) are completions and compensation readinesses only: a Multi-Instance body's finish, under a finish root, and a
+compensation run's readiness work, under the readiness root its run's anchor gives the work's ordinal (DC30), which
+the law that no readiness root is taken twice reads (#196 L2). -/
 @[expose] def GroupsRoots (state : State) (grouped : Nat → Option UnitKey) : Prop :=
-  ∀ index key, grouped index = some key → (∃ occurrence leave writes rule,
-    state.batchSignals[index]? = some (.complete occurrence leave writes rule)) ∨
-    ∃ scope trigger ordinal, state.batchSignals[index]? = some (.compensationReady scope trigger ordinal)
+  ∀ index key, grouped index = some key → ((∃ occurrence leave writes rule,
+    state.batchSignals[index]? = some (.complete occurrence leave writes rule)) ∧
+      ∃ scope element ordinal, UnitKey.finishUnit? scope element ordinal = some key) ∨
+    ∃ scope trigger ordinal, state.batchSignals[index]? = some (.compensationReady scope trigger ordinal) ∧
+      ∃ record, state.slots.compensation.runMap.get? { scope, trigger } = some record ∧
+        UnitKey.readyUnit? scope (record.toRun { scope, trigger }).anchor? ordinal = some key
 
 /-- Keying every batch signal under its unit groups none. -/
 theorem groupsRoots_none (state : State) : GroupsRoots state fun _ => none :=

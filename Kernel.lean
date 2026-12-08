@@ -248,6 +248,7 @@ public import Kernel.Proofs.Compensation.Raise
 public import Kernel.Proofs.Compensation.Readiness
 public import Kernel.Proofs.Compensation.Registered
 public import Kernel.Proofs.Compensation.Relation
+public import Kernel.Proofs.Compensation.Roots
 public import Kernel.Proofs.Compensation.Triggers
 public import Kernel.Proofs.Concurrency
 public import Kernel.Proofs.Concurrency.Bridge

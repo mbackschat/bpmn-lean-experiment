@@ -4,7 +4,7 @@ public import Kernel.Laws.Registry
 public import Kernel.Proofs.Step
 public import Kernel.Proofs.Compensation.Hooks
 public import Kernel.Proofs.Compensation.Raise
-public import Kernel.Proofs.Compensation.Queued
+public import Kernel.Proofs.Compensation.Roots
 
 /-! # Proofs: the Compensation and Transaction lane under the registered hooks
 
@@ -885,5 +885,55 @@ theorem reaches_ready_fits (obligations : ReadinessHooks Registry.hooks) {ctx : 
       (owner.joins[ordinal]? = none ∧ ∃ context record, owner.running = [(context, record)]) :=
   queued_fits (reaches_registeredFormed reach formed between).1.2 (reaches_readied obligations reach ⟨formed.1, fits⟩ between).1.2
     (Laws.State.mem_allSignals_of found) member keyed
+
+/-! ## The readiness roots (#196 L2, the readiness half) -/
+
+/-- **A closure keeps the readiness roots apart** (`Step.settle`), by the walk of `settle_carries`. -/
+theorem settle_rooted {hooks : Hooks} (obligations : RootsHooks hooks) (phases : Laws.Step.Phases WellFormed)
+    (pipeline : Laws.Step.PipelinePhases WellFormed) (facts : Laws.Step.StateFacts)
+    (framing : Laws.Step.Framing hooks WellFormed) {ctx : Ctx} {fuel work : Nat} {log : Step.RunLog} {state : State}
+    {after : State × Step.RunLog} (holds : RootedInv ctx.program state) (between : Laws.Step.Between state)
+    (ran : Step.settle hooks ctx fuel work log state = .ok after) : RootedInv ctx.program after.1 ∧ Laws.Step.Between after.1 :=
+  Laws.Step.settle_carries obligations.contract (phases_rooted phases).toClosurePhases facts
+    (Laws.Step.complete_keeps obligations.contract (bodyPhases_rooted phases.toBodyPhases)
+      (pipelinePhases_rooted pipeline) facts)
+    framing (fun _ _ held => held.1) fuel work log state after holds between ran
+
+/-- **The readiness roots stay apart at every state the closure relation reaches** under the registered hooks,
+whichever enabled unit runs, from their obligations (`RootsHooks`). -/
+theorem reaches_rooted (obligations : RootsHooks Registry.hooks) {ctx : Ctx} {d d' : Option UnitKey}
+    {log log' : Step.RunLog} {state after : State} (reach : Concurrency.Reaches Registry.hooks ctx d log state d' log' after)
+    (holds : RootedInv ctx.program state) (between : Laws.Step.Between state) :
+    RootedInv ctx.program after ∧ Laws.Step.Between after :=
+  Concurrency.reaches_carries obligations.contract (phases_rooted Proofs.Step.phases).toClosurePhases
+    Proofs.State.stateFacts
+    (Laws.Step.complete_keeps obligations.contract (bodyPhases_rooted Proofs.Step.bodyPhases)
+      (pipelinePhases_rooted Proofs.Step.pipelinePhases) Proofs.State.stateFacts)
+    Proofs.Step.registered_framing (fun _ _ held => held.1) reach holds between
+
+/-- **A conclusion's readiness roots are fresh** (#196 L2, the readiness half): when the queued readiness work fits and
+the readiness roots are apart at the state a conclusion journalled, under hooks that keep both, every root the
+conclusion computes for a readiness work of its batch is queued nowhere and taken by no other signal of the batch
+(`readyRoot_fresh`), so `Step.conclude` fails with `group-key-collision` only over finish roots
+(`Laws.Step.conclude_collision`). -/
+theorem conclude_readyRoot_fresh {hooks : Hooks} (readiness : ReadinessHooks hooks) (rooted : RootsHooks hooks)
+    {ctx : Ctx} {unit : UnitKey} {cause : Cause} {element : Option ElementId} {owner : ScopeOccurrenceId}
+    {state notified written : State} {groups : List (Option UnitKey)}
+    (fits : ReadiedInv ctx.program (Step.journalDraft unit cause element owner state))
+    (roots : RootedInv ctx.program (Step.journalDraft unit cause element owner state))
+    (folded : state.draft.cancelled.foldlM (fun state occurrence => hooks.cancelled ctx occurrence state)
+      (Step.journalDraft unit cause element owner state) = .ok notified)
+    (wrote : hooks.written ctx state.writes notified = .ok written)
+    (keyed : written.batchSignals.mapM (fun signal => Step.groupKey? ctx written (Step.signalWork hooks ctx signal)) = .ok groups)
+    {index : Nat} {key : UnitKey} (found : groups[index]?.join = some key)
+    {scope : ScopeOccurrenceId} {trigger : OccurrenceName} {ordinal : Nat}
+    (queued : written.batchSignals[index]? = some (.compensationReady scope trigger ordinal)) :
+    key ∉ written.queuedSignals ∧ ∀ other, groups[other]?.join = some key → other = index :=
+  have keep := fun {inv : Program → State → Prop} (contract : Laws.Step.HookContract hooks inv)
+      (holds : inv ctx.program (Step.journalDraft unit cause element owner state)) =>
+    contract.written _ _ _ _ (Laws.Step.foldlM_keeps (fun _ _ _ kept ran => contract.cancelled _ _ _ _ kept ran) _ _ _
+      holds folded) wrote
+  readyRoot_fresh (keep readiness.contract fits).2 (keep rooted.contract roots).2 (Laws.Step.groupsRoots_of keyed) found
+    queued
 
 end Kernel.Proofs.Compensation

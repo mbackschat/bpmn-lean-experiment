@@ -641,6 +641,22 @@ theorem absorb_ok {hooks : Hooks} {ctx : Ctx} {before : Nat} {state after : Stat
     · exact .inl (Except.ok.inj ran).symm
   · exact .inl (Except.ok.inj ran).symm
 
+/-- The group roots `Step.conclude` computes for a batch are its completions' finish roots and its readiness works'
+roots (`GroupsRoots`), whether or not they are fresh. -/
+theorem groupsRoots_of {hooks : Hooks} {ctx : Ctx} {written : State} {groups : List (Option UnitKey)}
+    (keyed : written.batchSignals.mapM (fun signal => groupKey? ctx written (signalWork hooks ctx signal)) = .ok groups) :
+    GroupsRoots written fun index => groups[index]?.join := fun index key found => by
+  obtain ⟨signal, queued, grouped⟩ := groupKeys_each (fun _ _ => groupKey_keyed) keyed index key found
+  rcases grouped with ⟨completes, rooted⟩ | ⟨scope, trigger, ordinal, readied⟩
+  · cases signal <;> simp only [signalWork, Bool.false_eq_true] at completes
+    exact .inl ⟨⟨_, _, _, _, queued⟩, rooted⟩
+  · cases signal
+    case compensationReady =>
+      simp only [signalWork, Option.some.injEq, Prod.mk.injEq] at readied
+      obtain ⟨⟨rfl, rfl, rfl⟩, run⟩ := readied
+      exact .inr ⟨_, _, _, queued, run⟩
+    all_goals simp [signalWork] at readied
+
 /-- A committed transition journalled the draft under its unit, emptied the draft and the write log,
 told `Hooks.cancelled` of each cancelled occurrence in order, then `Hooks.written` of the writes, queued the batches
 under its unit, a body's finish and a compensation run's readiness under their group roots (`grouped`, DC30), and reset the issuer to the seed's (DC12). -/
@@ -664,12 +680,8 @@ theorem conclude_ok {hooks : Hooks} {ctx : Ctx} {unit : UnitKey} {cause : Cause}
   · cases ran
   rename_i passed
   obtain ⟨unqueued, apart⟩ := groupsFresh_spec (by simpa using passed)
-  refine ⟨notified, written, _, folded, wrote, ⟨fun index key found => ?_, fun index key found => ?_,
+  refine ⟨notified, written, _, folded, wrote, ⟨groupsRoots_of keyed, fun index key found => ?_,
     fun index key found inside => ?_, apart⟩, (Except.ok.inj ran).symm⟩
-  · obtain ⟨signal, queued, grouped⟩ := groupKeys_grouped keyed index key found
-    cases signal <;> simp only [signalWork, Bool.false_eq_true, Option.isSome_none, or_self] at grouped
-    · exact .inl ⟨_, _, _, _, queued⟩
-    · exact .inr ⟨_, _, _, queued⟩
   · rcases groupKeys_rooted keyed index key found with ⟨_, _, _, rooted⟩ | ⟨_, _, _, rooted⟩
     · exact Laws.State.finishUnit_apart rooted
     · exact Laws.State.readyUnit_apart rooted

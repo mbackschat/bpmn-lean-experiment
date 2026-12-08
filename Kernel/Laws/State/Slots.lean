@@ -508,6 +508,10 @@ theorem toRun_eq (record : RunRecord) (key : RunKey) : record.toRun key =
 theorem key_mk (run : CompensationRun) : run.key = { scope := run.scope, trigger := run.trigger } := by
   simp only [CompensationRun.key]
 
+/-- A run with no resume anchors its readiness roots at the occurrence it leaves (DC30). -/
+theorem anchor_unresumed {run : CompensationRun} (unresumed : run.resume = none) : run.anchor? = run.leave := by
+  simp only [CompensationRun.anchor?, unresumed]
+
 theorem toRecord_mk (run : CompensationRun) : run.toRecord =
     { pending := run.pending, running := run.running, leave := run.leave, resume := run.resume, joins := run.joins
       readied := run.readied } := by

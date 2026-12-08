@@ -298,7 +298,7 @@ theorem writeUnit_waits {hooks : Hooks} (obligations : WaitingHooks hooks) {ctx 
       have at_ : written.batchSignals[x.2]? = some x.1 := List.mem_zipIdx_iff_getElem?.mp member
       have fire : ∃ item fired, x.1 = .fire item fired := onlyFires _ (batch ▸ List.mem_of_getElem? at_)
       obtain ⟨item, fired, isFire⟩ := fire
-      rcases groups.1 x.2 root group with ⟨_, _, ⟨_, _, completes⟩⟩ | ⟨_, _, _, readies⟩
+      rcases groups.1 x.2 root group with ⟨⟨_, _, ⟨_, _, completes⟩⟩, -⟩ | ⟨_, _, _, ⟨readies, -⟩⟩
       · rw [at_, isFire] at completes; cases completes
       · rw [at_, isFire] at readies; cases readies
   refine ⟨fun o held => ?_, fun occurrence member => ?_, fun k' signal found => ?_, fun k' other apart => ?_⟩
