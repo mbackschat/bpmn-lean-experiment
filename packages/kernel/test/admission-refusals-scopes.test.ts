@@ -311,3 +311,18 @@ test("scopes: a process-level child two called processes list is refused as il.r
 test("scopes: a Compensation Event Sub-Process handling the Sub-Process holding it is admitted", () => {
   assert.equal(refusalOf(compensationEventSubProcess(base())), null);
 });
+
+test("scopes: two Scopes each naming the other as parent are refused as il.reference", () => {
+  // No source reads to a parent cycle, yet each Scope lists the other, so membership alone admits it; the admission
+  // readers that walk a parent chain on a fuel bound would answer for an unfinished chain.
+  const level = (id: string, parent: string): Json[] =>
+    [scope(id, "embedded", {}, {}, parent), start(`${id}S`, null, [], id), end(`${id}E`, "none", id)];
+  const cycle = (outer: string, inner: string): Json =>
+    withFlows(append(base(), ...level(outer, inner), ...level(inner, outer)),
+      flow(`${outer}f`, `${outer}S`, `${outer}E`), flow(`${inner}f`, `${inner}S`, `${inner}E`));
+  assert.equal(refusalOf(cycle("A", "B")), "il.reference");
+  // The control: the same two Scopes nested once, the outer at the process level beside the base path.
+  const nested = withFlows(append(base(), scope("A", "embedded"), start("AS", null, [], "A"), end("AE", "none", "A"),
+    ...level("B", "A")), flow("Af", "AS", "AE"), flow("Bf", "BS", "BE"));
+  assert.equal(refusalOf(nested), null);
+});

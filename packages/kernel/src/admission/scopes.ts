@@ -190,12 +190,26 @@ export function scope(program: Program, header: Header, payload: ScopePayload): 
 }
 
 /**
+ * Whether the parent chain from `parent` reaches the process level within `fuel` Scopes, each an element of the program.
+ * A chain that runs out of fuel, or names no element, answers false: the check fails closed.
+ */
+export function rooted(program: Program, fuel: number, parent: ElementId | null): boolean {
+  if (parent === null) return true;
+  if (fuel === 0) return false;
+  const element = programElement(program, parent);
+  return element !== null && rooted(program, fuel - 1, elementHeader(element).parent);
+}
+
+/**
  * Every parent is a Scope that lists the element as a child, every child a Scope lists, an element or a boundary of one,
  * sits in that Scope, and a called process lists only process-level children that no other called process lists: an
  * element outside its parent's list, or listed by a Scope it does not sit in, would be begun or cleared by one owner and
  * not the other, and a child two processes list would run in the first that lists it (`programProcessOf`), breaking
- * `Proofs.Former.ReferencesPlaced.processChildren` for the second. Where a compensation handler sits is `flow.ts`
- * `handlerReference`.
+ * `Proofs.Former.ReferencesPlaced.processChildren` for the second. Every parent chain reaches the process level within
+ * fewer elements than the program holds (`rooted`): a chain longer than that repeats an element, a parent cycle no source
+ * reads to, which Scopes listing each other would otherwise pass, and on which every reader that climbs a parent chain
+ * on a fuel bound of the element count would answer for a chain cut short (`Kernel.Laws.Admission.Scopes`). Where a
+ * compensation handler sits is `flow.ts` `handlerReference`.
  */
 export function membership(program: Program): string | null {
   const parentOf = (id: ElementId): ElementId | null | undefined => {
@@ -218,7 +232,8 @@ export function membership(program: Program): string | null {
   const called = (process: CalledProcess): boolean => process.children.every((child) => parentOf(child) === null);
   const shared = program.processes.some((process, index) =>
     program.processes.some((other, otherIndex) => index !== otherIndex && process.children.some((child) => other.children.includes(child))));
-  const resolved = program.elements.every(member) && program.elements.every(lists) && program.processes.every(called) && !shared;
+  const acyclic = program.elements.every((element) => rooted(program, Math.max(program.elements.length - 1, 0), elementHeader(element).parent));
+  const resolved = program.elements.every(member) && program.elements.every(lists) && program.processes.every(called) && !shared && acyclic;
   return resolved ? null : "il.reference";
 }
 

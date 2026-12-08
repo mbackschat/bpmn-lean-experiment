@@ -14,7 +14,8 @@ ending a Conditional subscription reads its condition's names whatever the value
 other owners' guarded types give the walk (`Kernel.AdmissionRegistry.reading`) appear as constructor hypotheses on
 `Work`, `Throw`, `Trigger`, `ScopeKind` and `MultiInstanceMode`, never as a match. The relations assume admission's
 well-formed IL: identifiers unique (`il.reference`) and parents that resolve to enclosing Scopes
-(`Admission.Scopes.membership`), so the parent chain is finite. Nothing executable imports this module.
+(`Admission.Scopes.membership`), so the parent chain is finite (`ChainEnds`, which membership's `rooted` check
+establishes). Nothing executable imports this module.
 -/
 
 @[expose] public section
@@ -31,6 +32,12 @@ inductive Within (program : Program) : ElementId → ElementId → Prop where
       element.header.parent = some outer → Within program inner outer
   | trans {inner middle outer : ElementId} : Within program inner middle → Within program middle outer →
       Within program inner outer
+
+/-- `parent`'s chain reaches the process level within `fuel` Scopes, each an element the program holds. -/
+inductive ChainEnds (program : Program) : Nat → Option ElementId → Prop where
+  | top {fuel : Nat} : ChainEnds program fuel none
+  | up {fuel : Nat} {id : ElementId} {element : Element} : program.element? id = some element →
+      ChainEnds program fuel element.header.parent → ChainEnds program (fuel + 1) (some id)
 
 /-- `ancestor` is an element enclosing `element`. -/
 def Ancestor (program : Program) (element ancestor : Element) : Prop :=
