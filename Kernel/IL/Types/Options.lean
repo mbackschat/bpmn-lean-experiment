@@ -642,8 +642,8 @@ structure ProfileOptions where
   element type outside its entry's `readOn`; every other is refused (`extension.retained`). The reader derives it from
   the selected relations, each stating why the item has no effect at the observation boundary where it passes: CIB-AGR-0034
   (`historyTimeToLive`), CIB-AGR-0035 (`isStartableInTasklist`), CIB-AGR-0036 (the Camunda Modeler's
-  `executionPlatform` and its version), CIB-AGR-0037 (`camunda:properties`) and CIB-AGR-0038 (CIB's Java and external
-  task implementation attributes). -/
+  `executionPlatform` and its version), CIB-AGR-0037 (`camunda:properties`) and CIB-AGR-0038 (every other Camunda
+  attribute). -/
   inertExtensions : List InertExtension := []
 
 end Kernel
