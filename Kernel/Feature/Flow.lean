@@ -49,7 +49,7 @@ def condition (ctx : Ctx) (context : EvalContext) (candidate : FlowId) : Except 
       | .value result =>
         match result with
         | .bool value => .ok value
-        -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+        -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
         | .double _ | .date _ => .error (.unsupported "value-kind")
         | .null | .int _ | .decimal _ _ | .string _ | .stringList _ | .list _ | .map _ =>
           .error (.rolledBack "condition-not-boolean")

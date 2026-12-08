@@ -89,7 +89,7 @@ export function fromValue(value: Value): Eval<JVal> {
       return ok({ tag: JValTag.Decimal, coefficient: value.coefficient, scale: BigInt(value.scale) });
     case ValueTag.Double:
     case ValueTag.Date:
-      // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       return unsupported("value-kind");
     case ValueTag.String:
       return ok(text(value.value));

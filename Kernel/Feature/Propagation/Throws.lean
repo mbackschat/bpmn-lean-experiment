@@ -79,7 +79,7 @@ def thrownAddress (ctx : Ctx) (context : EvalContext) (record : SignalThrow) : E
       | .string text => .ok (.named text)
       -- dynamic-only: the evaluated name is the run's data.
       | .null => .error (.unsupported "signal-name-null")
-      -- dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+      -- dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
       | .double _ | .date _ => .error (.unsupported "value-kind")
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)

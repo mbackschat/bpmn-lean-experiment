@@ -153,7 +153,7 @@ function resolveName(ctx: Ctx, context: EvalContext, name: ValueSource | null): 
               return failed(FailureTag.Unsupported, "message-name-empty");
             case ValueTag.Double:
             case ValueTag.Date:
-              // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+              // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
               return failed(FailureTag.Unsupported, "value-kind");
             case ValueTag.Bool:
             case ValueTag.Int:
@@ -209,7 +209,7 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
                   return failed(FailureTag.Unsupported, "signal-name-empty");
                 case ValueTag.Double:
                 case ValueTag.Date:
-                  // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+                  // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
                   return failed(FailureTag.Unsupported, "value-kind");
                 case ValueTag.Bool:
                 case ValueTag.Int:
@@ -261,7 +261,7 @@ function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<r
               return committed([evaluation.result.value, true]);
             case ValueTag.Double:
             case ValueTag.Date:
-              // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+              // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
               return failed(FailureTag.Unsupported, "value-kind");
             case ValueTag.Null:
             case ValueTag.Bool:

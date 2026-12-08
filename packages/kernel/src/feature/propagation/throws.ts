@@ -181,7 +181,7 @@ function thrownAddress(ctx: Ctx, context: EvalContext, record: SignalThrow): Res
                   return failed(FailureTag.Unsupported, "signal-name-null");
                 case ValueTag.Double:
                 case ValueTag.Date:
-                  // dynamic-only: no admitted run holds a Double or a Date until A3 fills them
+                  // dynamic-only: admission refuses every Double and Date source (`value.double`, `value.date`)
                   return failed(FailureTag.Unsupported, "value-kind");
                 case ValueTag.Bool:
                 case ValueTag.Int:
