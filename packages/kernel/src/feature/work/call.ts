@@ -111,7 +111,7 @@ export function invoke(ctx: Ctx, header: Header, payload: ActivityPayload, work:
   const process = calledProcess(ctx, header, work);
   if (!process.ok) return process;
   const children = programProcessChildren(ctx.program, process.value);
-  // dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
+  // dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
   const inputs = copy(ctx, "call-input-unavailable", evalContext(state, ctx.program, occurrence.scope), work.inputs);
   if (!inputs.ok) return inputs;
   const businessKey = ctxEvaluateBusinessKey(
@@ -137,7 +137,7 @@ export function returnFromCall(
   owner: Occurrence,
   state: State,
 ): Outcome {
-  // dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
+  // dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
   const outputs = copy(ctx, "call-output-unavailable", evalContext(state, ctx.program, root.id), work.outputs);
   if (!outputs.ok) return outputs;
   return committed(signal(state, completeSignal(owner.id, leaveOutgoing, outputs.value, WriteRule.Outward)));

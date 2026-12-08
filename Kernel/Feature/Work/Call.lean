@@ -55,7 +55,7 @@ def invoke (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : Cal
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): an identifier grows with its chain of Calls
   let process ← calledProcess ctx header work
   let children := ctx.program.processChildren process
-  -- dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
+  -- dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
   let inputs ← copy ctx "call-input-unavailable" (state.evalContext ctx.program occurrence.scope) work.inputs
   let businessKey ← ctx.evaluateBusinessKey (state.evalContext ctx.program occurrence.scope) "call-business-key-type"
     work.businessKeys.getLast?
@@ -72,7 +72,7 @@ def invoke (ctx : Ctx) (header : Header) (payload : ActivityPayload) (work : Cal
 /-- The body of `Hooks.completeCall`: return from the idle called instance whose root is `root`. -/
 def returnFromCall (ctx : Ctx) (_ : Header) (_ : ActivityPayload) (work : CallWork) (root : ScopeOccurrence)
     (owner : Occurrence) (state : State) : Outcome := do
-  -- dynamic-only(mechanism PLAN:A4): whether a source is set is the run's data
+  -- dynamic-only(mechanism PLAN:A5): whether a source is set is the run's data
   let outputs ← copy ctx "call-output-unavailable" (state.evalContext ctx.program root.id) work.outputs
   .ok (state.signal (.complete owner.id .outgoing outputs .outward))
 
