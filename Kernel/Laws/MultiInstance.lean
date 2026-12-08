@@ -3,7 +3,6 @@ module
 public import Kernel.Laws.MultiInstance.Rules
 public import Kernel.Laws.MultiInstance.Entering
 public import Kernel.Laws.MultiInstance.Opening
-public import Kernel.Laws.IL
 public import Kernel.Feature.MultiInstance
 import all Kernel.Feature.MultiInstance
 

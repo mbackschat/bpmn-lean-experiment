@@ -228,6 +228,12 @@ theorem element?_mem {program : Program} {id : ElementId} {element : Element} (f
   unfold Program.element? at found
   exact List.mem_of_find?_eq_some found
 
+/-- The element `Program.element?` finds under one identifier it finds under its own. -/
+theorem element?_self {program : Program} {id : ElementId} {element : Element}
+    (found : program.element? id = some element) : program.element? element.header.id = some element := by
+  rw [element?_header found]
+  exact found
+
 /-- `Program.element?` finds an element under the identifier of each of the program's elements. -/
 theorem element?_isSome {program : Program} {element : Element} (member : element ∈ program.elements) :
     (program.element? element.header.id).isSome := by
@@ -347,6 +353,50 @@ theorem mem_siblings {program : Program} {header : Header} {element : Element}
   split at member
   · exact mem_processChildren member
   · exact mem_children member
+
+/-- The flows a token leaving `element` continues on (`Kernel.onward`): its outgoing flows, and for a throwing Link the
+outgoing flows of a catching Link of its name among its siblings. -/
+theorem mem_onward_iff {program : Program} {element : Element} {flow : FlowId} :
+    flow ∈ onward program element ↔ flow ∈ element.outgoing ∨
+      ∃ header payload name other, element.event? = some (header, payload) ∧ payload.linkThrow? = some name ∧
+        other ∈ program.siblings header ∧ other.event?.bind (·.2.linkCatch?) = some name ∧ flow ∈ other.outgoing := by
+  unfold onward
+  cases event : element.event? with
+  | none => simp
+  | some found =>
+    obtain ⟨header, payload⟩ := found
+    cases link : payload.linkThrow? with
+    | none => simp [link]
+    | some name =>
+      simp only [Option.bind_some, link, Option.map_some, Option.getD_some, List.mem_append, List.mem_flatMap]
+      constructor
+      · rintro (outgoing | ⟨other, sibling, inside⟩)
+        · exact .inl outgoing
+        · by_cases caught : (other.event?.bind (·.2.linkCatch?)) = some name
+          · exact .inr ⟨header, payload, name, other, rfl, link, sibling, caught, by simpa [caught] using inside⟩
+          · simp [caught] at inside
+      · rintro (outgoing | ⟨thrower, thrown, linkName, ⟨other, same, named, ⟨sibling, caught, inside⟩⟩⟩)
+        · exact .inl outgoing
+        · simp only [Option.some.injEq, Prod.mk.injEq] at same
+          obtain ⟨rfl, rfl⟩ := same
+          rw [link, Option.some.injEq] at named
+          subst named
+          exact .inr ⟨other, sibling, by simpa [caught] using inside⟩
+
+/-- A child an occurrence of the Scope `id` begins on entry (`Program.enteredChildren`): a start Event, or without one a
+child that begins implicitly. -/
+theorem mem_enteredChildren {program : Program} {id : ElementId} {child : Element}
+    (member : child ∈ program.children (some id))
+    (begins : child.start?.isSome = true ∨
+      ((program.children (some id)).any (·.start?.isSome) = false ∧ child.beginsImplicitly = true)) :
+    child ∈ program.enteredChildren id := by
+  unfold Program.enteredChildren
+  rcases begins with start | ⟨none, implicit⟩
+  · have some : (program.children (some id)).any (·.start?.isSome) = true := List.any_eq_true.mpr ⟨child, member, start⟩
+    simp only [some, ite_true]
+    exact List.mem_filter.mpr ⟨member, start⟩
+  · simp only [none, Bool.false_eq_true, ite_false]
+    exact List.mem_filter.mpr ⟨member, implicit⟩
 
 /-- An Event Sub-Process kind's start subscription is the one it carries. -/
 theorem start?_eventSubProcess (start : Subscription) (interrupting : Bool) :

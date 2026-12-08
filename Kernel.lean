@@ -57,6 +57,7 @@ public import Kernel.IL.Types.Options
 public import Kernel.IL.Types.Recurrence
 public import Kernel.IL.Types.Reference
 public import Kernel.IL.Types.Work
+public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Profile
 public import Kernel.Laws.Admission.Subscriptions
 public import Kernel.Laws.AdmissionRegistry
