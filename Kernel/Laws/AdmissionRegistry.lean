@@ -1,7 +1,13 @@
 module
 
 public import Kernel.AdmissionRegistry
+public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Profile
+import Kernel.Laws.Admission.MultiInstance
+import Kernel.Laws.Admission.Propagation
+import Kernel.Laws.Admission.Scopes
+import Kernel.Laws.Admission.Subscriptions
+import Kernel.Laws.Admission.Work
 import all Kernel.AdmissionRegistry
 
 /-! # Laws of the admission registry
@@ -9,6 +15,10 @@ import all Kernel.AdmissionRegistry
 What every admitted program satisfies because admission refused the alternative, for the proofs that take it as a
 premise rather than a guard over the profile catalog: a program carries its options as free IL data, so a forged option
 set is caught here, whatever profile, if any, produced it.
+
+KD4's bridges meet here: the closure walk's `reading` states what the law states of every guarded type it reads, each
+field by its owner's bridge (`faithful`), and an admitted program's identifiers are its own (`canonical_of_admit`), so
+the walk checker is sound on every admitted program with no other premise (`checkedWalk_sound_admitted`).
 -/
 
 public section
@@ -52,5 +62,92 @@ theorem orderFree_of_admit {program : Program} (admitted : AdmissionRegistry.adm
   cases found : Admission.Profile.options reach program.options with
   | none => trivial
   | some code => simp [Check.findings, unlocated, reach, found] at passed
+
+/-! ## The walk checker on admitted programs (KD4) -/
+
+/-- An admitted program passed `il.reference`. -/
+theorem references_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Admission.Flow.references program = [] := by
+  have passed := findings_nil_of_admit admitted .references (by simp [Check.sequence])
+  simpa only [Check.findings, List.map_eq_nil_iff] using passed
+
+/-- An admitted program passed Scope membership. -/
+theorem membership_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Admission.Scopes.membership program = none := by
+  have passed := findings_nil_of_admit admitted .membership (by simp [Check.sequence])
+  refine Option.eq_none_iff_forall_ne_some.mpr fun code found => ?_
+  simp [Check.findings, unlocated, found] at passed
+
+/-- **The identifier bridge.** An admitted program's elements and boundaries are the ones their identifiers look up. -/
+theorem canonical_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.Admission.Flow.Canonical program :=
+  Laws.Admission.Flow.canonical_of_references (references_of_admit admitted)
+
+/-- **The reading bridges.** The closure walk's `reading` states what the law states of every guarded type it reads, each
+field by the bridge of the admission that owns it: Work's and Propagation's raises, Subscriptions' catches and
+compensation starts, Propagation's compensating throws, Multi-Instance's empty and next instances; writes are
+`Kernel.writes` and `catchWrites` themselves. It holds of every program, admitted or not. -/
+theorem faithful (program : Program) : Laws.Admission.Flow.Faithful (reading program) program where
+  raises := by
+    intro element raising
+    rcases raising with ⟨work, ⟨header, payload, has, rfl⟩, kind⟩ | ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
+    · simp only [reading, has, Option.map_some, Option.any_some, Laws.Admission.Work.traits_raises kind, Bool.true_or]
+    · have raises := Laws.Admission.Propagation.throwReading_raises (options := program.options) (site := {})
+        (cancelSite := .caught) ⟨Laws.IL.effect?_message, Laws.IL.effect?_none, Laws.IL.effect?_signal,
+          Laws.IL.effect?_compensation, Laws.IL.effect?_terminate, Laws.IL.effect?_unlisted⟩ kind
+      simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some, raises, Bool.or_true]
+  catchesRaise subscription catches := by
+    simp only [reading]
+    exact Laws.Admission.Subscriptions.catchView_raised catches
+  compensates := by
+    rintro element ⟨thrown, ⟨header, payload, has, throwing⟩, kind⟩
+    simp only [reading, has, Option.bind_some, throwing, Option.map_some, Option.any_some]
+    exact Laws.Admission.Propagation.throwReading_compensates kind
+  compensationStart subscription := by
+    simp only [reading]
+    exact Laws.Admission.Subscriptions.compensates_iff
+  mayRunNone := by
+    rintro element ⟨loop, looped, none⟩
+    have looped : element.envelope?.bind (·.multiInstance) = some loop := looped
+    simp only [reading, looped, Option.any_some]
+    exact Laws.Admission.MultiInstance.mayRunNone_of none
+  nextInstance := by
+    rintro element ⟨loop, looped, next⟩
+    have looped : element.envelope?.bind (·.multiInstance) = some loop := looped
+    simp only [reading, looped, Option.any_some]
+    exact Laws.Admission.MultiInstance.beginsNext_of next
+  writes element := by simp only [reading]
+  boundaryWrites boundary := by simp only [reading]
+
+/-- **KD4 on admitted programs.** The closure walk's answer, when the checker accepts it, holds every visit the law's
+walk reaches from its starts, on every program admission admits: the checker's soundness
+(`Kernel.Laws.Admission.Flow.checkedWalk_sound`) with its identifier and reading premises discharged. `walked` and
+`started` say which law walk the admission walk is, not what the program must satisfy. -/
+theorem checkedWalk_sound_admitted {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {walk : Admission.Flow.Walk} {begun : List Admission.Flow.Visit}
+    (checked : (Admission.Flow.checkedWalk (reading program) program walk begun).checked = true)
+    {unit : Laws.Flow.WorkUnit} (walked : unit.walk = Laws.Admission.Flow.lawWalk walk)
+    (started : ∀ visit, unit.start visit → Laws.Admission.Flow.Seated program visit ∧
+      ∃ first ∈ begun, Admission.Flow.visitKey first = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit))
+    {visit : Laws.Flow.Visit} (reached : Laws.Flow.Reaches program unit visit) :
+    ∃ member ∈ (Admission.Flow.checkedWalk (reading program) program walk begun).visits,
+      Admission.Flow.visitKey member = Admission.Flow.visitKey (Laws.Admission.Flow.ofLaw visit) :=
+  Laws.Admission.Flow.checkedWalk_sound (canonical_of_admit admitted) (faithful program) checked walked started reached
+
+/-- The order checks' bare `ancestors` search is settled on an admitted program: at the element count, the fuel they give
+it, it answers what it answers at any larger fuel. -/
+theorem ancestors_settled_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {element : Element} (seated : element ∈ program.elements) {more : Nat} (bound : program.elements.length ≤ more) :
+    Admission.Flow.ancestors program more element.header.parent =
+      Admission.Flow.ancestors program program.elements.length element.header.parent :=
+  Laws.Admission.Flow.ancestors_admitted
+    (Laws.Admission.Scopes.membership_chainEnds (membership_of_admit admitted)) seated bound
+
+/-- The order checks' bare `reaches` search is settled on an admitted program, whose flows' targets all resolve. -/
+theorem reaches_settled_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {sources : List ElementId} {target : ElementId} :
+    ∀ {fuel : Nat}, program.elements.length + 1 ≤ fuel →
+      Laws.Admission.Flow.reachesAt program fuel sources target = Admission.Flow.reaches program sources target :=
+  Laws.Admission.Flow.reaches_settled (Laws.Admission.Flow.references_resolve (references_of_admit admitted))
 
 end Kernel.Laws.AdmissionRegistry

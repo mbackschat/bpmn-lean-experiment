@@ -767,8 +767,9 @@ theorem flatMap_congr {α β : Type} {first second : α → List β} :
       flatMap_congr fun item inside => same item (List.mem_cons_of_mem _ inside)]
 
 /-- A Scope's typed view carries its element's own header, which `Kernel.Laws.Step.scope?_header` proves as `Element`'s
-dispatch owner; guard 15's importer limit keeps that module out of this one's imports, so a statement that needs the
-fact takes it as this premise, which every program meets. -/
+dispatch owner. That module is at guard 15's limit of five direct importers, so neither this module nor
+`Kernel.Laws.AdmissionRegistry` imports it, and a statement that needs the fact takes it as this premise, which every
+program meets. -/
 @[expose] def ScopesHeaded (program : Program) : Prop :=
   ∀ element ∈ program.elements, ∀ header payload, element.scope? = some (header, payload) → element.header = header
 

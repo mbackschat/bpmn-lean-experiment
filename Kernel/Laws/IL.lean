@@ -201,6 +201,24 @@ theorem call?_script (work : ScriptWork) : (Work.script work).call? = none := by
 
 theorem call?_rule (work : RuleWork) : (Work.rule work).call? = none := by simp only [Work.call?]
 
+/-- A bound Message throw opens its binding's effect, and a throw that raises nothing opens none: what
+`Kernel.Laws.Admission.Propagation.throwReading_raises` reads of `Throw.effect?`, whose body only this module sees. -/
+theorem effect?_message (payload : MessageThrow) : (Throw.message payload).effect? = payload.binding := by
+  simp only [Throw.effect?, throwView]
+
+theorem effect?_none : Throw.none.effect? = none := by simp only [Throw.effect?, throwView]
+
+theorem effect?_signal (payload : SignalThrow) : (Throw.signal payload).effect? = none := by
+  simp only [Throw.effect?, throwView]
+
+theorem effect?_compensation (payload : CompensationThrow) : (Throw.compensation payload).effect? = none := by
+  simp only [Throw.effect?, throwView]
+
+theorem effect?_terminate : Throw.terminate.effect? = none := by simp only [Throw.effect?, throwView]
+
+theorem effect?_unlisted (form : UnlistedThrow) : (Throw.unlisted form).effect? = none := by
+  simp only [Throw.effect?, throwView]
+
 /-! ## Where a reserved identifier comes from
 
 What a reservation's element (`State.reserve`) may be, for the records that require it of a feature's reservations

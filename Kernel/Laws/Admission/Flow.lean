@@ -465,6 +465,80 @@ theorem checkedWalk_sound {reading : Reading} {program : Program} (canonical : C
     ∃ member ∈ (checkedWalk reading program walk begun).visits, visitKey member = visitKey (ofLaw visit) :=
   walkChecked_sound canonical faithful checked walked started reached
 
+/-! ## Admission's well-formed IL -/
+
+/-- A list `eraseDups` keeps whole has no duplicate. -/
+theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] :
+    ∀ {bound : Nat} {list : List α}, list.length ≤ bound →
+      list.eraseDups.length ≤ list.length ∧ (list.eraseDups.length = list.length → list.Nodup)
+  | _, [], _ => ⟨by simp only [List.eraseDups_nil, List.length_nil, Nat.le_refl], fun _ => List.nodup_nil⟩
+  | 0, _ :: _, short => absurd short (by simp only [List.length_cons, Nat.le_zero_eq, Nat.add_one_ne_zero,
+      not_false_eq_true])
+  | bound + 1, first :: rest, short => by
+    have filtered := List.length_filter_le (fun other => !other == first) rest
+    have inner := eraseDups_nodup (bound := bound) (list := rest.filter fun other => !other == first)
+      (Nat.le_trans filtered (by simp only [List.length_cons] at short; omega))
+    rw [List.eraseDups_cons, List.length_cons, List.length_cons]
+    refine ⟨by omega, fun same => ?_⟩
+    have whole : (rest.filter fun other => !other == first).length = rest.length := by omega
+    have kept := List.length_filter_eq_length_iff.mp whole
+    have restNodup := inner.2 (by omega)
+    rw [List.filter_eq_self.mpr kept] at restNodup
+    refine List.nodup_cons.mpr ⟨fun inside => ?_, restNodup⟩
+    have clash := kept first inside
+    simp only [BEq.rfl, Bool.not_true, Bool.false_eq_true] at clash
+
+theorem nodup_of_distinct {α : Type} [DecidableEq α] {list : List α}
+    (holds : Kernel.Admission.Flow.distinct list = true) : list.Nodup := by
+  unfold Kernel.Admission.Flow.distinct at holds
+  exact (eraseDups_nodup (Nat.le_refl _)).2 (beq_iff_eq.mp holds)
+
+theorem unique_of_nodup_map {α β : Type} {key : α → β} :
+    ∀ {list : List α}, (list.map key).Nodup → ∀ first ∈ list, ∀ second ∈ list, key first = key second → first = second
+  | [], _ => by simp only [List.not_mem_nil, false_implies, implies_true]
+  | head :: tail, distinct => by
+    rw [List.map_cons, List.nodup_cons] at distinct
+    intro first inFirst second inSecond same
+    rcases List.mem_cons.mp inFirst with rfl | laterFirst <;> rcases List.mem_cons.mp inSecond with rfl | laterSecond
+    · rfl
+    · exact absurd (List.mem_map.mpr ⟨second, laterSecond, same.symm⟩) distinct.1
+    · exact absurd (List.mem_map.mpr ⟨first, laterFirst, same⟩) distinct.1
+    · exact unique_of_nodup_map distinct.2 first laterFirst second laterSecond same
+
+/-- The identifiers `references` reads of the program's boundaries are those of its boundary list. -/
+theorem boundaryIds_eq {program : Program} :
+    (program.elements.flatMap fun element => (element.envelope?.map (·.boundaries.map (·.id))).getD []) =
+      (program.elements.flatMap fun element => (element.envelope?.map (·.boundaries)).getD []).map (·.id) := by
+  rw [List.map_flatMap]
+  refine flatMap_congr fun element _ => ?_
+  cases element.envelope? <;> rfl
+
+/-- **The identifier bridge (KD4).** A program `references` admits is `Canonical`: its element and boundary
+identifiers are distinct (`il.reference`), so each looks up its own element or boundary. -/
+theorem canonical_of_references {program : Program} (admitted : Kernel.Admission.Flow.references program = []) :
+    Canonical program := by
+  unfold Kernel.Admission.Flow.references at admitted
+  dsimp only at admitted
+  split at admitted
+  · rename_i holds
+    simp only [Bool.and_eq_true] at holds
+    have ids := List.nodup_append.mp (nodup_of_distinct holds.1.1.1.1.1)
+    rw [boundaryIds_eq] at ids
+    refine ⟨fun element member => element?_unique member rfl fun other inside named =>
+      unique_of_nodup_map ids.1 other inside element member named, ?_⟩
+    intro host hosted envelope has boundary inside
+    have listed : boundary ∈ program.elements.flatMap fun element => (element.envelope?.map (·.boundaries)).getD [] :=
+      List.mem_flatMap.mpr ⟨host, hosted, by simp only [has, Option.map_some, Option.getD_some]; exact inside⟩
+    obtain ⟨⟨found, located⟩, looked⟩ := Option.isSome_iff_exists.mp (boundary?_isSome hosted has inside)
+    obtain ⟨foundIn, foundEnvelope, declared⟩ := boundary?_declared looked
+    obtain ⟨foundHas, foundInside, named⟩ := declared
+    have foundListed : located ∈ program.elements.flatMap fun element =>
+        (element.envelope?.map (·.boundaries)).getD [] :=
+      List.mem_flatMap.mpr ⟨found, foundIn, by simp only [foundHas, Option.map_some, Option.getD_some]; exact foundInside⟩
+    refine ⟨found, ?_⟩
+    rw [looked, unique_of_nodup_map ids.2.1 located foundListed boundary listed named]
+  · cases admitted
+
 /-! ## Flow targets -/
 
 /-- A program `references` admits resolves every flow's target, which bounds `reaches`' rounds (`reaches_settled`). -/
