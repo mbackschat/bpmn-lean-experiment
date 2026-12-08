@@ -321,6 +321,26 @@ const rejoined = (name: string) => {
     flow("j1", "J1", "W1"), flow("w1", "W1", "E1"), flow("j2", "J2", "W2"), flow("w2", "W2", "E2"), ...firstInner, ...secondInner]);
 };
 
+/**
+ * A root Parallel fork into the User Tasks `U1`, `U2` and `U3`: `U1` parks at the Inclusive join `J1`, `U2` at the
+ * Parallel join `J2`, and `U3`'s Exclusive Gateway `G` sends its token to either. Once it sends it to `J2`, `U3`'s closure
+ * fills `J2` and leaves `J1` ready with no arrival of its own, so the quiescent closure offers both. Each fork branch stops
+ * at its User Task, so no split holds the joins' continuations apart: `J1` leads to a writer of `outcome`, `J2` to one
+ * of `name`.
+ */
+const rejoinedBeside = (name: string) => {
+  const [first, firstInner] = writer("W1", "outcome", "one");
+  const [second, secondInner] = writer("W2", name, "two");
+  return model([start("S"), gateway("F", "parallel"), activity("U1", userWork()), activity("U2", userWork()),
+    activity("U3", userWork()), gateway("G", { exclusive: { candidates: ["g1", "g2"], default: null } }),
+    gateway("J1", { inclusive: { candidates: [], default: null } }), gateway("J2", "parallel"), ...first, ...second,
+    end("E1"), end("E2")],
+  [flow("f1", "S", "F"), flow("f2", "F", "U1"), flow("f3", "F", "U2"), flow("f4", "F", "U3"), flow("u1", "U1", "J1"),
+    flow("u2", "U2", "J2"), flow("u3", "U3", "G"), flow("g1", "G", "J1", simpleBoolean()),
+    flow("g2", "G", "J2", simpleBoolean()), flow("j1", "J1", "W1"), flow("w1", "W1", "E1"), flow("j2", "J2", "W2"),
+    flow("w2", "W2", "E2"), ...firstInner, ...secondInner]);
+};
+
 const rows: Row[] = [
   {
     code: "flow.concurrentWrite",
@@ -453,6 +473,12 @@ const rows: Row[] = [
     description: "two Inclusive joins one quiescent closure offers again, whose continuations write the same name",
     mutate: rejoined("outcome"),
     control: rejoined("other"),
+  },
+  {
+    code: "flow.concurrentWrite",
+    description: "an Inclusive join and a Parallel join one quiescent closure offers together, whose continuations write the same name",
+    mutate: rejoinedBeside("outcome"),
+    control: rejoinedBeside("other"),
   },
 ];
 

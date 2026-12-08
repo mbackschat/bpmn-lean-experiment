@@ -12,10 +12,12 @@ units enabled together there part at two siblings of one fan-out (`paired_enable
 mechanism, and under `Laws.Flow.Apart` what they do meets the diamond's premise (`apart'_enabled`).
 
 The ghost is per closure (review F5): a committed state holds no active item, so the start's are the input micro-step's
-births, and a parked arrival, which persists across commits, carries no lineage. It is enabled only once nothing active
-is live (`quiet_of_offer`), so it never runs beside an active item (`not_together_mixed`), and its offer is a birth from
-the arrival alone at the rule's root for it (`Rule.rooted`). Two parked arrivals offered together are L1's re-offer
-argument's, paired per join activation at the re-offer fan-out with no history (`ParkedRejoin`).
+births, and a parked arrival, which persists across commits, carries no lineage the invariant reads. It is enabled only
+once nothing active is live (`quiet_of_offer`), so it never runs beside an active item (`not_together_mixed`), and its
+offer is a birth from the arrival alone at the rule's root for it (`Rule.rooted`). Two parked arrivals offered together
+are L1's re-offer argument's, paired over the derived ghost too (`ParkedRejoin`, `paired_offered`), with no lineage
+carried across commits: a ready Parallel join holds an arrival parked in the closure, and the re-offer fan-out pairs an
+Inclusive join.
 
 The ghost is the derivation's own (KD8, T4e), with no second step function: K5b fixes one `Rule` per closure, the
 lineages at its start and the ghost `Birth` each committed unit run is, and `Derived` is the closure relation carrying
@@ -236,8 +238,11 @@ hooks the kind runs): at every state derived from the closure's start, each comm
 rule's birth, valid from the derived lineages; an offer, which runs only once nothing active is live
 (`quiet_of_offer`), is the rule's birth from the offered arrival alone at its root; a run with no item, the instance's
 completion, leaves the invariant holding under the rule's completion lineages. A `Birth.Valid`'s `kept` clause is #163's
-provenance obligation (`Birth.Provenance`), met by every kind but a closing join's offer by `Birth.provenance_whole`.
-What the idle gate's cascade reads beyond it, in a token's drain only, is `Idle.GroupDrains`. -/
+provenance obligation (`Birth.Provenance`), met by every kind but an offer by `Birth.provenance_whole`, and by an offer
+vacuously: nothing active is live beside it (`quiet_of_offer`), so every active item after it is born or re-rooted. L0's
+safety of the shapes #163 widens is that quiescence; the obligation's parked half, an arrival of the closed block left
+parked once its join fires, is L1's, paired with a join offered beside it only through `ParkedRejoin`. What the idle gate's
+cascade reads beyond it, in a token's drain only, is `Idle.GroupDrains`. -/
 structure Steps (hooks : Hooks) (ctx : Ctx) (cover : State → Account → Item → Prop) (rule : Rule ctx.program)
     (log : Step.RunLog) (start : State) : Prop where
   births : ∀ d log' state g unit k after parent,
@@ -390,7 +395,7 @@ def Unordered (hooks : Hooks) (ctx : Ctx) (rule : Rule ctx.program) (log : Step.
 /-- **P6's provenance-pairing lemma** (L0): two active items enabled together at a state the closure relation reaches
 from the closure's start part at two siblings of one fan-out, whose accounts against each other cover them, a
 `Concurrent` pair of the fan-out's mechanism, in one orientation. Two parked arrivals offered together are L1's
-(`ParkedRejoin`), and a parked arrival never runs beside an active item (`not_together_mixed`). -/
+(`paired_offered`), and a parked arrival never runs beside an active item (`not_together_mixed`). -/
 theorem paired_enabled {log : Step.RunLog} {start : State} (steps : Steps hooks ctx cover rule log start)
     (started : StartHolds ctx cover rule start) (unordered : Unordered hooks ctx rule log start)
     {d : Option UnitKey} {log' : Step.RunLog} {state : State} (reach : Reaches hooks ctx none log start d log' state)
@@ -452,30 +457,54 @@ theorem apart'_enabled {bounded : State → Region → (Place → Prop) → Prop
 /-- The join activation a parked arrival belongs to: its join and the scope occurrence it waits in. -/
 def activation (occurrence : OccurrenceId) : ElementId × ScopeOccurrenceId := (occurrence.element, occurrence.scope)
 
-/-- **L1's re-offer pairing, per join activation** (K5b, read by L1's re-offer argument, not by L0; review F5): two
-parked arrivals of distinct join activations offered together at a state the closure relation reaches carry tags of
-the re-offer fan-out (`Ghost.rejoinFan`), distinct and unordered, whose accounts against each other cover them, so they
-are a `Concurrent .rejoined` pair with no lineage: two joins through `rejoined`, the identifiers distinct by admission,
-and one join in two scope occurrences through `rejoinedItself`. Two arrivals of one activation fire one join, so they
-are one unit and pair with nothing. It holds no history, so the ghost carries nothing across commits.
+/-- **L1's re-offer pairing, over the derived ghost** (K5b, read by L1's re-offer argument, not by L0; review F5, audit
+N1): two parked arrivals of distinct join activations offered together at a state derived from the closure's start part,
+in the derived lineages, at two siblings their fan-out leaves unordered, whose accounts against each other cover them.
+Two arrivals of one activation fire one join, so they are one unit and pair with nothing. K5b discharges it per join kind,
+carrying no lineage across commits:
+- two Parallel joins through the lineages of their arrivals parked in the closure: a commit holds no ready Parallel join,
+  since its offer fires once nothing else is enabled (`fire`, `Complete`), and only a park fills one, so each holds an
+  arrival parked in the closure, which the rule's births may give every arrival of its slot, parked arrivals lying
+  outside `Active`;
+- a pair holding an Inclusive join through the re-offer fan-out (`Ghost.rejoinFan`), since the state that activates an
+  Inclusive join need hold no arrival of it: two Inclusive joins through `rejoined`, the identifiers distinct by admission,
+  one join in two scope occurrences through `rejoinedItself`, and an Inclusive join and the Parallel join beside it
+  through `rejoined`'s Parallel half.
 
-**Risk, costly if it materializes:** a join parked twice in one scope occurrence with no `Laws.Flow.JoinHolder`
-telling the two activations apart has no `rejoined` pair, and would bring back a history-carrying ghost: lineages
-carried over committed states, a birth per input and a compaction renaming lemma (review F5, estimated 8–20 h, unmeasured). -/
-def ParkedRejoin (hooks : Hooks) (ctx : Ctx) (cover : State → Account → Item → Prop) (log : Step.RunLog)
-    (start : State) : Prop :=
-  ∀ d log' state occurrence occurrence', Reaches hooks ctx none log start d log' state →
-    Together hooks ctx d state (.parked occurrence) (.parked occurrence') →
-    activation occurrence ≠ activation occurrence' →
-    ∃ tag tag', rejoinTags ctx.program tag ∧ rejoinTags ctx.program tag' ∧ tag ≠ tag' ∧ ¬ rejoinOrdered tag tag' ∧
-      ¬ rejoinOrdered tag' tag ∧ cover state (rejoinArms ctx.program tag tag') (.parked occurrence) ∧
-        cover state (rejoinArms ctx.program tag' tag) (.parked occurrence')
+**Risk, costly if it materializes:** an Inclusive join parked in two scope occurrences of a holder `Laws.Flow.JoinHolder`
+misses has no `rejoined` pair, and would bring back a history-carrying ghost: lineages carried over committed states, a
+birth per input and a compaction renaming lemma (review F5, estimated 8–20 h, unmeasured). -/
+def ParkedRejoin (hooks : Hooks) (ctx : Ctx) (cover : State → Account → Item → Prop) (rule : Rule ctx.program)
+    (log : Step.RunLog) (start : State) : Prop :=
+  ∀ d log' state g occurrence occurrence',
+    Derived hooks ctx rule none log start (rule.start start) d log' state g →
+    Together hooks ctx d state (.parked occurrence) (.parked occurrence') → activation occurrence ≠ activation occurrence' →
+    ∃ parting : Parting ctx.program (cover state) g (.parked occurrence) (.parked occurrence'), ¬ parting.a.Ordered parting.b
 
-/-! ## Witnesses: a degenerate ghost refutes only itself, and `Unordered` is satisfiable
+/-- **L1's pairing of two offers**: two parked arrivals of distinct join activations offered together at a state the
+closure relation reaches from the closure's start part at two siblings of one fan-out whose accounts against each other
+cover them, a `Concurrent` pair of its mechanism, in one orientation. -/
+theorem paired_offered {log : Step.RunLog} {start : State} (rejoin : ParkedRejoin hooks ctx cover rule log start)
+    {d : Option UnitKey} {log' : Step.RunLog} {state : State} (reach : Reaches hooks ctx none log start d log' state)
+    {occurrence occurrence' : OccurrenceId}
+    (together : Together hooks ctx d state (.parked occurrence) (.parked occurrence'))
+    (distinct : activation occurrence ≠ activation occurrence') :
+    ∃ a b : Branch ctx.program,
+      (cover state (a.against b) (.parked occurrence) ∧ cover state (b.against a) (.parked occurrence')) ∧
+      (Concurrent ctx.program a.fan.mechanism (a.against b) (b.against a) ∨
+        Concurrent ctx.program a.fan.mechanism (b.against a) (a.against b)) := by
+  obtain ⟨g, derived⟩ := derived_of_reaches (rule := rule) reach (rule.start start)
+  obtain ⟨parting, free⟩ := rejoin _ _ _ _ _ _ derived together distinct
+  exact ⟨parting.a, parting.b, ⟨parting.coverLeft, parting.coverRight⟩, parting.paired free⟩
+
+/-! ## Witnesses: a degenerate ghost refutes only itself, and `Unordered` and `ParkedRejoin` are satisfiable
 
 The review's probe (F1) refuted the earlier form, quantified over every lineage satisfying `Holds`, at every state where
 two units run together: a fan-out ordering every pair, with the account naming everything, parts any two items. Over
-the derived ghost that lineage enters only as a rule, the prover's own choice, and fails `Unordered` itself. -/
+the derived ghost that lineage enters only as a rule, the prover's own choice, and fails `Unordered` itself. The audit's
+probe (N1) refuted the earlier re-offer pairing, which named Inclusive joins' tags only, wherever two Parallel joins are
+offered together; over the derived ghost any fan-out with two unordered branches, a Parallel split's among them, meets
+it (`parkedRejoin_of_fan`). -/
 
 /-- The account naming everything. -/
 def Account.full : Account :=
@@ -554,5 +583,75 @@ theorem unordered_of_free {log : Step.RunLog} {start : State}
   obtain ⟨common, ⟨rest, left⟩, _⟩ := parts.splits
   subst left
   rcases ordered with o | o <;> exact free _ _ _ _ _ _ derived inX a (by simp) _ _ o
+
+/-- The branch `tag` of one instance of `fan`. -/
+def fanBranch {program : Program} (fan : FanOut program) (origin : UnitKey) (tag : Tag) (tagged : fan.tags tag) :
+    Branch program :=
+  { fan, origin, tag, queued := tagged }
+
+/-- Every parked arrival has both one-branch lineages through the branches `s` and `t` of one instance of `fan`. -/
+def parkedLineage {program : Program} (fan : FanOut program) (origin : UnitKey) {s t : Tag} (ts : fan.tags s)
+    (tt : fan.tags t) : Lineage program :=
+  fun x l => (∃ occurrence, x = .parked occurrence) ∧ (l = [fanBranch fan origin s ts] ∨ l = [fanBranch fan origin t tt])
+
+/-- Start every parked arrival on `parkedLineage`, and re-root it there at every step. -/
+def parkedRule {program : Program} (fan : FanOut program) (origin : UnitKey) {s t : Tag} (ts : fan.tags s)
+    (tt : fan.tags t) : Rule program where
+  start _ := parkedLineage fan origin ts tt
+  birth _ _ _ _ _ := ⟨fun _ => False, fun _ _ => 0, fun _ => [], fun x => ∃ occurrence, x = .parked occurrence,
+    parkedLineage fan origin ts tt⟩
+  root _ _ := []
+  finish _ _ _ := parkedLineage fan origin ts tt
+
+theorem parkedLineage_both {program : Program} (fan : FanOut program) (origin : UnitKey) {s t : Tag} (ts : fan.tags s)
+    (tt : fan.tags t) (occurrence : OccurrenceId) :
+    parkedLineage fan origin ts tt (.parked occurrence) [fanBranch fan origin s ts] ∧
+      parkedLineage fan origin ts tt (.parked occurrence) [fanBranch fan origin t tt] :=
+  ⟨⟨⟨occurrence, rfl⟩, .inl rfl⟩, ⟨⟨occurrence, rfl⟩, .inr rfl⟩⟩
+
+theorem parkedRule_next {program : Program} (fan : FanOut program) (origin : UnitKey) {s t : Tag} (ts : fan.tags s)
+    (tt : fan.tags t) (d : Option UnitKey) (unit : ClosureUnit) (state after : State) (g : Lineage program)
+    (occurrence : OccurrenceId) :
+    (parkedRule fan origin ts tt).next d unit state after g (.parked occurrence) [fanBranch fan origin s ts] ∧
+      (parkedRule fan origin ts tt).next d unit state after g (.parked occurrence) [fanBranch fan origin t tt] := by
+  unfold Rule.next
+  cases itemOf state unit with
+  | some parent =>
+    cases parent <;> exact ⟨.inl ⟨⟨occurrence, rfl⟩, (parkedLineage_both fan origin ts tt occurrence).1⟩,
+      .inl ⟨⟨occurrence, rfl⟩, (parkedLineage_both fan origin ts tt occurrence).2⟩⟩
+  | none => exact parkedLineage_both fan origin ts tt occurrence
+
+/-- Two branches of one instance of `fan` part at themselves. -/
+theorem fanBranch_parts {program : Program} (fan : FanOut program) (origin : UnitKey) {s t : Tag} (distinct : s ≠ t)
+    (ts : fan.tags s) (tt : fan.tags t) :
+    Parts [fanBranch fan origin s ts] [fanBranch fan origin t tt] (fanBranch fan origin s ts) (fanBranch fan origin t tt) :=
+  ⟨⟨rfl, rfl, distinct⟩, [], ⟨[], rfl⟩, [], rfl⟩
+
+theorem parkedRule_lineage {fan : FanOut ctx.program} {origin : UnitKey} {s t : Tag} {ts : fan.tags s}
+    {tt : fan.tags t} {d d' : Option UnitKey} {log log' : Step.RunLog} {state state' : State} {g' : Lineage ctx.program}
+    (derived : Derived hooks ctx (parkedRule fan origin ts tt) d log state (parkedLineage fan origin ts tt) d' log' state' g')
+    (occurrence : OccurrenceId) :
+    g' (.parked occurrence) [fanBranch fan origin s ts] ∧ g' (.parked occurrence) [fanBranch fan origin t tt] := by
+  suffices ∀ {g}, (∀ o, g (.parked o) [fanBranch fan origin s ts] ∧ g (.parked o) [fanBranch fan origin t tt]) →
+      ∀ {d d' log log' state state' g'}, Derived hooks ctx (parkedRule fan origin ts tt) d log state g d' log' state' g' →
+      ∀ o, g' (.parked o) [fanBranch fan origin s ts] ∧ g' (.parked o) [fanBranch fan origin t tt] from
+    this (parkedLineage_both fan origin ts tt) derived occurrence
+  intro g hg d d' log log' state state' g' derived
+  induction derived with
+  | refl => exact hg
+  | step _ _ _ ih => exact ih (parkedRule_next fan origin ts tt _ _ _ _ _)
+
+/-- **`ParkedRejoin` is satisfiable** whatever joins the program has: it holds, under the cover granting every account,
+of the rule pairing parked arrivals through two branches one fan-out leaves unordered. -/
+theorem parkedRejoin_of_fan {log : Step.RunLog} {start : State} (fan : FanOut ctx.program) (origin : UnitKey)
+    {s t : Tag} (distinct : s ≠ t) (ts : fan.tags s) (tt : fan.tags t) (free : ¬ fan.ordered s t ∧ ¬ fan.ordered t s) :
+    ParkedRejoin hooks ctx (fun _ _ _ => True) (parkedRule fan origin ts tt) log start := by
+  intro d log' state g occurrence occurrence' derived _ _
+  refine ⟨⟨[fanBranch fan origin s ts], [fanBranch fan origin t tt], fanBranch fan origin s ts,
+    fanBranch fan origin t tt, (parkedRule_lineage derived occurrence).1, (parkedRule_lineage derived occurrence').2,
+    fanBranch_parts fan origin distinct ts tt, trivial, trivial⟩, ?_⟩
+  rintro (ordered | ordered)
+  · exact free.1 ordered
+  · exact free.2 ordered
 
 end Kernel.Proofs.Concurrency.Paired

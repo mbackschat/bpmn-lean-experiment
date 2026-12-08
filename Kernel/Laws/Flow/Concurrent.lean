@@ -630,6 +630,11 @@ def InclusiveJoin (element : Element) : Prop :=
   ∃ header payload candidates default, element.gateway? = some (header, payload) ∧
     payload.kind = .inclusive candidates default ∧ payload.incoming.length ≥ 2
 
+/-- A Parallel join, which under `orderInvariant` parks every arrival and fires only when offered
+(`Kernel.Feature.Flow.parksOnly`). -/
+def ParallelJoin (element : Element) : Prop :=
+  ∃ header payload, element.gateway? = some (header, payload) ∧ payload.kind = .parallel ∧ payload.incoming.length ≥ 2
+
 /-- An element telling apart two parked occurrences of the join `join`: the Scope it lies in, or at a called process's
 level a Call of it, when that holder loops or is not solitary. -/
 def JoinHolder (program : Program) (join : Element) (holder : ElementId) : Prop :=
@@ -702,11 +707,13 @@ inductive Concurrent (program : Program) : QueuingMechanism → Account → Acco
   `flow.concurrentInterference` (`Kernel.Admission.Flow.Concurrency.armingFanOut`). -/
   | armed {element : Element} {left right : Account} : element ∈ program.elements → ArmPair program element left right →
       Concurrent program .armed left right
-  /-- The continuations of two Inclusive joins one quiescent closure offers again, one after the other: Table 13.3 activates
-  a join by the state, giving two activated at once no order (P1 census, G4); `flow.concurrentWrite` and
-  `flow.concurrentInterference` (`Kernel.Admission.Flow.Concurrency.rejoinFanOut`). -/
+  /-- The continuations of an Inclusive join and another Inclusive or a Parallel join one quiescent closure offers again,
+  one after the other: Table 13.3 activates an Inclusive join by the state, giving it and a join activated at once no
+  order (P1 census, G4); `flow.concurrentWrite` and `flow.concurrentInterference`
+  (`Kernel.Admission.Flow.Concurrency.rejoinFanOut`). Two Parallel joins are no pair of it: each fires in the closure of
+  its last arrival, so the fan-out their arrivals part at pairs them. -/
   | rejoined {first second : Element} : first ∈ program.elements → second ∈ program.elements → InclusiveJoin first →
-      InclusiveJoin second → first.header.id ≠ second.header.id →
+      (InclusiveJoin second ∨ ParallelJoin second) → first.header.id ≠ second.header.id →
       Concurrent program .rejoined ((continuationOf program first).account program)
         ((continuationOf program second).account program)
   /-- Two occurrences of one Inclusive join that two occurrences of its holder park at once (`JoinHolder`). -/

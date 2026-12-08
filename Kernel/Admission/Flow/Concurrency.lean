@@ -751,17 +751,27 @@ def joinHolders (reading : Reading) (program : Program) (element : Element) : Li
   (around.filter fun holder =>
     ((holder.envelope?).bind (·.multiInstance)).isSome || !solitary reading program holder).map (·.header.id)
 
-/-- Under `BranchSchedule.orderInvariant`, the continuations of two Inclusive joins one quiescent closure may offer again
-may not conflict, nor two occurrences of one join that two occurrences of its Scope or called process may park at once
-(`joinHolders`, `againstHolders`): `Kernel.Step.reoffer?` fires the first ready one in join-slot order (DC16), which no input
-states, and runs its continuation to quiescence before it offers the next, so two joins Table 13.3
-activates by one state run in an order no input states (issue #81; P1 census, G4). Any two Inclusive joins count, a conservative bound: whether both can be
+/-- Whether a quiescent closure may offer `element` beside an Inclusive join: another Inclusive join, or a Parallel join,
+which under `orderInvariant` fires only when offered (`Kernel.Feature.Flow.parksOnly`). -/
+def offeredBeside (element : Element) : Bool :=
+  inclusiveJoin element || element.gateway?.any fun (_, payload) =>
+    (routing payload).concurrent && (routing payload).conditional.isNone && payload.incoming.length ≥ 2
+
+/-- Under `BranchSchedule.orderInvariant`, the continuation of an Inclusive join one quiescent closure may offer again
+may not conflict with that of another join it may offer beside it (`offeredBeside`), nor two occurrences of one join
+that two occurrences of its Scope or called process may park at once (`joinHolders`, `againstHolders`):
+`Kernel.Step.reoffer?` fires the first ready one in join-slot order (DC16), which no input states, and runs its
+continuation to quiescence before it offers the next, so two joins Table 13.3 activates by one state run in an order no
+input states (issue #81; P1 census, G4). A Parallel join counts because the Inclusive join may become ready with no
+arrival of its own in the closure, when the unit that fills the Parallel join takes away the last position reaching its
+empty flows, and then no split holds the two apart. Two Parallel joins are not held here: each fires in the
+closure of its last arrival, whose fan-out pairs them. Any such pair counts, a conservative bound: whether both can be
 parked and ready at once is the run's. -/
 def rejoinFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   if !inclusiveJoin element then none
   else
     let own := continuation reading program element
-    ((program.elements.filter fun other => inclusiveJoin other && other.header.id != element.header.id).findSome?
+    ((program.elements.filter fun other => offeredBeside other && other.header.id != element.header.id).findSome?
         fun other => conflict program own (continuation reading program other)) <|>
       againstHolders program (joinHolders reading program element) (pathOf reading program [.completes element])
 

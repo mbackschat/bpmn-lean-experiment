@@ -1020,19 +1020,35 @@ function joinHolders(reading: Reading, program: Program, element: Element): Elem
 }
 
 /**
- * Under `BranchSchedule.OrderInvariant`, the continuations of two Inclusive joins one quiescent closure may offer again
- * may not conflict, nor two occurrences of one join that two occurrences of its Scope or called process may park at once
- * (`joinHolders`, `againstHolders`): `reoffer` in `step/offer.ts` fires the first ready one in join-slot order (DC16), which no
- * input states, and runs its continuation to quiescence before it offers the next, so two joins Table 13.3
- * activates by one state run in an order no input states (issue #81; P1 census, G4). Any two Inclusive joins count, a
- * conservative bound: whether both can be parked and ready at once is the run's.
+ * Whether a quiescent closure may offer `element` beside an Inclusive join: another Inclusive join, or a Parallel join,
+ * which under `orderInvariant` fires only when offered (`parksOnly` in `feature/flow.ts`).
+ */
+function offeredBeside(element: Element): boolean {
+  if (inclusiveJoin(element)) return true;
+  const gateway = elementGateway(element);
+  if (gateway === null) return false;
+  const routed = routing(gateway[1]);
+  return routed.concurrent && routed.conditional === null && gateway[1].incoming.length >= 2;
+}
+
+/**
+ * Under `BranchSchedule.OrderInvariant`, the continuation of an Inclusive join one quiescent closure may offer again may
+ * not conflict with that of another join it may offer beside it (`offeredBeside`), nor two occurrences of one join that
+ * two occurrences of its Scope or called process may park at once (`joinHolders`, `againstHolders`): `reoffer` in
+ * `step/offer.ts` fires the first ready one in join-slot order (DC16), which no input states, and runs its continuation to
+ * quiescence before it offers the next, so two joins Table 13.3 activates by one state run in an order no input states
+ * (issue #81; P1 census, G4). A Parallel join counts because the Inclusive join may become ready with no arrival of its
+ * own in the closure, when the unit that fills the Parallel join takes away the last position reaching its empty flows,
+ * and then no split holds the two apart. Two Parallel joins are not held here: each fires in the closure of
+ * its last arrival, whose fan-out pairs them. Any such pair counts, a conservative bound: whether both can be parked and
+ * ready at once is the run's.
  */
 function rejoinFanOut(reading: Reading, program: Program, element: Element): string | null {
   if (!inclusiveJoin(element)) return null;
   const id = elementHeader(element).id;
   const own = continuation(reading, program, element);
   const visit: Visit = { tag: VisitTag.Completes, element };
-  return firstOf(program.elements.filter((other) => inclusiveJoin(other) && elementHeader(other).id !== id),
+  return firstOf(program.elements.filter((other) => offeredBeside(other) && elementHeader(other).id !== id),
     (other) => conflict(program, own, continuation(reading, program, other))) ??
     againstHolders(program, joinHolders(reading, program, element), pathOf(reading, program, [visit]));
 }

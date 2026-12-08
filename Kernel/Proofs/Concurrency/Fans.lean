@@ -492,11 +492,14 @@ noncomputable def armFan (program : Program) (element : Element) (cross : Visit 
 
 /-! ## rejoined -/
 
-/-- A continuation of the Inclusive join `join` one quiescent round offers, numbered by its parked occurrence: one past
-the first needs a holder telling the occurrences apart (`JoinHolder`). -/
-def rejoinTags (program : Program) : Tag → Prop
-  | .resumed (.completes join) occurrence => join ∈ program.elements ∧ InclusiveJoin join ∧
-      (occurrence = 0 ∨ ∃ holder, JoinHolder program join holder)
+/-- A continuation one quiescent round offers, numbered by its parked occurrence: an Inclusive join's, one past the
+first needing a holder telling the occurrences apart (`JoinHolder`), or that of the Parallel join `beside` offered with
+them. One Parallel join per fan-out instance: two Parallel joins are no `rejoined` pair, since each fires in the closure
+of its last arrival, whose fan-out pairs them. -/
+def rejoinTags (program : Program) (beside : Option ElementId) : Tag → Prop
+  | .resumed (.completes join) occurrence => join ∈ program.elements ∧
+      ((InclusiveJoin join ∧ (occurrence = 0 ∨ ∃ holder, JoinHolder program join holder)) ∨
+        (ParallelJoin join ∧ beside = some join.header.id ∧ occurrence = 0))
   | _ => False
 
 open Classical in
@@ -511,32 +514,43 @@ def rejoinOrdered : Tag → Tag → Prop
   | .resumed (.completes join) _, .resumed (.completes other) _ => join ≠ other ∧ join.header.id = other.header.id
   | _, _ => False
 
-/-- **The re-offer's pairing lemma**: the continuations of two Inclusive joins one quiescent round offers, and two
-occurrences of one join two holder occurrences park, are `Concurrent .rejoined` pairs. -/
-noncomputable def rejoinFan (program : Program) : FanOut program where
+/-- **The re-offer's pairing lemma**: the continuations of two Inclusive joins one quiescent round offers, of an
+Inclusive join and the Parallel join `beside`, and two occurrences of one Inclusive join two holder occurrences park,
+are `Concurrent .rejoined` pairs. -/
+noncomputable def rejoinFan (program : Program) (beside : Option ElementId) : FanOut program where
   mechanism := .rejoined
-  tags := rejoinTags program
+  tags := rejoinTags program beside
   arm := rejoinArms program
   ordered := rejoinOrdered
   pairs s t distinct ts tt os _ := by
     match s, t, ts, tt, os with
-    | .resumed (.completes join) n, .resumed (.completes other) m, ts, tt, os =>
-      refine .inl ?_
+    | .resumed (.completes join) n, .resumed (.completes other) m, ⟨own, kind⟩, ⟨other', kind'⟩, os =>
       simp only [rejoinArms]
       by_cases same : join = other
       · subst same
         have apart : n ≠ m := fun h => distinct (by rw [h])
-        obtain ⟨holder, held⟩ : ∃ holder, JoinHolder program join holder := by
-          rcases ts.2.2 with rfl | held
-          · rcases tt.2.2 with rfl | held
-            · exact absurd rfl apart
-            · exact held
-          · exact held
+        refine .inl ?_
         simp only [↓reduceIte]
-        exact .rejoinedItself ts.1 ts.2.1 held
+        -- One of the two is an Inclusive occurrence past the first, whose tag needs the holder telling them apart.
+        obtain ⟨inclusive, holder, held⟩ : InclusiveJoin join ∧ ∃ holder, JoinHolder program join holder := by
+          rcases kind with ⟨inclusive, rfl | held⟩ | ⟨_, _, rfl⟩
+          · rcases kind' with ⟨_, rfl | held⟩ | ⟨_, _, rfl⟩
+            · exact absurd rfl apart
+            · exact ⟨inclusive, held⟩
+            · exact absurd rfl apart
+          · exact ⟨inclusive, held⟩
+          · rcases kind' with ⟨inclusive, rfl | held⟩ | ⟨_, _, rfl⟩
+            · exact absurd rfl apart
+            · exact ⟨inclusive, held⟩
+            · exact absurd rfl apart
+        exact .rejoinedItself own inclusive held
       · simp only [same, Ne.symm same, ↓reduceIte]
         have ids : join.header.id ≠ other.header.id := fun h => os ⟨same, h⟩
-        exact .rejoined ts.1 tt.1 ts.2.1 tt.2.1 ids
+        rcases kind with ⟨inclusive, _⟩ | ⟨parallel, near, _⟩
+        · exact .inl (.rejoined own other' inclusive (kind'.imp And.left And.left) ids)
+        · rcases kind' with ⟨inclusive', _⟩ | ⟨_, near', _⟩
+          · exact .inr (.rejoined other' own inclusive' (.inr parallel) (Ne.symm ids))
+          · exact absurd (Option.some.inj (near.symm.trans near')) ids
     | .resumed (.enters _) _, _, ts, _, _ | .resumed (.fires _) _, _, ts, _, _ | .resumed (.passes _) _, _, ts, _, _
     | .flow _, _, ts, _, _ | .child _, _, ts, _, _ | .index _, _, ts, _, _ | .continuation, _, ts, _, _ => exact ts.elim
     | .resumed (.completes _) _, .resumed (.enters _) _, _, tt, _
