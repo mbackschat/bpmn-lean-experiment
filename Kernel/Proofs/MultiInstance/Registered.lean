@@ -916,7 +916,7 @@ theorem registered_runsShaped : RunsShaped Registry.hooks :=
     ((registered_runsFormed apart rest runs ran).1.2.formed run member).shaped loop looped
 
 /-- Within a committed input's journal the instances of a Multi-Instance element begin in generation order under the
-registered hooks. -/
+registered hooks and `declarationDepthFirst`. -/
 theorem registered_beginOrder : BeginOrder Registry.hooks :=
     fun _ _ _ _ _ processInstance apart depthFirst ⟨rest, runs, _, ran⟩ looped =>
   beginsInOrder_of beginsKept_contract beginsKept_phases (beginsKept_pipelinePhases Proofs.Step.pipelinePhases)
