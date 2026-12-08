@@ -65,6 +65,10 @@ export const stageBudgets: readonly StageBudget[] = [
     stage: "A2", approved: "2026-12-07", baselineRun: 47759832526, baselineSeconds: 200, budgetSeconds: 15,
     note: "the owner set 200 s plus 15 s, the baseline at K0's bound rather than A1's closing run (196.0 and 196.7 s): five A2 heads within 0.5% more Lean lines read means of 192.1-202.2 s, a mean of two readings spreading about 3.9 s, so A1 and A2 never had a row of their own and K0's bound failed on noise",
   },
+  {
+    stage: "K5a", approved: "2026-12-09", baselineRun: 47965579826, baselineSeconds: 215, budgetSeconds: 15,
+    note: "the owner set A2's bound plus 15 s (O-K5a-1), the baseline at A2's bound as A2's row took K0's: K5a's proofs read hosted means of 209.6-219.7 s and A4's heads 215.8-221.7 s against 215 s, at about 1.5-2.2 s per 1,000 net Lean lines, with a flat module profile, so no restructuring recovers it",
+  },
 ];
 
 /** The clean-build bound of the open stage of `budgets`: its baseline plus its budget, in reference-runner seconds. */
