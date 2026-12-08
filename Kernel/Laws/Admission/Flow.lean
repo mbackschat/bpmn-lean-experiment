@@ -6,6 +6,7 @@ public import Kernel.Laws.IL
 import all Kernel.Admission.Flow
 import all Kernel.Admission.Flow.Closure
 import all Kernel.Admission.Flow.Check
+-- guard-exception(10): guard 5 lets only this module open the bodies of `Admission.Flow`, `Flow.Closure` and `Flow.Check`; the checker's proofs and the fuel lemmas both read `Flow.Closure`'s, so a split along `Flow.Check` failed on every `Closure` body it reads (`visitKey`, `holdsId`, `callersOf`, `contribution`; 2026-12-08)
 
 /-! # Laws of flow admission: the walk checker is sound for the declarative walk
 
@@ -15,7 +16,8 @@ when it is closed under the walk's rules. `walkChecked_sound` proves that an acc
 by its fuel fails the check. The recursive rules are read from lists checked closed under one step: a parent chain
 (`ancestor_chain`), a declared set (`declaredChecked_sound`) and the Calls a raise passes outward (`catchersChecked_sound`,
 the Call-recursion account of `Catcher.outward`). The same closed sets settle a region's removal (`removesChecked_sound`,
-the account of `Removes.called`).
+the account of `Removes.called`). The order checks read the fuel searches `ancestors`, `declaredIn` and `reaches` bare;
+on an admitted program their fuel never cuts them short (`ancestors_admitted`, `declaredIn_admitted`, `reaches_settled`).
 
 The statements assume admission's well-formed IL, as `Laws.Flow.Walk` does: every program element and boundary is the
 one its identifier looks up (`Canonical`, unique identifiers, `il.reference`). What the walk reads of other owners'
@@ -1093,5 +1095,226 @@ theorem checkedWalk_sound {reading : Reading} {program : Program} (canonical : C
     {visit : Laws.Flow.Visit} (reached : Laws.Flow.Reaches program unit visit) :
     ∃ member ∈ (checkedWalk reading program walk begun).visits, visitKey member = visitKey (ofLaw visit) :=
   walkChecked_sound canonical faithful checked walked started reached
+
+/-! ## Fuel the order checks read
+
+The order checks read the fuel searches `ancestors`, `declaredIn` and `reaches` bare, with no checker. On an admitted
+program none runs out: every parent chain ends within fewer elements than the program holds (`Laws.Flow.ChainEnds`,
+`Kernel.Laws.Admission.Scopes.membership_chainEnds`), which bounds both parent-chain searches, and every flow's target is
+an element (`references_resolve`), which bounds the rounds of a flow search by the element count. Each answer is
+therefore the same at every larger fuel. -/
+
+/-- `ancestors` from a chain that ends within `fuel` Scopes is the same at any larger fuel. -/
+theorem ancestors_settled {program : Program} {fuel : Nat} {parent : Option ElementId}
+    (ends : Laws.Flow.ChainEnds program fuel parent) : ∀ {more : Nat}, fuel ≤ more →
+      ancestors program more parent = ancestors program fuel parent := by
+  induction ends with
+  | top => intro _ _; rw [ancestors_none, ancestors_none]
+  | @up smaller id element found _ ih =>
+    intro more bound
+    obtain ⟨fewer, rfl⟩ : ∃ fewer, more = fewer + 1 := ⟨more - 1, by omega⟩
+    simp only [ancestors, found]
+    rw [ih (more := fewer) (by omega)]
+
+/-- On a program whose parent chains all end within fewer elements than it holds, as admission's
+(`Kernel.Laws.Admission.Scopes.membership_chainEnds`), the `ancestors` of an element's parent at the element count, the
+fuel every order check gives it, are those at any larger fuel. -/
+theorem ancestors_admitted {program : Program}
+    (ended : ∀ element ∈ program.elements, Laws.Flow.ChainEnds program (program.elements.length - 1) element.header.parent)
+    {element : Element} (seated : element ∈ program.elements) {more : Nat} (bound : program.elements.length ≤ more) :
+    ancestors program more element.header.parent = ancestors program program.elements.length element.header.parent := by
+  rw [ancestors_settled (ended element seated) (more := more) (by omega),
+    ancestors_settled (ended element seated) (more := program.elements.length) (by omega)]
+
+theorem flatMap_congr {α β : Type} {first second : α → List β} :
+    ∀ {list : List α}, (∀ item ∈ list, first item = second item) → list.flatMap first = list.flatMap second
+  | [], _ => rfl
+  | head :: tail, same => by
+    simp only [List.flatMap_cons, same head List.mem_cons_self,
+      flatMap_congr fun item inside => same item (List.mem_cons_of_mem _ inside)]
+
+/-- A Scope's typed view carries its element's own header, which `Kernel.Laws.Step.scope?_header` proves as `Element`'s
+dispatch owner; guard 15's importer limit keeps that module out of this one's imports, so a statement that needs the
+fact takes it as this premise, which every program meets. -/
+def ScopesHeaded (program : Program) : Prop :=
+  ∀ element ∈ program.elements, ∀ header payload, element.scope? = some (header, payload) → element.header = header
+
+/-- `declaredIn` one round further down is the same, where every element of the level lies at least `depth` Scopes deep
+and every parent chain ends within `bound < fuel + depth`: an element the further round would add would lie `bound + 1`
+Scopes deep. -/
+theorem declaredIn_step {program : Program} (canonical : Canonical program) (headed : ScopesHeaded program)
+    {bound : Nat} (ended : ∀ element ∈ program.elements, Laws.Flow.ChainEnds program bound element.header.parent) :
+    ∀ {fuel depth : Nat} {level : List Element}, bound < fuel + depth →
+      (∀ element ∈ level, element ∈ program.elements ∧
+        ∀ below < depth, ¬ Laws.Flow.ChainEnds program below element.header.parent) →
+      declaredIn program (fuel + 1) level = declaredIn program fuel level := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro depth level bounded deep
+    cases level with
+    | nil => rfl
+    | cons first _ =>
+      obtain ⟨seated, below⟩ := deep first List.mem_cons_self
+      exact absurd (ended first seated) (below bound (by omega))
+  | succ smaller ih =>
+    intro depth level bounded deep
+    unfold declaredIn
+    refine flatMap_congr fun element held => ?_
+    obtain ⟨seated, below⟩ := deep element held
+    cases has : element.scope? with
+    | none => rfl
+    | some pair =>
+      obtain ⟨header, payload⟩ := pair
+      simp only [Option.map_some, Option.getD_some]
+      have same := (headed element seated header payload has).symm
+      refine congrArg (element :: ·) (ih (depth := depth + 1) (by omega) fun child inside => ⟨mem_children inside, ?_⟩)
+      intro deeper less ends
+      rw [children_parent inside, same] at ends
+      cases ends with
+      | @up shallower _ found_element found rest =>
+        rw [canonical.element element seated] at found
+        cases found
+        exact below shallower (by omega) rest
+
+/-- On a program whose parent chains all end within fewer elements than it holds, `declaredIn` of a level of its
+elements at the element count, the fuel every order check gives it, is the same at any larger fuel. -/
+theorem declaredIn_admitted {program : Program} (canonical : Canonical program) (headed : ScopesHeaded program)
+    (ended : ∀ element ∈ program.elements, Laws.Flow.ChainEnds program (program.elements.length - 1) element.header.parent)
+    {level : List Element} (seated : ∀ element ∈ level, element ∈ program.elements) :
+    ∀ {more : Nat}, program.elements.length ≤ more →
+      declaredIn program more level = declaredIn program program.elements.length level := by
+  intro more bound
+  induction more with
+  | zero =>
+    have empty : program.elements.length = 0 := by omega
+    rw [empty]
+  | succ fewer ih =>
+    rcases Nat.lt_or_ge fewer program.elements.length with short | long
+    · have equal : program.elements.length = fewer + 1 := by omega
+      rw [equal]
+    · rw [← ih long]
+      cases level with
+      | nil => cases fewer <;> rfl
+      | cons first _ =>
+        have positive : 0 < program.elements.length := List.length_pos_of_mem (seated first List.mem_cons_self)
+        exact declaredIn_step canonical headed ended (depth := 0) (by omega)
+          fun element held => ⟨seated element held, fun _ none => absurd none (Nat.not_lt_zero _)⟩
+
+/-- Every flow's target is one of the program's elements, as `il.reference` admits. -/
+def TargetsResolve (program : Program) : Prop := ∀ flow ∈ program.flows, (program.element? flow.target).isSome
+
+/-- A program `references` admits resolves every flow's target. -/
+theorem references_resolve {program : Program} (admitted : Kernel.Admission.Flow.references program = []) :
+    TargetsResolve program := by
+  intro flow member
+  unfold Kernel.Admission.Flow.references at admitted
+  dsimp only at admitted
+  split at admitted
+  · rename_i holds
+    simp only [Bool.and_eq_true, List.all_eq_true] at holds
+    have joined := holds.1.1.1.2 flow member
+    unfold Kernel.Admission.Flow.flowReference at joined
+    split at joined
+    · rename_i found
+      simp only [found, Option.isSome_some]
+    · cases joined
+  · cases admitted
+
+/-- An identifier `Program.target?` reads is one of the program's elements. -/
+theorem target?_resolves {program : Program} (resolve : TargetsResolve program) {flow : FlowId} {id : ElementId}
+    (read : program.target? flow = some id) : ∃ element ∈ program.elements, element.header.id = id := by
+  obtain ⟨declared, member, named⟩ := target?_mem read
+  obtain ⟨element, looked⟩ := Option.isSome_iff_exists.mp (resolve declared member)
+  exact ⟨element, element?_mem looked, named ▸ element?_header looked⟩
+
+/-- A count of the members a weaker test passes is below the count a stronger one passes, when one member passes
+only the stronger. -/
+theorem countP_lt {α : Type} {weaker stronger : α → Bool} :
+    ∀ {list : List α}, (∀ item ∈ list, weaker item = true → stronger item = true) → ∀ {item : α}, item ∈ list →
+      stronger item = true → weaker item = false → list.countP weaker < list.countP stronger
+  | [], _, _, member, _, _ => absurd member List.not_mem_nil
+  | head :: tail, mono, item, member, kept, dropped => by
+    simp only [List.countP_cons]
+    have le := List.countP_mono_left (l := tail) fun other inside held => mono other (List.mem_cons_of_mem _ inside) held
+    rcases List.mem_cons.mp member with same | later
+    · subst same
+      simp only [kept, dropped, Bool.false_eq_true, ite_false, ite_true]
+      omega
+    · have lt := countP_lt (fun other inside => mono other (List.mem_cons_of_mem _ inside)) later kept dropped
+      cases weak : weaker head
+      · cases strong : stronger head <;> simp only [Bool.false_eq_true, ite_false, ite_true] <;> omega
+      · simp only [mono head List.mem_cons_self weak, ite_true]
+        omega
+
+/-- `reaches` at a given fuel: its search from the same start along the same flows, the law's handle on the fuel the
+executable search keeps inside (`reaches_eq`). -/
+def reachesAt (program : Program) (fuel : Nat) (sources : List ElementId) (target : ElementId) : Bool :=
+  let leaving (id : ElementId) : List FlowId :=
+    match program.element? id with
+    | some element => onward program element
+    | none => ((program.boundary? id).map (·.2.outgoing)).getD []
+  let around (id : ElementId) : List FlowId :=
+    leaving id ++ ((((program.element? id).bind (·.envelope?)).map (·.boundaries)).getD []).flatMap (·.outgoing)
+  Kernel.Admission.Flow.reaches.go program target around fuel [] ((sources.flatMap leaving).filterMap program.target?)
+
+theorem reaches_eq {program : Program} {sources : List ElementId} {target : ElementId} :
+    Kernel.Admission.Flow.reaches program sources target =
+      reachesAt program (program.elements.length + 1) sources target := by
+  unfold Kernel.Admission.Flow.reaches reachesAt
+  rfl
+
+private theorem reachesGo_step {program : Program} (resolve : TargetsResolve program) {target : ElementId}
+    {around : ElementId → List FlowId} :
+    ∀ {fuel : Nat} {seen next : List ElementId}, (∀ id ∈ next, ∃ element ∈ program.elements, element.header.id = id) →
+      program.elements.countP (fun element => !seen.contains element.header.id) < fuel →
+      Kernel.Admission.Flow.reaches.go program target around (fuel + 1) seen next =
+        Kernel.Admission.Flow.reaches.go program target around fuel seen next := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _ _ short; omega
+  | succ smaller ih =>
+    intro seen next resolved short
+    rw [Kernel.Admission.Flow.reaches.go, Kernel.Admission.Flow.reaches.go]
+    congr 1
+    cases empty : ((next.filter (!seen.contains ·)).eraseDups).isEmpty with
+    | true => rfl
+    | false =>
+      simp only [Bool.not_false, Bool.true_and]
+      obtain ⟨id, inside⟩ := List.exists_mem_of_ne_nil _ (List.isEmpty_eq_false_iff.mp empty)
+      have kept := List.mem_filter.mp (List.mem_eraseDups.mp inside)
+      obtain ⟨element, seated, named⟩ := resolved id kept.1
+      refine ih (fun read held => ?_) ?_
+      · obtain ⟨_, _, located⟩ := List.mem_filterMap.mp held
+        exact target?_resolves resolve located
+      · have unseen : seen.contains element.header.id = false := by
+          simpa only [named, Bool.not_eq_eq_eq_not, Bool.not_true] using kept.2
+        have lt := countP_lt (list := program.elements)
+          (weaker := fun other => !(seen ++ (next.filter (!seen.contains ·)).eraseDups).contains other.header.id)
+          (stronger := fun other => !seen.contains other.header.id)
+          (fun other _ held => by simp_all) seated (by simp only [unseen, Bool.not_false])
+          (by simp only [List.contains_append, named, List.contains_iff_mem.mpr inside, Bool.or_true, Bool.not_true])
+        omega
+
+/-- On a program whose flows' targets resolve, `reaches`' search gives at every fuel above the element count the
+answer `reaches` gives (`reaches_eq`): the fuel it is given never cuts the search short. -/
+theorem reaches_settled {program : Program} (resolve : TargetsResolve program) {sources : List ElementId}
+    {target : ElementId} :
+    ∀ {more : Nat}, program.elements.length + 1 ≤ more →
+      reachesAt program more sources target = Kernel.Admission.Flow.reaches program sources target := by
+  intro more bound
+  rw [reaches_eq]
+  induction more with
+  | zero => omega
+  | succ fewer ih =>
+    rcases Nat.lt_or_ge fewer (program.elements.length + 1) with short | long
+    · have equal : program.elements.length + 1 = fewer + 1 := by omega
+      rw [equal]
+    · rw [← ih long]
+      refine reachesGo_step resolve (fun id held => ?_) ?_
+      · obtain ⟨_, _, located⟩ := List.mem_filterMap.mp held
+        exact target?_resolves resolve located
+      · simp only [List.contains_nil, Bool.not_false, List.countP_true]
+        omega
 
 end Kernel.Laws.Admission.Flow

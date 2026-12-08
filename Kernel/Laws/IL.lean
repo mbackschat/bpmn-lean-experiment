@@ -339,6 +339,13 @@ theorem children_mem {program : Program} {parent : ElementId} {element : Element
   exact List.mem_filter.mpr ⟨member, by simp only [named, BEq.rfl, Option.isNone_some, Bool.false_and, Bool.not_false,
       Bool.and_self]⟩
 
+/-- A child `Program.children` lists names the parent it was listed under. -/
+theorem children_parent {program : Program} {parent : Option ElementId} {element : Element}
+    (member : element ∈ program.children parent) : element.header.parent = parent := by
+  unfold Program.children at member
+  have named := (Bool.and_eq_true _ _).mp (List.mem_filter.mp member).2
+  simpa only [beq_iff_eq] using named.1
+
 /-- A process-level element of a called process (`Program.processChildren`) is one of the program's elements. -/
 theorem mem_processChildren {program : Program} {process : CalledProcess} {element : Element}
     (member : element ∈ program.processChildren process) : element ∈ program.elements := by
@@ -449,6 +456,13 @@ theorem target?_undeclared {program : Program} {flow : FlowId}
     List.find?_eq_none.mpr fun found mem same => undeclared (by simpa only [List.contains_eq_mem, List.mem_map,
         decide_eq_true_eq] using ⟨found, mem, by simpa only [beq_iff_eq] using same⟩)
   simp only [missing, Option.map_none]
+
+/-- A flow's target, looked up by its identifier, is that of a flow the program declares. -/
+theorem target?_mem {program : Program} {flow : FlowId} {target : ElementId} (ends : program.target? flow = some target) :
+    ∃ declared ∈ program.flows, declared.target = target := by
+  unfold Program.target? at ends
+  obtain ⟨declared, found, named⟩ := Option.map_eq_some_iff.mp ends
+  exact ⟨declared, List.mem_of_find?_eq_some found, named⟩
 
 /-- A flow's source and target, looked up by its identifier, are those of one flow the program declares. -/
 theorem source?_target? {program : Program} {flow : FlowId} {source target : ElementId}
