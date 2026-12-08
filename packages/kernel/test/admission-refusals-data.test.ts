@@ -410,7 +410,21 @@ export const rows: readonly Row[] = [
     code: "deployment.parameter.entryKey",
     description: "a camunda:map entry without a key, which CIB refuses deploying",
     mutate: (program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "" }), ""))] }))(program), { deploymentErrors: "cibDeployment" }),
-    control: (program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "" }), ""))] }))(program), { deploymentErrors: "bpmnValidity" }),
+    control: (program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" })))] }))(program), { deploymentErrors: "cibDeployment" }),
+  },
+  {
+    // The Camunda extension declares `camunda:key` required (`CamundaEntryImpl.java:46-48`), so no profile reads a
+    // keyless entry; the reader carries a missing key as `""`, which CIB refuses alike.
+    code: "mapping.structuredParameter.entryKey",
+    description: "a camunda:map entry without a key under the standards reading",
+    mutate: (program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "" }), ""))] }))(program), { deploymentErrors: "bpmnValidity" }),
+    control: (program) => withOptions(task(activity("T", userWork(), { inputs: [structuredMapping("m", keyed(literalValue({ kind: "string", value: "k" })))] }))(program), { deploymentErrors: "bpmnValidity" }),
+  },
+  {
+    code: "mapping.structuredParameter.entryKey",
+    description: "a keyless camunda:map entry nested in a catch Event's structured output, which no deployment rule reaches",
+    mutate: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [...keyed(literalValue({ kind: "string", value: "" }), ""), { list: { items: [1] } }])])),
+    control: task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [...keyed(literalValue({ kind: "string", value: "k" })), { list: { items: [1] } }])])),
   },
   {
     // The deployment rule decides before the script refusal every profile makes.

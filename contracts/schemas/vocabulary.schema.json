@@ -674,6 +674,7 @@
         "mapping.parameter.script",
         "mapping.structuredParameter.bounds",
         "mapping.structuredParameter.dialect",
+        "mapping.structuredParameter.entryKey",
         "mapping.structuredParameter.keyExpression",
         "mapping.structuredParameter.malformed",
         "mapping.structuredParameter.severalValues",

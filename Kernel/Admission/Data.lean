@@ -284,7 +284,10 @@ def parameterNode (evaluator : Evaluator) (site : Site) (position : Nat) (node :
   match node with
   | .value body => valueSource evaluator site true body
   | .list items => earlier items
-  | .map entries => earlier (entries.map (·.value)) <|> entries.findSome? (parameterKey evaluator site ·.keyValue)
+  | .map entries =>
+    earlier (entries.map (·.value)) <|>
+      (if entries.any (·.key.isEmpty) then some "mapping.structuredParameter.entryKey" else none) <|>
+      entries.findSome? (parameterKey evaluator site ·.keyValue)
   | .script _ => some "mapping.parameter.script"
   | .several values => earlier values <|> some "mapping.structuredParameter.severalValues"
 
@@ -292,7 +295,9 @@ def parameterNode (evaluator : Evaluator) (site : Site) (position : Nat) (node :
 table (`BpmnParseUtil.java:152-239`), admitted where each leaf passes the scalar parameter rule at the mapping's site
 (`valueSource`) and each map key is literal text (`parameterKey`). Refused: one outside `ioParameter`, where no syntax
 writes one (`mapping.structuredParameter.dialect`); a table without a root or with a child that is no earlier node
-(`mapping.structuredParameter.malformed`), which the reader never builds; a `camunda:script` at any depth
+(`mapping.structuredParameter.malformed`), which the reader never builds; a map entry without a key, which the Camunda
+extension declares required (`CamundaEntryImpl.java:46-48`) and the reader carries as `""`, as it carries an empty key
+CIB refuses alike (`mapping.structuredParameter.entryKey`, CIB-LIM-0086); a `camunda:script` at any depth
 (`mapping.parameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
 of several values (`mapping.structuredParameter.severalValues`), which CIB refuses deploying and the deployment rule
 refuses first under `DeploymentErrors.cibDeployment` (`parameterDeployment`). -/

@@ -414,7 +414,9 @@ function parameterNode(evaluator: Evaluator, site: Site, position: number, node:
     case ParameterNodeTag.List:
       return earlier(node.items);
     case ParameterNodeTag.Map:
-      return earlier(node.entries.map((entry) => entry.value)) ?? firstOf(node.entries, (entry) => parameterKey(evaluator, site, entry.keyValue));
+      return earlier(node.entries.map((entry) => entry.value)) ??
+        (node.entries.some((entry) => entry.key.length === 0) ? "mapping.structuredParameter.entryKey" : null) ??
+        firstOf(node.entries, (entry) => parameterKey(evaluator, site, entry.keyValue));
     case ParameterNodeTag.Script:
       return "mapping.parameter.script";
     case ParameterNodeTag.Several:
@@ -428,7 +430,9 @@ function parameterNode(evaluator: Evaluator, site: Site, position: number, node:
  * (`BpmnParseUtil.java:152-239`), admitted where each leaf passes the scalar parameter rule at the mapping's site
  * (`valueSource`) and each map key is literal text (`parameterKey`). Refused: one outside `ioParameter`, where no syntax
  * writes one (`mapping.structuredParameter.dialect`); a table without a root or with a child that is no earlier node
- * (`mapping.structuredParameter.malformed`), which the reader never builds; a `camunda:script` at any depth
+ * (`mapping.structuredParameter.malformed`), which the reader never builds; a map entry without a key, which the
+ * Camunda extension declares required (`CamundaEntryImpl.java:46-48`) and the reader carries as `""`, as it carries an
+ * empty key CIB refuses alike (`mapping.structuredParameter.entryKey`, CIB-LIM-0086); a `camunda:script` at any depth
  * (`mapping.parameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
  * of several values (`mapping.structuredParameter.severalValues`), which CIB refuses deploying and the deployment rule
  * refuses first under `DeploymentErrors.cibDeployment` (`parameterDeployment`).
