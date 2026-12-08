@@ -37,7 +37,8 @@ The 31 models refused under `cibseven-2.2.0`, by the class of their first refusa
 | A Call's tenant ([CIB-LIM-0033](CIB-BPMN-RELATION-REGISTER.md#cib-lim-0033--a-calls-tenant-is-refused-in-one-tenant-less-population)) | 1 | the register |
 | In the ceiling, a Call across deployments ([#94](https://github.com/mbackschat/bpmn-lean-experiment/issues/94)): one model is admitted when assembled with its callee, three call processes of another process application | 4 | H3 |
 | In the ceiling, a Timer date | 2 | A3's Date arm |
-| In the ceiling, a script parameter value ([CIB-LIM-0085](CIB-BPMN-RELATION-REGISTER.md)) | 2 | [A2 landing ledger](PLAN.md#a2-landing-ledger) |
+| In the ceiling, a script parameter value that reads only variables ([CIB-LIM-0085](CIB-BPMN-RELATION-REGISTER.md)); the one model fails deliberately | 1 | [A2 landing ledger](PLAN.md#a2-landing-ledger) |
+| Excluded by the owner's Script contract (no write-back, no host objects; [script semantics](kernel/semantics/SCRIPT-SEMANTICS-SPEC.md)): a script parameter value that writes through `execution.setVariable` | 1 | none |
 | In the ceiling and outside A2's tiers: a non-default standard property, `DataStore.isUnlimited="false"` (6) or a User Task's `implementation` (2), which CIB ignores and the reader refuses rather than drop a meaning BPMN gives it | 8 | [A2 landing ledger](PLAN.md#a2-landing-ledger) |
 
 Under `bpmn-2.0.2` every refusal is the standards profile's reading, no CIB relation selected. First refusals: `work.service.unboundImplementation` 28 ([CIB-LIM-0051](CIB-BPMN-RELATION-REGISTER.md)), `source.reference` 9 (CIB-EXT-0064 is selected by the cibseven profiles only), `flow.condition.foreign` 7, `reader.unknownProperty` 7, `work.call.calledProcessMissing` 5, `extension.retained` 18 over seven names, `start.form` 4, `parser.warning` 3, and 9 others of at most 2 each.
@@ -89,7 +90,7 @@ The refusal columns list every distinct code `admitAll` reports, in report order
 | Camunda | `spring-boot-starter/example-web/src/main/resources/bpmn/sample.bpmn` | admitted | — | `work.service.unboundImplementation` |
 | Camunda | `spring-boot-starter/example-webapp-ee/src/main/resources/bpmn/sample.bpmn` | admitted | — | admitted |
 | Camunda | `spring-boot-starter/example-webapp/src/main/resources/bpmn/sample.bpmn` | admitted | — | `work.service.unboundImplementation` |
-| Camunda | `spring-boot-starter/external-task-client/loan-granting-spring-boot-webapp/src/main/resources/bpmn/loan-granting.bpmn` | `mapping.parameter.script` | in ceiling: a script parameter value ([CIB-LIM-0085](CIB-BPMN-RELATION-REGISTER.md)), ledger | `flow.condition.foreign` |
+| Camunda | `spring-boot-starter/external-task-client/loan-granting-spring-boot-webapp/src/main/resources/bpmn/loan-granting.bpmn` | `mapping.parameter.script` | excluded: its script writes through `execution.setVariable`, which the owner's Script contract excludes ([script semantics](kernel/semantics/SCRIPT-SEMANTICS-SPEC.md)) | `flow.condition.foreign` |
 | Camunda | `startevent/message-start/src/main/resources/instantiating_process.bpmn` | admitted | — | `work.service.unboundImplementation` |
 | Camunda | `startevent/message-start/src/main/resources/message_start_process.bpmn` | admitted | — | admitted |
 | Camunda | `testing/assert/job-announcement-publication-process/src/test/resources/camunda-testing-job-announcement-publication.bpmn` | admitted | — | `flow.condition.foreign` |
