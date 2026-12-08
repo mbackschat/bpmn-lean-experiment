@@ -22,8 +22,8 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel
 open Kernel.Laws.State (WellFormed Within scopeIds)
-open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUnheld RunsKeyed NumberedInOrder
-  InstancesPlaced BeginsQueued IdsUnique SequentialSlots OutputsFit)
+open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUnheld InstancesUncalled RunsKeyed
+  NumberedInOrder InstancesPlaced BeginsQueued IdsUnique SequentialSlots OutputsFit)
 
 /-! ## What the Multi-Instance hooks keep
 

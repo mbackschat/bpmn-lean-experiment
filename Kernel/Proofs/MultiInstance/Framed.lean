@@ -35,8 +35,8 @@ variable {le : Issue → Issue → Bool}
 
 open Kernel
 open Kernel.Laws.State (WellFormed Within StrictlyWithin scopeIds)
-open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUnheld RunsKeyed NumberedInOrder
-  InstancesPlaced BeginsQueued UnbegunUnlooped SequentialSlots ParallelSlots OutputsFit)
+open Kernel.Laws.MultiInstance (LoopOf Owned BodyOwns InstancesUnowned InstancesUnheld InstancesUncalled RunsKeyed
+  NumberedInOrder InstancesPlaced BeginsQueued UnbegunUnlooped SequentialSlots ParallelSlots OutputsFit)
 open Kernel.Proofs.Frame (OccursAlongside FrameAlongside StoresAlongside StepAlongside Unmoved LeavesOwned StoresHeldOrFresh RunningContext
   ActiveInstance)
 
@@ -45,15 +45,7 @@ instances submitted. -/
 def SlotsShaped (run : MultiInstanceRun) (loop : MultiInstance) : Prop :=
   (loop.mode = .sequential → SequentialSlots run) ∧ (loop.mode = .parallel → ParallelSlots run) ∧ OutputsFit run loop
 
-/-- An active instance's scope occurrence is no called instance's root: the body enters it directly below its own
-(`MultiInstance.beginInstances`), so its instances count their activations in the body's process instance
-(`Laws.State.instanceOf_child`), which the commit's numbering of one body's instances in item order reads
-(`assign_instances`). `RunsFormed` holds it as `BeginsQueued.uncalled`. -/
-def InstancesUncalled (s : State) (run : MultiInstanceRun) : Prop :=
-  ∀ scope, Iteration.active scope ∈ run.instances → ∀ entry ∈ s.scopes, entry.id = scope → entry.calledInstance = none
-
-/-- `RunFormed` but the numbering and `Apart`, which every well-formed state gives of `Owned` (`owned_apart`), with
-`InstancesUncalled`, which `RunsFormed` holds in its queued begins' clause. -/
+/-- `RunFormed` but the numbering and `Apart`, which every well-formed state gives of `Owned` (`owned_apart`). -/
 structure RunFramed (program : Program) (s : State) (run : MultiInstanceRun) : Prop where
   owned : Owned s run
   shaped : ∀ loop, LoopOf program run.element loop → SlotsShaped run loop
@@ -85,7 +77,7 @@ theorem RunsFormed.framed {program : Program} {s : State} (formed : RunsFormed p
   ⟨formed.keyed, fun run member =>
     have each := formed.formed run member
     ⟨each.owned, fun loop looped => ⟨(each.shaped loop looped).1, (each.shaped loop looped).2.1,
-      (each.shaped loop looped).2.2.1⟩, each.bodyOwns, each.unowned, each.unheld, formed.queued.uncalled run member⟩⟩
+      (each.shaped loop looped).2.2.1⟩, each.bodyOwns, each.unowned, each.unheld, each.uncalled⟩⟩
 
 /-- The lane's slot invariant of a well-formed state from its part without numbering, the numbering and identity of
 each running body's instances, the instance begins still queued, the reservations' elements and the continuations. -/
@@ -96,7 +88,8 @@ theorem RunsFramed.formed {program : Program} {s : State} (well : WellFormed pro
     have each := framed.framed run member
     ⟨each.owned, fun loop looped => ⟨(each.shaped loop looped).1, (each.shaped loop looped).2.1,
       (each.shaped loop looped).2.2, (numbered.1 run member).1⟩, owned_apart well each.owned, each.bodyOwns, each.unowned,
-      each.unheld, (numbered.1 run member).2, well.settled.coherent run member⟩, numbered.2, unbegun, continued⟩
+      each.unheld, each.uncalled, (numbered.1 run member).2, well.settled.coherent run member⟩, numbered.2, unbegun,
+      continued⟩
 
 /-! ## Carrying the invariant -/
 

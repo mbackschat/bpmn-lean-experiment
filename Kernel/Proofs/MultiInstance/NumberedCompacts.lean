@@ -20,7 +20,7 @@ body is a standing occurrence's (`bodies`), so a continuation renames onto a bod
 namespace Kernel.Proofs.MultiInstance
 
 open Kernel Kernel.Step Kernel.Laws.State Kernel.Laws.Step
-open Kernel.Laws.MultiInstance (LoopOf NumberedInOrder InstancesPlaced BeginsQueued BeginsInOrder UnbegunUnlooped)
+open Kernel.Laws.MultiInstance (LoopOf InstancesUncalled NumberedInOrder InstancesPlaced BeginsQueued BeginsInOrder UnbegunUnlooped)
 
 section Numbering
 
@@ -132,7 +132,7 @@ start's counter of its slot, which bounds a committed earlier one's, and above a
 numbering one body's instances in item order (`assign_instances`). -/
 theorem committedBelow_renamed (formed : WellFormed program state) (counted : CountersFrom start state)
     (owns : SlotsOwned state) (queued : BeginsQueued program state) {run : MultiInstanceRun}
-    (runIn : run ∈ state.slots.multiInstances) {first second : Nat} {fs ss : ScopeOccurrenceId} (lower : first < second)
+    (runIn : run ∈ state.slots.multiInstances) (uncalled : InstancesUncalled state run) {first second : Nat} {fs ss : ScopeOccurrenceId} (lower : first < second)
     (one : run.instances[first]? = some (.active fs)) (two : run.instances[second]? = some (.active ss))
     {e l : Occurrence} (eIn : e ∈ state.occurrences) (lIn : l ∈ state.occurrences) (eAt : e.scope = fs)
     (lAt : l.scope = ss) (eOn : e.continuation = .multiInstance run.occurrence)
@@ -145,8 +145,7 @@ theorem committedBelow_renamed (formed : WellFormed program state) (counted : Co
   have eCont := queued.continued run runIn e eIn eOn (eAt ▸ List.mem_of_getElem? one)
   have lCont := queued.continued run runIn l lIn lOn (lAt ▸ List.mem_of_getElem? two)
   have named : state.instanceOf e.scope = state.instanceOf l.scope := by
-    rw [eAt, lAt, slot_instance formed owns runIn (queued.uncalled run runIn) one,
-      slot_instance formed owns runIn (queued.uncalled run runIn) two]
+    rw [eAt, lAt, slot_instance formed owns runIn uncalled one, slot_instance formed owns runIn uncalled two]
   have slotSame : slotOf (key state e) = slotOf (key state l) := by
     simp only [slotOf, key, named, eCont.1, eCont.2, lCont.1, lCont.2]
   intro m renamedL
@@ -177,7 +176,7 @@ theorem committedBelow_renamed (formed : WellFormed program state) (counted : Co
       refine ⟨ne, rfl, ?_⟩
       cases schedule with
       | orderInvariant =>
-        exact assign_instances formed owns runIn (queued.uncalled run runIn) lower one two eIn lIn eAt lAt eOn lOn
+        exact assign_instances formed owns runIn uncalled lower one two eIn lIn eAt lAt eOn lOn
           eCont.1 lCont.1 eCont.2 lCont.2 ha hb
           (by rw [ha]; exact tookE) (by rw [hb]; exact tookL)
       | declarationDepthFirst =>
@@ -238,13 +237,15 @@ theorem orderJournal_occurPending (formed : WellFormed program state) (counted :
   rcases was : run.resume with _ | (⟨_, _⟩ | ⟨element', scope', leave'⟩ | _) <;> simp [was] at resumed
   exact .inr (.inr ⟨run, runIn, scope', leave', by rw [was, resumed.1]⟩)
 
-/-- **`Numbered` across the commit** (`Kernel.Proofs.MultiInstance.Numbered`'s `runOrder`, both parts and the eleven
-fields of `BeginsQueued`). `bodies` is `Laws.MultiInstance.Owned.body`'s standing occurrence, which `RunsFramed`
-carries; `continuations` says an occurrence continues into an issued body. -/
+/-- **`Numbered` across the commit** (`Kernel.Proofs.MultiInstance.Numbered`'s `runOrder`, both parts and every field
+of `BeginsQueued`). `bodies` is `Laws.MultiInstance.Owned.body`'s standing occurrence and `uncalled` is
+`RunFramed.uncalled`, both of which `RunsFramed` carries; `continuations` says an occurrence continues into an issued
+body. -/
 theorem orderJournal_numbered (formed : WellFormed program state) (counted : CountersFrom start state)
     (batches : state.batchSignals = [] ∧ state.batchTokens = [] ∧ state.batchIntents = [])
     (keys : ∀ occurrence ∈ state.occurrences, occurrence.id.scope = occurrence.scope)
     (bodies : ∀ run ∈ state.slots.multiInstances, ∃ occurrence ∈ state.occurrences, occurrence.id = run.occurrence)
+    (uncalled : ∀ run ∈ state.slots.multiInstances, InstancesUncalled state run)
     (continuations : ∀ o ∈ state.occurrences, ∀ body, o.continuation = .multiInstance body → OccurrenceIssued state body)
     (owns : SlotsOwned state) (held : NumberedBy (RunBelow log) program state)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
@@ -292,7 +293,7 @@ theorem orderJournal_numbered (formed : WellFormed program state) (counted : Cou
       obtain ⟨l, lIn, rfl⟩ := compact_occurrence_eq ran laterIn
       have eAt := (inSlot run runIn firstSlot (List.mem_of_getElem? atOne) e eIn atFirst.symm).symm
       have lAt := (inSlot run runIn secondSlot (List.mem_of_getElem? atTwo) l lIn atSecond.symm).symm
-      exact committedBelow_renamed formed counted owns queued runIn lower atOne atTwo eIn lIn eAt lAt
+      exact committedBelow_renamed formed counted owns queued runIn (uncalled run runIn) lower atOne atTwo eIn lIn eAt lAt
         (intoBody e eIn run runIn earlierBody) (intoBody l lIn run runIn laterBody)
         ((numbered run runIn).1 first second firstSlot secondSlot lower atOne atTwo e eIn l lIn eAt lAt
           (intoBody e eIn run runIn earlierBody) (intoBody l lIn run runIn laterBody))
@@ -303,21 +304,13 @@ theorem orderJournal_numbered (formed : WellFormed program state) (counted : Cou
         (inSlot run runIn slot slotIn old oldIn at_.symm).symm element role
       simp [continued]
   · refine {
-      looped := ?looped, uncalled := ?uncalled, continued := ?continued, targets := ?targets
+      looped := ?looped, continued := ?continued, targets := ?targets
       reserved := ?reserved, reservations := ?reservations, occurs := ?occurs, ordered := ?ordered
       deferred := ?deferred, above := ?above }
     case looped =>
       intro run member
       obtain ⟨run, runIn, rfl⟩ := compact_bodies ran member
       exact queued.looped run runIn
-    case uncalled =>
-      intro run member scope active entry entryIn named
-      obtain ⟨run, runIn, rfl⟩ := compact_bodies ran member
-      obtain ⟨slot, slotIn, rfl⟩ := renamed_active active
-      obtain ⟨old, oldIn, rfl⟩ := compact_scope_eq ran entryIn
-      have same := renameScope_apart counted' rooted (formed.settled.placed run runIn slot slotIn).1
-        (List.mem_map_of_mem oldIn) named.symm
-      simp [queued.uncalled run runIn slot slotIn old oldIn same.symm]
     case continued =>
       intro run member o oIn continuation active
       obtain ⟨run, runIn, rfl⟩ := compact_bodies ran member

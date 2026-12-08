@@ -170,10 +170,6 @@ theorem NumberedBy.shrink {below : Issue → Issue → Prop} {program : Program}
     fun scope active o inside => (each run (runIn run member)).2 scope active o (shrinks.occurrences o inside)⟩, ?_⟩
   exact {
     looped := fun run member => queued.looped run (runIn run member)
-    uncalled := fun run member scope active entry inside named => by
-      rcases shrinks.scopes entry inside with old | fresh
-      · exact queued.uncalled run (runIn run member) scope active entry old named
-      · exact absurd (named ▸ active) (fresh.1 run (runIn run member))
     continued := fun run member o inside => queued.continued run (runIn run member) o (shrinks.occurrences o inside)
     targets := fun request inQueue body continued stands => by
       obtain ⟨entry, inside, named⟩ := List.mem_map.mp stands
@@ -226,8 +222,6 @@ theorem NumberedBy.relabel {below : Issue → Issue → Prop} {program : Program
       (same.2.2.2.2.1 ▸ role)
   exact {
     looped := fun run member => queued.looped run (runIn run member)
-    uncalled := fun run member scope active entry inside =>
-      queued.uncalled run (runIn run member) scope active entry (relabels.scopes ▸ inside)
     continued := fun run member x inside on active => by
       obtain ⟨y, yIn, same⟩ := relabels.occurrences x inside
       rw [same.2.1, same.2.2.2.2.1]
@@ -292,8 +286,6 @@ theorem NumberedBy.addOne {below : Issue → Issue → Prop} {program : Program}
     · exact absurd role (adds.placed run (runIn run member) (at_ ▸ active) named)
   exact {
     looped := fun run member => queued.looped run (runIn run member)
-    uncalled := fun run member scope active entry inside =>
-      queued.uncalled run (runIn run member) scope active entry (adds.scopes ▸ inside)
     continued := fun run member x inside on =>
       queued.continued run (runIn run member) x (instanceIn x inside _ on) on
     targets := fun request inQueue body on stands => by
@@ -603,8 +595,6 @@ theorem NumberedBy.beginInstance {below : Issue → Issue → Prop} {program : P
         exact oOn
   exact {
     looped := fun r member => qs.looped r (runsAfter ▸ member)
-    uncalled := fun r member scope active' entry inside =>
-      qs.uncalled r (runsAfter ▸ member) scope active' entry (begins.scopes ▸ inside)
     continued := fun r member x inside xOn active' => by
       rcases occIn x inside with old | rfl
       · exact qs.continued r (runsAfter ▸ member) x old xOn active'

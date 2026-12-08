@@ -403,10 +403,6 @@ theorem begins_queued {program : Program} {loop : MultiInstance} (looping : Loop
     simp only [queuing, entered, Laws.State.multiInstances_mk, Laws.State.mem_multiInstanceList_single] at member
     subst member
     exact ⟨loop, looping⟩
-  uncalled run member scope _ entry inside _ := by
-    simp only [queuing, entered, Laws.State.multiInstances_mk, Laws.State.mem_multiInstanceList_single] at member
-    simp only [queuing, entered, Laws.State.scopes_eq, mem_enteredScopes] at inside
-    rcases inside with rfl | rfl | rfl | rfl <;> rfl
   continued run member o inside _ _ := by
     simp only [queuing, entered, Laws.State.multiInstances_mk, Laws.State.mem_multiInstanceList_single, Laws.State.occurrences_eq, Laws.State.mem_ofOccurrences_singleton]
       at member inside

@@ -550,7 +550,8 @@ theorem composed_runOrder {program : Program} {start s after : State} {log : Run
     ⟨(runsFramed_stepAlongside _).runOrder start s log holds.1 holds.2.1.1 counted batches keys after made,
       fun apart => orderJournal_numbered holds.1 counted batches keys (fun run member =>
         let ⟨o, present, named, _⟩ := (holds.2.1.1.framed run member).owned.body; ⟨o, present, named⟩)
-        holds.2.2.occurrences holds.2.1.1.owns (holds.2.1.2 apart) made⟩,
+        (fun run member => (holds.2.1.1.framed run member).uncalled) holds.2.2.occurrences holds.2.1.1.owns
+        (holds.2.1.2 apart) made⟩,
     (continued_stepAlongside _).runOrder start s log holds.1 holds.2.2 counted batches keys after made⟩
 
 /-- The completion pipeline's own phases keep `Composed`. -/
