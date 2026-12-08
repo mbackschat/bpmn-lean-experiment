@@ -180,7 +180,7 @@ function throwSite(program: Program, header: Header, envelope: EventEnvelope): P
   return {
     signalAddress: (signalRef, name) => Subscriptions.signalAddress(program.options, reading, false, signalRef, name),
     eventsExpression: (refusal, expression) => Subscriptions.eventsExpression(program.options, reading, refusal, expression),
-    mappings: (list) => Data.mappings(program.options, typed(program, header, [], site(program, header.id)), list) ??
+    mappings: (list) => Data.mappings(program.options, [[typed(program, header, [], site(program, header.id)), list]]) ??
       Data.copies(program.options.deploymentErrors, list),
     delegateRoot: (token) => Work.delegateRoot(program, token),
     reference: (target) => compensationTarget(program, header, target),
@@ -212,7 +212,7 @@ function typed(program: Program, header: Header, outputs: readonly ItemDecl[], h
 function subscriptionData(program: Program, owner: Header, id: ElementId | null, subscription: Subscription): string | null {
   const outputs = subscription.dataOutputs.map((output) => ({ ...output, id: output.name ?? output.id }));
   return Subscriptions.carried(subscription) ?? firstOf(subscription.dataOutputs, Data.declaration) ??
-    Data.mappings(program.options, typed(program, owner, outputs, site(program, id)), subscription.outputs) ??
+    Data.mappings(program.options, [[typed(program, owner, outputs, site(program, id)), subscription.outputs]]) ??
     MultiInstance.counterTarget(MultiInstance.countersAt(program, id), targets(subscription.outputs));
 }
 
@@ -447,8 +447,8 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         () => Work.jobs(payload.envelope),
         () => (call === null
           ? null
-          : Data.mappings(program.options, site(program, header.id), copiedMappings(call.inputs)) ??
-            Data.mappings(program.options, site(program, header.id), copiedMappings(call.outputs)) ??
+          : Data.mappings(program.options, [[site(program, header.id), copiedMappings(call.inputs)],
+            [site(program, header.id), copiedMappings(call.outputs)]]) ??
             firstOf(call.businessKeys, (key) => Data.valueSource(program.options.evaluator, site(program, header.id), true, key)) ??
             Data.copies(program.options.deploymentErrors, copiedMappings([...call.inputs, ...call.outputs]))),
         () => Work.activity(program, header, payload, (expression) => Data.loopAt(site(program, header.id), expression)),

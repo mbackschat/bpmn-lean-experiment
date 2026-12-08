@@ -303,10 +303,11 @@ one under `StructuredParameters.refused` (`mapping.structuredParameter`); one ou
 writes one (`mapping.structuredParameter.dialect`); a table without a root or with a child that is no earlier node
 (`mapping.structuredParameter.malformed`), which the reader never builds; a map entry without a key, which the Camunda
 extension declares required (`CamundaEntryImpl.java:46-48`) and the reader carries as `""`, as it carries an empty key
-CIB refuses alike (`mapping.structuredParameter.entryKey`, CIB-LIM-0086); a `camunda:script` at any depth
-(`mapping.parameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
-of several values (`mapping.structuredParameter.severalValues`), which CIB refuses deploying and the deployment rule
-refuses first under `DeploymentErrors.cibDeployment` (`parameterDeployment`). -/
+CIB refuses alike (`mapping.structuredParameter.entryKey`, CIB-LIM-0086), checked at its map node (`parameterNode`); a
+`camunda:script` at any depth (`mapping.parameter.script`, CIB-LIM-0085), which runs a script engine inside the
+transaction; and a holder of several values (`mapping.structuredParameter.severalValues`). CIB refuses deploying a
+keyless entry, a holder of several values and a script without a format, so under `DeploymentErrors.cibDeployment`
+`mappings` refuses those by `parameterDeployment` before this rule reads any mapping. -/
 def structured (options : ProfileOptions) (site : Site) (entry : Mapping) (nodes : List ParameterNode) : Option String :=
   structuredSelection options.structuredParameters <|> structuredDialect entry <|>
     if nodes.isEmpty then some "mapping.structuredParameter.malformed"
@@ -380,8 +381,15 @@ def mapping (options : ProfileOptions) (site : Site) (entry : Mapping) : Option 
     scopeLocal <|> scopedReference site entry <|> associationItem site entry <|>
       valueSource options.evaluator site (entry.dialect != .dataAssociation) body
 
-def mappings (options : ProfileOptions) (site : Site) (list : List Mapping) : Option String :=
-  list.findSome? (mapping options site)
+/-- Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
+before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every
+structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so
+an Event's structured output passes the same rules as an Activity's. -/
+def mappings (options : ProfileOptions) (lists : List (Site × List Mapping)) : Option String :=
+  let parameters := lists.flatMap (·.2)
+  parameters.findSome? (parameterDeployment options.deploymentErrors) <|>
+    lists.findSome? (fun (site, list) => list.findSome? (mapping options site)) <|>
+    parameters.findSome? (structuredBounds options.bounds)
 
 /-- Whether a carried source is the empty String literal an empty `sourceExpression` reads as. -/
 def emptyText : Expression → Bool
@@ -417,13 +425,10 @@ def standardLoop (fields : Envelope) : Option String :=
 
 /-- An Activity's default flow is read by `Kernel.Feature.Flow.ownFlows` (PC-CF-07). The asynchronous continuations are
 admitted: `Kernel.Step` reads them as transaction boundaries (CIB-EXT-0027). The inputs, the outputs and the loop each
-have their site. A structured parameter CIB refuses deploying is refused before any mapping is read
-(`parameterDeployment`), and its static bounds after every mapping is (`structuredBounds`). -/
+have their site; the inputs and outputs are read as one element's mappings (`mappings`). -/
 def envelope (options : ProfileOptions) (inputs outputs loop : Site) (fields : Envelope) : Option String :=
-  let parameters := fields.inputs ++ fields.outputs
-  standardLoop fields <|> parameters.findSome? (parameterDeployment options.deploymentErrors) <|>
-    mappings options inputs fields.inputs <|> mappings options outputs fields.outputs <|>
-    parameters.findSome? (structuredBounds options.bounds) <|> fields.multiInstance.bind (loopItems loop)
+  standardLoop fields <|> mappings options [(inputs, fields.inputs), (outputs, fields.outputs)] <|>
+    fields.multiInstance.bind (loopItems loop)
 
 /-- A Sequence Flow condition is read by the profile's evaluator: Simple Boolean, or under `Evaluator.juel` a JUEL
 table or a plain variable read (CIB-EXT-0030). A literal or `foreign` condition is refused under both. -/

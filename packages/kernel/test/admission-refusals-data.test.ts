@@ -81,6 +81,9 @@ const mapOf = (count: number, distinct: number): Json[] => [trueLeaf, { map: { e
   const key = `k${String(Math.min(index, distinct - 1))}`;
   return { key, keyValue: literalValue({ kind: "string", value: key }), value: 0 };
 }) } }];
+/** `T` becomes a catch of `M` whose one output parameter is structured as `nodes`, built, under `deploymentErrors`. */
+const caught = (nodes: Json[], deploymentErrors = "bpmnValidity") => built((program: Json): Json =>
+  withOptions(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", nodes)]))(program), { deploymentErrors }));
 /** `T` becomes a Sub-Process whose inputs are `inputs`, their targets its local variables, running `TS → W → TE`. */
 const inputScope = (inputs: Json[]) => (program: Json): Json =>
   withFlows(append(task(scope("T", "embedded", { localVariables: inputs.map((input) => String(input.target)) }, { inputs }))(program),
@@ -436,7 +439,7 @@ export const rows: readonly Row[] = [
   },
   {
     code: "mapping.structuredParameter.entryKey",
-    description: "a keyless camunda:map entry nested in a catch Event's structured output, which no deployment rule reaches",
+    description: "a keyless camunda:map entry nested in a catch Event's structured output under the standards reading",
     mutate: built(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [...keyed(literalValue({ kind: "string", value: "" }), ""), { list: { items: [1] } }])]))),
     control: built(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [...keyed(literalValue({ kind: "string", value: "k" })), { list: { items: [1] } }])]))),
   },
@@ -476,6 +479,42 @@ export const rows: readonly Row[] = [
     description: "a catch Event's structured output parameter holding a camunda:script",
     mutate: built(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", [scriptNode, { list: { items: [0] } }])]))),
     control: built(task(catchEvent("T", message({ messageRef: "M", name: text("M") }), [structuredMapping("items", listOfTrue)]))),
+  },
+  // A catch Event's output parameters pass the same parameter checks as an Activity's, in the same order.
+  {
+    code: "mapping.structuredParameter.bounds",
+    description: "a catch Event's structured output with one list member more than the bounds admit",
+    mutate: caught(listOf(33)),
+    control: caught(listOf(32)),
+  },
+  {
+    code: "mapping.structuredParameter.severalValues",
+    description: "a catch Event's structured output holding two values under the standards reading",
+    mutate: caught(severalTrue),
+    control: caught(listOfTrue),
+  },
+  {
+    code: "deployment.parameter.severalValues",
+    description: "a catch Event's structured output holding two values, which CIB refuses deploying",
+    mutate: caught(severalTrue, "cibDeployment"),
+    control: caught(listOfTrue, "cibDeployment"),
+  },
+  {
+    code: "deployment.parameter.scriptFormat",
+    description: "a catch Event's structured output holding a camunda:script without a scriptFormat, which CIB refuses deploying",
+    mutate: caught([{ script: { payload: { format: "", source: "1", resource: null } } }, sumMap], "cibDeployment"),
+  },
+  {
+    code: "mapping.structuredParameter.keyExpression",
+    description: "a catch Event's structured output with a camunda:map entry whose key is an expression",
+    mutate: caught(keyed(variable("k"))),
+    control: caught(keyed(literalValue({ kind: "string", value: "k" }))),
+  },
+  {
+    code: "deployment.parameter.entryKey",
+    description: "a catch Event's structured output with a keyless camunda:map entry, which CIB refuses deploying",
+    mutate: caught(keyed(literalValue({ kind: "string", value: "" }), ""), "cibDeployment"),
+    control: caught(keyed(literalValue({ kind: "string", value: "k" })), "cibDeployment"),
   },
   // No syntax writes a structured source outside `ioParameter`; the IL carries the shape and refuses it.
   {

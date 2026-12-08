@@ -102,7 +102,7 @@ def subscriptionData (program : Program) (owner : Header) (id : Option ElementId
     Option String :=
   let outputs := subscription.dataOutputs.map fun output => { output with id := output.name.getD output.id }
   Admission.Subscriptions.carried subscription <|> subscription.dataOutputs.findSome? Admission.Data.declaration <|>
-    Admission.Data.mappings program.options (typed program owner outputs (site program id)) subscription.outputs <|>
+    Admission.Data.mappings program.options [(typed program owner outputs (site program id), subscription.outputs)] <|>
     Admission.MultiInstance.counterTarget (Admission.MultiInstance.countersAt program id) (targets subscription.outputs)
 
 /-- A boundary belongs to its host's body, so its outputs are in the scope enclosing the host; its envelope follows its
@@ -164,7 +164,7 @@ def throwSite (program : Program) (header : Header) (envelope : EventEnvelope) :
   { signalAddress := Admission.Subscriptions.signalAddress program.options reading false
     eventsExpression := Admission.Subscriptions.eventsExpression program.options reading
     mappings := fun list =>
-      Admission.Data.mappings program.options (typed program header [] (site program (some header.id))) list <|>
+      Admission.Data.mappings program.options [(typed program header [] (site program (some header.id)), list)] <|>
         Admission.Data.copies program.options.deploymentErrors list
     delegateRoot := Admission.Work.delegateRoot program
     reference := compensationTarget program header
@@ -279,8 +279,8 @@ def element (program : Program) (throws : List Element) : Element → Option Str
       envelopeData program header payload.envelope ((payload.work.receive?.map (·.dataOutputs)).getD []) <|>
       Admission.Work.handlerCount payload.envelope <|> Admission.Work.jobs payload.envelope <|>
       (payload.work.call?.bind fun work =>
-        Admission.Data.mappings program.options (site program (some header.id)) (copiedMappings work.inputs) <|>
-          Admission.Data.mappings program.options (site program (some header.id)) (copiedMappings work.outputs) <|>
+        Admission.Data.mappings program.options [(site program (some header.id), copiedMappings work.inputs),
+          (site program (some header.id), copiedMappings work.outputs)] <|>
           work.businessKeys.findSome? (Admission.Data.valueSource program.options.evaluator (site program (some header.id)) true) <|>
           Admission.Data.copies program.options.deploymentErrors (copiedMappings (work.inputs ++ work.outputs))) <|>
       Admission.Work.activity program header payload (Admission.Data.loopAt (site program (some header.id))) <|>

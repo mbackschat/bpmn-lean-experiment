@@ -438,16 +438,19 @@ function parameterNode(evaluator: Evaluator, site: Site, position: number, node:
 }
 
 /**
- * A structured source (`MappingSource`, CIB-EXT-0063): one `ioParameter` step whose value CIB builds from its node table
- * (`BpmnParseUtil.java:152-239`), admitted under `StructuredParameters.built` where each leaf passes the scalar parameter
- * rule at the mapping's site (`valueSource`) and each map key is literal text (`parameterKey`). Refused: every one under
- * `StructuredParameters.refused` (`mapping.structuredParameter`); one outside `ioParameter`, where no syntax writes one (`mapping.structuredParameter.dialect`); a table without a root or with a child that is no earlier node
- * (`mapping.structuredParameter.malformed`), which the reader never builds; a map entry without a key, which the
+ * A structured source (`MappingSource`, CIB-EXT-0063): one `ioParameter` step whose value CIB builds from its node
+ * table (`BpmnParseUtil.java:152-239`), admitted under `StructuredParameters.built` where each leaf passes the scalar
+ * parameter rule at the mapping's site (`valueSource`) and each map key is literal text (`parameterKey`). Refused:
+ * every one under `StructuredParameters.refused` (`mapping.structuredParameter`); one outside `ioParameter`, where no
+ * syntax writes one (`mapping.structuredParameter.dialect`); a table without a root or with a child that is no earlier
+ * node (`mapping.structuredParameter.malformed`), which the reader never builds; a map entry without a key, which the
  * Camunda extension declares required (`CamundaEntryImpl.java:46-48`) and the reader carries as `""`, as it carries an
- * empty key CIB refuses alike (`mapping.structuredParameter.entryKey`, CIB-LIM-0086); a `camunda:script` at any depth
- * (`mapping.parameter.script`, CIB-LIM-0085), which runs a script engine inside the transaction; and a holder
- * of several values (`mapping.structuredParameter.severalValues`), which CIB refuses deploying and the deployment rule
- * refuses first under `DeploymentErrors.cibDeployment` (`parameterDeployment`).
+ * empty key CIB refuses alike (`mapping.structuredParameter.entryKey`, CIB-LIM-0086), checked at its map node
+ * (`parameterNode`); a `camunda:script` at any depth (`mapping.parameter.script`, CIB-LIM-0085), which runs a script
+ * engine inside the transaction; and a holder of several values (`mapping.structuredParameter.severalValues`). CIB
+ * refuses deploying a keyless entry, a holder of several values and a script without a format, so under
+ * `DeploymentErrors.cibDeployment` `mappings` refuses those by `parameterDeployment` before this rule reads any
+ * mapping.
  */
 function structured(options: ProfileOptions, site: Site, entry: Mapping, nodes: readonly ParameterNode[]): string | null {
   const dialect = structuredSelection(options.structuredParameters) ?? structuredDialect(entry);
@@ -561,7 +564,7 @@ function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
  * (`CallableElementParameter.java:54-55`), a scope the kernel's variable model does not name, so it is refused under
  * every profile. A structured source is read by `structured`.
  */
-export function mapping(options: ProfileOptions, site: Site, entry: Mapping): string | null {
+function mapping(options: ProfileOptions, site: Site, entry: Mapping): string | null {
   switch (entry.source.tag) {
     case MappingSourceTag.Structured:
       return structured(options, site, entry, entry.source.nodes);
@@ -596,12 +599,17 @@ export function valueSource(evaluator: Evaluator, site: Site, cib: boolean, sour
   return assertNever(source);
 }
 
-export function mappings(options: ProfileOptions, site: Site, list: readonly Mapping[]): string | null {
-  for (const entry of list) {
-    const refused = mapping(options, site, entry);
-    if (refused !== null) return refused;
-  }
-  return null;
+/**
+ * Every mapping one element carries, each list at its own site, in order: a structured parameter CIB refuses deploying
+ * before any mapping is read (`parameterDeployment`), then each mapping (`mapping`), then the static bounds of every
+ * structured parameter (`structuredBounds`). Every site that admits a mapping reads its lists through this one check, so
+ * an Event's structured output passes the same rules as an Activity's.
+ */
+export function mappings(options: ProfileOptions, lists: ReadonlyArray<readonly [Site, readonly Mapping[]]>): string | null {
+  const parameters = lists.flatMap(([, list]) => list);
+  return firstOf(parameters, (entry) => parameterDeployment(options.deploymentErrors, entry)) ??
+    firstOf(lists, ([site, list]) => firstOf(list, (entry) => mapping(options, site, entry))) ??
+    firstOf(parameters, (entry) => structuredBounds(options.bounds, entry));
 }
 
 /** Whether a carried source is the empty String literal an empty `sourceExpression` reads as. */
@@ -677,14 +685,10 @@ export function standardLoop(fields: Envelope): string | null {
 /**
  * An Activity's default flow is read by `feature/flow.ts` `ownFlows` (PC-CF-07). The asynchronous continuations are
  * admitted: `step.ts` reads them as transaction boundaries (CIB-EXT-0027). The inputs, the outputs and the loop each
- * have their site. A structured parameter CIB refuses deploying is refused before any mapping is read
- * (`parameterDeployment`), and its static bounds after every mapping is (`structuredBounds`).
+ * have their site; the inputs and outputs are read as one element's mappings (`mappings`).
  */
 export function envelope(options: ProfileOptions, inputs: Site, outputs: Site, loop: Site, fields: Envelope): string | null {
-  const parameters = [...fields.inputs, ...fields.outputs];
-  return standardLoop(fields) ?? firstOf(parameters, (entry) => parameterDeployment(options.deploymentErrors, entry)) ??
-    mappings(options, inputs, fields.inputs) ?? mappings(options, outputs, fields.outputs) ??
-    firstOf(parameters, (entry) => structuredBounds(options.bounds, entry)) ??
+  return standardLoop(fields) ?? mappings(options, [[inputs, fields.inputs], [outputs, fields.outputs]]) ??
     (fields.multiInstance === null ? null : loopItems(loop, fields.multiInstance));
 }
 
