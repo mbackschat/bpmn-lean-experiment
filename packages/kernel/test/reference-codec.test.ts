@@ -27,14 +27,47 @@ const signalThrow: Json = {
   },
 };
 
+/**
+ * Every profile option, each away from the base program's value, so a codec that drops or defaults one fails the
+ * round trip.
+ */
+const everyOption: Json = {
+  relations: ["CIB-EXT-0063"], evaluator: "juel", submission: "installsVariables", scopeChainSubmissionBytes: 4096,
+  bounds: {
+    containerLevels: 5, containerMembers: 33, valueNodes: 257, canonicalBytes: 16385, textBytes: 1025,
+    instanceIdentityBytes: 1025,
+  },
+  undeclaredWrite: "atInstanceRoot", errorPathOutputs: "mapped", raisedCallOutputs: "atCalledRoot",
+  technicalFailure: "incident", incidentProcessCancellation: true, continuationFailure: "incident",
+  conditionOrder: "beforeOutputs", messageCorrelation: "apiCriteria", deliveryVariables: "installs",
+  multiInstanceFinalBody: "modeSpecific", multiInstanceOutputs: "none", compensationOrder: "allAtOnce",
+  compensationHandlerFailure: { selected: { code: "E1" } }, implicitCompensation: "everySubProcess",
+  errorExitCompensation: "compensatesContained", multiInstanceCompensation: "perInstance",
+  transactionMethods: "compatibilityAsCompensate", compensationReferenceScope: "eventSubProcessParent",
+  abnormalScopeEnd: "completesNormally", unhandledError: "endsThrowingPath", errorCatchVariables: "eventScope",
+  callBindingTime: "invocation", timerZone: "Europe/Berlin", multiInstanceBinding: "loopReferences",
+  effectResultValues: "activityLocals", outputContext: "activityScope", multiInstanceCounters: "cibLocals",
+  multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt", multiInstanceCollection: "sequentialReread",
+  businessRuleTask: "decisionTable", scriptTask: "javascript", configuredTask: "refused",
+  inclusiveJoinReach: "outgoingOnly", branchSchedule: "declarationDepthFirst", conditionalRetrigger: "eachWrite",
+  malformedTimer: "rollsBackArming", messageNames: "addresses", scopeStart: "required", signalNames: "addresses",
+  signalPayload: "variables", signalDelivery: "occurrenceTargeted", conditionalStart: "submittedContext",
+  calledElementResolution: "cibKey", messageThrowForms: "cibForms", deploymentErrors: "cibDeployment",
+  handlerEscalation: "reentersHandler", taskDescription: "published", soleConditionalOutflow: "evaluated",
+  startOutflow: "endsPath", levelEnd: "implicit", linkCatchInflow: "passesOn", gatewayFlows: "passThrough",
+  implementationKeys: "opaque", calledBusinessKey: "evaluated", startForm: "initialMetadata",
+  initiator: "installsActor", structuredParameters: "built", defaultRetryCycle: "R3/PT5M",
+  inertExtensions: [
+    {
+      elementType: "bpmn:Process", name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"),
+      form: "attribute",
+    },
+  ],
+};
+
 /** The base program with every new field away from its default. */
 function referencing(): Json {
-  const program = withOptions(base(), {
-    signalNames: "addresses", branchSchedule: "declarationDepthFirst", signalPayload: "variables", signalDelivery: "occurrenceTargeted",
-    conditionalStart: "submittedContext", calledElementResolution: "cibKey", messageThrowForms: "cibForms",
-    deploymentErrors: "cibDeployment", handlerEscalation: "reentersHandler", defaultRetryCycle: "R3/PT5M",
-    inertExtensions: [{ elementType: "bpmn:Process", name: qName("historyTimeToLive", "http://camunda.org/schema/1.0/bpmn"), form: "attribute" }],
-  });
+  const program = withOptions(base(), everyOption);
   const called = append(program, start("CS"), catchEvent("CC", signalTrigger), end("CE", signalThrow),
     activity("CT", callWork({ calledQName: qName("Called", namespace) }), { incoming: [], outgoing: [], inputs: [
       mapping("x", literalValue({ kind: "list", value: [{ kind: "double", bits: "18446744073709551615" }, { kind: "date", epochMs: "-1" }] })),
@@ -58,6 +91,13 @@ test("a program's QNames, namespaces, deploy ordinals, copy entries and new opti
   const decoded = decodeProgram(program);
   assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
   assert.deepEqual(encodeProgram(decoded.value), program);
+});
+
+test("the round trip sets every profile option the base program carries away from its value there", () => {
+  // The strict codec requires every option, so the base program's options are the codec's whole option set.
+  const baseOptions = base().options as Json;
+  assert.deepEqual(Object.keys(everyOption).sort(), Object.keys(baseOptions).sort());
+  for (const [name, value] of Object.entries(everyOption)) assert.notDeepEqual(value, baseOptions[name], name);
 });
 
 test("a definition's namespace and deploy ordinal are required members", () => {
