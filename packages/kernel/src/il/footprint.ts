@@ -90,6 +90,8 @@ export function expressionReads(expression: Expression): NameSet {
     case ExpressionTag.Foreign:
     case ExpressionTag.Unread:
       return { names: [], all: true };
+    case ExpressionTag.Script:
+      return { names: [], all: true };
   }
   return assertNever(expression);
 }

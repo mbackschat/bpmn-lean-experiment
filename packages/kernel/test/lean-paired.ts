@@ -164,6 +164,16 @@ export function step(program: Program, state: State | null, input: Input): Outco
   return outcome;
 }
 
+/**
+ * The runner's run of `stimuli` over `program` (`ungatedRun` past an admission refusal, else a host-view run), whose
+ * harness failure throws as the replay's is an `{error}`.
+ */
+export function runStimuli(program: Program, stimuli: readonly unknown[]): unknown {
+  const batchCase = run(program, stimuli, true);
+  record(batchCase);
+  return kernelTesting.runBatchCase(batchCase);
+}
+
 /** The host view of a committed state, which the run that committed it replays. */
 export function hostView(program: Program, state: State): ReturnType<typeof kernel.hostView> {
   wireOf(pathOf, state, "state");
@@ -228,9 +238,12 @@ export function refusesSignalVariables(program: Program): boolean {
   return kernel.refusesSignalVariables(program);
 }
 
-/** The registry's evaluator over an IL expression and wire bindings, as `kernelRun --batch` answers `evaluate`. */
-export function evaluate(expression: unknown, variables: readonly unknown[], nowMs = 0): unknown {
-  const batchCase = { entry: "evaluate", expression, variables, nowMs };
+/**
+ * The registry's evaluator over an IL expression, wire bindings and, when given, a stimulus's script `answers`, as
+ * `kernelRun --batch` answers `evaluate`.
+ */
+export function evaluate(expression: unknown, variables: readonly unknown[], nowMs = 0, answers?: readonly unknown[]): unknown {
+  const batchCase = { entry: "evaluate", expression, variables, nowMs, ...(answers === undefined ? {} : { answers }) };
   record(batchCase);
   return kernelTesting.runBatchCase(batchCase);
 }

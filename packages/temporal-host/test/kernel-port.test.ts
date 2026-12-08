@@ -46,10 +46,22 @@ test("a stimulus's stated time reaches the kernel as its atMs", () => {
   assert.equal(decoded.input.firing, null, "a stimulus that states no firing carries none");
 });
 
+test("a stimulus that brings its own script answers is refused, since only the host's loop authors them", () => {
+  // SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3: a caller-supplied answer would decide a script value no host
+  // evaluated. An empty list is refused too, so the rule never depends on what a caller sends.
+  for (const answers of [[], [{ request: { format: "javascript", source: "1", bindings: [] }, answer: { kind: "value", value: 1 } }]]) {
+    assert.throws(
+      () => kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0, answers } as never),
+      /host-authored/u,
+    );
+  }
+});
+
 test("a timer firing carries its deadline and the host's time; an effect result carries the host's time", () => {
   const timer = kernelPort.timerInput(occurrence, 1000, 1004);
   assert.deepEqual(timer.input.payload,
-    { occurrence: { processInstanceId: "I", element: "T", activation: 1 }, logicalTimeMs: 1000, atMs: 1004, conditionChoices: [], issuer: null });
+    { occurrence: { processInstanceId: "I", element: "T", activation: 1 }, logicalTimeMs: 1000, atMs: 1004, conditionChoices: [], issuer: null,
+      answers: [] });
   const effect = kernelPort.effectInput(occurrence, { kind: EffectResultKind.TechnicalFailure }, 1500);
   assert.equal(effect.input.payload.atMs, 1500);
 });

@@ -8,6 +8,7 @@
 import {
   ExpressionTag,
   ParameterNodeTag,
+  ScriptSourceTag,
   SimpleBooleanTag,
   UndeclaredWrite,
   ValueTag,
@@ -19,20 +20,25 @@ import {
   type Expression,
   type ParameterEntry,
   type ParameterNode,
+  type ScriptSource,
   type SimpleBoolean,
   type Value,
   unreadExpressionRefusal,
 } from "../il/types.js";
 import { evaluateJuel } from "./data/juel.js";
 import {
+  HostAnswerTag,
+  HostRequestTag,
   SemanticCause,
   WriteRule,
+  answerTo,
   committed,
   instanceRoot,
   semanticFailure,
   type Binding,
   type EvalContext,
   type Outcome,
+  type ScriptRequest,
   type ScopeOccurrenceId,
   type State,
 } from "../state.js";
@@ -92,6 +98,43 @@ export function simpleBoolean(variables: readonly Binding[], body: SimpleBoolean
   return assertNever(body);
 }
 
+/**
+ * The bindings a script sees: each name of the site's context once, its nearest owner's, in name order, so a request's
+ * key never depends on how the scope chain listed them.
+ */
+function scriptBindings(variables: readonly Binding[]): readonly Binding[] {
+  const kept: Binding[] = [];
+  for (const binding of variables) if (!kept.some(([name]) => name === binding[0])) kept.push(binding);
+  return mergeSort(kept, (left, right) => compareStrings(left[0], right[0]) <= 0);
+}
+
+/**
+ * A script's value from its host's answer, or the request for it when the input carries none (Lean's `scriptValue`). A
+ * thrown script fails `script-thrown`, which every site rolls back, as CIB's `ScriptEvaluationException` rolls the
+ * reaching command back; an answer's `unsupported` ends the input `unsupported`. A run that needs an answer beyond
+ * `Bounds.scriptAnswers` ends `unsupported` instead of requesting it, so the host's reruns stay bounded.
+ */
+function scriptValue(context: EvalContext, format: string, source: string): Evaluation {
+  const request: ScriptRequest = { format, source, bindings: scriptBindings(context.variables) };
+  const answers = context.answers ?? [];
+  const answer = answerTo(answers, request);
+  if (answer === null) {
+    return answers.length < context.bounds.scriptAnswers
+      ? { tag: EvaluationTag.Request, request: { tag: HostRequestTag.Script, payload: request } }
+      // dynamic-only: how many scripts a closure evaluates is the run's data; admission refuses every script site
+      : { tag: EvaluationTag.Unsupported, code: "script-answer-bound" };
+  }
+  switch (answer.tag) {
+    case HostAnswerTag.Value:
+      return { tag: EvaluationTag.Value, result: answer.result };
+    case HostAnswerTag.Thrown:
+      return { tag: EvaluationTag.Failure, code: "script-thrown" };
+    case HostAnswerTag.Unsupported:
+      return { tag: EvaluationTag.Unsupported, code: answer.code };
+  }
+  return assertNever(answer);
+}
+
 export function evaluate(context: EvalContext, expression: Expression): Evaluation {
   switch (expression.tag) {
     case ExpressionTag.Literal:
@@ -110,8 +153,24 @@ export function evaluate(context: EvalContext, expression: Expression): Evaluati
       return { tag: EvaluationTag.Unsupported, code: "expression.outsideSimpleBoolean" };
     case ExpressionTag.Unread:
       return { tag: EvaluationTag.Unsupported, code: unreadExpressionRefusal(expression.form) };
+    case ExpressionTag.Script:
+      return scriptExpression(context, expression.format, expression.source);
   }
   return assertNever(expression);
+}
+
+/**
+ * A script expression's value (Lean's `evaluate` at `script`): no profile reads a resource, which admission refuses
+ * alike.
+ */
+function scriptExpression(context: EvalContext, format: string, source: ScriptSource): Evaluation {
+  switch (source.tag) {
+    case ScriptSourceTag.Inline:
+      return scriptValue(context, format, source.text);
+    case ScriptSourceTag.Resource:
+      return { tag: EvaluationTag.Unsupported, code: "expression.resource" };
+  }
+  return assertNever(source);
 }
 
 /**
@@ -157,13 +216,14 @@ type Built = { readonly ok: true; readonly value: Value } | { readonly ok: false
 
 const malformedTable: Built = { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.malformed" } };
 
-/** An evaluation as a construction step: a failure or `unsupported` ends the construction with its own code. */
+/** An evaluation as a construction step: a failure, `unsupported` or a request ends the construction with it. */
 function fromEvaluation(evaluation: Evaluation): Built {
   switch (evaluation.tag) {
     case EvaluationTag.Value:
       return { ok: true, value: evaluation.result };
     case EvaluationTag.Failure:
     case EvaluationTag.Unsupported:
+    case EvaluationTag.Request:
       return { ok: false, stop: evaluation };
   }
   return assertNever(evaluation);
@@ -225,7 +285,9 @@ function parameterNode(evaluate: Ctx["evaluate"], context: EvalContext, nodes: r
       return { ok: true, value: { tag: ValueTag.Map, entries: mergeSort(built, (left, right) => compareStrings(left[0], right[0]) <= 0) } };
     }
     case ParameterNodeTag.Script:
-      return { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.parameter.script" } };
+      return node.payload.source === null
+        ? { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.parameter.script" } }
+        : fromEvaluation(scriptValue(context, node.payload.format, node.payload.source));
     case ParameterNodeTag.Several:
       return { ok: false, stop: { tag: EvaluationTag.Unsupported, code: "mapping.structuredParameter.severalValues" } };
   }

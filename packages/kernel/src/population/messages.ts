@@ -17,6 +17,7 @@ import {
   recorded,
   type CorrelationMatch,
   FailureTag,
+  HaltTag,
   type Failure,
   type Input,
   type MessageChannel,
@@ -90,16 +91,31 @@ export function occurrence(program: Program, state: State, item: OpenItem): Occu
   };
 }
 
+/** The code a refusal carries (Lean's `refusalCode`); a request is no refusal and carries none. */
+export function refusalCode(failure: Failure): string | null {
+  return failure.tag === HaltTag.Request ? null : failure.code;
+}
+
 /**
- * The refusal with the least code in the codes' string order (`compareStrings`, Lean's `String` order), so the code a
- * publication reports never depends on the order its candidates are scanned in; of two refusals with one code the first
- * is kept, which only a scan's refusal kinds could tell apart, and a scan refuses only as `unsupported`. Generic over the
+ * The first refusal without a code (a request a scan reached), before any other, so a publication that asks the host
+ * is left to `refused`'s harness failure whatever else it refuses; otherwise the refusal with the least code (`code`)
+ * in the codes' string order (`compareStrings`, Lean's `String` order), so the code a publication reports never depends
+ * on the order its candidates are scanned in. Of two refusals with one code the first is kept, which only a scan's
+ * refusal kinds could tell apart, and a scan refuses only as `unsupported` (Lean's `leastRefusal`). Generic over the
  * refusal's form, so the hosted driver orders its chains' refusals by this one rule.
  */
-export function leastRefusal<R extends { readonly code: string }>(refusals: readonly R[]): R | null {
+export function leastRefusal<R>(refusals: readonly R[], code: (refusal: R) => string | null): R | null {
+  const request = refusals.find((refusal) => code(refusal) === null);
+  if (request !== undefined) return request;
   let least: R | null = null;
+  let leastCode: string | null = null;
   for (const refusal of refusals) {
-    if (least === null || compareStrings(refusal.code, least.code) < 0) least = refusal;
+    const refusalCode = code(refusal);
+    if (refusalCode === null) continue;
+    if (leastCode === null || compareStrings(refusalCode, leastCode) < 0) {
+      least = refusal;
+      leastCode = refusalCode;
+    }
   }
   return least;
 }
@@ -119,7 +135,9 @@ export function messageReceivers(
   state: State,
   publication: Publication,
 ): Result<readonly (readonly [OccurrenceRef, MessageChannel])[]> {
-  const ctx = issuerContext(hooks, program, publication.issuer);
+  // A publication carries no answers: a population-level script needs the host's request loop over publications first
+  // (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 9), so a scan's request is unanswerable.
+  const ctx = issuerContext(hooks, program, publication.issuer, []);
   const receivers: (readonly [OccurrenceRef, MessageChannel])[] = [];
   const refusals: Failure[] = [];
   for (const item of itemsInOrder(ctxPositionLe(ctx, state), state.openItems)) {
@@ -135,7 +153,7 @@ export function messageReceivers(
     if (!accepts.ok) refusals.push(accepts.failure);
     else if (accepts.value) receivers.push([occurrence(program, state, item), channel]);
   }
-  const refusal = leastRefusal(refusals);
+  const refusal = leastRefusal(refusals, refusalCode);
   return refusal === null ? committed(receivers) : failedWith(refusal);
 }
 
@@ -202,8 +220,9 @@ export function startInstance(
   const stepped = step(hooks, deployment.program, null, { tag: InputTag.Start, payload: input });
   if (!stepped.ok) {
     const target = { tag: ReceiverTag.Start, deploymentId: deployment.deploymentId, startEvent: publicStart } as const;
-    const failed = { tag: FanOutEntryTag.Failed, target, failure: recorded(stepped.failure) } as const;
-    return { ok: true, value: [null, failed] };
+    const record = recorded(stepped.failure);
+    if (!record.ok) return record;
+    return { ok: true, value: [null, { tag: FanOutEntryTag.Failed, target, failure: record.value }] };
   }
   const entry = {
     tag: FanOutEntryTag.Started, instanceId: input.instanceId, deploymentId: deployment.deploymentId, version, startEvent: publicStart,
@@ -228,7 +247,7 @@ function startFor(
   const started = startInstance(hooks, deployment, publicStart, {
     instanceId: startedInstanceId(publication.commandId, deployment.deploymentId, publicStart), startEvent,
     variables: publication.variables, trigger: { tag: StartTriggerTag.Message, channel, payload: publication.payload },
-    businessKey: publication.businessKey, atMs, conditionChoices: [], issuer: publication.issuer,
+    businessKey: publication.businessKey, atMs, conditionChoices: [], issuer: publication.issuer, answers: [],
   });
   if (!started.ok) return started;
   const [instance, entry] = started.value;
@@ -251,6 +270,8 @@ function refused(instances: readonly Instance[], failure: Failure): Refusable<re
     case FailureTag.RolledBack:
     case FailureTag.SemanticFailure:
       return { ok: false, error: "publication-refusal-not-command-level" };
+    case HaltTag.Request:
+      return { ok: false, error: "publication-request-unanswered" };
   }
   return assertNever(tag);
 }
@@ -293,7 +314,7 @@ export function publish(
       else reached.push(...receivers.value.map(([target, channel]) => [index, target, channel] as const));
     }
   }
-  const scanRefusal = leastRefusal(refusals);
+  const scanRefusal = leastRefusal(refusals, refusalCode);
   if (scanRefusal !== null) return refused(instances, scanRefusal);
   const sole = reached[0];
   if (reached.length > 1) return answer({ tag: ResolutionTag.Ambiguous });
@@ -304,12 +325,16 @@ export function publish(
       payload: {
         occurrence: target, trigger: { tag: DeliveryTriggerTag.Message, channel }, correlation: publication.criteria,
         payload: publication.payload, variables: publication.variables, atMs, conditionChoices: [], issuer: publication.issuer,
+        answers: [],
       },
     };
     const member = instances[index];
     if (member === undefined) return { ok: false, error: "candidate-without-instance" };
     const stepped = step(hooks, member.deployment.program, member.state, delivery);
-    if (!stepped.ok) return answer({ tag: ResolutionTag.Failed, target, failure: recorded(stepped.failure) });
+    if (!stepped.ok) {
+      const record = recorded(stepped.failure);
+      return record.ok ? answer({ tag: ResolutionTag.Failed, target, failure: record.value }) : record;
+    }
     const updated = instances.map((candidate, position) => (position === index ? { ...member, state: stepped.value } : candidate));
     return { ok: true, value: [updated, { tag: ResolutionTag.Committed, target, cascade: [] }, stepped.value.instanceId] };
   }

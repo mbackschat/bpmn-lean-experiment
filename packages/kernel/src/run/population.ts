@@ -29,7 +29,7 @@ import {
   occurrenceFromJson,
 } from "../il/codec/stimulus.js";
 import { kindTable } from "../il/codec/value.js";
-import { committed, type Binding, type Failure, type RecordedFailure, type Result, type State } from "../state.js";
+import { committed, recorded, type Binding, type Failure, type RecordedFailure, type Result, type State } from "../state.js";
 import {
   CommandTag,
   DefinitionSelectorTag,
@@ -305,8 +305,21 @@ function instanceStimulus(declared: readonly Declared[], scripts: Script[], json
   return { tag: StimulusTag.Input, instanceId: script.instanceId, definitionRef: script.definitionRef, commandId, input };
 }
 
-export function failureFields(failure: Failure | RecordedFailure): Record<string, JsonValue> {
+export function failureFields(failure: RecordedFailure): Record<string, JsonValue> {
   return { outcome: failureName(failure), code: failureCode(failure) };
+}
+
+/** `recorded` in a harness: a request no host answered is the harness failure (Lean's `← failure.recorded`). */
+export function harnessRecorded(failure: Failure): RecordedFailure {
+  const record = recorded(failure);
+  if (!record.ok) throw new Error(record.error);
+  return record.value;
+}
+
+/** A failure's code in a harness message, or the harness failure a request is (`recorded`). */
+export function failureText(failure: Failure): string {
+  const record = recorded(failure);
+  return record.ok ? failureCode(record.value) : record.error;
 }
 
 export function receiverJson(receiver: Receiver): JsonValue {

@@ -187,6 +187,8 @@ export function submissionNames(ctx: Ctx, state: State, scope: ScopeOccurrenceId
         case ExpressionTag.Foreign:
         case ExpressionTag.Unread:
           return [];
+        case ExpressionTag.Script:
+          return [];
       }
       return assertNever(source);
     }),

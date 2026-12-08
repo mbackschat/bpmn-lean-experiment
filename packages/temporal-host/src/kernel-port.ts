@@ -10,6 +10,9 @@ import {
   InputTag,
   EffectOutcomeTag,
   FailureTag,
+  recorded,
+  type Failure,
+  type RecordedFailure,
   WorkTag,
   admit,
   bindingsFromJson,
@@ -170,6 +173,17 @@ export type HostInput = Readonly<{ input: Input; firing: TimerFiring | null }>;
 /** The kernel's owners of what the Script evaluator must match: the JavaScript format names and the String bound. */
 export { defaultBounds, isJavascriptFormat } from "@bpmn-lean/kernel";
 
+/**
+ * A step's failure as the host records it. A script request is a host failure, never an outcome: this host runs no
+ * request loop yet (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 9), and admission refuses
+ * every script site, so no admitted program reaches one.
+ */
+export function hostRecorded(failure: Failure): RecordedFailure {
+  const record = recorded(failure);
+  if (!record.ok) throw new Error(record.error);
+  return record.value;
+}
+
 /** A committed state as `encodeState` writes it: every keyed family as its list view. */
 type WireState = Omit<
   State, "scopes" | "occurrences" | "variables" | "openItems" | "itemOrdinals" | "scopeOrdinals" | "occurrenceOrdinals" | "activations" | "slots"
@@ -259,6 +273,10 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   requirements: hostRequirements,
   capabilities: (program) => capabilitiesJson(definitionCapabilities(program)),
   decodeStimulus: (json) => {
+    // Only the host's request loop authors script answers (SCRIPT-SEMANTICS-SPEC, host-evaluated values item 3).
+    if (typeof json === "object" && json !== null && !Array.isArray(json) && Object.hasOwn(json, "answers")) {
+      throw new Error("stimulus-answers: script answers are host-authored, never a caller's");
+    }
     const [commandId, input, firing] = decoded(firingStimulusFromJson(json), "stimulus");
     return { commandId, input: { input, firing } };
   },
@@ -266,29 +284,33 @@ export const kernelPort: KernelPort<Program, State, HostInput> = {
   // A host-made input states no ranking, so a Conditional contest it raises stays `unsupported` (CIB-LIM-0053): a
   // ranking the Workflow chose would be a choice no stimulus made. Nor an issuer, which neither input admits.
   timerInput: (timer, deadlineMs, atMs) => ({
-    input: { tag: InputTag.TimerFire, payload: { occurrence: reference(timer), logicalTimeMs: deadlineMs, atMs, conditionChoices: [], issuer: null } }, firing: null,
+    input: {
+      tag: InputTag.TimerFire,
+      payload: { occurrence: reference(timer), logicalTimeMs: deadlineMs, atMs, conditionChoices: [], issuer: null, answers: [] },
+    },
+    firing: null,
   }),
   effectInput: (effect, result, atMs) => ({
-    input: { tag: InputTag.EffectResult, payload: { occurrence: reference(effect), outcome: effectOutcome(result), atMs, conditionChoices: [], issuer: null } }, firing: null,
+    input: {
+      tag: InputTag.EffectResult,
+      payload: { occurrence: reference(effect), outcome: effectOutcome(result), atMs, conditionChoices: [], issuer: null, answers: [] },
+    },
+    firing: null,
   }),
   // The single-instance run's step, not the bare step: a chain is the degenerate population, so a Timer start that is
   // not on time is refused before the step exactly as the kernel runner refuses it (`Kernel.Run.runStep`).
   step: (program, before, held) => {
     const outcome = runStep(program, before, held.input, held.firing);
     if (outcome.ok) return { committed: true, state: outcome.value };
-    return {
-      committed: false,
-      rejected: outcome.failure.tag === FailureTag.Rejected,
-      outcome: failureName(outcome.failure),
-      code: failureCode(outcome.failure),
-    };
+    const failure = hostRecorded(outcome.failure);
+    return { committed: false, rejected: failure.tag === FailureTag.Rejected, outcome: failureName(failure), code: failureCode(failure) };
   },
   // The rendering is `Kernel.Run.hostViewJson`'s, which `HostView` types field by field.
   hostView: (program, state) => hostViewJson(hostView(program, state)) as unknown as HostView,
   // Only a kernel defect fails an observation (an invariant failure); the host cannot publish such a state.
   observation: (program, state) => {
     const observed = observationJson(program, state);
-    if (!observed.ok) throw new Error(`observation-invariant: ${failureCode(observed.failure)}`);
+    if (!observed.ok) throw new Error(`observation-invariant: ${failureCode(hostRecorded(observed.failure))}`);
     return observed.value as JsonValue;
   },
   // Without the last input's journal and intents: the host published them when it committed the input, and `step` empties

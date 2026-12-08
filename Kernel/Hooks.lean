@@ -28,6 +28,9 @@ inductive Evaluation where
   | value (result : Value)
   | failure (code : String)
   | unsupported (code : String)
+  /-- A script value whose answer the input does not carry: the site ends the input in this request
+  (`Halt.request`), which its host answers before it runs the input again. -/
+  | request (request : HostRequest)
 
 /-- Whether a scope occurrence is a Multi-Instance instance, a compensation handler's context or ordinary. Filled by
 `Kernel.Step`, which matches `Continuation` and reads the two feature slots that say so. -/
@@ -308,6 +311,7 @@ def Ctx.evaluateMappingsWith (ctx : Ctx) (reads : List (String × Value) → Eva
     match ctx.evaluateSource (reads made) mapping.source with
     | .value value => .ok (made ++ [(mapping.target, value)], available)
     | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
     | .failure code =>
       match mapping.dialect with
       | .dataAssociation => .ok (made, false)
@@ -334,6 +338,7 @@ def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : S
         .error (.rolledBack castFailure)
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
 
 /-- `evaluateMappingsWith` where every mapping reads `context`, which no earlier mapping changes. -/
 def Ctx.evaluateMappings (ctx : Ctx) (context : EvalContext) (mappings : List Mapping) :

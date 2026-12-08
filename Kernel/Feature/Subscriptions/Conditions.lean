@@ -35,6 +35,7 @@ def predicateHolds (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (cond
   | .failure code =>
     if code == "unknown-variable" || code == "juel.propertyNotFound" then .ok false else .error (.rolledBack code)
   | .unsupported code => .error (.unsupported code)
+  | .request request => .error (.request request)
 
 /-- Evaluate an open Conditional item: under `eachWrite` it fires whenever the predicate holds, under `edge` only when
 it holds after an evaluation that did not, which the item records. The flag says whether the item fires; its firing is

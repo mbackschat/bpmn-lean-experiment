@@ -212,22 +212,24 @@ def observedStep (program : Program) (state : Option State) (input : Input) (fir
 /-- The trace after deployment, the scenario outcome and every committed input's host view; `shown` is the observation
 of the state reached so far, which a rejected input repeats. One pass yields the trace and the views, so a host-view
 run steps each input once (2026-12-07: stepping twice took `automatic-loop-tail-at-closure-bound` from 2.3 s to 4.4 s
-user). -/
-def execute (program : Program) : Option State → List Json → List RunStimulus → List Json × String × List Host.View
-  | _, _, [] => ([], "committed", [])
+user). A request no host answered is a harness failure, never a recorded outcome (`Failure.recorded`). -/
+def execute (program : Program) :
+    Option State → List Json → List RunStimulus → Except String (List Json × String × List Host.View)
+  | _, _, [] => pure ([], "committed", [])
   | state, shown, (commandId, input, firing) :: rest =>
     match observedStep program state input firing with
-    | .ok (next, observed, view) =>
-      let (trace, outcome, views) := execute program (some next) [observed] rest
-      (commandJson commandId "committed" none :: observed :: trace, outcome, view :: views)
-    | .error failure =>
-      let name := Codec.failureName failure
-      let observed := commandJson commandId name (some (Codec.failureCode failure)) :: shown
-      match failure, rest with
+    | .ok (next, observed, view) => do
+      let (trace, outcome, views) ← execute program (some next) [observed] rest
+      pure (commandJson commandId "committed" none :: observed :: trace, outcome, view :: views)
+    | .error failure => do
+      let recorded ← failure.recorded
+      let name := Codec.failureName recorded
+      let observed := commandJson commandId name (some (Codec.failureCode recorded)) :: shown
+      match recorded, rest with
       | .rejected _ _, _ :: _ =>
-        let (trace, outcome, views) := execute program state shown rest
-        (observed ++ trace, outcome, views)
-      | _, _ => (observed, name, [])
+        let (trace, outcome, views) ← execute program state shown rest
+        pure (observed ++ trace, outcome, views)
+      | _, _ => pure (observed, name, [])
 
 /-- `code` appears only on a refused deployment. -/
 def deploymentJson (outcome : String) (code : Option String) : Json :=
@@ -235,19 +237,19 @@ def deploymentJson (outcome : String) (code : Option String) : Json :=
   Json.mkObj (fields ++ code.toList.map fun code => ("code", Json.str code))
 
 /-- The result and every committed input's host view, none when admission refuses the program. -/
-def resultAndViews (program : Program) (stimuli : List RunStimulus) : Json × List Host.View :=
+def resultAndViews (program : Program) (stimuli : List RunStimulus) : Except String (Json × List Host.View) :=
   let semantic (outcome : String) := Json.mkObj [("kind", "semantic"), ("outcome", Json.str outcome)]
   match AdmissionRegistry.admit program with
   | some code =>
-    (Json.mkObj [("outcome", semantic "unsupported"), ("trace", Json.arr #[deploymentJson "unsupported" (some code)])],
+    pure (Json.mkObj [("outcome", semantic "unsupported"), ("trace", Json.arr #[deploymentJson "unsupported" (some code)])],
       [])
-  | none =>
-    let (trace, outcome, views) := execute program none [] stimuli
-    (Json.mkObj [("outcome", semantic outcome), ("trace", Json.arr (deploymentJson "committed" none :: trace).toArray)],
+  | none => do
+    let (trace, outcome, views) ← execute program none [] stimuli
+    pure (Json.mkObj [("outcome", semantic outcome), ("trace", Json.arr (deploymentJson "committed" none :: trace).toArray)],
       views)
 
-def result (program : Program) (stimuli : List RunStimulus) : Json :=
-  (resultAndViews program stimuli).1
+def result (program : Program) (stimuli : List RunStimulus) : Except String Json :=
+  (·.1) <$> resultAndViews program stimuli
 
 /-- A scenario's stimuli, decoded by the stimulus codec with the Timer firing each states. -/
 def stimuliFromJson (json : Json) : Except String (List RunStimulus) := do
@@ -257,7 +259,7 @@ def run (programPath scenarioPath : String) : IO Json := do
   let program ← orFail programPath (Codec.programFromJson (← readJson programPath))
   if let some code := AdmissionRegistry.admit program then IO.eprintln s!"admission refused: {code}"
   let stimuli ← orFail scenarioPath (stimuliFromJson (← readJson scenarioPath))
-  pure (result program stimuli)
+  orFail scenarioPath (result program stimuli)
 
 /-! ## Host-view mode -/
 
@@ -375,9 +377,9 @@ def capabilitiesJson (capabilities : Host.Capabilities) : Json :=
 
 /-- The host-view run of `stimuli` over `program`: its result, host requirements, definition capabilities and the host
 view of every committed input, none when admission refuses the program. -/
-def hostViewRun (program : Program) (stimuli : List RunStimulus) : Json :=
-  let (outcome, views) := resultAndViews program stimuli
-  Json.mkObj [("result", outcome),
+def hostViewRun (program : Program) (stimuli : List RunStimulus) : Except String Json := do
+  let (outcome, views) ← resultAndViews program stimuli
+  pure <| Json.mkObj [("result", outcome),
     ("hostRequirements", requirementsJson (Host.hostRequirements program)),
     ("definitionCapabilities", capabilitiesJson (Host.definitionCapabilities program)),
     ("hostViews", Json.arr (views.map hostViewJson).toArray)]
@@ -385,7 +387,7 @@ def hostViewRun (program : Program) (stimuli : List RunStimulus) : Json :=
 def runHostView (programPath scenarioPath : String) : IO Json := do
   let program ← orFail programPath (Codec.programFromJson (← readJson programPath))
   let stimuli ← orFail scenarioPath (stimuliFromJson (← readJson scenarioPath))
-  pure (hostViewRun program stimuli)
+  orFail scenarioPath (hostViewRun program stimuli)
 
 /-! ## Population mode -/
 
@@ -400,7 +402,7 @@ def populationRun (scenario : Json) (sources : List DeploymentSource) (digests :
   let result ← Population.runStimuli Registry.hooks AdmissionRegistry.admit stimuli
   match populationResultJson observationJson scenarioId result with
   | .ok rendered => pure rendered
-  | .error failure => throw s!"population scenario: {Codec.failureCode failure}"
+  | .error failure => throw s!"population scenario: {failureText failure}"
 
 /-- `kernelRun --population <digests.json> <source.json>... <population-scenario.json>`: one deployment source per
 deployment, in deploy order, and one digest per step. A program the admission registry refuses is a refused
@@ -443,7 +445,7 @@ def committedState (program : Program) (stimuli : List Json) : Except String Sta
     let (commandId, input) ← Codec.stimulusFromJson stimulus
     match Step.step Registry.hooks program current input with
     | .ok next => current := some next
-    | .error failure => throw s!"fixture-stimulus-not-committed: {commandId} {Codec.failureCode failure}"
+    | .error failure => throw s!"fixture-stimulus-not-committed: {commandId} {failureText failure}"
   match current with
   | some state => pure state
   | none => throw "fixture-without-instance"
@@ -549,21 +551,24 @@ def runFixtures (paths : List String) : IO Json := do
 /-- The run of `stimuli` over `program` without the admission gate, with the admission refusal beside it. It exists
 only to pair the TypeScript kernel's unit cases that step a program admission refuses (a profile option admission does
 not admit yet); no product path runs a refused program. It steps through the one `runStep`. -/
-def ungatedRun (program : Program) (stimuli : List RunStimulus) : Json :=
-  let (trace, outcome, views) := execute program none [] stimuli
-  Json.mkObj [("admission", nullable (AdmissionRegistry.admit program) Json.str), ("outcome", Json.str outcome),
+def ungatedRun (program : Program) (stimuli : List RunStimulus) : Except String Json := do
+  let (trace, outcome, views) ← execute program none [] stimuli
+  pure <| Json.mkObj [("admission", nullable (AdmissionRegistry.admit program) Json.str), ("outcome", Json.str outcome),
     ("trace", Json.arr trace.toArray),
     ("hostViews", Json.arr (views.map hostViewJson).toArray)]
 
-/-- The registry's evaluator, the one `Step` uses, applied to an IL expression over wire bindings. -/
+/-- The registry's evaluator, the one `Step` uses, applied to an IL expression over wire bindings and the optional
+script `answers` a stimulus carries. -/
 def evaluationAnswer (case : Json) : Except String Json := do
   let expression ← Codec.strictly (Lean.fromJson? (α := Expression)) toJson (← case.getObjVal? "expression")
   let variables ← Codec.bindingsFromJson (← case.getObjVal? "variables")
-  let context : EvalContext := { variables, nowMs := ← case.getObjValAs? Nat "nowMs", bounds := {} }
+  let context : EvalContext :=
+    { variables, nowMs := ← case.getObjValAs? Nat "nowMs", bounds := {}, answers := ← Codec.answersFromJson case }
   pure <| match Registry.hooks.evaluate none context expression with
     | .value result => Json.mkObj [("value", Codec.valueToJson result)]
     | .failure code => Json.mkObj [("failure", Json.str code)]
     | .unsupported code => Json.mkObj [("unsupported", Json.str code)]
+    | .request request => Json.mkObj [("request", Codec.hostRequestToJson request)]
 
 /-- The strict codecs' answer for a program text: its refusal, or `null` and the program's canonical encoding. -/
 def decodeAnswer (text : String) : Json :=
@@ -576,8 +581,8 @@ def batchAnswer (case : Json) : Except String Json := do
   let stimuli := fun (_ : Unit) => do stimuliFromJson (← case.getObjVal? "scenario")
   let program := fun (_ : Unit) => do Codec.programFromJson (← case.getObjVal? "program")
   match ← case.getObjValAs? String "entry" with
-  | "hostView" => pure (hostViewRun (← program ()) (← stimuli ()))
-  | "ungated" => pure (ungatedRun (← program ()) (← stimuli ()))
+  | "hostView" => hostViewRun (← program ()) (← stimuli ())
+  | "ungated" => ungatedRun (← program ()) (← stimuli ())
   | "population" =>
     let sources ← (← case.getObjValAs? (Array Json) "sources").toList.mapM deploymentSourceFromJson
     populationRun (← case.getObjVal? "scenario") sources (← case.getObjValAs? (List String) "digests")

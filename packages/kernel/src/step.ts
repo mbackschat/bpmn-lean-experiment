@@ -569,7 +569,9 @@ export function step(hooks: Hooks, program: Program, before: State | null, input
 
 /** `step` with the closure's units picked by `choice` (`Schedule`, K3), which no host passes and the package does not export. */
 export function stepUnder(hooks: Hooks, program: Program, before: State | null, input: Input, choice: Schedule): Outcome {
-  const ctx = { ...issuerContext(hooks, program, input.payload.issuer), conditionChoices: input.payload.conditionChoices };
+  const ctx = {
+    ...issuerContext(hooks, program, input.payload.issuer, input.payload.answers), conditionChoices: input.payload.conditionChoices,
+  };
   switch (input.tag) {
     case InputTag.Start: {
       const payload = input.payload;

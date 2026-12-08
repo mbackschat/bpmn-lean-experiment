@@ -66,7 +66,16 @@ function simpleBoolean(body: string): KernelJson | undefined {
  * `:1836`); a Sequence Flow's condition is `flowCondition`.
  */
 export function conditionExpression(ctx: ReadContext, expression: ElementRecord): KernelJson {
-  return readCondition(ctx, expression, (body) => body);
+  return readCondition(ctx, expression, (body) => body, false);
+}
+
+/**
+ * A Conditional Event's condition, read as a Sequence Flow's: CIB parses it with the Sequence Flow's
+ * `parseConditionExpression` (`BpmnParse.java:3839`), so a `language` on the element makes it a script and its JUEL text
+ * is trimmed (`:4400`).
+ */
+export function eventCondition(ctx: ReadContext, expression: ElementRecord): KernelJson {
+  return readCondition(ctx, expression, javaTrim, true);
 }
 
 /**
@@ -82,16 +91,26 @@ export function flowCondition(ctx: ReadContext, expression: ElementRecord): Kern
   if (typeof xsiType === "string" && xsiType.slice(xsiType.indexOf(":") + 1) === "tExpression") {
     return unread(ctor("informal", { body: text(expression, "body") ?? "" }));
   }
-  return readCondition(ctx, expression, javaTrim);
+  return readCondition(ctx, expression, javaTrim, true);
 }
 
-function readCondition(ctx: ReadContext, expression: ElementRecord, juelBody: (body: string) => string): KernelJson {
+/**
+ * At a script site, a Sequence Flow's or a Conditional Event's condition, CIB runs a script when the element itself
+ * names a `language`: its non-empty `camunda:resource`, else its trimmed text (`BpmnParse.java:4399-4416`,
+ * `ScriptUtil.java:66-75`). The Definitions `expressionLanguage` never makes one, and the project's Simple Boolean
+ * language is no script language.
+ */
+function readCondition(ctx: ReadContext, expression: ElementRecord, juelBody: (body: string) => string, scriptSite: boolean): KernelJson {
   const body = text(expression, "body") ?? "";
-  // CIB runs a script resource as the condition when a `language` is named (`BpmnParse.java:4413-4416`); it is carried
-  // with the element's own `language` for admission to refuse.
+  const own = text(expression, "language");
   const resource = ctx.attribute(expression, "resource");
-  if (resource !== null) return unread(ctor("resource", { payload: { language: text(expression, "language"), resource, body } }));
-  const named = text(expression, "language") ?? ctx.expressionLanguage;
+  if (scriptSite && own !== null && own !== "" && own !== simpleBooleanLanguage) {
+    const source = resource !== null && resource !== "" ? ctor("resource", { name: resource }) : ctor("inline", { text: javaTrim(body) });
+    return ctor("script", { format: own, source });
+  }
+  // Elsewhere a resource is carried with the element's own `language` for admission to refuse.
+  if (resource !== null) return unread(ctor("resource", { payload: { language: own, resource, body } }));
+  const named = own ?? ctx.expressionLanguage;
   if (named === null) return juelExpression(juelBody(body), false);
   if (named === simpleBooleanLanguage) {
     const parsed = simpleBoolean(body);

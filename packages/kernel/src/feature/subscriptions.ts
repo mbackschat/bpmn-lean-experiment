@@ -104,6 +104,7 @@ import {
   inOpenOrder, itemAt, type OccurrenceId,
   scopeOf,
   ownedBy,
+  requested,
 } from "../state.js";
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
@@ -168,6 +169,8 @@ function resolveName(ctx: Ctx, context: EvalContext, name: ValueSource | null): 
           return failed(FailureTag.RolledBack, evaluation.code);
         case EvaluationTag.Unsupported:
           return failed(FailureTag.Unsupported, evaluation.code);
+        case EvaluationTag.Request:
+          return requested(evaluation.request);
       }
       return assertNever(evaluation);
     }
@@ -224,6 +227,8 @@ function signalAddress(ctx: Ctx, context: EvalContext, trigger: SignalTrigger): 
               return failed(FailureTag.RolledBack, evaluation.code);
             case EvaluationTag.Unsupported:
               return failed(FailureTag.Unsupported, evaluation.code);
+            case EvaluationTag.Request:
+              return requested(evaluation.request);
           }
           return assertNever(evaluation);
         }
@@ -278,6 +283,8 @@ function timerText(ctx: Ctx, context: EvalContext, value: ValueSource): Result<r
           return failed(FailureTag.RolledBack, evaluation.code);
         case EvaluationTag.Unsupported:
           return failed(FailureTag.Unsupported, evaluation.code);
+        case EvaluationTag.Request:
+          return requested(evaluation.request);
       }
       return assertNever(evaluation);
     }

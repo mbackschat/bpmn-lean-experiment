@@ -55,6 +55,7 @@ def variableName : Expression → List String
   | .literal _ => []
   | .foreign _ _ => []
   | .unread _ => []
+  | .script _ _ => []
 
 /-- A reference to the Scope item `name` where `accessible` lists the items it may name: one outside the declaring
 Scope is invalid (`data.itemInaccessible`, §10.4.1); one whose declaring occurrence may have ended where it runs is
@@ -126,6 +127,7 @@ def foldedAssociation (entry : Mapping) : Option String :=
   | .expression (.variable _) => none
   | .expression (.unread form) => some form.refusal
   | .expression (.foreign _ _) => some "mapping.expression"
+  | .expression (.script _ source) => some (source.refusal "mapping.expression")
   | .expression (.juel _) => some "mapping.expression"
   | .expression (.simpleBoolean _) => some "mapping.expression"
   | .expression (.literal _) => some "mapping.expression"
@@ -247,6 +249,7 @@ def loopAt (site : Site) : Expression → Option String
   | .simpleBoolean _ => some "expression.outsideJuel"
   | .foreign language _ => if language == juelLanguage then some "expression.juel.syntax" else some "multiInstance.expressionLanguage"
   | .unread form => some form.refusal
+  | .script _ source => some (source.refusal "multiInstance.expressionLanguage")
 
 /-- A Multi-Instance collection or completion condition under `Evaluator.juel` (`loopAt`). -/
 def loopExpression (counters : Bool) : Expression → Option String := loopAt { counters }
@@ -259,6 +262,7 @@ their source by it. -/
 def valueSource (evaluator : Evaluator) (site : Site) (cib : Bool) : Expression → Option String
   | .unread form => some form.refusal
   | .foreign _ _ => if evaluator == .juel && cib then some "expression.juel.syntax" else some "mapping.expression"
+  | .script _ source => some (source.refusal "mapping.parameter.script")
   | .juel nodes =>
     if evaluator == .simpleBoolean then some "mapping.expression"
     else if cib then juelNodes nodes site else some "expression.juel.site"
@@ -278,6 +282,7 @@ def parameterKey (evaluator : Evaluator) (site : Site) : Expression → Option S
       some "mapping.structuredParameter.keyExpression"
   | .foreign language source => valueSource evaluator site true (.foreign language source)
   | .unread form => valueSource evaluator site true (.unread form)
+  | .script format source => valueSource evaluator site true (.script format source)
   | .variable _ => some "mapping.structuredParameter.keyExpression"
   | .juel _ => some "mapping.structuredParameter.keyExpression"
   | .simpleBoolean _ => some "mapping.structuredParameter.keyExpression"
@@ -396,12 +401,12 @@ def emptyText : Expression → Bool
   | .literal value => match value with
     | .string text => text.isEmpty
     | .null | .bool _ | .int _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
-  | .simpleBoolean _ | .variable _ | .juel _ | .foreign _ _ | .unread _ => false
+  | .simpleBoolean _ | .variable _ | .juel _ | .foreign _ _ | .unread _ | .script _ _ => false
 
 /-- Whether a carried source reads the variable of the empty name, as an empty `source` does. -/
 def emptyName : Expression → Bool
   | .variable name => name.isEmpty
-  | .literal _ | .simpleBoolean _ | .juel _ | .foreign _ _ | .unread _ => false
+  | .literal _ | .simpleBoolean _ | .juel _ | .foreign _ _ | .unread _ | .script _ _ => false
 
 /-- A `camunda:in` or `camunda:out` copy of a Call or a Signal throw that CIB's strict call-parameter validation, its
 default, refuses at deployment (`BpmnParse.java:4124-4180`, CIB-LIM-0074): an empty `source`, carried as a read of the
@@ -441,6 +446,7 @@ def flowCondition (evaluator : Evaluator) (site : Site) (flow : Flow) : Option S
   | some (.literal _) => some "flow.condition.foreign"
   | some (.foreign _ _) => some "flow.condition.foreign"
   | some (.unread form) => some form.refusal
+  | some (.script _ source) => some (source.refusal "flow.condition.foreign")
 
 /-- `origin.sourceId`, and each of the element's boundaries' `sourceId`, is what publication shows, so an identifier is
 the one its author wrote, or, in a copy of another deployment's process, exactly `<sourceId>@<deploymentId>` with that

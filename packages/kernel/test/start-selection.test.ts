@@ -53,7 +53,7 @@ function run(program: Program, state: State | null, stimulus: Json): Outcome {
 }
 
 function committed(outcome: Outcome): State {
-  assert.ok(outcome.ok, outcome.ok ? "" : outcome.failure.code);
+  assert.ok(outcome.ok, JSON.stringify(outcome));
   return outcome.value;
 }
 

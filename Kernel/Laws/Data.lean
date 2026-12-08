@@ -283,6 +283,7 @@ theorem construct_inDomain {evaluate : EvalContext → Expression → Evaluation
   · split at built
     · cases built
     · cases built
+    · cases built
     · split at built
       · cases built
         exact Laws.Hooks.inValueDomain_sound (by assumption)

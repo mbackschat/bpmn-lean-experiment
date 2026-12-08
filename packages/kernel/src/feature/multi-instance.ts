@@ -71,6 +71,7 @@ import {
   SemanticCause,
   semanticFailure, type OccurrenceId, ownVariables, insertRun, lookupRun, iterationList, orderedSize, orderedInsert, compareOccurrenceId,
   runActiveIndex, runFill, runBeginAt, waitingFor,
+  requested,
 } from "../state.js";
 import {
   EvaluationTag, collectionItems, ctxPositionLe, evalContext, hold, leaveScope, type Ctx,
@@ -408,6 +409,8 @@ function entryInput<T>(ctx: Ctx, state: State, scope: ScopeOccurrenceId, express
       if (read.ok || read.failure.tag !== FailureTag.SemanticFailure) return read;
       return rollback ? failed(FailureTag.RolledBack, read.failure.code) : read;
     }
+    case EvaluationTag.Request:
+      return requested(evaluation.request);
   }
   return assertNever(evaluation);
 }
@@ -599,6 +602,8 @@ function stops(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, index: numb
       return failed(FailureTag.RolledBack, evaluation.code);
     case EvaluationTag.Unsupported:
       return failed(FailureTag.Unsupported, evaluation.code);
+    case EvaluationTag.Request:
+      return requested(evaluation.request);
   }
   return assertNever(evaluation);
 }
@@ -667,6 +672,8 @@ function nextItems(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, next: n
       }
       return assertNever(result);
     }
+    case EvaluationTag.Request:
+      return requested(evaluation.request);
   }
   return assertNever(evaluation);
 }

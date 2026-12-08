@@ -25,7 +25,7 @@ test("a Link pair and a flow-reached catching Link publish no occurrence and act
   const start_ = stimulusFromJson({ kind: "start", commandId: "start", instanceId: "I", variables: [] });
   assert.ok(start_.ok);
   const started = step(decoded.value, null, start_.value[1]);
-  assert.ok(started.ok, started.ok ? "" : started.failure.code);
+  assert.ok(started.ok, JSON.stringify(started));
   const journal = hostView(decoded.value, started.value).journal;
   const acted = journal.flatMap((transition) => (transition.element === null ? [] : [transition.element]));
   const begun = journal.flatMap((transition) => transition.started.map((fact) => fact.occurrence.element));

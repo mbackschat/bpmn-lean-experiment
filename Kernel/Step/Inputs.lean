@@ -36,6 +36,15 @@ def inputHead : Input → InputTag × Option Nat × List ConditionChoice × Opti
   | .effectResult payload => (.effectResult, payload.atMs, payload.conditionChoices, payload.issuer)
   | .cancelInstance payload => (.cancelInstance, payload.atMs, payload.conditionChoices, payload.issuer)
 
+/-- The host's answers to script requests an input carries (`Input.answers`), which `issuerContext` gives the evaluator. -/
+def inputAnswers : Input → Answers
+  | .start payload => payload.answers
+  | .command payload => payload.answers
+  | .deliver payload => payload.answers
+  | .timerFire payload => payload.answers
+  | .effectResult payload => payload.answers
+  | .cancelInstance payload => payload.answers
+
 /-- The `camunda:initiator` the root process names, from whichever of its starts names it, as CIB keeps it on the process
 definition (`BpmnParse.java:1006-1012`); admission admits one name per process (`start.initiator.conflicting`). -/
 def rootInitiator? (program : Program) : Option String :=

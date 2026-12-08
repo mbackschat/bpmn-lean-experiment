@@ -545,6 +545,10 @@ structure Bounds where
   across instances, so a shared bound, unlike the others, may be lowered only when no registered identity is longer
   (HD7). -/
   instanceIdentityBytes : Nat := 1024
+  /-- Answers to script requests one input carries at most: a run that needs one more ends `unsupported`
+  (`script-answer-bound`), so the host's reruns of one input stay bounded and one kernel run of the recorded input
+  reproduces the outcome (SCRIPT-SEMANTICS-SPEC "Host-evaluated values inside a transition", item 7). -/
+  scriptAnswers : Nat := 64
 
 /-- An XML QName as the reader resolved it: the namespace its prefix is bound to (the Definitions' `targetNamespace`
 for an unprefixed name), and its local part, which names an element by its id (BPMN 2.0.2 §15.3.2). -/

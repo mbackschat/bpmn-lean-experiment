@@ -7,7 +7,7 @@
 import { type Program } from "../il/types.js";
 import { ScopeRole, type Ctx, type Hooks } from "../hooks.js";
 import {
-  breadthUnitKey, compensationsHeld, instanceRunning, occurrenceOf, scopeOf, type Issuer, type ScopeOccurrenceId, type State,
+  type Answers, breadthUnitKey, compensationsHeld, instanceRunning, occurrenceOf, scopeOf, type Issuer, type ScopeOccurrenceId, type State,
 } from "../state.js";
 import { continuationBody } from "./commit.js";
 
@@ -24,13 +24,17 @@ export function scopeRole(state: State, scope: ScopeOccurrenceId): ScopeRole {
 }
 
 /** The context every hook of `program` reads, its queries filled from `hooks`, for an unauthenticated call. */
-export function context(hooks: Hooks, program: Program): Ctx { return issuerContext(hooks, program, null); }
+export function context(hooks: Hooks, program: Program): Ctx { return issuerContext(hooks, program, null, []); }
 
-/** `context` for a call `issuer` makes, which the evaluator reads, so `Ctx.evaluate` and every law over it keep their type. */
-export function issuerContext(hooks: Hooks, program: Program, issuer: Issuer | null): Ctx {
+/**
+ * `context` for a call `issuer` makes with the script `answers` its input carries: the evaluator reads both, so
+ * `Ctx.evaluate` and every law over it keep their type. The one place answers enter evaluation: it sets them on every
+ * context a hook evaluates in, so no hook passes or drops them.
+ */
+export function issuerContext(hooks: Hooks, program: Program, issuer: Issuer | null, answers: Answers): Ctx {
   return {
-    program, evaluate: (context, expression) => hooks.evaluate(issuer, context, expression),
-    construct: (context, nodes) => hooks.construct(issuer, context, nodes), catches: hooks.catches,
+    program, evaluate: (context, expression) => hooks.evaluate(issuer, { ...context, answers }, expression),
+    construct: (context, nodes) => hooks.construct(issuer, { ...context, answers }, nodes), catches: hooks.catches,
     eventStart: hooks.eventStart, scopeRole, conditionChoices: [], issuer, issuerOrder: breadthUnitKey, parkedRuns: null,
   };
 }

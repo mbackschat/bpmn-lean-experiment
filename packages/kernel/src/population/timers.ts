@@ -117,6 +117,7 @@ export function timerStart(
   const started = startInstance(hooks, deployment, fired.startEvent, {
     instanceId: timerInstanceId(fired.deploymentId, fired.startEvent, fired.dueMs), startEvent: header.id, variables: [],
     trigger: { tag: StartTriggerTag.Timer, logicalTimeMs: atMs }, businessKey: null, atMs, conditionChoices: [], issuer: null,
+    answers: [],
   });
   if (!started.ok) return started;
   const [instance, entry] = started.value;

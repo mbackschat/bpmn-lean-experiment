@@ -62,7 +62,7 @@ export type ConditionalStartVerdict = Result<boolean>;
  * reads it, whether or not the predicate would hold.
  */
 export function conditionalStartVerdict(hooks: Hooks, program: Program, input: StartInput): ConditionalStartVerdict {
-  const fired = admittedStartsFired(hooks, issuerContext(hooks, program, input.issuer), input);
+  const fired = admittedStartsFired(hooks, issuerContext(hooks, program, input.issuer, input.answers), input);
   return fired.ok ? { ok: true, value: fired.value.length > 0 } : fired;
 }
 
@@ -91,10 +91,13 @@ export function evaluateStart(
       const input: StartInput = {
         instanceId: startedInstanceId(evaluation.commandId, receiver.deploymentId, receiver.startEvent), startEvent: header.id,
         variables: evaluation.variables, trigger: { tag: StartTriggerTag.Condition }, businessKey: evaluation.businessKey, atMs,
-        conditionChoices: [], issuer: evaluation.issuer,
+        conditionChoices: [], issuer: evaluation.issuer, answers: [],
       };
       const verdict = conditionalStartVerdict(hooks, deployment.program, input);
-      if (!verdict.ok) return { ok: true, value: [instances, { tag: FanOutEntryTag.Failed, target: receiver, failure: recorded(verdict.failure) }, null] };
+      if (!verdict.ok) {
+        const record = recorded(verdict.failure);
+        return record.ok ? { ok: true, value: [instances, { tag: FanOutEntryTag.Failed, target: receiver, failure: record.value }, null] } : record;
+      }
       if (!verdict.value) return { ok: true, value: [instances, null, null] };
       const started = startInstance(hooks, deployment, receiver.startEvent, input);
       if (!started.ok) return started;

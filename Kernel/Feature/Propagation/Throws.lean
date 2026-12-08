@@ -84,6 +84,7 @@ def thrownAddress (ctx : Ctx) (context : EvalContext) (record : SignalThrow) : E
       | .bool _ | .int _ | .decimal _ _ | .stringList _ | .list _ | .map _ => .error (.rolledBack "signal-name-type")
     | .failure code => .error (.rolledBack code)
     | .unsupported code => .error (.unsupported code)
+    | .request request => .error (.request request)
   -- Admission refuses both (`signal.unspecified`, `signal.unnamed`).
   | .identifier, none, _ => .error (.unsupported "signal-unspecified")
   | .addresses, _, none => .error (.unsupported "signal-unnamed")

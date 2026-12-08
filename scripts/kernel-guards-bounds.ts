@@ -16,10 +16,10 @@ import path from "node:path";
 import { emptyInputFinding, TokenKind, type KernelTree } from "./kernel-guard-scan.ts";
 
 export type BoundName =
-  "containerLevels" | "containerMembers" | "valueNodes" | "canonicalBytes" | "textBytes" | "instanceIdentityBytes";
+  "containerLevels" | "containerMembers" | "valueNodes" | "canonicalBytes" | "textBytes" | "instanceIdentityBytes" | "scriptAnswers";
 
 const boundNames: readonly BoundName[] =
-  ["containerLevels", "containerMembers", "valueNodes", "canonicalBytes", "textBytes", "instanceIdentityBytes"];
+  ["containerLevels", "containerMembers", "valueNodes", "canonicalBytes", "textBytes", "instanceIdentityBytes", "scriptAnswers"];
 const leanOwner = "Kernel/IL/Types/Options.lean";
 const typeScriptPair = "packages/kernel/src/il/types/options.ts";
 

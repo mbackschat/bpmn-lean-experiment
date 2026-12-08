@@ -154,6 +154,7 @@ def receive (options : ProfileOptions) (work : ReceiveWork) (envelope : Envelope
       | .literal _ => false
       | .foreign _ _ => false
       | .unread _ => false
+      | .script _ _ => false
   if work.instantiate then some "work.receive.instantiate"
   else if !work.message.correlation.isEmpty then some "work.receive.correlation"
   else if work.message.messageRef.isSome && work.dataOutputs.any (·.itemRef != work.message.itemRef) then

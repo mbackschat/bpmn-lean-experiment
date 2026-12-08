@@ -185,6 +185,55 @@ def issuerToJson (issuer : Issuer) : Json :=
 def optionalIssuer (json : Json) : Except String (Option Issuer) :=
   (optionalField json "issuer").mapM issuerFromJson
 
+/-- A script request, `{format, source, bindings}`, its bindings in the canonical `bindings` order. -/
+def scriptRequestFromJson (json : Json) : Except String ScriptRequest := do
+  fields json ["format", "source", "bindings"]
+  pure { format := ← json.getObjValAs? String "format", source := ← json.getObjValAs? String "source"
+         bindings := ← bindingsAt json "bindings" }
+
+/-- The members `scriptRequestFromJson` reads back. -/
+def scriptRequestToJson (request : ScriptRequest) : Json :=
+  Json.mkObj [("format", Json.str request.format), ("source", Json.str request.source),
+    ("bindings", bindingsToJson request.bindings)]
+
+/-- A host request as a harness reports it, `{kind: "script", request}`. -/
+def hostRequestToJson : HostRequest → Json
+  | .script payload => Json.mkObj [("kind", "script"), ("request", scriptRequestToJson payload)]
+
+/-- Whether an answered value lies in the Script value domain (SCRIPT-SEMANTICS-SPEC, selected contract, item 5): null,
+for `undefined` and `null` alike, a Boolean, an Integer in Java's non-negative `int` range, or a String within the
+portable String bound. -/
+def scriptDomain (value : Value) : Bool :=
+  match value with
+  | .null | .bool _ => true
+  | .int number => decide (0 ≤ number) && withinJavaInt number
+  | .string text => text.utf8ByteSize ≤ ({} : Bounds).textBytes
+  | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ => false
+
+/-- A host's answer: `{kind: "value", value}` inside the Script value domain, `{kind: "thrown", message}` or
+`{kind: "unsupported", code}`. -/
+def hostAnswerFromJson (json : Json) : Except String HostAnswer := do
+  match ← kindOf json with
+  | "value" =>
+    fields json ["kind", "value"]
+    let value ← valueAt (← json.getObjVal? "value")
+    if scriptDomain value then pure (.value value) else throw "script answer outside the Script value domain"
+  | "thrown" => fields json ["kind", "message"]; pure (.thrown (← json.getObjValAs? String "message"))
+  | "unsupported" => fields json ["kind", "code"]; pure (.unsupported (← json.getObjValAs? String "code"))
+  | other => throw s!"unknown script answer kind {other}"
+
+/-- An input's `answers`, `[{request, answer}]`: absent is `[]`. Two answers to one request (`ScriptRequest.sameKey`)
+refuse the input, so the answer a request reads never depends on the list's order. -/
+def answersFromJson (json : Json) : Except String Answers := do
+  match optionalField json "answers" with
+  | none => pure []
+  | some entries =>
+    let answers ← (← entries.getArr?).toList.mapM fun entry => do
+      fields entry ["request", "answer"]
+      pure (← scriptRequestFromJson (← entry.getObjVal? "request"), ← hostAnswerFromJson (← entry.getObjVal? "answer"))
+    let repeated := answers.zipIdx.any fun ((request, _), index) => (answers.drop (index + 1)).any (·.1.sameKey request)
+    if repeated then throw "two answers to one script request" else pure answers
+
 /-- The firing a start stimulus states when its trigger is a Timer: the start it names, if any, and the due instant its
 trigger's logical time gives. A single-instance run checks it before the step (`Run.runStep`). -/
 structure TimerFiring where
@@ -198,14 +247,15 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
   match kind with
   | "start" =>
     fields json (common ++ ["instanceId", "variables"])
-      ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer"]
-  | "command" => fields json (common ++ ["occurrence", "action"]) ["at", "conditionChoices", "issuer"]
+      ["startEvent", "trigger", "businessKey", "at", "conditionChoices", "issuer", "answers"]
+  | "command" => fields json (common ++ ["occurrence", "action"]) ["at", "conditionChoices", "issuer", "answers"]
   | "deliver" =>
     fields json (common ++ ["occurrence", "trigger"])
-      ["correlation", "payload", "variables", "at", "conditionChoices", "issuer"]
-  | "timerFire" => fields json (common ++ ["occurrence", "logicalTimeMs"]) ["at", "conditionChoices", "issuer"]
-  | "effectResult" => fields json (common ++ ["occurrence", "outcome"]) ["at", "conditionChoices", "issuer"]
-  | "cancelInstance" => fields json (common ++ ["processInstanceId"]) ["at", "conditionChoices", "issuer"]
+      ["correlation", "payload", "variables", "at", "conditionChoices", "issuer", "answers"]
+  | "timerFire" =>
+    fields json (common ++ ["occurrence", "logicalTimeMs"]) ["at", "conditionChoices", "issuer", "answers"]
+  | "effectResult" => fields json (common ++ ["occurrence", "outcome"]) ["at", "conditionChoices", "issuer", "answers"]
+  | "cancelInstance" => fields json (common ++ ["processInstanceId"]) ["at", "conditionChoices", "issuer", "answers"]
   | _ => pure ()
   let commandId ← json.getObjValAs? String "commandId"
   -- `at`, the input's logical time in milliseconds, is optional; absent or null leaves the clock unchanged.
@@ -213,6 +263,8 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
   let conditionChoices ← conditionChoicesFromJson json
   -- `issuer` is decoded on every form, so `Kernel.Step` rejects one a form does not admit (`admitIssuer`).
   let issuer ← optionalIssuer json
+  -- `answers` are a recorded input's, which only the host's request loop authors; a scenario carries none.
+  let answers ← answersFromJson json
   let occurrence : Unit → Except String OccurrenceRef := fun _ => do occurrenceFromJson (← json.getObjVal? "occurrence")
   let (input, firing) : Input × Option TimerFiring ← match kind with
     | "start" =>
@@ -223,27 +275,27 @@ def decodeStimulus (json : Json) : Except String (String × Input × Option Time
         | .none | .message .. | .signal .. | .condition => none
       pure (.start { instanceId := ← json.getObjValAs? String "instanceId", startEvent
                      variables := ← bindingsAt json "variables", trigger := trigger.getD .none
-                     businessKey := ← optionalString json "businessKey", atMs, conditionChoices, issuer }, firing)
+                     businessKey := ← optionalString json "businessKey", atMs, conditionChoices, issuer, answers }, firing)
     | "command" =>
       pure (.command { occurrence := ← occurrence (), action := ← commandActionFromJson (← json.getObjVal? "action")
-                       atMs, conditionChoices, issuer }, none)
+                       atMs, conditionChoices, issuer, answers }, none)
     | "deliver" =>
       let entries ← ((optionalField json "correlation").getD (Json.arr #[])).getArr?
       pure (.deliver { occurrence := ← occurrence (), trigger := ← deliveryTriggerFromJson (← json.getObjVal? "trigger")
                        correlation := ← entries.toList.mapM correlationFromJson
                        payload := ← (optionalField json "payload").mapM valueAt
                        variables := ← if (optionalField json "variables").isSome then bindingsAt json "variables" else pure []
-                       atMs, conditionChoices, issuer }, none)
+                       atMs, conditionChoices, issuer, answers }, none)
     | "timerFire" =>
       pure (.timerFire { occurrence := ← occurrence (), logicalTimeMs := ← json.getObjValAs? Nat "logicalTimeMs"
-                         atMs, conditionChoices, issuer }, none)
+                         atMs, conditionChoices, issuer, answers }, none)
     | "effectResult" =>
       pure (.effectResult { occurrence := ← occurrence ()
                             outcome := ← effectOutcomeFromJson (← json.getObjVal? "outcome"), atMs, conditionChoices
-                            issuer }, none)
+                            issuer, answers }, none)
     | "cancelInstance" =>
       pure (.cancelInstance { processInstanceId := ← json.getObjValAs? String "processInstanceId", atMs, conditionChoices
-                              issuer },
+                              issuer, answers },
         none)
     | other => throw s!"unknown stimulus kind {other}"
   pure (commandId, input, firing)
