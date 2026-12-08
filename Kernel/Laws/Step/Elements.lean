@@ -1,6 +1,6 @@
 module
 
-public import Kernel.Laws.IL
+public import Kernel.Laws.IL.Types
 
 /-! # Laws of the step function: what an element's typed views carry
 

@@ -17,8 +17,8 @@ namespace Kernel.Laws.Admission.Propagation
 open Kernel Kernel.Admission.Propagation
 
 /-- A thrown Error, Escalation or Cancel raises, and so does a throw that opens an effect, whose failure raises: a bound
-Message throw. `effects` is what `Throw.effect?` reads, which only `Kernel.Laws.IL` sees (`Laws.IL.effect?_message` and
-its siblings). -/
+Message throw. `effects` is what `Throw.effect?` reads, which only `Kernel.Laws.IL.Types` sees
+(`Laws.IL.effect?_message` and its siblings). -/
 theorem throwReading_raises {options : ProfileOptions} {site : ThrowSite} {cancelSite : CancelSite} {thrown : Throw}
     (effects : (∀ payload : MessageThrow, (Throw.message payload).effect? = payload.binding) ∧ Throw.none.effect? = none ∧
       (∀ payload : SignalThrow, (Throw.signal payload).effect? = none) ∧

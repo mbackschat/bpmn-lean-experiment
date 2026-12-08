@@ -3,7 +3,7 @@ module
 public import Kernel.Step
 public import Kernel.State.Variables
 public import Kernel.Laws.State.Frames
-public import Kernel.Laws.IL
+public import Kernel.Laws.IL.Types
 public import Kernel.Laws.Flow.Sources
 public import Kernel.Laws.Step.Order
 public import Kernel.Laws.Step.Triggers

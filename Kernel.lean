@@ -86,6 +86,9 @@ public import Kernel.Laws.Flow.Walk
 public import Kernel.Laws.Flow.Witnesses
 public import Kernel.Laws.Hooks
 public import Kernel.Laws.IL
+public import Kernel.Laws.IL.Types
+public import Kernel.Laws.IL.Types.Options
+public import Kernel.Laws.IL.Types.Work
 public import Kernel.Laws.MultiInstance
 public import Kernel.Laws.MultiInstance.Entering
 public import Kernel.Laws.MultiInstance.Opening
