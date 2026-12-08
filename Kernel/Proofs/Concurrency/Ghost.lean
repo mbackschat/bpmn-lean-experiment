@@ -242,10 +242,10 @@ structure Birth.Valid (birth : Birth program Item) (live live' : Item → Prop) 
 
 /-- A step that cuts nothing away meets the provenance obligation: every parting lies inside the whole lineage. -/
 theorem Birth.provenance_whole (birth : Birth program Item) {live' : Item → Prop}
-    {lineage : Item → List (Branch program) → Prop} {parent : Item} (whole : ∀ y lu, lu.length ≤ birth.keep y lu) :
-    birth.Provenance live' lineage parent := by
-  intro y lu _ _ common rest _ a _ _ _ _ _ _ _ _ l _ _
-  have := whole y lu
+    {lineage : Item → List (Branch program) → Prop} {parent : Item}
+    (whole : ∀ y lu, lineage parent lu → lu.length ≤ birth.keep y lu) : birth.Provenance live' lineage parent := by
+  intro y lu _ _ common rest _ a _ _ _ _ inParent _ _ _ l _ _
+  have := whole y lu inParent
   subst l
   simp at this
   omega
