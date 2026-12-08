@@ -196,6 +196,25 @@ export const scope = (id: string, kind: Json | string, over: Json = {}, env: Jso
 export const eventSubProcess = (trigger: Json | string, interrupting: boolean): Json =>
   ({ eventSubProcess: { start: subscription(trigger), interrupting } });
 
+/**
+ * `program` with the start Event `${id}S` of each Event Sub-Process `id` of `ids`, flowing to an End: its subscription
+ * is the kind's start, the second copy of one start that `bpmn-source` writes alike and admission compares
+ * (`scope.eventSubProcess.startDiffers`).
+ */
+export function withEventSubProcessStart(program: Json, ...ids: string[]): Json {
+  return ids.reduce(withStartOf, program);
+}
+
+function withStartOf(program: Json, id: string): Json {
+  const element = (program.elements as Json[]).find((entry) => elementId(entry) === id);
+  const kind = ((element?.scope as Json | undefined)?.payload as Json | undefined)?.kind as Json | undefined;
+  const started = (kind?.eventSubProcess as Json | undefined)?.start;
+  assert.ok(started !== undefined, `the program has no Event Sub-Process ${id}`);
+  const opened = start(`${id}S`, null, [], id) as { start: { payload: Json } };
+  const startEvent = { start: { ...opened.start, payload: { ...opened.start.payload, subscription: started } } };
+  return endAfter(append(program, startEvent), `${id}S`);
+}
+
 export const flow = (id: string, source: string, target: string, conditionExpression: Json | null = null): Json =>
   ({ id, source, target, condition: conditionExpression, immediate: true });
 

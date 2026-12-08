@@ -443,8 +443,11 @@ function eventSubProcessAfter(seen: Declared, start: Subscription, interrupting:
     case TriggerTag.Signal:
     case TriggerTag.Condition:
     case TriggerTag.Compensation:
-    case TriggerTag.Cancel:
       return null;
+    // BPMN 2.0.2 Table 10.86 lists no Cancel trigger for an Event Sub-Process; this reads the copy of the start the run
+    // reads (`feature/scopes.ts` `eventStart`), as `Starts.triggered` refuses the start Event's copy.
+    case TriggerTag.Cancel:
+      return "start.cancel";
     // BPMN 2.0.2 Table 10.86: an Event Sub-Process "MUST have a single Start Event", triggered; pinned CIB refuses one
     // without a start Event (`BpmnParse.java:966-968`) and a start without a trigger it reads (`:1149`).
     case TriggerTag.Unlisted:
@@ -455,6 +458,18 @@ function eventSubProcessAfter(seen: Declared, start: Subscription, interrupting:
 
 export function eventSubProcess(start: Subscription, interrupting: boolean): string | null {
   return eventSubProcessAfter({ errorCodes: new Set<string>(), escalations: [], cancels: [] }, start, interrupting);
+}
+
+/**
+ * An Event Sub-Process's start subscription, which its kind carries (`ScopeKind.eventSubProcess`) and the run reads
+ * (`feature/scopes.ts` `eventStart`), is the subscription of one of its start Events, `starts`, which admission reads there
+ * (`start`, `start.subProcessCombination` refusing a second). The IL carries both copies and `bpmn-source` writes them from
+ * one start Event, so a pair that differs, or a triggered Event Sub-Process without a start Event (BPMN 2.0.2 Table 10.86:
+ * it "MUST have a single Start Event"), would admit one subscription and run another (`scope.eventSubProcess.startDiffers`).
+ * Subscriptions compare structurally (`sameData`), as Lean compares their derived `Repr`.
+ */
+export function eventSubProcessStartEvent(start: Subscription, starts: readonly Subscription[]): string | null {
+  return starts.some((candidate) => sameData(candidate, start)) ? null : "scope.eventSubProcess.startDiffers";
 }
 
 /** The Event Sub-Processes one scope declares, as their starts in document order, taken together. */

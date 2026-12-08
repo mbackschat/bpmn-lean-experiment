@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, compensationTrigger, definitionRef, duration, end, endAfter, eventSubProcess, flow, loop, refusalOf, refusalTests, scope,
+  activity, append, base, compensationTrigger, definitionRef, duration, end, endAfter, eventSubProcess, withEventSubProcessStart, flow, loop, refusalOf, refusalTests, scope,
   start, task, terminateThrow, userWork, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -22,7 +22,8 @@ const terminatingScope = (program: Json): Json =>
     flow("fx", "XS", "X"));
 
 /** `T` becomes an interrupting Event Sub-Process. */
-const interruptingScope = task(scope("T", eventSubProcess(duration("PT1S"), true)));
+const interruptingScope = (program: Json): Json =>
+  withEventSubProcessStart(task(scope("T", eventSubProcess(duration("PT1S"), true)))(program), "T");
 
 /** The called process `Called` reaches, at its process level, an End Event `CX` that terminates its instance. */
 const terminatingCalledProcess = (program: Json): Json =>

@@ -9,7 +9,7 @@
  */
 import {
   activity, append, boundary, cancelTrigger, endAfter, catchEvent, channel, compensationTrigger, condition, criterion, cycle, date, duration, end,
-  errorTrigger, escalationTrigger, eventBased, eventSubProcess, flow, foreign, gateway, itemDecl, itemRef, juel, literalValue, loop, bool,
+  errorTrigger, escalationTrigger, eventBased, eventSubProcess, withEventSubProcessStart, flow, foreign, gateway, itemDecl, itemRef, juel, literalValue, loop, bool,
   mapping, message,
   qName, receiveWork, refusalTests, replace, scope, signal, simpleBoolean, start, task, unlisted, userWork, variable, computed, text,
   eventEnvelope, withEventEnvelope, withFlows, withOptions,
@@ -40,6 +40,14 @@ const nested: Placement = (trigger, outputs = []) => (program) =>
     start("SS", trigger, outputs, "T")), "SS");
 
 /**
+ * `T` becomes an interrupting Event Sub-Process whose kind carries `kind` as its start while its start Event `SS` waits
+ * for `trigger`: the IL's two copies of one start, which `bpmn-source` writes alike.
+ */
+const copies = (kind: Json | string, trigger: Json | string) => (program: Json): Json =>
+  endAfter(append(task(scope("T", eventSubProcess(kind, true), { children: ["SS"] }))(withOptions(program, { abnormalScopeEnd: "completesNormally" })),
+    start("SS", trigger, [], "T")), "SS");
+
+/**
  * `T` becomes an embedded Sub-Process whose own start Event `SS` waits for `trigger`, which BPMN gives no meaning, and
  * flows to its End `SSEnd`.
  */
@@ -51,8 +59,8 @@ const embeddedStart: Placement = (trigger, outputs = []) => (program) =>
  * profile's `withoutOutflow` refuses before any subscription is read, so it is given the profile that completes normally.
  */
 const eventSubProcessOn = (trigger: Json | string, interrupting: boolean) => (program: Json): Json =>
-  task(scope("T", eventSubProcess(trigger, interrupting)))(
-    interrupting ? withOptions(program, { abnormalScopeEnd: "completesNormally" }) : program);
+  withEventSubProcessStart(task(scope("T", eventSubProcess(trigger, interrupting)))(
+    interrupting ? withOptions(program, { abnormalScopeEnd: "completesNormally" }) : program), "T");
 
 const named = message({ messageRef: "M", name: text("M") });
 
@@ -105,15 +113,16 @@ const sameName = message({ messageRef: "M2", name: text("M") });
 /** A non-interrupting Event Sub-Process `id` started by `trigger`, in `parent` or at the process level. */
 const handler = (id: string, trigger: Json, parent: string | null = null): Json => scope(id, eventSubProcess(trigger, false), {}, {}, parent);
 
-const twoHandlers = (program: Json): Json => append(program, handler("H1", named), handler("H2", sameName));
+const twoHandlers = (program: Json): Json =>
+  withEventSubProcessStart(append(program, handler("H1", named), handler("H2", sameName)), "H1", "H2");
 
 /**
  * `T` becomes a Sub-Process with a boundary `B` on `attached`, a Task `C` its implicit start begins and an Event
  * Sub-Process `H` started by `started`, by default Messages of one name; `env` adds to its envelope.
  */
 const hostAndHandler = (env: Json = {}, attached: Json = named, started: Json = sameName) => (program: Json): Json =>
-  append(task(scope("T", "embedded", {}, { boundaries: [boundary("B", attached)], ...env }))(program),
-    activity("C", "manual", { incoming: [], outgoing: [] }, "T"), handler("H", started, "T"));
+  withEventSubProcessStart(append(task(scope("T", "embedded", {}, { boundaries: [boundary("B", attached)], ...env }))(program),
+    activity("C", "manual", { incoming: [], outgoing: [] }, "T"), handler("H", started, "T")), "H");
 
 /**
  * `T` becomes an Event-Based Gateway whose arm `E` catches `first` and, unless `second` is null, whose arm `E2` catches
@@ -172,8 +181,9 @@ const errorHandlers = (first: string | null, second: string | null, parent: stri
   const profiled = withOptions(program, { abnormalScopeEnd: "completesNormally" });
   const [h1, h2] = [first, second].map((code, index) =>
     scope(`H${index + 1}`, eventSubProcess(errorTrigger({ code }), true), {}, {}, parent));
-  return parent === null ? append(profiled, h1!, h2!)
-    : append(task(scope("T", "embedded"))(profiled), activity("C", "manual", { incoming: [], outgoing: [] }, "T"), h1!, h2!);
+  return withEventSubProcessStart(parent === null ? append(profiled, h1!, h2!)
+    : append(task(scope("T", "embedded"))(profiled), activity("C", "manual", { incoming: [], outgoing: [] }, "T"), h1!, h2!),
+  "H1", "H2");
 };
 
 /** The profile selection under which a Conditional fires on each matching write, filtered (CIB-EXT-0035). */
@@ -591,6 +601,18 @@ export const rows: readonly Row[] = [
   },
   { code: "start.cancel", description: "a Cancel start", mutate: nested(cancelTrigger) },
   {
+    code: "start.cancel",
+    description: "an Event Sub-Process whose own start copy is Cancel while its start Event waits for a Message",
+    mutate: copies(cancelTrigger, named),
+    control: copies(named, named),
+  },
+  {
+    code: "scope.eventSubProcess.startDiffers",
+    description: "an Event Sub-Process whose own start copy waits for a Message while its start Event waits for a Signal",
+    mutate: copies(named, signal()),
+    control: copies(signal(), signal()),
+  },
+  {
     code: "start.subProcessTrigger",
     description: "a Message start in an embedded Sub-Process",
     mutate: embeddedStart(named),
@@ -711,7 +733,7 @@ export const rows: readonly Row[] = [
     code: "message.duplicateName",
     description: "two Message Event Sub-Processes beside a Message Event Sub-Process and a gateway arm of one name, where names address",
     mutate: addresses(twoHandlers),
-    control: addresses((program) => append(arms(named, duration("PT1S"))(program), handler("H2", sameName))),
+    control: addresses((program) => withEventSubProcessStart(append(arms(named, duration("PT1S"))(program), handler("H2", sameName)), "H2")),
   },
   {
     code: "message.duplicateName",
@@ -729,7 +751,7 @@ export const rows: readonly Row[] = [
     code: "message.duplicateName",
     description: "two root Message starts beside a root Message start and a Message Event Sub-Process, where names address",
     mutate: addresses(twoStarts),
-    control: addresses((program) => append(replace(program, "S", start("S", named)), handler("H", sameName))),
+    control: addresses((program) => withEventSubProcessStart(append(replace(program, "S", start("S", named)), handler("H", sameName)), "H")),
   },
   {
     code: "start.messageNameExpression",

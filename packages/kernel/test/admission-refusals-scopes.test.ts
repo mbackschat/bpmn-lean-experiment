@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  activity, append, base, boundary, compensationTrigger, definitionRef, duration, elementId, end, endAfter, eventSubProcess, flow, gateway, loop,
+  activity, append, base, boundary, compensationTrigger, definitionRef, duration, elementId, end, endAfter, eventSubProcess, withEventSubProcessStart, flow, gateway, loop,
   mapping, receiveWork, refusalOf, refusalTests, replace, scope, simpleBoolean, start, task, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json, Row } from "./admission-refusal-support.ts";
@@ -27,7 +27,8 @@ const compatibility: Json = { transactionMethods: "compatibilityAsCompensate" };
 const compensate: Json = { compensation: { payload: { activity: null, waitForCompletion: true } } };
 
 /** `T` becomes an Event Sub-Process started by a Timer, with the boundaries `env` names. */
-const timerEventSubProcess = (env: Json = {}) => task(scope("T", eventSubProcess(duration("PT1S"), false), {}, env));
+const timerEventSubProcess = (env: Json = {}) => (program: Json): Json =>
+  withEventSubProcessStart(task(scope("T", eventSubProcess(duration("PT1S"), false), {}, env))(program), "T");
 
 /** `T` becomes a Scope of `kind` with the envelope `env`, declaring the local `local` when `env` has inputs. */
 const parameterized = (kind: Json | string, env: Json) =>

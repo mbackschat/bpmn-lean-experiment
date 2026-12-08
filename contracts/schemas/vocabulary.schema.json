@@ -749,6 +749,7 @@
         "scope.eventSubProcess.errorDuplicateCode",
         "scope.eventSubProcess.escalationDuplicate",
         "scope.eventSubProcess.ioParameter",
+        "scope.eventSubProcess.startDiffers",
         "scope.eventSubProcess.withoutTrigger",
         "scope.implicitStart",
         "scope.localVariableWithoutInput",

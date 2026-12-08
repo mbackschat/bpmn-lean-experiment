@@ -308,7 +308,9 @@ def element (program : Program) (throws : List Element) : Element → Option Str
           (some false) payload.envelope) <|>
       outputTargets program header payload.envelope.outputs <|>
       (eventSubProcessReading? payload).bind (fun (start, interrupting) =>
-        Admission.Subscriptions.carried start <|> Admission.Subscriptions.eventSubProcess start interrupting) <|>
+        Admission.Subscriptions.carried start <|> Admission.Subscriptions.eventSubProcess start interrupting <|>
+          Admission.Subscriptions.eventSubProcessStartEvent start
+            ((program.children (some header.id)).filterMap fun child => child.start?.bind (·.2.subscription))) <|>
       Admission.Subscriptions.eventSubProcessDeclarations (eventSubProcessStarts (program.children (some header.id))) <|>
       Admission.Subscriptions.boundaries program.options (subscriptionReading program header.parent)
         { transaction := Admission.Scopes.isTransaction payload, escalation := true } payload.envelope.boundaries <|>

@@ -485,7 +485,11 @@ function element(program: Program, throws: readonly Element[], entry: Element): 
         () => outputTargets(program, header, payload.envelope.outputs),
         () => {
           const read = eventSubProcessReading(payload);
-          return read === null ? null : Subscriptions.carried(read[0]) ?? Subscriptions.eventSubProcess(read[0], read[1]);
+          return read === null ? null : Subscriptions.carried(read[0]) ?? Subscriptions.eventSubProcess(read[0], read[1]) ??
+            Subscriptions.eventSubProcessStartEvent(read[0], programChildren(program, header.id).flatMap((child) => {
+              const subscription = elementStart(child)?.[1].subscription ?? null;
+              return subscription === null ? [] : [subscription];
+            }));
         },
         () => Subscriptions.eventSubProcessDeclarations(eventSubProcessStarts(programChildren(program, header.id))),
         () => Subscriptions.boundaries(
