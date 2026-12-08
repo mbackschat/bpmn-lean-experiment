@@ -8,7 +8,7 @@ import {
   busyUnmark, compareItemKey, compareOccurrenceId, compareUnitKey, idle, type Issue, type ItemKey, ItemRole, keyOf, type OccurrenceId, occurrenceBusy,
   occurrenceOf, type Occurrence, type OpenItem, openItemBusy, ownedBy, refsErase, scopeOf, scopeOccurrenceParent, type State, orderedErase, orderedGet,
   idleReport, issuerUnit, tokensTake, compareScopeOccurrenceId, compareScopeSlot, reachUnmark, openItemReach, scopeReach, tokenReach,
-  parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope,
+  parkedReach, heldReach, type ReachEntry, type UnitKey, compareInstanceName, reachReported, occurrenceIdScope, calledRoot,
 } from "../state.js";
 import { calledNames, countUnmark, itemIndexesCut, itemsIn, leftRecord, ownersDrop } from "./busy.js";
 import { below, clearedItems, clearedOccurrences, heldWithin, insideHas, itemsInside, occurrencesWithin, parkedWithin, scopesBelow, subtree } from "./tree.js";
@@ -279,4 +279,16 @@ export function withdrawOccurrence(state: State, id: OccurrenceId): State {
  */
 export function idleWithout(state: State, le: PositionLe, scope: ScopeOccurrenceId, id: OccurrenceId): boolean {
   return idle(removeOccurrence(disarm(closeOwnItems(state, id), id), le, id), scope);
+}
+
+/**
+ * Lean's `State.withdrawHost`: withdraw the boundaries of the Sub-Process whose scope occurrence `scope` an interrupting
+ * Event Sub-Process start interrupts by disarming the items attached to the occurrence owning `scope` (BPMN 2.0.2
+ * §13.5.4 with §10.5.6; CIB-INT-0044). Nothing at the process root or at a called instance's root, whose Call keeps its
+ * boundaries; a Multi-Instance instance holds no attached item.
+ */
+export function withdrawHost(state: State, scope: ScopeOccurrenceId): State {
+  if (calledRoot(state, scope)) return state;
+  const host = scopeOf(state, scope)?.occurrence ?? null;
+  return host === null ? state : disarm(state, host);
 }

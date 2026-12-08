@@ -370,6 +370,17 @@ def firstWithdrawals (reading : Reading) (program : Program) : Visit → List Wi
   | .completes _ => []
   | .passes _ => []
 
+/-- Whether `first`, an interrupting Event Sub-Process's entry, withdraws the boundary `second` fires, so the boundary
+never fires after it (`State.withdrawHost`, CIB-INT-0044): the boundary's host is the Sub-Process the Event Sub-Process
+lies directly in, and no Multi-Instance body, whose boundaries hang on the body rather than on the instance interrupted.
+A called process's Event Sub-Process lies at a process level, so its Call's boundaries never match. -/
+def withdrawsHostBoundary (reading : Reading) (program : Program) : Visit → Visit → Bool
+  | .enters started, .fires boundary =>
+    reading.interrupts started &&
+      ((program.boundary? boundary.id).any fun (host, _) =>
+        started.header.parent == some host.header.id && ((host.envelope?).bind (·.multiInstance)).isNone)
+  | _, _ => false
+
 /-- Whether a resumption's first visit removes `element` together with the level its token goes on in, so the
 continuation never moves beside the resumption: the removal reaches `element` and is not an interruption of `element`
 itself, whose outflow lies outside it. -/
@@ -463,8 +474,9 @@ completions of the Scopes and Calls not enclosing both (`enclosingAcross`, `Walk
 one of them may complete in this closure, its completion running beside the other, while one enclosing both completes
 only after both, so an ascent stops below the least Scope or Call the pair shares, and their shared completion is not
 held against itself. Two resumptions anchored in distinct regions of a block stop at the join closing it
-(`joinBetween`, #163). Where the elements around the thrower or a resumption are not settled (`enclosingAcross`), the
-throw refuses with `flow.concurrentInterference`. -/
+(`joinBetween`, #163). Two resumptions of which one withdraws the other's boundary (`withdrawsHostBoundary`) run in
+arming order, which decides whether that boundary fires, so the throw refuses with `flow.concurrentInterference`; so it
+does where the elements around the thrower or a resumption are not settled (`enclosingAcross`). -/
 def signalFanOut (reading : Reading) (program : Program) (element : Element) : Option String :=
   if !((element.event?.bind (·.2.throw?)).any fun thrown => (throwView thrown).signal.isSome) then none
   else
@@ -486,8 +498,11 @@ def signalFanOut (reading : Reading) (program : Program) (element : Element) : O
         let rec pairs : List Visit → Option String
           | [] => none
           | visit :: rest => rest.findSome? (fun other =>
-              let join := joinBetween program visit other
-              conflict program (ascending visit (around other) join) (ascending other (around visit) join)) <|> pairs rest
+              if withdrawsHostBoundary reading program visit other || withdrawsHostBoundary reading program other visit then
+                some "flow.concurrentInterference"
+              else
+                let join := joinBetween program visit other
+                conflict program (ascending visit (around other) join) (ascending other (around visit) join)) <|> pairs rest
         (wakes.filter (!preempts reading program · element)).findSome?
             (fun visit => conflict program own (ascending visit thrower none)) <|>
           pairs wakes <|> wakes.findSome? (againstItself reading program)
@@ -520,12 +535,13 @@ def mayMakeTrue (program : Program) (written : NameSet) (visit : Visit) : Bool :
       (program.options.conditionalRetrigger == .eachWrite || (expressionReads trigger.condition).meets written)
 
 /-- Whether two Conditional resumptions are one contest, whose order the input's ranking decides
-(`Kernel.Feature.Subscriptions.resolveContests`, CIB-LIM-0053): one's first visit removes the other's anchor, or both
-are arms of one Event-Based Gateway. -/
+(`Kernel.Feature.Subscriptions.resolveContests`, CIB-LIM-0053): one's first visit removes the other's anchor or
+withdraws its boundary (`withdrawsHostBoundary`), or both are arms of one Event-Based Gateway. -/
 def contested (reading : Reading) (program : Program) (left right : Visit) : Bool :=
   let removes (first second : Visit) : Bool := (firstWithdrawals reading program first).any fun withdrawal =>
     (anchorOf program second).any (surelyRemoves program withdrawal ·.header.id)
   removes left right || removes right left ||
+    withdrawsHostBoundary reading program left right || withdrawsHostBoundary reading program right left ||
     (anchors program left).any fun id => (anchors program right).contains id &&
       (program.element? id).any (·.gateway?.any fun (_, payload) => (routing payload).waits)
 

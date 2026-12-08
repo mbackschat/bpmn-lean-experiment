@@ -378,8 +378,10 @@ def fireCatch (hooks : SubscriptionsHooks) (ctx : Ctx) (subscription : Subscript
     | none => state
   .ok (state.signal (.complete item.id.occurrence .outgoing values .outward))
 
-/-- An Event Sub-Process start fired: an interrupting start closes, a non-interrupting one continues as `afterFiring`
-says. The scopes feature starts the occurrence, which begins the start Event with the reservation, if any; the values
+/-- An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
+Sub-Process it interrupts (`State.withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later
+receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
+feature starts the occurrence, which begins the start Event with the reservation, if any; the values
 the firing admitted are written outward from the new occurrence once it is entered (`Step.writeStart`), never installed
 as its locals. -/
 def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : ElementId) (item : OpenItem) (fired : Fired) (state : State) :
@@ -390,7 +392,8 @@ def fireEventStart (hooks : SubscriptionsHooks) (ctx : Ctx) (eventSubProcess : E
   | some (subscription, interrupting) =>
     let (state, values) ← admitFiring hooks ctx subscription item fired state
     let (state, inner) :=
-      if interrupting then ((state.closeItem item.id).withdrawInside item.scope, some item.id.occurrence)
+      if interrupting then
+        (((state.closeItem item.id).withdrawHost item.scope).withdrawInside item.scope, some item.id.occurrence)
       else afterFiring state item
     .ok (state.signal (.begin { element := eventSubProcess, scope := item.scope, writes := values, inner }))
 

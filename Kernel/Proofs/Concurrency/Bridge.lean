@@ -185,7 +185,7 @@ theorem apart'_of_concurrent {program : Program} {bounded : Region â†’ (Place â†
     (concurrent : Concurrent program mechanism left right) (sound : Sound program bounded left own)
     (sound' : Sound program bounded right other) (exposed : ExposedApart program bounded left right own other)
     (exposed' : ExposedApart program bounded right left other own) : Apart' own other :=
-  have separate := apart mechanism (mechanism_mem_all mechanism) left right concurrent
+  have separate := apart.1 mechanism (mechanism_mem_all mechanism) left right concurrent
   apart'_of_accounts separate.1 separate.2.1 separate.2.2 sound sound' exposed exposed'
 
 end Kernel.Proofs.Concurrency.Bridge

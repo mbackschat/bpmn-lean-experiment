@@ -50,8 +50,8 @@ import {
 } from "../../state.js";
 import { rekindItem } from "../../state/summarized.js";
 import {
-  EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inside, itemKeysWithin, subscriptionOf, withdrawInside,
-  withdrawOccurrence, type Ctx,
+  EvaluationTag, attachedItems, ctxPositionLe, disarm, evalContext, inside, itemKeysWithin, subscriptionOf, withdrawHost,
+  withdrawInside, withdrawOccurrence, type Ctx,
 } from "../../hooks.js";
 
 /** `ownScope` of an open item: its host's own scope, else the item's scope. */
@@ -146,7 +146,10 @@ enum WithdrawalTag {
   Host = "host",
   /** An Event-Based Gateway arm: its gateway's arms. */
   Arms = "arms",
-  /** An interrupting Event Sub-Process start: everything inside its scope occurrence. */
+  /**
+   * An interrupting Event Sub-Process start: the boundaries of the Sub-Process owning its scope occurrence
+   * (`withdrawHost`) and everything inside that scope occurrence.
+   */
   Inside = "inside",
 }
 type Withdrawal =
@@ -162,7 +165,7 @@ function withdrawFrom(withdraw: Withdrawal, state: State): State {
     case WithdrawalTag.Arms:
       return disarm(state, withdraw.gateway);
     case WithdrawalTag.Inside:
-      return withdrawInside(state, withdraw.scope);
+      return withdrawInside(withdrawHost(state, withdraw.scope), withdraw.scope);
   }
   return assertNever(withdraw);
 }

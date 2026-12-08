@@ -115,8 +115,9 @@ test("an interrupting boundary and its Sub-Process host's own interrupting Event
   assert.deepEqual(await refused(model, [start([go(true)])]), { tag: "unsupported", code: "conditions-simultaneous" });
   const [boundaryFirst] = await begun(model, [start([go(true)], ["B1"])]);
   assert.deepEqual(users(boundaryFirst ?? []), ["W1"]);
-  assert.deepEqual(await refused(model, [start([go(true)], ["ESP1_Start", "B1"])]), { tag: "unsupported", code: "interrupted-before-wait" },
-    "the boundary would remove the scope the start's handler begins in before its work reaches its wait");
+  const [startFirst] = await begun(model, [start([go(true)], ["ESP1_Start", "B1"])]);
+  assert.deepEqual(users(startFirst ?? []), ["ESP1_Work"],
+    "the interrupting start withdraws its host's boundaries before they fire (CIB-INT-0044, §13.5.4)");
 });
 
 test("two interrupting Conditional Event Sub-Processes true at their scope's entry refuse the input", async () => {

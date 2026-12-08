@@ -47,7 +47,7 @@ import {
   semanticFailure, ownVariables,
 } from "../state.js";
 import {
-  clearInside, ctxOutputReads, ctxPositionLe, ctxRequireMappings, ctxRequireMappingsWith, evalContext, type Ctx,
+  clearInside, ctxOutputReads, ctxPositionLe, ctxRequireMappings, ctxRequireMappingsWith, evalContext, withdrawHost, type Ctx,
   type ScopeEntry,
 } from "../hooks.js";
 
@@ -118,11 +118,12 @@ function enter(ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occu
 }
 
 /**
- * A Scope's occurrence began. An interrupting Event Sub-Process first clears its parent occurrence, its other Event
- * Sub-Process starts included (BPMN 2.0.2 §13.5.4), keeping its own occurrence and its start Event's reservation; the
- * parent's own boundaries stay armed in the grandparent until the parent completes. Whether it interrupts is
- * `Ctx.eventStart`'s reading, never the IL's declared flag, which a Compensation start does not apply
- * (`feature/subscriptions.ts#startInterrupts`).
+ * A Scope's occurrence began. An interrupting Event Sub-Process first withdraws the boundaries of the Sub-Process whose
+ * scope occurrence it interrupts (`withdrawHost`, CIB-INT-0044), then clears that occurrence, its other Event
+ * Sub-Process starts included (BPMN 2.0.2 §13.5.4), keeping its own occurrence and its start Event's reservation. A
+ * triggered start's firing withdrew both already (`feature/subscriptions.ts#fireEventStart`); a start a raised Error or
+ * Escalation begins (`feature/propagation.ts`) withdraws them here. Whether it interrupts is `Ctx.eventStart`'s reading,
+ * never the IL's declared flag, which a Compensation start does not apply (`feature/subscriptions.ts#startInterrupts`).
  */
 export function arriveScope(ctx: Ctx, header: Header, payload: ScopePayload, occurrence: Occurrence, entry: ScopeEntry, state: State): Outcome {
   const kind = payload.kind;
@@ -135,7 +136,7 @@ export function arriveScope(ctx: Ctx, header: Header, payload: ScopePayload, occ
       const read = ctx.eventStart(payload);
       if (read === null) return semanticFailure(SemanticCause.Invariant, "event-subprocess-without-start-reading");
       const keep = entry.inner === null ? [occurrence.id] : [occurrence.id, entry.inner];
-      const cleared = read[1] ? clearInside(state, ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
+      const cleared = read[1] ? clearInside(withdrawHost(state, occurrence.scope), ctxPositionLe(ctx, state), occurrence.scope, keep) : state;
       return enter(ctx, header, payload, occurrence, entry, cleared);
     }
   }

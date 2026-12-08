@@ -59,11 +59,13 @@ def enter (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : O
     | [] => .error (.semanticFailure .invariant "scope-without-start-event")
     | begun => .ok (begun.foldl (fun state element => state.signal (.begin { element, scope })) state)
 
-/-- A Scope's occurrence began. An interrupting Event Sub-Process first clears its parent occurrence, its other Event
+/-- A Scope's occurrence began. An interrupting Event Sub-Process first withdraws the boundaries of the Sub-Process
+whose scope occurrence it interrupts (`State.withdrawHost`, CIB-INT-0044), then clears that occurrence, its other Event
 Sub-Process starts included ([BPMN 2.0.2 §13.5.4](../../docs/reference/bpmn-2.0.2/README.md)), keeping its own
-occurrence and its start Event's reservation; the parent's own boundaries stay armed in the grandparent until the parent
-completes. Whether it interrupts is `Ctx.eventStart`'s reading, never the IL's declared flag, which a Compensation start
-does not apply (`Feature.Subscriptions.startInterrupts`). -/
+occurrence and its start Event's reservation. A triggered start's firing withdrew both already
+(`Feature.Subscriptions.fireEventStart`); a start a raised Error or Escalation begins (`Feature.Propagation`) withdraws
+them here. Whether it interrupts is `Ctx.eventStart`'s reading, never the IL's declared flag, which a Compensation
+start does not apply (`Feature.Subscriptions.startInterrupts`). -/
 def arriveScope (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurrence : Occurrence) (entry : ScopeEntry)
     (state : State) : Outcome :=
   match payload.kind with
@@ -76,7 +78,10 @@ def arriveScope (ctx : Ctx) (header : Header) (payload : ScopePayload) (occurren
       | none => .error (.semanticFailure .invariant "event-subprocess-without-start-reading")
       | some (_, interrupting) =>
         let cleared :=
-          if interrupting then state.clearInside ctx.positionLe occurrence.scope (occurrence.id :: entry.inner.toList) else state
+          if interrupting then
+            (state.withdrawHost occurrence.scope).clearInside ctx.positionLe occurrence.scope
+              (occurrence.id :: entry.inner.toList)
+          else state
         enter ctx header payload occurrence entry cleared
 
 /-- An idle Scope's outputs read its own variables, then the parent's chain they are written into

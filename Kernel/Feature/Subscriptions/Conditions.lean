@@ -70,14 +70,15 @@ inductive Withdrawal where
   | host (occurrence : OccurrenceId)
   /-- An Event-Based Gateway arm: its gateway's arms. -/
   | arms (gateway : OccurrenceId)
-  /-- An interrupting Event Sub-Process start: everything inside its scope occurrence. -/
+  /-- An interrupting Event Sub-Process start: the boundaries of the Sub-Process owning its scope occurrence
+  (`State.withdrawHost`) and everything inside that scope occurrence. -/
   | inside (scope : ScopeOccurrenceId)
 
 /-- Apply a withdrawal to `state`. -/
 def Withdrawal.withdrawFrom : Withdrawal → State → State
   | .host occurrence, state => state.withdrawOccurrence occurrence
   | .arms gateway, state => state.disarm gateway
-  | .inside scope, state => state.withdrawInside scope
+  | .inside scope, state => (state.withdrawHost scope).withdrawInside scope
 
 /-- Whether the withdrawal is an Event-Based Gateway arm's. -/
 def Withdrawal.disarms : Withdrawal → Bool

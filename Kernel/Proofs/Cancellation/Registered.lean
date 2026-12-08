@@ -8,6 +8,7 @@ public import Kernel.Proofs.Frame.Both
 public import Kernel.Laws.State.Fire
 public import Kernel.Laws.Registry
 import Kernel.Laws.State.Counters
+import Kernel.Laws.State.Attached
 
 /-! # Proofs: cancellation over the registered hooks
 
@@ -216,6 +217,7 @@ theorem scopesOps_alongside {program : Program} (side : FrameAlongside program r
   owner s scope occurrence holds member owned link := ops.owner s scope occurrence holds.1 member owned link
   complete s occurrence leave writes rule holds member begun unnamed :=
     ⟨ops.complete s occurrence leave writes rule holds.1 member begun unnamed, side.signal holds.2 _ (unplacing := Laws.Step.placing_complete unnamed)⟩
+  disarm s host holds := ⟨ops.disarm s host holds.1, side.disarm s host holds.1 holds.2⟩
   clear le s occurrence inner holds member begun ready :=
     have cleared := ops.clear le s occurrence inner holds.1 member begun ready
     have kept : ∀ o ∈ s.occurrences, o.id ∈ occurrence.id :: inner.toList →
@@ -404,6 +406,18 @@ theorem item_anchored {inv : State → Prop} {program : Program} {s t : State} {
   obtain ⟨occurrence, inside, facts⟩ := formed.owned.itemOccurrences item member
   exact ⟨item.element, linked, .inl (.inl ⟨occurrence, kept _ inside, facts.2.2, facts.2.1⟩)⟩
 
+/-- `item_begins` when only the occurrences in the item's own scope occurrence named by its reservation stay, as an
+interrupting Event Sub-Process start's withdrawal of its host's boundaries keeps them (`disarm_keeps_owned`). -/
+theorem item_begins_reserved {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
+    {writes : List (String × Value)} {inner : Option OccurrenceId} (formed : WellFormed program s) (member : item ∈ itemList s.openItems)
+    (kept : ∀ occurrence ∈ s.occurrences, occurrence.id = item.id.occurrence → occurrence.scope = item.scope →
+      occurrence ∈ t.occurrences)
+    (linked : Laws.Flow.Linked program item.element element) :
+    Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner } := by
+  obtain ⟨occurrence, inside, facts⟩ := formed.owned.itemOccurrences item member
+  exact ⟨⟨item.element, linked, .inl (.inl ⟨occurrence, kept _ inside facts.1 facts.2.2, facts.2.2, facts.2.1⟩)⟩,
+    fun _ _ none => (by cases none), fun _ none => by cases none⟩
+
 /-- A begin in an open item's scope occurrence, of an element linked to what the item waits on, naming no reservation
 and no incoming flow, comes from the item's reservation. -/
 theorem item_begins {inv : State → Prop} {program : Program} {s t : State} {item : OpenItem} {element : ElementId}
@@ -412,6 +426,31 @@ theorem item_begins {inv : State → Prop} {program : Program} {s t : State} {it
     (linked : Laws.Flow.Linked program item.element element) :
     Laws.Flow.BeginAnchored inv program t { element, scope := item.scope, writes, inner } :=
   ⟨item_anchored formed member kept linked, fun _ _ none => (by cases none), fun _ none => by cases none⟩
+
+/-- Disarming the occurrence `host` that owns `scope` keeps every occurrence standing in `scope`: an item attached to
+`host` reserves an occurrence in `host`'s own scope occurrence, which `scope` lies below (`OwnedBelow`). -/
+theorem disarm_keeps_owned {program : Program} {s : State} (formed : WellFormed program s) {host o : Occurrence}
+    (hostIn : host ∈ s.occurrences) {scope : ScopeOccurrence} (scopeIn : scope ∈ s.scopes)
+    (owned : scope.occurrence = some host.id) (member : o ∈ s.occurrences) (placed : o.scope = scope.id) :
+    o ∈ (s.disarm host.id).occurrences := by
+  have apart : ∀ item ∈ itemList s.openItems, item.attachedTo = some host.id → item.id.occurrence ≠ o.id := by
+    intro item held attached same
+    obtain ⟨found, foundIn, hosting⟩ := formed.owned.attachments item held host.id attached
+    obtain ⟨reserved, reservedIn, reserving⟩ := formed.owned.itemOccurrences item held
+    have reservedSame : reserved = o :=
+      Laws.State.nodup_map_eq formed.distinct.occurrences reservedIn member (reserving.1.trans same)
+    have foundSame : found = host := Laws.State.nodup_map_eq formed.distinct.occurrences foundIn hostIn hosting.1
+    subst reservedSame foundSame
+    exact Laws.State.parent_not_within formed scopeIn (formed.ownedBelow scope scopeIn found hostIn owned)
+      (by rw [← placed, reserving.2.2, ← hosting.2.2]; exact .refl _)
+  rw [Laws.State.disarm_eq formed.rangeKeyed formed.attached, Laws.State.occurrences_eq,
+    Laws.State.mem_occurrenceList_filter_val]
+  refine ⟨member, ?_⟩
+  cases begun : o.begun
+  · simp only [Bool.false_or, Bool.not_eq_eq_eq_not, Bool.not_true, List.any_eq_false, List.mem_filter, beq_iff_eq]
+    rintro item ⟨held, attached⟩ same
+    exact apart item held (by simpa using attached) (by simpa using same)
+  · rfl
 
 theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside program rel)
     (occurs : OccursAlongside program rel)
@@ -470,11 +509,31 @@ theorem subscriptionsOps_alongside {program : Program} (side : FrameAlongside pr
       holds.2⟩
   insideBegin s item element locals holds member start linked :=
     have ⟨closed, fired⟩ := Laws.State.closeItem_fired holds.1 member
+    have hosted : WellFormed program ((s.closeItem item.id).withdrawHost item.scope) ∧
+        Laws.State.Fired program ((s.closeItem item.id).withdrawHost item.scope) item ∧
+        rel ((s.closeItem item.id).withdrawHost item.scope) ∧
+        ∀ o ∈ (s.closeItem item.id).occurrences, o.scope = item.scope →
+          o ∈ ((s.closeItem item.id).withdrawHost item.scope).occurrences := by
+      rw [Laws.State.withdrawHost_def]
+      split
+      · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
+      · split
+        · rename_i host found
+          obtain ⟨entry, looked, named⟩ := Option.bind_eq_some_iff.mp found
+          have stands := Laws.State.scopeOf?_some looked
+          obtain ⟨owner, ownerIn, ownerId, _⟩ := closed.owned.scopeOwners entry stands.1 host named
+          subst ownerId
+          refine ⟨Laws.State.disarm_wellFormed closed _, Laws.State.disarm_fired fired _,
+            side.disarm _ _ closed (side.closeItem holds.2 item.id),
+            fun o inside placed => disarm_keeps_owned closed ownerIn stands.1 named inside ?_⟩
+          rw [placed, stands.2]
+        · exact ⟨closed, fired, side.closeItem holds.2 item.id, fun _ inside _ => inside⟩
     ⟨ops.insideBegin s item element locals holds.1 member start linked,
-      side.signalBegin _ _ (Laws.State.withdrawInside_fired closed fired item.scope).1 (.fresh rfl rfl)
-        (item_begins holds.1 member (fun _ inside => by
-          rw [Laws.State.withdrawInside_eq, Laws.State.closeItem_eq]; exact inside) linked)
-        (side.withdrawInside (side.closeItem holds.2 item.id) item.scope)⟩
+      side.signalBegin _ _ (Laws.State.withdrawInside_fired hosted.1 hosted.2.1 item.scope).1 (.fresh rfl rfl)
+        (item_begins_reserved holds.1 member (fun o inside named placed => by
+          rw [Laws.State.withdrawInside_eq]
+          exact hosted.2.2.2 o (by rw [Laws.State.closeItem_eq]; exact inside) placed) linked)
+        (side.withdrawInside hosted.2.2.1 item.scope)⟩
   closeBegin s item element locals holds member start linked :=
     ⟨ops.closeBegin s item element locals holds.1 member start linked,
       side.signalBegin _ _ (Laws.State.closeItem_fired holds.1 member).1 (.fresh rfl rfl)
@@ -856,7 +915,7 @@ theorem registered_interruptingStart {ctx : Ctx} {header : Header} {payload : Sc
       (Feature.Subscriptions.startInterrupts start declared = false → cleared = state) ∧
       Feature.Scopes.enter ctx header payload occurrence entry cleared = .ok after := by
   rw [Laws.Registry.hooks_arriveScope] at ran
-  refine Laws.Scopes.arriveScope_interrupts (read := start) formed member (Laws.Scopes.eventStart_kind started) ?_ ran
+  refine Laws.Scopes.arriveScope_interrupts (read := start) formed (Laws.State.disarm_wellFormed formed) member (Laws.Scopes.eventStart_kind started) ?_ ran
   simp only [reads, Laws.Registry.hooks_eventStart, started, Option.map_some]
 
 /-- A Compensation Event Sub-Process arriving through the registered hooks, in a context reading its start as they do,

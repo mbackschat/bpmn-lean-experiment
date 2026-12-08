@@ -239,7 +239,8 @@ theorem loser_armed_rejected (kind : OpenKind) :
 
 Conditional items true at one evaluation (one arming, or one offered write) compete when firing one withdraws the
 other: an interrupting boundary everything inside its host, the host's other boundaries included, an Event-Based arm its
-gateway's other arms, an interrupting Event Sub-Process start everything inside its scope. A contest is a connected set
+gateway's other arms, an interrupting Event Sub-Process start everything inside its scope and the boundaries of the
+Sub-Process it interrupts (CIB-INT-0044). A contest is a connected set
 of competing items. BPMN orders no simultaneous triggers (§13.4.4) and arming order is no choice the kernel may take
 (FLOW-SPEC, Deferred choice), so a contest fires as the input's ranking says (SUBSCRIPTIONS-SPEC "Conditions",
 CIB-LIM-0053), and is `unsupported` where the ranking leaves it undecided, never committed by a kernel default. -/
@@ -325,11 +326,17 @@ def hostBoundary : OpenItem := member 5 "BO"
 def innerStart : OpenItem := member 6 "SN"
 def enabledTogether (a b : OpenItem) : Bool := a.id.occurrence.ordinal == 5 && b.id.occurrence.ordinal == 6
 
+/-- One write making true a Sub-Process's non-interrupting boundary `Host_Level` and the interrupting Event Sub-Process
+start `Abort_Level` inside it, which withdraws the boundaries of the Sub-Process it interrupts (CIB-INT-0044). -/
+def hostLevel : OpenItem := member 10 "Host_Level"
+def abortLevel : OpenItem := member 11 "Abort_Level"
+def withdrawsHost (a b : OpenItem) : Bool := a.id.occurrence.ordinal == 11 && b.id.occurrence.ordinal == 10
+
 /-- Evaluates a contest witness. An item's key equality is not exposed to evaluation, so the items are unfolded and
 their keys compared by `simp` first; what is left is closed by evaluation. -/
 macro "contest_eval" : tactic =>
   `(tactic| ((try simp [walkRank, warn, stop, outer, inner, pairA, pairB, pairC, hostBoundary, innerStart, member, key,
-    mixed, nested, pair, enabledTogether]) <;> decide +kernel))
+    mixed, nested, pair, enabledTogether, hostLevel, abortLevel, withdrawsHost]) <;> decide +kernel))
 
 /-- A committed verdict whose sequence the contest commits, proved by evaluation. -/
 macro "commits_by_decide" : tactic =>
@@ -433,6 +440,22 @@ rejected. -/
 theorem enabled_arming_order_rejected :
     ¬ ContestWalk key enabledTogether [] [] [hostBoundary, innerStart] (.ok [hostBoundary]) :=
   fun law => by have := (law.commits _ rfl).chosen; revert this; contest_eval
+
+theorem host_boundary_then_start :
+    ContestWalk key withdrawsHost [] [10, 11] [hostLevel, abortLevel] (.ok [hostLevel, abortLevel]) where
+  apart := by contest_eval
+  commits := by commits_by_decide
+  refused _ h := by cases h
+
+theorem host_start_chosen : ContestWalk key withdrawsHost [] [11] [hostLevel, abortLevel] (.ok [abortLevel]) where
+  apart := by contest_eval
+  commits := by commits_by_decide
+  refused _ h := by cases h
+
+/-- Firing the host's boundary after the start that withdrew it is rejected. -/
+theorem host_boundary_after_start_rejected :
+    ¬ ContestWalk key withdrawsHost [] [11, 10] [hostLevel, abortLevel] (.ok [abortLevel, hostLevel]) :=
+  fun law => by have := (law.commits _ rfl).live; revert this; contest_eval
 
 /-- A resolver that answers in the order it met the members is not order-free. -/
 theorem evaluation_order_rejected : ¬ OrderFree key .ok [warn, stop] :=

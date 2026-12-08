@@ -1577,20 +1577,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/message-esp-interrupting/region-abort-then-deadline.cibseven-evidence.json",
-    "firstDifference": "trace[4].openWaits.length",
-    "owners": [
-      "CIB-INT-0044"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/message-esp-interrupting/region-abort-then-hold.cibseven-evidence.json",
-    "firstDifference": "trace[4].openWaits.length",
-    "owners": [
-      "CIB-INT-0044"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/message-name-addressing/expression-name-null.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [

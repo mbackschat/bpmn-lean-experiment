@@ -108,7 +108,7 @@ import {
 } from "../state.js";
 import {
   EvaluationTag, admitValues, attachedItems, boundaryFire, deliveryTriggerChannel, evalContext,
-  messageTriggerChannel, ctxPositionLe, disarm, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
+  messageTriggerChannel, ctxPositionLe, disarm, withdrawHost, withdrawInside, withdrawOccurrence, type Catch, type Ctx,
 } from "../hooks.js";
 import { ClassifiedTag, TimerKind, armAt as armTimer, classify, dynamicCode, successor } from "../il/timer.js";
 import { armed, conditionOf, evaluateItem, fireAll, predicateHolds, resolveContests } from "./subscriptions/conditions.js";
@@ -694,10 +694,12 @@ function fireCatch(hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscripti
 }
 
 /**
- * An Event Sub-Process start fired: an interrupting start closes, a non-interrupting one continues as `afterFiring`
- * says. The scopes feature starts the occurrence, which begins the start Event with the reservation, if any; the values
- * the firing admitted are written outward from the new occurrence once it is entered (`step.ts#writeStart`), never
- * installed as its locals.
+ * An Event Sub-Process start fired: an interrupting start closes and at once withdraws the boundaries of the
+ * Sub-Process it interrupts (`withdrawHost`, CIB-INT-0044) and every item inside its scope occurrence, so a later
+ * receiver of the same stimulus finds them gone; a non-interrupting one continues as `afterFiring` says. The scopes
+ * feature starts the occurrence, which begins the start Event with the reservation, if any; the values the firing
+ * admitted are written outward from the new occurrence once it is entered (`step.ts#writeStart`), never installed as
+ * its locals.
  */
 function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: ElementId, item: OpenItem, fired: Fired, state: State): Outcome {
   const element = programElement(ctx.program, eventSubProcess);
@@ -709,7 +711,7 @@ function fireEventStart(hooks: SubscriptionsHooks, ctx: Ctx, eventSubProcess: El
   if (!admitted.ok) return failedWith(admitted.failure);
   const [current, values] = admitted.value;
   const [after, inner] = interrupting
-    ? [withdrawInside(closeItem(current, item.id), item.scope), item.id.occurrence] as const
+    ? [withdrawInside(withdrawHost(closeItem(current, item.id), item.scope), item.scope), item.id.occurrence] as const
     : afterFiring(current, item);
   return committed(signal(after, {
     tag: SignalTag.Begin,
