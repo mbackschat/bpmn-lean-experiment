@@ -13,7 +13,7 @@ checks.
 
 What a unit's micro-step does to the busy index, the scope tree and the token queue is a hook body's fact, so it enters
 as the premise structure `IdleCovers`, one clause per fact, which K5b discharges per unit kind of `fire` from the hooks
-each kind runs, as it does `Paired.GhostSteps`. A signal a token queues runs once the token's unit is done, while no
+each kind runs, as it does `Paired.Steps`. A signal a token queues runs once the token's unit is done, while no
 idle check is enabled, so no pair the diamond reads holds it against the idle check: under `orderInvariant`, where the
 token's drain keeps every idle check and parts each signal it re-roots at a group key from the idle check where its
 consumed item did (`GroupDrains`), every signal of the drain parts from the idle check where the token did, and the idle
@@ -168,9 +168,54 @@ def GroupParts {program : Program} (birth : Birth program Item) (live' : Item �
     lineage parent lu → lineage idle li → Parts lu li a b → cover (a.against b) parent →
     ∃ l, birth.roots (.signal key) l ∧ Parts l li a b ∧ cover' (a.against b) (.signal key)
 
+variable {rule : Rule ctx.program}
+
+/-- A signal drain carrying the ghost the rule derives along it (`Paired.Derived` restricted to signal units). -/
+inductive GhostDrains (hooks : Hooks) (ctx : Ctx) (rule : Rule ctx.program) :
+    Option UnitKey → Step.RunLog → State → Lineage ctx.program → Option UnitKey → Step.RunLog → State →
+      Lineage ctx.program → Prop where
+  | refl (draining : Option UnitKey) (log : Step.RunLog) (state : State) (g : Lineage ctx.program) :
+      GhostDrains hooks ctx rule draining log state g draining log state g
+  | step {draining draining' : Option UnitKey} {log log' : Step.RunLog} {key k : UnitKey} {state middle after : State}
+      {g g' : Lineage ctx.program} :
+      state.status = .running → fire hooks ctx draining (.signal key) state = some (.ok (k, middle)) →
+      GhostDrains hooks ctx rule (some (Step.batchOf key)) (log.record k) middle
+        (rule.next draining (.signal key) state middle g) draining' log' after g' →
+      GhostDrains hooks ctx rule draining log state g draining' log' after g'
+
+/-- A ghost-carrying drain extended by one more signal unit. -/
+theorem GhostDrains.snoc {d d' : Option UnitKey} {log log' : Step.RunLog} {s s' middle : State}
+    {g g' : Lineage ctx.program} {key k : UnitKey} (drains : GhostDrains hooks ctx rule d log s g d' log' s' g')
+    (running : s'.status = .running) (fired : fire hooks ctx d' (.signal key) s' = some (.ok (k, middle))) :
+    GhostDrains hooks ctx rule d log s g (some (Step.batchOf key)) (log'.record k) middle
+      (rule.next d' (.signal key) s' middle g') := by
+  induction drains with
+  | refl => exact .step running fired (.refl _ _ _ _)
+  | step running' fired' _ ih => exact .step running' fired' (ih running fired)
+
+/-- Every signal drain carries the derived ghost. -/
+theorem ghostDrains_of_drains {d d' : Option UnitKey} {log log' : Step.RunLog} {s s' : State}
+    (drains : Drains hooks ctx d log s d' log' s') (g : Lineage ctx.program) :
+    ∃ g', GhostDrains hooks ctx rule d log s g d' log' s' g' := by
+  induction drains generalizing g with
+  | refl => exact ⟨g, .refl _ _ _ _⟩
+  | step running fired _ ih =>
+    obtain ⟨g', rest⟩ := ih (rule.next _ _ _ _ g)
+    exact ⟨g', .step running fired rest⟩
+
+/-- A ghost-carrying drain after a derivation is a derivation. -/
+theorem GhostDrains.derived {log : Step.RunLog} {start : State} {d0 d : Option UnitKey} {log0 log1 : Step.RunLog}
+    {s0 s1 : State} {g0 g1 : Lineage ctx.program}
+    (pre : Derived hooks ctx rule none log start (rule.start start) d0 log0 s0 g0)
+    (drains : GhostDrains hooks ctx rule d0 log0 s0 g0 d log1 s1 g1) :
+    Derived hooks ctx rule none log start (rule.start start) d log1 s1 g1 := by
+  induction drains with
+  | refl => exact pre
+  | step running fired _ ih => exact ih (pre.snoc running fired)
+
 /-- **The births of a token's drain beside an idle check** (K5b, under `orderInvariant`): when a token `key0` runs at
-a reachable state where the idle check of `scope` is enabled beside it, its own birth and that of every signal unit of
-its drain keep every idle check (`Paired.Keeps`) and part each signal they re-root at a group key from that idle check
+a state derived from the closure's start where the idle check of `scope` is enabled beside it, the rule's birth of it and
+of every signal unit of its drain, read from the derived lineages (`GhostDrains`), keep every idle check (`Paired.Keeps`) and part each signal they re-root at a group key from that idle check
 where their consumed item did (`GroupParts`). Under `declarationDepthFirst` the settle-agreement says nothing, since that
 schedule admits one pick, and a token's run fires a ready join in place (`Feature.Flow.join`).
 
@@ -205,22 +250,21 @@ K5b's discharge, per group kind:
 The scratch models C1 (`X → Y → fork → S | Compensation End`, none Task handlers) and C2 (`X | Y → join → fork → S |
 Compensation End`) exercise it: the token to the End runs beside S's enabled idle check, and its drain ends in the run's
 readiness. -/
-def GroupDrains (hooks : Hooks) (ctx : Ctx) (cover : State → Account → Item → Prop) (log : Step.RunLog) (start : State) :
-    Prop :=
+def GroupDrains (hooks : Hooks) (ctx : Ctx) (cover : State → Account → Item → Prop) (rule : Rule ctx.program)
+    (log : Step.RunLog) (start : State) : Prop :=
   ctx.program.options.branchSchedule = .orderInvariant →
-  ∀ d0 log0 s0 key0 k0 mid0 scope, Reaches hooks ctx none log start d0 log0 s0 → s0.status = .running →
-    Together hooks ctx d0 s0 (.token key0) (.idle scope) → fire hooks ctx d0 (.token key0) s0 = some (.ok (k0, mid0)) →
-    (∀ (lineage : Item → List (Branch ctx.program) → Prop), Holds ctx.program (Live ctx s0) (cover s0) lineage →
-      ∃ birth : Birth ctx.program Item,
-        birth.Valid (Live ctx s0) (Live ctx mid0) (cover s0) (cover mid0) lineage (.token key0) ∧
-          Keeps birth (Live ctx s0) ∧
-          GroupParts birth (Live ctx mid0) (cover s0) (cover mid0) lineage (.token key0) (.idle scope)) ∧
-    ∀ d log' s key k after (lineage : Item → List (Branch ctx.program) → Prop),
-      Drains hooks ctx none (log0.record k0) mid0 d log' s → s.status = .running →
-      fire hooks ctx d (.signal key) s = some (.ok (k, after)) → Holds ctx.program (Live ctx s) (cover s) lineage →
-      ∃ birth : Birth ctx.program Item,
-        birth.Valid (Live ctx s) (Live ctx after) (cover s) (cover after) lineage (.signal key) ∧
-          Keeps birth (Live ctx s) ∧ GroupParts birth (Live ctx after) (cover s) (cover after) lineage (.signal key) (.idle scope)
+  ∀ d0 log0 s0 g0 key0 k0 mid0 scope, Derived hooks ctx rule none log start (rule.start start) d0 log0 s0 g0 →
+    s0.status = .running → Together hooks ctx d0 s0 (.token key0) (.idle scope) →
+    fire hooks ctx d0 (.token key0) s0 = some (.ok (k0, mid0)) →
+    (Keeps (rule.birth d0 (.token key0) s0 mid0 g0) (Live ctx s0) ∧
+      GroupParts (rule.birth d0 (.token key0) s0 mid0 g0) (Live ctx mid0) (cover s0) (cover mid0) g0 (.token key0)
+        (.idle scope)) ∧
+    ∀ d log' s g key k after,
+      GhostDrains hooks ctx rule none (log0.record k0) mid0 (rule.next d0 (.token key0) s0 mid0 g0) d log' s g →
+      s.status = .running → fire hooks ctx d (.signal key) s = some (.ok (k, after)) →
+      Keeps (rule.birth d (.signal key) s after g) (Live ctx s) ∧
+        GroupParts (rule.birth d (.signal key) s after g) (Live ctx after) (cover s) (cover after) g (.signal key)
+          (.idle scope)
 
 /-- A birth of a token's drain carries the cascade's invariant: every live signal after it parts from the surviving
 idle check at the siblings `a` and `b` where every live signal before it and its consumed item did, a born one through
@@ -247,97 +291,101 @@ theorem drainParts {program : Program} {birth : Birth program Item} {live live' 
     obtain ⟨l, inY, partsY, coverY⟩ := signals key was
     exact ⟨l, Birth.lineage_survives survives inY, partsY, kept _ coverY⟩
 
-variable {bounded : State → Region → (Place → Prop) → Prop}
+variable {bounded : State → Region → (Place → Prop) → Prop} {log : Step.RunLog} {start : State}
 
 /-- The idle check stays live along a token's drain whose every live signal parts from it at the unordered siblings
 `a` and `b`: each is apart from it, and each birth of the drain carries the parting (`drainParts`). -/
-theorem drains_idle {log : Step.RunLog} {start : State}
+theorem drains_idle
+    (steps : Steps hooks ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
+      rule log start)
+    (holds0 : Holds ctx.program (Live ctx start)
+      (fun account item => Sound ctx.program (bounded start) account (effect start item)) (rule.start start))
     (groups : GroupDrains hooks ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
-      log start)
+      rule log start)
     (covers : IdleCovers hooks ctx effect) (apart : Apart ctx.program)
-    (exposed : ExposedPairs hooks ctx bounded effect log start)
+    (exposed : ExposedPairs hooks ctx bounded effect rule log start)
     (scheduled : ctx.program.options.branchSchedule = .orderInvariant) {d0 : Option UnitKey} {log0 : Step.RunLog}
-    {s0 mid0 : State} {key0 k0 : UnitKey} {scope : ScopeOccurrenceId} (reach0 : Reaches hooks ctx none log start d0 log0 s0)
+    {s0 mid0 : State} {g0 : Lineage ctx.program} {key0 k0 : UnitKey} {scope : ScopeOccurrenceId}
+    (reach0 : Derived hooks ctx rule none log start (rule.start start) d0 log0 s0 g0)
     (running0 : s0.status = .running) (together0 : Together hooks ctx d0 s0 (.token key0) (.idle scope))
     (fired0 : fire hooks ctx d0 (.token key0) s0 = some (.ok (k0, mid0)))
     {idle : List (Branch ctx.program)} {a b : Branch ctx.program} (free : ¬ a.Ordered b)
     (concurrent : Concurrent ctx.program a.fan.mechanism (a.against b) (b.against a) ∨
       Concurrent ctx.program a.fan.mechanism (b.against a) (a.against b))
-    {d d' : Option UnitKey} {log' log'' : Step.RunLog} {s after : State} (drains : Drains hooks ctx d log' s d' log'' after)
-    (before : Drains hooks ctx none (log0.record k0) mid0 d log' s)
-    (reach : Reaches hooks ctx none log start d log' s) {lineage : Item → List (Branch ctx.program) → Prop}
-    (holds : Holds ctx.program (Live ctx s)
-      (fun account item => Sound ctx.program (bounded s) account (effect s item)) lineage)
-    (live : Live ctx s (.idle scope)) (inIdle : lineage (.idle scope) idle)
+    {d d' : Option UnitKey} {log' log'' : Step.RunLog} {s after : State} {g g' : Lineage ctx.program}
+    (drains : GhostDrains hooks ctx rule d log' s g d' log'' after g')
+    (before : GhostDrains hooks ctx rule none (log0.record k0) mid0 (rule.next d0 (.token key0) s0 mid0 g0) d log' s g)
+    (live : Live ctx s (.idle scope)) (inIdle : g (.idle scope) idle)
     (idleCover : Sound ctx.program (bounded s) (b.against a) (effect s (.idle scope)))
-    (signals : ∀ key, Live ctx s (.signal key) → ∃ l, lineage (.signal key) l ∧ Parts l idle a b ∧
+    (signals : ∀ key, Live ctx s (.signal key) → ∃ l, g (.signal key) l ∧ Parts l idle a b ∧
       Sound ctx.program (bounded s) (a.against b) (effect s (.signal key))) :
     Live ctx after (.idle scope) := by
-  induction drains generalizing lineage with
+  induction drains with
   | refl => exact live
-  | @step _ _ _ _ key k s middle _ running fired _ ih =>
+  | @step d₁ _ log₁ _ key k s middle _ g _ running fired _ ih =>
+    have derived : Derived hooks ctx rule none log start (rule.start start) d₁ log₁ s g :=
+      GhostDrains.derived (reach0.snoc running0 fired0) before
+    have holds := holds_derived steps holds0 derived
     have liveC : Live ctx s (.signal key) := live_of_fire fired (itemOf_signal s key)
     obtain ⟨lc, inC, partsC, coverC⟩ := signals key liveC
     have distinct : Item.signal key ≠ .idle scope := fun same => by cases same
-    have forth := exposed _ _ s lineage _ _ _ _ a b reach holds distinct liveC live inC inIdle partsC free
-    have back := exposed _ _ s lineage _ _ _ _ b a reach holds (Ne.symm distinct) live liveC inIdle inC partsC.symm
+    have forth := exposed _ _ s g _ _ _ _ a b derived distinct liveC live inC inIdle partsC free
+    have back := exposed _ _ s g _ _ _ _ b a derived (Ne.symm distinct) live liveC inIdle inC partsC.symm
       (partsC.sibling.unordered free)
     have apartC : Apart' (effect s (.signal key)) (effect s (.idle scope)) := by
       rcases concurrent with forward | backward
       · exact apart'_of_concurrent apart forward coverC idleCover forth back
       · exact (apart'_of_concurrent apart backward idleCover coverC back forth).symm
     have live' := idle_stays covers running fired (itemOf_signal s key) live apartC.symm
-    obtain ⟨birth, valid, keeps, grouped⟩ :=
-      (groups scheduled d0 log0 s0 key0 k0 mid0 scope reach0 running0 together0 fired0).2 _ _ s key k middle lineage before
-        running fired holds
+    have valid := steps.births _ _ _ _ _ _ _ _ derived running fired (itemOf_signal s key) holds
+    obtain ⟨keeps, grouped⟩ :=
+      (groups scheduled d0 log0 s0 g0 key0 k0 mid0 scope reach0 running0 together0 fired0).2 _ _ s g key k middle before
+        running fired
     have idleSurvives := keeps.idles scope live
-    exact ih (before.snoc running fired) (reaches_snoc reach running fired) (valid.carries holds) live'
-      (Birth.lineage_survives idleSurvives inIdle) ((valid.survives _ live' idleSurvives).2 _ idleCover)
+    exact ih (before.snoc running fired) live' (Birth.lineage_survives idleSurvives inIdle)
+      ((valid.survives _ live' idleSurvives).2 _ idleCover)
       (drainParts valid keeps grouped live live' inC inIdle partsC coverC signals)
 
 /-- **An idle check enabled together with a token stays live across the token and its whole signal drain**
 (`orderInvariant`): the signals the token's run queues, and those they queue in turn, each part from the idle check
 where the token did and are apart from it. -/
 theorem idle_drains
-    (steps : GhostSteps hooks ctx fun state account item => Sound ctx.program (bounded state) account (effect state item))
-    {log : Step.RunLog} {start : State}
+    (steps : Steps hooks ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
+      rule log start)
+    (holds0 : Holds ctx.program (Live ctx start)
+      (fun account item => Sound ctx.program (bounded start) account (effect start item)) (rule.start start))
     (groups : GroupDrains hooks ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
-      log start)
+      rule log start)
     (covers : IdleCovers hooks ctx effect) (apart : Apart ctx.program)
-    {lineage : Item → List (Branch ctx.program) → Prop}
-    (holds : Holds ctx.program (Live ctx start)
-      (fun account item => Sound ctx.program (bounded start) account (effect start item)) lineage)
-    (unordered : Unordered hooks ctx
-      (fun state account item => Sound ctx.program (bounded state) account (effect state item)) log start)
-    (exposed : ExposedPairs hooks ctx bounded effect log start)
+    (unordered : Unordered hooks ctx rule log start) (exposed : ExposedPairs hooks ctx bounded effect rule log start)
     (scheduled : ctx.program.options.branchSchedule = .orderInvariant) {d d' : Option UnitKey}
     {log' log'' : Step.RunLog} {s middle after : State} {key k : UnitKey} {scope : ScopeOccurrenceId}
     (reach : Reaches hooks ctx none log start d log' s) (together : Together hooks ctx d s (.token key) (.idle scope))
     (running : s.status = .running) (fired : fire hooks ctx d (.token key) s = some (.ok (k, middle)))
     (drains : Drains hooks ctx none (log'.record k) middle d' log'' after) : Live ctx after (.idle scope) := by
-  obtain ⟨lineage', holds'⟩ := Paired.holds_reachable steps reach holds
+  obtain ⟨g, derived⟩ := derived_of_reaches (rule := rule) reach (rule.start start)
+  have holds := holds_derived steps holds0 derived
   have liveT := live_of_enabled together.2.1
   have liveI := live_of_enabled together.2.2
-  obtain ⟨parting⟩ := holds'.parted _ _ liveT liveI together.1
-  have free := unordered d log' s lineage' _ _ parting.left parting.right parting.a parting.b reach holds' together
-    parting.inLeft parting.inRight parting.parts
+  obtain ⟨parting⟩ := holds.parted _ _ liveT liveI together.1
+  have free := unordered _ _ _ _ _ _ _ _ _ _ derived together parting.inLeft parting.inRight parting.parts
   have concurrent := parting.paired free
-  have forth := exposed d log' s lineage' _ _ parting.left parting.right parting.a parting.b reach holds' together.1
-    liveT liveI parting.inLeft parting.inRight parting.parts free
-  have back := exposed d log' s lineage' _ _ parting.right parting.left parting.b parting.a reach holds'
-    (Ne.symm together.1) liveI liveT parting.inRight parting.inLeft parting.parts.symm
-    (parting.parts.sibling.unordered free)
+  have forth := exposed _ _ _ _ _ _ _ _ _ _ derived together.1 liveT liveI parting.inLeft parting.inRight
+    parting.parts free
+  have back := exposed _ _ _ _ _ _ _ _ _ _ derived (Ne.symm together.1) liveI liveT parting.inRight parting.inLeft
+    parting.parts.symm (parting.parts.sibling.unordered free)
   have apartT : Apart' (effect s (.token key)) (effect s (.idle scope)) := by
     rcases concurrent with forward | backward
     · exact apart'_of_concurrent apart forward parting.coverLeft parting.coverRight forth back
     · exact (apart'_of_concurrent apart backward parting.coverRight parting.coverLeft back forth).symm
   have live' := idle_stays covers running fired (itemOf_token s key) liveI apartT.symm
-  obtain ⟨birth, valid, keeps, grouped⟩ :=
-    (groups scheduled d log' s key k middle scope reach running together fired).1 lineage' holds'
+  have valid := steps.births _ _ _ _ _ _ _ _ derived running fired (itemOf_token s key) holds
+  obtain ⟨keeps, grouped⟩ := (groups scheduled d log' s g key k middle scope derived running together fired).1
   have idleSurvives := keeps.idles scope liveI
-  exact drains_idle groups covers apart exposed scheduled reach running together fired free concurrent drains
-    (.refl _ _ _) (reaches_snoc reach running fired) (valid.carries holds') live'
-    (Birth.lineage_survives idleSurvives parting.inRight) ((valid.survives _ live' idleSurvives).2 _ parting.coverRight)
+  obtain ⟨g', ghostDrains⟩ := ghostDrains_of_drains (rule := rule) drains (rule.next d (.token key) s middle g)
+  exact drains_idle steps holds0 groups covers apart exposed scheduled derived running together fired free concurrent
+    ghostDrains (.refl _ _ _ _) live' (Birth.lineage_survives idleSurvives parting.inRight)
+    ((valid.survives _ live' idleSurvives).2 _ parting.coverRight)
     (drainParts valid keeps grouped liveI live' parting.inLeft parting.inRight parting.parts parting.coverLeft
       fun key' was => absurd was (unsignalled_of_idle together.2.2 key'))
 
