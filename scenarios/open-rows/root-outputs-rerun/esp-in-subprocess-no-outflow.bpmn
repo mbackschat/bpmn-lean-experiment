@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_EspInSubProcessNoOutflow"
+  targetNamespace="urn:bpmn-lean:scenarios:root-outputs-rerun:esp-in-subprocess-no-outflow">
+  <bpmn:message id="Message_Abort" name="abortBatch" />
+  <bpmn:process id="Process_Batch" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Opened" />
+    <bpmn:subProcess id="SubProcess_Batch" name="Check the batch">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:outputParameter name="summary">done</camunda:outputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+      <bpmn:startEvent id="StartEvent_Batch" />
+      <bpmn:userTask id="UserTask_Check" name="Check the batch" />
+      <bpmn:endEvent id="EndEvent_Batch" />
+      <bpmn:sequenceFlow id="Flow_Batch_Start_Check" sourceRef="StartEvent_Batch" targetRef="UserTask_Check" />
+      <bpmn:sequenceFlow id="Flow_Batch_Check_End" sourceRef="UserTask_Check" targetRef="EndEvent_Batch" />
+      <bpmn:subProcess id="EventSubProcess_Abort" triggeredByEvent="true">
+        <bpmn:startEvent id="StartEvent_Abort">
+          <bpmn:messageEventDefinition id="MED_Abort" messageRef="Message_Abort" />
+        </bpmn:startEvent>
+        <bpmn:userTask id="UserTask_RecordAbort" name="Record the aborted batch" />
+        <bpmn:endEvent id="EndEvent_Abort" />
+        <bpmn:sequenceFlow id="Flow_Abort_Start_Record" sourceRef="StartEvent_Abort" targetRef="UserTask_RecordAbort" />
+        <bpmn:sequenceFlow id="Flow_Abort_Record_End" sourceRef="UserTask_RecordAbort" targetRef="EndEvent_Abort" />
+      </bpmn:subProcess>
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Opened_Batch" sourceRef="StartEvent_Opened" targetRef="SubProcess_Batch" />
+  </bpmn:process>
+</bpmn:definitions>
