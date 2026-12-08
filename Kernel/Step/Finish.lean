@@ -7,11 +7,15 @@ public import Kernel.Step.Stale
 Which unit a Multi-Instance body's finish and a compensation run's readiness work run as (DC30). The instance whose
 completion makes a body finish is the one the closure ran last among its siblings, so a finish run in that instance's
 unit is keyed by the order the closure ran them in (probe P11). Under `BranchSchedule.orderInvariant` the finish
-therefore runs under the body's finish root (`UnitKey.finishUnit?`), keyed by the scope occurrence holding the body's
-instances, the body's element and the number of the body's finishes the closure queued before it, which stays 0 within
-one body, since a loop whose instances complete together under a completion condition is refused
-(`admission-refusals-multi-instance.test.ts`): `Kernel.Step.conclude` queues it there, and `Kernel.Step.absorb` never
-runs it in place. A compensation run's end, and the start of a handler that waits for two or more others, likewise
+therefore runs under the body's finish root (`UnitKey.finishUnit?`) at the least ordinal whose root is neither queued
+nor run (`freeOrdinal`): for a committed scope occurrence holding the body's instances, a root naming that scope
+occurrence, the body's element and the ordinal; for one issued in the closure, a step below the unit that issued it
+naming its issue index and the ordinal, whatever the element, so bodies in one such scope occurrence share one family of
+roots, which the least free ordinal keeps apart between batches (`Laws.Step.freeOrdinal_free`). Within one batch only
+one body finishes (`Kernel.Proofs.Compensation.FinishesOnce`, which `conclude_groupsFresh` reads), since one instance
+completes per micro-step and a loop whose instances complete together under a completion condition is refused
+(`admission-refusals-multi-instance.test.ts`). `Kernel.Step.conclude` queues the finish there, and `Kernel.Step.absorb`
+never runs it in place. A compensation run's end, and the start of a handler that waits for two or more others, likewise
 lands in whichever handler's completion the closure ran last (probe P17 W2, W3), so `Feature.Compensation.advance`
 queues a join's start and `Feature.Compensation.handlerCompleted` the run's end as `Signal.compensationReady`, which
 runs under the run's readiness root at the join's index or the run's end (`UnitKey.readyUnit?`). None matches a guarded
