@@ -260,7 +260,9 @@ public import Kernel.Proofs.Concurrency.Bridge
 public import Kernel.Proofs.Concurrency.Closure
 public import Kernel.Proofs.Concurrency.Fans
 public import Kernel.Proofs.Concurrency.Ghost
+public import Kernel.Proofs.Concurrency.Idle
 public import Kernel.Proofs.Concurrency.Join
+public import Kernel.Proofs.Concurrency.Paired
 public import Kernel.Proofs.Concurrency.Removal
 public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Calls

@@ -1,0 +1,344 @@
+module
+
+public import Kernel.Proofs.Concurrency.Paired
+
+/-! # Proofs: L0's idle gate over the closure relation
+
+L0's "a unit stays enabled" premise for idle checks, on its hook-free part: an idle check enabled at a state stays
+live across any other unit run there whose effect is apart from its own (`Paired.apart'_enabled`), and a queued token
+stays queued across a unit apart from it (`token_stays`). Re-offers and the instance's completion never run beside an
+enabled unit (`offer_blocked`, `finish_blocked`), and no idle check is enabled while a signal is queued
+(`idle_not_enabled_of_signal`, K3), so the units an idle check is enabled together with are tokens and other idle
+checks.
+
+What a unit's micro-step does to the busy index, the scope tree and the token queue is a hook body's fact, so it enters
+as the premise structure `IdleCovers`, one clause per fact, which K5b discharges per unit kind of `fire` from the hooks
+each kind runs, as it does `Paired.GhostSteps`. A signal a token queues runs once the token's unit is done, while no
+idle check is enabled, so no pair the diamond reads holds it against the idle check: under `orderInvariant`, where the
+token's drain keeps every idle check and parts each signal it re-roots at a group key from the idle check where its
+consumed item did (`GroupDrains`), every signal of the drain parts from the idle check where the token did, and the idle
+check stays live across the token and its whole signal drain (`idle_drains`). Nothing executable imports this module.
+-/
+
+@[expose] public section
+
+namespace Kernel.Proofs.Concurrency.Idle
+
+open Kernel Kernel.Laws.Flow Kernel.Proofs.Concurrency Kernel.Proofs.Concurrency.Ghost Kernel.Proofs.Concurrency.Bridge
+  Kernel.Proofs.Concurrency.Paired
+
+/-- **What a unit's run does to idle checks and queued tokens** (K5b, per unit kind of `fire` from the hooks it runs),
+read through the run-time effect `effect` the diamond's premise `Apart'` is stated over: an idle check's work lies in
+its scope occurrence, which its run removes; a unit that makes an idle scope occurrence busy places work in it; a unit
+that removes a scope occurrence, or changes whether it is an Activity's local scope occurrence, makes a removal reaching
+every place in it; a unit that takes away a queued token other than its own makes a removal reaching a place of the
+token's work. -/
+structure IdleCovers (hooks : Hooks) (ctx : Ctx) (effect : State → Item → Effect) : Prop where
+  idleAt : ∀ s scope, Live ctx s (.idle scope) → ∃ element, (effect s (.idle scope)).places ⟨scope, element⟩
+  idleRemoves : ∀ s scope, Live ctx s (.idle scope) →
+    ∃ removed, (effect s (.idle scope)).removes removed ∧ ∀ element, removed ⟨scope, element⟩
+  busy : ∀ d unit s k after x scope, s.status = .running → fire hooks ctx d unit s = some (.ok (k, after)) →
+    itemOf s unit = some x → s.idle scope = true → after.idle scope = false →
+    ∃ element, (effect s x).places ⟨scope, element⟩
+  stays : ∀ d unit s k after x, s.status = .running → fire hooks ctx d unit s = some (.ok (k, after)) →
+    itemOf s unit = some x → ∀ scope ∈ s.scopes,
+      (∃ scope' ∈ after.scopes, scope'.id = scope.id ∧
+        Step.activityLocal ctx after scope' = Step.activityLocal ctx s scope) ∨
+      ∃ removed, (effect s x).removes removed ∧ ∀ element, removed ⟨scope.id, element⟩
+  tokenStays : ∀ d unit s k after x key token, s.status = .running → fire hooks ctx d unit s = some (.ok (k, after)) →
+    itemOf s unit = some x → x ≠ .token key → s.queuedTokens[key]? = some token →
+      (∃ token', after.queuedTokens[key]? = some token') ∨
+      ∃ removed place, (effect s x).removes removed ∧ (effect s (.token key)).places place ∧ removed place
+
+variable {hooks : Hooks} {ctx : Ctx} {effect : State → Item → Effect}
+
+/-- **A re-offer never runs beside an enabled unit**: `fire` offers a parked arrival again only once none is enabled. -/
+theorem offer_blocked {d : Option UnitKey} {s : State} (index : Nat)
+    (enabled : (Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = false) :
+    fire hooks ctx d (.offer index) s = none := by
+  simp only [fire, enabled, Bool.false_eq_true, ite_false]
+
+/-- **The instance's completion never runs beside an enabled unit**: `fire` completes it only once none is enabled. -/
+theorem finish_blocked {d : Option UnitKey} {s : State}
+    (enabled : (Step.enabledUnits s d (Step.idleChecks ctx s)).isEmpty = false) : fire hooks ctx d .finish s = none := by
+  simp only [fire, enabled, Bool.false_and, Bool.false_eq_true, ite_false]
+
+/-- **No idle check is enabled while a signal is queued** (K3): an idle check beside a queued signal would complete a
+scope occurrence the signal still needs. -/
+theorem idle_not_enabled_of_signal {s : State} {d : Option UnitKey} {idle : List ScopeOccurrence} {key : UnitKey}
+    {signal : Signal} (queued : s.queuedSignals[key]? = some signal) (scope : ScopeOccurrence) :
+    Step.Enabled.idle scope ∉ Step.enabledUnits s d idle := by
+  intro listed
+  obtain ⟨_, _, same⟩ := (Laws.Step.enabled_heads (d := d) (idle := idle) queued).1 _ listed
+  cases same
+
+/-- **An idle check stays live across another unit apart from it**: the unit removes no place in the idle check's scope
+occurrence, since the check's work lies there, so the scope occurrence stands with its Activity-local reading; and it
+places no work there, since the check's removal reaches every place in it, so the scope occurrence stays idle. -/
+theorem idle_stays (covers : IdleCovers hooks ctx effect) {d : Option UnitKey} {unit : ClosureUnit} {s after : State}
+    {k : UnitKey} {x : Item} {scope : ScopeOccurrenceId} (running : s.status = .running)
+    (fired : fire hooks ctx d unit s = some (.ok (k, after))) (named : itemOf s unit = some x)
+    (live : Live ctx s (.idle scope)) (apart : Apart' (effect s (.idle scope)) (effect s x)) :
+    Live ctx after (.idle scope) := by
+  obtain ⟨checked, listed, rfl⟩ := live
+  have listed' := listed
+  rw [Laws.Step.idleChecks_eq] at listed'
+  obtain ⟨member, keep⟩ := List.mem_filter.mp listed'
+  simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at keep
+  obtain ⟨⟨notRoot, idle⟩, local_⟩ := keep
+  obtain ⟨element, at_⟩ := covers.idleAt s checked.id ⟨checked, listed, rfl⟩
+  obtain ⟨removed, removes, covered⟩ := covers.idleRemoves s checked.id ⟨checked, listed, rfl⟩
+  rcases covers.stays d unit s k after x running fired named checked member with
+    ⟨scope', member', same, local'⟩ | ⟨removed', removes', covered'⟩
+  · refine ⟨scope', ?_, same⟩
+    rw [Laws.Step.idleChecks_eq]
+    refine List.mem_filter.mpr ?_
+    have idle' : after.idle scope'.id = true := by
+      cases busy : after.idle scope'.id with
+      | true => rfl
+      | false =>
+        rw [same] at busy
+        obtain ⟨placed, places⟩ := covers.busy d unit s k after x checked.id running fired named idle busy
+        exact absurd ⟨removes, places, covered placed⟩ ((apart.withdraws _ _).1)
+    rw [same] at idle'
+    simp only [member', same, notRoot, idle', local', local_, Bool.not_false, Bool.and_self, true_and]
+  · exact absurd ⟨removes', at_, covered' element⟩ ((apart.withdraws _ _).2)
+
+/-- **A queued token stays queued across another unit apart from it**: a unit taking it away makes a removal reaching
+a place of the token's work. -/
+theorem token_stays (covers : IdleCovers hooks ctx effect) {d : Option UnitKey} {unit : ClosureUnit} {s after : State}
+    {k key : UnitKey} {x : Item} (running : s.status = .running)
+    (fired : fire hooks ctx d unit s = some (.ok (k, after))) (named : itemOf s unit = some x)
+    (other : x ≠ .token key) (live : Live ctx s (.token key)) (apart : Apart' (effect s (.token key)) (effect s x)) :
+    Live ctx after (.token key) := by
+  obtain ⟨token, queued⟩ := live
+  rcases covers.tokenStays d unit s k after x key token running fired named other queued with
+    kept | reached
+  · exact kept
+  · obtain ⟨removed, place, reaches⟩ := reached
+    obtain ⟨removes, places, inside⟩ := reaches
+    exact absurd ⟨removes, places, inside⟩ ((apart.withdraws _ _).2)
+
+/-- An enabled idle check runs while no signal is queued. -/
+theorem unsignalled_of_idle {d : Option UnitKey} {s : State} {scope : ScopeOccurrenceId}
+    (enabled : Enabled hooks ctx d s (.idle scope)) (key : UnitKey) : ¬ Live ctx s (.signal key) := by
+  obtain ⟨unit, outcome, fired, named⟩ := enabled
+  rintro ⟨signal, queued⟩
+  cases unit with
+  | idle checked =>
+    dsimp only [fire] at fired
+    obtain ⟨e, found, _⟩ := Option.map_eq_some_iff.mp fired
+    have listed := List.mem_of_find?_eq_some found
+    have names := List.find?_some found
+    cases e with
+    | idle inside => exact idle_not_enabled_of_signal queued inside listed
+    | signal => simp [ClosureUnit.names] at names
+    | token => simp [ClosureUnit.names] at names
+  | offer index =>
+    simp only [itemOf, Option.map_eq_some_iff] at named
+    obtain ⟨_, _, same⟩ := named
+    cases same
+  | signal => cases named
+  | token => cases named
+  | finish => cases named
+
+/-- The closure relation restricted to signal units: the drain of the signals queued from where it starts. -/
+inductive Drains (hooks : Hooks) (ctx : Ctx) :
+    Option UnitKey → Step.RunLog → State → Option UnitKey → Step.RunLog → State → Prop where
+  | refl (draining : Option UnitKey) (log : Step.RunLog) (state : State) : Drains hooks ctx draining log state draining log state
+  | step {draining draining' : Option UnitKey} {log log' : Step.RunLog} {key k : UnitKey} {state middle after : State} :
+      state.status = .running → fire hooks ctx draining (.signal key) state = some (.ok (k, middle)) →
+      Drains hooks ctx (some (Step.batchOf key)) (log.record k) middle draining' log' after →
+      Drains hooks ctx draining log state draining' log' after
+
+/-- A drain extended by one more signal unit. -/
+theorem Drains.snoc {d d' : Option UnitKey} {log log' : Step.RunLog} {s s' middle : State} {key k : UnitKey}
+    (drains : Drains hooks ctx d log s d' log' s') (running : s'.status = .running)
+    (fired : fire hooks ctx d' (.signal key) s' = some (.ok (k, middle))) :
+    Drains hooks ctx d log s (some (Step.batchOf key)) (log'.record k) middle := by
+  induction drains with
+  | refl => exact .step running fired (.refl _ _ _)
+  | step running' fired' _ ih => exact .step running' fired' (ih running fired)
+
+/-- A birth parts every signal it re-roots at a group key from the idle check `idle` where the consumed item `parent`
+parted from it, at the same siblings, covered by the same account. -/
+def GroupParts {program : Program} (birth : Birth program Item) (live' : Item → Prop) (cover cover' : Account → Item → Prop)
+    (lineage : Item → List (Branch program) → Prop) (parent idle : Item) : Prop :=
+  ∀ key, birth.rerooted (.signal key) → GroupKey key → live' (.signal key) → ∀ lu li (a b : Branch program),
+    lineage parent lu → lineage idle li → Parts lu li a b → cover (a.against b) parent →
+    ∃ l, birth.roots (.signal key) l ∧ Parts l li a b ∧ cover' (a.against b) (.signal key)
+
+/-- **The births of a token's drain beside an idle check** (K5b, under `orderInvariant`): when a token `key0` runs at
+a reachable state where the idle check of `scope` is enabled beside it, its own birth and that of every signal unit of
+its drain keep every idle check (`Paired.Keeps`) and part each signal they re-root at a group key from that idle check
+where their consumed item did (`GroupParts`). Under `declarationDepthFirst` the settle-agreement says nothing, since that
+schedule admits one pick, and a token's run fires a ready join in place (`Feature.Flow.join`).
+
+It is stated of a token's drain, not of every birth, because an idle-unit drain falsifies it: there an idle check that
+descends from inside the group can be live when the group's signal is born, parting from the consumed item inside the
+group, where no account covers the group's signal (scratch probes, 2026-12-08, admitted under the fixture profile with
+`orderInvariant`). M4: the instances of a parallel Multi-Instance Sub-Process throw an Escalation that a non-interrupting
+boundary catches into a Sub-Process S2; the finish is born in an instance's idle drain beside two idle S2 checks, one
+parting at two instances, whose account (`Laws.Flow.instances`) does not ascend to the body's completion. C5: two
+Sub-Process compensation handlers each throw a Signal a non-interrupting Signal Event Sub-Process S2 catches; the run's
+end is born in one handler's idle drain beside the other's S2, parting at two handlers (`Laws.Flow.handlerAccount`).
+
+K5b's discharge, per group kind:
+- A Multi-Instance body's finish never lies in a token's drain. An admitted body is a User, Receive, Service, Script or
+  Call Task, or a Sub-Process (`Admission/Work.lean:47-60,84`); an instance completes in its `.complete` signal
+  (`Step.continueAfter`, `Step.lean:130`), which an idle unit queues for a Sub-Process instance or a called root
+  (`Step.completeIdleScope`, `Step.lean:270-287`) and an input unit for a Task that waits (`Feature/Work.lean:268-279`);
+  an empty collection completes the body with no run record (`Feature/MultiInstance.lean:225-228`), so with no group key
+  (`Step.finishOf?`, `Step/Finish.lean:32-41`).
+- A compensation readiness in a token's drain has its run's `.compensate` in that drain, by induction over the run's
+  joins: a readiness runs once its last awaited handler completes, a none Task handler completes at once, and every other
+  handler completes only in an idle or an input unit, so each awaited handler began in the drain, from the run's start or
+  from a readiness in it. The idle check beside the token is older than the run, so it parts from the run's start where
+  the token did, above the run. The discharge re-roots the readiness at the lineage the ghost gave the run's
+  `.compensate` signal, extended by a fresh tag of the compensating fan-out that signal queued, ordered against every
+  handler's tag, so `Birth.Valid.rerootParted` holds against the run's own items at an ordered pair, whose accounts
+  `Ghost.FanOut` leaves free, and the readiness keeps the parting above the run; it is a re-rooted item, so no
+  `Birth.Provenance` obligation reads it, and `Keeps.signals` admits it at its readiness key. The parting's account covers
+  the readiness, since the branch walk through the Compensation throw passes its handlers to the thrower's completion
+  (`Laws.Flow.Beyond.trigger`).
+
+The scratch models C1 (`X → Y → fork → S | Compensation End`, none Task handlers) and C2 (`X | Y → join → fork → S |
+Compensation End`) exercise it: the token to the End runs beside S's enabled idle check, and its drain ends in the run's
+readiness. -/
+def GroupDrains (hooks : Hooks) (ctx : Ctx) (cover : State → Account → Item → Prop) (log : Step.RunLog) (start : State) :
+    Prop :=
+  ctx.program.options.branchSchedule = .orderInvariant →
+  ∀ d0 log0 s0 key0 k0 mid0 scope, Reaches hooks ctx none log start d0 log0 s0 → s0.status = .running →
+    Together hooks ctx d0 s0 (.token key0) (.idle scope) → fire hooks ctx d0 (.token key0) s0 = some (.ok (k0, mid0)) →
+    (∀ (lineage : Item → List (Branch ctx.program) → Prop), Holds ctx.program (Live ctx s0) (cover s0) lineage →
+      ∃ birth : Birth ctx.program Item,
+        birth.Valid (Live ctx s0) (Live ctx mid0) (cover s0) (cover mid0) lineage (.token key0) ∧
+          Keeps birth (Live ctx s0) ∧
+          GroupParts birth (Live ctx mid0) (cover s0) (cover mid0) lineage (.token key0) (.idle scope)) ∧
+    ∀ d log' s key k after (lineage : Item → List (Branch ctx.program) → Prop),
+      Drains hooks ctx none (log0.record k0) mid0 d log' s → s.status = .running →
+      fire hooks ctx d (.signal key) s = some (.ok (k, after)) → Holds ctx.program (Live ctx s) (cover s) lineage →
+      ∃ birth : Birth ctx.program Item,
+        birth.Valid (Live ctx s) (Live ctx after) (cover s) (cover after) lineage (.signal key) ∧
+          Keeps birth (Live ctx s) ∧ GroupParts birth (Live ctx after) (cover s) (cover after) lineage (.signal key) (.idle scope)
+
+/-- A birth of a token's drain carries the cascade's invariant: every live signal after it parts from the surviving
+idle check at the siblings `a` and `b` where every live signal before it and its consumed item did, a born one through
+`Ghost.Birth.Valid.bornAt`, a re-rooted one through `GroupParts`. -/
+theorem drainParts {program : Program} {birth : Birth program Item} {live live' : Item → Prop}
+    {cover cover' : Account → Item → Prop} {lineage : Item → List (Branch program) → Prop} {parent : Item}
+    (valid : birth.Valid live live' cover cover' lineage parent) (keeps : Keeps birth live)
+    {scope : ScopeOccurrenceId} (grouped : GroupParts birth live' cover cover' lineage parent (.idle scope))
+    (wasIdle : live (.idle scope)) (isIdle : live' (.idle scope)) {lu idle : List (Branch program)} {a b : Branch program}
+    (inU : lineage parent lu) (inIdle : lineage (.idle scope) idle) (parts : Parts lu idle a b)
+    (covered : cover (a.against b) parent)
+    (signals : ∀ key, live (.signal key) → ∃ l, lineage (.signal key) l ∧ Parts l idle a b ∧ cover (a.against b) (.signal key))
+    (key : UnitKey) (liveY : live' (.signal key)) :
+    ∃ l, birth.lineage lineage parent (.signal key) l ∧ Parts l idle a b ∧ cover' (a.against b) (.signal key) := by
+  have idleSurvives := keeps.idles scope wasIdle
+  by_cases rooted : birth.rerooted (.signal key)
+  · obtain ⟨l, inRoots, partsY, coverY⟩ :=
+      grouped key rooted (keeps.signals key rooted) liveY lu idle a b inU inIdle parts covered
+    exact ⟨l, .inl ⟨rooted, inRoots⟩, partsY, coverY⟩
+  by_cases born : birth.born (.signal key)
+  · exact valid.bornAt liveY rooted born isIdle idleSurvives inU inIdle parts covered
+  · have survives : birth.Survives (.signal key) := ⟨rooted, born⟩
+    obtain ⟨was, kept⟩ := valid.survives _ liveY survives
+    obtain ⟨l, inY, partsY, coverY⟩ := signals key was
+    exact ⟨l, Birth.lineage_survives survives inY, partsY, kept _ coverY⟩
+
+variable {bounded : State → Region → (Place → Prop) → Prop}
+
+/-- The idle check stays live along a token's drain whose every live signal parts from it at the unordered siblings
+`a` and `b`: each is apart from it, and each birth of the drain carries the parting (`drainParts`). -/
+theorem drains_idle {log : Step.RunLog} {start : State}
+    (groups : GroupDrains hooks ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
+      log start)
+    (covers : IdleCovers hooks ctx effect) (apart : Apart ctx.program)
+    (exposed : ExposedPairs hooks ctx bounded effect log start)
+    (scheduled : ctx.program.options.branchSchedule = .orderInvariant) {d0 : Option UnitKey} {log0 : Step.RunLog}
+    {s0 mid0 : State} {key0 k0 : UnitKey} {scope : ScopeOccurrenceId} (reach0 : Reaches hooks ctx none log start d0 log0 s0)
+    (running0 : s0.status = .running) (together0 : Together hooks ctx d0 s0 (.token key0) (.idle scope))
+    (fired0 : fire hooks ctx d0 (.token key0) s0 = some (.ok (k0, mid0)))
+    {idle : List (Branch ctx.program)} {a b : Branch ctx.program} (free : ¬ a.Ordered b)
+    (concurrent : Concurrent ctx.program a.fan.mechanism (a.against b) (b.against a) ∨
+      Concurrent ctx.program a.fan.mechanism (b.against a) (a.against b))
+    {d d' : Option UnitKey} {log' log'' : Step.RunLog} {s after : State} (drains : Drains hooks ctx d log' s d' log'' after)
+    (before : Drains hooks ctx none (log0.record k0) mid0 d log' s)
+    (reach : Reaches hooks ctx none log start d log' s) {lineage : Item → List (Branch ctx.program) → Prop}
+    (holds : Holds ctx.program (Live ctx s)
+      (fun account item => Sound ctx.program (bounded s) account (effect s item)) lineage)
+    (live : Live ctx s (.idle scope)) (inIdle : lineage (.idle scope) idle)
+    (idleCover : Sound ctx.program (bounded s) (b.against a) (effect s (.idle scope)))
+    (signals : ∀ key, Live ctx s (.signal key) → ∃ l, lineage (.signal key) l ∧ Parts l idle a b ∧
+      Sound ctx.program (bounded s) (a.against b) (effect s (.signal key))) :
+    Live ctx after (.idle scope) := by
+  induction drains generalizing lineage with
+  | refl => exact live
+  | @step _ _ _ _ key k s middle _ running fired _ ih =>
+    have liveC : Live ctx s (.signal key) := live_of_fire fired (itemOf_signal s key)
+    obtain ⟨lc, inC, partsC, coverC⟩ := signals key liveC
+    have distinct : Item.signal key ≠ .idle scope := fun same => by cases same
+    have forth := exposed _ _ s lineage _ _ _ _ a b reach holds distinct liveC live inC inIdle partsC free
+    have back := exposed _ _ s lineage _ _ _ _ b a reach holds (Ne.symm distinct) live liveC inIdle inC partsC.symm
+      (partsC.sibling.unordered free)
+    have apartC : Apart' (effect s (.signal key)) (effect s (.idle scope)) := by
+      rcases concurrent with forward | backward
+      · exact apart'_of_concurrent apart forward coverC idleCover forth back
+      · exact (apart'_of_concurrent apart backward idleCover coverC back forth).symm
+    have live' := idle_stays covers running fired (itemOf_signal s key) live apartC.symm
+    obtain ⟨birth, valid, keeps, grouped⟩ :=
+      (groups scheduled d0 log0 s0 key0 k0 mid0 scope reach0 running0 together0 fired0).2 _ _ s key k middle lineage before
+        running fired holds
+    have idleSurvives := keeps.idles scope live
+    exact ih (before.snoc running fired) (reaches_snoc reach running fired) (valid.carries holds) live'
+      (Birth.lineage_survives idleSurvives inIdle) ((valid.survives _ live' idleSurvives).2 _ idleCover)
+      (drainParts valid keeps grouped live live' inC inIdle partsC coverC signals)
+
+/-- **An idle check enabled together with a token stays live across the token and its whole signal drain**
+(`orderInvariant`): the signals the token's run queues, and those they queue in turn, each part from the idle check
+where the token did and are apart from it. -/
+theorem idle_drains
+    (steps : GhostSteps hooks ctx fun state account item => Sound ctx.program (bounded state) account (effect state item))
+    {log : Step.RunLog} {start : State}
+    (groups : GroupDrains hooks ctx (fun state account item => Sound ctx.program (bounded state) account (effect state item))
+      log start)
+    (covers : IdleCovers hooks ctx effect) (apart : Apart ctx.program)
+    {lineage : Item → List (Branch ctx.program) → Prop}
+    (holds : Holds ctx.program (Live ctx start)
+      (fun account item => Sound ctx.program (bounded start) account (effect start item)) lineage)
+    (unordered : Unordered hooks ctx
+      (fun state account item => Sound ctx.program (bounded state) account (effect state item)) log start)
+    (exposed : ExposedPairs hooks ctx bounded effect log start)
+    (scheduled : ctx.program.options.branchSchedule = .orderInvariant) {d d' : Option UnitKey}
+    {log' log'' : Step.RunLog} {s middle after : State} {key k : UnitKey} {scope : ScopeOccurrenceId}
+    (reach : Reaches hooks ctx none log start d log' s) (together : Together hooks ctx d s (.token key) (.idle scope))
+    (running : s.status = .running) (fired : fire hooks ctx d (.token key) s = some (.ok (k, middle)))
+    (drains : Drains hooks ctx none (log'.record k) middle d' log'' after) : Live ctx after (.idle scope) := by
+  obtain ⟨lineage', holds'⟩ := Paired.holds_reachable steps reach holds
+  have liveT := live_of_enabled together.2.1
+  have liveI := live_of_enabled together.2.2
+  obtain ⟨parting⟩ := holds'.parted _ _ liveT liveI together.1
+  have free := unordered d log' s lineage' _ _ parting.left parting.right parting.a parting.b reach holds' together
+    parting.inLeft parting.inRight parting.parts
+  have concurrent := parting.paired free
+  have forth := exposed d log' s lineage' _ _ parting.left parting.right parting.a parting.b reach holds' together.1
+    liveT liveI parting.inLeft parting.inRight parting.parts free
+  have back := exposed d log' s lineage' _ _ parting.right parting.left parting.b parting.a reach holds'
+    (Ne.symm together.1) liveI liveT parting.inRight parting.inLeft parting.parts.symm
+    (parting.parts.sibling.unordered free)
+  have apartT : Apart' (effect s (.token key)) (effect s (.idle scope)) := by
+    rcases concurrent with forward | backward
+    · exact apart'_of_concurrent apart forward parting.coverLeft parting.coverRight forth back
+    · exact (apart'_of_concurrent apart backward parting.coverRight parting.coverLeft back forth).symm
+  have live' := idle_stays covers running fired (itemOf_token s key) liveI apartT.symm
+  obtain ⟨birth, valid, keeps, grouped⟩ :=
+    (groups scheduled d log' s key k middle scope reach running together fired).1 lineage' holds'
+  have idleSurvives := keeps.idles scope liveI
+  exact drains_idle groups covers apart exposed scheduled reach running together fired free concurrent drains
+    (.refl _ _ _) (reaches_snoc reach running fired) (valid.carries holds') live'
+    (Birth.lineage_survives idleSurvives parting.inRight) ((valid.survives _ live' idleSurvives).2 _ parting.coverRight)
+    (drainParts valid keeps grouped liveI live' parting.inLeft parting.inRight parting.parts parting.coverLeft
+      fun key' was => absurd was (unsignalled_of_idle together.2.2 key'))
+
+end Kernel.Proofs.Concurrency.Idle
