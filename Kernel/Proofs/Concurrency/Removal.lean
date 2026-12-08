@@ -26,8 +26,8 @@ namespace Kernel.Proofs.Concurrency.Removal
 
 open Kernel Kernel.Laws.Flow Kernel.Laws.State Kernel.Proofs.Concurrency.Bridge
 
-/-- The IL's nesting the bridge reads: an element's parent is a Scope, and an element belongs to its parent's
-process. -/
+/-- The IL's nesting the bridge reads: an element's parent is a Scope, an element belongs to its parent's
+process, a top-level element to none, and an Activity is no Scope. -/
 structure ILNested (program : Program) : Prop where
   parentsScoped : ∀ id element parent, program.element? id = some element → element.header.parent = some parent →
     ∃ scope, program.element? parent = some scope ∧ scope.scope?.isSome = true
@@ -35,6 +35,9 @@ structure ILNested (program : Program) : Prop where
     program.element? parent = some scope → program.processOf element.header = program.processOf scope.header
   tops : ∀ top ∈ program.children none, ∀ element, program.element? top.header.id = some element →
     program.processOf element.header = none
+  /-- An Activity has no Scope view. True of every element (`Laws.Step.activity?_scope?`); a field here because no
+  module this one reaches may case on `Element` (guard 1) and `Laws.Step.Elements` holds guard 15's five importers. -/
+  activityUnscoped : ∀ element : Element, element.activity?.isSome = true → element.scope? = none
 
 /-- The Call `call` binds only the process `source` belongs to. -/
 inductive CallBinds (program : Program) (source : Element) (call : ElementId) : Prop where
@@ -73,25 +76,15 @@ def RunRemoves (program : Program) (s : State) (region : Region) (removed : Plac
   region.everything = true ∨ ∀ place, removed place →
     (region.inclusive = true ∧ region.root = some place.element) ∨ ∃ anchor, AnchoredAt program s region place anchor
 
-/-- A Scope element is no Activity. -/
-theorem activity_none_of_scope {element : Element} (scopeOk : element.scope?.isSome = true) :
-    element.activity? = none := by
-  cases element with
-  | activity header payload => simp [Laws.IL.scope?_activity] at scopeOk
-  | scope header payload => exact Laws.IL.activity?_scope header payload
-  | event header payload => exact Laws.IL.activity?_event header payload
-  | gateway header payload => exact Laws.IL.activity?_gateway header payload
-  | start header payload => exact Laws.IL.activity?_start header payload
-
 /-- An Activity's identifier is no Scope's. -/
-theorem not_scope_of_activity {program : Program} {id : ElementId} {element scope : Element} {header : Header}
-    {payload : ActivityPayload} (found : program.element? id = some element)
+theorem not_scope_of_activity {program : Program} (il : ILNested program) {id : ElementId} {element scope : Element}
+    {header : Header} {payload : ActivityPayload} (found : program.element? id = some element)
     (activity : element.activity? = some (header, payload)) (scopeFound : program.element? id = some scope)
     (scopeOk : scope.scope?.isSome = true) : False := by
   rw [found] at scopeFound
   cases scopeFound
-  rw [activity_none_of_scope scopeOk] at activity
-  cases activity
+  rw [il.activityUnscoped element (by simp [activity])] at scopeOk
+  cases scopeOk
 
 /-- What a region removes, it removes with every child. -/
 theorem removes_child {program : Program} (il : ILNested program) {region : Region} {x id : ElementId}
@@ -167,7 +160,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
       rw [named] at named'
       cases named'
       cases inclusive : region.inclusive
-      · exact (not_scope_of_activity found activity rootFound (scopeOk inclusive)).elim
+      · exact (not_scope_of_activity il found activity rootFound (scopeOk inclusive)).elim
       · exact .inl (.called here' processOf (Laws.IL.element?_mem found) (calls_of activity works bound_mem same)
           (by rw [Laws.IL.element?_header found]; exact .host rooted inclusive found))
   | level rooted inclusive sourced atRoot calls =>
@@ -181,7 +174,7 @@ theorem covered_anchor {program : Program} (il : ILNested program) {region : Reg
       | intro found activity _ _ =>
         rw [ilParent_of_element here] at parent
         obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
-        exact (not_scope_of_activity found activity scopeFound scopeOk).elim
+        exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
     | self self => exact .inr ⟨inclusive, self⟩
     | called _ named found activity works here' processOf bound_mem same =>
       exact .inl (levelOf_call rooted sourced (calls _ named) found activity works bound_mem same here' processOf)
@@ -214,7 +207,7 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
         cases calls _ anchored with
         | intro found activity _ _ =>
           obtain ⟨scope, scopeFound, scopeOk⟩ := il.parentsScoped id element _ here parent
-          exact (not_scope_of_activity found activity scopeFound scopeOk).elim
+          exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
   | self self =>
     rw [named] at self
     cases self
@@ -229,7 +222,7 @@ theorem covered_child {program : Program} (il : ILNested program) {region : Regi
       | root _ namedRoot rootFound scopeOk =>
         rw [anchored] at namedRoot
         cases namedRoot
-        exact (not_scope_of_activity found activity rootFound (scopeOk inclusive)).elim
+        exact (not_scope_of_activity il found activity rootFound (scopeOk inclusive)).elim
       | level rooted _ sourced _ calls =>
         exact .inl (levelOf_call rooted sourced (calls _ anchored) found activity works bound_mem same here' processOf)
 
@@ -293,6 +286,6 @@ theorem removes_of_run {program : Program} (il : ILNested program) {s : State} (
         exact .inside rooted here rootFound (.parent here parent)
       | level _ _ _ _ calls =>
         cases calls _ named with
-        | intro found activity _ _ => exact (not_scope_of_activity found activity scopeFound scopeOk).elim
+        | intro found activity _ _ => exact (not_scope_of_activity il found activity scopeFound scopeOk).elim
 
 end Kernel.Proofs.Concurrency.Removal
