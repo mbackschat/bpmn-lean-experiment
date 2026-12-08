@@ -129,7 +129,7 @@ def rooted (program : Program) : Nat → Option ElementId → Bool
 one, sits in that Scope, and a called process lists only process-level children that no other called process lists: an
 element outside its parent's list, or listed by a Scope it does not sit in, would be begun or cleared by one owner and
 not the other, and a child two processes list would run in the first that lists it (`Program.processOf`), breaking
-`Proofs.Former.ReferencesPlaced.processChildren` for the second. Every parent chain reaches the process level within
+`Laws.IL.ReferencesPlaced.processChildren` for the second. Every parent chain reaches the process level within
 fewer elements than the program holds (`rooted`): a chain longer than that repeats an element, a parent cycle no source
 reads to, which Scopes listing each other would otherwise pass, and on which every reader that climbs a parent chain on
 a fuel bound of the element count would answer for a chain cut short (`Kernel.Laws.Admission.Scopes`). Where a

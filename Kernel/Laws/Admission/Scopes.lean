@@ -54,4 +54,46 @@ theorem membership_chainEnds {program : Program} (admitted : membership program 
     exact fun element seated => rooted_iff.mp (holds.2 element seated)
   · cases admitted
 
+/-- On an admitted program every element a called process lists names no parent. -/
+theorem membership_called {program : Program} (admitted : membership program = none) {process : CalledProcess}
+    (listed : process ∈ program.processes) {child : ElementId} (inside : child ∈ process.children) {element : Element}
+    (found : program.element? child = some element) : element.header.parent = none := by
+  unfold membership at admitted
+  dsimp only at admitted
+  split at admitted
+  · rename_i holds
+    simp only [Bool.and_eq_true, List.all_eq_true] at holds
+    have called := holds.1.1.2 process listed child inside
+    simpa only [found, beq_iff_eq, Option.some.injEq] using called
+  · cases admitted
+
+/-- On an admitted program the first called process listing an identifier one of them lists is that one: no two list
+it. -/
+theorem membership_unshared {program : Program} (admitted : membership program = none) {process : CalledProcess}
+    (listed : process ∈ program.processes) {child : ElementId} (inside : child ∈ process.children) :
+    program.processes.find? (·.children.contains child) = some process := by
+  unfold membership at admitted
+  dsimp only at admitted
+  split at admitted
+  · rename_i holds
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at holds
+    have unshared := holds.1.2
+    have lists : process.children.contains child = true := List.contains_iff_mem.mpr inside
+    obtain ⟨first, found⟩ := Option.isSome_iff_exists.mp (List.find?_isSome (p := fun other : CalledProcess => other.children.contains child) |>.mpr ⟨process, listed, lists⟩)
+    rw [found]
+    by_cases same : first = process
+    · rw [same]
+    exfalso
+    obtain ⟨index, atIndex⟩ := List.mem_iff_getElem?.mp listed
+    obtain ⟨firstIndex, atFirst⟩ := List.mem_iff_getElem?.mp (List.mem_of_find?_eq_some found)
+    have apart : firstIndex ≠ index := fun named => same (Option.some.inj (by rw [← atFirst, named, atIndex]))
+    have shares : first.children.contains child = true := List.find?_some (p := fun other : CalledProcess => other.children.contains child) found
+    rw [List.any_eq_false] at unshared
+    refine unshared (first, firstIndex) (List.mem_zipIdx_iff_getElem?.mpr atFirst) ?_
+    refine List.any_eq_true.mpr ⟨(process, index), List.mem_zipIdx_iff_getElem?.mpr atIndex, ?_⟩
+    show (firstIndex != index && first.children.any process.children.contains) = true
+    rw [Bool.and_eq_true, bne_iff_ne]
+    exact ⟨apart, List.any_eq_true.mpr ⟨child, List.contains_iff_mem.mp shares, lists⟩⟩
+  · cases admitted
+
 end Kernel.Laws.Admission.Scopes

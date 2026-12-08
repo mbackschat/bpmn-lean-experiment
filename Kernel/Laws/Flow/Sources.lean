@@ -81,7 +81,7 @@ def LeavesFrom (inv : State → Prop) (program : Program) (state : State) (occur
         ∀ selected, leave = .flows selected → ∀ flow ∈ selected, Lists program occurrence.element flow ∨
           ∃ flows, named = .flows flows ∧ flow ∈ flows)
 
-/-- One IL reference that keeps `element` in the process `anchor` belongs to (what `Proofs.Former.ReferencesPlaced`
+/-- One IL reference that keeps `element` in the process `anchor` belongs to (what `Laws.IL.ReferencesPlaced`
 states of admitted programs): `element` is `anchor`, a child or the parent of it, a boundary its envelope declares, the
 target of a flow it lists (`Lists`), or one of its compensation handlers. A boundary and a flow are read where the
 feature finds them, off the element `anchor` names, not by their own identifiers. -/

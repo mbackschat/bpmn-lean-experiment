@@ -264,6 +264,97 @@ theorem processOf_parentless {program : Program} {header : Header}
   | zero => rfl
   | succ => simp only [Program.processOf.outermost, top]
 
+/-! ## The process an element belongs to
+
+`Program.processOf` climbs the parent chain from an element for as many steps as the program has elements and reads the
+called process listing the identifier the climb stops at. A climb that stopped at an element naming no parent answers
+what every longer climb answers, so an element and its parent belong to one process wherever the parent's chain ends
+(`processOf_parent`). -/
+
+/-- The parent chain `Program.processOf` climbs from `id` reaches an element naming no parent within `fuel` steps: what
+`Kernel.Laws.Flow.ChainEnds` states of the parent an element names, read from the identifier the climb starts at.
+`ChainEnds` lives in `Laws.Flow.Walk`, which this module does not import, and moving it here would make `Walk` a sixth
+direct importer of this module (guard 15); `Kernel.Laws.Admission.Flow.climbs_of_chainEnds` derives this form. -/
+@[expose] def Climbs (program : Program) : Nat → ElementId → Prop
+  | 0, id => (program.element? id).bind (·.header.parent) = none
+  | fuel + 1, id =>
+    match (program.element? id).bind (·.header.parent) with
+    | none => True
+    | some parent => Climbs program fuel parent
+
+private theorem processOf_outermost (program : Program) (header : Header) :
+    program.processOf header = program.processes.find? (·.children.contains
+      (Program.processOf.outermost program program.elements.length header.id)) := by
+  unfold Program.processOf
+  rfl
+
+private theorem outermost_top {program : Program} {id : ElementId}
+    (top : (program.element? id).bind (·.header.parent) = none) :
+    ∀ fuel, Program.processOf.outermost program fuel id = id
+  | 0 => by simp only [Program.processOf.outermost]
+  | _ + 1 => by simp only [Program.processOf.outermost, top]
+
+private theorem outermost_up {program : Program} {id parent : ElementId}
+    (up : (program.element? id).bind (·.header.parent) = some parent) (fuel : Nat) :
+    Program.processOf.outermost program (fuel + 1) id = Program.processOf.outermost program fuel parent := by
+  simp only [Program.processOf.outermost, up]
+
+private theorem outermost_settled {program : Program} :
+    ∀ {fuel : Nat} {id : ElementId}, Climbs program fuel id →
+      ∀ {more : Nat}, fuel ≤ more → Program.processOf.outermost program more id = Program.processOf.outermost program fuel id
+  | 0, id, top, more, _ => by
+    have top : (program.element? id).bind (·.header.parent) = none := top
+    rw [outermost_top top, outermost_top top]
+  | _ + 1, _, _, 0, bound => absurd bound (by omega)
+  | fuel + 1, id, climbs, more + 1, bound => by
+    cases up : (program.element? id).bind (·.header.parent) with
+    | none => rw [outermost_top up, outermost_top up]
+    | some parent =>
+      have climbs : Climbs program fuel parent := by simpa only [Climbs, up] using climbs
+      rw [outermost_up up, outermost_up up]
+      exact outermost_settled climbs (by omega)
+
+/-- An element naming no parent lies at the top level of the called process listing it, or of the root process when
+none does. -/
+theorem processOf_top {program : Program} {header : Header}
+    (top : (program.element? header.id).bind (·.header.parent) = none) :
+    program.processOf header = program.processes.find? (·.children.contains header.id) := by
+  rw [processOf_outermost, outermost_top top]
+
+/-- Two elements naming one parent belong to one process. -/
+theorem processOf_sibling {program : Program} {first second : Header} {parent : ElementId}
+    (positive : 0 < program.elements.length) (up : (program.element? first.id).bind (·.header.parent) = some parent)
+    (up' : (program.element? second.id).bind (·.header.parent) = some parent) :
+    program.processOf first = program.processOf second := by
+  obtain ⟨less, length⟩ : ∃ less, program.elements.length = less + 1 := ⟨_, (Nat.succ_pred_eq_of_pos positive).symm⟩
+  rw [processOf_outermost, processOf_outermost, length, outermost_up up, outermost_up up']
+
+/-- An element belongs to the process of the parent it names, where the parent's chain ends within one step fewer than
+the program has elements. -/
+theorem processOf_parent {program : Program} {header : Header} {parent : ElementId} {scope : Element}
+    (up : (program.element? header.id).bind (·.header.parent) = some parent) (found : program.element? parent = some scope)
+    (climbs : Climbs program (program.elements.length - 1) parent) :
+    program.processOf header = program.processOf scope.header := by
+  have positive : 0 < program.elements.length := List.length_pos_of_mem (element?_mem found)
+  obtain ⟨less, length⟩ : ∃ less, program.elements.length = less + 1 := ⟨_, (Nat.succ_pred_eq_of_pos positive).symm⟩
+  rw [length, Nat.add_sub_cancel] at climbs
+  rw [processOf_outermost, processOf_outermost, length, outermost_up up, element?_header found,
+    outermost_settled climbs (Nat.le_succ less)]
+
+/-- The called process the element or boundary `id` belongs to (`Program.processOf`): an element's by its own header, a
+boundary's by its host's (`Program.boundary?`); `none` for the root process and for an identifier naming neither. -/
+@[expose] def processAt (program : Program) (id : ElementId) : Option CalledProcess :=
+  (((program.element? id).map (·.header)).orElse fun _ => (program.boundary? id).map (·.1.header)).bind program.processOf
+
+theorem processAt_element {program : Program} {id : ElementId} {element : Element}
+    (found : program.element? id = some element) : processAt program id = program.processOf element.header := by
+  simp only [processAt, found, Option.map_some, Option.orElse_some, Option.bind_some]
+
+theorem processAt_boundary {program : Program} {id : ElementId} {host : Element} {boundary : Boundary}
+    (absent : program.element? id = none) (found : program.boundary? id = some (host, boundary)) :
+    processAt program id = program.processOf host.header := by
+  simp only [processAt, absent, found, Option.map_none, Option.orElse_none, Option.map_some, Option.bind_some]
+
 /-- The authored identifier of an element `Program.element?` finds is its own origin's. -/
 theorem publicId_element {program : Program} {id : ElementId} {element : Element}
     (found : program.element? id = some element) : program.publicId id = ⟨element.header.origin.sourceId⟩ := by
@@ -346,6 +437,45 @@ theorem mem_processChildren {program : Program} {process : CalledProcess} {eleme
   unfold Program.processChildren at member
   obtain ⟨_, _, found⟩ := List.mem_filterMap.mp member
   exact element?_mem found
+
+/-- A child of the root process level names no parent and no called process lists it. -/
+theorem children_none {program : Program} {element : Element} (member : element ∈ program.children none) :
+    element.header.parent = none ∧ program.processes.find? (·.children.contains element.header.id) = none := by
+  unfold Program.children at member
+  have named := (Bool.and_eq_true _ _).mp (List.mem_filter.mp member).2
+  refine ⟨by simpa only [beq_iff_eq] using named.1, List.find?_eq_none.mpr fun process listed lists => ?_⟩
+  simp only [Option.isNone_none, Bool.true_and, Bool.not_eq_true', Program.inCalledProcess, List.any_eq_false] at named
+  exact named.2 process listed lists
+
+/-- A process-level element of a called process is the element one of its listed identifiers finds. -/
+theorem mem_processChildren_found {program : Program} {process : CalledProcess} {element : Element}
+    (member : element ∈ program.processChildren process) : ∃ child ∈ process.children, program.element? child = some element := by
+  unfold Program.processChildren at member
+  exact List.mem_filterMap.mp member
+
+/-- The level of a header (`Program.siblings`) is the called process listing a parentless header's identifier, else
+its parent's children. -/
+theorem mem_siblings_cases {program : Program} {header : Header} {element : Element}
+    (member : element ∈ program.siblings header) :
+    (header.parent = none ∧ ∃ process, program.processes.find? (·.children.contains header.id) = some process ∧
+      element ∈ program.processChildren process) ∨
+    ((header.parent = none → program.processes.find? (·.children.contains header.id) = none) ∧
+      element ∈ program.children header.parent) := by
+  unfold Program.siblings at member
+  split at member
+  · rename_i named found
+    exact .inl ⟨named, _, found, member⟩
+  · rename_i other
+    exact .inr ⟨fun named => by
+      cases found : program.processes.find? (·.children.contains header.id) with
+      | none => rfl
+      | some process => exact absurd found (other process named), member⟩
+
+/-- `Program.source?` is the source of the flow `Program.flow?` finds. -/
+theorem source?_flow? (program : Program) (flow : FlowId) :
+    program.source? flow = (program.flow? flow).map (·.source) := by
+  unfold Program.source? Program.flow?
+  rfl
 
 /-- An element on a level (`Program.siblings`) is one of the program's elements. -/
 theorem mem_siblings {program : Program} {header : Header} {element : Element}

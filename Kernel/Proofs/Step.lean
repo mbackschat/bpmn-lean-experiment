@@ -1091,7 +1091,7 @@ theorem registered_placedForm {program : Program} {before : Option State} {input
 /-- A committed input under the registered hooks keeps the placement lane of a well-formed state of a program whose
 references stay in one process. -/
 theorem registered_placed {program : Program} {before after : State} {input : Input}
-    (references : Former.ReferencesPlaced program) (rest : Laws.Step.AtRest Registry.hooks program before)
+    (references : Laws.IL.ReferencesPlaced program) (rest : Laws.Step.AtRest Registry.hooks program before)
     (placed : Former.PlacedLane program before)
     (ran : Step.step Registry.hooks program (some before) input = .ok after) : Former.PlacedLane program after :=
   (registered_placedForm (fun _ given => by cases given; exact ⟨⟨rest.formed, fun _ => placed⟩, rest.committed, rest.rested⟩)

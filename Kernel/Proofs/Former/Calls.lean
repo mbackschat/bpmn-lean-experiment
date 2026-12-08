@@ -35,6 +35,7 @@ variable {le : Issue → Issue → Bool}
 variable {program : Program}
 
 open Kernel
+open Kernel.Laws.IL (definitionAt ReferencesPlaced)
 open Kernel.Laws.State (WellFormed Within Queues InstanceRoot)
 
 /-- The program's authored identifiers (`Program.publicId`) are distinct within each process it carries, the root

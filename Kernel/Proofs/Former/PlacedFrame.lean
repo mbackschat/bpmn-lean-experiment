@@ -21,6 +21,7 @@ namespace Kernel.Proofs.Former
 variable {le : Issue → Issue → Bool}
 
 open Kernel
+open Kernel.Laws.IL (ReferencesPlaced)
 open Kernel.Laws.State (WellFormed Within StrictlyWithin scopeIds)
 open Kernel.Proofs.Frame
 

@@ -3,6 +3,7 @@ module
 public import Kernel.AdmissionRegistry
 public import Kernel.Laws.Admission.Flow
 public import Kernel.Laws.Admission.Profile
+public import Kernel.Laws.IL.Placed
 import Kernel.Laws.Admission.MultiInstance
 import Kernel.Laws.Admission.Propagation
 import Kernel.Laws.Admission.Scopes
@@ -149,5 +150,91 @@ theorem reaches_settled_of_admit {program : Program} (admitted : AdmissionRegist
     ∀ {fuel : Nat}, program.elements.length + 1 ≤ fuel →
       Laws.Admission.Flow.reachesAt program fuel sources target = Admission.Flow.reaches program sources target :=
   Laws.Admission.Flow.reaches_settled (Laws.Admission.Flow.references_resolve (references_of_admit admitted))
+
+/-! ## References stay in one process
+
+Where `references` and Scope membership place an admitted program's elements, read in the process vocabulary of
+`Laws.IL.processAt`; `Kernel.Proofs.Former.referencesPlaced_of_admit` assembles them, with the per-family facts of
+`Kernel.Laws.Admission.Flow`, into the model premise `Laws.IL.ReferencesPlaced` (`referencesPlaced_of_admit`). -/
+
+/-- An admitted program's parent chains all end. -/
+theorem chainEnds_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    ∀ element ∈ program.elements, Laws.Flow.ChainEnds program (program.elements.length - 1) element.header.parent :=
+  Laws.Admission.Scopes.membership_chainEnds (membership_of_admit admitted)
+
+/-- An admitted program's element belongs to the process of its parent. -/
+theorem children_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {parent : ElementId}
+    {element : Element} (member : element ∈ program.children (some parent)) :
+    Laws.IL.processAt program element.header.id = Laws.IL.processAt program parent :=
+  Laws.Admission.Flow.processAt_child (canonical_of_admit admitted) (chainEnds_of_admit admitted)
+    (Laws.IL.mem_children member) (Laws.IL.children_parent member)
+
+/-- An admitted program's process-level elements of a called process belong to it: they name no parent, and no other
+called process lists them. -/
+theorem processChildren_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none)
+    {process : CalledProcess} (listed : process ∈ program.processes) {element : Element}
+    (member : element ∈ program.processChildren process) : Laws.IL.processAt program element.header.id = some process := by
+  obtain ⟨child, inside, found⟩ := Laws.IL.mem_processChildren_found member
+  have parentless := Laws.Admission.Scopes.membership_called (membership_of_admit admitted) listed inside found
+  have named := Laws.IL.element?_header found
+  rw [Laws.IL.processAt_element (Laws.IL.element?_self found),
+    Laws.IL.processOf_top (by rw [Laws.IL.element?_self found, Option.bind_some, parentless]), named]
+  exact Laws.Admission.Scopes.membership_unshared (membership_of_admit admitted) listed inside
+
+/-- The elements on an admitted program's element's level (`Program.siblings`) belong to its process. -/
+theorem siblings_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) {element : Element}
+    (member : element ∈ program.elements) {sibling : Element} (inside : sibling ∈ program.siblings element.header) :
+    Laws.IL.processAt program sibling.header.id = Laws.IL.processAt program element.header.id := by
+  have canonical := canonical_of_admit admitted
+  have up : (program.element? element.header.id).bind (·.header.parent) = element.header.parent := by
+    rw [canonical.element element member, Option.bind_some]
+  rw [Laws.IL.processAt_element (canonical.element element member)]
+  rcases Laws.IL.mem_siblings_cases inside with ⟨parentless, process, found, child⟩ | ⟨unlisted, child⟩
+  · rw [processChildren_of_admit admitted (List.mem_of_find?_eq_some found) child,
+      Laws.IL.processOf_top (up.trans parentless), found]
+  · cases named : element.header.parent with
+    | none =>
+      rw [named] at child
+      rw [Laws.Admission.Flow.processAt_root canonical child, Laws.IL.processOf_top (up.trans named), unlisted named]
+    | some parent =>
+      rw [named] at child
+      rw [children_of_admit admitted child, ← Laws.IL.processAt_element (canonical.element element member),
+        Laws.Admission.Flow.processAt_child canonical (chainEnds_of_admit admitted) member named]
+
+/-- **The reference premise on admitted programs.** Every program admission admits keeps its references in one
+process and its identifiers unique (`Laws.IL.ReferencesPlaced`), the placement lane's model premise
+(`Kernel.Proofs.Step.registered_placed`). -/
+theorem referencesPlaced_of_admit {program : Program} (admitted : AdmissionRegistry.admit program = none) :
+    Laws.IL.ReferencesPlaced program := by
+  have references := references_of_admit admitted
+  have canonical := canonical_of_admit admitted
+  have ids := Laws.Admission.Flow.ids_of_references references
+  exact
+    { rootChildren := fun element member => by
+        rw [Laws.IL.definitionAt_processAt, Laws.Admission.Flow.processAt_root canonical member, Option.map_none]
+      processChildren := fun process listed element member => by
+        rw [Laws.IL.definitionAt_processAt, processChildren_of_admit admitted listed member, Option.map_some]
+      children := fun parent element member => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt, children_of_admit admitted member]
+      siblings := fun element member sibling inside => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt, siblings_of_admit admitted member inside]
+      boundaries := fun id host boundary found => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt,
+          Laws.Admission.Flow.boundaries_of_references references found]
+      boundaryIds := Laws.Admission.Flow.boundaryIds_of_references references
+      flows := fun flow member => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt,
+          Laws.Admission.Flow.flows_of_references references member]
+      outgoing := fun _ _ found _ out => Laws.Admission.Flow.outgoing_of_references references found out
+      boundaryOutgoing := fun _ _ _ found _ out =>
+        Laws.Admission.Flow.boundaryOutgoing_of_references references found out
+      defaults := fun _ _ _ _ found has named =>
+        Laws.Admission.Flow.defaultFlow_of_references references (Laws.IL.element?_mem found) has named
+      candidates := fun _ _ _ _ _ _ found typed kind _ chosen =>
+        Laws.Admission.Flow.candidates_of_references references (Laws.IL.element?_mem found) typed kind chosen
+      handlers := fun element member envelope has handler listed => by
+        rw [Laws.IL.definitionAt_processAt, Laws.IL.definitionAt_processAt,
+          Laws.Admission.Flow.handlers_of_references references (chainEnds_of_admit admitted) member has listed]
+      ids := ⟨ids.1, ids.2.2⟩ }
 
 end Kernel.Laws.AdmissionRegistry

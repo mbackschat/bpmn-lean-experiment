@@ -28,6 +28,7 @@ Nothing executable imports this module.
 namespace Kernel.Proofs.Former
 
 open Kernel
+open Kernel.Laws.IL (definitionAt)
 
 section FrameWitnesses
 
