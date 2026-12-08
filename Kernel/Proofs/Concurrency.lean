@@ -844,16 +844,21 @@ theorem paired_enabled (steps : GhostSteps hooks ctx cover) {log : Step.RunLog} 
 
 /-- The `exposed` half of the `withdraws` bridge for every pair of live items at a state the closure relation reaches
 (K5b, from the scope tree's agreement with the IL nesting, `Removal.removes_of_run`): for two items whose lineages part
-at the siblings `a` and `b`, a removal the first makes within a region its account against `b` withdraws reaches the
-second's work only at an element the second's account exposes. It is read of live items, not of units enabled
-together, since a signal drain runs while the idle check it is held against is live but not enabled (`idle_drains`). -/
+at siblings `a` and `b` their fan-out leaves unordered, a removal the first makes within a region its account against
+`b` withdraws reaches the second's work only at an element the second's account exposes. It is read of live items, not
+of units enabled together, since a signal drain runs while the idle check it is held against is live but not enabled
+(`idle_drains`); and only of unordered siblings, whose accounts are a `Concurrent` pair, since `FanOut` leaves an
+ordered pair's accounts free and `Sound` bounds no account's `exposed`, so an ordered parting exposing nothing would
+falsify it where one item removes the other's work: the Error End of a Sub-Process an interrupting Error boundary
+catches queues its completion before its raise (`Feature.Propagation.arriveThrow`), and once the completion has run the
+Sub-Process's idle check is live beside the raise that removes it. -/
 def ExposedPairs (hooks : Hooks) (ctx : Ctx) (bounded : State → Region → (Place → Prop) → Prop)
     (effect : State → Item → Effect) (log : Step.RunLog) (start : State) : Prop :=
   ∀ d log' state (lineage : Item → List (Branch ctx.program) → Prop) x y lx ly (a b : Branch ctx.program),
     Reaches hooks ctx none log start d log' state →
     Holds ctx.program (Live ctx state) (fun account item => Sound ctx.program (bounded state) account (effect state item))
       lineage →
-    x ≠ y → Live ctx state x → Live ctx state y → lineage x lx → lineage y ly → Parts lx ly a b →
+    x ≠ y → Live ctx state x → Live ctx state y → lineage x lx → lineage y ly → Parts lx ly a b → ¬ a.Ordered b →
     ExposedApart ctx.program (bounded state) (a.against b) (b.against a) (effect state x) (effect state y)
 
 /-- **The diamond's premise for every pair of units enabled together** (KD8): under `Laws.Flow.Apart`, when each
@@ -874,15 +879,16 @@ theorem apart'_enabled {bounded : State → Region → (Place → Prop) → Prop
   obtain ⟨lineage', holds'⟩ := holds_reachable steps reach holds
   obtain ⟨parting⟩ :=
     holds'.parted x y (live_of_enabled together.2.1) (live_of_enabled together.2.2) together.1
-  have paired := parting.paired
-    (unordered d log' state lineage' x y parting.left parting.right parting.a parting.b reach holds' together
-      parting.inLeft parting.inRight parting.parts)
+  have free := unordered d log' state lineage' x y parting.left parting.right parting.a parting.b reach holds' together
+    parting.inLeft parting.inRight parting.parts
+  have paired := parting.paired free
   have liveX := live_of_enabled together.2.1
   have liveY := live_of_enabled together.2.2
   have forth := exposed d log' state lineage' x y parting.left parting.right parting.a parting.b reach holds' together.1
-    liveX liveY parting.inLeft parting.inRight parting.parts
+    liveX liveY parting.inLeft parting.inRight parting.parts free
   have back := exposed d log' state lineage' y x parting.right parting.left parting.b parting.a reach holds'
     (Ne.symm together.1) liveY liveX parting.inRight parting.inLeft parting.parts.symm
+    (parting.parts.sibling.unordered free)
   rcases paired with forward | backward
   · exact apart'_of_concurrent apart forward parting.coverLeft parting.coverRight forth back
   · exact (apart'_of_concurrent apart backward parting.coverRight parting.coverLeft back forth).symm
@@ -1050,7 +1056,7 @@ theorem drains_idle
     (covers : IdleCovers hooks ctx effect) (apart : Apart ctx.program) {log : Step.RunLog} {start : State}
     (exposed : ExposedPairs hooks ctx bounded effect log start)
     (scheduled : ctx.program.options.branchSchedule = .orderInvariant) {scope : ScopeOccurrenceId}
-    {idle : List (Branch ctx.program)} {a b : Branch ctx.program}
+    {idle : List (Branch ctx.program)} {a b : Branch ctx.program} (free : ¬ a.Ordered b)
     (concurrent : Concurrent ctx.program a.fan.mechanism (a.against b) (b.against a) ∨
       Concurrent ctx.program a.fan.mechanism (b.against a) (a.against b))
     {d d' : Option UnitKey} {log' log'' : Step.RunLog} {s after : State} (drains : Drains hooks ctx d log' s d' log'' after)
@@ -1068,8 +1074,9 @@ theorem drains_idle
     have liveC : Live ctx s (.signal key) := live_of_fire fired (itemOf_signal s key)
     obtain ⟨lc, inC, partsC, coverC⟩ := signals key liveC ungrouped
     have distinct : Item.signal key ≠ .idle scope := fun same => by cases same
-    have forth := exposed _ _ s lineage _ _ _ _ a b reach holds distinct liveC live inC inIdle partsC
+    have forth := exposed _ _ s lineage _ _ _ _ a b reach holds distinct liveC live inC inIdle partsC free
     have back := exposed _ _ s lineage _ _ _ _ b a reach holds (Ne.symm distinct) live liveC inIdle inC partsC.symm
+      (partsC.sibling.unordered free)
     have apartC : Apart' (effect s (.signal key)) (effect s (.idle scope)) := by
       rcases concurrent with forward | backward
       · exact apart'_of_concurrent apart forward coverC idleCover forth back
@@ -1110,13 +1117,14 @@ theorem idle_drains
   have liveT := live_of_enabled together.2.1
   have liveI := live_of_enabled together.2.2
   obtain ⟨parting⟩ := holds'.parted _ _ liveT liveI together.1
-  have concurrent := parting.paired
-    (unordered d log' s lineage' _ _ parting.left parting.right parting.a parting.b reach holds' together
-      parting.inLeft parting.inRight parting.parts)
+  have free := unordered d log' s lineage' _ _ parting.left parting.right parting.a parting.b reach holds' together
+    parting.inLeft parting.inRight parting.parts
+  have concurrent := parting.paired free
   have forth := exposed d log' s lineage' _ _ parting.left parting.right parting.a parting.b reach holds' together.1
-    liveT liveI parting.inLeft parting.inRight parting.parts
+    liveT liveI parting.inLeft parting.inRight parting.parts free
   have back := exposed d log' s lineage' _ _ parting.right parting.left parting.b parting.a reach holds'
     (Ne.symm together.1) liveI liveT parting.inRight parting.inLeft parting.parts.symm
+    (parting.parts.sibling.unordered free)
   have apartT : Apart' (effect s (.token key)) (effect s (.idle scope)) := by
     rcases concurrent with forward | backward
     · exact apart'_of_concurrent apart forward parting.coverLeft parting.coverRight forth back
@@ -1125,7 +1133,7 @@ theorem idle_drains
   obtain ⟨birth, valid, keeps⟩ := steps.token d key s k middle lineage' running fired holds'
   have keeps := keeps scheduled
   have idleSurvives := keeps.idles scope liveI
-  refine drains_idle steps covers apart exposed scheduled concurrent drains (reaches_snoc reach running fired)
+  refine drains_idle steps covers apart exposed scheduled free concurrent drains (reaches_snoc reach running fired)
     (valid.carries holds') live' (Birth.lineage_survives idleSurvives parting.inRight)
     ((valid.survives _ live' idleSurvives).2 _ parting.coverRight) ?_
   intro key' liveY grouped

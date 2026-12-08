@@ -78,6 +78,14 @@ def Branch.against {program : Program} (a b : Branch program) : Account := a.fan
 def Branch.Ordered {program : Program} (a b : Branch program) : Prop :=
   a.fan.ordered a.tag b.tag ∨ a.fan.ordered b.tag a.tag
 
+theorem Branch.Sibling.unordered {program : Program} {a b : Branch program} (sibling : a.Sibling b)
+    (unordered : ¬ a.Ordered b) : ¬ b.Ordered a := by
+  obtain ⟨-, fan, -⟩ := sibling
+  intro ordered
+  apply unordered
+  simp only [Branch.Ordered, ← fan] at ordered ⊢
+  exact ordered.symm
+
 /-- **Two unordered siblings are a `Concurrent` pair of their fan-out's mechanism**, their accounts each against the
 other, in one orientation or the other. -/
 theorem Branch.concurrent {program : Program} {a b : Branch program} (sibling : a.Sibling b) (unordered : ¬ a.Ordered b) :
