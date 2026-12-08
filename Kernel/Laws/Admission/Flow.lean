@@ -487,31 +487,10 @@ theorem checkedWalk_sound {reading : Reading} {program : Program} (canonical : C
 
 /-! ## Admission's well-formed IL -/
 
-/-- A list `eraseDups` keeps whole has no duplicate. -/
-theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] :
-    ∀ {bound : Nat} {list : List α}, list.length ≤ bound →
-      list.eraseDups.length ≤ list.length ∧ (list.eraseDups.length = list.length → list.Nodup)
-  | _, [], _ => ⟨by simp only [List.eraseDups_nil, List.length_nil, Nat.le_refl], fun _ => List.nodup_nil⟩
-  | 0, _ :: _, short => absurd short (by simp only [List.length_cons, Nat.le_zero_eq, Nat.add_one_ne_zero,
-      not_false_eq_true])
-  | bound + 1, first :: rest, short => by
-    have filtered := List.length_filter_le (fun other => !other == first) rest
-    have inner := eraseDups_nodup (bound := bound) (list := rest.filter fun other => !other == first)
-      (Nat.le_trans filtered (by simp only [List.length_cons] at short; omega))
-    rw [List.eraseDups_cons, List.length_cons, List.length_cons]
-    refine ⟨by omega, fun same => ?_⟩
-    have whole : (rest.filter fun other => !other == first).length = rest.length := by omega
-    have kept := List.length_filter_eq_length_iff.mp whole
-    have restNodup := inner.2 (by omega)
-    rw [List.filter_eq_self.mpr kept] at restNodup
-    refine List.nodup_cons.mpr ⟨fun inside => ?_, restNodup⟩
-    have clash := kept first inside
-    simp only [BEq.rfl, Bool.not_true, Bool.false_eq_true] at clash
-
 theorem nodup_of_distinct {α : Type} [DecidableEq α] {list : List α}
     (holds : Kernel.Admission.Flow.distinct list = true) : list.Nodup := by
   unfold Kernel.Admission.Flow.distinct at holds
-  exact (eraseDups_nodup (Nat.le_refl _)).2 (beq_iff_eq.mp holds)
+  exact (eraseDups_sublist list).eq_of_length (beq_iff_eq.mp holds) ▸ eraseDups_nodup list
 
 theorem unique_of_nodup_map {α β : Type} {key : α → β} :
     ∀ {list : List α}, (list.map key).Nodup → ∀ first ∈ list, ∀ second ∈ list, key first = key second → first = second

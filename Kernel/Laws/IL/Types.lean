@@ -413,8 +413,26 @@ theorem mem_publicNamed_publicId (program : Program) (id : ElementId) : id ∈ p
       simp only [Option.map_some, has, Option.getD_some, List.mem_map, List.mem_filter]
       exact ⟨boundary, ⟨inside, beq_self_eq_true _⟩, named⟩
 
+/-- What `List.eraseDups` keeps is a sublist of its list, so a list it keeps whole is its own result. -/
+theorem eraseDups_sublist {α : Type} [BEq α] (l : List α) : l.eraseDups.Sublist l := by
+  suffices bounded : ∀ n (l : List α), l.length ≤ n → l.eraseDups.Sublist l from bounded _ l (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero =>
+    intro l short
+    cases l with
+    | nil => simp
+    | cons => simp at short
+  | succ n ih =>
+    intro l short
+    cases l with
+    | nil => simp
+    | cons a rest =>
+      rw [List.eraseDups_cons]
+      exact ((ih _ (Nat.le_trans (List.length_filter_le _ _) (by simpa using short))).trans List.filter_sublist).cons_cons a
+
 /-- `List.eraseDups` leaves no duplicate. -/
-private theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) : l.eraseDups.Nodup := by
+theorem eraseDups_nodup {α : Type} [BEq α] [LawfulBEq α] (l : List α) : l.eraseDups.Nodup := by
   suffices bounded : ∀ n (l : List α), l.length ≤ n → l.eraseDups.Nodup from bounded _ l (Nat.le_refl _)
   intro n
   induction n with
