@@ -190,16 +190,52 @@ const propertiesInertTypes = [
 ] as const;
 
 /**
+ * The element types the table lists a misplaced Camunda attribute on (CIB-AGR-0034, CIB-AGR-0038): the Definitions, the
+ * Process and every flow node and Sequence Flow the reader admits (`flowElementKinds`, `model.ts`, but its data
+ * declarations). Each listed type is one entry per name in every program, so every other element type keeps
+ * `extension.retained` until a model needs it.
+ */
+const attributeHosts = [
+  "bpmn:Definitions", "bpmn:Process", "bpmn:SubProcess", "bpmn:Transaction", "bpmn:CallActivity", "bpmn:Task",
+  "bpmn:UserTask", "bpmn:ManualTask", "bpmn:ScriptTask", "bpmn:ReceiveTask", "bpmn:ServiceTask", "bpmn:SendTask",
+  "bpmn:BusinessRuleTask", "bpmn:StartEvent", "bpmn:IntermediateCatchEvent", "bpmn:IntermediateThrowEvent",
+  "bpmn:BoundaryEvent", "bpmn:EndEvent", "bpmn:ExclusiveGateway", "bpmn:ParallelGateway", "bpmn:InclusiveGateway",
+  "bpmn:EventBasedGateway", "bpmn:SequenceFlow",
+] as const;
+
+/**
+ * The element types whose own attributes `parseServiceTaskLike` reads (`BpmnParse.java:2264-2275`, from `:2240`, `:2331`
+ * and `:2514`). The table cannot tell a Business Rule Task's DMN binding or a Send Task without an implementation apart,
+ * so all three stay read. A Message throw's implementation is its Event Definition's (`:1648`, `:3178`), a type the
+ * table never lists, so the throw Event's own attributes are unread.
+ */
+const serviceTaskLike = ["bpmn:ServiceTask", "bpmn:SendTask", "bpmn:BusinessRuleTask"] as const;
+
+/**
+ * Each attribute of CIB's Java and external task implementation with the `attributeHosts` CIB reads it on
+ * (CIB-AGR-0038): the selection `isServiceTaskLike` and `parseServiceTaskLike` read (`:4763-4770`, `:2271-2274`), an
+ * external task's `topic` and `taskPriority` (`:2558-2559`), the Process's default `taskPriority` (`:632`), and the
+ * result variable and its legacy name, which a Script Task reads too (`parseResultVariable`, `:2202`, `:2221-2228`).
+ */
+const implementationReaders: ReadonlyArray<readonly [localName: string, readers: readonly string[]]> = [
+  ["class", serviceTaskLike], ["delegateExpression", serviceTaskLike], ["expression", serviceTaskLike],
+  ["type", serviceTaskLike], ["topic", serviceTaskLike], ["taskPriority", [...serviceTaskLike, "bpmn:Process"]],
+  ["resultVariable", [...serviceTaskLike, "bpmn:ScriptTask"]], ["resultVariableName", [...serviceTaskLike, "bpmn:ScriptTask"]],
+];
+
+/**
  * AD1's inert table of the selected relations, one register entry per item: each lists the element types, expanded
  * names and forms CIB gives no effect at the observation boundary.
  */
 function inertExtensions(selects: (id: string) => boolean): InertExtensionJson[] {
   return [
-    ...(selects("CIB-AGR-0034") ? [inertEntry("attribute", "bpmn:Process", camundaNamespace, "historyTimeToLive")] : []),
+    ...(selects("CIB-AGR-0034") ? attributeHosts.map((type) => inertEntry("attribute", type, camundaNamespace, "historyTimeToLive")) : []),
     ...(selects("CIB-AGR-0035") ? [inertEntry("attribute", "bpmn:Process", camundaNamespace, "isStartableInTasklist")] : []),
     ...(selects("CIB-AGR-0036") ? [inertEntry("attribute", "bpmn:Definitions", modelerNamespace, "executionPlatform"),
       inertEntry("attribute", "bpmn:Definitions", modelerNamespace, "executionPlatformVersion")] : []),
     ...(selects("CIB-AGR-0037") ? propertiesInertTypes.map((type) => inertEntry("element", type, camundaNamespace, "properties")) : []),
+    ...(selects("CIB-AGR-0038") ? implementationReaders.flatMap(([localName, readers]) => attributeHosts
+      .filter((type) => !readers.includes(type)).map((type) => inertEntry("attribute", type, camundaNamespace, localName))) : []),
   ];
 }
 

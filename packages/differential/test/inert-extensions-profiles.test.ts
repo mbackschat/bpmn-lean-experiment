@@ -1,9 +1,10 @@
 /**
- * AD1's inert tier as the shipped profiles select it (CIB-AGR-0034 to CIB-AGR-0037): a Process's `historyTimeToLive`
- * and `isStartableInTasklist`, the Camunda Modeler's `executionPlatform` and its version on the Definitions, and
- * `camunda:properties` on the element types CIB never reads it on are admitted under every catalog profile. Each item is
- * inert on its listed element types only, so the same name elsewhere keeps `extension.retained`; each refused form has
- * a control that differs from it only in that name and is admitted under every profile.
+ * AD1's inert tier as the shipped profiles select it (CIB-AGR-0034 to CIB-AGR-0038): `historyTimeToLive` on the
+ * Definitions, the Process and every flow node and Sequence Flow, a Process's `isStartableInTasklist`, the Camunda
+ * Modeler's `executionPlatform` and its version on the Definitions, `camunda:properties` and each attribute of CIB's
+ * Java and external task implementation on the element types CIB never reads it on are admitted under every catalog
+ * profile. Each item is inert on its listed element types only, so the same name elsewhere keeps `extension.retained`;
+ * each refused form has a control that differs from it only in that name and is admitted under every profile.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -36,6 +37,11 @@ const serviceTask = (extensions = ""): string => through(`<bpmn:serviceTask id="
 const subProcess = (attributes = ""): string => through(`<bpmn:subProcess id="X" ${attributes}><bpmn:startEvent id="XS"/><bpmn:endEvent id="XE"/>
   <bpmn:sequenceFlow id="xf" sourceRef="XS" targetRef="XE"/></bpmn:subProcess>`);
 
+/** A Call Activity of a callee without wait states, `S -> X -> E`. */
+const callActivity = (attributes = ""): string => `${through(`<bpmn:callActivity id="X" calledElement="Process_Callee" ${attributes}/>`)}
+  </bpmn:process><bpmn:process id="Process_Callee" isExecutable="true"><bpmn:startEvent id="CS"/><bpmn:endEvent id="CE"/>
+  <bpmn:sequenceFlow id="cf" sourceRef="CS" targetRef="CE"/>`;
+
 /** Every selected item on the element types it is inert on: the Definitions, the Process, a start, a User Task, a gateway and a flow. */
 const everyItem: Form = {
   definitions: `modeler:executionPlatform="Camunda Platform" modeler:executionPlatformVersion="7.21.0"`,
@@ -61,15 +67,13 @@ test("every selected inert item on the element types it is inert on is admitted 
 
 /** A name outside the element types its entry lists, beside a control without it. */
 const misplaced: ReadonlyArray<readonly [description: string, refused: Form, control: Form]> = [
-  ["a Sub-Process's historyTimeToLive, which CIB reads on a Process only",
-    { body: subProcess(`camunda:historyTimeToLive="P180D"`) }, { body: subProcess() }],
   ["a Process's executionPlatform, which the Modeler writes on the Definitions",
     { process: `modeler:executionPlatform="Camunda Platform"`, body: userTask() }, { body: userTask() }],
-  ["a Service Task's camunda:properties, which CIB hands an external task's worker",
-    { body: serviceTask(properties) }, { body: serviceTask() }],
   ["a None throw's camunda:properties, an element type whose Message throw CIB binds like a Service Task",
     { body: through(`<bpmn:intermediateThrowEvent id="X">${properties}</bpmn:intermediateThrowEvent>`) },
     { body: through(`<bpmn:intermediateThrowEvent id="X"/>`) }],
+  ["a Process's taskPriority, CIB's default priority of its external tasks",
+    { process: `camunda:taskPriority="5"`, body: userTask() }, { body: userTask() }],
   ["a historyTimeToLive written as an extension element",
     { body: userTask(`<bpmn:extensionElements><camunda:historyTimeToLive>P180D</camunda:historyTimeToLive></bpmn:extensionElements>`) },
     { body: userTask() }],
@@ -83,6 +87,28 @@ for (const [description, refused, control] of misplaced) {
     }
   });
 }
+
+/** A misplaced item on an element type CIB never reads it on, inert there under every profile. */
+const misplacedInert: ReadonlyArray<readonly [description: string, form: Form]> = [
+  ["a Sub-Process's historyTimeToLive, a value CIB would refuse on a Process", { body: subProcess(`camunda:historyTimeToLive="P-1D"`) }],
+  ["the Definitions' historyTimeToLive", { definitions: `camunda:historyTimeToLive="P-1D"`, body: userTask() }],
+  ["a User Task's camunda:expression", { body: through(`<bpmn:userTask id="X" camunda:expression="\${true}"/>`) }],
+  ["a Call Activity's camunda:expression", { body: callActivity(`camunda:expression="\${true}"`) }],
+  ["a None throw's camunda:class, which CIB reads on a Message throw's Event Definition only",
+    { body: through(`<bpmn:intermediateThrowEvent id="X" camunda:class="org.example.Never"/>`) }],
+  ["a User Task's external-task attributes", { body: through(`<bpmn:userTask id="X" camunda:type="external" camunda:topic="t"
+    camunda:taskPriority="5" camunda:resultVariable="r" camunda:resultVariableName="r" camunda:delegateExpression="\${d}"/>`) }],
+];
+
+for (const [description, form] of misplacedInert) {
+  test(`${description} is inert under every profile`, async () => {
+    for (const profile of profiles) assert.deepEqual(await admission(form, profile), { status: "accepted" }, profile);
+  });
+}
+
+test("a Service Task's camunda:properties beside a delegate expression are carried, not retained, under every profile", async () => {
+  for (const profile of profiles) assert.deepEqual(await admission({ body: serviceTask(properties) }, profile), { status: "accepted" }, profile);
+});
 
 test("an Activiti historyTimeToLive is inert where the profile reads it as Camunda's and foreign elsewhere", async () => {
   for (const profile of profiles) {

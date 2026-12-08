@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ExpressionOnCallActivity" targetNamespace="urn:bpmn-lean:scenarios:inert-extensions:expression-on-call-activity">
+  <process id="Process_ExpressionOnCallActivity" name="Review after a call carrying a service expression" isExecutable="true">
+    <startEvent id="RequestReceived" name="Request received" />
+    <callActivity id="Call_Register" name="Register request" calledElement="Process_RegisterRequest"
+                  camunda:expression="${execution.setVariable('implementationRan', true)}" />
+    <userTask id="Review" name="Review request" />
+    <endEvent id="RequestClosed" name="Request closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="RequestReceived" targetRef="Call_Register" />
+    <sequenceFlow id="Flow_Registered" sourceRef="Call_Register" targetRef="Review" />
+    <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="RequestClosed" />
+  </process>
+  <process id="Process_RegisterRequest" name="Register a request" isExecutable="true">
+    <startEvent id="RegistrationRequested" name="Registration requested" />
+    <endEvent id="Registered" name="Registered" />
+    <sequenceFlow id="Flow_Register" sourceRef="RegistrationRequested" targetRef="Registered" />
+  </process>
+</definitions>

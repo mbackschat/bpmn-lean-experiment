@@ -586,7 +586,25 @@ test("the profile options are the full record, each non-default selected by the 
   const modeler = "http://camunda.org/schema/modeler/1.0";
   const entries = (relation: string) => kernelProfileOptions([relation]).inertExtensions
     .map(({ elementType, name, form }) => `${form} ${elementType} ${name.namespace ?? ""}#${name.localName}`);
-  assert.deepEqual(entries("CIB-AGR-0034"), [`attribute bpmn:Process ${camunda}#historyTimeToLive`]);
+  // The element types the table lists a misplaced Camunda attribute on: the Definitions, the Process, every flow node
+  // and the Sequence Flow.
+  const hosts = ["Definitions", "Process", "SubProcess", "Transaction", "CallActivity", "Task", "UserTask", "ManualTask",
+    "ScriptTask", "ReceiveTask", "ServiceTask", "SendTask", "BusinessRuleTask", "StartEvent", "IntermediateCatchEvent",
+    "IntermediateThrowEvent", "BoundaryEvent", "EndEvent", "ExclusiveGateway", "ParallelGateway", "InclusiveGateway",
+    "EventBasedGateway", "SequenceFlow"];
+  const on = (types: readonly string[], localName: string) => types.map((type) => `attribute bpmn:${type} ${camunda}#${localName}`);
+  // CIB reads `historyTimeToLive` on the Process alone, where CIB-LIM-0081 checks its value.
+  assert.deepEqual(entries("CIB-AGR-0034"), on(hosts, "historyTimeToLive"));
+  // CIB reads each implementation attribute on its service-task-like elements only, a Message throw's on its Event
+  // Definition, the Process's default `taskPriority` and a Script Task's `resultVariable` beside them.
+  const serviceTaskLike = ["ServiceTask", "SendTask", "BusinessRuleTask"];
+  const readers: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ["class", serviceTaskLike], ["delegateExpression", serviceTaskLike], ["expression", serviceTaskLike], ["type", serviceTaskLike],
+    ["topic", serviceTaskLike], ["taskPriority", [...serviceTaskLike, "Process"]],
+    ["resultVariable", [...serviceTaskLike, "ScriptTask"]], ["resultVariableName", [...serviceTaskLike, "ScriptTask"]],
+  ];
+  assert.deepEqual(entries("CIB-AGR-0038"),
+    readers.flatMap(([localName, read]) => on(hosts.filter((type) => !read.includes(type)), localName)));
   assert.deepEqual(entries("CIB-AGR-0035"), [`attribute bpmn:Process ${camunda}#isStartableInTasklist`]);
   assert.deepEqual(entries("CIB-AGR-0036"),
     [`attribute bpmn:Definitions ${modeler}#executionPlatform`, `attribute bpmn:Definitions ${modeler}#executionPlatformVersion`]);

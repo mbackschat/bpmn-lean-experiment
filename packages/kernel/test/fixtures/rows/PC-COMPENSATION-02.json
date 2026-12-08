@@ -23,6 +23,7 @@
       "CIB-AGR-0035",
       "CIB-AGR-0036",
       "CIB-AGR-0037",
+      "CIB-AGR-0038",
       "CIB-CFG-0001",
       "CIB-CFG-0013",
       "CIB-CFG-0014",
@@ -118,7 +119,183 @@
     "defaultRetryCycle": null,
     "inertExtensions": [
       {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
         "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ScriptTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ServiceTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SendTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BusinessRuleTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateThrowEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EndEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "historyTimeToLive"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
         "name": {
           "namespace": "http://camunda.org/schema/1.0/bpmn",
           "localName": "historyTimeToLive"
@@ -284,6 +461,1262 @@
           "localName": "properties"
         },
         "form": "element"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ScriptTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateThrowEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EndEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "class"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ScriptTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateThrowEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EndEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "delegateExpression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ScriptTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateThrowEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EndEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "expression"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ScriptTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateThrowEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EndEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "type"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ScriptTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateThrowEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EndEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "topic"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ScriptTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateThrowEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EndEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "taskPriority"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateThrowEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EndEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariable"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Definitions",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Process",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SubProcess",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Transaction",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:CallActivity",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:Task",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:UserTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ManualTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ReceiveTask",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:StartEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateCatchEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:IntermediateThrowEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:BoundaryEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EndEvent",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ExclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:ParallelGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:InclusiveGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:EventBasedGateway",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
+      },
+      {
+        "elementType": "bpmn:SequenceFlow",
+        "name": {
+          "namespace": "http://camunda.org/schema/1.0/bpmn",
+          "localName": "resultVariableName"
+        },
+        "form": "attribute"
       }
     ]
   },

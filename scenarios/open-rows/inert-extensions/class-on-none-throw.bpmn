@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_ClassOnNoneThrow" targetNamespace="urn:bpmn-lean:scenarios:inert-extensions:class-on-none-throw">
+  <process id="Process_ClassOnNoneThrow" name="Review after a None throw carrying a Java class" isExecutable="true">
+    <startEvent id="RequestReceived" name="Request received" />
+    <intermediateThrowEvent id="RequestNoted" name="Request noted" camunda:class="org.bpmnlean.scenarios.NeverLoaded" />
+    <userTask id="Review" name="Review request" />
+    <endEvent id="RequestClosed" name="Request closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="RequestReceived" targetRef="RequestNoted" />
+    <sequenceFlow id="Flow_Noted" sourceRef="RequestNoted" targetRef="Review" />
+    <sequenceFlow id="Flow_Reviewed" sourceRef="Review" targetRef="RequestClosed" />
+  </process>
+</definitions>

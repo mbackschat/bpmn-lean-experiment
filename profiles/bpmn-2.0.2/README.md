@@ -4,7 +4,7 @@ The [profile artifact](profile.json) is the standards reading of the reviewed fe
 
 [OMG BPMN 2.0.2](../../docs/BPMN-CONFORMANCE-TARGET.md) is the normative authority. The profile's clause and table references are the union of those its retired predecessors cited, and a scenario may cite only references inside that set.
 
-The relationships are [CIB-BPMN register](../../docs/CIB-BPMN-RELATION-REGISTER.md) entries that calibrate or bound the standard reading against CIB Seven. They are the union of the retired standards profiles' relationships, which select no option, and `CIB-AGR-0034` to `CIB-AGR-0037`, which fill the inert table (`inertExtensions`): extensions whose definer gives them no meaning in execution, so ignoring them is the loss BPMN 2.0.2 §8.3.3 permits, and a model a Camunda Modeler wrote is not refused for its metadata alone.
+The relationships are [CIB-BPMN register](../../docs/CIB-BPMN-RELATION-REGISTER.md) entries that calibrate or bound the standard reading against CIB Seven. They are the union of the retired standards profiles' relationships, which select no option, and `CIB-AGR-0034` to `CIB-AGR-0038`, which fill the inert table (`inertExtensions`): extensions whose definer gives them no meaning in execution, so ignoring them is the loss BPMN 2.0.2 §8.3.3 permits, and a model a Camunda Modeler wrote is not refused for its metadata alone.
 
 The profile also names the CIB Seven 2.2.0 oracle and its environment, because retained CIB evidence for a standards scenario is checked against them (`scripts/contract-artifacts.ts`).
 
