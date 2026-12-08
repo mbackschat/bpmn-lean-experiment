@@ -403,13 +403,14 @@ function propagatesFromHandler(ctx: Ctx): boolean {
 }
 
 /**
- * A non-interrupting boundary of a compensated subject that caught at its handler's context fires into `scope`, the
- * scope occurrence holding the subject's record, which declares the subject (`contextCatcher`), and the thrower leaves,
- * as `leaveOccurrence` lets one leave its host's parent.
+ * A non-interrupting boundary of a compensated subject that caught at its handler's context writes its catch variables
+ * from `scope`, the scope occurrence holding the subject's record, which declares the subject and is no compensation
+ * context (`contextCatcher`), fires into it, and the thrower leaves, as `leaveOccurrence` lets one write from and leave
+ * into its host's parent.
  */
 function contextFires(hooks: PropagationHooks, ctx: Ctx, origin: Origin, scope: ScopeOccurrenceId, boundary: Boundary,
-  state: State): Outcome {
-  const decided = catchDecided(hooks, ctx, origin, scope, [], state);
+  writes: readonly Binding[], state: State): Outcome {
+  const decided = catchDecided(hooks, ctx, origin, scope, writes, state);
   return decided.ok ? committed(throwerLeaves(ctx, origin, boundaryFire(boundary, null, null, scope, [], decided.value))) : decided;
 }
 
@@ -455,7 +456,7 @@ function searchScopes(
       const raising: ElementId | null = record.handler ?? (jumped ? carried : null);
       const caught = contextCatcher(ctx, raised, state, record, raising);
       if (!caught.ok) return failedWith(caught.failure);
-      if (caught.value !== null) return contextFires(hooks, ctx, origin, record.scope, caught.value, state);
+      if (caught.value !== null) return contextFires(hooks, ctx, origin, record.scope, caught.value[0], caught.value[1], state);
       jumped = true;
       carried = raising;
       current = record.scope;

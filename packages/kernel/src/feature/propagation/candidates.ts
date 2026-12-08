@@ -187,13 +187,16 @@ function contextCandidates(ctx: Ctx, state: State, record: Compensable, raising:
  * a Compensating Activity's own handlers (§13.3.2 allows new non-interrupting handlers only while it is Active), so
  * these are refused, dynamic-only, as they rest on what a running handler raises: an Event Sub-Process that catches,
  * which would start into a completed subject, and a boundary that interrupts, or catches a Cancel, which interrupts
- * whatever the boundary declares (`leaveOccurrence`), both of which CIB fails or strands (CIB-LIM-0095); a boundary's
- * catch variables (CIB-EXT-0028); and a boundary whose flows would leave into a scope occurrence that does not declare
- * the subject, or into a compensation context, a group's, which its run leaves with whatever stands in it once its
- * children are done (`compensation.ts` `advance`), where CIB rolls the raise back (CIB-LIM-0095). What is left is a
- * non-interrupting boundary, which the search fires (`contextFires`).
+ * whatever the boundary declares (`leaveOccurrence`), both of which CIB fails or strands (CIB-LIM-0095); and a boundary
+ * whose flows would leave into a scope occurrence that does not declare the subject, or into a compensation context, a
+ * group's, which its run leaves with whatever stands in it once its children are done (`compensation.ts` `advance`),
+ * where CIB rolls the raise back (CIB-LIM-0095). What is left is a non-interrupting boundary, which the search fires
+ * (`contextFires`), with its catch variables, which CIB sets on the boundary's flow scope, the scope occurrence holding
+ * the record (CIB-EXT-0028, `EscalationHandler.java:80-97`): the placement check comes first, so no write lands in a
+ * context.
  */
-export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: Compensable, raising: ElementId | null): Result<Boundary | null> {
+export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: Compensable, raising: ElementId | null):
+  Result<readonly [Boundary, readonly Binding[]] | null> {
   const [handlers, attached] = contextCandidates(ctx, state, record, raising);
   if (best(ctx, raised, ([, subscription]) => subscription.trigger, handlers) !== null) {
     return failed(FailureTag.Unsupported, "compensation-context-event-subprocess"); // dynamic-only: what a running handler raises
@@ -204,14 +207,11 @@ export function contextCatcher(ctx: Ctx, raised: Raised, state: State, record: C
   if (boundary.interrupting || raisedIsCancel(raised)) {
     return failed(FailureTag.Unsupported, "compensation-context-interrupting-boundary"); // dynamic-only: what a running handler raises
   }
-  if (writes.length > 0) {
-    return failed(FailureTag.Unsupported, "compensation-context-catch-variables"); // dynamic-only: what a running handler raises
-  }
   if (!(stands(state, record.scope) && ctx.scopeRole(state, record.scope) !== ScopeRole.CompensationHandler &&
     childrenOf(state, ctx.program, record.scope).some((child) => child.header.id === record.subject))) {
     return failed(FailureTag.Unsupported, "compensation-context-boundary-unplaced"); // dynamic-only: where the record was retained
   }
-  return { ok: true, value: boundary };
+  return { ok: true, value: [boundary, writes] };
 }
 
 /**

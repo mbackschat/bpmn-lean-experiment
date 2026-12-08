@@ -280,11 +280,12 @@ theorem leaveOccurrence_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Featur
 
 theorem contextFires_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.Propagation.PropagationHooks}
     (ops : PropagationOps ctx.program inv) (search : SearchHooks ctx inv hooks) {origin : Origin}
-    {scope : ScopeOccurrenceId} {boundary : Boundary} {subject : ElementId} {state after : State} (holds : inv state)
+    {scope : ScopeOccurrenceId} {boundary : Boundary} {writes : List (String × Value)} {subject : ElementId}
+    {state after : State} (holds : inv state)
     (settled : HostSettled origin state) (thrown : Thrown ctx.program origin state)
     (member : boundary ∈ Feature.Propagation.boundariesOf ctx subject) (stands : ∃ entry ∈ state.scopes, entry.id = scope)
     (declared : ∃ child ∈ state.childrenOf ctx.program scope, child.header.id = subject)
-    (ran : Feature.Propagation.contextFires hooks ctx origin scope boundary state = .ok after) : inv after := by
+    (ran : Feature.Propagation.contextFires hooks ctx origin scope boundary writes state = .ok after) : inv after := by
   unfold Feature.Propagation.contextFires at ran
   obtain ⟨decided, decision, ran⟩ := ok_bind ran
   cases ran
@@ -326,7 +327,8 @@ theorem searchScopes_keeps {inv : State → Prop} {ctx : Ctx} {hooks : Feature.P
           · simp at ran
           · obtain ⟨caught, catcher, ran⟩ := ok_bind ran
             cases caught with
-            | some boundary =>
+            | some fired =>
+              obtain ⟨boundary, writes⟩ := fired
               obtain ⟨member, -, -, placed⟩ := contextCatcher_some catcher
               exact contextFires_keeps ops search holds settled thrown member placed.1 placed.2.1 ran
             | none => exact searchScopes_keeps ops search popped fuel _ _ _ _ holds settled thrown walked (.inr standing) ran
@@ -489,7 +491,8 @@ theorem searchScopes_cancel {ctx : Ctx} {hooks : Feature.Propagation.Propagation
           · simp at ran
           · obtain ⟨caught, catcher, ran⟩ := ok_bind ran
             cases caught with
-            | some boundary =>
+            | some fired =>
+              obtain ⟨boundary, writes⟩ := fired
               have uncancelled := (contextCatcher_some catcher).2.2.1
               simp [uncancelled] at cancelled
             | none => exact searchScopes_cancel passes unstarted cancelled fuel _ _ _ _ holds ran
@@ -710,8 +713,9 @@ theorem leaveOccurrence_quiet {raised : Raised} {origin : Origin} {occurrence : 
         (throwerLeaves_quiet facts steps _ _)
 
 include facts steps calm in
-theorem contextFires_quiet {origin : Origin} {scope : ScopeOccurrenceId} {boundary : Boundary} {state after : State}
-    (ran : Feature.Propagation.contextFires hooks ctx origin scope boundary state = .ok after) :
+theorem contextFires_quiet {origin : Origin} {scope : ScopeOccurrenceId} {boundary : Boundary}
+    {writes : List (String × Value)} {state after : State}
+    (ran : Feature.Propagation.contextFires hooks ctx origin scope boundary writes state = .ok after) :
     Appends quiet state after := by
   unfold Feature.Propagation.contextFires at ran
   obtain ⟨decided, decision, ran⟩ := ok_bind ran
@@ -782,7 +786,9 @@ theorem searchScopes_queues {motive : State → Prop} {raised : Raised} {origin 
           · simp at ran
           · obtain ⟨caught, _, ran⟩ := ok_bind ran
             cases caught with
-            | some boundary => exact (contextFires_quiet facts steps calm ran).mono fun _ => Or.inl
+            | some fired =>
+              obtain ⟨boundary, writes⟩ := fired
+              exact (contextFires_quiet facts steps calm ran).mono fun _ => Or.inl
             | none => exact searchScopes_queues passes fuel _ _ _ _ holds ran
       · obtain ⟨handlers, _, ran⟩ := ok_bind ran
         obtain ⟨passed, pass, ran⟩ := ok_bind ran

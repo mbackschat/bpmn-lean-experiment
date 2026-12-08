@@ -126,13 +126,14 @@ def contextCandidates (ctx : Ctx) (state : State) (record : Compensable) (raisin
 by a Compensating Activity's own handlers (§13.3.2 allows new non-interrupting handlers only while it is Active), so
 these are refused, dynamic-only, as they rest on what a running handler raises: an Event Sub-Process that catches, which
 would start into a completed subject, and a boundary that interrupts, or catches a Cancel, which interrupts whatever the
-boundary declares (`leaveOccurrence`), both of which CIB fails or strands (CIB-LIM-0095); a boundary's catch variables
-(CIB-EXT-0028); and a boundary whose flows would leave into a scope occurrence that does not declare the subject, or into
-a compensation context, a group's, which its run leaves with whatever stands in it once its children are done
-(`Compensation.advance`), where CIB rolls the raise back (CIB-LIM-0095). What is left is a non-interrupting boundary,
-which the search fires (`contextFires`). -/
+boundary declares (`leaveOccurrence`), both of which CIB fails or strands (CIB-LIM-0095); and a boundary whose flows
+would leave into a scope occurrence that does not declare the subject, or into a compensation context, a group's, which
+its run leaves with whatever stands in it once its children are done (`Compensation.advance`), where CIB rolls the
+raise back (CIB-LIM-0095). What is left is a non-interrupting boundary, which the search fires (`contextFires`), with
+its catch variables, which CIB sets on the boundary's flow scope, the scope occurrence holding the record (CIB-EXT-0028,
+`EscalationHandler.java:80-97`): the placement check comes first, so no write lands in a context. -/
 def contextCatcher (ctx : Ctx) (raised : Raised) (state : State) (record : Compensable) (raising : Option ElementId) :
-    Except Failure (Option Boundary) :=
+    Except Failure (Option (Boundary × List (String × Value))) :=
   let candidates := contextCandidates ctx state record raising
   if (best? ctx raised (·.2.1.trigger) candidates.1).isSome then
     .error (.unsupported "compensation-context-event-subprocess") -- dynamic-only: what a running handler raises
@@ -141,12 +142,10 @@ def contextCatcher (ctx : Ctx) (raised : Raised) (state : State) (record : Compe
     | some (boundary, writes) =>
       if boundary.interrupting || raised.isCancel then
         .error (.unsupported "compensation-context-interrupting-boundary") -- dynamic-only: what a running handler raises
-      else if !writes.isEmpty then
-        .error (.unsupported "compensation-context-catch-variables") -- dynamic-only: what a running handler raises
       else if !(state.stands record.scope && ctx.scopeRole state record.scope != .compensationHandler &&
           (state.childrenOf ctx.program record.scope).any (·.header.id == record.subject)) then
         .error (.unsupported "compensation-context-boundary-unplaced") -- dynamic-only: where the record was retained
-      else .ok (some boundary)
+      else .ok (some (boundary, writes))
 
 /-- The Event Sub-Processes of `occurrence`, the scope occurrence holding a compensated subject's record, that a search
 reaching it from the handler's context offers: all of them, since the chain it came along is not the handler's, and

@@ -251,12 +251,13 @@ def propagatesFromHandler (ctx : Ctx) : Bool :=
   | .failsInstance => false
   | .selected _ => false
 
-/-- A non-interrupting boundary of a compensated subject that caught at its handler's context fires into `scope`, the
-scope occurrence holding the subject's record, which declares the subject (`contextCatcher`), and the thrower leaves, as
-`leaveOccurrence` lets one leave its host's parent. -/
+/-- A non-interrupting boundary of a compensated subject that caught at its handler's context writes its catch
+variables from `scope`, the scope occurrence holding the subject's record, which declares the subject and is no
+compensation context (`contextCatcher`), fires into it, and the thrower leaves, as `leaveOccurrence` lets one write from
+and leave into its host's parent. -/
 def contextFires (hooks : PropagationHooks) (ctx : Ctx) (origin : Origin) (scope : ScopeOccurrenceId)
-    (boundary : Boundary) (state : State) : Outcome := do
-  let state ← catchDecided hooks ctx origin scope [] state
+    (boundary : Boundary) (writes : List (String × Value)) (state : State) : Outcome := do
+  let state ← catchDecided hooks ctx origin scope writes state
   .ok (throwerLeaves ctx origin (boundary.fire none none scope [] state))
 
 /-- Search outward from `current`; `fuel` bounds the walk by the number of scope occurrences, and `jumped` is
@@ -290,7 +291,7 @@ def searchScopes (hooks : PropagationHooks) (ctx : Ctx) (raised : Raised) (origi
           | some record => do
             let raising := record.handler.orElse fun _ => jumped.join
             match ← contextCatcher ctx raised state record raising with
-            | some boundary => contextFires hooks ctx origin record.scope boundary state
+            | some (boundary, writes) => contextFires hooks ctx origin record.scope boundary writes state
             | none => searchScopes hooks ctx raised origin state fuel (some raising) (some record.scope)
       else do
       let handlers ← levelCandidates ctx raised origin state occurrence jumped
